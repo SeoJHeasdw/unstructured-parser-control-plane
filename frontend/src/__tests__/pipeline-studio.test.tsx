@@ -232,7 +232,8 @@ describe('운영 모드', () => {
     expect(held).toBeGreaterThan(0);
     await user.click(within(panel).getByRole('button', { name: new RegExp(`보류 ${held}건 승인`) }));
     expect(simulator.getSnapshot().metrics[`${OVERVIEW_ID}::review`].held).toBe(0);
-    expect(simulator.getSnapshot().events[0].text).toContain('보류');
+    // 엔진이 타이머로 계속 돌아 승인 뒤 다른 알림(처리 지연 등)이 먼저 쌓일 수 있다: 맨 앞이 아니라 기록에 승인이 있는지 본다
+    expect(simulator.getSnapshot().events.some(event => event.text === `운영자 · 품질 검토 보류 ${held}건 승인`)).toBe(true);
     expect(onlyGets()).toBe(true);
   });
 });

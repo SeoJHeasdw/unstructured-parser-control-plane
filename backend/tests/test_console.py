@@ -281,7 +281,8 @@ def test_run_shows_build_time(project, monkeypatch, capsys):
 def test_line_endings_do_not_count_as_changes(project):
     record(full=True)
     for path in (console.BASE_LOCK, console.FRONTEND / "src" / "main.tsx"):
-        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        data = path.read_bytes()  # Windows의 write_text는 이미 CRLF로 쓴다: 어느 쪽이든 반대로 바꾼다
+        path.write_bytes(data.replace(b"\r\n", b"\n") if b"\r\n" in data else data.replace(b"\n", b"\r\n"))
     assert console.check_ready() is True
 
 
