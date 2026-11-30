@@ -32,6 +32,12 @@ const TOOL_TITLES: Record<string, string> = {
   verify: '원본과 자동 대조', source: '원본 읽기', read: '결과 읽기', flag: '검수 요청 올리기', verdicts: '사람 검수 결과',
   compare: '이전 실행과 비교', chunk: '청킹 비교', report: '보고서(이전 도구)',
 };
+/** 문서별 마지막 작업 중 도구 호출이 아닌 것(묶음 처리·검수 요청) */
+const ACTION_TITLES: Record<string, string> = {
+  parsed: '파싱 끝남', 'parse-failed': '파싱 실패', unsupported: '처리 경로 없음', linked: '이미 처리된 문서 · 묶음에 포함만',
+  'batch-error': '묶음 등록·접수 오류', flag: '검수 요청 올림',
+};
+const actionTitle = (action: string | null) => action ? ACTION_TITLES[action] ?? TOOL_TITLES[action] ?? action : '';
 const REVIEW_FILTERS: ReviewFilter[] = ['open', 'wrong', 'unclear', 'correct', 'all'];
 const skipMeaning = (code: string) => SKIP_MEANINGS[code]
   ?? (code.startsWith('ext-') ? `처리 경로가 없는 확장자(${code === 'ext-none' ? '확장자 없음' : code.slice(4).toUpperCase()})` : '');
@@ -201,7 +207,9 @@ function HandledDocs({ documents, docs, onNavigate }: { documents: AgentDocument
           {item.reviews.correct > 0 && <span className="ag-vstate is-correct">맞음 {item.reviews.correct}</span>}{item.reviews.unclear > 0 && <span className="ag-vstate is-unclear">보류 {item.reviews.unclear}</span>}
         </span> : <span className="ag-muted">—</span>}</td>
         <td>{item.batches.length ? item.batches.slice(0, 4).map(n => <code key={n} className="ag-bkey">B{n}</code>) : <span className="ag-muted">—</span>}</td>
-        <td><time dateTime={item.last_agent_at ?? undefined} data-tip={fullTime(item.last_agent_at) || undefined}>{shortTime(item.last_agent_at)}</time>
+        <td>{item.last_agent_at && <span className="ag-last"><time dateTime={item.last_agent_at} data-tip={fullTime(item.last_agent_at) || undefined}>{shortTime(item.last_agent_at)}</time><span className={item.last_action === 'parse-failed' || item.last_action === 'batch-error' ? 'is-bad' : undefined}>{actionTitle(item.last_action)}</span></span>}
+          {item.waiting_batch !== null && <span className="ag-waiting">B{item.waiting_batch} 처리 대기</span>}
+          {!item.last_agent_at && item.waiting_batch === null && <span className="ag-muted">—</span>}
           {item.calls > 0 && <small>도구 호출 {item.calls}회</small>}</td>
         <td className="ag-doc-actions">{canReview(live) ? <WorkspaceLink className="button-secondary" to={reviewRoute(item.id)} onNavigate={onNavigate}
           aria-label={`D${item.seq ?? ''} ${item.name} 원문 대조`}><BookOpen size={15} aria-hidden="true" />원문 대조</WorkspaceLink> : null}</td>

@@ -103,6 +103,12 @@ a.ag-chip:hover { border-color: #cdd9fb; background: var(--accent-soft); text-de
 .ag-doc-name { display: block; max-width: 46ch; overflow: hidden; color: var(--ink-1); font-weight: 650; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
 .ag-doc-name:hover { color: var(--accent); text-decoration: underline; }
 .ag-docs small { display: block; margin-top: 2px; color: var(--ink-3); font-size: var(--fs-xs); }
+.ag-last { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.ag-last time { color: var(--ink-1); font-variant-numeric: tabular-nums; }
+.ag-last span { color: var(--ink-3); font-size: var(--fs-xs); }
+.ag-last span.is-bad { color: var(--bad); }
+.ag-waiting { display: inline-flex; padding: 1px 7px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
+.ag-last + .ag-waiting { margin-top: 4px; }
 .ag-review-counts { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .ag-bkey { margin-right: 4px; padding: 1px 5px; border-radius: 4px; background: var(--surface-3); color: var(--ink-2); font-size: 12px; }
 .ag-doc-actions { text-align: right; white-space: nowrap; }

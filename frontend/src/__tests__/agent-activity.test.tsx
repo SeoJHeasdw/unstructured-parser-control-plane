@@ -162,6 +162,29 @@ describe('에이전트 작업 화면', () => {
     expect(onNavigate).toHaveBeenCalledWith({ page: 'live', doc: 'doc-a', review: 'source', focus: undefined });
   });
 
+  it('문서마다 마지막 작업의 종류와 그 문서의 시각을 보이고, 묶음에서 처리 전인 문서는 시각 대신 처리 대기로 보인다', async () => {
+    const user = userEvent.setup();
+    const row = (id: string, seq: number, over: Record<string, unknown>) => ({ id, seq, name: `합성${seq}.txt`, format: 'TXT', status: 'completed', error_code: null,
+      updated_at: base.updated_at, batches: [7], calls: 0, reviews: { open: 0, correct: 0, wrong: 0, unclear: 0 }, last_agent_at: null, last_action: null, waiting_batch: null, ...over });
+    serve({ ...activity, documents: [
+      row('doc-w', 23, { status: 'processing', waiting_batch: 7 }),
+      row('doc-v', 22, { last_agent_at: '2026-11-24T04:51:30Z', last_action: 'verify', calls: 1 }),
+      row('doc-p', 21, { last_agent_at: '2026-11-24T04:47:05Z', last_action: 'parsed' }),
+      row('doc-f', 20, { status: 'failed', last_agent_at: '2026-11-24T04:46:40Z', last_action: 'parse-failed' }),
+    ] });
+    render(<AgentActivity onNavigate={vi.fn()} />);
+    await user.click(await screen.findByRole('tab', { name: /^문서/ }));
+    const rows = within(screen.getByRole('region', { name: '에이전트가 다룬 문서' })).getAllByRole('row').slice(1);
+    const last = rows.map(item => (item as HTMLTableRowElement).cells[4]);
+    expect(last[0].textContent).toBe('B7 처리 대기');
+    expect(last[0].querySelector('time')).toBeNull();
+    expect(last[1].textContent).toContain('원본과 자동 대조');
+    expect(last[1].textContent).toContain('도구 호출 1회');
+    expect(last[2].textContent).toContain('파싱 끝남');
+    expect(within(last[3]).getByText('파싱 실패').className).toBe('is-bad');
+    expect(new Set(last.slice(1).map(cell => cell.querySelector('time')?.getAttribute('datetime'))).size).toBe(3);
+  });
+
   it('묶음 탭은 B번호·건너뜀·오류와 D번호 칩을 보이고, 칩은 문서 상세로 간다', async () => {
     const user = userEvent.setup();
     serve();

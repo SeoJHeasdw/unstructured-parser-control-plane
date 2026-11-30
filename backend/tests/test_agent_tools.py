@@ -554,3 +554,59 @@ def test_source_errors_point_to_human_review(live):
     call(ops, "parse", target="a.txt")
     assert call(ops, "source", id="D2", page=3).startswith("결과: 실패 (not-found)")
     assert call(ops, "source", id="D2", page="p1", sheet="x").startswith("결과: 실패 (bad-arg)")
+
+
+def test_activity_dates_each_document_by_its_own_work(tmp_path):
+    """폴더 묶음: 문서마다 서버가 그 문서를 끝낸 시각이고, 묶음 요약(parse·wait)이 전체 문서에 같은 시각을 찍지 않는다."""
+    import sqlite3
+    runtime = tmp_path / "runtime"
+    with TestClient(create_app(Settings(runtime_dir=runtime))) as client:
+        ids = [client.post("/api/live/documents", files={"file": (f"합성{n}.txt", f"본문 {n}\n".encode(), "text/plain")}).json()["id"]
+               for n in range(1, 6)]
+        d1, d2, d3, d4, d5 = ids
+        connection = sqlite3.connect(runtime / "documents.sqlite3")
+        with connection:  # 서버는 UTC, 작업 도구는 PC 현지 시각(+09:00)으로 남긴다
+            for doc_id, when, status in ((d3, "2026-11-30T00:30:00+00:00", "completed"), (d1, "2026-11-30T01:01:10+00:00", "completed"),
+                                         (d2, "2026-11-30T01:03:20+00:00", "failed"), (d5, "2026-11-30T01:21:00+00:00", "completed")):
+                connection.execute("INSERT INTO document_events (document_id, created_at, status, message) VALUES (?, ?, ?, '합성')", (doc_id, when, status))
+        connection.close()
+        agent = runtime / "agent"
+        agent.mkdir()
+        (agent / "batches.json").write_text(json.dumps({"next": 3, "items": [
+            {"n": 1, "target": "폴더", "reparse": False, "started": "2026-11-30T10:00:00+09:00", "finished": "2026-11-30T10:05:00+09:00",
+             "items": [{"doc": d1, "state": "done", "note": "new"}, {"doc": d2, "state": "done", "note": "new"},
+                       {"doc": d3, "state": "done", "note": "reuse"}]},
+            {"n": 2, "target": "폴더2", "reparse": False, "started": "2026-11-30T10:20:00+09:00", "finished": None,
+             "items": [{"doc": d4, "state": "queued", "note": "new"}, {"doc": d5, "state": "queued", "note": "new"}]},
+        ]}), encoding="utf-8")
+        calls = [{"ts": "2026-11-30T10:05:01+09:00", "tool": "wait", "args": {}, "docs": [d1, d2, d3]},
+                 {"ts": "2026-11-30T10:06:00+09:00", "tool": "verify", "args": {"id": "D1"}, "docs": [d1]},
+                 {"ts": "2026-11-30T10:07:00+09:00", "tool": "source", "args": {"id": "D2"}, "docs": [d2]}]
+        (agent / "calls.jsonl").write_text("".join(json.dumps(call) + "\n" for call in calls), encoding="utf-8")
+        review, _ = client.app.state.documents.repo.create_review(d2, {"origin": "agent", "kind": "manual", "note": "합성"})
+        connection = sqlite3.connect(runtime / "documents.sqlite3")
+        with connection:  # 10:10 현지 = 01:10 UTC: 문자열로 비교하면 10:07 호출보다 앞선 것으로 잘못 본다
+            connection.execute("UPDATE review_requests SET created_at='2026-11-30T01:10:00+00:00' WHERE id=?", (review["id"],))
+        connection.close()
+
+        activity = client.get("/api/agent/activity").json()
+    rows = {row["id"]: row for row in activity["documents"]}
+    assert (rows[d1]["last_agent_at"], rows[d1]["last_action"], rows[d1]["calls"]) == ("2026-11-30T10:06:00+09:00", "verify", 1)
+    assert (rows[d2]["last_agent_at"], rows[d2]["last_action"], rows[d2]["calls"]) == ("2026-11-30T01:10:00+00:00", "flag", 1)
+    assert (rows[d3]["last_agent_at"], rows[d3]["last_action"], rows[d3]["calls"]) == ("2026-11-30T10:00:00+09:00", "linked", 0)
+    assert (rows[d4]["last_agent_at"], rows[d4]["last_action"], rows[d4]["waiting_batch"]) == (None, None, 2)
+    assert (rows[d5]["last_agent_at"], rows[d5]["last_action"], rows[d5]["waiting_batch"]) == ("2026-11-30T01:21:00+00:00", "parsed", None)
+    assert [row["id"] for row in activity["documents"]] == [d5, d4, d2, d1, d3]
+    assert next(call for call in activity["calls"] if call["tool"] == "wait")["docs"] == [1, 2, 3]
+
+
+def test_activity_parse_time_of_a_folder_batch_comes_from_each_document(live):
+    ops = live["ops"]
+    call(ops, "parse", target=".")
+    activity = ops.api.get("/api/agent/activity")
+    assert len(activity["documents"]) == 2
+    for row in activity["documents"]:
+        ends = [event for event in ops.api.get(f"/api/live/documents/{row['id']}/history")["history"]
+                if event["status"] in ("completed", "failed", "unsupported")]
+        assert row["last_agent_at"] == ends[-1]["created_at"] and row["calls"] == 0, row
+        assert row["last_action"] == {"completed": "parsed", "failed": "parse-failed", "unsupported": "unsupported"}[ends[-1]["status"]]

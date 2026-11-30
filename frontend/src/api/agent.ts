@@ -9,7 +9,9 @@ export type AgentBatch = {
 };
 export type AgentDocument = {
   id: string; seq: number | null; name: string; format: string; status: string; error_code: string | null; updated_at: string;
-  last_agent_at: string | null; batches: number[]; calls: number; reviews: { open: number; correct: number; wrong: number; unclear: number };
+  /** 그 문서에 한 마지막 작업의 시각과 종류(parsed·parse-failed·unsupported·linked·batch-error·flag 또는 도구 이름). 묶음에서 아직 처리 전이면 waiting_batch */
+  last_agent_at: string | null; last_action: string | null; waiting_batch: number | null;
+  batches: number[]; calls: number; reviews: { open: number; correct: number; wrong: number; unclear: number };
 };
 export type AgentCall = { ts: string; tool: string; args: Record<string, unknown>; kind: string | null; repeat: boolean; ms: number | null; result: string;
   text: string; docs: number[]; session: string | null };
@@ -33,6 +35,8 @@ function normalize(body: Partial<AgentActivity>): AgentActivity {
     documents: list<Partial<AgentDocument>>(body.documents).filter(doc => typeof doc.id === 'string').map(doc => ({
       id: doc.id!, seq: typeof doc.seq === 'number' ? doc.seq : null, name: String(doc.name ?? ''), format: String(doc.format ?? ''),
       status: String(doc.status ?? ''), error_code: doc.error_code ?? null, updated_at: String(doc.updated_at ?? ''), last_agent_at: doc.last_agent_at ?? null,
+      last_action: typeof doc.last_action === 'string' && doc.last_action ? doc.last_action : null,
+      waiting_batch: typeof doc.waiting_batch === 'number' ? doc.waiting_batch : null,
       batches: list<number>(doc.batches).filter(Number.isInteger), calls: count(doc.calls),
       reviews: { open: count(doc.reviews?.open), correct: count(doc.reviews?.correct), wrong: count(doc.reviews?.wrong), unclear: count(doc.reviews?.unclear) },
     })),

@@ -293,6 +293,19 @@ class DocumentRepository:
                 self._event(conn, doc_id, "failed", message)
             return len(ids)
 
+    def finish_events(self, document_ids) -> dict[str, list[tuple[str, str]]]:
+        """문서별 처리 끝 이벤트(완료·실패·처리 경로 없음)의 (시각, 상태), 오래된 것부터."""
+        ids = list(dict.fromkeys(document_ids))
+        result: dict[str, list[tuple[str, str]]] = {}
+        with self.connect() as conn:
+            for start in range(0, len(ids), 500):
+                chunk = ids[start:start + 500]
+                rows = conn.execute("SELECT document_id, created_at, status FROM document_events WHERE status IN ('completed', 'failed', 'unsupported') "
+                                    f"AND document_id IN ({', '.join('?' * len(chunk))}) ORDER BY id", chunk)
+                for doc_id, created_at, status in rows:
+                    result.setdefault(doc_id, []).append((created_at, status))
+        return result
+
     def history(self, doc_id: str) -> list[dict[str, Any]]:
         with self.connect() as conn:
             return [dict(row) for row in conn.execute("SELECT created_at,status,message FROM document_events WHERE document_id=? ORDER BY id", (doc_id,))]
