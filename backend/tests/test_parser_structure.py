@@ -239,3 +239,66 @@ def test_full_width_merged_title_rows_move_above_the_table():
     lines = out.split("\n")
     assert [(lines[loc.start_line - 1].split(" | ")[0], loc.row) for loc in moved] == [("2026 교정 일정", 1), ("가상 문서", 2), ("| 장비", 3), ("| A-1", 4), ("| 0", 5)]
     assert lift_title_rows("| a | b |\n|---|---|\n| 1 | 2 |", rows) == ("| a | b |\n|---|---|\n| 1 | 2 |", rows, 0)
+
+
+# ---------------------------------------------------------------- 병합 칸
+
+def _table_rows(markdown: str) -> list[list[str]]:
+    from app.adapters.markdown_edit import _TABLE_SEPARATOR, _cells
+    return [_cells(line) for line in markdown.split("\n") if line.lstrip().startswith("|") and not _TABLE_SEPARATOR.fullmatch(line)]
+
+
+def test_horizontal_merge_keeps_value_once_vertical_repeats_and_top_title_row_still_moves():
+    """Docling 표 직렬화기를 그대로 거친다(맨 위 제목 행이 표 안에 들어온 Docling 결과를 흉내)."""
+    pytest.importorskip("docling_core")
+    from docling_core.types.doc.document import DoclingDocument, TableCell, TableData
+    from app.adapters.markdown_edit import lift_title_rows
+    from app.adapters.table_spans import blank_column_spans
+
+    def cell(text, row, col, rows=1, cols=1):
+        return TableCell(text=text, row_span=rows, col_span=cols, start_row_offset_idx=row, end_row_offset_idx=row + rows,
+                         start_col_offset_idx=col, end_col_offset_idx=col + cols, column_header=row == 0)  # Docling XLSX는 첫 행을 머리글로
+    data = TableData(num_rows=8, num_cols=4, table_cells=[
+        cell("교정 일정 2026", 0, 0, cols=4),
+        cell("번호", 1, 0), cell("내용", 1, 1, cols=2), cell("판정", 1, 3),
+        cell("1", 2, 0), cell("42.5", 2, 1, cols=2), cell("적합", 2, 3),
+        cell("■ 2구간", 3, 0, cols=4),
+        cell("냉장", 4, 0, rows=2), cell("a", 4, 1), cell("b", 4, 2), cell("c", 4, 3), cell("d", 5, 1), cell("e", 5, 2), cell("f", 5, 3),
+        cell("4", 6, 0), cell("값", 6, 1, rows=2, cols=2), cell("x", 6, 3), cell("5", 7, 0), cell("y", 7, 3),
+    ])
+    document = DoclingDocument(name="합성")
+    document.add_table(data=data)
+    assert blank_column_spans(document) == 4  # 내용·42.5·■ 2구간·값. 맨 위 제목 행은 그대로
+    markdown, _, lifted = lift_title_rows(document.export_to_markdown(), [])
+    assert lifted == 1 and markdown.startswith("교정 일정 2026\n")
+    assert _table_rows(markdown) == [
+        ["번호", "내용", "", "판정"],
+        ["1", "42.5", "", "적합"],
+        ["■ 2구간", "", "", ""],
+        ["냉장", "a", "b", "c"], ["냉장", "d", "e", "f"],
+        ["4", "값", "", "x"], ["5", "값", "", "y"],
+    ]
+    assert blank_column_spans(document) == 0  # 두 번 불러도 같다
+
+
+def test_real_docling_workbook_merged_columns_appear_once(tmp_path):
+    pytest.importorskip("docling.document_converter")
+    from openpyxl import Workbook
+    from app.adapters.docling import DoclingAdapter
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "A"
+    for row in [["번호", "내용", None, "판정"], [1, "냉동고 온도 기록 확인", None, "적합"], [2, 42.5, None, "부적합"],
+                [3, "도어 센서", "정상", "적합"], ["냉장", "a", "b", "c"], [None, "d", "e", "f"]]:
+        sheet.append(row)
+    for merged in ("B1:C1", "B2:C2", "B3:C3", "A5:A6"):
+        sheet.merge_cells(merged)
+    path = tmp_path / "병합.xlsx"
+    book.save(path)
+    parsed = DoclingAdapter(Settings(tmp_path)).parse(path, "XLSX")
+    assert _table_rows(parsed.markdown) == [
+        ["번호", "내용", "", "판정"], ["1", "냉동고 온도 기록 확인", "", "적합"], ["2", "42.5", "", "부적합"],
+        ["3", "도어 센서", "정상", "적합"], ["냉장", "a", "b", "c"], ["냉장", "d", "e", "f"],
+    ]
+    rows = {loc.row: parsed.markdown.split("\n")[loc.start_line - 1] for loc in parsed.locations if loc.sheet == "A"}
+    assert "42.5" in rows[3] and "냉동고 온도 기록 확인" in rows[2]  # 원문 위치는 그대로 같은 행을 가리킨다

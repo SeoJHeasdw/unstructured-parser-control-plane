@@ -17,7 +17,9 @@ from tests.fake_ocr import FakeOcr
 def test_table_tokens_and_html_tables_become_markdown():
     assert otsl_markdown("<fcel>항목<fcel>기준<nl><fcel>pH<fcel>6.0<nl>") == "| 항목 | 기준 |\n|---|---|\n| pH | 6.0 |"
     # 병합 칸은 같은 값을 반복한다(Docling Markdown과 같은 방식)
-    assert otsl_markdown("<fcel>A<lcel><nl><fcel>1<fcel>2<nl>") == "| A | A |\n|---|---|\n| 1 | 2 |"
+    assert otsl_markdown("<fcel>A<lcel><nl><fcel>1<fcel>2<nl>") == "| A |  |\n|---|---|\n| 1 | 2 |"  # 가로 병합은 맨 왼쪽 칸에만
+    assert otsl_markdown("<fcel>번호<fcel>값<lcel><nl><fcel>1<fcel>42.5<lcel><nl><ucel><ucel><xcel><nl>").splitlines()[2:] == ["| 1 | 42.5 |  |", "| 1 | 42.5 |  |"]
+    assert html_table_markdown('<table><tr><td>1</td><td colspan="2" rowspan="2">42.5</td></tr><tr><td>2</td></tr></table>').splitlines()[::2] == ["| 1 | 42.5 |  |", "| 2 | 42.5 |  |"]
     assert otsl_markdown("<fcel>X<fcel>Y<nl><ucel><fcel>Z<nl>").splitlines()[-1] == "| X | Z |"
     html = '<table><tr><th rowspan="2">시험</th><td>기준</td></tr><tr><td>6.0 &plusmn; 0.3</td></tr></table>'
     assert html_table_markdown(html) == "| 시험 | 기준 |\n|---|---|\n| 시험 | 6.0 ± 0.3 |"

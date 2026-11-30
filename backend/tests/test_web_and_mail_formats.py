@@ -109,7 +109,7 @@ WORD_HTML = """<html xmlns:o="urn:schemas-microsoft-com:office:office"><head>
 <p hidden>속성 숨김 111</p><p style="display: none">스타일 숨김 222</p>
 <h2>설비 점검 &amp; 결과 ≤ 5 %</h2>
 <p>면적 25 m<sup>2</sup>, CO<sub>2</sub> 측정, 각주<sup>a</sup></p>
-<table border=1><tr><td rowspan=2>보관</td><td>온도 -70℃</td></tr><tr><td>습도 ≤ 30%</td></tr></table>
+<table border=1><tr><td rowspan=2>보관</td><td>온도 -70℃</td></tr><tr><td>습도 ≤ 30%</td></tr><tr><td colspan=2>공통 조건 7</td></tr></table>
 <p><img src="http://example.invalid/flow.png" alt="공정 흐름도"> <a href="http://example.invalid/doc-7">관련 문서 7</a></p>
 <footer>꼬리 문구 9</footer>
 </div></body></html>"""
@@ -132,7 +132,8 @@ def test_word_saved_html_keeps_text_before_first_heading_and_matches_source(tmp_
     assert [code for code, _ in codes.warning_codes(parsed.warnings, None)] == ["img-skip", "merged", "sub-bad"]
     assert calls == []                                           # 외부 그림·링크를 열지 않는다
     source = read_source(path, "HTM", settings, {"encoding": parsed.evidence["encoding"]})
-    assert [line.text for line in source.units[0].lines if line.ref.startswith("표")] == ["보관 | 온도 -70℃", "습도 ≤ 30%"]
+    assert [line.text for line in source.units[0].lines if line.ref.startswith("표")] == ["보관 | 온도 -70℃", "습도 ≤ 30%", "공통 조건 7"]
+    assert text.count("공통 조건 7") == 1 and text.count("보관") == 2  # 가로 병합은 한 번, 세로 병합은 행마다
     assert any("2개의 글은 원본 글자에서 뺐습니다" in note for note in source.notes)
     result = verify(source, text, [], parsed.parser, "HTM", parsed.evidence)
     assert result["spots"] == [] and result["summary"]["coverage"] == 1.0

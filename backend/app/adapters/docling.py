@@ -14,6 +14,7 @@ from app.adapters.ocr import MAX_FRAME_PIXELS, MODEL_HELP, OCR_READ_WARNING, REP
 from app.models import ResultLocation
 from app.adapters.docling_locations import markdown_locations, markdown_parts, sheet_of
 from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
+from app.adapters.table_spans import blank_column_spans
 from app.adapters.pptx_notes import note_lines, pptx_notes
 
 logger = logging.getLogger(__name__)
@@ -255,6 +256,7 @@ class DoclingAdapter:
         warnings = []
         try:
             result = self._convert(converter, _word_source(path) if extension in ("DOCX", "DOCM") else path, extension)
+            blank_column_spans(result.document)
             markdown = result.document.export_to_markdown()
             # Image-only PDF exports may contain a placeholder comment but no text.
             visible_text = re.sub(r"<!--.*?-->|!\[[^\]]*\]\([^)]*\)", "", markdown, flags=re.DOTALL)

@@ -190,7 +190,7 @@ flowchart LR
 | `sub-bad` | 유니코드로 못 바꾼 첨자 | 충실도 `script_unconvertible` |
 | `low-contrast` | 흰색에 가까운 글자가 본문에 포함 | 충실도 `low_contrast_text` |
 | `hidden-in` | 숨김 서식 글자가 본문에 포함 | 충실도 `hidden_text_included` |
-| `merged` | 병합 셀(값 반복 가능) | 충실도 `merged_cells` |
+| `merged` | 병합 셀(세로 병합 값은 행마다 반복, 가로 병합 값은 맨 왼쪽 칸에만) | 충실도 `merged_cells` |
 | `supplement` | 원문에서 보충 추출해 끝에 덧붙임 | 충실도 `supplemented` |
 | `img-ocr` | 그림 OCR 검토 필요 | 충실도 `image_ocr_review` |
 | `img-skip` | OCR하지 않은 래스터 그림. 메일 본문 그림·HTML 그림(읽지 않음)도 같은 코드 | 충실도 `images_not_read`, EML·MSG·HTML 어댑터 |

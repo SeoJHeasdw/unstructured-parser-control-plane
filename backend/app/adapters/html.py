@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 
 from app.adapters.base import ParsedDocument, ParserError
+from app.adapters.table_spans import blank_column_spans
 from app.config import Settings
 from app.textnorm import to_script
 
@@ -29,7 +30,7 @@ _SCRIPT = re.compile(r"<(sup|sub)\b[^>]*>([^<]*)</\1\s*>", re.I)
 _IMG = re.compile(r"<img\b", re.I)
 _SPAN = re.compile(r"<t[dh]\b[^>]*\b(?:colspan|rowspan)\s*=\s*[\"']?\s*([2-9]|\d{2,})", re.I)
 IMAGE_WARNING = "HTML 그림 {count}개는 읽지 않았습니다(그림 속 글자 없음). 외부 그림·링크는 열지 않습니다."
-MERGED_WARNING = "병합 칸 {count}개: 결과 표에서 같은 값이 칸마다 반복될 수 있음"
+MERGED_WARNING = "병합 칸 {count}개: 결과 표에서 세로로 병합된 값은 행마다 반복됨(가로 병합은 맨 왼쪽 칸에만)"
 GUESS_WARNING = "인코딩 선언이 없어 {codec}(으)로 추정해 읽었습니다. 글자가 깨졌으면 원본 인코딩을 확인하세요."
 
 
@@ -147,6 +148,7 @@ def parse_html(path: Path, extension: str, settings: Settings) -> ParsedDocument
         if getattr(result.status, "value", str(result.status)) != "success":
             raise ParserError("Docling이 HTML을 완전히 변환하지 못했습니다. 원본 상태를 확인해 주세요.")
         # <footer> 안의 글은 Docling이 장식 층에 둔다. 문서로 저장한 HTML에서는 본문의 일부다.
+        blank_column_spans(result.document)
         markdown = result.document.export_to_markdown(included_content_layers={ContentLayer.BODY, ContentLayer.FURNITURE})
     except ParserError:
         raise

@@ -189,7 +189,7 @@ def _md_cell(text: str) -> str:
 
 
 def grid_markdown(grid: list[list[str]]) -> str:
-    """병합 칸은 같은 값을 반복한다(Docling Markdown과 같은 방식)."""
+    """병합 칸: 가로로 이어진 칸은 비우고(값은 맨 왼쪽 칸에만), 세로로 이어진 칸은 행마다 값을 반복한다(Docling 결과와 같은 규칙)."""
     width = max((len(row) for row in grid), default=0)
     if not width:
         return ""
@@ -218,7 +218,7 @@ def otsl_markdown(block: str) -> str:
         out = []
         for c, (tag, content) in enumerate(cells):
             if tag == "lcel" and out:
-                out.append(out[-1])
+                out.append("")
             elif tag in ("ucel", "xcel") and r and c < len(grid[r - 1]):
                 out.append(grid[r - 1][c])
             else:
@@ -279,7 +279,7 @@ def html_table_markdown(table: str) -> str:
                 while len(target) < c + colspan:
                     target.append(None)
                 for dc in range(colspan):
-                    target[c + dc] = text
+                    target[c + dc] = text if dc == 0 else ""
             c += colspan
     return grid_markdown([[cell or "" for cell in row] for row in grid if row])
 

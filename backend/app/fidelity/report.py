@@ -123,7 +123,7 @@ def assess(inventory: dict, markdown: str, prepared: dict | None = None) -> tupl
     merged_total = inventory.get("merged_total", 0)
     if merged_total:
         finding("merged_cells", "warning", merged_total,
-                f"병합 셀 {merged_total}개: 결과 표에서 같은 값이 칸마다 반복될 수 있음(원 범위는 보고서 참고)",
+                f"병합 셀 {merged_total}개: 결과 표에서 세로로 병합된 값은 행마다 반복됨(가로 병합은 맨 왼쪽 칸에만, 원 범위는 보고서 참고)",
                 examples=inventory.get("merged", [])[:20])
     if missing_items:
         finding("supplemented", "warning", len(missing_items),
