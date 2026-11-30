@@ -38,6 +38,41 @@ describe('문서 운영 Mock 콘솔',()=>{
     expect(vi.mocked(fetch).mock.calls.every(([, options]) => options?.method !== 'POST')).toBe(true);
   });
 
+  it('화면 찾기는 그룹 순서로 이동하고, 마우스를 움직이면 선택이 따라가 강조는 한 줄뿐이다', async () => {
+    const user = userEvent.setup();
+    render(<App/>);
+    await user.click(screen.getByRole('button', { name: '화면 찾기' }));
+    const dialog = within(screen.getByRole('dialog', { name: '화면 찾기' }));
+    const search = dialog.getByRole('combobox', { name: '화면 검색' });
+    expect(dialog.getAllByRole('group').map(group => group.getAttribute('aria-labelledby') && document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent))
+      .toEqual(['실제 문서', '문서 처리', '분석 도구', '설정', '예시']);
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+    expect(document.getElementById(search.getAttribute('aria-activedescendant')!)?.textContent).toContain('청킹 비교');
+    const embedding = dialog.getAllByRole('option').find(option => option.textContent?.includes('임베딩 평가'))!;
+    fireEvent.mouseMove(embedding);
+    expect(dialog.getAllByRole('option').filter(option => option.getAttribute('aria-selected') === 'true')).toEqual([embedding]);
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('heading', { level: 1, name: '임베딩 평가' })).toBeTruthy();
+  });
+
+  it('화면 찾기에서 초기화를 찾으면 방법만 안내하고 서버에 아무것도 요청하지 않는다', async () => {
+    const user = userEvent.setup();
+    render(<App/>);
+    await user.click(screen.getByRole('button', { name: '화면 찾기' }));
+    await user.type(screen.getByRole('combobox', { name: '화면 검색' }), '리셋');
+    expect(within(screen.getByRole('dialog', { name: '화면 찾기' })).getByRole('option').textContent).toContain('데이터 초기화');
+    const before = vi.mocked(fetch).mock.calls.length;
+    await user.keyboard('{Enter}');
+    const guide = within(screen.getByRole('dialog', { name: '데이터 초기화' }));
+    expect(guide.getAllByText('reset.cmd').length).toBeGreaterThan(0);
+    expect(guide.getByText('documents.sqlite3')).toBeTruthy();
+    expect(guide.queryByRole('button', { name: /지우기|초기화/ })).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.length).toBe(before);
+    await user.click(guide.getAllByRole('button', { name: '닫기' }).at(-1)!);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '화면 찾기' }));
+  });
+
   it('청킹은 업무 메뉴에서 바로 열고 예전 명칭으로도 찾을 수 있다', async () => {
     const user = userEvent.setup();
     render(<App/>);

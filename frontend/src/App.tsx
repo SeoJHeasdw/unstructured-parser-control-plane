@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
-import { AlertCircle, ArrowLeft, ArrowRight, Boxes, ChevronRight, FlaskConical, FolderOpen, Layers3, Maximize2, Minimize2, Menu, Search, Server, Settings2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Boxes, ChevronRight, FlaskConical, FolderOpen, Layers3, Maximize2, Minimize2, Menu, RotateCcw, Search, Server, Settings2 } from 'lucide-react';
 import Dashboard from './Dashboard';
 import LiveWorkspace from './LiveWorkspace';
 import ModelWorkspace from './ModelWorkspace';
@@ -11,6 +11,8 @@ import { loadLibrary } from './flow/flowTemplates';
 import { DocumentBrowser, DocumentDrawer, CompareView } from './DocumentViews';
 import { WorkspaceLink } from './WorkspaceLink';
 import { WorkspaceFinder } from './WorkspaceFinder';
+import type { FinderItem } from './WorkspaceFinder';
+import { ResetGuide } from './ResetGuide';
 import { Modal, TooltipLayer } from './ui';
 import { destinations, examples, toolsList, useWorkspaceRoute, workspaceHref } from './navigation';
 import type { Page, WorkspaceRoute } from './navigation';
@@ -33,7 +35,6 @@ function SidebarGlyph() {
   </svg>;
 }
 
-const finderItems = (Object.keys(destinations) as Page[]).map(id => ({ id, ...destinations[id] }));
 const SIDEBAR_KEY = 'docops.sidebar';
 function readSidebarOpen() {
   try { return localStorage.getItem(SIDEBAR_KEY) !== 'collapsed'; } catch { return true; }
@@ -67,6 +68,7 @@ export default function App() {
   const peekBlocked = useRef(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [finderOpen, setFinderOpen] = useState(false);
+  const [resetGuide, setResetGuide] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [data, setData] = useState<AppData | null>(null);
   const [mockError, setMockError] = useState(false);
@@ -134,7 +136,7 @@ export default function App() {
         event.preventDefault(); setFinderOpen(true);
       }
     };
-    const onPop = () => { setSelected(null); setMobileMenu(false); setFinderOpen(false); };
+    const onPop = () => { setSelected(null); setMobileMenu(false); setFinderOpen(false); setResetGuide(false); };
     window.addEventListener('keydown', onKey); window.addEventListener('popstate', onPop);
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('popstate', onPop); };
   }, []);
@@ -147,6 +149,13 @@ export default function App() {
     (heading ?? content.current)?.focus({ preventScroll: true });
     document.scrollingElement?.scrollTo?.({ top: 0 });
   }, [active, route, finderOpen, mobileMenu]);
+  function finderItems(): FinderItem[] {
+    return [
+      ...(Object.keys(destinations) as Page[]).map(id => ({ key: id, ...destinations[id], current: id === active, select: () => navigate(id) })),
+      { key: 'reset', label: '데이터 초기화', group: '설정', icon: RotateCcw, description: '문서·결과·에이전트 이력을 지우는 방법(reset.cmd)',
+        alias: '초기화 리셋 reset 삭제 지우기 비우기 정리 처음부터 이력 결과', select: () => { setFinderOpen(false); setResetGuide(true); } },
+    ];
+  }
   function navigate(page: Page, nextFilter?: DocumentFilter) {
     if (page === 'documents' && nextFilter) setFilter(nextFilter);
     openRoute({ page, format: page === 'pipeline' ? nextFilter?.format : undefined });
@@ -227,7 +236,8 @@ export default function App() {
     </main>
     {mobileMenu && <Modal open title="탐색 메뉴" size="sm" onClose={() => setMobileMenu(false)}><div className="shell-mobile-nav">{nav(true)}</div></Modal>}
     <TooltipLayer/>
-    {finderOpen && <WorkspaceFinder destinations={finderItems} current={active} onClose={() => setFinderOpen(false)} onNavigate={navigate}/>}
+    {finderOpen && <WorkspaceFinder items={finderItems()} onClose={() => setFinderOpen(false)}/>}
+    {resetGuide && <ResetGuide onClose={() => setResetGuide(false)}/>}
     {current && data && <DocumentDrawer doc={current} relations={data.relations} onClose={() => setSelected(null)}
       onCompare={() => { setSelected(null); go({page:'compare', doc:current.id}); }}
       onPipeline={() => navigate('pipeline', {format:current.format})} onOpenRelated={id => { if (!data.documents.some(d => d.id === id)) return false; setSelected(id); return true; }}/>}

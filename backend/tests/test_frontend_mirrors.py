@@ -7,7 +7,8 @@ import pytest
 from app.formats import IMAGE_FORMATS
 from app.ocr_model import DEFAULTS
 
-FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src"
+ROOT = Path(__file__).resolve().parents[2]
+FRONTEND = ROOT / "frontend" / "src"
 
 
 def _source(name: str) -> str:
@@ -27,3 +28,14 @@ def test_ocr_default_prompts_match_the_server():
     assert match
     shown = dict(re.findall(r"(\w+): '([^']*)'", match.group(1)))
     assert shown == {key: DEFAULTS[key] for key in ("text_prompt", "table_prompt", "page_prompt")}
+
+
+def test_reset_guide_lists_what_reset_deletes():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("console_for_mirror", ROOT / "scripts" / "console.py")
+    console = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(console)
+    match = re.search(r"export const RESET_REMOVED: \[string, string\]\[\] = \[(.*?)\n\];", _source("ResetGuide.tsx"), re.S)
+    assert match
+    shown = re.findall(r"\['([^']+)', '", match.group(1))
+    assert shown == [name for name, label in console.RESET_ITEMS if label]

@@ -1,46 +1,50 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, CornerDownLeft, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, CornerDownLeft, Search } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { Page } from './types';
 import { Modal } from './ui';
 
-export type WorkspaceDestination = {
-  id: Page;
+export type FinderItem = {
+  key: string;
   label: string;
-  alias?: string;
   description: string;
   group: string;
+  alias?: string;
   icon: LucideIcon;
+  current?: boolean;
+  select: () => void;
 };
 
-export function WorkspaceFinder({ destinations, current, onClose, onNavigate }: {
-  destinations: WorkspaceDestination[];
-  current: Page;
-  onClose: () => void;
-  onNavigate: (page: Page) => void;
-}) {
+function grouped(items: FinderItem[]) {
+  const groups = new Map<string, FinderItem[]>();
+  for (const item of items) groups.set(item.group, [...(groups.get(item.group) ?? []), item]);
+  return [...groups].map(([name, members]) => ({ name, members }));
+}
+
+export function WorkspaceFinder({ items, onClose }: { items: FinderItem[]; onClose: () => void }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const listId = useId();
   const terms = query.trim().toLocaleLowerCase().split(/\s+/);
-  const matches = destinations.filter(page => {
-    const text = `${page.label} ${page.group} ${page.description} ${page.alias ?? ''}`.toLocaleLowerCase();
+  const groups = grouped(items.filter(item => {
+    const text = `${item.label} ${item.group} ${item.description} ${item.alias ?? ''}`.toLocaleLowerCase();
     return terms.every(term => text.includes(term));
-  });
+  }));
+  const matches = groups.flatMap(group => group.members);
   const highlighted = matches[index];
-  const optionId = (id: Page) => `${listId}-${id}`;
+  const optionId = (key: string) => `${listId}-${key}`;
+  const highlightedKey = highlighted?.key;
 
   useEffect(() => {
-    if (highlighted) document.getElementById(`${listId}-${highlighted.id}`)?.scrollIntoView?.({ block: 'nearest' });
-  }, [highlighted, listId]);
+    if (highlightedKey) document.getElementById(`${listId}-${highlightedKey}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [highlightedKey, listId]);
 
-  return <Modal open onClose={onClose} title="화면 찾기" subtitle="화면 이름이나 작업을 검색해 바로 이동하세요." initialFocus={input}
+  return <Modal open onClose={onClose} title="화면 찾기" initialFocus={input}
     footer={<div className="finder-keys"><span><kbd><ArrowUp size={12}/></kbd><kbd><ArrowDown size={12}/></kbd> 선택</span><span><kbd><CornerDownLeft size={12}/></kbd> 열기</span><span><kbd>Esc</kbd> 닫기</span></div>}>
     <div className="finder-search">
-      <Search size={19} aria-hidden="true" />
-      <input ref={input} value={query} autoComplete="off" spellCheck={false} placeholder="예: 파일 업로드, 청킹, 모델" role="combobox" aria-label="화면 검색"
-        aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={highlighted && optionId(highlighted.id)}
+      <Search size={18} aria-hidden="true" />
+      <input ref={input} value={query} autoComplete="off" spellCheck={false} placeholder="예: 파일 업로드, 청킹, 초기화" role="combobox" aria-label="화면 검색"
+        aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={highlighted && optionId(highlighted.key)}
         onChange={event => { setQuery(event.target.value); setIndex(0); }}
         onKeyDown={event => {
           if (!matches.length || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -50,18 +54,29 @@ export function WorkspaceFinder({ destinations, current, onClose, onNavigate }: 
             setIndex((index + direction + matches.length) % matches.length);
           } else if (event.key === 'Enter' && highlighted) {
             event.preventDefault();
-            onNavigate(highlighted.id);
+            highlighted.select();
           }
         }} />
     </div>
-    <ul id={listId} role="listbox" aria-label="이동할 화면" className="finder-list">
-      {matches.map(({ id, label, group, description, icon: Icon }, position) => <li key={id} id={optionId(id)} role="option"
-        aria-selected={position === index} onMouseDown={event => event.preventDefault()} onClick={() => onNavigate(id)}>
-        <span className="finder-icon"><Icon size={17} aria-hidden="true" /></span>
-        <span className="finder-text"><strong>{label}</strong><small>{description}</small></span>
-        <span className="finder-group">{id === current ? '현재 화면' : group}</span><ArrowRight size={15} aria-hidden="true" />
-      </li>)}
-    </ul>
+    <div id={listId} role="listbox" aria-label="이동할 화면" className="finder-list">
+      {groups.map((group, order) => <div key={group.name} className="finder-section" role="presentation">
+        <div id={`${listId}-group-${order}`} className="finder-heading" aria-hidden="true">{group.name}</div>
+        <div role="group" aria-labelledby={`${listId}-group-${order}`}>
+          {group.members.map(item => {
+            const position = matches.indexOf(item), Icon = item.icon, selected = position === index;
+            // 마우스가 실제로 움직일 때만 선택을 옮긴다. 키보드 이동으로 목록이 스크롤돼 줄이 포인터 밑을 지나가도 선택이 튀지 않는다.
+            return <div key={item.key} id={optionId(item.key)} role="option" aria-selected={selected} className="finder-option"
+              onMouseMove={() => { if (!selected) setIndex(position); }} onMouseDown={event => event.preventDefault()} onClick={item.select}>
+              <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
+              <span className="finder-label">{item.label}</span>
+              <span className="finder-description">{item.description}</span>
+              {item.current && <span className="finder-current">현재 화면</span>}
+              <CornerDownLeft className="finder-enter" size={14} aria-hidden="true" />
+            </div>;
+          })}
+        </div>
+      </div>)}
+    </div>
     {!matches.length && <p className="finder-empty" role="status">일치하는 화면이 없습니다. 다른 검색어를 입력해 보세요.</p>}
   </Modal>;
 }
