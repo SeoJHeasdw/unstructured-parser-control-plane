@@ -302,3 +302,26 @@ def test_real_docling_workbook_merged_columns_appear_once(tmp_path):
     ]
     rows = {loc.row: parsed.markdown.split("\n")[loc.start_line - 1] for loc in parsed.locations if loc.sheet == "A"}
     assert "42.5" in rows[3] and "냉동고 온도 기록 확인" in rows[2]  # 원문 위치는 그대로 같은 행을 가리킨다
+
+
+def test_real_docling_title_taken_out_of_the_table_keeps_its_sheet_cell(tmp_path):
+    pytest.importorskip("docling.document_converter")
+    from openpyxl import Workbook
+    from app.adapters.docling import DoclingAdapter
+    from app.source_text import read_source
+    from app.verify import verify
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "A"
+    for row in [["점검표 2026", None, None], ["번호", "내용", "판정"], [1, "■ 2구간", "-"]]:
+        sheet.append(row)
+    sheet.merge_cells("A1:C1")
+    path = tmp_path / "제목.xlsx"
+    book.save(path)
+    parsed = DoclingAdapter(Settings(tmp_path)).parse(path, "XLSX")
+    lines = parsed.markdown.split("\n")
+    title = next(loc for loc in parsed.locations if loc.row == 1)
+    assert lines[title.start_line - 1] == "점검표 2026" and (title.sheet, title.column, title.columns) == ("A", 1, 3)
+    source = read_source(path, "XLSX", Settings(runtime_dir=tmp_path / "rt"))
+    locations = [loc.model_dump(exclude_none=True) for loc in parsed.locations]
+    assert verify(source, parsed.markdown, locations, parsed.parser, "XLSX")["spots"] == []

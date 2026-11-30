@@ -377,6 +377,7 @@ def test_a_failed_reprocess_keeps_the_old_verdict_apart_from_current_counts(tmp_
         doc_id = client.post("/api/live/documents", files={"file": ("kr.csv", "항목,값\n압력,17\n".encode("cp949"))}).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process", json={"encoding": "cp949"})
         _wait(client, doc_id)
+        client.get(f"/api/live/documents/{doc_id}/verify")  # 대조는 파싱 뒤 따로 돈다: 조회로 그 자리에서 끝낸다
         assert client.get("/api/live/qc-summary").json()["states"]["pass_candidate"] == 1
         client.post(f"/api/live/documents/{doc_id}/process", json={"encoding": "utf-8"})
         doc = _wait(client, doc_id)

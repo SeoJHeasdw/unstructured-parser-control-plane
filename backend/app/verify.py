@@ -79,6 +79,16 @@ def result_plain(line: str) -> str:
     return html.unescape(text)
 
 
+def cell_plain(text: str) -> str:
+    """표 칸 하나의 글. 줄 앞 Markdown 표시(목록 기호·제목·인용·구분선)는 칸 안에서 글자 그대로다('■ 2구간', '-', '# 1')."""
+    text = _HTML_COMMENT.sub(" ", text)
+    text = _BR.sub(" ", text)
+    text = _LINK.sub(r"\1", text)
+    text = _EMPHASIS.sub("", text)
+    text = _ESCAPE.sub(r"\1", text)
+    return html.unescape(text)
+
+
 def source_plain(line: str) -> str:
     return _BULLET.sub("", line)
 
@@ -104,7 +114,7 @@ def _cells(raw: str) -> list[str]:
         parts = parts[1:]
     if parts and not parts[-1].strip():
         parts = parts[:-1]
-    return [compact(result_plain(part)) for part in parts]
+    return [compact(cell_plain(part)) for part in parts]
 
 
 def _column_index(cell: str) -> int:

@@ -28,7 +28,7 @@ def markdown_parts(document, markdown: str):
 
 
 def markdown_locations(document, markdown: str, extension: str, parts=None) -> list[ResultLocation]:
-    """PDF·PPTX는 쪽(슬라이드) 번호, XLSX·XLSM 표는 시트·행·열."""
+    """PDF·PPTX는 쪽(슬라이드) 번호, XLSX·XLSM 표와 표 밖 한 줄 글은 시트·행·열."""
     from docling_core.types.doc.document import TableItem
 
     parts = parts if parts is not None else markdown_parts(document, markdown)
@@ -48,6 +48,10 @@ def markdown_locations(document, markdown: str, extension: str, parts=None) -> l
         elif any(isinstance(item, TableItem) for item in items):
             # 한 시트에 표가 여럿이면(빈 행으로 나뉜 블록, 따로 떨어진 병합 비고 행) 직렬화기가 시트 묶음 하나로 낸다.
             locations.extend(_grouped_tables(document, [item for item in items if isinstance(item, TableItem)], text_lines, line))
+            if extension in ("XLSX", "XLSM"):
+                locations.extend(_sheet_texts(document, [item for item in items if not isinstance(item, TableItem)], text_lines, line))
+        elif extension in ("XLSX", "XLSM"):
+            locations.extend(_sheet_texts(document, items, text_lines, line))
     return locations
 
 
@@ -105,6 +109,33 @@ def _pdf_spans(items, text: str, lines: list[str], first_line: int) -> list[Resu
                                                  start_offset=len(lines[index][:lo].encode("utf-16-le")) // 2,
                                                  end_offset=len(lines[index][:hi].encode("utf-16-le")) // 2))
     return result
+
+
+def _sheet_texts(document, items, lines: list[str], first_line: int) -> list[ResultLocation]:
+    """시트 조각 안의 표 밖 글 줄을 그 글 항목과 짝지어 시트 칸 위치를 단다(같은 글이면 앞 줄부터)."""
+    used: set[int] = set()
+    located = []
+    for item in items:
+        text = (getattr(item, "text", "") or "").strip()
+        index = next((i for i, line in enumerate(lines) if i not in used and text and line.strip() == text), None)
+        if index is not None:
+            used.add(index)
+            located.extend(_worksheet_text(document, item, first_line + index))
+    return located
+
+
+def _worksheet_text(document, item, line: int) -> list[ResultLocation]:
+    """시트의 표 밖 한 줄 글. Docling은 표 맨 위 전체 너비 병합 행 같은 글도 시트 칸 좌표(bbox)를 남긴다."""
+    if len(getattr(item, "prov", None) or []) != 1 or item.parent is None:
+        return []
+    sheet = item.parent.resolve(document)
+    if getattr(sheet, "label", None) != "sheet" or not sheet.name:
+        return []
+    box = item.prov[0].bbox
+    if box.coord_origin != "TOPLEFT" or not all(float(v).is_integer() for v in (box.l, box.t, box.r, box.b)) or box.r <= box.l:
+        return []
+    return [ResultLocation(start_line=line, end_line=line, sheet=sheet.name, row=int(box.t) + 1, column=int(box.l) + 1,
+                           columns=int(box.r) - int(box.l))]
 
 
 def _worksheet_rows(document, table, lines: list[str], start_line: int) -> list[ResultLocation]:

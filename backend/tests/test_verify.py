@@ -159,6 +159,20 @@ def test_two_changed_cells_in_one_sheet_row_are_two_findings():
     assert sorted((s["cell"], s["severity"]) for s in result["spots"]) == [("B2", "medium"), ("C2", "high")]
 
 
+def test_cell_values_that_look_like_markdown_markers_are_kept_in_table_cells():
+    """'■ 2구간'·'-'·'# 1'·'> 주의'는 칸 안에서 원본 글자다. 칸마다 목록 기호를 지우면 '다름'·'없음'으로 잘못 올랐다."""
+    cells = [("A2", "■ 2구간"), ("B2", "-"), ("C2", "# 1"), ("D2", "> 주의")]
+    sheet = SourceUnit(key="sheet:기록", label="시트 기록", sheet="기록", lines=[
+        SourceLine(text=" · ".join(v for _, v in cells), ref="2행", row=2, cells=[{"cell": c, "value": v, "alts": []} for c, v in cells])])
+    markdown = "## 시트: 기록\n| ■ 2구간 | -    | # 1 | > 주의 |"
+    result = verify(SourceText("XLSX", "test", [sheet]), markdown, [{"start_line": 2, "end_line": 2, "sheet": "기록", "row": 2}], "docling", "XLSX")
+    assert result["spots"] == []
+    changed = verify(SourceText("XLSX", "test", [sheet]), markdown.replace("■ 2구간", "2구간"),
+                     [{"start_line": 2, "end_line": 2, "sheet": "기록", "row": 2}], "docling", "XLSX")
+    assert [(s["kind"], s["cell"]) for s in changed["spots"]] == [("cell_changed", "A2")]  # 기호가 실제로 빠지면 잡는다
+    assert result_plain("- 목록 항목") == "목록 항목"  # 표 밖 줄의 목록 기호는 그대로 뺀다
+
+
 def test_supplement_section_counts_as_present_and_image_ocr_lines_are_spotted():
     source = SourceText("PPTX", "test", [_unit("p1", "슬라이드 1", ["분기 지표 검토", "글상자 메모: 담당 확인"], page=1)])
     markdown = "\n".join(["분기 지표 검토", "", "<!-- docops:supplement -->", "## 보충 추출: 파서 결과에 없던 원본 글자", "",
