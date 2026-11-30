@@ -11,6 +11,12 @@
 
 [인수인계와 실행 안내](HANDOFF_AND_RUNBOOK.md) 앞부분에 쌓여 있던 세션별 기록을 2026-11-27에 그대로 옮겼다(최신이 위).
 
+### 2026-11-30 (밤, 덧붙임) setup의 PDF 모델 받기를 기본에서 뺌
+
+- **요청(사용자):** 고객사 PC는 huggingface.co가 막혀 있으니 setup에서 모델을 뺄까. 결정 기록: [결정](DECISIONS.md) 'setup은 PDF 모델을 기본으로 받지 않는다'.
+- **고친 것:** `setup --fetch-models`일 때만 `check_local.py --fetch-models`(접속 확인·받기), 기본은 접속하지 않고 모델이 없으면 `level: info` 항목 → 요약 `[안내]`(문제 수에서 뺌), `run` 시작 문구도 `[안내]`. `--fetch-models`는 `--lite`·`--offline`·`--models`와 함께 쓰면 멈춤, `run`에는 없음. `setup.cmd --help`·`setup.sh`·README·백엔드 README·AGENTS.md.
+- **검증:** `test_console`(기본은 `--fetch-models` 없음, 붙이면 넘김, 같이 못 쓰는 옵션 3가지, `[안내]` 요약), `test_model_bundle`(받지 않을 때 접속하지 않고 안내만).
+
 ### 2026-11-30 (밤, 끝) 자동 대조 오탐 셋과 불안정한 테스트
 
 - **요청(사용자):** 병합·체크박스 재현에서 본 대조 오탐과 가끔 실패하는 테스트를 모두 고치고 main에.

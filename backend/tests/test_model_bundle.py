@@ -171,6 +171,15 @@ def test_blocked_hub_skips_download_and_points_to_bundle(tmp_path, monkeypatch):
     assert "https://mirror.example/hf" in item["problem"] and "--models" in item["fix"] and item["missing"]
 
 
+def test_without_fetch_setup_does_not_contact_the_hub_and_only_notes_it(tmp_path, monkeypatch):
+    monkeypatch.delenv("DOCOPS_DOCLING_ARTIFACTS", raising=False)
+    monkeypatch.delenv("DOCLING_ARTIFACTS_PATH", raising=False)
+    monkeypatch.setattr(check_local, "hub_blocked", lambda endpoint: pytest.fail("must not contact the hub"))
+    monkeypatch.setattr(check_local.subprocess, "run", lambda *a, **k: pytest.fail("download must not start"))
+    item = check_local.ensure_models(Settings(tmp_path, docling_artifacts=tmp_path / "empty"), fetch=False)
+    assert item["level"] == "info" and "--fetch-models" in item["fix"] and "--models" in item["fix"] and item["missing"]
+
+
 def test_bundle_is_installed_into_the_folder_the_console_uses(bundle, tmp_path, monkeypatch):
     _, output, _ = bundle
     target = tmp_path / "custom-models"

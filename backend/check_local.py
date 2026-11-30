@@ -1,7 +1,7 @@
 """설치 확인. setup이 마지막에 부른다.
 
 화면 빌드와 예시 데이터, (전체 모드) Docling과 PDF 모델, 임시 저장소에서 합성 한글 CSV 파싱·청킹을 본다.
-기존 문서함에는 아무것도 남기지 않는다. --fetch-models면 빠진 PDF 모델을 docling-tools로 받는다.
+기존 문서함에는 아무것도 남기지 않는다. --fetch-models를 줄 때만 빠진 PDF 모델을 docling-tools로 받는다(setup --fetch-models).
 받기 전에 huggingface.co(또는 HF_ENDPOINT로 지정한 사내 미러)에 접속되는지 10초 안에 확인하고, 막혀 있으면 받지 않는다.
 --models-from <ZIP 또는 폴더>면 받지 않고 그 묶음을 검증해 설치한다(app/model_bundle.py, huggingface.co가 막힌 PC용).
 받지 못해도 경고만 남기고 계속한다(PDF는 글자 층만 읽고 나머지는 그대로 된다). 파싱 중에는 모델을 받지 않는다.
@@ -125,9 +125,12 @@ def ensure_models(settings: Settings, fetch: bool, bundle: Path | None = None) -
     elif tried:
         problem = f"받지 못했습니다({endpoint})"
         fix = f"{endpoint} 에 접속되는 상태에서 setup을 다시 실행하거나, {BUNDLE_FIX}"
-    else:
-        problem = "설치 묶음에 들어 있지 않습니다"
-        fix = f"모델 포함 ZIP(--with-docling-models)을 쓰거나, {BUNDLE_FIX}"
+    else:  # 받으라고 하지 않았다: 일부러 넣지 않은 것이라 '준비 안 됨'이 아니라 안내로 둔다
+        item = {"item": "PDF 모델", "level": "info", "problem": "넣지 않았습니다(setup은 기본으로 모델을 받지 않음)",
+                "effect": "PDF는 레이아웃·표 모델 없이 글자 층만 읽습니다(표 구조 없음, 스캔 쪽은 OCR 모델 필요). Office·텍스트는 그대로 됩니다",
+                "fix": f"huggingface.co 에 접속되는 PC는 {SETUP} --fetch-models, 막힌 PC는 {BUNDLE_FIX}", "missing": missing}
+        print(f"[안내] PDF 모델: {item['problem']}. {item['effect']}")
+        return item
     item = {"item": "PDF 모델", "problem": problem, "effect": "PDF는 레이아웃·표 모델 없이 글자 층만 읽습니다(표 구조 없음, 스캔 쪽은 OCR 모델 필요). Office·텍스트는 그대로 됩니다",
             "fix": fix, "missing": missing}
     print(f"[주의] PDF 모델: {problem}. {item['effect']}")

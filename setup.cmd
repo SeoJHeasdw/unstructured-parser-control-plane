@@ -44,10 +44,12 @@ if "%~1"=="" pause
 exit /b 1
 
 :help
-echo Usage: setup.cmd [--lite] [--offline] [--models ZIP]
+echo Usage: setup.cmd [--lite] [--offline] [--fetch-models ^| --models ZIP]
 echo   default       full mode: Docling PDF/Office parsing, Python 3.12
 echo   --lite        no Docling: TXT/CSV/MD/LOG only, Python 3.12-3.15
 echo   --offline     prepared Windows ZIP: use only the bundled wheels and screen
+echo   PDF models (layout/table) are not downloaded by default. Without them PDFs are read from the text layer only.
+echo   --fetch-models  download the PDF models from huggingface.co (or the HF_ENDPOINT mirror)
 echo   --models ZIP  huggingface.co blocked: install PDF models from a ZIP made on another PC
 echo                 (python scripts\prepare-offline.py --models-only)
 echo Run setup.cmd again after updating the code. Start the console with run.cmd.

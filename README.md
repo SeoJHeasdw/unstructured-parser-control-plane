@@ -25,7 +25,7 @@ setup.cmd
 
 1. Python 가상환경 `backend\.venv`를 만들고 패키지를 설치합니다(Docling 포함).
 2. 화면을 빌드하고, `.env`가 없으면 `.env.example`로 만듭니다.
-3. PDF 모델(레이아웃·표)을 받습니다. `huggingface.co`에 접속해야 합니다. 받기 전에 10초 안에 접속되는지 확인하고, 막혀 있으면 받지 않고 원인을 한 줄로 알려 줍니다. 받지 못해도 설치는 계속합니다. 이 경우 PDF는 레이아웃·표 모델 없이 **글자 층만** 읽습니다(아래 '파싱' 참고). 받지 못한 것은 **setup 마지막 요약에 `[주의]`로 다시 표시**되고, `run`을 띄울 때도 한 줄로 알려 줍니다. `huggingface.co`가 막힌 PC는 [아래 절](#huggingfaceco가-막힌-pc-pdf-모델-zip으로-옮기기)처럼 다른 PC에서 만든 모델 ZIP으로 설치합니다.
+3. PDF 모델(레이아웃·표)은 **기본으로 받지 않습니다**(2026-11-30부터, `huggingface.co`에 가지 않음). 모델이 없으면 PDF는 레이아웃·표 모델 없이 **글자 층만** 읽습니다(아래 '파싱' 참고). setup 요약과 `run` 시작에 `[안내]` 한 줄로 알려 줍니다. 모델이 필요하면 `huggingface.co`에 접속되는 PC는 `setup.cmd --fetch-models`, 막힌 PC는 [아래 절](#huggingfaceco가-막힌-pc-pdf-모델-zip으로-옮기기)처럼 다른 PC에서 만든 모델 ZIP으로 설치합니다. 이미 받아 둔 모델은 그대로 씁니다.
 4. 합성 CSV로 파싱과 청킹을 시험합니다. 시험은 임시 저장소에서 하므로 문서함에는 아무것도 남지 않습니다.
 
 **3. 실행: 매번**
@@ -63,6 +63,7 @@ reset.cmd
 | setup | (없음) | **전체 모드.** Docling을 넣어 PDF·DOCX·DOCM·PPTX·XLSX·XLSM·HTM·MHT와 TXT·CSV·MD·LOG·EML·MSG를 모두 파싱합니다. Python 3.12가 필요합니다. |
 | setup | `--lite` | **가벼운 모드.** Docling 없이 TXT·CSV·MD·LOG만 파싱합니다. Python 3.12~3.15에서 되며, 화면만 볼 때나 3.12가 없는 PC용입니다. |
 | setup | `--offline` | 준비된 ZIP에 든 휠과 화면 빌드만 씁니다(네트워크 없음). |
+| setup | `--fetch-models` | 빠진 PDF 모델을 `huggingface.co`(또는 `.env`의 `HF_ENDPOINT` 사내 미러)에서 받습니다. 받기 전에 10초 안에 접속되는지 확인하고, 막혀 있으면 받지 않고 `[주의]`로 알립니다. 전체 모드에서만 씁니다. |
 | setup | `--models <ZIP>` | PDF 모델을 받지 않고, 다른 PC에서 만든 모델 ZIP(또는 모델 폴더)을 검증해 설치합니다. `huggingface.co`가 막힌 PC용입니다. |
 | run | `8010` | 시작 포트를 지정합니다(기본 8000). 쓰는 중이면 다음 빈 포트로 넘어가며 최대 20개까지 찾습니다. |
 | run | `--no-browser` | 브라우저를 열지 않습니다. |
@@ -75,9 +76,9 @@ reset.cmd
 
 ## huggingface.co가 막힌 PC: PDF 모델 ZIP으로 옮기기
 
-PDF 파싱에 쓰는 Docling 레이아웃·표 모델은 `huggingface.co`에서 받습니다. PyPI·npm은 열려 있어도 `huggingface.co`만 막힌 PC에서는 setup 요약에 `[주의] PDF 모델: https://huggingface.co 에 접속되지 않습니다(…)`가 뜹니다. DOCX·PPTX·XLSX·XLSM·텍스트 파싱은 모델이 없어도 됩니다.
+PDF 파싱에 쓰는 Docling 레이아웃·표 모델은 `huggingface.co`에서 받습니다(`setup --fetch-models`). PyPI·npm은 열려 있어도 `huggingface.co`만 막힌 PC에서는 받을 수 없으니 아래처럼 옮깁니다. 기본 setup은 모델을 받으러 가지 않으므로 막힌 PC에서도 기다리거나 `[주의]`가 뜨지 않습니다. DOCX·PPTX·XLSX·XLSM·텍스트 파싱은 모델이 없어도 됩니다.
 
-**1. `huggingface.co`에 접속되는 PC에서 모델 ZIP 만들기** (이 프로젝트를 setup한 PC. 모델은 setup 때 받아 둡니다)
+**1. `huggingface.co`에 접속되는 PC에서 모델 ZIP 만들기** (이 프로젝트를 setup한 PC. 모델은 먼저 `setup --fetch-models`로 받아 둡니다)
 
 ```cmd
 backend\.venv\Scripts\python.exe scripts\prepare-offline.py --models-only
@@ -177,7 +178,7 @@ setup.cmd --models C:\경로\docling-pdf-models.zip
 | reset이 `확인 입력을 받을 수 없는 창입니다` 로 멈춤 | Git Bash 창 등에서는 `yes` 입력을 받지 못합니다. `reset.cmd`를 명령 프롬프트에서 실행하거나 `--yes`를 붙입니다. |
 | `Docling(PDF·Office 파싱)에는 Python 3.12가 필요합니다` | Python 3.12를 설치하고 새 터미널에서 다시 실행합니다. 당장 화면만 띄우려면 `setup.cmd --lite`를 씁니다. |
 | `backend/.venv 는 Python 3.13 입니다` | 예전에 다른 버전으로 만든 환경입니다. `backend\.venv` 이름을 바꾸고(예: `.venv-py313`) setup을 다시 실행합니다. |
-| setup 요약에 `[주의] PDF 모델`이 뜸, 또는 PDF 결과에 `글자 층만 읽었습니다` 경고 | `huggingface.co`가 막혀 있으면(요약에 `접속되지 않습니다`) 다른 PC에서 만든 모델 ZIP을 `setup.cmd --models <ZIP>`으로 설치합니다([위 절](#huggingfaceco가-막힌-pc-pdf-모델-zip으로-옮기기)). 접속되는 PC라면 setup을 다시 실행합니다. 다른 위치의 모델 폴더를 쓰려면 `.env`의 `DOCOPS_DOCLING_ARTIFACTS`로 지정합니다. |
+| setup 요약·`run` 시작에 `[안내] PDF 모델`이 뜸, 또는 PDF 결과에 `글자 층만 읽었습니다` 경고 | PDF 모델 없이 쓰는 중이라는 안내입니다(기본). 모델을 쓰려면 `huggingface.co`에 접속되는 PC는 `setup.cmd --fetch-models`, 막힌 PC는 다른 PC에서 만든 모델 ZIP을 `setup.cmd --models <ZIP>`으로 설치합니다([위 절](#huggingfaceco가-막힌-pc-pdf-모델-zip으로-옮기기)). `--fetch-models`에서 `[주의] … 접속되지 않습니다`가 뜨면 막힌 PC입니다. 다른 위치의 모델 폴더를 쓰려면 `.env`의 `DOCOPS_DOCLING_ARTIFACTS`로 지정합니다. |
 | `setup --models` 가 `내용이 다른 모델 파일이 이미 있어` 멈춤 | 설치 위치에 다른 버전의 모델이 있습니다. 콘솔은 그 파일을 지우지 않습니다. 직접 옮기거나 지운 뒤 다시 실행하거나, `.env`의 `DOCOPS_DOCLING_ARTIFACTS`로 빈 폴더를 지정합니다. |
 | 인증서 오류(`UNABLE_TO_VERIFY_LEAF_SIGNATURE`, pip SSL) | npm은 `NODE_EXTRA_CA_CERTS=<사내 루트 CA 파일>`(Node 22.15 이상이면 `NODE_OPTIONS=--use-system-ca`도 가능), pip는 `PIP_CERT=<같은 파일>`을 설정합니다. |
 | 사내 패키지 미러를 써야 함 | `npm_config_registry`와 `PIP_INDEX_URL`을 설정합니다. |
@@ -191,7 +192,7 @@ setup.cmd --models C:\경로\docling-pdf-models.zip
 
 | 만드는 명령 | 결과 ZIP | 대상 PC에서 설치 |
 |---|---|---|
-| `py -3.12 scripts\prepare-offline.py --with-docling-models` (권장, 이 PC에서 먼저 setup으로 모델을 받아 둠) | `…-windows-docling-models.zip`: Docling·PDF 모델 포함 | `setup.cmd --offline` |
+| `py -3.12 scripts\prepare-offline.py --with-docling-models` (권장, 이 PC에서 먼저 `setup --fetch-models`로 모델을 받아 둠) | `…-windows-docling-models.zip`: Docling·PDF 모델 포함 | `setup.cmd --offline` |
 | `py -3.12 scripts\prepare-offline.py --with-docling` | `…-windows-docling.zip`: Docling 포함, PDF 모델 제외 | `setup.cmd --offline` |
 | `py -3.12 scripts\prepare-offline.py` | `…-windows.zip`: 기본 묶음, Docling 없음 | `setup.cmd --offline --lite` |
 

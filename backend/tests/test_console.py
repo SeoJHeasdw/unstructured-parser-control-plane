@@ -114,7 +114,20 @@ def test_setup_passes_bundle_to_check_instead_of_downloading(project, monkeypatc
     assert ["python", "docops.py", "init-workspace", str(project / "OpenCode")] in commands
     assert commands[-1][-3:] == ["--docling", "--models-from", str(bundle.resolve())]
     console.setup(console.parse_args(["setup"]))
+    assert commands[-1][-1] == "--docling"  # 기본은 huggingface.co에 가지 않는다
+    console.setup(console.parse_args(["setup", "--fetch-models"]))
     assert commands[-1][-2:] == ["--docling", "--fetch-models"]
+
+
+@pytest.mark.parametrize("extra", [["--lite"], ["--offline"], ["--models", "models.zip"]])
+def test_fetch_models_is_only_for_online_full_setup(project, monkeypatch, tmp_path, extra):
+    (tmp_path / "models.zip").write_bytes(b"PK")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(console, "ensure_python", lambda full, offline: pytest.fail("must stop before installing"))
+    with pytest.raises(console.SetupError, match="--fetch-models"):
+        console.setup(console.parse_args(["setup", "--fetch-models", *extra]))
+    with pytest.raises(console.SetupError, match="--fetch-models"):
+        console.parse_args(["run", "--fetch-models"])
 
 
 def test_full_mode_without_python_312_points_to_lite(project, monkeypatch):
@@ -230,6 +243,13 @@ def test_summary_repeats_what_was_not_installed():
     last = text.strip().splitlines()
     assert "[주의]" in text and "1건" in text and "PDF 모델: 받지 못했습니다" in text and "해결: setup을 다시 실행" in text
     assert last[-2].startswith("이제 ") and "[ok]" not in text
+
+
+def test_skipped_pdf_models_are_a_note_not_a_problem():
+    text = console.summary(True, [{"item": "PDF 모델", "level": "info", "problem": "넣지 않았습니다(setup은 기본으로 모델을 받지 않음)",
+                                   "effect": "PDF는 글자 층만 읽습니다", "fix": "setup --fetch-models"}])
+    assert "[ok] 설치 완료" in text and "[주의]" not in text
+    assert "[안내] PDF 모델: 넣지 않았습니다" in text and "넣으려면: setup --fetch-models" in text
 
 
 def test_summary_when_everything_is_ready():

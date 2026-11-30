@@ -2,11 +2,12 @@
 
 사람은 setup.cmd / run.cmd / reset.cmd (macOS·Linux·Git Bash는 ./setup.sh / ./run.sh / ./reset.sh)만 쓴다. 래퍼는 Python을 찾아 이 파일을 부른다.
 
-setup  backend/.venv, Python 패키지, 화면 빌드, .env, PDF 모델, 자체 점검. 네트워크를 쓴다(--offline이면 묶음 안의 파일만).
+setup  backend/.venv, Python 패키지, 화면 빌드, .env, 자체 점검. 네트워크를 쓴다(--offline이면 묶음 안의 파일만).
        기본은 Docling(PDF·Office 파싱)까지 넣는 전체 모드(Python 3.12). --lite는 Docling 없이 TXT·CSV·MD·LOG만(3.12~3.15).
-       PDF 모델은 huggingface.co에서 받는다. 막힌 PC는 다른 PC에서 만든 모델 ZIP을 --models <ZIP 또는 폴더>로 넣는다.
+       PDF 모델(레이아웃·표)은 기본으로 받지 않는다(없으면 PDF는 글자 층만 읽는다). 받으려면 --fetch-models(huggingface.co),
+       막힌 PC는 다른 PC에서 만든 모델 ZIP을 --models <ZIP 또는 폴더>로 넣는다.
        끝나면 backend/.venv/docops-setup.json에 모드와 설치 기준(잠금 파일 지문)을 남기고,
-       설치되지 않은 것(예: 받지 못한 PDF 모델)을 마지막 요약에 다시 보여 준다.
+       설치되지 않은 것(주의)과 일부러 넣지 않은 것(안내)을 마지막 요약에 다시 보여 준다.
        화면을 빌드하면 frontend/dist/docops-build.json에 그 빌드를 만든 화면 소스의 파일별 지문을 남긴다.
        기록이 없거나 지금 소스와 다른 빌드(예: 이전 실행기가 남긴 것)는 쓰지 않고 다시 빌드한다.
 run    그 기록들과 지금 코드가 맞는지만 확인하고 서버를 띄운다. 설치하지 않고 네트워크도 쓰지 않는다.
@@ -475,6 +476,8 @@ def model_bundle(value, full):
 def setup(args):
     full = not args.lite
     bundle = model_bundle(args.models, full)  # 오래 걸리는 설치 전에 경로부터 확인한다.
+    if args.fetch_models and (not full or bundle is not None or args.offline):
+        raise SetupError("--fetch-models 는 전체 모드에서 인터넷으로 받을 때만 씁니다(--lite·--offline·--models 와 함께 쓸 수 없음).")
     say("모드: " + ("전체 (Docling: PDF·DOCX·DOCM·PPTX·XLSX·XLSM·HTM·MHT 파싱 포함)" if full else "lite (Docling 없음: TXT·CSV·MD·LOG만)"))
     # 실행 중에 패키지를 바꾸면 Windows에서는 파일 잠금으로 설치가 중간에 깨진다.
     folder, port = data_folder_in_use(), running_console()
@@ -495,7 +498,7 @@ def setup(args):
         report = Path(temp) / "check.json"
         check = [python, "check_local.py", "--report", report]
         if full:
-            check += ["--docling"] + (["--models-from", bundle] if bundle else [] if args.offline else ["--fetch-models"])
+            check += ["--docling"] + (["--models-from", bundle] if bundle else ["--fetch-models"] if args.fetch_models else [])
         try:
             run(check, cwd=BACKEND, timeout=3600)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
@@ -513,14 +516,19 @@ def summary(full, warnings):
     """setup의 마지막 몇 줄. 설치되지 않은 것이 있으면 여기서 다시 보여 준다(중간 로그는 지나가 버린다)."""
     mode = "전체 (Docling: PDF·DOCX·DOCM·PPTX·XLSX·XLSM·HTM·MHT 파싱 포함)" if full else "lite (Docling 없음: PDF·Office 파싱 안 함)"
     lines = ["", "=" * 72]
-    if warnings:
-        lines.append(f"[주의] 설치는 끝났지만 준비되지 않은 것이 {len(warnings)}건 있습니다. 모드: {mode}")
-        for item in warnings:
+    problems = [item for item in warnings if item.get("level") != "info"]
+    if problems:
+        lines.append(f"[주의] 설치는 끝났지만 준비되지 않은 것이 {len(problems)}건 있습니다. 모드: {mode}")
+        for item in problems:
             lines += [f"  - {item.get('item')}: {item.get('problem')}",
                       f"    영향: {item.get('effect')}",
                       f"    해결: {item.get('fix')}"]
     else:
         lines.append(f"[ok] 설치 완료. 모드: {mode}")
+    for item in warnings:
+        if item.get("level") == "info":
+            lines += [f"[안내] {item.get('item')}: {item.get('problem')}. {item.get('effect')}",
+                      f"       넣으려면: {item.get('fix')}"]
     lines += [f"이제 {'run.cmd' if WINDOWS else './run.sh'} 로 실행하세요.", "=" * 72]
     return "\n".join(lines)
 
@@ -745,7 +753,7 @@ def reset(args):
 
 # ---------------------------------------------------------------- 명령줄
 
-SETUP_ONLY = {"--lite", "--offline", "--models"}
+SETUP_ONLY = {"--lite", "--offline", "--models", "--fetch-models"}
 
 
 def parse_args(argv=None):
@@ -759,6 +767,8 @@ def parse_args(argv=None):
     setup_parser.add_argument("--lite", action="store_true",
                               help="Docling 없이 설치: TXT·CSV·MD·LOG만, Python 3.12~3.15")
     setup_parser.add_argument("--offline", action="store_true", help="준비된 ZIP 안의 휠과 화면 빌드만 사용")
+    setup_parser.add_argument("--fetch-models", action="store_true",
+                              help="빠진 PDF 모델(레이아웃·표)을 huggingface.co(또는 HF_ENDPOINT 사내 미러)에서 받기. 기본은 받지 않음")
     setup_parser.add_argument("--models", metavar="ZIP", help="PDF 모델을 받지 않고 이 ZIP(또는 폴더)에서 검증해 설치. "
                               "huggingface.co가 막힌 PC용. ZIP은 다른 PC에서 prepare-offline.py --models-only 로 만든다")
     run_parser = commands.add_parser("run", help="서버 실행 (설치하지 않음)")

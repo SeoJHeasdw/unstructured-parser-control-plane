@@ -12,7 +12,7 @@ pip install -r requirements.lock.txt   # 정확한 버전(권장). 범위 지정
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-보통은 루트의 `setup.cmd`·`setup.sh`가 이 과정을 대신하며, 기본 모드에서 Docling과 PDF 모델까지 같은 `.venv`에 준비합니다(`--lite`는 Docling 제외). 실행은 `run.cmd`·`run.sh`입니다. 아래는 손으로 설치하는 방법입니다. 기본 잠금 파일만으로 TXT, CSV, MD, LOG를 파이썬 표준 라이브러리로 읽습니다. PDF·Office에는 Docling을 추가로 설치합니다(Python 3.12).
+보통은 루트의 `setup.cmd`·`setup.sh`가 이 과정을 대신하며, 기본 모드에서 Docling까지 같은 `.venv`에 준비합니다(`--lite`는 Docling 제외). PDF 모델은 `--fetch-models`(huggingface.co)나 `--models <ZIP>`을 줄 때만 넣습니다. 실행은 `run.cmd`·`run.sh`입니다. 아래는 손으로 설치하는 방법입니다. 기본 잠금 파일만으로 TXT, CSV, MD, LOG를 파이썬 표준 라이브러리로 읽습니다. PDF·Office에는 Docling을 추가로 설치합니다(Python 3.12).
 
 ```bash
 pip install -r requirements-docling.lock.txt   # Windows 포함 정확한 버전
@@ -24,7 +24,7 @@ pip install -r requirements-docling.lock.txt   # Windows 포함 정확한 버전
 export DOCOPS_DOCLING_ARTIFACTS=/path/to/prepared/models
 ```
 
-`huggingface.co`가 막힌 PC는 모델을 받을 수 없습니다(2026-11-25 고객사 PC에서 확인). 접속되는 PC에서 `scripts/prepare-offline.py --models-only`로 모델 ZIP을 만들어 옮긴 뒤 `setup --models <ZIP>`으로 설치합니다. 묶기·검증·설치 로직은 `app/model_bundle.py`, setup 쪽 호출은 `check_local.py --models-from`입니다. setup은 받기 전에 `huggingface.co`(또는 `HF_ENDPOINT`)에 접속되는지 10초 안에 확인합니다.
+`huggingface.co`가 막힌 PC는 모델을 받을 수 없습니다(2026-11-25 고객사 PC에서 확인). 접속되는 PC에서 `scripts/prepare-offline.py --models-only`로 모델 ZIP을 만들어 옮긴 뒤 `setup --models <ZIP>`으로 설치합니다. 묶기·검증·설치 로직은 `app/model_bundle.py`, setup 쪽 호출은 `check_local.py --models-from`입니다. `setup --fetch-models`는 받기 전에 `huggingface.co`(또는 `HF_ENDPOINT`)에 접속되는지 10초 안에 확인합니다. 기본 setup은 접속하지 않습니다(`check_local.py`를 `--fetch-models` 없이 부름).
 
 **OCR은 문서 OCR 모델만 씁니다(2026-11-24 결정).** 라이브러리 OCR(EasyOCR 등)은 쓰지 않습니다. 콘솔 '모델 연결'이나 `.env`의 `OCR_BASE_URL`·`OCR_MODEL`·`OCR_MODE`로 OpenAI 호환 비전 API의 OCR 모델(고객사 게이트웨이 서빙 예정, 개발 중에는 llama.cpp·Ollama)을 연결하면 PDF의 글자 층 없는 쪽과 쪽 면적 10% 이상 그림, 이미지 파일(PNG·JPEG·BMP·TIFF·GIF·WebP), Office·SVG 안 그림을 읽습니다. `region` 방식은 Docling 레이아웃 영역마다, `page` 방식은 쪽 전체를 한 번 호출합니다. OCR로 읽은 결과에는 항상 원본 대조 경고가 붙습니다. 연결 전에는 스캔 PDF는 텍스트 층만 읽고 `OCR 미적용` 경고를 남기며(글자 층이 없으면 `no_text`), 이미지 파일은 'OCR 모델 미연결'(`parser_unavailable`)로 처리하지 않습니다. 후보 모델 비교는 [OCR 모델 비교](../docs/reports/ocr-bench/README.md)에 있습니다.
 
