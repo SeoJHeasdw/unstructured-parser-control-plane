@@ -88,7 +88,7 @@ describe('자동 대조 원장', () => {
     history.replaceState(null, '', `/?view=live&doc=${doc.id}&review=source`);
     render(<App />);
     const bar = await screen.findByRole('region', { name: '확인할 곳' });
-    await waitFor(() => expect(within(bar).getByText('할 일 4')).toBeTruthy());  // 받은 2곳 + 남은 2곳
+    await waitFor(() => expect(within(bar).getByText('판정 전 4')).toBeTruthy());  // 받은 2곳 + 남은 2곳
     await user.click(within(bar).getByRole('button', { name: /^목록/ }));
     const list = within(bar).getByRole('list', { name: '확인할 곳 목록' });
     expect(within(list).getAllByRole('button')[0].textContent).toContain('S441');  // 높음이 먼저

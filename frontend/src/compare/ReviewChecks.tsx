@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardCheck, Clock3, LoaderCircle, MessageSquare, RefreshCw, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleHelp, ClipboardCheck, Clock3, LoaderCircle, MessageSquare, RefreshCw, X } from 'lucide-react';
 import { getVerify, getVerifySpot } from '../api/live';
 import type { LiveDoc, ParseRun, VerifyResult, VerifySpot } from '../api/live';
 import { createReview, listReviews, reviewStatusLabels, reviewWhere, updateReview } from '../api/reviews';
@@ -23,6 +23,13 @@ type SeverityFilter = 'any' | Severity;
 const PAGE = 400;
 
 const severityLabels: Record<Severity, string> = { high: '높음', medium: '보통', low: '낮음' };
+const FOLD_KEY = 'docops.review.checks';
+function readFolded() {
+  try { return localStorage.getItem(FOLD_KEY) === 'folded'; } catch { return false; }
+}
+function saveFolded(folded: boolean) {
+  try { localStorage.setItem(FOLD_KEY, folded ? 'folded' : 'open'); } catch { /* 기억하지 못해도 동작은 같다 */ }
+}
 const statusOrder: Record<ReviewStatus, number> = { open: 0, unclear: 1, wrong: 2, correct: 3 };
 const severityOrder: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
 const verdicts: { status: ReviewStatus; label: string; icon: typeof Check; tip: string }[] = [
@@ -72,8 +79,18 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit }:
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState('');
   const [memo, setMemo] = useState<string | null>(null);
+  const [folded, setFoldedState] = useState(readFolded);
   const appliedFocus = useRef(false);
   const listRef = useRef<HTMLUListElement>(null);
+  const listAnchor = useRef<HTMLDivElement>(null);
+  const listToggle = useRef<HTMLButtonElement>(null);
+  const setFolded = (next: boolean) => { setFoldedState(next); saveFolded(next); };
+  useEffect(() => {
+    if (!listOpen) return;
+    const outside = (event: PointerEvent) => { if (!listAnchor.current?.contains(event.target as Node)) setListOpen(false); };
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [listOpen]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -185,7 +202,7 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit }:
       setSelected(`V${saved.id}`);
       setMemo(null);
       if (comment === undefined && filter === 'todo' && status !== 'open') {
-        // 판정한 곳은 '할 일'에서 빠진다: 다음 할 일로 넘어간다.
+        // 판정한 곳은 '판정 전'에서 빠진다: 다음 곳으로 넘어간다.
         const rest = shown.filter(item => item.key !== current.key);
         const next = rest[Math.min(Math.max(position, 0), rest.length - 1)];
         if (next) choose(next);
@@ -216,23 +233,42 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit }:
       {stale && <span className="rc-state is-medium" data-tip="이 결과는 이전 성공본입니다. 그 뒤 처리가 실패했거나 다시 처리하는 중입니다."><Clock3 size={12} aria-hidden="true" /> 이전 성공본</span>}
       {status}
       <div className="rc-filter" role="group" aria-label="보일 곳">
-        <button type="button" aria-pressed={filter === 'todo'} onClick={() => setFilter('todo')}>할 일 {todo.length + remaining}</button>
-        <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>전체 {items.length + remaining}</button>
+        <button type="button" aria-pressed={filter === 'todo'} onClick={() => setFilter('todo')}
+          data-tip="아직 맞음·틀림·보류를 누르지 않은 곳만 봅니다">판정 전 {todo.length + remaining}</button>
+        <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}
+          data-tip={`판정한 곳(${items.length - todo.length}곳)까지 모두 봅니다`}>전체 {items.length + remaining}</button>
       </div>
       {!!data?.spots_total && <div className="rc-filter" role="group" aria-label="자동 대조 심각도">
         {(['any', 'high', 'medium', 'low'] as const).map(value => <button key={value} type="button" aria-pressed={severity === value}
-          onClick={() => setSeverity(value)}>{value === 'any' ? '모든 심각도' : `${severityLabels[value]} ${data.summary[value]}`}</button>)}
+          className={value === 'any' ? undefined : `is-${value}${data.summary[value] ? '' : ' is-zero'}`}
+          onClick={() => setSeverity(value)}>{value === 'any' ? '모든 심각도' : <><i className="rc-dot" aria-hidden="true" />{severityLabels[value]} {data.summary[value]}</>}</button>)}
       </div>}
       <div className="rc-nav">
         <button type="button" className="plain-icon" aria-label="이전 확인할 곳" data-tip="이전" onClick={() => step(-1)} disabled={!shown.length}><ChevronLeft size={16} aria-hidden="true" /></button>
         <span className="ui-num" aria-live="polite">{position >= 0 ? position + 1 : '–'} / {shown.length}{remaining ? '+' : ''}</span>
         <button type="button" className="plain-icon" aria-label="다음 확인할 곳" data-tip="다음" onClick={() => step(1)} disabled={!shown.length}><ChevronRight size={16} aria-hidden="true" /></button>
-        <button type="button" className="rc-list-toggle" aria-expanded={listOpen} aria-controls="rc-list" onClick={() => setListOpen(!listOpen)}>목록<ChevronDown size={14} aria-hidden="true" /></button>
+        <div className="rc-list-anchor" ref={listAnchor} onKeyDown={event => {
+          if (event.key === 'Escape' && listOpen) { event.stopPropagation(); setListOpen(false); listToggle.current?.focus(); }
+        }}>
+          <button type="button" ref={listToggle} className="rc-list-toggle" aria-expanded={listOpen} aria-controls="rc-list" onClick={() => setListOpen(!listOpen)}>목록<ChevronDown size={14} aria-hidden="true" /></button>
+          {listOpen && <ul id="rc-list" ref={listRef} className="rc-list" aria-label="확인할 곳 목록">
+            {shown.map(item => <li key={item.key}><button type="button" aria-current={item.key === current?.key || undefined} onClick={() => { choose(item); setListOpen(false); }}>
+              <span className={`rc-key is-${item.review ? item.status : item.severity}`}>{item.key}</span>
+              <span className="rc-where">{reviewWhere({ ...item, line_end: item.lineEnd }, pageUnit) || '위치 미기록'}</span>
+              <span className="rc-line-text">{item.text}</span>
+              {item.review && <span className={`rc-state is-${item.status}`}>{reviewStatusLabels[item.status!]}</span>}
+            </button></li>)}
+            {!shown.length && !remaining && <li className="rc-empty">{filter === 'todo' ? '판정할 곳이 남지 않았습니다.' : '확인할 곳이 없습니다.'}</li>}
+            {remaining > 0 && <li className="rc-more"><button type="button" onClick={() => void loadMore()} disabled={verifyState?.loadingMore}>
+              {verifyState?.loadingMore ? <LoaderCircle size={14} className="rc-spin" aria-hidden="true" /> : null}
+              <span>자동 대조 다음 {Math.min(PAGE, remaining).toLocaleString('ko-KR')}곳 더 보기</span><small>남은 {remaining.toLocaleString('ko-KR')}곳 · 우선순위 순</small></button></li>}
+          </ul>}
+        </div>
         <button type="button" className="plain-icon" aria-label="확인할 곳 새로고침" data-tip="새로고침" onClick={() => setRevision(n => n + 1)}><RefreshCw size={14} aria-hidden="true" /></button>
       </div>
     </div>
     {reviewError && <p className="rc-error" role="alert">{reviewError}</p>}
-    {current ? <div className="rc-detail">
+    {current ? <div className={`rc-detail${folded ? ' is-folded' : ''}`}>
       <div className="rc-head">
         <span className={`rc-key is-${current.review ? current.status : current.severity}`}>{current.key}</span>
         {current.review ? <span className={`rc-state is-${current.status}`}>{reviewStatusLabels[current.status!]}</span>
@@ -241,21 +277,28 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit }:
         {current.review?.origin === 'agent' && <span className="rc-muted">에이전트</span>}
         {current.spot?.source_layer === 'pdf_hidden_layer' && <span className="rc-state is-high" data-tip="그림 위의 보이지 않는 글자 층에서 읽은 값입니다. 화면에 보이는 값과 다를 수 있습니다.">숨은 글자 층</span>}
       </div>
-      <p className="rc-text">{current.text}</p>
-      {(current.source || current.result) && <dl className="rc-evidence">
-        {current.source && <div><dt>원본</dt><dd><Marked text={current.source} hit={current.sourceHit} /></dd></div>}
-        {(current.result || current.before) && <div><dt>{current.before ? '결과(있어야 할 자리 앞 줄)' : '결과'}</dt>
-          <dd>{current.result ? <Marked text={current.result} hit={current.resultHit} /> : '없음'}</dd></div>}
-      </dl>}
-      {otherRun && <p className="rc-note">이 검수 요청은 다른 실행의 결과 줄을 가리킵니다. <button type="button" className="button-quiet" onClick={() => onRun(otherRun.run_id)}>그 실행으로 보기</button></p>}
-      {current.review?.comment && memo === null && <p className="rc-comment"><MessageSquare size={13} aria-hidden="true" />{current.review.comment}</p>}
+      <p className="rc-text" data-tip={folded ? current.text : undefined} data-tip-overflow={folded || undefined}>{current.text}</p>
+      <div id="rc-detail-body" className="rc-body" hidden={folded}>
+        {(current.source || current.result) && <dl className="rc-evidence">
+          {current.source && <div><dt>원본</dt><dd><Marked text={current.source} hit={current.sourceHit} /></dd></div>}
+          {(current.result || current.before) && <div><dt>{current.before ? '결과(있어야 할 자리 앞 줄)' : '결과'}</dt>
+            <dd>{current.result ? <Marked text={current.result} hit={current.resultHit} /> : '없음'}</dd></div>}
+        </dl>}
+        {otherRun && <p className="rc-note">이 검수 요청은 다른 실행의 결과 줄을 가리킵니다. <button type="button" className="button-quiet" onClick={() => onRun(otherRun.run_id)}>그 실행으로 보기</button></p>}
+        {current.review?.comment && memo === null && <p className="rc-comment"><MessageSquare size={13} aria-hidden="true" />{current.review.comment}</p>}
+      </div>
       <div className="rc-actions" role="group" aria-label={`${current.key} 판정`}>
         {verdicts.map(({ status, label, icon: Icon, tip }) =>
           <button key={status} type="button" className={`rc-verdict is-${status}`} aria-pressed={current.status === status} data-tip={tip}
             disabled={saving} onClick={() => void decide(status)}><Icon size={14} aria-hidden="true" />{label}</button>)}
-        <button type="button" className="rc-verdict" aria-expanded={memo !== null} disabled={saving}
+        <button type="button" className={`rc-verdict is-memo${current.review?.comment ? ' has-note' : ''}`} aria-expanded={memo !== null} disabled={saving}
+          data-tip={current.review?.comment ? '메모 있음 · 고치기' : '판정 이유를 적어 둡니다'}
           onClick={() => setMemo(memo === null ? current.review?.comment ?? '' : null)}><MessageSquare size={14} aria-hidden="true" />메모</button>
         {saving && <LoaderCircle size={14} className="rc-spin" aria-label="저장 중" />}
+        <button type="button" className="rc-fold" aria-expanded={!folded} aria-controls="rc-detail-body" onClick={() => setFolded(!folded)}
+          aria-label={folded ? '확인할 곳 내용 펼치기' : '확인할 곳 내용 접기'}
+          data-tip={folded ? '원본·결과 글을 펼칩니다' : '원본·결과 글을 접어 아래 대조 칸을 넓힙니다'}>
+          {folded ? <ChevronsUpDown size={14} aria-hidden="true" /> : <ChevronsDownUp size={14} aria-hidden="true" />}{folded ? '펼치기' : '접기'}</button>
       </div>
       {memo !== null && <form className="rc-memo" onSubmit={event => { event.preventDefault(); void decide(current.status ?? 'open', memo.trim()); }}>
         <label className="compare-sr" htmlFor="rc-memo-input">메모</label>
@@ -266,17 +309,5 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit }:
     </div> : <p className="rc-empty">{!items.length && !remaining && reviews !== null && verifyState && (verifyState.data || verifyState.error)
       ? '확인할 곳이 없습니다. 자동 대조가 같다고 해도 표 구조·읽는 순서·그림 속 글자는 원본과 직접 비교하세요.'
       : '이전·다음 단추나 목록으로 확인할 곳을 고르면 원본과 결과가 그 자리로 옮겨 갑니다. 자동 대조 지점은 심각도가 높은 것부터 놓입니다.'}</p>}
-    {listOpen && <ul id="rc-list" ref={listRef} className="rc-list" aria-label="확인할 곳 목록">
-      {shown.map(item => <li key={item.key}><button type="button" aria-current={item.key === current?.key || undefined} onClick={() => { choose(item); setListOpen(false); }}>
-        <span className={`rc-key is-${item.review ? item.status : item.severity}`}>{item.key}</span>
-        <span className="rc-where">{reviewWhere({ ...item, line_end: item.lineEnd }, pageUnit) || '위치 미기록'}</span>
-        <span className="rc-line-text">{item.text}</span>
-        {item.review && <span className={`rc-state is-${item.status}`}>{reviewStatusLabels[item.status!]}</span>}
-      </button></li>)}
-      {!shown.length && !remaining && <li className="rc-empty">{filter === 'todo' ? '남은 할 일이 없습니다.' : '확인할 곳이 없습니다.'}</li>}
-      {remaining > 0 && <li className="rc-more"><button type="button" onClick={() => void loadMore()} disabled={verifyState?.loadingMore}>
-        {verifyState?.loadingMore ? <LoaderCircle size={14} className="rc-spin" aria-hidden="true" /> : null}
-        <span>자동 대조 다음 {Math.min(PAGE, remaining).toLocaleString('ko-KR')}곳 더 보기</span><small>남은 {remaining.toLocaleString('ko-KR')}곳 · 우선순위 순</small></button></li>}
-    </ul>}
   </section>;
 }

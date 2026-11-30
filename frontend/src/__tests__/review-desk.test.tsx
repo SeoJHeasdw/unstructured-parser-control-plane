@@ -81,24 +81,27 @@ describe('원문 대조', () => {
     expect(litLines()).toEqual(['3']);
   });
 
-  it('자동 대조 지점에 판정을 누르면 검수 요청(V번호)으로 남고, 할 일에서 빠지며 메모를 붙인다', async () => {
+  it('자동 대조 지점에 판정을 누르면 검수 요청(V번호)으로 남고, 판정 전에서 빠지며 메모를 붙인다', async () => {
     const user = userEvent.setup();
     const fetchMock = serve();
     history.replaceState(null, '', `/?view=live&doc=${doc.id}&review=source&check=S1`);
     render(<App />);
     const bar = await screen.findByRole('region', { name: '확인할 곳' });
     await within(bar).findByText('원본 1쪽 3줄의 글이 결과에 없습니다.');
-    expect(within(bar).getByText('할 일 2')).toBeTruthy();
+    expect(within(bar).getByText('판정 전 2')).toBeTruthy();
     await user.click(within(within(bar).getByRole('group', { name: 'S1 판정' })).getByRole('button', { name: '틀림' }));
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({ origin: 'console', document_id: doc.id, run_id: RUN, spot: 'S1', status: 'wrong' });
-    await waitFor(() => expect(within(bar).getByText('할 일 1')).toBeTruthy());
-    expect(within(bar).getByText('S2')).toBeTruthy(); // 다음 할 일로 넘어간다
+    await waitFor(() => expect(within(bar).getByText('판정 전 1')).toBeTruthy());
+    expect(within(bar).getByText('S2')).toBeTruthy(); // 판정 전인 다음 곳으로 넘어간다
     await user.click(within(bar).getByRole('button', { name: /^목록/ }));
     const list = within(bar).getByRole('list', { name: '확인할 곳 목록' });
-    expect(within(list).queryByText('V7')).toBeNull(); // 할 일만 보일 때는 판정한 곳이 없다
-    await user.click(within(bar).getByRole('button', { name: /^전체/ }));
+    expect(within(list).queryByText('V7')).toBeNull(); // 판정 전만 보일 때는 판정한 곳이 없다
+    await user.click(within(bar).getByRole('button', { name: /^전체/ }));  // 목록 밖을 누르면 목록은 닫힌다
+    expect(within(bar).queryByRole('list', { name: '확인할 곳 목록' })).toBeNull();
+    await user.click(within(bar).getByRole('button', { name: /^목록/ }));
     await user.click(within(within(bar).getByRole('list', { name: '확인할 곳 목록' })).getByText('V7'));
+    expect(within(within(bar).getByRole('group', { name: 'V7 판정' })).getByRole('button', { name: '틀림' }).getAttribute('aria-pressed')).toBe('true');
     expect(within(bar).getAllByText('틀림').length).toBeGreaterThan(0);
     await user.click(within(bar).getByRole('button', { name: '메모' }));
     await user.type(within(bar).getByLabelText('메모'), '℃ 앞 범위 빠짐');
@@ -107,6 +110,52 @@ describe('원문 대조', () => {
     expect(String(patch?.[0])).toBe('/api/live/reviews/7');
     expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ comment: '℃ 앞 범위 빠짐' });
     expect(await within(bar).findByText('℃ 앞 범위 빠짐')).toBeTruthy();
+  });
+
+  it('목록은 목록 단추에 붙어 펼쳐지고, Esc는 닫으며 단추로 초점을 돌리고, 바깥을 누르면 닫힌다', async () => {
+    const user = userEvent.setup();
+    serve();
+    history.replaceState(null, '', `/?view=live&doc=${doc.id}&review=source&check=S1`);
+    render(<App />);
+    const bar = await screen.findByRole('region', { name: '확인할 곳' });
+    await within(bar).findByText('원본 1쪽 3줄의 글이 결과에 없습니다.');
+    const toggle = within(bar).getByRole('button', { name: /^목록/ });
+    await user.click(toggle);
+    const list = within(bar).getByRole('list', { name: '확인할 곳 목록' });
+    expect(toggle.parentElement?.contains(list)).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    await user.keyboard('{Escape}');
+    expect(within(bar).queryByRole('list', { name: '확인할 곳 목록' })).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+    await user.click(toggle);
+    await user.click(screen.getByRole('heading', { level: 1, name: /교정 기준\.pdf/ }));
+    expect(within(bar).queryByRole('list', { name: '확인할 곳 목록' })).toBeNull();
+  });
+
+  it('판정 전·전체와 심각도는 뜻과 색으로 구분하고, 원본·결과 글을 접어도 판정 단추는 남으며 접은 상태를 기억한다', async () => {
+    const user = userEvent.setup();
+    serve();
+    history.replaceState(null, '', `/?view=live&doc=${doc.id}&review=source&check=S2`);
+    const view = render(<App />);
+    let bar = await screen.findByRole('region', { name: '확인할 곳' });
+    await within(bar).findByText("원본 '0.5'이(가) 결과에서 '05'(으)로 다릅니다.");
+    expect(within(bar).getByRole('button', { name: /^판정 전/ }).getAttribute('data-tip')).toContain('맞음·틀림·보류를 누르지 않은 곳');
+    expect(within(bar).getByRole('button', { name: /^전체/ }).getAttribute('data-tip')).toContain('판정한 곳(0곳)까지');
+    expect(within(bar).getByRole('button', { name: '높음 1' }).className).toBe('is-high');
+    expect(within(bar).getByRole('button', { name: '낮음 0' }).className).toBe('is-low is-zero');
+    const fold = within(bar).getByRole('button', { name: '확인할 곳 내용 접기' });
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
+    await user.click(fold);
+    expect(document.getElementById(fold.getAttribute('aria-controls')!)?.hidden).toBe(true);
+    expect(within(within(bar).getByRole('group', { name: 'S2 판정' })).getByRole('button', { name: '틀림' })).toBeTruthy();
+    expect(localStorage.getItem('docops.review.checks')).toBe('folded');
+    view.unmount();
+    render(<App />);
+    bar = await screen.findByRole('region', { name: '확인할 곳' });
+    await within(bar).findByText("원본 '0.5'이(가) 결과에서 '05'(으)로 다릅니다.");
+    await user.click(within(bar).getByRole('button', { name: '확인할 곳 내용 펼치기' }));
+    expect(within(bar).getByText('0.5').closest('[hidden]')).toBeNull();
+    expect(localStorage.getItem('docops.review.checks')).toBe('open');
   });
 
   it('원본과 추출 결과 사이 폭을 키보드로 바꾸고 기억한다', async () => {
