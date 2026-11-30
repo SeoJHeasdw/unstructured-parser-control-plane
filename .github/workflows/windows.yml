@@ -11,6 +11,7 @@ on:
       - 'scripts/*.py'
       - 'setup.cmd'
       - 'run.cmd'
+      - 'reset.cmd'
       - '.github/workflows/windows.yml'
 
 permissions:
@@ -42,6 +43,17 @@ jobs:
       - name: Run readiness after setup
         shell: cmd
         run: backend\.venv\Scripts\python -c "import sys; sys.path.insert(0, 'scripts'); import console; print(console.check_ready())"
+      - name: Reset removes console data and keeps model settings
+        shell: cmd
+        run: |
+          mkdir "%DOCOPS_RUNTIME_DIR%\uploads" "%DOCOPS_RUNTIME_DIR%\agent" "%DOCOPS_RUNTIME_DIR%\settings"
+          echo synthetic> "%DOCOPS_RUNTIME_DIR%\uploads\a.txt"
+          echo {}> "%DOCOPS_RUNTIME_DIR%\settings\connections.json"
+          type nul > "%DOCOPS_RUNTIME_DIR%\server.lock"
+          call reset.cmd --yes
+          if errorlevel 1 exit /b 1
+          if exist "%DOCOPS_RUNTIME_DIR%\uploads" exit /b 1
+          if not exist "%DOCOPS_RUNTIME_DIR%\settings\connections.json" exit /b 1
       - name: Test frontend
         working-directory: frontend
         run: npm test

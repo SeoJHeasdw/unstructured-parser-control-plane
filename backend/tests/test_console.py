@@ -297,3 +297,170 @@ def test_current_python_is_used_when_it_matches(monkeypatch):
     version = "%d.%d" % sys.version_info[:2]
     monkeypatch.setattr(console, "WINDOWS", False)
     assert console.find_python((version,)) == Path(sys.executable)
+
+
+# ---------------------------------------------------------------- reset
+
+def fake_runtime(folder):
+    """콘솔을 한동안 쓴 데이터 폴더(합성): 문서 DB·원본 사본·결과·에이전트 기록·평가와 모델 연결 설정."""
+    import sqlite3
+    for name in ("uploads", "results", "structure", "work/docops-prep-1", "agent/reports", "retrieval", "settings"):
+        (folder / name).mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(folder / "documents.sqlite3")
+    with connection:
+        connection.execute("CREATE TABLE documents (id TEXT PRIMARY KEY)")
+        connection.execute("CREATE TABLE review_requests (id INTEGER PRIMARY KEY)")
+        connection.executemany("INSERT INTO documents VALUES (?)", [("a",), ("b",), ("c",)])
+        connection.execute("INSERT INTO review_requests VALUES (1)")
+    connection.close()
+    (folder / "server.lock").write_text("", encoding="utf-8")
+    (folder / "uploads" / "a.pdf").write_bytes(b"%PDF-1.7 synthetic")
+    (folder / "results" / "a-r1.md").write_text("# 합성 결과\n", encoding="utf-8")
+    (folder / "structure" / "a.json").write_text("{}", encoding="utf-8")
+    (folder / "work" / "docops-prep-1" / "prepared.docx").write_bytes(b"PK")
+    (folder / "agent" / "calls.jsonl").write_text('{"tool": "parse"}\n{"tool": "verify"}\n', encoding="utf-8")
+    (folder / "agent" / "batches.json").write_text('{"next": 3}', encoding="utf-8")
+    (folder / "agent" / "reports" / "old.txt").write_text("이전 보고서", encoding="utf-8")
+    (folder / "retrieval" / "questions.json").write_text('{"questions": []}', encoding="utf-8")
+    (folder / "settings" / "connections.json").write_text('{"model": "합성"}', encoding="utf-8")
+    (folder / "메모.txt").write_text("콘솔이 만든 파일이 아님", encoding="utf-8")
+    return folder
+
+
+@pytest.fixture
+def runtime(project, monkeypatch):
+    folder = project / "데이터 폴더"
+    folder.mkdir()
+    monkeypatch.setenv("DOCOPS_RUNTIME_DIR", str(folder))
+    return fake_runtime(folder)
+
+
+def reset(*options):
+    return console.reset(console.parse_args(["reset", *options]))
+
+
+def test_reset_options():
+    assert console.parse_args(["reset"]).yes is False
+    assert console.parse_args(["reset", "--yes"]).yes is True
+    with pytest.raises(SystemExit):
+        console.parse_args(["reset", "--lite"])
+
+
+def test_reset_deletes_work_and_agent_history_but_keeps_settings(runtime, capsys):
+    assert reset("--yes") == 0
+    out = capsys.readouterr().out
+    assert "문서 3건 · 검수 요청 1건" in out and "호출 기록 2건" in out and "남기는 것:" in out
+    for name in ("documents.sqlite3", "uploads", "results", "structure", "work", "retrieval"):
+        assert not (runtime / name).exists(), name
+    assert list((runtime / "agent").iterdir()) == []
+    assert (runtime / "settings" / "connections.json").read_text(encoding="utf-8") == '{"model": "합성"}'
+    assert (runtime / "server.lock").is_file() and (runtime / "메모.txt").is_file()
+    assert not list(runtime.glob(f"{console.TRASH_PREFIX}*"))
+
+
+def test_reset_twice_has_nothing_to_delete(runtime, capsys):
+    assert reset("--yes") == 0
+    (runtime / "agent").rmdir()
+    capsys.readouterr()
+    assert reset("--yes") == 0
+    assert "지울 것이 없습니다" in capsys.readouterr().out
+
+
+def test_reset_asks_before_deleting(runtime, monkeypatch):
+    monkeypatch.setattr(console.sys, "stdin", type("Tty", (), {"isatty": lambda self: True})())
+    monkeypatch.setattr("builtins.input", lambda prompt: "아니요")
+    assert reset() == 1
+    assert (runtime / "documents.sqlite3").is_file() and (runtime / "uploads" / "a.pdf").is_file()
+    monkeypatch.setattr("builtins.input", lambda prompt: "YES ")
+    assert reset() == 0
+    assert not (runtime / "uploads").exists()
+
+
+def test_reset_without_terminal_needs_yes(runtime, monkeypatch):
+    monkeypatch.setattr(console.sys, "stdin", type("Pipe", (), {"isatty": lambda self: False})())
+    with pytest.raises(console.SetupError, match="--yes"):
+        reset()
+    assert (runtime / "documents.sqlite3").is_file()
+
+
+def test_reset_stops_while_console_runs(runtime):
+    from app.filelock import try_lock, unlock
+    with (runtime / "server.lock").open("a+") as held:
+        try_lock(held)
+        try:
+            with pytest.raises(console.SetupError, match="콘솔이 실행 중"):
+                reset("--yes")
+        finally:
+            unlock(held)
+    assert (runtime / "documents.sqlite3").is_file()
+
+
+def test_reset_stops_while_agent_batch_runs(runtime):
+    from app.filelock import try_lock, unlock
+    with (runtime / "agent" / "pump.lock").open("a+b") as held:
+        try_lock(held)
+        try:
+            with pytest.raises(console.SetupError, match="OpenCode"):
+                reset("--yes")
+        finally:
+            unlock(held)
+    assert (runtime / "agent" / "calls.jsonl").is_file()
+
+
+def test_reset_refuses_folder_without_console_marker(project, monkeypatch):
+    folder = project / "다른 폴더"
+    (folder / "uploads").mkdir(parents=True)
+    (folder / "uploads" / "내 파일.pdf").write_bytes(b"%PDF")
+    monkeypatch.setenv("DOCOPS_RUNTIME_DIR", str(folder))
+    with pytest.raises(console.SetupError, match="표식"):
+        reset("--yes")
+    assert (folder / "uploads" / "내 파일.pdf").is_file() and not (folder / "server.lock").exists()
+
+
+def test_reset_restores_everything_when_one_item_cannot_move(runtime, monkeypatch):
+    real = console.os.replace
+
+    def replace(source, target):
+        if Path(source).name == "results" and Path(target).parent.name.startswith(console.TRASH_PREFIX):
+            raise PermissionError(13, "사용 중")
+        return real(source, target)
+    monkeypatch.setattr(console.os, "replace", replace)
+    with pytest.raises(console.SetupError, match="아무것도 지우지 않았습니다"):
+        reset("--yes")
+    for name in ("documents.sqlite3", "uploads/a.pdf", "results/a-r1.md", "agent/calls.jsonl"):
+        assert (runtime / name).is_file(), name
+    assert not list(runtime.glob(f"{console.TRASH_PREFIX}*"))
+
+
+def test_reset_clears_what_an_earlier_reset_left(runtime):
+    left = runtime / f"{console.TRASH_PREFIX}20261130-000000-1" / "uploads"
+    left.mkdir(parents=True)
+    (left / "잠겼던 파일.pdf").write_bytes(b"%PDF")
+    assert reset("--yes") == 0
+    assert not list(runtime.glob(f"{console.TRASH_PREFIX}*"))
+
+
+def test_reset_removes_read_only_files(runtime):
+    import stat
+    locked = runtime / "results" / "읽기 전용.md"
+    locked.write_text("x", encoding="utf-8")
+    locked.chmod(stat.S_IREAD)
+    assert reset("--yes") == 0
+    assert not (runtime / "results").exists()
+
+
+def test_open_agent_store_keeps_working_after_reset(runtime):
+    from app.agent.ops import Store
+    store = Store(runtime / "agent")
+    assert reset("--yes") == 0
+    with store.locked():
+        store.save("batches", {"next": 1})
+    store.append_call({"tool": "status"})
+    assert store.load("batches", None) == {"next": 1} and len(store.calls(None)) == 1
+
+
+def test_relative_runtime_folder_is_read_from_backend_like_the_server(project, monkeypatch):
+    monkeypatch.setenv("DOCOPS_RUNTIME_DIR", "../데이터")
+    assert console.runtime_folder() == (project / "데이터").resolve()
+    monkeypatch.delenv("DOCOPS_RUNTIME_DIR")
+    assert console.runtime_folder() == project / "runtime"

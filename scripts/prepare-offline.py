@@ -98,7 +98,7 @@ def tree_files(top, suffixes=None):
 
 def source_files():
     fixed = (
-        "setup.cmd", "run.cmd", "setup.sh", "run.sh", "opencode-workspace/AGENTS.md", ".env.example", "README.md", "AGENTS.md", ".gitattributes", ".gitignore",
+        "setup.cmd", "run.cmd", "reset.cmd", "setup.sh", "run.sh", "reset.sh", "opencode-workspace/AGENTS.md", ".env.example", "README.md", "AGENTS.md", ".gitattributes", ".gitignore",
         "backend/main.py", "backend/launch_local.py", "backend/check_local.py", "backend/docops.py", "backend/README.md", "frontend/index.html",
         "frontend/package.json", "frontend/package-lock.json", "frontend/tsconfig.json",
         "frontend/vite.config.ts", "scripts/console.py", "scripts/prepare-offline.py",
@@ -122,7 +122,7 @@ def source_files():
 def build_archive(path, wheelhouses, models):
     prefix = "unstructured-parser-control-plane"
     required = {
-        "setup.cmd", "run.cmd", "scripts/console.py", "backend/main.py", "backend/requirements.lock.txt",
+        "setup.cmd", "run.cmd", "reset.cmd", "scripts/console.py", "backend/main.py", "backend/requirements.lock.txt",
         "frontend/dist/index.html", f"frontend/dist/{BUILD_STAMP}", "mock-data/data.json",
         "backend/docops.py", "backend/app/agent/diagnostics.py", "opencode-workspace/AGENTS.md", "samples/agent-check/AI 연결 점검.md",
     }

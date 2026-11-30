@@ -1,6 +1,6 @@
-"""비정형 관리 콘솔 설치(setup)와 실행(run).
+"""비정형 관리 콘솔 설치(setup)·실행(run)·초기화(reset).
 
-사람은 setup.cmd / run.cmd (macOS·Linux·Git Bash는 ./setup.sh / ./run.sh)만 쓴다. 래퍼는 Python을 찾아 이 파일을 부른다.
+사람은 setup.cmd / run.cmd / reset.cmd (macOS·Linux·Git Bash는 ./setup.sh / ./run.sh / ./reset.sh)만 쓴다. 래퍼는 Python을 찾아 이 파일을 부른다.
 
 setup  backend/.venv, Python 패키지, 화면 빌드, .env, PDF 모델, 자체 점검. 네트워크를 쓴다(--offline이면 묶음 안의 파일만).
        기본은 Docling(PDF·Office 파싱)까지 넣는 전체 모드(Python 3.12). --lite는 Docling 없이 TXT·CSV·MD·LOG만(3.12~3.15).
@@ -10,6 +10,8 @@ setup  backend/.venv, Python 패키지, 화면 빌드, .env, PDF 모델, 자체 
        화면을 빌드하면 frontend/dist/docops-build.json에 그 빌드를 만든 화면 소스의 파일별 지문을 남긴다.
        기록이 없거나 지금 소스와 다른 빌드(예: 이전 실행기가 남긴 것)는 쓰지 않고 다시 빌드한다.
 run    그 기록들과 지금 코드가 맞는지만 확인하고 서버를 띄운다. 설치하지 않고 네트워크도 쓰지 않는다.
+reset  데이터 폴더의 문서·파싱 결과·검수 요청·에이전트 작업 이력을 지운다(RESET_ITEMS). 콘솔이 꺼져 있어야 하고,
+       지울 목록을 보여 준 뒤 yes 를 받아야 지운다. 설치, .env, 모델 연결 설정(settings/), 원래 문서 폴더는 남긴다.
 
 Windows·macOS·Linux 공통이고 Python 3.9 이상에서 돈다. 표준 라이브러리만 쓴다.
 """
@@ -396,28 +398,50 @@ def dotenv_value(key):
     return None
 
 
+def runtime_folder():
+    """콘솔 서버가 쓰는 데이터 폴더. 상대 경로는 서버처럼 backend 폴더 기준이다(launch_local.py가 backend에서 돈다)."""
+    value = dotenv_value("DOCOPS_RUNTIME_DIR")
+    return (BACKEND / Path(value).expanduser()).resolve() if value else ROOT / "runtime"
+
+
+def try_lock(handle):
+    """app/filelock.py와 같은 방식. 다른 프로세스가 잡고 있으면 OSError."""
+    handle.seek(0)
+    if WINDOWS:
+        import msvcrt
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def unlock(handle):
+    handle.seek(0)
+    if WINDOWS:
+        import msvcrt
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def lock_held(path):
+    """다른 프로세스가 이 잠금 파일을 잡고 있는지."""
+    if not path.is_file():
+        return False
+    try:
+        with path.open("a+") as handle:
+            try_lock(handle)
+            unlock(handle)
+    except OSError:
+        return True
+    return False
+
+
 def data_folder_in_use():
     """콘솔 서버가 데이터 폴더의 server.lock을 잡고 있으면 그 폴더. 포트와 상관없이 알 수 있다."""
-    value = dotenv_value("DOCOPS_RUNTIME_DIR")
-    folder = Path(value).expanduser().resolve() if value else ROOT / "runtime"
-    lock = folder / "server.lock"
-    if not lock.is_file():
-        return None
-    try:
-        with lock.open("a+") as handle:  # app/filelock.py와 같은 방식으로 잠가 본다.
-            handle.seek(0)
-            if WINDOWS:
-                import msvcrt
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    except OSError:
-        return folder
-    return None
+    folder = runtime_folder()
+    return folder if lock_held(folder / "server.lock") else None
 
 
 def running_console():
@@ -542,6 +566,183 @@ def start(args):
         return process.wait()
 
 
+# ---------------------------------------------------------------- reset
+
+# 데이터 폴더 안에서 reset이 지우는 항목. 목록에 없는 것(settings/ 모델 연결, server.lock, 모르는 파일)은 남긴다.
+RESET_ITEMS = (
+    ("documents.sqlite3", "문서 목록·파싱 이력·자동 대조 원장·검수 요청(V번호)과 판정"),
+    ("documents.sqlite3-journal", None),
+    ("documents.sqlite3-wal", None),
+    ("documents.sqlite3-shm", None),
+    ("uploads", "올리거나 가져온 원본의 사본(원래 폴더의 파일은 그대로)"),
+    ("results", "파싱 결과"),
+    ("structure", "구조 분석 결과"),
+    ("work", "처리 중 임시 파일"),
+    ("agent", "에이전트 호출 기록·묶음(B번호)·원본 경로 대응"),
+    ("retrieval", "청킹·임베딩 평가 결과·평가 질문·임베딩 캐시"),
+)
+RESET_MARKERS = ("server.lock", "documents.sqlite3")
+TRASH_PREFIX = ".reset-"
+KEPT = ("모델 연결 설정(runtime/settings), .env, OpenCode 작업 폴더 설정, "
+        "설치(backend/.venv·화면 빌드·PDF 모델), 허용 폴더·samples 의 원래 파일")
+
+
+def folder_size(path):
+    if path.is_file():
+        return path.stat().st_size
+    total = 0
+    for parent, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(parent, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def human_size(size):
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+
+
+def database_counts(path):
+    """(문서 수, 검수 요청 수). 읽지 못하면 None. 이름 바꾸기 전에 연결을 닫는다(Windows는 열린 파일을 옮기지 못한다)."""
+    import sqlite3
+    try:
+        connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=1)
+        try:
+            return tuple(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                         for table in ("documents", "review_requests"))
+        finally:
+            connection.close()
+    except (sqlite3.Error, ValueError):
+        return None
+
+
+def line_count(path):
+    try:
+        with path.open("rb") as handle:
+            return sum(chunk.count(b"\n") for chunk in iter(lambda: handle.read(1 << 20), b""))
+    except OSError:
+        return None
+
+
+def describe(folder, name, label):
+    path = folder / name
+    detail = label
+    if name == "documents.sqlite3":
+        counts = database_counts(path)
+        if counts:
+            detail = f"문서 {counts[0]:,}건 · 검수 요청 {counts[1]:,}건 — {label}"
+    elif name == "agent":
+        calls = line_count(path / "calls.jsonl")
+        if calls:
+            detail = f"호출 기록 {calls:,}건 — {label}"
+    return f"  - {name:<18} {human_size(folder_size(path)):>9}  {detail}"
+
+
+def remove_tree(path):
+    """읽기 전용 파일(Windows)도 지운다. 지우지 못한 것이 있으면 False."""
+    def retry(function, target, _):
+        try:
+            if function not in (os.unlink, os.remove, os.rmdir):
+                raise OSError
+            os.chmod(target, 0o700)
+            function(target)
+        except OSError:
+            failed.append(target)
+    failed = []
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=retry)
+    else:
+        shutil.rmtree(path, onerror=retry)
+    return not failed and not path.exists()
+
+
+def confirm_reset(args):
+    if args.yes:
+        return True
+    if not sys.stdin or not sys.stdin.isatty():
+        raise SetupError("확인 입력을 받을 수 없는 창입니다. 지우려면 --yes 를 붙여 다시 실행하세요. 아무것도 지우지 않았습니다.")
+    try:
+        answer = input("되돌릴 수 없습니다. 지우려면 yes 를 입력하세요: ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        answer = ""
+    return answer.strip().lower() == "yes"
+
+
+def move_aside(folder, names):
+    """지울 항목을 한 폴더로 옮긴다. 하나라도 못 옮기면 옮긴 것을 되돌린다(반쯤 지운 상태를 남기지 않는다)."""
+    trash = folder / f"{TRASH_PREFIX}{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}"
+    trash.mkdir()
+    moved = []
+    for name in names:
+        try:
+            os.replace(folder / name, trash / name)
+        except OSError as exc:
+            try:
+                for done in reversed(moved):
+                    os.replace(trash / done, folder / done)
+                trash.rmdir()
+            except OSError:
+                raise SetupError(f"{name} 을(를) 옮기지 못했고, 이미 옮긴 항목을 되돌리지도 못했습니다.\n"
+                                 f"  {trash} 안의 항목을 {folder} 로 직접 옮겨 두거나, reset 을 다시 실행하세요.") from exc
+            raise SetupError(f"{name} 을(를) 지우지 못했습니다({exc.strerror or exc}). 아무것도 지우지 않았습니다.\n"
+                             "  OpenCode, 이 폴더를 연 탐색기·편집기, 백신 검사처럼 파일을 쓰는 프로그램을 닫고 다시 실행하세요.") from exc
+        moved.append(name)
+    return trash
+
+
+def reset(args):
+    folder = runtime_folder()
+    say(f"데이터 폴더: {folder}", "reset")
+    if not folder.is_dir():
+        say("데이터 폴더가 없습니다. 지울 것이 없습니다.", "reset")
+        return 0
+    if not any((folder / marker).exists() for marker in RESET_MARKERS):
+        raise SetupError(f"이 폴더에 콘솔 데이터 표식({', '.join(RESET_MARKERS)})이 없어 지우지 않았습니다. "
+                         "DOCOPS_RUNTIME_DIR 설정이 맞는지 확인하세요.")
+    with (folder / "server.lock").open("a+") as server_lock:
+        try:
+            try_lock(server_lock)  # 지우는 동안 콘솔이 같은 폴더로 시작하지 못하게 잡아 둔다.
+        except OSError:
+            raise SetupError("콘솔이 실행 중입니다. 실행 창에서 Ctrl+C로 끈 뒤 다시 실행하세요.") from None
+        try:
+            if lock_held(folder / "agent" / "pump.lock"):
+                raise SetupError("에이전트 묶음 작업(OpenCode의 parse·wait)이 진행 중입니다. OpenCode를 닫은 뒤 다시 실행하세요.")
+            names = [name for name, _ in RESET_ITEMS if (folder / name).exists()]
+            leftovers = sorted(path for path in folder.glob(f"{TRASH_PREFIX}*") if path.is_dir())
+            if not names and not leftovers:
+                say("지울 것이 없습니다(이미 초기화된 상태).", "reset")
+                return 0
+            if names:
+                print("\n지울 것:", flush=True)
+                for name, label in RESET_ITEMS:
+                    if name in names and label:
+                        print(describe(folder, name, label), flush=True)
+            if leftovers:
+                print(f"  - 지난 초기화에서 남은 폴더 {len(leftovers)}개", flush=True)
+            print(f"남기는 것: {KEPT}\n", flush=True)
+            if not confirm_reset(args):
+                say("취소했습니다. 아무것도 지우지 않았습니다.", "reset")
+                return 1
+            trash = move_aside(folder, names) if names else None
+            if "agent" in names:
+                (folder / "agent").mkdir()  # 켜 둔 OpenCode의 MCP 서버가 이 폴더에 이어서 기록한다.
+            remaining = [path for path in ([trash] if trash else []) + leftovers if not remove_tree(path)]
+        finally:
+            unlock(server_lock)
+    say("초기화했습니다. 문서·묶음·검수 요청 번호(D·B·V)는 1부터 다시 매깁니다.", "reset")
+    for path in remaining:
+        say(f"[주의] 사용 중이라 다 지우지 못한 파일이 {path} 에 남았습니다. 콘솔에는 보이지 않고, 다음 reset 때 다시 지웁니다.", "reset")
+    say("OpenCode는 새 세션으로 시작하세요. 이전 대화의 D·B·V번호는 이제 다른 문서를 가리킬 수 있습니다.", "reset")
+    say(f"이제 {'run.cmd' if WINDOWS else './run.sh'} 로 실행하세요.", "reset")
+    return 0
+
+
 # ---------------------------------------------------------------- 명령줄
 
 SETUP_ONLY = {"--lite", "--offline", "--models"}
@@ -552,7 +753,7 @@ def parse_args(argv=None):
     if argv[:1] == ["run"] and SETUP_ONLY.intersection(argv):
         raise SetupError(f"run 에는 {', '.join(sorted(SETUP_ONLY.intersection(argv)))} 옵션이 없습니다. "
                          f"모드와 오프라인 설치는 setup 에서 정합니다(예: {SETUP_CMD} --lite).")
-    parser = argparse.ArgumentParser(prog="console.py", description="비정형 관리 콘솔 설치(setup)와 실행(run)")
+    parser = argparse.ArgumentParser(prog="console.py", description="비정형 관리 콘솔 설치(setup)·실행(run)·초기화(reset)")
     commands = parser.add_subparsers(dest="command", required=True)
     setup_parser = commands.add_parser("setup", help="설치·갱신과 자체 점검. 코드 업데이트 뒤에도 실행")
     setup_parser.add_argument("--lite", action="store_true",
@@ -563,6 +764,9 @@ def parse_args(argv=None):
     run_parser = commands.add_parser("run", help="서버 실행 (설치하지 않음)")
     run_parser.add_argument("port", nargs="?", type=int, default=8000, help="시작 포트 (기본 8000, 쓰고 있으면 다음 빈 포트)")
     run_parser.add_argument("--no-browser", action="store_true", help="브라우저를 열지 않음")
+    reset_parser = commands.add_parser("reset", help="문서·파싱 결과·검수 요청·에이전트 작업 이력 지우기 "
+                                       "(설치·.env·모델 연결 설정·원래 문서 폴더는 남김)")
+    reset_parser.add_argument("--yes", action="store_true", help="지울 목록을 보여 준 뒤 묻지 않고 지움")
     args = parser.parse_args(argv)
     if args.command == "run" and not 1 <= args.port <= 65535:
         parser.error("포트는 1~65535 사이여야 합니다.")
@@ -577,7 +781,7 @@ def main(argv=None):
             pass
     try:
         args = parse_args(argv)
-        return setup(args) if args.command == "setup" else start(args)
+        return {"setup": setup, "run": start, "reset": reset}[args.command](args)
     except (SetupError, OSError, subprocess.SubprocessError) as exc:
         print(f"[error] {exc}", file=sys.stderr, flush=True)
         return 1

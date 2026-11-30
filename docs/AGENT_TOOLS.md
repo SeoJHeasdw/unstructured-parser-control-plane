@@ -29,7 +29,7 @@ flowchart LR
 - 서버 찾기: `DOCOPS_API_URL`이 있으면 그 주소, 없으면 `127.0.0.1:8000~8019`의 `/api/health`를 보고 응답 헤더 `x-docops-runtime`(저장소 경로의 SHA-256)이 같은 서버를 고른다. 사내 `HTTP_PROXY`가 127.0.0.1 요청을 가로채지 않게 프록시를 쓰지 않는다.
 - 표준 라이브러리만 쓴다. 가상환경 없이 Python 3.12 이상이면 실행된다(`python3.13 -I docops.py status`로 확인).
 - D번호는 서버가 매긴 문서 번호(`LiveDocument.seq`), S번호는 자동 대조가 그 실행에 매긴 의심 지점 번호(같은 실행이면 같음), V번호는 검수 요청 번호(서버 DB)다. 콘솔 화면과 같은 번호다.
-- 에이전트 상태는 `runtime/agent/`에 둔다: `calls.jsonl`(모든 도구 호출과 결과 앞 12,000자·다룬 문서·연결 표식), `batches.json`(B번호), `registry.json`(원본 경로→문서), `runs.json`(실행별 지표 캐시). 예전에 만든 `reports/*.txt`는 지우지 않고 더 쓰지도 않는다.
+- 에이전트 상태는 `runtime/agent/`에 둔다: `calls.jsonl`(모든 도구 호출과 결과 앞 12,000자·다룬 문서·연결 표식), `batches.json`(B번호), `registry.json`(원본 경로→문서), `runs.json`(실행별 지표 캐시). 예전에 만든 `reports/*.txt`는 지우지 않고 더 쓰지도 않는다. 사용자가 `reset.cmd`를 실행하면 이 폴더는 비워진 채 다시 만들어지고(켜 둔 MCP 서버가 이어서 기록할 수 있게), 문서 DB와 함께 지워지므로 D·B·V번호가 1부터 다시 시작한다. 묶음 작업이 진행 중(`pump.lock`)이면 reset은 멈춘다.
 
 ## 3. 고객사 PC 설치
 
