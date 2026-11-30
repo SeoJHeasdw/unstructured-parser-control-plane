@@ -832,9 +832,9 @@ class Verifier:
             options = [[compact(text) for text in (cell["value"], *cell.get("alts", [])) if compact(text)] for cell in cells]
             size = sum(len(compact(cell["value"])) for cell in cells)
             total += size
-            target, start_column = None, 1
+            target, start_column, span = None, 1, 0
             if unit.sheet and self._rows.get((unit.sheet, line.row)):
-                target, start_column, _ = self._rows[(unit.sheet, line.row)][0]
+                target, start_column, span = self._rows[(unit.sheet, line.row)][0]
             elif by_order and line.row and line.row <= len(table_lines):
                 target = table_lines[line.row - 1]
             elif not unit.sheet or not located:
@@ -842,6 +842,8 @@ class Verifier:
             if target is None:
                 target = self._best_row(table_lines, options)
             result_cells = _cells(self.raw[target - 1]) if target else []
+            # 원본 칸 하나만 나타낸 표 밖 줄(예: '체크박스 F9: ☑ 확인'): 짧은 값도 그 줄 안에 있으면 맞다
+            single = bool(target) and span == 1 and not self.raw[target - 1].lstrip().startswith("|")
             missing, shifted = [], []
             for cell, choices in zip(cells, options):
                 if not choices:
@@ -853,7 +855,7 @@ class Verifier:
                     matched += len(compact(cell["value"]))
                     if unit.sheet and target and located:
                         shifted.append((cell, None))
-                elif any(choice and choice in "".join(result_cells) for choice in choices if len(choice) >= 4):
+                elif any(choice and choice in "".join(result_cells) for choice in choices if len(choice) >= 4 or single):
                     matched += len(compact(cell["value"]))  # 칸이 합쳐졌거나 줄바꿈이 다르다
                 elif len(choices[0]) >= 4 and choices[0] in self.supplement_text:
                     matched += len(compact(cell["value"]))

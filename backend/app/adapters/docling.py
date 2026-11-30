@@ -14,7 +14,8 @@ from app.adapters.ocr import MAX_FRAME_PIXELS, MODEL_HELP, OCR_READ_WARNING, REP
 from app.models import ResultLocation
 from app.adapters.docling_locations import markdown_locations, markdown_parts, sheet_of
 from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
-from app.adapters.table_spans import blank_column_spans
+from app.adapters.table_spans import blank_column_spans, place_cell_texts
+from app.xlsx_controls import column_letters, control_texts, read_controls
 from app.adapters.pptx_notes import note_lines, pptx_notes
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,8 @@ PICTURE_LABEL = "[그림 속 글자]"
 MAX_OFFICE_ENTRIES = 10_000
 # 워크시트 형식. XLSM(매크로 사용 통합문서)도 본문은 XLSX와 같은 SpreadsheetML이라 같은 Docling 경로로 읽는다.
 WORKBOOKS = {"XLSX", "XLSM"}
+CONTROLS_NOTE = "체크박스·옵션 단추 {count}개의 선택 상태를 칸 글자로 넣었습니다(☑ 선택 · ☐ 선택 안 함, 옵션 단추는 ◉ · ○). 파서 결과에는 없던 글자입니다."
+CONTROLS_UNREAD = "읽지 못한 체크박스·옵션 단추 {count}개(ActiveX 등): 선택 상태는 원본에서 확인하세요."
 OFFICE = {"DOCX", "DOCM", "PPTX", *WORKBOOKS}
 LOCATED = {"PDF", "PPTX", *WORKBOOKS}  # 원문 위치를 남기는 형식: PDF 쪽, PPTX 슬라이드, 워크시트 행
 # python-docx(Docling Word 처리기)는 매크로 사용 문서의 본문 형식을 받지 않는다. 내용 형식만 DOCX로 바꾼 사본을 읽는다.
@@ -188,7 +191,7 @@ class DoclingAdapter:
         self._pdf_models = model_key
         return self._pdf_converter
 
-    def _structure(self, path: Path, extension: str, document, markdown: str, locations: list, parts):
+    def _structure(self, path: Path, extension: str, document, markdown: str, locations: list, parts, loose=None):
         """파서 결과에 빠진 구조를 보탠다: 시트 제목, 발표자 메모, 목록 바로 뒤 표 앞의 빈 줄. 기존 줄은 바꾸지 않는다."""
         inserts, notes = [], []
         if extension in WORKBOOKS and parts:
@@ -198,6 +201,14 @@ class DoclingAdapter:
                 if sheet and sheet not in seen:
                     seen.add(sheet)
                     inserts.append((start, [f"## 시트: {sheet}", ""], None))
+        # 어느 표에도 들지 않은 칸의 체크박스: 그 시트 내용 끝(시트 내용이 없으면 문서 끝)에 칸 주소와 함께.
+        line_count = markdown.count("\n") + 1 if markdown else 0
+        for sheet, cells in (loose or {}).items():
+            ends = [end for _, end, _, items in parts or [] if any(sheet_of(document, item) == sheet for item in items)]
+            at = max(ends) + 1 if ends else line_count + 1
+            inserts.append((at, [""] if ends else ([""] if markdown else []) + [f"## 시트: {sheet}", ""], None))
+            for (row, column), text in sorted(cells.items()):
+                inserts.append((at, [f"체크박스 {column_letters(column)}{row}: {text}"], {"sheet": sheet, "row": row, "column": column, "columns": 1}))
         if extension == "PPTX":
             try:
                 slides = pptx_notes(path)
@@ -256,7 +267,9 @@ class DoclingAdapter:
         warnings = []
         try:
             result = self._convert(converter, _word_source(path) if extension in ("DOCX", "DOCM") else path, extension)
+            controls, unread = read_controls(path) if extension in WORKBOOKS else ({}, 0)
             blank_column_spans(result.document)
+            loose = place_cell_texts(result.document, {sheet: control_texts(items) for sheet, items in controls.items()}) if controls else {}
             markdown = result.document.export_to_markdown()
             # Image-only PDF exports may contain a placeholder comment but no text.
             visible_text = re.sub(r"<!--.*?-->|!\[[^\]]*\]\([^)]*\)", "", markdown, flags=re.DOTALL)
@@ -270,9 +283,13 @@ class DoclingAdapter:
                     locations = markdown_locations(result.document, markdown, extension, parts)
                 except Exception as exc:
                     logger.warning("Source locations could not be exported (%s)", type(exc).__name__)
-            if markdown:
-                markdown, locations, notes = self._structure(path, extension, result.document, markdown, locations, parts)
+            if markdown or loose:
+                markdown, locations, notes = self._structure(path, extension, result.document, markdown, locations, parts, loose)
                 warnings.extend(notes)
+            if controls:
+                warnings.append(CONTROLS_NOTE.format(count=sum(len(items) for items in controls.values())))
+            if unread:
+                warnings.append(CONTROLS_UNREAD.format(count=unread))
             if extension == "PDF":
                 empty = sorted(set(range(1, count + 1)) - _pages_with_content(result.document))
                 read, repeated = {}, []

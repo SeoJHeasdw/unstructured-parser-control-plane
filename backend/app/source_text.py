@@ -463,6 +463,12 @@ def _xlsx(path, fmt: str, budget: _Budget) -> SourceText:
                 if ref:
                     wanted.setdefault(ref[0], set()).update(ref[1])
     found: dict[tuple[str, str], object] = {}
+    from app.xlsx_controls import column_letters, control_texts, read_controls
+    try:
+        controls, _ = read_controls(path)
+    except Exception:  # noqa: BLE001 — 체크박스는 보조 글자다
+        controls = {}
+        notes.append("체크박스·옵션 단추를 읽지 못해 그 칸의 선택 상태는 대조하지 않았습니다.")
     try:
         book = load_workbook(path, read_only=True, data_only=True, keep_links=False)
     except Exception as exc:  # noqa: BLE001 — 손상·암호 통합문서
@@ -478,9 +484,12 @@ def _xlsx(path, fmt: str, budget: _Budget) -> SourceText:
             if getattr(sheet, "sheet_state", "visible") != "visible":
                 unit.kind, unit.note = "hidden", "숨긴 시트"
             sheet.reset_dimensions()  # 잘못 저장된 크기 정보(dimension) 때문에 행을 놓치지 않게 끝까지 읽는다
+            # 셀 위에 떠 있는 체크박스·옵션 단추('☑ Yes ☐ No'): 파서 결과와 같은 글자를 그 칸 값에 붙인다.
+            pending = control_texts(controls.get(title, []))
             for row in sheet.iter_rows():
                 cells = []
                 row_number = None
+                here = next((cell.row for cell in row if getattr(cell, "row", None)), None)
                 need = wanted.get(title)
                 for cell in row:
                     value = getattr(cell, "value", None)
@@ -499,7 +508,19 @@ def _xlsx(path, fmt: str, budget: _Budget) -> SourceText:
                                 texts.append(shown)  # 파서가 서식을 적용해 보이는 표기(값 자체는 같다)
                         except Exception:  # noqa: BLE001 — 표기 후보일 뿐이다
                             pass
-                    cells.append({"cell": cell.coordinate, "value": _clean(texts[0]), "alts": [_clean(t) for t in texts[1:]]})
+                    mark = pending.pop((cell.row, cell.column), None)
+                    if mark:
+                        texts = [f"{text} {mark}" for text in texts]
+                    cells.append({"cell": cell.coordinate, "value": _clean(texts[0]), "alts": [_clean(t) for t in texts[1:]], "_col": cell.column})
+                marks = sorted((column, mark) for (number, column), mark in pending.items() if number == here)
+                for column, mark in marks:
+                    del pending[(here, column)]
+                    cells.append({"cell": f"{column_letters(column)}{here}", "value": mark, "alts": [], "_col": column})
+                    row_number = here
+                if marks:
+                    cells.sort(key=lambda item: item["_col"])
+                for item in cells:
+                    del item["_col"]
                 if not cells:
                     continue
                 rows_total += 1
@@ -509,6 +530,11 @@ def _xlsx(path, fmt: str, budget: _Budget) -> SourceText:
                     notes.append(f"행이 많아 앞 {rows_total - 1:,}행까지만 읽었습니다.")
                     break
                 unit.lines.append(SourceLine(text=text, ref=f"{row_number}행", row=row_number, cells=cells))
+            if pending and not budget.truncated:  # 값도 서식도 없어 행 자체가 저장되지 않은 칸의 체크박스
+                for (number, column), mark in sorted(pending.items()):
+                    unit.lines.append(SourceLine(text=f"{column_letters(column)}{number} {mark}", ref=f"{number}행", row=number,
+                                                 cells=[{"cell": f"{column_letters(column)}{number}", "value": mark, "alts": []}]))
+                unit.lines.sort(key=lambda line: line.row or 0)
             if unit.kind == "text" and not unit.lines:
                 unit.kind, unit.note = "empty", "값이 있는 셀이 없는 시트"
             if budget.truncated:

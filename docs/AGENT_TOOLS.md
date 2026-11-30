@@ -191,6 +191,8 @@ flowchart LR
 | `low-contrast` | 흰색에 가까운 글자가 본문에 포함 | 충실도 `low_contrast_text` |
 | `hidden-in` | 숨김 서식 글자가 본문에 포함 | 충실도 `hidden_text_included` |
 | `merged` | 병합 셀(세로 병합 값은 행마다 반복, 가로 병합 값은 맨 왼쪽 칸에만) | 충실도 `merged_cells` |
+| `checkbox` | XLSX 체크박스·옵션 단추(양식 컨트롤)의 이름표와 선택 상태를 칸 글자로 넣음(`☑ Yes ☐ No`, 옵션 단추 `◉`·`○`, 혼합 `▣`). 표 밖이면 시트 끝에 `체크박스 F9: ☑ 확인` | Docling 어댑터(XLSX·XLSM), `app/xlsx_controls.py` |
+| `checkbox-skip` | 읽지 못한 체크박스·옵션 단추(ActiveX, VML 도형 없는 컨트롤): 선택 상태는 원본에서 확인 | Docling 어댑터(XLSX·XLSM) |
 | `supplement` | 원문에서 보충 추출해 끝에 덧붙임 | 충실도 `supplemented` |
 | `img-ocr` | 그림 OCR 검토 필요 | 충실도 `image_ocr_review` |
 | `img-skip` | OCR하지 않은 래스터 그림. 메일 본문 그림·HTML 그림(읽지 않음)도 같은 코드 | 충실도 `images_not_read`, EML·MSG·HTML 어댑터 |

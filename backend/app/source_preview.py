@@ -108,6 +108,15 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
             rows.extend([[""] * (last_col - first_col + 1) for _ in range(last_row - first_row + 1 - len(rows))])
         finally:
             book.close()
+        from app.xlsx_controls import control_texts, read_controls
+        try:
+            controls, _ = read_controls(path)
+        except Exception:  # noqa: BLE001 — 체크박스는 보조 글자다
+            controls = {}
+        for (row_number, column_number), mark in control_texts(controls.get(title, [])).items():
+            if first_row <= row_number <= last_row and first_col <= column_number <= last_col:
+                old = rows[row_number - first_row][column_number - first_col]
+                rows[row_number - first_row][column_number - first_col] = f"{old} {mark}" if old.strip() else mark
         layout = column_layout(path, title, first_col, last_col)
         return {"kind": "sheet", "sheets": sheets, "sheet": title, "first_row": first_row, "cell": cell,
                 "columns": [get_column_letter(index) for index in range(first_col, last_col + 1)], "rows": rows,

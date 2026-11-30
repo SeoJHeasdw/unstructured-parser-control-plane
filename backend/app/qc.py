@@ -12,7 +12,7 @@ import unicodedata
 # 사람이 읽는 규칙 이름. 원장의 실제 키는 rule_key()다.
 RULE_VERSION = "verify-2026.11.28"
 # 원장 결과에 영향을 주는 모듈. 파서 모듈은 넣지 않는다(파싱 결과는 실행마다 저장돼 있다).
-_RULE_MODULES = ("qc.py", "verify.py", "source_text.py", "pdf_layers.py", "xlsx_charts.py", "textnorm.py", "msg.py", "cfb.py",
+_RULE_MODULES = ("qc.py", "verify.py", "source_text.py", "pdf_layers.py", "xlsx_charts.py", "xlsx_controls.py", "textnorm.py", "msg.py", "cfb.py",
                  "adapters/text.py", "adapters/eml.py", "adapters/html.py", "fidelity/probe.py", "fidelity/report.py", "format_gate.py")
 _RULE_PACKAGES = ("pypdfium2", "openpyxl", "docling")
 _rule_key: str | None = None

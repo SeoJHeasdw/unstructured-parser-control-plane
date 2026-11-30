@@ -360,3 +360,55 @@ def unmarked_ciphertext(size: int = 16384) -> bytes:
         block = hashlib.sha256(block).digest()
         stream += block
     return stream[:size]
+
+
+# ---------------------------------------------------------------- 양식 컨트롤(체크박스·옵션 단추)
+
+def with_form_controls(workbook: bytes, controls: list[tuple], *, activex: int = 0, props_only: int = 0) -> bytes:
+    """통합문서의 첫 시트 위에 Excel 양식 컨트롤을 얹는다. controls: (이름표, 'Checkbox'|'Radio', 상태 0·1·2, 위치 8개).
+
+    위치는 VML <x:Anchor>와 같다(열, 열 안 px, 행, 행 안 px, 끝 열, px, 끝 행, px, 0부터). activex는 ActiveX 체크박스 수,
+    props_only는 VML 도형 없이 컨트롤 속성(ctrlProp)만 있는 체크박스 수(다른 프로그램이 만든 파일 흉내)."""
+    shapes, controls_xml, rels, extra = [], [], [], {}
+    for index, (label, kind, state, anchor) in enumerate(controls, 1):
+        shape_id = 1024 + index
+        text = f'<v:textbox style="mso-direction-alt:auto"><div style="text-align:left"><font face="Calibri" size="220">{label}</font></div></v:textbox>' if label else ""
+        checked = f"<x:Checked>{state}</x:Checked>" if state else ""
+        shapes.append(f'<v:shape id="_x0000_s{shape_id}" type="#_x0000_t201" style="position:absolute" filled="f" stroked="f">{text}'
+                      f'<x:ClientData ObjectType="{kind}"><x:Anchor>{", ".join(map(str, anchor))}</x:Anchor><x:AutoFill>False</x:AutoFill>{checked}</x:ClientData></v:shape>')
+        object_type = "CheckBox" if kind == "Checkbox" else kind
+        extra[f"xl/ctrlProps/ctrlProp{index}.xml"] = (f'<formControlPr xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" '
+                                                      f'objectType="{object_type}"{" checked=\"Checked\"" if state == 1 else ""} lockText="1"/>')
+        rels.append(f'<Relationship Id="rIdC{index}" Type="{R}/ctrlProp" Target="../ctrlProps/ctrlProp{index}.xml"/>')
+        controls_xml.append(f'<control shapeId="{shape_id}" r:id="rIdC{index}" name="Control {index}"/>')
+    for index in range(props_only):
+        extra[f"xl/ctrlProps/ctrlPropX{index}.xml"] = '<formControlPr xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" objectType="CheckBox"/>'
+    for index in range(activex):
+        extra[f"xl/activeX/activeX{index + 1}.xml"] = ('<ax:ocx xmlns:ax="http://schemas.microsoft.com/office/2006/activeX" '
+                                                       'ax:classid="{8BD21D40-EC42-11CE-9E0D-00AA006002F3}" ax:persistence="persistStreamInit"/>')
+    extra["xl/drawings/vmlDrawing1.vml"] = ('<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" '
+                                            'xmlns:x="urn:schemas-microsoft-com:office:excel">' + "".join(shapes) + "</xml>")
+    source = zipfile.ZipFile(io.BytesIO(workbook))
+    sheet = next(name for name in source.namelist() if name.startswith("xl/worksheets/sheet") and name.endswith(".xml"))
+    rels_name = sheet.replace("worksheets/", "worksheets/_rels/") + ".rels"
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == sheet:
+                text = data.decode()
+                if "xmlns:r=" not in text.split(">", 2)[1]:
+                    text = text.replace("<worksheet ", f'<worksheet xmlns:r="{R}" ', 1)
+                text = text.replace("</worksheet>", '<legacyDrawing r:id="rIdV"/><controls>' + "".join(controls_xml) + "</controls></worksheet>")
+                data = text.encode()
+            elif item.filename == "[Content_Types].xml":
+                data = data.decode().replace("</Types>", '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/></Types>').encode()
+            elif item.filename == rels_name:
+                continue
+            target.writestr(item, data)
+        old_rels = source.read(rels_name).decode() if rels_name in source.namelist() else f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+        target.writestr(rels_name, old_rels.replace("</Relationships>", f'<Relationship Id="rIdV" Type="{R}/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/>'
+                                                     + "".join(rels) + "</Relationships>"))
+        for name, data in extra.items():
+            target.writestr(name, data)
+    return out.getvalue()
