@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import io
 import sqlite3
 import threading
 import time
@@ -327,3 +328,41 @@ def test_pdf_model_catalog_reports_incomplete_installation(tmp_path):
         (models / PDF_FILES[-1]).write_bytes(b"present")
         ready = instance.get("/api/live/parsers").json()
         assert ready["pdf_models_ready"] and ready["pdf_missing_files"] == [] and ready["routes"]["PDF"] == "docling"
+
+
+def test_worksheet_preview_keeps_long_cells_line_breaks_and_column_widths(client, monkeypatch):
+    openpyxl = pytest.importorskip("openpyxl")
+    from openpyxl.styles import Alignment
+    from app import source_preview
+    monkeypatch.setattr(source_preview, "CELL_LIMIT", 1000)  # openpyxl은 Excel 한도(32,767자)를 넘는 칸을 저장하지 않는다
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "점검 기록"
+    for column, width in (("A", 2.7), ("B", 60), ("C", 14)):
+        sheet.column_dimensions[column].width = width
+    sheet.column_dimensions["E"].hidden = True
+    long = "냉동고 온도 기록계가 허용 범위를 벗어났다. " * 20 + "끝 문장."  # 예전 500자 한도를 넘는 길이
+    sheet["B2"], sheet["B3"], sheet["C2"] = long, "첫째 줄\n둘째 줄", "x" * 1010
+    sheet["B2"].alignment = Alignment(wrap_text=True)
+    data = io.BytesIO()
+    book.save(data)
+    doc_id = upload(client, "합성 점검표.xlsx", data.getvalue()).json()["id"]
+    preview = client.get(f"/api/live/documents/{doc_id}/source-preview", params={"sheet": "점검 기록", "cell": "B2"}).json()
+    assert preview["columns"] == ["A", "B", "C", "D", "E", "F"]
+    assert preview["rows"][1][1] == long and len(long) > 500
+    assert preview["rows"][2][1] == "첫째 줄\n둘째 줄"
+    assert preview["widths"] == [19, 420, 98, 64, 91, 64] and preview["hidden"] == [False, False, False, False, True, False]
+    assert preview["cut"] == [[1, 2, 1010]] and len(preview["rows"][1][2]) == 1000
+
+
+def test_worksheet_preview_without_column_widths_still_reads_cells(client, monkeypatch):
+    openpyxl = pytest.importorskip("openpyxl")
+    from app import source_preview
+    book = openpyxl.Workbook()
+    book.active["A1"] = "값"
+    data = io.BytesIO()
+    book.save(data)
+    doc_id = upload(client, "합성.xlsx", data.getvalue()).json()["id"]
+    monkeypatch.setattr(source_preview, "_sheet_head", lambda path, title: (_ for _ in ()).throw(OSError("읽기 실패")))
+    preview = client.get(f"/api/live/documents/{doc_id}/source-preview").json()
+    assert preview["rows"][0][0] == "값" and preview["widths"] is None and preview["hidden"] is None

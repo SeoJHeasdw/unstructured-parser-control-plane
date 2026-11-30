@@ -10,7 +10,11 @@ export type StoredParseRun = ParseRun & { markdown: string; warnings: string[]; 
 export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?: 'utf-8' | 'utf-8-sig' | 'cp949' | 'utf-16' | 'utf-16-le' | 'utf-16-be' | 'utf-32' };
 export type SourcePreview =
  | { kind: 'text'; text: string; truncated: boolean }
- | { kind: 'sheet'; sheets: string[]; sheet: string; first_row: number; cell: string; columns: string[]; rows: string[][] };
+ | { kind: 'sheet'; sheets: string[]; sheet: string; first_row: number; cell: string; columns: string[]; rows: string[][];
+     /** 원본 열의 화면 폭(px)과 숨김. 열 너비를 읽지 못했거나 예전 서버면 없다 */
+     widths?: number[] | null; hidden?: boolean[] | null;
+     /** Excel 한 칸 최대 글자 수(32,767자)를 넘어 앞부분만 보낸 칸: [창 안 행, 창 안 열, 원본 글자 수] */
+     cut?: [number, number, number][] };
 
 const DOCUMENTS_URL = '/api/live/documents';
 const documentUrl = (id:string) => `${DOCUMENTS_URL}/${encodeURIComponent(id)}`;

@@ -56,6 +56,11 @@ export function PdfSource({ href, page, expanded, pages, onPage }: {
 }
 
 export type Worksheet = Extract<SourcePreview, { kind: 'sheet' }>;
+const ROW_HEADER_PX = 46;
+function sheetWidths(data: Worksheet) {
+  if (!data.widths || data.widths.length !== data.columns.length) return null;
+  return data.widths.map((width, index) => Math.min(960, Math.max(data.hidden?.[index] ? 64 : 28, width)));
+}
 
 export function WorksheetSource({ data, onLocation }: { data: Worksheet; onLocation: (location: ReviewLocation) => void }) {
   const [address, setAddress] = useState(data.cell);
@@ -70,6 +75,8 @@ export function WorksheetSource({ data, onLocation }: { data: Worksheet; onLocat
     }
     onLocation({ page: null, sheet: data.sheet, cell });
   }
+  const widths = sheetWidths(data);
+  const cut = new Map((data.cut ?? []).map(([row, col, total]) => [`${row}:${col}`, total]));
 
   return <div className="compare-sheet-preview">
     <div className="compare-sheet-selector">
@@ -82,10 +89,17 @@ export function WorksheetSource({ data, onLocation }: { data: Worksheet; onLocat
         <button type="submit" className="button-secondary">이동</button>
       </form>
     </div>
-    <div className="compare-sheet-scroll" role="region" aria-label="시트 원본 셀 값" tabIndex={0}><table>
-      <thead><tr><td />{data.columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
+    <div className="compare-sheet-scroll" role="region" aria-label="시트 원본 셀 값" tabIndex={0}>
+      <table className={widths ? 'is-sized' : undefined} style={widths ? { width: ROW_HEADER_PX + widths.reduce((sum, width) => sum + width, 0) } : undefined}>
+      {widths && <colgroup><col style={{ width: ROW_HEADER_PX }} />{widths.map((width, index) => <col key={data.columns[index]} style={{ width }} />)}</colgroup>}
+      <thead><tr><td />{data.columns.map((column, index) => <th key={column} scope="col" className={data.hidden?.[index] ? 'is-hidden' : undefined}>
+        {column}{data.hidden?.[index] && <small>숨김</small>}</th>)}</tr></thead>
       <tbody>{data.rows.map((row, index) => <tr key={data.first_row + index}><th scope="row">{data.first_row + index}</th>
-        {row.map((value, col) => <td key={data.columns[col]} className={data.cell === `${data.columns[col]}${data.first_row + index}` ? 'is-cell' : ''}>{value}</td>)}
+        {row.map((value, col) => {
+          const total = cut.get(`${index}:${col}`);
+          return <td key={data.columns[col]} className={data.cell === `${data.columns[col]}${data.first_row + index}` ? 'is-cell' : ''}>{value}
+            {total !== undefined && <span className="compare-sheet-cut">… 원본 칸 {total.toLocaleString()}자 중 앞 {value.length.toLocaleString()}자만 보입니다(Excel 한 칸 한도 초과)</span>}</td>;
+        })}
       </tr>)}</tbody>
     </table></div>
   </div>;
