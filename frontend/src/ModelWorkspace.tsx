@@ -2,14 +2,14 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowDown, Binary, Check as CheckIcon, CircleCheck, CircleX, Clock, KeyRound, ListTree, LoaderCircle, Pencil, PlugZap, Plus, RefreshCw, RotateCcw, ScanText, Search, Server, Terminal, TriangleAlert, X } from 'lucide-react';
 import { forgetConnection, draftBody, runCheck, saveConnection } from './api/models';
-import type { ChatConnection, Check, Draft, EmbeddingConnection, Listing, OcrConnection, OcrMode, OcrPrompts, Slot } from './api/models';
+import type { ChatConnection, Check, Draft, EmbeddingConnection, Listing, OcrConnection, OcrKind, OcrMode, OcrPrompts, Slot } from './api/models';
 import { Modal, Tabs } from './ui';
 import './modelWorkspace.css';
 
 type Operation = 'test' | 'list';
 type Outcome = Check & { checkedAt: Date };
 type Results = Partial<Record<string, Partial<Record<Operation, Outcome>>>>;
-type OcrEditing = OcrPrompts & { mode: OcrMode; defaults: OcrPrompts };
+type OcrEditing = OcrPrompts & { mode: OcrMode; kind: OcrKind; defaults: OcrPrompts; general?: OcrPrompts };
 type Editing = { slot: Slot; label: string; base_url: string; model_id: string; models: string[]; api_key_set: boolean; saved: boolean; ocr?: OcrEditing };
 type Tab = 'chat' | 'embed' | 'ocr';
 
@@ -18,14 +18,21 @@ const SLOT_NAME: Record<Slot, string> = { primary: '기본 연결', secondary: '
 /** 서버(app/ocr_model.py DEFAULTS)와 같은 기본 지시문. */
 const OCR_DEFAULTS: OcrPrompts = { text_prompt: 'OCR:', table_prompt: 'Table Recognition:', page_prompt: 'document parsing.' };
 const OCR_MODES: Record<OcrMode, { name: string; detail: string }> = {
+  auto: { name: '자동', detail: '모델 종류·이름과 이 PC의 레이아웃 모델 유무로 정함 · 권장' },
   region: { name: '영역 방식', detail: '레이아웃으로 나눠 영역마다 호출 · PaddleOCR-VL 등' },
   page: { name: '쪽 방식', detail: '쪽 전체를 한 번 호출 · Schift·Unlimited-OCR 등' },
 };
 const OCR_PROMPTS: Record<OcrMode, { key: keyof OcrPrompts; label: string }[]> = {
+  auto: [{ key: 'text_prompt', label: '글자 지시문' }, { key: 'table_prompt', label: '표 지시문' }, { key: 'page_prompt', label: '쪽 지시문' }],
   region: [{ key: 'text_prompt', label: '글자 지시문' }, { key: 'table_prompt', label: '표 지시문' }],
   page: [{ key: 'page_prompt', label: '쪽 지시문' }],
 };
-const ocrDefaults = (conn: OcrConnection): OcrPrompts => ({ ...OCR_DEFAULTS, ...conn.defaults });
+const OCR_KINDS: Record<OcrKind, { name: string; detail: string }> = {
+  document: { name: '문서 OCR 모델', detail: 'PaddleOCR-VL·Schift 등 글자 읽기 전용' },
+  general: { name: '범용 비전 모델', detail: '임시 시험용 · 추론 끄기를 요청하고 보이는 대로 옮겨 적게 함' },
+};
+const ocrDefaults = (conn: OcrConnection, kind: OcrKind = conn.model_kind ?? 'document'): OcrPrompts =>
+  ({ ...OCR_DEFAULTS, ...(kind === 'general' ? conn.general_defaults : conn.defaults) });
 const normalizeListing = (body: Partial<Listing>): Listing => ({ connections: body.connections ?? [], embedding: body.embedding ?? null, ocr: body.ocr ?? null });
 
 function GatewayStatus({ configured, pending, result, okLabel = '응답 확인' }: { configured: boolean; pending?: Operation; result?: Outcome; okLabel?: string }) {
@@ -243,9 +250,10 @@ export default function ModelWorkspace() {
     const running = pending.ocr;
     const canRun = conn.configured && !running && !blocked;
     const defaults = ocrDefaults(conn);
-    const mode = OCR_MODES[conn.mode] ?? OCR_MODES.region;
+    const used: OcrMode = conn.method?.mode ?? conn.mode;
     const edit = () => openEditor({ slot: 'ocr', label: conn.label, base_url: conn.base_url, model_id: conn.model_id, models: [], api_key_set: conn.api_key_set, saved: !!conn.saved,
-      ocr: { mode: conn.mode === 'page' ? 'page' : 'region', text_prompt: conn.text_prompt, table_prompt: conn.table_prompt, page_prompt: conn.page_prompt, defaults } });
+      ocr: { mode: conn.mode, text_prompt: conn.text_prompt, table_prompt: conn.table_prompt, page_prompt: conn.page_prompt,
+        kind: conn.model_kind ?? 'document', defaults: ocrDefaults(conn, 'document'), general: conn.general_defaults } });
     return <section className="mw-gateway" aria-label={conn.label}>
       <header className="mw-gateway-head">
         <span className="mw-gateway-icon"><ScanText size={19} strokeWidth={1.8} aria-hidden="true" /></span>
@@ -255,8 +263,9 @@ export default function ModelWorkspace() {
       <Properties rows={[
         ['Base URL', conn.base_url ? <code>{conn.base_url}</code> : '미설정'],
         ['모델 ID', conn.model_id ? <code>{conn.model_id}</code> : '미설정'],
-        ['방식', <>{mode.name} <span className="mw-sub">{mode.detail}</span></>],
-        ['지시문', <span className="mw-chips">{OCR_PROMPTS[conn.mode === 'page' ? 'page' : 'region'].map(({ key, label }) =>
+        ...(conn.general_defaults ? [['종류', <>{OCR_KINDS[conn.model_kind ?? 'document'].name} <span className="mw-sub">{OCR_KINDS[conn.model_kind ?? 'document'].detail}</span></>] as [ReactNode, ReactNode]] : []),
+        ['방식', <>{OCR_MODES[used].name} <span className="mw-sub">{conn.method?.reason ?? OCR_MODES[used].detail}</span></>],
+        ['지시문', <span className="mw-chips">{OCR_PROMPTS[used].map(({ key, label }) =>
           <span key={key} className="mw-prompt">{label} <code>{conn[key] || defaults[key]}</code>{(conn[key] || defaults[key]) === defaults[key] && <small>기본</small>}</span>)}</span>],
         [<><KeyRound size={14} aria-hidden="true" /> API 키</>, conn.api_key_set ? '설정됨 (표시하지 않음)' : '없음'],
       ]} />
@@ -272,7 +281,8 @@ export default function ModelWorkspace() {
       {result?.test && (result.test.ok ? <div className="mw-message is-ok" role="status">
         <CircleCheck size={17} aria-hidden="true" />
         <div><strong>OCR 확인 <b className="ui-num">{result.test.latency_ms.toLocaleString('ko-KR')} ms</b></strong>
-          <span><code>{result.test.model ?? conn.model_id}</code>{result.test.reply && <> · {result.test.reply}</>}</span></div>
+          <span><code>{result.test.model ?? conn.model_id}</code>{result.test.reply && <> · {result.test.reply}</>}</span>
+          {result.test.note && <span>{result.test.note}</span>}</div>
         <time dateTime={result.test.checkedAt.toISOString()}>{timeFormat.format(result.test.checkedAt)}</time>
       </div> : <RequestError result={result.test} kind="test" />)}
     </section>;
@@ -320,11 +330,12 @@ export default function ModelWorkspace() {
 function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose: () => void; onSaved: (listing: Listing, message: string) => void }) {
   const embed = value.slot === 'embedding';
   const ocr = value.ocr;
-  const custom = (key: keyof OcrPrompts) => ocr && ocr[key] !== ocr.defaults[key] ? ocr[key] : '';
+  const promptDefaults = (kind: OcrKind): OcrPrompts => (kind === 'general' ? ocr?.general : ocr?.defaults) ?? OCR_DEFAULTS;
+  const custom = (key: keyof OcrPrompts) => ocr && ocr[key] !== promptDefaults(ocr.kind)[key] ? ocr[key] : '';
   const [draft, setDraft] = useState<Draft>({ label: value.label, base_url: value.base_url, model_id: value.model_id, models: value.models, api_key: '', clear_api_key: false,
-    ...(ocr ? { mode: ocr.mode, text_prompt: custom('text_prompt'), table_prompt: custom('table_prompt'), page_prompt: custom('page_prompt') } : {}) });
+    ...(ocr ? { mode: ocr.mode, ...(ocr.general ? { model_kind: ocr.kind } : {}), text_prompt: custom('text_prompt'), table_prompt: custom('table_prompt'), page_prompt: custom('page_prompt') } : {}) });
   const [modelInput, setModelInput] = useState('');
-  const [promptsOpen] = useState(() => !!ocr && (Object.keys(OCR_DEFAULTS) as (keyof OcrPrompts)[]).some(key => !!custom(key)));
+  const [promptsOpen] = useState(() => !!ocr && (ocr.mode !== 'auto' || (Object.keys(OCR_DEFAULTS) as (keyof OcrPrompts)[]).some(key => !!custom(key))));
   const [check, setCheck] = useState<Outcome | null>(null);
   const [listed, setListed] = useState<Outcome | null>(null);
   const [busy, setBusy] = useState<'' | 'test' | 'list' | 'save' | 'forget'>('');
@@ -349,7 +360,8 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
     catch (exc) { setError(exc instanceof Error ? exc.message : '되돌리지 못했습니다.'); setBusy(''); }
   };
 
-  const mode: OcrMode = draft.mode === 'page' ? 'page' : 'region';
+  const mode: OcrMode = draft.mode ?? 'auto';
+  const kind: OcrKind = draft.model_kind ?? 'document';
   return <Modal open onClose={onClose} size="md" initialFocus={urlRef} title={embed ? '임베딩 연결 설정' : ocr ? 'OCR 모델 연결 설정' : `${SLOT_NAME[value.slot]} 설정`}
     subtitle="저장하면 바로 적용됩니다. API 키를 비워 두면 저장된 키를 그대로 둡니다."
     footer={<>
@@ -377,17 +389,20 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
         </div>
         <small>Enter로 추가합니다. 첫 번째 모델이 의미 기반 청킹의 기본 모델이 됩니다.</small>
       </div> : <label><span>모델 ID</span><input value={draft.model_id} spellCheck={false} placeholder={ocr ? '예: PaddleOCR-VL-1.5' : '예: granite-3-8b-instruct'} onChange={event => set({ model_id: event.target.value })} /></label>}
-      {ocr && <fieldset className="mw-modes">
-        <legend>OCR 방식</legend>
-        {(['region', 'page'] as const).map(id => <label key={id} className="mw-mode">
-          <input type="radio" name={`${uid}-mode`} value={id} checked={mode === id} onChange={() => set({ mode: id })} />
-          <span><b>{OCR_MODES[id].name}</b><small>({OCR_MODES[id].detail})</small></span></label>)}
+      {ocr?.general && <fieldset className="mw-modes">
+        <legend>모델 종류</legend>
+        {(['document', 'general'] as const).map(id => <label key={id} className="mw-mode">
+          <input type="radio" name={`${uid}-kind`} value={id} checked={kind === id} onChange={() => set({ model_kind: id })} />
+          <span><b>{OCR_KINDS[id].name}</b><small>({OCR_KINDS[id].detail})</small></span></label>)}
+        {kind === 'general' && <small>글자를 지어낼 수 있어 숫자·단위를 원본과 대조해야 합니다. 결과마다 이 경고가 붙습니다.</small>}
       </fieldset>}
       {ocr && <details className="mw-prompts" open={promptsOpen}>
-        <summary>지시문 (선택 · 비워 두면 기본값)</summary>
+        <summary>고급 설정 (보통 그대로 둡니다)</summary>
+        <label><span>읽는 방식</span><select className="mw-select" value={mode} onChange={event => set({ mode: event.target.value as OcrMode })}>
+          {(['auto', 'region', 'page'] as const).map(id => <option key={id} value={id}>{OCR_MODES[id].name} ({OCR_MODES[id].detail})</option>)}</select></label>
         {OCR_PROMPTS[mode].map(({ key, label }) => <label key={key}><span>{label}</span>
-          <input value={draft[key] ?? ''} spellCheck={false} maxLength={500} placeholder={ocr.defaults[key]} onChange={event => set({ [key]: event.target.value } as Partial<Draft>)} /></label>)}
-        <small>{mode === 'region' ? '영역 방식은 글자 영역과 표 영역에 다른 지시문을 씁니다.' : '쪽 방식은 쪽 전체에 지시문 하나를 씁니다.'} 모델 설명서의 지시문을 그대로 넣으세요.</small>
+          <input value={draft[key] ?? ''} spellCheck={false} maxLength={500} placeholder={promptDefaults(kind)[key]} onChange={event => set({ [key]: event.target.value } as Partial<Draft>)} /></label>)}
+        <small>지시문을 비워 두면 기본값을 씁니다. 바꿀 때는 모델 설명서의 지시문을 그대로 넣으세요.</small>
       </details>}
       <div className="mw-pick">
         <button type="button" className="button-quiet" disabled={!draft.base_url.trim() || !!busy} onClick={() => void list()}>
@@ -404,7 +419,8 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
     </form>
     {check && (check.ok ? <div className="mw-message is-ok mw-inline" role="status"><CircleCheck size={17} aria-hidden="true" /><div>
       <strong>{embed ? '임베딩 확인' : ocr ? 'OCR 확인' : '모델 응답 확인'} <b className="ui-num">{check.latency_ms.toLocaleString('ko-KR')} ms</b></strong>
-      <span><code>{check.model}</code>{check.dims ? <> · {check.dims.toLocaleString('ko-KR')}차원</> : check.reply ? <> · {check.reply}</> : null}</span></div></div>
+      <span><code>{check.model}</code>{check.dims ? <> · {check.dims.toLocaleString('ko-KR')}차원</> : check.reply ? <> · {check.reply}</> : null}</span>
+      {check.note && <span>{check.note}</span>}</div></div>
       : <div className="mw-inline"><RequestError result={check} kind="test" /></div>)}
     {error && <p className="mw-form-error" role="alert"><TriangleAlert size={15} aria-hidden="true" />{error}</p>}
   </Modal>;

@@ -67,6 +67,8 @@ python scripts/ocr-bench/koocr_eval.py bench-data/koocr region=bench-data/koocr/
 DOMAIN_OUT=bench-data/domain-out backend/.venv/bin/python scripts/ocr-bench/domain_eval.py paddle-region http://127.0.0.1:8091/v1 PaddlePaddle/PaddleOCR-VL-1.6-GGUF "OCR:" "Table Recognition:" COA-1S SCN-1 SCN-2 SCN-3 SCN-4
 ```
 
+콘솔의 실제 파싱 경로로 재는 짧은 확인(합성 6건 + 합성 스캔 5건)과 2026-12-02 결과는 [모델 안내](../../MODEL_GUIDE.md) §2.2에 있다.
+
 ## 4. 하지 않은 것
 
 - Schift·Unlimited-OCR 직접 실행(CUDA 필요). 게이트웨이에 올린 뒤 같은 스크립트로 잰다.

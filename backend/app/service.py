@@ -354,6 +354,8 @@ class DocumentService:
                             markdown, extra, notes, fidelity = assess(inventory, markdown, prepared)
                             locations += extra
                             warnings += notes
+                            if pictures:
+                                warnings += pictures.notes()
                             if inventory["images"]["total"]:
                                 ocr_enabled = bool(pictures and pictures.applied)
                         except Exception as exc:

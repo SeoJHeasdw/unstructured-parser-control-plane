@@ -28,6 +28,7 @@ def parse_svg(path: Path, settings: Settings) -> ParsedDocument:
             warnings.append(f"SVG 내부 그림 {skipped}개를 읽지 못했습니다. 외부 참조와 OCR 모델 연결 상태를 확인해 주세요.")
         if pictures:
             warnings.extend(pictures.errors)
+            warnings.extend(pictures.notes())
             if pictures.stats["empty"] or pictures.stats["low_confidence"]:
                 warnings.append("SVG 내부 그림 일부에서 글자를 찾지 못했습니다.")
     if not inv.items:

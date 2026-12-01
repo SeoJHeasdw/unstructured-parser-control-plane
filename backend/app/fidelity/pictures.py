@@ -3,7 +3,8 @@ from hashlib import sha256
 from io import BytesIO
 
 from app.adapters.base import ParserError
-from app.adapters.ocr import ImageBudget, ModelOcr, iter_frames
+from app.adapters.ocr import TRUNCATED_WARNING, ImageBudget, ModelOcr, iter_frames
+from app.ocr_model import THINKING_ONLY
 
 
 class PictureOcr:
@@ -13,6 +14,7 @@ class PictureOcr:
         self.cache = {}
         self.stats = {"attempted": 0, "recognized": 0, "empty": 0, "failed": 0, "low_confidence": 0}
         self.errors: list[str] = []
+        self.truncated: list[str] = []  # 답이 끊긴 그림의 위치
 
     @property
     def applied(self) -> bool:
@@ -22,20 +24,29 @@ class PictureOcr:
         key = sha256(data).digest()
         if key not in self.cache:
             try:
-                frames = [self.ocr.read(frame).text.strip() for _, frame in iter_frames(BytesIO(data), self.budget)]
-                self.cache[key] = (frames, None)
+                readings = [self.ocr.read(frame) for _, frame in iter_frames(BytesIO(data), self.budget)]
+                frames, cut = [reading.text.strip() for reading in readings], any(reading.truncated for reading in readings)
+                self.cache[key] = (frames, THINKING_ONLY if cut and not any(frames) else None, cut)
             except Exception as exc:  # noqa: BLE001 — 그림 하나의 실패로 문서 전체를 멈추지 않는다
                 reason = str(exc) if isinstance(exc, ParserError) else "그림 OCR 처리 실패"
-                self.cache[key] = ([], reason)
+                self.cache[key] = ([], reason, False)
         self.stats["attempted"] += 1
-        frames, error = self.cache[key]
+        frames, error, cut = self.cache[key]
         if error:
             self.stats["failed"] += 1
             if len(self.errors) < 10:
                 self.errors.append(f"{location}: {error}")
             return ""
+        if cut and len(self.truncated) < 10:
+            self.truncated.append(location)
         text = "\n".join(value for value in frames if value)
         self.stats["recognized" if text else "empty"] += 1
         if any(not value for value in frames) and text and len(self.errors) < 10:
             self.errors.append(f"{location}: 일부 프레임에서 글자를 인식하지 못했습니다.")
         return text
+
+    def notes(self) -> list[str]:
+        notes = self.ocr.notes()
+        if self.truncated:
+            notes.append(TRUNCATED_WARNING + ", ".join(self.truncated))
+        return notes

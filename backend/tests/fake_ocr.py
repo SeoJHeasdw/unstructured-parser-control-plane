@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class FakeOcr:
     def __init__(self, reply):
-        """reply(prompt, png_bytes) -> str"""
+        """reply(prompt, png_bytes) -> str(답) 또는 (HTTP 상태, 응답 JSON)"""
         self.reply = reply
         self.requests = []
         fake = self
@@ -35,9 +35,11 @@ class FakeOcr:
                 prompt = next(part["text"] for part in content if part["type"] == "text")
                 url = next(part["image_url"]["url"] for part in content if part["type"] == "image_url")
                 png = base64.b64decode(url.split(",", 1)[1])
-                fake.requests.append({"model": body["model"], "prompt": prompt, "auth": self.headers.get("Authorization")})
-                payload = json.dumps({"choices": [{"message": {"content": fake.reply(prompt, png)}}]}).encode()
-                self.send_response(200)
+                fake.requests.append({"model": body["model"], "prompt": prompt, "auth": self.headers.get("Authorization"), "body": body})
+                reply = fake.reply(prompt, png)
+                status, answer = reply if isinstance(reply, tuple) else (200, {"choices": [{"message": {"content": reply}}]})
+                payload = json.dumps(answer).encode()
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
@@ -47,10 +49,11 @@ class FakeOcr:
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def env(self, monkeypatch, mode="page"):
+    def env(self, monkeypatch, mode="page", kind="document"):
         monkeypatch.setenv("OCR_BASE_URL", self.url)
         monkeypatch.setenv("OCR_MODEL", "fake-ocr")
         monkeypatch.setenv("OCR_MODE", mode)
+        monkeypatch.setenv("OCR_KIND", kind)
 
     def close(self):
         self.server.shutdown()
@@ -59,3 +62,7 @@ class FakeOcr:
 def brightness(png: bytes) -> int:
     from PIL import Image
     return Image.open(io.BytesIO(png)).convert("L").getpixel((0, 0))
+
+
+def answer(content, finish: str = "stop", model: str = "") -> tuple[int, dict]:
+    return 200, {"model": model, "choices": [{"finish_reason": finish, "message": {"content": content}}]}

@@ -11,9 +11,10 @@ import re
 
 from app.adapters.base import ParsedDocument, ParserError
 from app.adapters.docling import MAX_PICTURES, PICTURE_LABEL, PICTURE_SHARE, RENDER_SCALE, _pdf_pages, _render
-from app.adapters.ocr import MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, ModelOcr
+from app.adapters.ocr import MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING, ModelOcr
 from app.config import Settings
 from app.models import ResultLocation
+from app.ocr_model import THINKING_ONLY
 
 PARSER = "pdf-text"
 FALLBACK_WARNING = ("PDF 레이아웃·표 모델 없이 글자 층만 읽었습니다(pdf-text). 표는 칸 구조 없이 줄 글자로 나오고, "
@@ -86,12 +87,14 @@ def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
         raise ParserError("PDF의 글자 층을 읽을 수 없습니다.", code="format_unrecognized") from exc
     broken = [number for number, text in pages.items() if text and garbled(text)]
     empty = [number for number, text in pages.items() if not text.strip()]
-    read, repeated = {}, []
+    read, repeated, truncated = {}, [], set()
     if empty and ocr.configured:
         for number, image in _render(path, empty):
             result = ocr.read(image)
             if result.repeated:
                 repeated.append(number)
+            if result.truncated:
+                truncated.add(number)
             if result.text.strip():
                 read[number] = result.text.strip()
         empty = [number for number in empty if number not in read]
@@ -110,12 +113,16 @@ def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
                 result = ocr.read(image.crop((int(left * RENDER_SCALE), int(top * RENDER_SCALE), int(right * RENDER_SCALE), int(bottom * RENDER_SCALE))))
                 if result.repeated:
                     repeated.append(number)
+                if result.truncated:
+                    truncated.add(number)
                 if result.text.strip():
                     texts.append(f"{PICTURE_LABEL}\n{result.text.strip()}")
                     picture_ocr.setdefault(number, []).append({"bbox": [round(v, 1) for v in bounds[number][position]], "text": result.text.strip()[:2000]})
             if texts:
                 figures[number] = "\n\n".join(texts)
     if not any(text.strip() for text in pages.values()) and not read:
+        if truncated:
+            raise ParserError(THINKING_ONLY, code="parse_failed")
         raise ParserError("PDF에서 글자를 찾지 못했습니다(OCR 모델로도 읽지 못함)." if ocr.configured
                           else f"PDF 글자 층에서 글자를 찾지 못했습니다. {MODEL_HELP}", code="no_text")
     lines: list[str] = []
@@ -132,13 +139,16 @@ def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
         lines.extend(text.split("\n"))
         locations.append(ResultLocation(start_line=start, end_line=len(lines), page=number))
     warnings = [FALLBACK_WARNING]
+    warnings += ocr.notes()
     if read:
-        warnings.append("OCR 모델로 읽은 PDF 쪽: " + ", ".join(map(str, sorted(read))) + f" ({ocr.conn.model_id}). "
+        warnings.append("OCR 모델로 읽은 PDF 쪽: " + ", ".join(map(str, sorted(read))) + f" ({ocr.name}). "
                         + OCR_READ_WARNING.split(". ", 1)[1])
     if figures:
         found = sum(text.count(PICTURE_LABEL) for text in figures.values())
         warnings.append("OCR 모델로 읽은 PDF 그림이 있는 쪽: " + ", ".join(map(str, sorted(figures)))
-                        + f" (그림 {found}개, {ocr.conn.model_id}). 쪽 끝에 '{PICTURE_LABEL}'로 덧붙였고 원본과 대조가 필요합니다.")
+                        + f" (그림 {found}개, {ocr.name}). 쪽 끝에 '{PICTURE_LABEL}'로 덧붙였고 원본과 대조가 필요합니다.")
+    if truncated:
+        warnings.append(TRUNCATED_WARNING + "PDF 쪽 " + ", ".join(map(str, sorted(truncated))))
     if skipped:
         warnings.append(f"큰 그림 {skipped}개는 OCR 한도({MAX_PICTURES}개)를 넘었거나 회전한 쪽에 있어 읽지 않았습니다.")
     if pictures and not ocr.configured:

@@ -1,10 +1,11 @@
 """모델 연결: 상태 보기, 화면에서 저장·되돌리기, 사용자가 누른 경우에만 실행하는 연결 확인."""
 from fastapi import APIRouter, Body, HTTPException, Request
 
+from app.adapters.ocr import layout_ready
 from app.connection_store import CHAT_KEYS, ConnectionStore, StoreError, clean_models, clean_ocr_patch, clean_patch, clean_url
 from app.embedding import check_embedding, find_connection
 from app.llm import ModelConnection, check_chat, list_models
-from app.ocr_model import DEFAULTS as OCR_DEFAULTS, OcrConnection, check_ocr, load_ocr
+from app.ocr_model import DEFAULTS as OCR_DEFAULTS, GENERAL_DEFAULTS, OcrConnection, check_ocr, choose_method, load_ocr, prompt_defaults
 
 router = APIRouter(prefix="/api/models", tags=["model connections"])
 
@@ -41,7 +42,9 @@ def _listing(request: Request) -> dict:
     chat = [{**conn.public(), "saved": store.saved(conn.key) is not None} for conn in _chat(request)]
     embed = find_connection("embed")
     embedding = {**embed.public(), "saved": store.saved("embed") is not None} if embed else None
-    ocr = {**load_ocr(store.environ()).public(), "saved": store.saved("ocr") is not None, "defaults": OCR_DEFAULTS}
+    conn = load_ocr(store.environ())
+    method = choose_method(conn, layout_ready(request.app.state.settings))
+    ocr = {**conn.public(), "method": {"mode": method.mode, "reason": method.reason}, "saved": store.saved("ocr") is not None, "defaults": OCR_DEFAULTS, "general_defaults": GENERAL_DEFAULTS}
     return {"connections": chat, "embedding": embedding, "ocr": ocr}
 
 
@@ -89,15 +92,15 @@ def _ocr_draft(request: Request, body: dict) -> OcrConnection:
         raise HTTPException(400, "Base URL과 모델 ID를 입력하세요.")
     stored = load_ocr(_store(request).environ())
     key = patch.get("api_key", stored.api_key)
+    defaults = prompt_defaults(patch["kind"])
     return OcrConnection(patch["label"] or "OCR 모델", patch["base_url"], key, patch["model_id"], patch["mode"],
-                         patch["text_prompt"] or OCR_DEFAULTS["text_prompt"], patch["table_prompt"] or OCR_DEFAULTS["table_prompt"],
-                         patch["page_prompt"] or OCR_DEFAULTS["page_prompt"])
+                         *(patch[name] or defaults[name] for name in ("text_prompt", "table_prompt", "page_prompt")), patch["kind"])
 
 
 @router.post("/draft/test")
 def draft_test(request: Request, body: dict = Body(...)):
     if isinstance(body, dict) and body.get("kind") == "ocr":
-        return check_ocr(_ocr_draft(request, body))
+        return check_ocr(_ocr_draft(request, body), layout_ready(request.app.state.settings))
     kind, conn = _draft(request, body)
     if not conn.model_id:
         raise HTTPException(400, "확인할 모델 ID를 입력하세요.")
@@ -172,7 +175,7 @@ def test_ocr(request: Request):
     conn = load_ocr(_store(request).environ())
     if not conn.configured:
         raise HTTPException(409, "OCR 모델 주소와 모델 ID가 설정되지 않았습니다.")
-    return check_ocr(conn)
+    return check_ocr(conn, layout_ready(request.app.state.settings))
 
 
 # ---------------------------------------------------------------- 생성 모델 연결

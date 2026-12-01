@@ -1,16 +1,21 @@
 export type ChatConnection = { key: 'primary' | 'secondary'; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; saved?: boolean };
 export type EmbeddingConnection = { key: string; label: string; base_url: string; models: string[]; api_key_set: boolean; configured: boolean; saved?: boolean };
-/** region: 레이아웃 영역마다 호출, page: 쪽 전체를 한 번 호출 */
-export type OcrMode = 'region' | 'page';
+/** auto: 서버가 고름, region: 레이아웃 영역마다 호출, page: 쪽 전체를 한 번 호출 */
+export type OcrMode = 'auto' | 'region' | 'page';
+/** document: 문서 OCR 모델, general: 범용 비전 모델 */
+export type OcrKind = 'document' | 'general';
 export type OcrPrompts = { text_prompt: string; table_prompt: string; page_prompt: string };
 export type OcrConnection = OcrPrompts & {
-  key: 'ocr'; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; mode: OcrMode; saved?: boolean;
+  key: 'ocr'; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; mode: OcrMode; model_kind?: OcrKind; saved?: boolean;
+  /** 지금 이 PC에서 실제로 쓰는 방식과 그 이유 */
+  method?: { mode: 'region' | 'page'; reason: string };
   defaults?: OcrPrompts & { mode: OcrMode };
+  general_defaults?: OcrPrompts & { mode: OcrMode };
 };
 export type Listing = { connections: ChatConnection[]; embedding: EmbeddingConnection | null; ocr?: OcrConnection | null };
 export type Slot = 'primary' | 'secondary' | 'embedding' | 'ocr';
-export type Check = { ok: boolean; status: number | null; latency_ms: number; reply?: string; model?: string; models?: string[]; dims?: number; tokens?: number | null; error?: string };
-export type Draft = { label: string; base_url: string; model_id: string; models: string[]; api_key: string; clear_api_key: boolean } & Partial<OcrPrompts & { mode: OcrMode }>;
+export type Check = { ok: boolean; status: number | null; latency_ms: number; reply?: string; model?: string; models?: string[]; dims?: number; tokens?: number | null; error?: string; note?: string };
+export type Draft = { label: string; base_url: string; model_id: string; models: string[]; api_key: string; clear_api_key: boolean } & Partial<OcrPrompts & { mode: OcrMode; model_kind: OcrKind }>;
 
 async function readError(response: Response) {
   const body = await response.json().catch(() => null) as { detail?: unknown } | null;
@@ -35,7 +40,8 @@ export async function runCheck(url: string, body?: unknown): Promise<Check> {
 
 const keyPatch = (draft: Draft) => draft.clear_api_key ? { clear_api_key: true } : draft.api_key.trim() ? { api_key: draft.api_key } : {};
 const ocrFields = (draft: Draft) => ({
-  label: draft.label, base_url: draft.base_url, model_id: draft.model_id, mode: draft.mode ?? 'region',
+  label: draft.label, base_url: draft.base_url, model_id: draft.model_id, mode: draft.mode ?? 'auto',
+  ...(draft.model_kind ? { model_kind: draft.model_kind } : {}),
   text_prompt: draft.text_prompt ?? '', table_prompt: draft.table_prompt ?? '', page_prompt: draft.page_prompt ?? '', ...keyPatch(draft),
 });
 

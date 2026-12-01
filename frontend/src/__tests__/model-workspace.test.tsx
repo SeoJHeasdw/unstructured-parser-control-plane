@@ -175,9 +175,9 @@ describe('OCR 모델 연결', () => {
     await user.click(within(card).getByRole('button', { name: '설정 편집' }));
     const dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
     expect(within(dialog).getByRole('button', { name: '게이트웨이 모델 목록 불러오기' })).toBeTruthy();  // OCR 모델 ID도 목록에서 고를 수 있다
-    expect(within(dialog).getByRole('radio', { name: /영역 방식/ })).toHaveProperty('checked', true);
+    expect(within(dialog).getByRole('combobox', { name: '읽는 방식' })).toHaveProperty('value', 'region');
     expect(within(dialog).getByRole('textbox', { name: '글자 지시문' }).getAttribute('placeholder')).toBe('OCR:');
-    await user.click(within(dialog).getByRole('radio', { name: /쪽 방식\(쪽 전체를 한 번 호출 · Schift·Unlimited-OCR 등\)/ }));
+    await user.selectOptions(within(dialog).getByRole('combobox', { name: '읽는 방식' }), 'page');
     expect(within(dialog).queryByRole('textbox', { name: '글자 지시문' })).toBeNull();
     const pagePrompt = within(dialog).getByRole('textbox', { name: '쪽 지시문' });
     expect(pagePrompt).toHaveProperty('value', '');
@@ -238,6 +238,34 @@ describe('OCR 모델 연결', () => {
     expect(calls.find(call => call.url === '/api/models/draft/models')!.body).toMatchObject({ kind: 'ocr', base_url: ocr.base_url });
     await user.click(await within(dialog).findByRole('button', { name: 'schift-ocr-1-beta' }));
     expect((within(dialog).getByRole('textbox', { name: '모델 ID' }) as HTMLInputElement).value).toBe('schift-ocr-1-beta');
+  });
+
+  it('방식은 자동이 기본이고, 범용 비전 모델을 고르면 그 지시문으로 바꾸고 종류를 함께 저장하고, 확인의 한국어 안내를 보인다', async () => {
+    const general_defaults = { mode: 'page', text_prompt: '글자만', table_prompt: '표만', page_prompt: '그대로 옮겨 적으세요.' };
+    const withKinds = { ...ocr, mode: 'auto', method: { mode: 'region', reason: '자동: 레이아웃으로 나눠 읽습니다' }, model_kind: 'document', general_defaults };
+    const saved = { ...withKinds, method: { mode: 'page', reason: '자동: 쪽 전체를 한 번 읽습니다' }, model_kind: 'general', page_prompt: general_defaults.page_prompt, saved: true };
+    const calls = serveOcr(call => {
+      if (call.url === '/api/models/draft/test') return json({ ok: true, status: 200, latency_ms: 40, model: 'real-model', reply: 'OCR TEST 12.5 mg/mL', note: '숫자는 읽었지만 한국어 줄은 읽지 못했습니다.' });
+      return json({ connections: [configured], embedding: null, ocr: call.method === 'PUT' ? saved : withKinds });
+    });
+    const { user, card } = await openOcrTab();
+    expect(within(card).getByText('문서 OCR 모델')).toBeTruthy();
+    expect(within(card).getByText('자동: 레이아웃으로 나눠 읽습니다')).toBeTruthy();
+    await user.click(within(card).getByRole('button', { name: '설정 편집' }));
+    const dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
+    await user.click(within(dialog).getByRole('radio', { name: /범용 비전 모델/ }));
+    expect(within(dialog).queryByRole('radio', { name: /쪽 방식/ })).toBeNull();  // 방식은 고르지 않는다
+    expect(within(dialog).getByText(/글자를 지어낼 수 있어/)).toBeTruthy();
+    await user.click(within(dialog).getByText(/고급 설정/));
+    expect(within(dialog).getByRole('textbox', { name: '쪽 지시문' }).getAttribute('placeholder')).toBe('그대로 옮겨 적으세요.');
+    await user.click(within(dialog).getByRole('button', { name: '저장 전 확인' }));
+    expect(await within(dialog).findByText('숫자는 읽었지만 한국어 줄은 읽지 못했습니다.')).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+    expect(calls.find(call => call.method === 'PUT')!.body).toMatchObject({ mode: 'auto', model_kind: 'general', page_prompt: '' });
+    const updated = await screen.findByRole('region', { name: 'OCR 모델' });
+    expect(within(updated).getByText('범용 비전 모델')).toBeTruthy();
+    expect(within(updated).getByText('자동: 쪽 전체를 한 번 읽습니다')).toBeTruthy();
+    expect(within(updated).getByText('기본')).toBeTruthy();
   });
 
   it('예전 서버처럼 OCR 정보가 없으면 탭에서 그 사실만 알린다', async () => {

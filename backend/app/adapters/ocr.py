@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from importlib.util import find_spec
 import io
 import logging
 import threading
@@ -20,7 +21,7 @@ from app.config import Settings
 from app.docling_models import LAYOUT_FILES, missing_files
 from app.formats import IMAGE_FORMATS
 from app.models import ResultLocation
-from app.ocr_model import OcrConnection, OcrError, concurrency, cut_repetition, load_ocr, normalize, recognize
+from app.ocr_model import THINKING_ONLY, OcrConnection, OcrError, choose_method, concurrency, cut_repetition, load_ocr, normalize, recognize
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,8 @@ MODEL_HELP = ("OCR 모델이 연결되지 않았습니다. 라이브러리 OCR(E
               ".env의 OCR_BASE_URL·OCR_MODEL로 문서 OCR 모델을 연결하면 스캔·그림 글자를 읽습니다.")
 OCR_READ_WARNING = "OCR 모델로 읽은 결과입니다. 모델이 읽은 글자는 원본과 대조가 필요합니다."
 REPEAT_WARNING = "OCR 결과에서 같은 구절이 되풀이되는 부분을 잘라냈습니다. 원본과 대조가 필요합니다."
+TRUNCATED_WARNING = "OCR 모델의 답이 출력 한도에서 끊겨 뒷부분이 빠졌을 수 있습니다: "
+GENERAL_WARNING = "문서 OCR 전용이 아닌 범용 비전 모델로 읽었습니다. 그럴듯한 값을 지어낼 수 있어 숫자·단위를 원본과 대조해야 합니다."
 MAX_FRAME_PIXELS = 32_000_000
 MAX_PIXELS = 160_000_000
 MAX_FRAMES = 128
@@ -67,6 +70,11 @@ def _png(image) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+def layout_ready(settings: Settings) -> bool:
+    """레이아웃 모델을 쓸 수 있는지(파일과 패키지만 본다, 모델을 올리지 않음)."""
+    return find_spec("docling") is not None and not missing_files(settings.docling_artifacts, LAYOUT_FILES)
 
 
 class Layout:
@@ -162,6 +170,7 @@ class OcrText:
     text: str
     regions: int
     repeated: bool
+    truncated: bool = False
 
 
 class ModelOcr:
@@ -170,7 +179,9 @@ class ModelOcr:
     def __init__(self, settings: Settings, conn: OcrConnection | None = None):
         self.settings = settings
         self.conn = conn or load_ocr()
+        self.method = choose_method(self.conn, layout_ready(settings))
         self.calls = 0
+        self.served: set[str] = set()  # 게이트웨이가 응답에 적은 모델 이름
 
     @property
     def configured(self) -> bool:
@@ -178,33 +189,45 @@ class ModelOcr:
 
     @property
     def version(self) -> str:
-        return f"{self.conn.model_id.rsplit('/', 1)[-1][:60]}/{self.conn.mode}"
+        return f"{self.name[:100]}/{self.method.mode}"
 
-    def _call(self, image, prompt: str) -> tuple[str, bool]:
+    @property
+    def name(self) -> str:
+        """설정한 모델 ID. 게이트웨이가 다른 이름으로 답했으면 '설정 ID → 응답 모델'."""
+        asked = self.conn.model_id.rsplit("/", 1)[-1]
+        others = sorted(name.rsplit("/", 1)[-1] for name in self.served if name.rsplit("/", 1)[-1] != asked)
+        return f"{asked} → {', '.join(others)}" if others else asked
+
+    def notes(self) -> list[str]:
+        """이 세션으로 실제로 읽은 결과에 붙일 모델 관련 경고."""
+        return [GENERAL_WARNING] if self.conn.kind == "general" and self.calls else []
+
+    def _call(self, image, prompt: str) -> OcrText:
         self.calls += 1
-        text = normalize(recognize(self.conn, _png(image), prompt))
-        return cut_repetition(text)
+        reading = recognize(self.conn, _png(image), prompt)
+        if reading.model:
+            self.served.add(reading.model)
+        text, repeated = cut_repetition(normalize(reading.text))
+        return OcrText(text, 1, repeated, reading.truncated)
 
     def read(self, image) -> OcrText:
         """그림 한 장(쪽 하나)을 읽는다. 호출 실패는 ParserError로 바꾼다."""
         image = _rgb(image)
         try:
-            if self.conn.mode == "page":
-                text, repeated = self._call(image, self.conn.page_prompt)
-                return OcrText(text, 1, repeated)
+            if self.method.mode == "page":
+                return self._call(image, self.method.prompt)
             layout = Layout.get(self.settings)
             regions = layout.regions(image) if layout else []
             if not regions:
-                text, repeated = self._call(image, self.conn.text_prompt)
-                return OcrText(text, 1, repeated)
+                return self._call(image, self.method.prompt)
             crops = []
             for label, (left, top, right, bottom) in regions:
                 crop = image.crop((max(0, left - PAD), max(0, top - PAD), min(image.width, right + PAD), min(image.height, bottom + PAD)))
                 crops.append((crop, self.conn.table_prompt if label == "table" else self.conn.text_prompt))
             with ThreadPoolExecutor(min(concurrency(), len(crops))) as pool:
                 results = list(pool.map(lambda job: self._call(*job), crops))
-            parts = [text for text, _ in results if text.strip()]
-            return OcrText("\n\n".join(parts), len(crops), any(repeated for _, repeated in results))
+            parts = [result.text for result in results if result.text.strip()]
+            return OcrText("\n\n".join(parts), len(crops), any(result.repeated for result in results), any(result.truncated for result in results))
         except OcrError as exc:
             raise ParserError(str(exc), code="parse_failed") from exc
 
@@ -240,12 +263,14 @@ def parse_image(path, extension: str, settings: Settings) -> ParsedDocument:
     ocr = ModelOcr(settings)
     if not ocr.configured:
         raise ParserError(MODEL_HELP, code="parser_unavailable")
-    parts, locations, empty, repeated = [], [], [], []
+    parts, locations, empty, repeated, truncated = [], [], [], [], []
     line = 1
     for page, frame in iter_frames(path, ImageBudget(), IMAGE_FORMATS[extension]):
         result = ocr.read(frame)
         if result.repeated:
             repeated.append(page)
+        if result.truncated:
+            truncated.append(page)
         text = result.text.strip()
         if not text:
             empty.append(page)
@@ -255,8 +280,12 @@ def parse_image(path, extension: str, settings: Settings) -> ParsedDocument:
         parts.append(text)
         line = end + 2
     if not parts:
+        if truncated:  # 글자 없는 사진과 구별한다: 모델이 답을 끝내지 못한 실패
+            raise ParserError(THINKING_ONLY, code="parse_failed")
         raise ParserError("이미지에서 글자를 찾지 못했습니다.", code="no_text")
-    warnings = [OCR_READ_WARNING]
+    warnings = [OCR_READ_WARNING, *ocr.notes()]
+    if truncated:
+        warnings.append(TRUNCATED_WARNING + "프레임 " + ", ".join(map(str, truncated)))
     if empty:
         warnings.append("글자를 인식하지 못한 프레임: " + ", ".join(map(str, empty)))
     if repeated:

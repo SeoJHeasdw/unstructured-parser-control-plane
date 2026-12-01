@@ -150,5 +150,6 @@
 .mw-prompts { display: grid; gap: 10px; }
 .mw-prompts > summary { width: fit-content; cursor: pointer; color: var(--ink-2); font-size: 13px; font-weight: 650; }
 .mw-prompts[open] > summary { margin-bottom: 2px; }
-.mw-prompts > label { display: grid; gap: 6px; }
+.mw-prompts > label { display: grid; gap: 6px; margin-top: 10px; }
+.mw-select { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(--rule-strong); border-radius: 7px; background: var(--surface); color: var(--ink-1); font: inherit; font-size: 13px; text-overflow: ellipsis; }
 .mw-prompts > label > span { color: var(--ink-2); font-size: 13px; font-weight: 600; }

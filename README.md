@@ -135,7 +135,8 @@ setup.cmd --models C:\경로\docling-pdf-models.zip
 - **OCR은 문서 OCR 모델만 씁니다(2026-11-24 결정).** OpenAI 호환 비전 API로 연결하며, EasyOCR 같은 라이브러리 OCR은 쓰지 않습니다.
   - 연결하면 PDF의 글자 층 없는 쪽, 쪽 면적의 10% 이상을 차지하는 그림, 이미지 파일(PNG·JPEG·BMP·TIFF·GIF·WebP), Office·SVG 속 그림을 읽습니다. OCR로 읽은 결과에는 항상 원본 대조 경고가 붙습니다.
   - 연결 전에는 스캔 PDF의 글자 층만 읽고 `OCR 미적용` 경고를 남깁니다. 글자 층이 없으면 `no_text`로 실패합니다. 이미지 파일은 'OCR 모델 미연결'로 처리하지 않습니다.
-  - 호출 방식은 두 가지입니다. `region`은 Docling 레이아웃 영역마다, `page`는 쪽 전체를 한 번 호출합니다. 후보 모델 비교는 [OCR 모델 비교](docs/reports/ocr-bench/README.md)에 있습니다.
+  - 쪽 전체를 한 번 읽을지 영역으로 나눠 읽을지는 모델 종류·이름과 이 PC의 레이아웃 모델 유무로 자동으로 정합니다. 고른 방식과 이유는 연결 카드에 보입니다. 후보 모델 비교는 [OCR 모델 비교](docs/reports/ocr-bench/README.md), 어떤 모델을 어디에 쓰는지는 [모델 안내](docs/MODEL_GUIDE.md)에 있습니다.
+  - 문서 OCR 모델이 없을 때 범용 비전 모델을 임시로 시험하려면 **모델 종류**를 '범용 비전 모델'로 고릅니다. 그럴듯한 값을 지어낼 수 있어 결과마다 경고가 붙습니다. 연결이 잘됐는지는 합성 문서 `samples/ocr-check`와 `scripts/ocr-check.py`로 봅니다.
 
 ## 지금 버전의 제약
 

@@ -5,8 +5,10 @@
 
 설정(.env 또는 화면 '모델 연결' 저장값):
   OCR_BASE_URL, OCR_API_KEY, OCR_MODEL, OCR_LABEL
-  OCR_MODE           region(기본): Docling 레이아웃으로 영역을 나눠 영역마다 호출 — PaddleOCR-VL·GLM-OCR처럼 영역 단위 모델
+  OCR_MODE           auto(기본): 모델 종류·모델 이름·이 PC의 레이아웃 모델 유무로 고른다(choose_method)
+                     region: Docling 레이아웃으로 영역을 나눠 영역마다 호출 — PaddleOCR-VL·GLM-OCR처럼 영역 단위 모델
                      page: 쪽 전체를 한 번 호출 — Schift·Unlimited-OCR·DeepSeek-OCR처럼 쪽 단위 모델
+  OCR_KIND           document(기본): 문서 OCR 모델 / general: 범용 비전 모델(추론 끄기 요청, 받아쓰기 지시문, 더 긴 출력 한도)
   OCR_TEXT_PROMPT    영역 글자 지시문(기본 'OCR:')
   OCR_TABLE_PROMPT   표 영역 지시문(기본 'Table Recognition:')
   OCR_PAGE_PROMPT    쪽 방식 지시문(기본 'document parsing.')
@@ -24,55 +26,62 @@ import re
 import time
 from urllib import error, request
 
-from app.llm import _context
+from app.llm import _context, _scrub
 from app.textnorm import to_script
 
-MODES = ("region", "page")
-DEFAULTS = {"mode": "region", "text_prompt": "OCR:", "table_prompt": "Table Recognition:", "page_prompt": "document parsing."}
-# 연결 확인용 그림: 'OCR TEST 12.5 mg/mL'(520x90 PNG)
+MODES = ("auto", "region", "page")
+PAGE_MODELS = ("schift", "unlimited-ocr", "deepseek-ocr")  # 이름으로 알 수 있는 쪽 단위 모델
+KINDS = ("document", "general")
+DEFAULTS = {"mode": "auto", "text_prompt": "OCR:", "table_prompt": "Table Recognition:", "page_prompt": "document parsing."}
+_TRANSCRIBE = ("이 그림에 보이는 글자를 원문 그대로 빠짐없이 옮겨 적으세요. 번역·요약·설명·추측을 하지 말고, 읽을 수 없는 글자는 [?]로 적으세요. "
+               "숫자·단위·기호(±, ≤, ≥, °C, µ)는 보이는 대로 적고 계산하거나 고치지 마세요. ")
+GENERAL_DEFAULTS = {"mode": "auto",
+                    "text_prompt": _TRANSCRIBE + "읽은 글자만 출력하세요. 글자가 없으면 아무것도 출력하지 마세요.",
+                    "table_prompt": _TRANSCRIBE + "표는 HTML <table>로 적고 표만 출력하세요.",
+                    "page_prompt": _TRANSCRIBE + "위에서 아래 순서로 적고 표는 HTML <table>로 적으세요. 읽은 글자만 출력하고, 글자가 없으면 아무것도 출력하지 마세요."}
+MAX_TOKENS = {"document": 4096, "general": 8192}
+CHECK_TOKENS = {"document": 256, "general": 2048}  # 추론을 못 끄는 모델은 생각에도 같은 한도를 쓴다
+# 연결 확인용 그림: '시험성적서 판정: 적합' / 'OCR TEST 12.5 mg/mL'(560x150 PNG)
 TEST_TEXT = "12.5"
+TEST_KOREAN = "시험성적서"
 TEST_PNG = (
-    "iVBORw0KGgoAAAANSUhEUgAAAggAAABaCAAAAAD4TvFqAAALkUlEQVR42u2deVRV1R7HPwdkEgFFUsRZMM0hB54gmRJWztoL53wp"
-    "vrLUzPGZ2aSlVmqayzIjLSk1a6VphWVPHyaZD3sGiQNp4pCmYqkoCBcQ9vvjTufecy5c5BJ3Lfd3LRbs3977dzbHz9m/3977XFQE"
-    "UlLgIW+BlARBSoIgJUGQkiBISRCkJAhSEgQpCYKUBEFKgiAlQZCSIEhJEKQkCFISBCkJgpQEQUqCICVBkJIgSEkQpCQIUhIEKQmC"
-    "lARBSoIg5fYgnFs7vHOYd2DLQQuO6FVnv/Fw67pewW3HrMlTWSMUlbwDW/We/b22a66iq38AHXTsLaw9S3b/K6aVv0+DqInbip3w"
-    "pqdHlFCb8qWlg5rV8Qnr9dJJ3eYFnjZek11589soQSUVt8pVFKVf9ZMgHOjYcMXaKOZb++o9fay1AS8aLPZw7RV6nLTvfFV/KGOE"
-    "EO117M3N/cpWh1mtDVaWVuhNR9ugoapY/Ly3uYPnZINO+zRbr18J1ykb4p1odhXoK6pbDkAom1fL9gaMvqKuzh9vW9vuTDkg0OiU"
-    "a0AoGGRr73298iBkBNiAYHhQ3SU6X9vh3eoD4W1Y4zYg6IcGw6iXb9paNt1zVjWbxq6zrT3a43Q5k86Fsa6ZvMbbzcspQ0or6yLj"
-    "wTyb8rSd6tL+BG2Pg9U3GX8D/dwnSdDFYyQAHRftu1B8/fD7fQEIt8wJBVEAtYZuyLpWciVtYXOASINlRgiyuCnK2TMnEGC7Iw7H"
-    "AVlqQ3vwd9B2O0DY/O8vFhb/8cOCZgBLK/Bmr/W1QT0jZChAVNKJAsOxN8MAdmq6xECP6nkGC2vTUbh3aFgB0GRbmbmc3g1goLk4"
-    "GSDuuGV6nQmwUAcEIYQ41xYY6QoQ+gKDLZN3wVgguLAyIORNNLJvBWEKMNv0a16OAoZpYmQdmFE9t34HPOPeIPzmDcRdVllKHgXY"
-    "bCwc8ADG31RVPwsEXtEHQaQBTVwAQokvhKmCeOk9wBbnQShdGwr4t1OD0BI6WnA/5w/17HsdBzZVz62fBruFW+cIy4qhw7ZglaVW"
-    "Uh/gRWPh9TK4d62nqnpRZ7j+qYPYE10fzrvgD/RcMcBAf9XC9wVgr/P9n378IoTvjVGZbpyGvpbFUeOBcLVAJ0WIqq4UIaCHW+8j"
-    "5K4B1gbaNnvfH7JSAHK2grLapp/HAgg97+AKZQWguGCk9TzBJoPt7QWnnO9/DTynZ3ZWm/zLhFhqLTYDyux6/QwhrcrxukFRusOp"
-    "57oEB7R7LAOgYG1cY5/Q/utViWzG03cH+rYasxOGKcoUk/HkcR7wctZDjSSLW4HeGutUYJIQQqwD7rOfdjefFg5yBLEVaOqKHKEt"
-    "1L9U7vRWbmgYw+AjQojHbPcR1BqhGbsQg6C/yJwU4RvcefZhvfQTosuWm/YilMVCZLQ23dheV81r7QTzcxB/dSg8ZTK/Be855aHG"
-    "coTpwCqN9WcgXAghEoDXHPrTgJAZ6nhzp3IgLAPuSrllED7JFKJcEHID4SF7YxOY+5Rp+vOcWKgLwlzrY/VJujV4DTW2uPY3a3XU"
-    "g1YQBsBZpzzUGAjdgEytuQEoeUKIKOCAUyCU5md/Nd4bINUVIOS3Bmg969vrtwSCSY5BmAF8bGe7DASodliv6oDgDx03nC06OhZo"
-    "0ZhGb58uyn7eEzgohBAiHgh585Tht8QmgAUEy+KxQg81BkJj8CjVmuOAdCFEQyC3PBC0GiUqA4K9Ii1bsibnnp2eTDrlchC+VKCj"
-    "/e/9H7uxDCzTggCDCszPOLS9KIQQYiWwyLz70e68ccrpqQLhG/PisUIPNbZquAyBOuZGQC5wHXyCKpWGxK1xTTrTKn2yF0DpwcSE"
-    "lhEz0l2aK303UlBrtYfevuKQTWcKr6fPrw9sT9LpGrTOD4BJAB82BGBibTgEsARqb2tkbLetsc22Yn/nPNTUqsFggHo6Lf2AG0Cx"
-    "zWRZsWrP+7aOiwYbuOrUq91MI85eEdn/uOvuQ3L/QljcQ2eDOTjli1HNfAO6zDscDSws0znVCDF+7wLcbVpreoXDFeD3VEgwZ3/B"
-    "cxwsHsvzUGMgKECJ/vKL2savQqfdhw159+x8L9cNt/HcH3M+n9ndmGPv6LzNVX7f+rsBJs3U2JOEuBxn+jk0OQROZmg7m7cm6gHR"
-    "loccioAUASOsR+DWQ/xfjYvHij3UGAg+vvAnuhGDukAI3Mgrz2WQEEKU5u0bBnRd9mRwZYdknywesK0OeXjZf6/teakzUDjiB5fc"
-    "hOKJU0thyqoKmoVMA/Zo7S1U97KB5VDb+O0QEGlpWd+yJfG1OjKU66HmNpRag+Gsdr/hkLGKCOBYxX7rxHz2jgfJXZKrY9S+vV7O"
-    "SIuCkidc8TfFz/VKBGXBWxVue/UBftchXz0ye9/gX8c20dI5eSzPQ82B0AXYpbEe/RNaBACdAc2DuOWDX7T/JJPegPxhKdU08ujU"
-    "aDi6p+qOUiP3g9/HLzgRmACdtx/KC30FxuTKLDMThu/o0NQ5DzUHQj9gvca6zvREEAdssa+d99hdIdppYkYCFD30i0sGmqUoygLb"
-    "GPaKHpKVVtL9l6Dp3lFONC0EAisZ5yBffbphXqMUqiODm541DKwDu7+zM/6RCMQDxAXBXruUKfUIeLfWunr7TsgfXuiKgTZWNPG5"
-    "PZBTVb/Lx9+EuJ+6OtP2F/Xk7pzuAEOutXjRmiIMcHsQAscBCZdsbKWP5EObPgC+I0FMtTkQufkMMELHlf9HnnB4tkuWjm0gJdPG"
-    "dFI1196qEmcB0/59h35tiqIo863FzUD3yvnvClifmrxstzx5dPQW83N14MzACypL0fhdwDxjNjXLE/ZOUq2nxfT94DVTN5DPAN7Z"
-    "54qRxoN48obastiUsVRBP0wBz/dW1HJQ3UmBDywT2o8bIDi6chfoZRNIPzclUidOqBePbgtC2ALgQORWiyE9dj3wwGhj6c4JwJq+"
-    "2ZaoMXIV8ERzXf+vhIN4vNgFI53oC2kx+61P17jtEFC1CbYg4SYemyY4rK8fC2fHmlbzB4aUwoRKJvUtesOHp80p4mK9bUU3/lzD"
-    "9FHAhfgur/8vp+TK0cQBkfuB5hvN1UsjgF1thm3KLiy+uGNKxGdAmyX6/v0SgaxXXTDSps8Bh7r3fH3/70X5vyXPav4R8EzVQsOi"
-    "E7BoeDkNZgCb26w4nJ+XNqVHDoTOqewl5kB+/B/G7YpHs6wpQj83A0H/5dXiEZp2LY+p3t8Kta9tlOXwfYQEwPtIFQ6dYI7xMHOQ"
-    "piK2pEqHTnl1NR5/NZ8DmU7O421qa23XOX20XLIQWGCuiIVYIYQQo4GGK08VXdjYDoApQhT40cF5D9oFa/u/7HV2r02v2YWwIWl3"
-    "qrac9tqF5vapbR2StqwBFE9wwcaPx5ZxdpYBybWq5PHj3AqbrO+pHsFHtxCJErtDztSWPo3GHGWOcc/A/RaPDj/y5vFspnoVEPPl"
-    "Fw3U1eFpS+pbS3VfSo9wfIXgFcC+1S4Yq3fSl51UxWbvJ1dxzbC74ia1d822PBJ3pY6+hYsE7Bhjnk9eXgj4uGWKgMNHqu2nF7Z8"
-    "fzAnzy+kfcxDHexrfWZP3bXjYPY1Q1CDbnEj/Mu9xOgNX8PcIU1cMNrBgw98/eOvFwuUoFbdBvSt8mb8eWfoWzLtg91ZV30bdR02"
-    "0PuWrhK04emNKecLm9w/+e5843byNwTc624gKPI/AP0LdaYFJI1Dfiz+NpSvemf8J6AtEoTbUSGww1JYCX6dJAi3pXrCvk2mn1/c"
-    "A8N83XOcMkeoZqXGgseEf7bz/fNAYjIEZLaQINyemvmmquC3tS8yNNyeWr7cutsRuc9dOZAzwl+gyxt3HrxcFNAyeugD7jtICYKU"
-    "DA1SEgQpCYKUBEFKgiAlQZCSIEhJEKQkCFISBCkJgpQEQUqCICVBkJIgSEkQpCQIUhIEKQmClARBSoIgJUGQkiBISRCkalT/B2gx"
-    "cIo/zLAkAAAAAElFTkSuQmCC"
+    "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"
 )
 
 
@@ -82,10 +91,11 @@ class OcrConnection:
     base_url: str
     api_key: str
     model_id: str
-    mode: str = "region"
+    mode: str = "auto"
     text_prompt: str = DEFAULTS["text_prompt"]
     table_prompt: str = DEFAULTS["table_prompt"]
     page_prompt: str = DEFAULTS["page_prompt"]
+    kind: str = "document"
 
     @property
     def configured(self) -> bool:
@@ -93,8 +103,34 @@ class OcrConnection:
 
     def public(self) -> dict:
         return {"key": "ocr", "label": self.label, "base_url": self.base_url, "model_id": self.model_id,
-                "api_key_set": bool(self.api_key), "configured": self.configured, "mode": self.mode,
+                "api_key_set": bool(self.api_key), "configured": self.configured, "mode": self.mode, "model_kind": self.kind,
                 "text_prompt": self.text_prompt, "table_prompt": self.table_prompt, "page_prompt": self.page_prompt}
+
+
+@dataclass(frozen=True)
+class Method:
+    mode: str    # region | page
+    prompt: str  # 그림 전체를 한 번 읽을 때의 지시문
+    reason: str
+
+
+def choose_method(conn: OcrConnection, layout_ready: bool) -> Method:
+    """설정이 auto면 쪽·영역 방식을 고른다. 사람이 정해 둔 값(region·page)이 있으면 그대로 쓴다."""
+    if conn.mode == "region":
+        return Method("region", conn.text_prompt, "직접 지정" + ("" if layout_ready else ". 이 PC에 레이아웃 모델이 없어 그림 전체를 한 번 읽습니다"))
+    if conn.mode == "page":
+        return Method("page", conn.page_prompt, "직접 지정")
+    if conn.kind == "general":
+        return Method("page", conn.page_prompt, "자동: 범용 비전 모델은 쪽 전체를 한 번 읽습니다")
+    if any(name in conn.model_id.lower() for name in PAGE_MODELS):
+        return Method("page", conn.page_prompt, "자동: 쪽 단위 모델입니다")
+    if layout_ready:
+        return Method("region", conn.text_prompt, "자동: 이 PC의 레이아웃 모델로 영역을 나눠 읽습니다")
+    return Method("page", conn.text_prompt, "자동: 이 PC에 레이아웃 모델이 없어 쪽 전체를 한 번 읽습니다. 영역 단위 모델이면 빽빽한 쪽에서 품질이 떨어집니다")
+
+
+def prompt_defaults(kind: str) -> dict:
+    return GENERAL_DEFAULTS if kind == "general" else DEFAULTS
 
 
 def load_ocr(environ=None) -> OcrConnection:
@@ -102,15 +138,19 @@ def load_ocr(environ=None) -> OcrConnection:
         from app.connection_store import effective_environ
         environ = effective_environ()
     mode = environ.get("OCR_MODE", "").strip().lower()
+    kind = environ.get("OCR_KIND", "").strip().lower()
+    kind = kind if kind in KINDS else "document"
+    defaults = prompt_defaults(kind)
     return OcrConnection(
         label=environ.get("OCR_LABEL", "").strip() or "OCR 모델",
         base_url=environ.get("OCR_BASE_URL", "").strip().rstrip("/"),
         api_key=environ.get("OCR_API_KEY", "").strip(),
         model_id=environ.get("OCR_MODEL", "").strip(),
-        mode=mode if mode in MODES else DEFAULTS["mode"],
-        text_prompt=environ.get("OCR_TEXT_PROMPT", "").strip() or DEFAULTS["text_prompt"],
-        table_prompt=environ.get("OCR_TABLE_PROMPT", "").strip() or DEFAULTS["table_prompt"],
-        page_prompt=environ.get("OCR_PAGE_PROMPT", "").strip() or DEFAULTS["page_prompt"],
+        mode=mode if mode in MODES else defaults["mode"],
+        text_prompt=environ.get("OCR_TEXT_PROMPT", "").strip() or defaults["text_prompt"],
+        table_prompt=environ.get("OCR_TABLE_PROMPT", "").strip() or defaults["table_prompt"],
+        page_prompt=environ.get("OCR_PAGE_PROMPT", "").strip() or defaults["page_prompt"],
+        kind=kind,
     )
 
 
@@ -129,52 +169,157 @@ def _timeout() -> float:
 
 
 class OcrError(Exception):
-    pass
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
-def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int = 4096, attempts: int = 3) -> str:
-    """그림 한 장(PNG)을 모델에 보내 글자를 받는다. 실패하면 attempts번까지 다시 시도한다."""
-    body = {"model": conn.model_id, "temperature": 0, "max_tokens": max_tokens, "stream": False,
+@dataclass(frozen=True)
+class Reading:
+    text: str
+    truncated: bool = False  # 출력 한도에 걸려 답이 중간에 끊김(finish_reason=length)
+    model: str = ""          # 게이트웨이가 응답에 적은 모델 이름(별칭 뒤의 실제 모델일 수 있음)
+    thought: bool = False    # 추론 글이 함께 옴(추론이 꺼지지 않음)
+
+
+class _GatewayError(Exception):
+    """HTTP 200 본문에 담긴 오류."""
+
+    def __init__(self, code):
+        super().__init__(str(code))
+        self.code = code if isinstance(code, int) else None
+
+
+_FATAL = (400, 401, 403, 404, 422)  # 설정 문제는 다시 해도 같다
+_TEMPLATE_OFF = {"chat_template_kwargs": {"enable_thinking": False}}  # vLLM
+# 추론 끄기 요청. 서버마다 항목이 달라 함께 보내고(OpenRouter reasoning, Ollama reasoning_effort), 거절하면 뒤의 것으로 줄인다.
+_NO_THINKING = ({**_TEMPLATE_OFF, "reasoning": {"effort": "none"}, "reasoning_effort": "none"}, _TEMPLATE_OFF, {})
+_accepted: dict[tuple[str, str], int] = {}  # (주소, 모델) → 게이트웨이가 받아들인 _NO_THINKING 순번
+
+
+def _content(message: dict) -> str:
+    content = message.get("content")
+    if isinstance(content, list):
+        return "".join(part.get("text") or "" for part in content if isinstance(part, dict) and part.get("type", "text") == "text")
+    return content or ""
+
+
+def _reading(payload: dict) -> Reading:
+    if not payload.get("choices") and payload.get("error"):
+        detail = payload["error"]
+        raise _GatewayError(detail.get("code") if isinstance(detail, dict) else None)
+    choice = payload["choices"][0]
+    message, raw = choice["message"], _content(choice["message"])
+    thought = bool(message.get("reasoning") or message.get("reasoning_content") or "</think>" in raw or raw.lstrip().startswith("<think>"))
+    return Reading(unwrap(raw), choice.get("finish_reason") == "length", str(payload.get("model") or "")[:200], thought)
+
+
+def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | None = None, attempts: int = 3) -> Reading:
+    """그림 한 장(PNG)을 모델에 보내 글자를 받는다. 실패하면 attempts번까지 다시 시도한다.
+    범용 비전 모델에는 추론 끄기를 함께 보내고, 게이트웨이가 그 항목을 거절하면(400·422) 줄여서 다시 보낸다."""
+    body = {"model": conn.model_id, "temperature": 0, "max_tokens": max_tokens or MAX_TOKENS[conn.kind], "stream": False,
             "messages": [{"role": "user", "content": [
                 {"type": "text", "text": prompt},
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}}]}]}
+    key = (conn.base_url, conn.model_id)
+    variant = _accepted.get(key, 0) if conn.kind == "general" else len(_NO_THINKING) - 1
     headers = {"Accept": "application/json", "Content-Type": "application/json"}
     if conn.api_key:
         headers["Authorization"] = f"Bearer {conn.api_key}"
     url = conn.base_url if conn.base_url.endswith("/chat/completions") else conn.base_url + "/chat/completions"
-    last: Exception | None = None
-    for attempt in range(attempts):
-        req = request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+    reason, attempt, code = "알 수 없음", 0, None
+    while attempt < attempts:
+        req = request.Request(url, data=json.dumps({**body, **_NO_THINKING[variant]}).encode("utf-8"), headers=headers, method="POST")
+        code, wait = None, 1.5 * (attempt + 1)
         try:
             with request.urlopen(req, timeout=_timeout(), context=_context()) as response:
-                payload = json.loads(response.read(8_000_000).decode("utf-8", "replace"))
-            return payload["choices"][0]["message"].get("content") or ""
+                reading = _reading(json.loads(response.read(8_000_000).decode("utf-8", "replace")))
+            if conn.kind == "general":
+                _accepted[key] = variant
+            return reading
         except error.HTTPError as exc:
-            last = exc
-            if exc.code in (400, 401, 403, 404):
-                break  # 설정 문제는 다시 해도 같다
-        except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
-            last = exc
-        if attempt + 1 < attempts:
-            time.sleep(1.5 * (attempt + 1))
-    reason = f"HTTP {last.code}" if isinstance(last, error.HTTPError) else type(last).__name__ if last else "알 수 없음"
-    raise OcrError(f"OCR 모델 호출에 실패했습니다({reason}). OCR 연결 설정과 게이트웨이 상태를 확인해 주세요.")
+            code, reason = exc.code, f"HTTP {exc.code}{_detail(conn, exc)}"
+            if code == 429:
+                wait = _retry_after(exc, wait)
+        except _GatewayError as exc:
+            code, reason = exc.code, f"게이트웨이 오류 {exc.code}" if exc.code else "게이트웨이 오류 응답"
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+            reason = type(exc).__name__
+        if code in (400, 422) and variant < len(_NO_THINKING) - 1:
+            variant += 1
+            continue
+        if code in _FATAL:
+            break
+        attempt += 1
+        if attempt < attempts:
+            time.sleep(wait)
+    raise OcrError(f"OCR 모델 호출에 실패했습니다({reason}). OCR 연결 설정과 게이트웨이 상태를 확인해 주세요.", code)
 
 
-def check_ocr(conn: OcrConnection) -> dict:
-    """글자가 든 작은 그림 하나를 읽혀 주소·키·모델·형식을 함께 확인한다(사용자가 누른 경우에만)."""
+def _detail(conn: OcrConnection, exc: error.HTTPError) -> str:
+    """게이트웨이가 적은 원인 한 줄(키는 지움). 요청 본문을 되돌려 주는 서버가 있어 길이를 짧게 자른다."""
+    try:
+        payload = json.loads(exc.read(4000).decode("utf-8", "replace"))
+        detail = payload.get("error", payload)
+        message = detail.get("message") or detail.get("detail") if isinstance(detail, dict) else detail
+        return ": " + _scrub(conn, message)[:160] if isinstance(message, str) and message.strip() else ""
+    except Exception:  # noqa: BLE001 — 원인 글이 없어도 상태 코드는 보인다
+        return ""
+
+
+def _retry_after(exc: error.HTTPError, fallback: float) -> float:
+    try:
+        return min(30.0, max(fallback, float(exc.headers.get("Retry-After", ""))))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def check_ocr(conn: OcrConnection, layout_ready: bool = False) -> dict:
+    """글자가 든 작은 그림 하나를 읽혀 주소·키·모델·형식을 함께 확인한다(사용자가 누른 경우에만). 한국어 줄을 읽었는지도 알린다."""
     started = time.monotonic()
     try:
-        text = recognize(conn, base64.b64decode(TEST_PNG), conn.text_prompt if conn.mode == "region" else conn.page_prompt, max_tokens=256, attempts=1)
+        reading = recognize(conn, base64.b64decode(TEST_PNG), choose_method(conn, layout_ready).prompt,
+                            max_tokens=CHECK_TOKENS[conn.kind], attempts=1)
     except OcrError as exc:
-        return {"ok": False, "status": None, "latency_ms": round((time.monotonic() - started) * 1000), "error": str(exc), "model": conn.model_id}
-    reply = " ".join(normalize(text).split())[:200]
+        return {"ok": False, "status": exc.status, "latency_ms": round((time.monotonic() - started) * 1000), "error": str(exc), "model": conn.model_id}
+    reply = " ".join(normalize(reading.text).split())[:200]
     ok = TEST_TEXT in reply
-    return {"ok": ok, "status": 200, "latency_ms": round((time.monotonic() - started) * 1000), "model": conn.model_id, "reply": reply,
-            **({} if ok else {"error": "응답은 왔지만 시험 그림의 글자(OCR TEST 12.5 mg/mL)를 읽지 못했습니다. 모델과 지시문을 확인해 주세요."})}
+    result = {"ok": ok, "status": 200, "latency_ms": round((time.monotonic() - started) * 1000), "model": reading.model or conn.model_id, "reply": reply}
+    notes = []
+    if ok and TEST_KOREAN not in "".join(reply.split()):
+        notes.append(f"숫자는 읽었지만 한국어 줄({TEST_KOREAN})은 읽지 못했습니다.")
+    if ok and reading.thought:
+        notes.append("추론이 꺼지지 않았습니다. 읽기는 하지만 느리고, 빽빽한 쪽에서 답이 끊길 수 있습니다.")
+    if notes:
+        result["note"] = " ".join(notes)
+    if not ok:
+        result["error"] = (THINKING_ONLY if reading.truncated and not reply else
+                           "응답은 왔지만 시험 그림의 글자(OCR TEST 12.5 mg/mL)를 읽지 못했습니다. 모델과 지시문을 확인해 주세요.")
+    return result
+
+
+THINKING_ONLY = ("모델이 출력 한도를 다 쓰고도 글자를 내지 않았습니다(추론이 켜진 모델일 수 있음). "
+                 "OCR 연결의 모델 종류를 '범용 비전 모델'로 바꾸거나 게이트웨이에서 추론을 꺼 주세요.")
 
 
 # ---------------------------------------------------------------- 출력 정리
+
+_FENCE = re.compile(r"(?:(?P<lead>[^\n]{0,120}:)\s*\n+)?```(?:markdown|md|html|text|plaintext)?[ \t]*\n(?P<body>.*?)(?:\n```)?\s*", re.S | re.I)
+
+
+def unwrap(text: str) -> str:
+    """범용 모델이 글자 앞뒤에 붙이는 것을 뗀다: 추론 블록(<think>…</think>), 답 전체를 감싼 코드 블록과 그 앞의 안내 한 줄.
+    안내 줄에 숫자가 있으면 문서 내용일 수 있어 그대로 둔다."""
+    head, mark, rest = text.partition("</think>")
+    if mark:
+        text = rest
+    elif text.lstrip().startswith("<think>"):
+        return ""  # 생각만 하다 끊긴 답
+    match = _FENCE.fullmatch(text.strip())
+    if match and "```" not in match.group("body") and not re.search(r"\d", match.group("lead") or ""):
+        return match.group("body")
+    return text
+
 
 _OTSL = re.compile(r"<(fcel|ecel|lcel|ucel|xcel|nl)>")
 _SYMBOLS = {r"\pm": "±", r"\mp": "∓", r"\geq": "≥", r"\ge": "≥", r"\leq": "≤", r"\le": "≤", r"\times": "×",
