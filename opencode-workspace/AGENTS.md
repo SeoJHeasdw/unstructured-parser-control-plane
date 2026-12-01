@@ -41,6 +41,7 @@
 | "D12 3쪽 파싱 결과 보여줘" | `docops_read(id="D12", page=3)` |
 | "원본에 '0.5 mL' 어디 있어?" | `docops_source(id="D12", find="0.5 mL")` |
 | "검수 결과 정리해줘" | `docops_verdicts(state="wrong")` → 유형별로 묶어 보고 |
+| "OCR 시험해줘" | `docops_parse(target="ocr-check")` → `docops_wait` → README.md 문서(정답표)를 `docops_read` → 나머지 문서를 하나씩 `docops_read` → 정답표의 글자 중 **결과에 없거나 다른 것**을 문서별로 보고(그림은 직접 볼 수 없으니 정답표와 글자만 비교) |
 | "실패한 거 다시 돌려" | `docops_parse(target="failed")` |
 | "D12 다시 파싱하고 비교해" | `docops_parse(target="D12")` → `docops_compare(id="D12")` → `docops_verify(id="D12")` |
 | "D12 청킹 비교" | `docops_chunk(id="D12", strategy="compare", size=512)` |

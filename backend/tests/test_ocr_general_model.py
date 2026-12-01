@@ -132,6 +132,7 @@ def test_truncated_image_is_flagged_and_empty_truncation_is_a_failure_not_a_blan
 
 
 def test_truncated_scan_page_and_served_model_reach_the_pdf_warnings(serve, tmp_path, monkeypatch):
+    pytest.importorskip("pypdfium2")
     fake = serve(lambda prompt, png: answer("PRESSURE 17 b", "length", model="nvidia/real-model"))
     fake.env(monkeypatch, kind="general")
     path = tmp_path / "scan.pdf"
