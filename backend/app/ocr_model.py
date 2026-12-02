@@ -191,6 +191,7 @@ class _GatewayError(Exception):
 
 
 _FATAL = (400, 401, 403, 404, 422)  # 설정 문제는 다시 해도 같다
+_OPTION_REJECTED = (400, 422, 500, 502)
 _TEMPLATE_OFF = {"chat_template_kwargs": {"enable_thinking": False}}  # vLLM
 # 추론 끄기 요청. 서버마다 항목이 달라 함께 보내고(OpenRouter reasoning, Ollama reasoning_effort), 거절하면 뒤의 것으로 줄인다.
 _NO_THINKING = ({**_TEMPLATE_OFF, "reasoning": {"effort": "none"}, "reasoning_effort": "none"}, _TEMPLATE_OFF, {})
@@ -216,7 +217,7 @@ def _reading(payload: dict) -> Reading:
 
 def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | None = None, attempts: int = 3) -> Reading:
     """그림 한 장(PNG)을 모델에 보내 글자를 받는다. 실패하면 attempts번까지 다시 시도한다.
-    범용 비전 모델에는 추론 끄기를 함께 보내고, 게이트웨이가 그 항목을 거절하면(400·422) 줄여서 다시 보낸다."""
+    범용 비전 모델에는 추론 끄기를 함께 보내고, 게이트웨이가 그 항목을 거절하면(400·422·500·502) 줄여서 다시 보낸다."""
     body = {"model": conn.model_id, "temperature": 0, "max_tokens": max_tokens or MAX_TOKENS[conn.kind], "stream": False,
             "messages": [{"role": "user", "content": [
                 {"type": "text", "text": prompt},
@@ -245,7 +246,7 @@ def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | No
             code, reason = exc.code, f"게이트웨이 오류 {exc.code}" if exc.code else "게이트웨이 오류 응답"
         except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             reason = type(exc).__name__
-        if code in (400, 422) and variant < len(_NO_THINKING) - 1:
+        if code in _OPTION_REJECTED and variant < len(_NO_THINKING) - 1:
             variant += 1
             continue
         if code in _FATAL:

@@ -85,6 +85,20 @@ def test_gateway_that_rejects_a_reasoning_option_keeps_the_rest_and_is_remembere
     assert len(fake.requests) == calls + 1
 
 
+@pytest.mark.parametrize("status", [500, 502])
+def test_router_that_answers_5xx_to_a_reasoning_option_is_retried_without_it(serve, status):
+    fake = serve(lambda prompt, png: (status, {"error": {"message": "upstream error"}}) if "reasoning" in fake.requests[-1]["body"] else "읽음")
+    assert recognize(_conn(fake), _png(), "p", attempts=1).text == "읽음"
+    assert "reasoning" not in fake.requests[-1]["body"] and "chat_template_kwargs" in fake.requests[-1]["body"]
+
+
+def test_gateway_that_fails_5xx_even_without_the_options_still_reports_the_status(serve):
+    fake = serve(lambda prompt, png: (502, {"error": {"message": "bad gateway"}}))
+    with pytest.raises(OcrError, match="HTTP 502") as caught:
+        recognize(_conn(fake), _png(), "p", attempts=1)
+    assert caught.value.status == 502 and len(fake.requests) == 3
+
+
 def test_check_tells_when_reasoning_stays_on(serve):
     fake = serve(lambda prompt, png: (200, {"choices": [{"finish_reason": "stop", "message": {
         "content": f"{TEST_KOREAN} 판정: 적합 OCR TEST 12.5 mg/mL", "reasoning_content": "음…"}}]}))
