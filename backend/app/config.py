@@ -6,6 +6,7 @@ from pathlib import Path
 
 from app.format_gate import DrmSignature, parse_signatures
 from app.llm import ModelConnection, load_connections
+from app.netenv import normalize_no_proxy
 
 _PROJECT = Path(__file__).resolve().parents[2]
 
@@ -14,7 +15,7 @@ def load_dotenv(path: Path = _PROJECT / ".env") -> None:
     try:
         lines = path.read_text(encoding="utf-8-sig").splitlines()
     except OSError:
-        return
+        lines = []
     for line in lines:
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
@@ -25,6 +26,7 @@ def load_dotenv(path: Path = _PROJECT / ".env") -> None:
             value = value[1:-1]
         if key and key not in os.environ:
             os.environ[key] = value
+    normalize_no_proxy()
 
 @dataclass(frozen=True)
 class Settings:

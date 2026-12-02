@@ -99,6 +99,26 @@ def test_gateway_that_fails_5xx_even_without_the_options_still_reports_the_statu
     assert caught.value.status == 502 and len(fake.requests) == 3
 
 
+@pytest.mark.parametrize("through_proxy, status", [(True, 502), (True, None), (False, 502)])
+def test_failure_through_a_proxy_tells_to_put_the_gateway_in_no_proxy(serve, monkeypatch, through_proxy, status):
+    monkeypatch.setattr("app.ocr_model.proxy_in_use", lambda url: through_proxy)
+    fake = serve(lambda prompt, png: (502, {"error": {"message": "bad gateway"}}))
+    conn = _conn(fake)
+    if status is None:
+        conn = OcrConnection(conn.label, "http://127.0.0.1:9/v1", "", conn.model_id, kind="general")
+    with pytest.raises(OcrError) as caught:
+        recognize(conn, _png(), "p", attempts=1)
+    assert ("NO_PROXY" in str(caught.value)) is through_proxy
+
+
+def test_auth_failure_is_not_blamed_on_the_proxy(serve, monkeypatch):
+    monkeypatch.setattr("app.ocr_model.proxy_in_use", lambda url: True)
+    fake = serve(lambda prompt, png: (401, {"error": {"message": "invalid key"}}))
+    with pytest.raises(OcrError) as caught:
+        recognize(_conn(fake), _png(), "p", attempts=1)
+    assert "NO_PROXY" not in str(caught.value)
+
+
 def test_check_tells_when_reasoning_stays_on(serve):
     fake = serve(lambda prompt, png: (200, {"choices": [{"finish_reason": "stop", "message": {
         "content": f"{TEST_KOREAN} 판정: 적합 OCR TEST 12.5 mg/mL", "reasoning_content": "음…"}}]}))

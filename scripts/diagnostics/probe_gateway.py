@@ -12,6 +12,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+from app.netenv import normalize_no_proxy, proxy_in_use  # noqa: E402
 from app.ocr_model import TEST_PNG  # noqa: E402
 
 base = os.environ.get("AR_URL", "").strip().rstrip("/")
@@ -20,7 +21,10 @@ model = os.environ.get("AR_MODEL", "auto-router").strip()
 if not base:
     sys.exit("AR_URL(Base URL)을 환경변수로 지정하세요. 예: https://게이트웨이/v1")
 
-print("프록시 환경:", urllib.request.getproxies() or "없음")
+normalize_no_proxy()  # 앱이 시작할 때 하는 보정과 같다
+proxies = urllib.request.getproxies()
+print("프록시 환경:", {scheme: "설정됨" for scheme in proxies if scheme != "no"} or "없음", "| NO_PROXY:", proxies.get("no") or "없음")
+print("이 주소 호출 경로:", "프록시를 거침(게이트웨이가 프록시 밖이면 NO_PROXY에 추가 필요)" if proxy_in_use(base + "/chat/completions") else "프록시를 거치지 않음")
 image = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + TEST_PNG}}]
 ocr = [{"type": "text", "text": "OCR:"}] + image
 opts = {"chat_template_kwargs": {"enable_thinking": False}, "reasoning": {"effort": "none"}, "reasoning_effort": "none"}

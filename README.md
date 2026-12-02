@@ -131,7 +131,7 @@ setup.cmd --models C:\경로\docling-pdf-models.zip
 ## 모델 연결 (OCR · 생성 · 임베딩)
 
 - 화면의 **설정 › 모델 연결**에서 주소, 모델 ID, API 키를 넣고 저장하면 재시작 없이 바로 적용됩니다. 저장 위치는 `runtime/settings/connections.json`이고, `.env`보다 우선합니다.
-- 여러 PC에 같은 값을 넣을 때는 루트의 `.env`에 `MODEL_*`·`EMBED_*`·`OCR_*`를 적고 서버를 다시 시작합니다. 항목 설명은 [`.env.example`](.env.example)에 있습니다. 사내 인증서는 `MODEL_CA_BUNDLE`, 프록시는 `HTTPS_PROXY`로 지정합니다.
+- 여러 PC에 같은 값을 넣을 때는 루트의 `.env`에 `MODEL_*`·`EMBED_*`·`OCR_*`를 적고 서버를 다시 시작합니다. 항목 설명은 [`.env.example`](.env.example)에 있습니다. 사내 인증서는 `MODEL_CA_BUNDLE`, 프록시는 `HTTPS_PROXY`로 지정합니다. 사내 게이트웨이는 프록시를 건너뛰도록 `NO_PROXY`에 주소를 넣으세요(예: `auto-router.example.com` 또는 `.example.com`). 서버가 시작할 때 `*.example.com`은 파이썬이 해석하는 `.example.com`으로 바꿔 줍니다. 프록시를 거쳐 실패하면 OCR 연결 확인이 그 사실을 알려 줍니다.
 - **OCR은 문서 OCR 모델만 씁니다(2026-11-24 결정).** OpenAI 호환 비전 API로 연결하며, EasyOCR 같은 라이브러리 OCR은 쓰지 않습니다.
   - 연결하면 PDF의 글자 층 없는 쪽, 쪽 면적의 10% 이상을 차지하는 그림, 이미지 파일(PNG·JPEG·BMP·TIFF·GIF·WebP), Office·SVG 속 그림을 읽습니다. OCR로 읽은 결과에는 항상 원본 대조 경고가 붙습니다.
   - 연결 전에는 스캔 PDF의 글자 층만 읽고 `OCR 미적용` 경고를 남깁니다. 글자 층이 없으면 `no_text`로 실패합니다. 이미지 파일은 'OCR 모델 미연결'로 처리하지 않습니다.
