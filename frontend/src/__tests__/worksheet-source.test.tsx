@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { WorksheetSource } from '../compare/SourceViewer';
 import type { Worksheet } from '../compare/SourceViewer';
+import { clampColumnWidth, fitColumnWidth } from '../compare/worksheet';
 
 afterEach(cleanup);
 
@@ -37,5 +39,67 @@ describe('원문 대조의 XLSX 원본 칸', () => {
     expect(table.className).toBe('');
     expect(table.querySelector('colgroup')).toBeNull();
     expect(table.querySelectorAll('tbody tr')[1].querySelectorAll('td')[1].textContent).toBe(long);
+  });
+
+  const colWidths = () => [...screen.getByRole('table').querySelectorAll('col')].map(col => col.style.width);
+  const narrow = () => sheet({ rows: [['', '시험성적서 판정 적합', '', ''], ['', '냉동고 온도', '', '']], widths: [19, 20, 98, 64], hidden: [false, false, false, false], cell: 'B1' });
+
+  it('좁게 저장된 열은 헤더 손잡이를 방향키로 넓히고, 내용에 맞추거나 원본 너비로 되돌릴 수 있다', async () => {
+    const user = userEvent.setup();
+    render(<WorksheetSource data={narrow()} scope="doc-keys" onLocation={vi.fn()} />);
+    expect(colWidths().slice(0, 3)).toEqual(['46px', '28px', '28px']);
+    expect(screen.queryByRole('button', { name: '원본 너비로' })).toBeNull();
+    const grip = screen.getByRole('separator', { name: 'B열 너비 조절' });
+    expect(grip.getAttribute('aria-valuenow')).toBe('28');
+    grip.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(colWidths()[2]).toBe('40px');
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(colWidths()[2]).toBe('88px');
+    await user.keyboard('{Enter}');
+    expect(colWidths()[2]).toBe(`${fitColumnWidth(['시험성적서 판정 적합', '냉동고 온도'], 'B')}px`);
+    expect(screen.getByRole('columnheader', { name: 'B' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+    expect(colWidths()[2]).toBe('28px');
+    await user.click(screen.getByRole('button', { name: '내용에 맞춤' }));
+    expect(Number.parseInt(colWidths()[2])).toBeGreaterThan(100);
+    await user.click(screen.getByRole('button', { name: '원본 너비로' }));
+    expect(colWidths().slice(0, 3)).toEqual(['46px', '28px', '28px']);
+  });
+
+  it('끌어서 조절하고, 셀을 옮겨 표가 새로 그려져도 같은 문서·시트·열의 너비를 기억하며 다른 문서에는 번지지 않는다', () => {
+    const first = render(<WorksheetSource data={narrow()} scope="doc-drag" onLocation={vi.fn()} />);
+    const grip = screen.getByRole('separator', { name: 'B열 너비 조절' });
+    fireEvent.pointerDown(grip, { clientX: 100, pointerId: 1 });
+    fireEvent.pointerMove(grip, { clientX: 190, pointerId: 1 });
+    fireEvent.pointerUp(grip, { pointerId: 1 });
+    expect(colWidths()[2]).toBe('118px');
+    fireEvent.pointerMove(grip, { clientX: 400, pointerId: 1 });
+    expect(colWidths()[2]).toBe('118px');
+    first.unmount();
+    render(<WorksheetSource data={narrow()} scope="doc-drag" onLocation={vi.fn()} />);
+    expect(colWidths()[2]).toBe('118px');
+    cleanup();
+    render(<WorksheetSource data={narrow()} scope="doc-other" onLocation={vi.fn()} />);
+    expect(colWidths()[2]).toBe('28px');
+  });
+
+  it('열 너비를 모르는 응답도 손잡이를 쓰면 내용 길이를 바탕으로 고정 너비로 바뀐다', async () => {
+    const user = userEvent.setup();
+    render(<WorksheetSource data={sheet({ widths: undefined, hidden: undefined, cut: undefined })} scope="doc-nowidths" onLocation={vi.fn()} />);
+    expect(screen.getByRole('table').className).toBe('');
+    screen.getByRole('separator', { name: 'C열 너비 조절' }).focus();
+    await user.keyboard('{ArrowLeft}');
+    expect(screen.getByRole('table').className).toBe('is-sized');
+    expect(colWidths()).toHaveLength(5);
+  });
+
+  it('너비 계산은 한글을 넓게 보고 최소·최대 범위를 지킨다', () => {
+    expect(fitColumnWidth(['abc'])).toBeLessThan(fitColumnWidth(['가나다']));
+    expect(fitColumnWidth([''], '')).toBe(40);
+    expect(fitColumnWidth(['가'.repeat(500)])).toBe(480);
+    expect(fitColumnWidth(['짧음\n' + '가'.repeat(10)])).toBe(10 * 13 + 20);
+    expect(clampColumnWidth(5)).toBe(28);
+    expect(clampColumnWidth(5000)).toBe(960);
   });
 });

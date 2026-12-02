@@ -258,6 +258,13 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 .compare-sheet-preview table.is-sized :is(td, th) { min-width: 0; max-width: none; padding-inline: 6px; }
 .compare-sheet-preview thead th { overflow: hidden; text-overflow: clip; }
 .compare-sheet-preview thead th.is-hidden { color: var(--ink-4); }
+.compare-sheet-widths { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.compare-sheet-preview thead th { user-select: none; }
+.compare-col-grip { position: absolute; top: 0; right: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; }
+.compare-col-grip::after { content: ""; position: absolute; top: 4px; right: 3px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--rule); }
+.compare-col-grip:hover::after, .compare-col-grip:focus-visible::after { background: var(--accent); }
+.compare-col-grip:focus-visible { outline: none; background: var(--accent-soft); }
+
 .compare-sheet-preview thead th small { margin-left: 4px; font-size: 11px; font-weight: 500; }
 .compare-sheet-cut { display: block; margin-top: 6px; color: var(--warn); font-size: 11.5px; font-weight: 600; white-space: normal; }
 .compare-sheet-preview :is(thead td, th) { background: var(--surface-3); color: var(--ink-2); }

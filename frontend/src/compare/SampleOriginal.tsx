@@ -44,7 +44,7 @@ export function SampleOriginal({ doc, location, onLocation }: { doc: DocumentIte
   if (sheets) {
     const data = worksheet(sheets, location);
     return <OriginalPane name={doc.name} label="예시 XLSX 셀 값" href={href} downloadName={doc.name}
-      preview={() => <WorksheetSource key={`${data.sheet}!${data.cell}`} data={data} onLocation={onLocation} />} />;
+      preview={() => <WorksheetSource key={`${data.sheet}!${data.cell}`} scope={doc.id} data={data} onLocation={onLocation} />} />;
   }
   return <OriginalPane name={doc.name} label="예시 DOCX" href={href} downloadName={doc.name}
     fallback={<div><strong>Word에서 열어 확인하세요</strong><p>원본을 다운로드하면 페이지 배치와 서식을 그대로 확인할 수 있어요.</p></div>} />;

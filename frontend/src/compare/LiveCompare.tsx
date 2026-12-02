@@ -182,7 +182,7 @@ function SourceOriginal({ doc, active, location, onLocation }: {
   }, [image?.data]);
 
   const renderPreview = pdf ? (expanded: boolean) => <PdfSource href={href} page={page} expanded={expanded} />
-    : data?.kind === 'sheet' ? () => <WorksheetSource key={`${data.sheet}!${data.cell}`} data={data} onLocation={onLocation} />
+    : data?.kind === 'sheet' ? () => <WorksheetSource key={`${data.sheet}!${data.cell}`} scope={doc.id} data={data} onLocation={onLocation} />
     : data?.kind === 'text' ? () => <TextSource {...data} />
     : imageUrl && !imageFailed ? () => <div className="compare-image-source"><img src={imageUrl} alt={doc.name} onError={() => setImageFailed(true)} /></div>
     : office && officeFile?.data ? (expanded: boolean) => <Suspense fallback={<p className="office-status" role="status">원본 보기를 준비하는 중…</p>}>

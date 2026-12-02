@@ -16,3 +16,19 @@ export function columnName(column: number): string {
   }
   return label;
 }
+
+export const COLUMN_MIN_PX = 28;
+export const COLUMN_MAX_PX = 960;
+const FIT_MIN_PX = 40;
+const FIT_MAX_PX = 480;
+const CELL_PADDING_PX = 20;
+
+const textPx = (line: string) => Array.from(line).reduce((sum, ch) => sum + ((ch.codePointAt(0) ?? 0) >= 0x1100 ? 13 : 7), 0);
+
+/** 12px 글꼴 기준 어림값: 한글·한자 13px, 그 밖 7px. 긴 글은 FIT_MAX_PX에서 멈추고 칸 안에서 줄을 바꾼다. */
+export function fitColumnWidth(values: string[], header = ''): number {
+  const longest = Math.max(textPx(header), ...values.flatMap(value => value.split('\n').map(textPx)));
+  return Math.min(FIT_MAX_PX, Math.max(FIT_MIN_PX, longest + CELL_PADDING_PX));
+}
+
+export const clampColumnWidth = (width: number) => Math.min(COLUMN_MAX_PX, Math.max(COLUMN_MIN_PX, Math.round(width)));

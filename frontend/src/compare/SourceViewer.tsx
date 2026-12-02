@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
-import { ArrowDownToLine, ArrowLeft, ArrowRight, ExternalLink, FileText, Maximize2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import type { FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
+import { ArrowDownToLine, ArrowLeft, ArrowRight, ExternalLink, FileText, Maximize2, MoveHorizontal, RotateCcw } from 'lucide-react';
 import type { SourcePreview } from '../api/live';
 import { Modal } from '../ui';
 import type { ReviewLocation } from './ResultReview';
-import { cellCoordinates } from './worksheet';
+import { cellCoordinates, clampColumnWidth, COLUMN_MAX_PX, COLUMN_MIN_PX, fitColumnWidth } from './worksheet';
 
 type OriginalProps = {
   name: string;
@@ -57,13 +57,20 @@ export function PdfSource({ href, page, expanded, pages, onPage }: {
 
 export type Worksheet = Extract<SourcePreview, { kind: 'sheet' }>;
 const ROW_HEADER_PX = 46;
+const KEY_STEP_PX = 12;
 function sheetWidths(data: Worksheet) {
   if (!data.widths || data.widths.length !== data.columns.length) return null;
-  return data.widths.map((width, index) => Math.min(960, Math.max(data.hidden?.[index] ? 64 : 28, width)));
+  return data.widths.map((width, index) => Math.min(COLUMN_MAX_PX, Math.max(data.hidden?.[index] ? 64 : COLUMN_MIN_PX, width)));
 }
 
-export function WorksheetSource({ data, onLocation }: { data: Worksheet; onLocation: (location: ReviewLocation) => void }) {
+// 셀 위치를 옮기면 표가 새로 그려지므로, 사용자가 조절한 열 너비는 화면 밖에 문서·시트·열 기준으로 기억한다.
+const adjustedWidths = new Map<string, number>();
+const widthKey = (scope: string, sheet: string, column: string) => `${scope}\u0000${sheet}\u0000${column}`;
+
+export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksheet; onLocation: (location: ReviewLocation) => void; scope?: string }) {
   const [address, setAddress] = useState(data.cell);
+  const [, redraw] = useState(0);
+  const drag = useRef<{ index: number; x: number; width: number } | null>(null);
   function goToCell(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = event.currentTarget.elements.namedItem('cell') as HTMLInputElement;
@@ -75,14 +82,46 @@ export function WorksheetSource({ data, onLocation }: { data: Worksheet; onLocat
     }
     onLocation({ page: null, sheet: data.sheet, cell });
   }
-  const widths = sheetWidths(data);
   const cut = new Map((data.cut ?? []).map(([row, col, total]) => [`${row}:${col}`, total]));
+  const fit = (index: number) => fitColumnWidth(data.rows.map(row => row[index] ?? ''), data.columns[index]);
+  const keys = data.columns.map(column => widthKey(scope, data.sheet, column));
+  const adjusted = keys.some(key => adjustedWidths.has(key));
+  const original = sheetWidths(data);
+  const base = original ?? (adjusted ? data.columns.map((_, index) => fit(index)) : null);
+  const widths = base && base.map((width, index) => adjustedWidths.get(keys[index]) ?? width);
+  const setWidth = (index: number, width: number) => { adjustedWidths.set(keys[index], clampColumnWidth(width)); redraw(value => value + 1); };
+  const fitAll = () => { data.columns.forEach((_, index) => adjustedWidths.set(keys[index], fit(index))); redraw(value => value + 1); };
+  const restore = () => { keys.forEach(key => adjustedWidths.delete(key)); redraw(value => value + 1); };
+  const current = (index: number) => widths?.[index] ?? fit(index);
+
+  function onGripKey(event: KeyboardEvent<HTMLElement>, index: number) {
+    const step = event.shiftKey ? KEY_STEP_PX * 4 : KEY_STEP_PX;
+    if (event.key === 'ArrowLeft') setWidth(index, current(index) - step);
+    else if (event.key === 'ArrowRight') setWidth(index, current(index) + step);
+    else if (event.key === 'Enter' || event.key === ' ') setWidth(index, fit(index));
+    else if (event.key === 'Escape' || event.key === 'Delete') { adjustedWidths.delete(keys[index]); redraw(value => value + 1); }
+    else return;
+    event.preventDefault();
+  }
+  function onGripDown(event: PointerEvent<HTMLElement>, index: number) {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    drag.current = { index, x: event.clientX, width: current(index) };
+  }
+  function onGripMove(event: PointerEvent<HTMLElement>) {
+    if (drag.current) setWidth(drag.current.index, drag.current.width + event.clientX - drag.current.x);
+  }
 
   return <div className="compare-sheet-preview">
     <div className="compare-sheet-selector">
       <label className="compare-sheet-select">시트 <select value={data.sheet} onChange={event => onLocation({ page: null, sheet: event.target.value, cell: 'A1' })}>
         {data.sheets.map(name => <option key={name}>{name}</option>)}
       </select></label>
+      <div className="compare-sheet-widths" role="group" aria-label="열 너비">
+        <button type="button" className="button-quiet" onClick={fitAll} data-tip="보이는 열마다 내용 길이에 맞춥니다. 헤더 오른쪽 끝을 끌거나 방향키로 한 열씩 조절할 수도 있어요.">
+          <MoveHorizontal size={14} aria-hidden="true" />내용에 맞춤</button>
+        {adjusted && <button type="button" className="button-quiet" onClick={restore}><RotateCcw size={14} aria-hidden="true" />원본 너비로</button>}
+      </div>
       <form className="compare-cell-control" onSubmit={goToCell}>
         <input aria-label="원본 셀 주소" name="cell" value={address} autoComplete="off" maxLength={10}
           onChange={event => { event.target.setCustomValidity(''); setAddress(event.target.value); }} />
@@ -92,8 +131,16 @@ export function WorksheetSource({ data, onLocation }: { data: Worksheet; onLocat
     <div className="compare-sheet-scroll" role="region" aria-label="시트 원본 셀 값" tabIndex={0}>
       <table className={widths ? 'is-sized' : undefined} style={widths ? { width: ROW_HEADER_PX + widths.reduce((sum, width) => sum + width, 0) } : undefined}>
       {widths && <colgroup><col style={{ width: ROW_HEADER_PX }} />{widths.map((width, index) => <col key={data.columns[index]} style={{ width }} />)}</colgroup>}
-      <thead><tr><td />{data.columns.map((column, index) => <th key={column} scope="col" className={data.hidden?.[index] ? 'is-hidden' : undefined}>
-        {column}{data.hidden?.[index] && <small>숨김</small>}</th>)}</tr></thead>
+      <thead><tr><td />{data.columns.map((column, index) => <th key={column} scope="col" className={data.hidden?.[index] ? 'is-hidden' : undefined}
+        aria-label={`${column}${data.hidden?.[index] ? '숨김' : ''}`}>
+        {column}{data.hidden?.[index] && <small>숨김</small>}
+        <span className="compare-col-grip" role="separator" aria-orientation="vertical" tabIndex={0} aria-label={`${column}열 너비 조절`}
+          aria-valuemin={COLUMN_MIN_PX} aria-valuemax={COLUMN_MAX_PX} aria-valuenow={current(index)}
+          data-tip="끌어서 열 너비 조절 · 방향키 ←→ · Enter 내용에 맞춤 · Esc 원본 너비"
+          onPointerDown={event => onGripDown(event, index)} onPointerMove={onGripMove}
+          onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
+          onDoubleClick={() => setWidth(index, fit(index))} onKeyDown={event => onGripKey(event, index)} />
+      </th>)}</tr></thead>
       <tbody>{data.rows.map((row, index) => <tr key={data.first_row + index}><th scope="row">{data.first_row + index}</th>
         {row.map((value, col) => {
           const total = cut.get(`${index}:${col}`);
