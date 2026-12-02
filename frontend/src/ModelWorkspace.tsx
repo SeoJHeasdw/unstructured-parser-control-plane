@@ -340,6 +340,10 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
   const [listed, setListed] = useState<Outcome | null>(null);
   const [busy, setBusy] = useState<'' | 'test' | 'list' | 'save' | 'forget'>('');
   const [error, setError] = useState('');
+  const [showKey, setShowKey] = useState(false);
+  const typedKey = draft.api_key.trim();
+  const keyWarning = /^["'“”‘’`]|["'“”‘’`]$/.test(typedKey) ? 'API 키 앞뒤에 따옴표가 들어 있습니다. 따옴표는 빼고 키 값만 넣으세요.'
+    : /\s/.test(typedKey) ?'API 키 중간에 공백이나 줄바꿈이 들어 있습니다. 복사가 잘렸거나 두 줄이 합쳐졌는지 확인하세요.' : '';
   const urlRef = useRef<HTMLInputElement>(null);
   const uid = useId();
   const set = (patch: Partial<Draft>) => { setDraft(prev => ({ ...prev, ...patch })); setCheck(null); setError(''); };
@@ -412,8 +416,10 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
             <button type="button" aria-pressed={on} onClick={() => toggleModel(id)}>{on ? <CheckIcon size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}<code>{id}</code></button></li>; })}
         </ul> : <p className="mw-list-empty">게이트웨이가 모델 ID를 반환하지 않았습니다. 직접 입력하세요.</p>) : <RequestError result={listed} kind="list" />)}
       </div>
-      <label><span>API 키</span><input type="password" autoComplete="new-password" value={draft.api_key} disabled={draft.clear_api_key} spellCheck={false}
+      <label><span>API 키</span><input type={showKey ? 'text' : 'password'} autoComplete="new-password" value={draft.api_key} disabled={draft.clear_api_key} spellCheck={false}
         placeholder={value.api_key_set ? '저장된 키 유지 · 바꿀 때만 입력' : '필요한 게이트웨이만 입력'} onChange={event => set({ api_key: event.target.value })} /></label>
+      <label className="mw-check"><input type="checkbox" checked={showKey} onChange={event => setShowKey(event.target.checked)} />입력한 키 보이기</label>
+      {keyWarning && <p className="mw-form-error" role="status"><TriangleAlert size={15} aria-hidden="true" />{keyWarning}</p>}
       {value.api_key_set && <label className="mw-check"><input type="checkbox" checked={draft.clear_api_key} onChange={event => set({ clear_api_key: event.target.checked, api_key: '' })} />저장된 키 지우기</label>}
       <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
     </form>

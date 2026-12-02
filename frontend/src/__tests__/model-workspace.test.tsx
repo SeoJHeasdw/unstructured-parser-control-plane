@@ -228,6 +228,26 @@ describe('OCR 모델 연결', () => {
     expect(within(reverted).getByText('.env')).toBeTruthy();
   });
 
+  it('API 키는 기본으로 가려 두고 체크하면 입력한 값을 보여 주며, 따옴표·공백이 섞이면 알려 준다', async () => {
+    serveOcr(() => undefined);
+    const { user, card } = await openOcrTab();
+    await user.click(within(card).getByRole('button', { name: '설정 편집' }));
+    const dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
+    const key = within(dialog).getByLabelText('API 키') as HTMLInputElement;
+    await user.type(key, '"sk-copied"');
+    expect(key.type).toBe('password');
+    expect(within(dialog).getByText(/따옴표가 들어 있습니다/)).toBeTruthy();
+    await user.click(within(dialog).getByRole('checkbox', { name: '입력한 키 보이기' }));
+    expect(key.type).toBe('text');
+    expect(key.value).toBe('"sk-copied"');
+    await user.clear(key); await user.type(key, 'sk-a sk-b');
+    expect(within(dialog).getByText(/중간에 공백/)).toBeTruthy();
+    await user.clear(key); await user.type(key, 'sk-ok');
+    expect(within(dialog).queryByText(/따옴표가 들어 있습니다|중간에 공백/)).toBeNull();
+    await user.click(within(dialog).getByRole('checkbox', { name: '입력한 키 보이기' }));
+    expect(key.type).toBe('password');
+  });
+
   it('OCR 연결 창에서 게이트웨이 모델 목록을 불러와 모델 ID를 고른다', async () => {
     const calls = serveOcr(call => call.url === '/api/models/draft/models'
       ? json({ ok: true, status: 200, latency_ms: 40, models: ['PaddleOCR-VL-1.6', 'schift-ocr-1-beta'] }) : undefined);
