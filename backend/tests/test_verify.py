@@ -208,6 +208,28 @@ def test_docx_source_reads_symbols_scripts_tables_and_skips_hidden(tmp_path):
     assert [line.ref for line in source.units[0].lines][2:] == ["표 1 · 1행", "표 1 · 2행"]
 
 
+def test_source_search_counts_lines_cells_and_spaces():
+    """원문 대조의 텍스트 찾기: 찾은 줄과 줄마다 나온 횟수, 시트면 처음 나온 셀. 화면은 줄 수(total)로 'n곳'을 보인다."""
+    sheet = SourceUnit(key="sheet:점검", label="시트 '점검'", sheet="점검", lines=[
+        SourceLine(text="A2 시험 성적서 · B2 적합", ref="2행", row=2,
+                   cells=[{"cell": "A2", "value": "시험 성적서", "alts": []}, {"cell": "B2", "value": "적합", "alts": []}]),
+        SourceLine(text="A3 0.5 · B3 부적합", ref="3행", row=3,
+                   cells=[{"cell": "A3", "value": "0.5", "alts": ["50%"]}, {"cell": "B3", "value": "부적합", "alts": []}]),
+    ])
+    source = SourceText("XLSX", "합성", [_unit("p1", "1쪽", ["적합 적합 적합", "없음"], page=1), sheet,
+                                         _unit("p2", "2쪽", [], page=2, kind="scan")])
+    found = source.search("적합")
+    assert found["total"] == 3 and found["more"] is False
+    assert [(hit["ref"], hit["count"], hit.get("cell")) for hit in found["hits"]] == [("1쪽 1줄", 3, None), ("2행", 1, "B2"), ("3행", 1, "B3")]
+    assert source.search("50%")["hits"][0]["cell"] == "A3"  # 표기 후보(alts)로도 셀을 찾는다
+    limited = source.search("적합", limit=1)
+    assert len(limited["hits"]) == 1 and limited["total"] == 3 and limited["more"] is True
+    assert source.search("시험성적서")["total"] == 0
+    spaced = source.search("시험성적서", ignore_spaces=True)
+    assert spaced["total"] == 1 and spaced["hits"][0]["cell"] == "A2"
+    assert source.search("  ")["hits"] == [] and source.find("적합", limit=2) == limited["hits"] + [found["hits"][1]]
+
+
 def test_source_text_verify_and_review_api(tmp_path):
     settings = Settings(runtime_dir=tmp_path / "runtime")
     with TestClient(create_app(settings)) as client:
@@ -225,6 +247,9 @@ def test_source_text_verify_and_review_api(tmp_path):
         assert unit["lines"][1]["text"] == "허용 오차 ±0.5 °C"
         hits = client.get(f"/api/live/documents/{doc_id}/source-text", params={"find": "오차"}).json()["hits"]
         assert hits[0]["ref"] == "2줄"
+        found = client.get(f"/api/live/documents/{doc_id}/source-text", params={"find": "교정주기", "ignore_spaces": "true", "limit": 1}).json()
+        assert found["total"] == 1 and found["hits"][0]["count"] == 1 and found["more"] is False and found["no_text_units"] == 0
+        assert client.get(f"/api/live/documents/{doc_id}/source-text", params={"find": "오차", "limit": 501}).status_code == 422
         assert client.get(f"/api/live/documents/{doc_id}/source-text", params={"unit": "p9"}).status_code == 404
         checked = client.get(f"/api/live/documents/{doc_id}/verify").json()
         assert checked["spots"] == [] and checked["summary"]["coverage"] == 1.0 and checked["is_latest"] is True

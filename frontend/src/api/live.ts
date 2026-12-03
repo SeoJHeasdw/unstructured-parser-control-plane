@@ -70,6 +70,15 @@ export async function getSourcePreview(id: string, signal: AbortSignal, sheet?: 
  return readResponse<SourcePreview>(await fetch(`${documentUrl(id)}/source-preview?${params}`, {signal}));
 }
 
+/** 원본에서 찾은 줄(파서와 별개로 읽은 원본 글자). cell은 통합문서에서 처음 나온 셀. */
+export type SourceHit = { unit: string; label: string; page: number | null; sheet: string | null; ref: string; row: number | null; text: string; count: number; cell?: string };
+export type SourceFind = { hits: SourceHit[]; total: number; more: boolean; truncated: boolean; no_text_units: number; no_text_labels: string[]; method: string };
+export async function findSourceText(id: string, text: string, ignoreSpaces: boolean, signal: AbortSignal, limit = 200): Promise<SourceFind> {
+  const params = new URLSearchParams({ find: text, limit: String(limit) });
+  if (ignoreSpaces) params.set('ignore_spaces', 'true');
+  return readResponse<SourceFind>(await fetch(`${documentUrl(id)}/source-text?${params}`, {signal}));
+}
+
 export type VerifySpot = {
  key: string; id?: string; rank?: number; severity: 'high' | 'medium' | 'low'; kind: string; message: string; unit: string; label: string;
  page: number | null; sheet: string | null; cell: string | null; ref: string; line: number | null; line_end: number | null;

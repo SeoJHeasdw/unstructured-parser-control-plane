@@ -80,6 +80,9 @@
 .shell-breadcrumb { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--ink-3); font-size: 13px; white-space: nowrap; }
 .shell-breadcrumb svg { color: #8290a7; }
 .shell-breadcrumb strong { color: var(--ink-1); overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+.shell-crumb { margin: -3px -5px; padding: 3px 5px; border-radius: 5px; color: var(--ink-2); font-weight: 600; text-decoration: none; }
+.shell-crumb.is-group { color: var(--ink-3); font-weight: 500; }
+.shell-crumb:hover { background: var(--surface-3); color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .shell-top-right { display: flex; align-items: center; gap: 16px; margin-left: auto; flex: none; }
 .shell-live {
   display: inline-flex; align-items: center; gap: 7px; padding: 5px 9px; border-radius: 6px;
@@ -224,7 +227,7 @@
   .workspace-step-icon { width: 25px; height: 26px; background: transparent; }
   .workspace-step-icon svg { width: 16px; }
   .workspace-intro-steps li:last-child .workspace-step-icon { background: transparent; }
-  .shell-breadcrumb > span, .shell-breadcrumb > svg, .shell-finder-trigger kbd, .shell-finder-trigger span { display: none; }
+  .shell-breadcrumb > span, .shell-breadcrumb > svg, .shell-breadcrumb > .is-group, .shell-finder-trigger kbd, .shell-finder-trigger span { display: none; }
   .shell-finder-trigger { justify-content: center; width: 38px; min-height: 36px; padding: 0; }
   .shell-content { padding-top: 18px; }
   .shell-title-row { row-gap: 8px; margin-bottom: 14px; }

@@ -174,7 +174,8 @@ def get_structure(doc_id: str, request: Request):
 
 @router.get("/{doc_id}/source-text")
 def get_source_text(doc_id: str, request: Request, unit: str | None = Query(None, max_length=300),
-                    find: str | None = Query(None, max_length=200)):
+                    find: str | None = Query(None, max_length=200), limit: int = Query(50, ge=1, le=500),
+                    ignore_spaces: bool = Query(False)):
     """파서와 별개로 읽은 원본 글자. 기본은 단위 목록(쪽·슬라이드·시트·본문)이고, unit=키면 그 단위의 줄, find=글자면 찾은 줄."""
     try:
         doc, source = request.app.state.documents.source_text(doc_id)
@@ -183,7 +184,10 @@ def get_source_text(doc_id: str, request: Request, unit: str | None = Query(None
     except Conflict as exc:
         raise HTTPException(409, str(exc))
     if find:
-        return {"id": doc_id, "format": source.format, "method": source.method, "find": find, "hits": source.find(find)}
+        found = source.search(find, limit, ignore_spaces)
+        no_text = [unit.label for unit in source.units if unit.kind in ("scan", "garbled")]
+        return {"id": doc_id, "format": source.format, "method": source.method, "find": find, "ignore_spaces": ignore_spaces,
+                **found, "truncated": source.truncated, "no_text_units": len(no_text), "no_text_labels": no_text[:10]}
     if unit:
         found = source.unit(unit)
         if found is None:

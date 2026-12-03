@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
-import { BookOpen, GitCompareArrows, LocateFixed } from 'lucide-react';
+import { BookOpen, GitCompareArrows, LocateFixed, Search } from 'lucide-react';
 import { ResultReview, pageLabel, type ResultPane, type ReviewEvidence, type ReviewLocation } from './ResultReview';
 import { columnName } from './worksheet';
+import { Highlighted, TextFind, type ResultPlace } from './TextFind';
+import { clearPaint, isSearchable, type FindQuery } from './textFind';
+import type { SourceFind } from '../api/live';
 import { lines } from './diff';
 import { lineKinds } from '../markdown';
 import type { LineKind } from '../markdown';
@@ -34,12 +37,16 @@ type Props = {
   heading?: ReactNode;
   /** 화면 높이를 채우고 두 칸이 각각 안에서 스크롤한다(문서 상세의 원문 대조). */
   fill?: boolean;
-  /** 원문 대조 위 '확인할 곳' 막대. show로 원본 위치와 결과 줄을 옮긴다. */
-  checks?: (show: ShowAt) => ReactNode;
+  /** 원문 대조 위 '확인할 곳' 막대. show로 원본 위치와 결과 줄을 옮긴다. tools는 막대에 둘 '찾기' 단추. */
+  checks?: (show: ShowAt, tools: ReactNode) => ReactNode;
+  /** 텍스트 찾기의 원본 쪽: 원본 파일 전체에서 찾는다. 없으면 화면에 그린 원본에서만 찾는다. */
+  findSource?: (text: string, ignoreSpaces: boolean, signal: AbortSignal) => Promise<SourceFind>;
+  /** 텍스트 찾기에서 원본 쪽 안을 칠하지 못할 때의 안내(PDF) */
+  findNote?: string;
   /** 처음 열 때 강조할 결과 줄(주소의 line) */
   initialLine?: number;
 };
-export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, original, summary, sourcePane, sourceControl, pairControls, sourceStatus, pairStatus, sourceKey, onEvidenceSide, onLocation, heading, fill = false, checks, initialLine }: Props) {
+export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, original, summary, sourcePane, sourceControl, pairControls, sourceStatus, pairStatus, sourceKey, onEvidenceSide, onLocation, heading, fill = false, checks, initialLine, findSource, findNote }: Props) {
   const [mobilePane, setMobilePane] = useState<'original' | 'output'>('output');
   const [page, setPage] = useState(0);
   const [highlight, setHighlight] = useState<{line: number; end?: number; text?: string}>();
@@ -51,6 +58,11 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
   const viewport = useRef<HTMLDivElement>(null);
   const source = useRef<HTMLDivElement>(null);
   const evidenceTrigger = useRef<HTMLElement | null>(null);
+  const desk = useRef<HTMLDivElement>(null);
+  const findInput = useRef<HTMLInputElement>(null);
+  const findToggle = useRef<HTMLButtonElement>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState<FindQuery>({ text: '', ignoreSpaces: false });
   const view = canCompare ? mode : 'source';
   const output = useMemo(() => sourcePane?.text ? lines(sourcePane.text) : [], [sourcePane?.text]);
   const [textMode, setTextMode] = useResultMode();
@@ -86,6 +98,47 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
     setPage(Math.floor((initialLine - 1) / 120));
   }, [initialLine, sourcePane?.text]);
   const lit = (number: number) => !!highlight && highlight.text === sourcePane?.text && number >= highlight.line && number <= (highlight.end ?? highlight.line);
+  const marking = findOpen && isSearchable(findQuery) ? findQuery : null;
+  const mark = (text: string) => marking ? <Highlighted text={text} query={marking} /> : text;
+  const openFind = useCallback(() => {
+    setFindOpen(true);
+    requestAnimationFrame(() => { findInput.current?.focus(); findInput.current?.select(); });
+  }, []);
+  const closeFind = useCallback(() => {
+    setFindOpen(false); clearPaint();
+    requestAnimationFrame(() => findToggle.current?.focus());
+  }, []);
+  // 결과를 120줄씩 나눠 그려 브라우저 찾기는 다른 쪽을 못 찾는다. 찾기 칸에서 다시 누르면 브라우저 찾기로 넘긴다.
+  useEffect(() => {
+    if (view !== 'source') return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f') return;
+      if (!desk.current || desk.current.closest('[hidden]') || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (document.activeElement === findInput.current) return;
+      event.preventDefault();
+      openFind();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [view, openFind]);
+  const placeOf = useCallback((line: number): ResultPlace | null => {
+    const location = sourcePane?.locations?.find(l => l.start_line <= line && l.end_line >= line && (l.page || l.sheet));
+    if (!location) return null;
+    if (location.page) return { page: location.page };
+    return { sheet: location.sheet!, row: location.row ?? undefined, cell: location.column && location.row ? columnName(location.column) + location.row : undefined };
+  }, [sourcePane?.locations]);
+  const findResult = useCallback((line: number, focusPane: boolean) => {
+    setHighlight({ line, end: line, text: sourcePane?.text });
+    setPage(Math.floor((line - 1) / 120));
+    if (focusPane) setMobilePane('output');
+  }, [sourcePane?.text]);
+  const findOriginal = useCallback((location: ReviewLocation | undefined, focusPane: boolean) => {
+    if (location) onLocation(location);
+    if (focusPane) setMobilePane('original');
+  }, [onLocation]);
+  const findButton = <button type="button" ref={findToggle} className="rc-list-toggle tf-toggle" aria-pressed={findOpen} aria-keyshortcuts="Control+F Meta+F"
+    data-tip="원본과 추출 결과 전체에서 글자 찾기 · Ctrl+F (찾기 칸에서 한 번 더 누르면 브라우저 찾기)" onClick={() => findOpen ? closeFind() : openFind()}>
+    <Search size={14} aria-hidden="true" />텍스트 찾기</button>;
   function resize(clientX: number) {
     const box = pair.current?.getBoundingClientRect();
     if (!box || !box.width) return;
@@ -126,13 +179,16 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
     const frame = requestAnimationFrame(() => evidenceTrigger.current?.focus({preventScroll:true}));
     return () => cancelAnimationFrame(frame);
   }, [view]);
-  return <div className={'review-desk' + (fill ? ' is-fill' : '')}>
+  return <div ref={desk} className={'review-desk' + (fill ? ' is-fill' : '')}>
     <div className="review-mode-bar">{heading}<div className="review-modes" role="group" aria-label="검수 방식">
       <button aria-pressed={view === 'source'} onClick={() => onMode('source')}><BookOpen size={17}/>원문 대조</button>
       <button aria-pressed={view === 'runs'} disabled={!canCompare} onClick={() => onMode('runs')}><GitCompareArrows size={17}/>실행 비교</button>
     </div>{!canCompare && <small>실행 비교는 성공한 결과 2개부터 가능합니다.</small>}</div>
     <div hidden={view !== 'source'} className="review-source-view">
-      {checks?.(show)}
+      {checks?.(show, findButton)}
+      {findOpen && <TextFind lines={output} query={findQuery} onQuery={setFindQuery} onClose={closeFind} inputRef={findInput}
+        fromLine={highlight?.text === sourcePane?.text && highlight ? highlight.line : shownPage * 120 + 1} placeOf={placeOf}
+        goResult={findResult} goOriginal={findOriginal} findSource={findSource} sourceRoot={source} originalNote={findNote} />}
       <div className="review-mobile-switch" role="group" aria-label="대조 자료">
         <button aria-pressed={mobilePane === 'original'} onClick={() => setMobilePane('original')}>원문</button>
         <button aria-pressed={mobilePane === 'output'} onClick={() => setMobilePane('output')}>추출 결과</button>
@@ -143,7 +199,7 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
           aria-valuemin={SPLIT_MIN} aria-valuemax={SPLIT_MAX} aria-valuenow={split} aria-valuetext={`원본 ${split}%`} tabIndex={0}
           data-tip="끌거나 ←·→로 폭을 바꿉니다. Enter·두 번 누르면 반반" onPointerDown={startResize} onKeyDown={keyResize}
           onDoubleClick={() => { setSplit(50); saveSplit(50); }}><span aria-hidden="true" /></div>}
-        <section className="source-output" aria-label="추출 결과"><header><h2>추출 결과</h2>{sourceControl}<ResultModeSwitch value={textMode} onChange={setTextMode} />{sourcePane?.meta}</header>
+        <section className="source-output" aria-label="추출 결과"><header><h2>추출 결과</h2>{!checks && findButton}{sourceControl}<ResultModeSwitch value={textMode} onChange={setTextMode} />{sourcePane?.meta}</header>
           <div className="source-lines" ref={viewport} tabIndex={0} aria-label="추출 본문">
           {sourceStatus}
           {!sourceStatus && !output.length && <p>표시할 추출 텍스트가 없습니다.</p>}
@@ -166,11 +222,11 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
             const table = kind && (kind.role === 'head' || kind.role === 'rule' || kind.role === 'row') ? kind : undefined;
             const heading = kind?.role === 'heading' ? kind : null;
             const body = table ? table.role === 'rule' ? <span className="source-cells-rule" aria-hidden="true" />
-              : <span className="source-table-line"><span className={`source-cells${table.role === 'head' ? ' is-head' : ''}`} style={{ gridTemplateColumns: table.columns }}>{table.cells.map((cell, c) => <span key={c}>{cell}</span>)}</span>
+              : <span className="source-table-line"><span className={`source-cells${table.role === 'head' ? ' is-head' : ''}`} style={{ gridTemplateColumns: table.columns }}>{table.cells.map((cell, c) => <span key={c}>{mark(cell)}</span>)}</span>
                 {/* 표 줄은 칸 정렬이 흐트러지지 않게 근거를 오른쪽 고정 칸에 아이콘으로 단다 */}
                 <span className="source-evidence">{shown.map(([label, loc]) => <button className="evidence-link is-icon" key={label} aria-label={label} data-tip={label} onClick={() => reveal(loc, number)}><LocateFixed size={14}/></button>)}</span></span>
-              : heading ? <span className={`source-heading is-h${heading.level}`}><span className="source-level" aria-label={`제목 ${heading.level}단계`}>H{heading.level}</span>{heading.text}</span>
-              : textMode === 'read' && /^\s*<!--\s*image\s*-->\s*$/.test(value) ? <span className="source-figure">그림 자리 · 그림 안 글자 없음</span> : value || ' ';
+              : heading ? <span className={`source-heading is-h${heading.level}`}><span className="source-level" aria-label={`제목 ${heading.level}단계`}>H{heading.level}</span>{mark(heading.text)}</span>
+              : textMode === 'read' && /^\s*<!--\s*image\s*-->\s*$/.test(value) ? <span className="source-figure">그림 자리 · 그림 안 글자 없음</span> : value ? mark(value) : ' ';
             return <div className={'source-line' + (table ? table.role === 'rule' ? ' is-table is-rule' : ' is-table' : '') + (!value.trim() && !table ? ' is-blank' : '') + (lit(number) ? ' is-evidence' : '')} key={number}><small aria-hidden="true">{number}</small><div>{body}
               {!table && shown.map(([label, loc]) => <button className="evidence-link" key={label} onClick={() => reveal(loc, number)}><LocateFixed size={14}/>{label}</button>)}</div></div>;
           }); })()}</div>

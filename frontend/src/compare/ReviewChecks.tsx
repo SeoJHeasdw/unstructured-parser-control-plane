@@ -65,8 +65,10 @@ function Marked({ text, hit }: { text: string; hit: string }) {
 
 type VerifyState = { run: string; severity: SeverityFilter; data?: VerifyResult; error?: string; more: VerifySpot[]; loadingMore?: boolean };
 
-export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit }: {
+export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, tools }: {
   doc: LiveDoc; runId: string; runs: ParseRun[]; onRun: (runId: string) => void; focus?: ReviewFocus; show: ShowAt; pageUnit: 'page' | 'slide';
+  /** 막대 오른쪽 끝에 둘 단추(텍스트 찾기) */
+  tools?: ReactNode;
 }) {
   const [reviews, setReviews] = useState<Review[] | null>(null);
   const [verify, setVerify] = useState<VerifyState>();
@@ -265,6 +267,7 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit }:
           </ul>}
         </div>
         <button type="button" className="plain-icon" aria-label="확인할 곳 새로고침" data-tip="새로고침" onClick={() => setRevision(n => n + 1)}><RefreshCw size={14} aria-hidden="true" /></button>
+        {tools}
       </div>
     </div>
     {reviewError && <p className="rc-error" role="alert">{reviewError}</p>}

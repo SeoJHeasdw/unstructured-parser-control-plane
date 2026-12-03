@@ -18,6 +18,8 @@ import { destinations, examples, toolsList, useWorkspaceRoute, workspaceHref } f
 import type { Page, WorkspaceRoute } from './navigation';
 import type { AppData, DocumentFilter } from './types';
 
+/** 상단 경로의 묶음 이름을 누르면 갈 화면(묶음을 대표하는 화면이 있는 것만) */
+const GROUP_HOME: Readonly<Record<string, Page>> = { '실제 문서': 'live', '분석 도구': 'analysis', '예시': 'overview' };
 const ParserWorkspace = lazy(() => import('./ParserWorkspace'));
 const PipelineStudio = lazy(() => import('./PipelineStudio'));
 const LineageView = lazy(() => import('./LineageView'));
@@ -190,6 +192,8 @@ export default function App() {
     if (active === 'live') go(next);
   }
   const toggleLabel = sidebarOpen ? '사이드바 접기' : peek ? '사이드바 펼친 채 고정' : '사이드바 펼치기';
+  const groupHome = GROUP_HOME[info.group];
+  const liveDetail = active === 'live' && route.doc ? route.review ? '결과 검수' : '문서 상세' : null;
   return <div className={'shell-root' + (sidebarOpen ? '' : ' shell-collapsed') + (!sidebarOpen && peek ? ' shell-peek' : '') + (flowPage ? ' shell-flow-page' : '') + (fullscreen.expanded ? ' shell-flow-fullscreen' : '')}>
     <a className="shell-skip" href="#workspace-content">본문으로 건너뛰기</a>
     <aside className="shell-sidebar" aria-label="주 탐색 메뉴" {...peekHandlers}>
@@ -204,7 +208,10 @@ export default function App() {
     <main className="shell-main">
       <header className="shell-header"><div className="shell-topbar">
         <button className="shell-menu-toggle" aria-label="탐색 메뉴 열기" aria-expanded={mobileMenu} onClick={() => setMobileMenu(true)}><Menu size={21}/></button>
-        <div className="shell-breadcrumb" aria-label="현재 위치">{active === 'pipeline' ? <WorkspaceLink to={{page:'parsers', format:route.format}} onNavigate={openRoute} aria-label="실제 파서 플로우"><ArrowLeft size={15}/>파서 플로우</WorkspaceLink> : <span>{info.group}</span>}{info.group !== info.label && <><ChevronRight size={14}/><strong>{info.label}</strong></>}{active === 'live' && route.doc && <><ChevronRight size={14}/><strong>{route.review ? '결과 검수' : '문서 상세'}</strong></>}</div>
+        <nav className="shell-breadcrumb" aria-label="현재 위치">{active === 'pipeline' ? <WorkspaceLink to={{page:'parsers', format:route.format}} onNavigate={openRoute} aria-label="실제 파서 플로우"><ArrowLeft size={15}/>파서 플로우</WorkspaceLink>
+          : groupHome && (groupHome !== active || liveDetail) ? <WorkspaceLink className="shell-crumb is-group" to={{page:groupHome}} onNavigate={openRoute} data-tip={`${destinations[groupHome].label} 열기`}>{info.group}</WorkspaceLink> : <span>{info.group}</span>}
+          {info.group !== info.label && <><ChevronRight size={14}/>{liveDetail ? <WorkspaceLink className="shell-crumb" to={{page:'live'}} onNavigate={openRoute} data-tip="문서 목록으로">{info.label}</WorkspaceLink> : <strong aria-current="page">{info.label}</strong>}</>}
+          {liveDetail && <><ChevronRight size={14}/><strong aria-current="page">{liveDetail}</strong></>}</nav>
         <div className="shell-top-right">{uploading && active !== 'live' && <a href={workspaceHref({page:'live'})} onClick={e => link(e, 'live')}>파일 저장 중</a>}
           {example && <span className="workspace-source"><FlaskConical size={15}/>예시 데이터</span>}
           <button className="shell-finder-trigger" aria-label="화면 찾기" aria-keyshortcuts="Meta+K Control+K" onClick={() => setFinderOpen(true)}><Search size={17}/><span>화면 찾기</span><kbd>{shortcut}</kbd></button></div>

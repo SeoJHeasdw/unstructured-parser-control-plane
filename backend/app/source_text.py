@@ -32,6 +32,7 @@ MAX_CHARS = 4_000_000      # 한 문서에서 읽는 원본 글자 상한(넘으
 MAX_PAGES = 5000
 MAX_ROWS = 200_000          # 통합문서 전체 행 상한
 MAX_SLIDES = 2000
+FIND_COUNT_LIMIT = 10_000   # 찾기에서 세는 줄 수 상한(넘으면 more)
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f￾￿]")
 _GARBLED = re.compile("[-�]")
 OOXML = {"DOCX", "DOCM", "PPTX", "PPTM", "XLSX", "XLSM"}
@@ -97,18 +98,32 @@ class SourceText:
                 **({"hidden_regions": unit.regions} if unit.regions else {}), **({"chart": unit.chart} if unit.chart else {})}
 
     def find(self, needle: str, limit: int = 50) -> list[dict]:
-        key = _fold(needle).casefold()
-        hits = []
+        return self.search(needle, limit)["hits"]
+
+    def search(self, needle: str, limit: int = 50, ignore_spaces: bool = False) -> dict:
+        """찾은 줄(앞 limit개)과 찾은 줄 수. 줄마다 나온 횟수(count), 통합문서면 처음 나온 셀(cell)."""
+        key = _find_key(needle, ignore_spaces)
+        hits: list[dict] = []
+        total = 0
         if not key.strip():
-            return hits
+            return {"hits": hits, "total": 0, "more": False}
         for unit in self.units:
             for line in unit.lines:
-                if key in _fold(line.text).casefold():
-                    hits.append({"unit": unit.key, "label": unit.label, "page": unit.page, "sheet": unit.sheet,
-                                 "ref": line.ref, "row": line.row, "text": line.text})
-                    if len(hits) >= limit:
-                        return hits
-        return hits
+                count = _find_key(_searchable(line), ignore_spaces).count(key)
+                if not count:
+                    continue
+                total += 1
+                if len(hits) < limit:
+                    hit = {"unit": unit.key, "label": unit.label, "page": unit.page, "sheet": unit.sheet,
+                           "ref": line.ref, "row": line.row, "text": line.text, "count": count}
+                    cell = unit.sheet and next((c["cell"] for c in line.cells or ()
+                                                if any(key in _find_key(v, ignore_spaces) for v in (c["value"], *c.get("alts", ())))), None)
+                    if cell:
+                        hit["cell"] = cell
+                    hits.append(hit)
+                if total >= FIND_COUNT_LIMIT:
+                    return {"hits": hits, "total": total, "more": True}
+        return {"hits": hits, "total": total, "more": total > len(hits)}
 
 
 def _line_dict(line: SourceLine) -> dict:
@@ -121,6 +136,20 @@ _FOLD = str.maketrans({" ": " ", "　": " ", " ": " ", " ": " "})
 
 def _fold(text: str) -> str:
     return text.translate(_FOLD)
+
+
+_SPACES = re.compile(r"\s+")
+
+
+def _searchable(line: SourceLine) -> str:
+    """셀의 표기 후보(0.5 → 50%)도 원본에 있는 글자로 찾는다."""
+    alts = [alt for cell in line.cells or () for alt in cell.get("alts", ())]
+    return "\n".join([line.text, *alts]) if alts else line.text
+
+
+def _find_key(text: str, ignore_spaces: bool = False) -> str:
+    folded = _fold(text).casefold()
+    return _SPACES.sub("", folded) if ignore_spaces else folded
 
 
 def _clean(text: str) -> str:

@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowRightLeft, FileSearch, TriangleAlert } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { getParseRun, getSourcePreview, listParseRuns, liveSourceUrl } from '../api/live';
+import { findSourceText, getParseRun, getSourcePreview, listParseRuns, liveSourceUrl } from '../api/live';
 import type { LiveDoc, ParseRun, StoredParseRun } from '../api/live';
 import { ReviewDesk } from './ReviewDesk';
 import { ReviewChecks } from './ReviewChecks';
@@ -73,6 +73,7 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
   const candidate = useLoad(loadRight, active && !!right && (needsPair || sourceId === right), retry);
 
   const loadOther = useCallback((signal: AbortSignal) => getParseRun(id, sourceId, signal), [id, sourceId]);
+  const findSource = useCallback((text: string, ignoreSpaces: boolean, signal: AbortSignal) => findSourceText(id, text, ignoreSpaces, signal), [id]);
   const other = useLoad(loadOther, active && !!sourceId && sourceId !== left && sourceId !== right, retry);
   const sourceResult = sourceId === right ? candidate : sourceId === left ? baseline : other;
 
@@ -107,8 +108,9 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
   if (!runs.length) return framed(<CompareState title="성공한 파싱 실행이 없습니다" message="문서 상세에서 처리 상태와 이력을 확인하세요."/>);
   return <ReviewDesk key={left + '/' + right} mode={mode} onMode={onMode} canCompare={runs.length > 1}
     heading={heading} fill={!!heading} initialLine={focus?.line && (!focus.run || focus.run === sourceId) ? focus.line : undefined}
-    checks={show => <ReviewChecks doc={doc} runId={sourceId} runs={runs} onRun={run => { setSourceRun(run); setLocation(undefined); }}
-      focus={focus} show={show} pageUnit={doc.format === 'PPTX' ? 'slide' : 'page'} />}
+    checks={(show, tools) => <ReviewChecks doc={doc} runId={sourceId} runs={runs} onRun={run => { setSourceRun(run); setLocation(undefined); }}
+      focus={focus} show={show} pageUnit={doc.format === 'PPTX' ? 'slide' : 'page'} tools={tools} />}
+    findSource={findSource} findNote={doc.format === 'PDF' ? 'PDF 원본은 그 쪽으로만 옮기고 쪽 안의 글자는 칠하지 않습니다. 위 원본 줄로 자리를 확인하세요.' : undefined}
     baseline={runPane(baseline?.data, doc)} candidate={runPane(candidate?.data, doc)}
     pairStatus={pairError ? errorPanel(pairError) : !baseline?.data || !candidate?.data ? pending : undefined}
     sourceStatus={sourceResult?.error ? errorPanel(sourceResult.error) : !sourceResult?.data ? pending : undefined}
