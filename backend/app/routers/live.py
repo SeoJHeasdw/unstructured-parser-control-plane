@@ -8,6 +8,7 @@ from app.docling_models import missing_files
 from app.ocr_model import choose_method, load_ocr
 from app.models import DocumentHistory, DocumentList, DocumentPage, LiveDocument, ParseResult, ParseRunList, ProcessOptions, StoredParseRun
 from app.service import Conflict, InvalidName, MissingDocument, MissingRun, QueueUnavailable, TooLarge
+from app.source_find import search as search_source
 
 router = APIRouter(prefix="/api/live/documents", tags=["local documents"])
 summary_router = APIRouter(prefix="/api/live", tags=["local documents"])
@@ -184,7 +185,7 @@ def get_source_text(doc_id: str, request: Request, unit: str | None = Query(None
     except Conflict as exc:
         raise HTTPException(409, str(exc))
     if find:
-        found = source.search(find, limit, ignore_spaces)
+        found = search_source(source, find, limit, ignore_spaces)
         no_text = [unit.label for unit in source.units if unit.kind in ("scan", "garbled")]
         return {"id": doc_id, "format": source.format, "method": source.method, "find": find, "ignore_spaces": ignore_spaces,
                 **found, "truncated": source.truncated, "no_text_units": len(no_text), "no_text_labels": no_text[:10]}
