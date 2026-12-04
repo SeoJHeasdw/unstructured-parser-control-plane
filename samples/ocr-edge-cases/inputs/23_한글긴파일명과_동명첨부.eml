@@ -1,0 +1,55 @@
+From: field@factory.example
+To: records@factory.example
+Date: Thu, 03 Dec 2026 10:15:00 +0900
+Message-ID: <edge-23@factory.example>
+Subject: =?utf-8?b?6rWQ64yAIOyekOujjCDsnqzsoITshqEgLyDrkZAg7LKo67aAIA==?=
+ =?utf-8?b?7YyM7J2866qFIOuPmeydvA==?=
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="edge-qa-23-1"
+
+--edge-qa-23-1
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: base64
+
+6rCZ7J2AIOydtOumhOydmCDtjIzsnbwg65GQIOqwnOuKlCDqsIHqsIEg7Jik7KCEwrfsmKTtm4Qg
+6rKw6rO87J6F64uI64ukLiDtjIzsnbwg7JWI7J2YIOq1kOuMgCDtlYTrk5zroZwg6rWs67aE7ZWY
+7IS47JqULg0K7KCc66qpIOykhOydtCDsl4bripQg6rWs7ZiVIOuwnOyGoeq4sOydmCDsnbjsiJjq
+uLDroZ3rj4Qg7ZWo6ruYIOyghOyGoe2VqeuLiOuLpC4NCg==
+
+--edge-qa-23-1
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment;
+ filename*0*=utf-8''%EC%84%A4%EB%B9%84%EC%9A%B4%EC%98%81%ED%8C%80_%EA%B5%90;
+ filename*1*=%EB%8C%80%EC%9D%B8%EC%88%98%EC%9D%B8%EA%B3%84_%EA%B3%84;
+ filename*2*=%EC%B8%A1%EA%B0%92%ED%99%95%EC%9D%B8_2026%EB%85%8412%EC%9B%940;
+ filename*3*=3%EC%9D%BC_%EC%B5%9C%EC%A2%85%EC%A0%9C%EC%B6%9C%EC%9A%A9.csv
+MIME-Version: 1.0
+Content-Type: text/csv;
+ name*0*=utf-8''%EC%84%A4%EB%B9%84%EC%9A%B4%EC%98%81%ED%8C%80_%EA%B5%90;
+ name*1*=%EB%8C%80%EC%9D%B8%EC%88%98%EC%9D%B8%EA%B3%84_%EA%B3%84%EC%B8%A1;
+ name*2*=%EA%B0%92%ED%99%95%EC%9D%B8_2026%EB%85%8412%EC%9B%9403%EC%9D%BC_;
+ name*3*=%EC%B5%9C%EC%A2%85%EC%A0%9C%EC%B6%9C%EC%9A%A9.csv
+
+c2hpZnQscmVzdWx0X2Jhcg0KQU0sMS4wOA0K
+
+--edge-qa-23-1
+Content-Type: text/csv
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment;
+ filename*0*=utf-8''%EC%84%A4%EB%B9%84%EC%9A%B4%EC%98%81%ED%8C%80_%EA%B5%90;
+ filename*1*=%EB%8C%80%EC%9D%B8%EC%88%98%EC%9D%B8%EA%B3%84_%EA%B3%84;
+ filename*2*=%EC%B8%A1%EA%B0%92%ED%99%95%EC%9D%B8_2026%EB%85%8412%EC%9B%940;
+ filename*3*=3%EC%9D%BC_%EC%B5%9C%EC%A2%85%EC%A0%9C%EC%B6%9C%EC%9A%A9.csv
+MIME-Version: 1.0
+
+c2hpZnQscmVzdWx0X2Jhcg0KUE0sMS44MA0K
+
+--edge-qa-23-1
+Content-Transfer-Encoding: base64
+MIME-Version: 1.0
+Content-Type: text/plain;
+ name*=utf-8''%EC%9D%B8%EC%88%98%EA%B8%B0%EB%A1%9D.txt
+
+QUNLLTAzMQ0K
+
+--edge-qa-23-1--

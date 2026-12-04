@@ -1,0 +1,37 @@
+From: night@factory.example
+To: records@factory.example
+Date: Thu, 03 Dec 2026 10:15:00 +0900
+Message-ID: <edge-26@factory.example>
+Subject: =?utf-8?b?7ISc7Kq9IOywveqzoCDslbzqsIQg6rWQ7KCVIO2ajOyLoA==?=
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="edge-qa-26-1"
+
+--edge-qa-26-1
+Content-Type: text/plain; charset="cp949"
+Content-Transfer-Encoding: quoted-printable
+
+=BE=DF=B0=A3 =B1=E2=B7=CF KOR-018=C0=D4=B4=CF=B4=D9. =BC=B1=B9=DD =BA=B0=C4=
+=AA=C0=BA =8Cc-018=C0=D4=B4=CF=B4=D9. =BC=AD=C2=CA =C3=A2=B0=ED =B1=E2=B7=
+=CF=C0=BA CSV =C3=B7=BA=CE=BF=A1=B8=B8 =C0=D6=BD=C0=B4=CF=B4=D9.
+
+--edge-qa-26-1
+Content-Type: text/html; charset="cp949"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment;
+ filename*=utf-8''%EA%B5%90%EB%8C%80%EB%A9%94%EB%AA%A8.html
+MIME-Version: 1.0
+
+PGh0bWwgbGFuZz0ia28iPjxib2R5PjxwPrGztOsguN648CBILTI2MDEgLyC8rbb4ILq4sPw8L3A+
+PC9ib2R5PjwvaHRtbD4NCg==
+
+--edge-qa-26-1
+Content-Type: text/csv; charset="cp949"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment;
+ filename*0*=utf-8''%EC%95%BC%EA%B0%84%EA%B3%84%EC%B8%A1_%ED%95%9C%EA%B8%80;
+ filename*1*=.csv
+MIME-Version: 1.0
+
+wOW68Syw4bD6DQq8rcLKIMOisO0gvtC3wrDoLDAuMjUgTVBhDQo=
+
+--edge-qa-26-1--
