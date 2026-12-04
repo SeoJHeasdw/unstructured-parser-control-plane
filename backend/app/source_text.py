@@ -26,7 +26,8 @@ import zipfile
 from app.fidelity.probe import Inventory, _Docx, _part, _rels, _typed_target, q
 from app.format_gate import main_part
 from app.formats import IMAGE_FORMATS, TEXT_FORMATS
-from app.textnorm import map_symbol_font_text, to_script
+from app.textnorm import map_drawing_run, to_script
+from app.xlsx_layout import DEFAULT_HIDDEN_POLICY
 
 MAX_CHARS = 4_000_000      # 한 문서에서 읽는 원본 글자 상한(넘으면 truncated)
 MAX_PAGES = 5000
@@ -62,6 +63,8 @@ class SourceUnit:
     regions: list[dict] = field(default_factory=list)
     # XLSX·XLSM 차트(kind='chart'): 계열마다 참조 셀의 저장 값과 차트에 저장된 표시값(numCache). 대조는 verify가 한다.
     chart: dict | None = None
+    # XLSX·XLSM: 실행 정책으로 결과에서 뺀 숨긴 열(1부터). 결과 표의 칸 위치는 이 열들만큼 앞당겨진다.
+    skipped_cols: list[int] = field(default_factory=list)
 
     @property
     def chars(self) -> int:
@@ -149,10 +152,13 @@ def _pdf(path, budget: _Budget) -> SourceText:
         import pypdfium2 as pdfium
     except ImportError as exc:
         raise SourceUnavailable("PDF 글자 층을 읽을 구성 요소(pypdfium2)가 없습니다. setup을 --lite 없이 실행해 주세요.") from exc
-    from app.pdf_layers import PDFIUM, observe
+    from app.pdf_forms import form_lines
+    from app.pdf_layers import PDFIUM, observe, visible_text
     units: list[SourceUnit] = []
     notes: list[str] = []
     try:
+        with PDFIUM:
+            forms = form_lines(path)
         with PDFIUM, pdfium.PdfDocument(path) as pdf:
             count = len(pdf)
             if count > MAX_PAGES:
@@ -162,13 +168,17 @@ def _pdf(path, budget: _Budget) -> SourceText:
                 page = pdf[index]
                 textpage = page.get_textpage()
                 try:
-                    text = _clean(textpage.get_text_range())
                     layers = observe(page, textpage)
+                    shown, cut = visible_text(page, textpage, layers)  # 파서와 같은 기준: CropBox 밖·가린 글자는 화면에 없다
+                    text = _clean(shown)
                 finally:
                     textpage.close()
                     page.close()
                 number = index + 1
                 unit = SourceUnit(key=f"p{number}", label=f"{number}쪽", page=number)
+                if cut:
+                    unit.note = "화면에 보이지 않는 글자(" + ", ".join(
+                        f"{'가린 글자' if reason == 'covered' else 'CropBox 밖'} '{value[:40]}'" for reason, value in cut.items()) + ")는 대조에서 뺌"
                 unit.regions = [region.as_dict() for region in layers.regions]
                 visible = [ch for ch in text if not ch.isspace()]
                 if not visible:
@@ -182,6 +192,11 @@ def _pdf(path, budget: _Budget) -> SourceText:
                     for line_no, line in enumerate(text.split("\n"), 1):
                         if line.strip() and budget.take(line):
                             unit.lines.append(SourceLine(text=line.rstrip(), ref=f"{number}쪽 {line_no}줄"))
+                for line in forms.get(number, [])[1:]:  # 양식 입력값(파서와 같은 읽기)
+                    if budget.take(line):
+                        unit.lines.append(SourceLine(text=line, ref=f"{number}쪽 양식"))
+                if forms.get(number) and unit.kind == "scan":
+                    unit.kind, unit.note = "text", "글자 층 없음 · 양식 입력값만 대조"
                 units.append(unit)
                 if budget.truncated:
                     break
@@ -305,8 +320,9 @@ def _drawing_paragraph(paragraph) -> str:
             text = "".join(t.text or "" for t in child.findall(q("a", "t")))
             props = child.find(q("a", "rPr"))
             if props is not None:
-                sym = props.find(q("a", "sym"))
-                text, _ = map_symbol_font_text(sym.get("typeface") if sym is not None else None, text)
+                latin, sym = props.find(q("a", "latin")), props.find(q("a", "sym"))
+                text, _, _ = map_drawing_run(latin.get("typeface") if latin is not None else None,
+                                             sym.get("typeface") if sym is not None else None, text)
                 baseline = props.get("baseline", "0")
                 if baseline.lstrip("-").isdigit() and int(baseline) and text.strip():
                     text = to_script(text, "sup" if int(baseline) > 0 else "sub") or text
@@ -437,7 +453,8 @@ def cell_texts(value, number_format: str | None) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def _xlsx(path, fmt: str, budget: _Budget) -> SourceText:
+def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY) -> SourceText:
+    """hidden: 그 실행의 숨긴 행·열 정책. exclude면 직접 숨긴 행·열 칸은 파서 결과처럼 대조에서 뺀다."""
     try:
         from openpyxl import load_workbook
         from openpyxl.worksheet._read_only import ReadOnlyWorksheet
@@ -463,12 +480,22 @@ def _xlsx(path, fmt: str, budget: _Budget) -> SourceText:
                 if ref:
                     wanted.setdefault(ref[0], set()).update(ref[1])
     found: dict[tuple[str, str], object] = {}
-    from app.xlsx_controls import column_letters, control_texts, read_controls
+    from app.xlsx_controls import cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
+    from app.fidelity.prepare import symbol_view, workbook_run_symbols
+    from app.xlsx_format import display as _shown
+    from app.xlsx_layout import describe_ranges, read_layouts
+    layouts = read_layouts(path)
     try:
-        controls, _ = read_controls(path)
-    except Exception:  # noqa: BLE001 — 체크박스는 보조 글자다
-        controls = {}
-        notes.append("체크박스·옵션 단추를 읽지 못해 그 칸의 선택 상태는 대조하지 않았습니다.")
+        controls, _ = read_controls(path, layouts)
+        boxes = read_text_boxes(path, layouts)
+    except Exception:  # noqa: BLE001 — 체크박스·글상자는 보조 글자다
+        controls, boxes = {}, {}
+        notes.append("체크박스·옵션 단추·글상자를 읽지 못해 그 칸의 선택 상태와 글상자는 대조하지 않았습니다.")
+    in_cell = cell_checkboxes(layouts)
+    try:
+        run_symbols = workbook_run_symbols(path)
+    except Exception:  # noqa: BLE001 — 기호 글꼴 표기는 보조 후보다
+        run_symbols = {}
     try:
         book = load_workbook(path, read_only=True, data_only=True, keep_links=False)
     except Exception as exc:  # noqa: BLE001 — 손상·암호 통합문서
@@ -484,8 +511,19 @@ def _xlsx(path, fmt: str, budget: _Budget) -> SourceText:
             if getattr(sheet, "sheet_state", "visible") != "visible":
                 unit.kind, unit.note = "hidden", "숨긴 시트"
             sheet.reset_dimensions()  # 잘못 저장된 크기 정보(dimension) 때문에 행을 놓치지 않게 끝까지 읽는다
-            # 셀 위에 떠 있는 체크박스·옵션 단추('☑ Yes ☐ No'): 파서 결과와 같은 글자를 그 칸 값에 붙인다.
+            # 셀 위에 떠 있는 체크박스·옵션 단추('☑ Yes ☐ No')와 글상자: 파서 결과와 같은 글자를 그 칸 값에 붙인다.
             pending = control_texts(controls.get(title, []))
+            for cell, text in (boxes.get(title) or {}).items():
+                pending[cell] = f"{pending[cell]} {text}" if cell in pending else text
+            layout = layouts.get(title)
+            skip_rows, skip_cols = layout.excluded(hidden) if layout else (set(), set())
+            unit.skipped_cols = sorted(skip_cols)
+            if skip_rows or skip_cols:
+                pending = {cell: mark for cell, mark in pending.items() if cell[0] not in skip_rows and cell[1] not in skip_cols}
+                unit.note = ((unit.note + " · ") if unit.note else "") + "숨긴 " + " · ".join(
+                    part for part in (f"열 {describe_ranges(skip_cols, letters=True)}" if skip_cols else "",
+                                      f"행 {describe_ranges(skip_rows)}" if skip_rows else "") if part) + ": 대조에서 뺌(실행 정책)"
+            boxed = in_cell.get(title) or {}
             for row in sheet.iter_rows():
                 cells = []
                 row_number = None
@@ -499,8 +537,24 @@ def _xlsx(path, fmt: str, budget: _Budget) -> SourceText:
                             found[(title, coordinate)] = value
                     if value is None or (isinstance(value, str) and not value.strip()):
                         continue
+                    if cell.row in skip_rows or cell.column in skip_cols:
+                        continue
                     row_number = cell.row
                     texts = cell_texts(value, getattr(cell, "number_format", None))
+                    if isinstance(value, str):
+                        try:
+                            font = cell.font.name
+                        except Exception:  # noqa: BLE001 — 서식 정보가 없는 칸
+                            font = None
+                        seen = symbol_view(value, font, run_symbols)
+                        if seen != value:
+                            texts = [seen, *texts]  # 화면 글자(기호 글꼴)를 먼저, 저장된 글자는 후보로
+                    shown = _shown(value, getattr(cell, "number_format", None))
+                    if shown is not None:
+                        texts = [shown, *(text for text in texts if text != shown)]  # 화면 표기(00047·0.00 bar)를 먼저
+                    mark = boxed.get((cell.row, cell.column)) if isinstance(value, bool) else None
+                    if mark:
+                        texts = [mark, *texts]
                     if _display is not None:
                         try:
                             shown = _display(value, getattr(cell, "number_format", "") or "")
@@ -652,18 +706,21 @@ def _eml(path, budget: _Budget) -> SourceText:
             value = (part.get_payload(decode=True) or b"").decode(part.get_content_charset() or "utf-8", "replace")
         return value if isinstance(value, str) else ""
 
-    from app.adapters.eml import _human  # 첨부 크기 표기(결과의 첨부 목록과 같은 글자로 대조한다)
+    from app.adapters.eml import _attached_mail, _human, _referenced  # 결과의 첨부 목록과 같은 표기·분류로 대조한다
 
-    def walk(part, address: str, shown: bool = True):
+    def nested(inner, address: str) -> None:
+        files.lines.append(SourceLine(text=f"첨부 메일 (위치 {address}): {' '.join(str(inner.get('subject') or '(제목 없음)').split())}",
+                                      ref=f"첨부 메일 {address}"))
+        header_lines(inner, address)
+        walk(inner, address, referenced=_referenced(inner))
+
+    def walk(part, address: str, shown: bool = True, referenced: frozenset | set = frozenset()):
         ctype = part.get_content_type()
         if ctype == "message/rfc822":
             payload = part.get_payload()
             inner = payload[0] if isinstance(payload, list) and payload else payload
             if inner is not None and hasattr(inner, "get_content_type"):
-                files.lines.append(SourceLine(text=f"첨부 메일 (위치 {address}): {' '.join(str(inner.get('subject') or '(제목 없음)').split())}",
-                                              ref=f"첨부 메일 {address}"))
-                header_lines(inner, address)
-                walk(inner, address)
+                nested(inner, address)
             return
         if part.is_multipart():
             children = list(part.iter_parts())
@@ -673,9 +730,16 @@ def _eml(path, budget: _Budget) -> SourceText:
                 chosen = (plain[:1] or [c for c in children if c.get_content_type() == "text/html"][:1] or [None])[0]
             for index, child in enumerate(children, start=1):
                 # 대표 본문이 아닌 표현도 그림·첨부는 센다(글은 읽지 않는다)
-                walk(child, f"{address}.{index}", shown if chosen is None else shown and child is chosen)
+                walk(child, f"{address}.{index}", shown if chosen is None else shown and child is chosen, referenced)
             return
-        if part.get_filename() or part.get_content_disposition() == "attachment":
+        cid = (part.get("content-id") or "").strip().strip("<>")
+        if part.get_filename() or part.get_content_disposition() == "attachment" or ctype == "application/octet-stream":
+            inner = _attached_mail(part, part.get_filename())
+            if inner is not None:  # octet-stream 등으로 붙은 메일
+                nested(inner, address)
+                return
+        if (part.get_filename() or part.get_content_disposition() == "attachment") and not (
+                ctype.startswith("image/") and cid and cid.lower() in referenced):  # 본문이 cid:로 참조한 그림은 본문 그림
             payload = part.get_payload(decode=True)
             size = len(payload) if isinstance(payload, (bytes, bytearray)) else 0
             line = f"{part.get_filename() or f'이름 없는 첨부 {address}'} {ctype} {_human(size)} {address}"
@@ -685,7 +749,6 @@ def _eml(path, budget: _Budget) -> SourceText:
         if ctype.startswith("image/"):
             payload = part.get_payload(decode=True)
             size = len(payload) if isinstance(payload, (bytes, bytearray)) else 0
-            cid = (part.get("content-id") or "").strip("<> ")
             line = f"{address} {ctype} {_human(size)}" + (f" cid:{cid}" if cid else "")
             if budget.take(line):
                 files.lines.append(SourceLine(text=line, ref=f"본문 그림 {address}"))
@@ -701,7 +764,7 @@ def _eml(path, budget: _Budget) -> SourceText:
                 if line.strip() and budget.take(line):
                     body.lines.append(SourceLine(text=" ".join(line.split()), ref=f"본문 {address} {number}줄"))
 
-    walk(message, "1")
+    walk(message, "1", referenced=_referenced(message))
     units = [unit for unit in (headers, body, files) if unit.lines] or [body]
     return SourceText("EML", "메일 MIME 직접 읽기(헤더·글 본문·첨부 이름, 파서의 HTML 변환과 별개)", units, [], budget.truncated, layer="mime_parts")
 
@@ -926,7 +989,7 @@ def read_source(path, fmt: str, settings, dialect: dict | None = None) -> Source
                 return _pptx(path, budget)
         except (zipfile.BadZipFile, KeyError, OSError, ValueError) as exc:
             raise SourceUnavailable("Office 원본을 열 수 없습니다(암호·손상·형식 불일치).") from exc
-        return _xlsx(path, fmt, budget)
+        return _xlsx(path, fmt, budget, (dialect or {}).get("hidden") or DEFAULT_HIDDEN_POLICY)
     if fmt in TEXT_FORMATS:
         return _text(path, fmt, settings, budget, dialect)
     if fmt == "EML":

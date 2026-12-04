@@ -15,7 +15,7 @@ from app.config import Settings
 from app.fidelity import assess, prepare_copy, probe
 from app.format_gate import check, parse_signatures
 from app.lineage import parse_name
-from app.textnorm import contrast_ratio, display_name, name_key, symbol_font_char, to_script
+from app.textnorm import contrast_ratio, display_name, map_symbol_font_text, name_key, symbol_font_char, to_script
 from main import create_app
 from tests import edge_case_files as files
 from tests.synthetic_files import cfb
@@ -81,7 +81,14 @@ def processed(client, name, content, timeout=5):
 
 def test_symbol_font_scripts_and_contrast_helpers():
     assert symbol_font_char("Symbol", 0xF0B3) == "≥" and symbol_font_char("Symbol", 0xF0B1) == "±"
-    assert symbol_font_char("Symbol", 0xF0B0) == "°" and symbol_font_char("Wingdings", 0xF0FC) is None
+    assert symbol_font_char("Symbol", 0xF0B0) == "°" and symbol_font_char("Marlett", 0xF0FC) is None
+    # Wingdings는 같은 뜻의 흔한 기호로(→는 🡪 대신 →: 맑은 고딕에 없는 글자는 다시 네모가 된다). 표에 없는 코드는 자리 표시.
+    assert symbol_font_char("Wingdings", 0xF0FC) == "✓" and symbol_font_char("Wingdings", 0xE0) == "→"
+    assert map_symbol_font_text("Wingdings", "A \uf0e0 B")[0] == "✌ → [기호]"
+    assert map_symbol_font_text("Wingdings", "à §") == ("→ ▪", 2, 0)
+    assert map_symbol_font_text("Wingdings", "\uf01f") == ("[기호]", 0, 1)  # 빼면 앞뒤 관계가 사라진다
+    assert map_symbol_font_text("Wingdings", "한글à")[0] == "한글→"  # 한글은 Office가 다른 글꼴로 그린다
+    assert map_symbol_font_text("Calibri", "à") == ("à", 0, 0)
     assert to_script("2", "sup") == "²" and to_script("-3", "sup") == "⁻³" and to_script("2", "sub") == "₂"
     assert to_script("a", "sup") is None  # 일부만 바꿀 수 있으면 바꾸지 않는다
     assert contrast_ratio("F2F2F2") < 1.6 < contrast_ratio("BFBFBF")

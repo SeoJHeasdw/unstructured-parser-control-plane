@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from importlib.util import find_spec
 import io
 import logging
+import re
 import threading
 
 from app.adapters.base import ParsedDocument, ParserError
@@ -31,6 +32,30 @@ OCR_READ_WARNING = "OCR 모델로 읽은 결과입니다. 모델이 읽은 글�
 REPEAT_WARNING = "OCR 결과에서 같은 구절이 되풀이되는 부분을 잘라냈습니다. 원본과 대조가 필요합니다."
 TRUNCATED_WARNING = "OCR 모델의 답이 출력 한도에서 끊겨 뒷부분이 빠졌을 수 있습니다: "
 GENERAL_WARNING = "문서 OCR 전용이 아닌 범용 비전 모델로 읽었습니다. 그럴듯한 값을 지어낼 수 있어 숫자·단위를 원본과 대조해야 합니다."
+# 그림 설명(파싱 옵션 image_description): 모델이 만든 글이라 원본 글자와 섞지 않고 표시를 붙인다.
+DESCRIPTION_LABEL = "[그림 설명 · 모델 생성]"
+DESCRIBE_PROMPT = ("이 그림을 문서 검색에 쓸 수 있게 짧게 설명하세요. 보이는 것만 쓰고 추측·판단·평가(정상, 양호 등)는 쓰지 마세요. "
+                   "그림 속 글자를 그대로 옮겨 적는 일은 따로 하므로 설명에 꼭 필요한 이름만 쓰세요. "
+                   "사진이면 무엇이 찍혔는지 한두 문장으로. 도식·흐름도면 상자와 연결을 'A → B' 형식으로 한 줄에 하나씩. "
+                   "차트면 종류, 축 이름, 계열 이름. 로고·아이콘·장식뿐이면 '장식'이라고만 쓰세요.")
+DESCRIPTION_NOTE = ("그림 설명 {count}개는 모델이 만든 글입니다(원본 글자가 아님). '" + DESCRIPTION_LABEL
+                    + "'로 표시했고 자동 대조의 숫자 검사에서 뺍니다. 검색에 쓰기 전에 원본 그림과 대조해 주세요.")
+DESCRIPTION_UNAVAILABLE = "그림 설명을 켰지만 OCR 모델이 연결되지 않아 만들지 않았습니다."
+_DECORATIVE = re.compile(r"^[\s'\"“”‘’(]*장식[\s.。'\"“”‘’)]*$")
+
+
+def wants_description(settings: Settings, options: dict | None) -> bool:
+    """파싱 옵션(image_description)이 있으면 그것, 없으면 서버 기본값."""
+    value = (options or {}).get("image_description")
+    return value == "on" if value in ("on", "off") else settings.image_description
+
+
+def description_block(text: str) -> str:
+    """'> [그림 설명 · 모델 생성] …' 한 줄(여러 줄은 ' / '로 잇는다). 표시가 줄마다 있어야 대조·검색이 원본 글자와 가른다."""
+    lines = [line.strip().lstrip("-*• ").strip() for line in text.strip().splitlines() if line.strip()]
+    return f"> {DESCRIPTION_LABEL} " + " / ".join(line for line in lines if line)
+
+
 MAX_FRAME_PIXELS = 32_000_000
 MAX_PIXELS = 160_000_000
 MAX_FRAMES = 128
@@ -182,6 +207,8 @@ class ModelOcr:
         self.method = choose_method(self.conn, layout_ready(settings))
         self.calls = 0
         self.served: set[str] = set()  # 게이트웨이가 응답에 적은 모델 이름
+        self.described = 0             # 만든 그림 설명 수
+        self.describe_failed = 0
 
     @property
     def configured(self) -> bool:
@@ -200,7 +227,12 @@ class ModelOcr:
 
     def notes(self) -> list[str]:
         """이 세션으로 실제로 읽은 결과에 붙일 모델 관련 경고."""
-        return [GENERAL_WARNING] if self.conn.kind == "general" and self.calls else []
+        notes = [GENERAL_WARNING] if self.conn.kind == "general" and self.calls else []
+        if self.described:
+            notes.append(DESCRIPTION_NOTE.format(count=self.described))
+        if self.describe_failed:
+            notes.append(f"그림 설명 {self.describe_failed}개는 모델 호출이 실패해 만들지 못했습니다.")
+        return notes
 
     def _call(self, image, prompt: str) -> OcrText:
         self.calls += 1
@@ -209,6 +241,18 @@ class ModelOcr:
             self.served.add(reading.model)
         text, repeated = cut_repetition(normalize(reading.text))
         return OcrText(text, 1, repeated, reading.truncated)
+
+    def describe(self, image) -> str:
+        """그림 설명(모델 생성). 장식뿐이거나 호출이 실패하면 빈 글(설명은 보조라 문서 처리를 멈추지 않고 notes에 센다)."""
+        try:
+            text = self._call(_rgb(image), DESCRIBE_PROMPT).text.strip()
+        except OcrError:
+            self.describe_failed += 1
+            return ""
+        if not text or _DECORATIVE.match(text):
+            return ""
+        self.described += 1
+        return text
 
     def read(self, image) -> OcrText:
         """그림 한 장(쪽 하나)을 읽는다. 호출 실패는 ParserError로 바꾼다."""
@@ -259,10 +303,11 @@ def iter_frames(source, budget: ImageBudget, expected: str | None = None):
         raise ParserError("이미지 형식 또는 프레임을 읽을 수 없습니다.", code="format_unrecognized") from exc
 
 
-def parse_image(path, extension: str, settings: Settings) -> ParsedDocument:
+def parse_image(path, extension: str, settings: Settings, options: dict | None = None) -> ParsedDocument:
     ocr = ModelOcr(settings)
     if not ocr.configured:
         raise ParserError(MODEL_HELP, code="parser_unavailable")
+    describe = wants_description(settings, options)
     parts, locations, empty, repeated, truncated = [], [], [], [], []
     line = 1
     for page, frame in iter_frames(path, ImageBudget(), IMAGE_FORMATS[extension]):
@@ -274,6 +319,11 @@ def parse_image(path, extension: str, settings: Settings) -> ParsedDocument:
         text = result.text.strip()
         if not text:
             empty.append(page)
+        if describe:
+            summary = ocr.describe(frame)
+            if summary:
+                text = (text or "_(그림 속 글자 없음)_") + "\n\n" + description_block(summary)
+        if not text:
             continue
         end = line + text.count("\n")
         locations.append(ResultLocation(start_line=line, end_line=end, page=page))
@@ -290,4 +340,5 @@ def parse_image(path, extension: str, settings: Settings) -> ParsedDocument:
         warnings.append("글자를 인식하지 못한 프레임: " + ", ".join(map(str, empty)))
     if repeated:
         warnings.append(REPEAT_WARNING)
-    return ParsedDocument("\n\n".join(parts), "ocr-model", ocr.version, True, locations, warnings)
+    evidence = {"kind": "image", "image_description": "on" if describe else "off"}
+    return ParsedDocument("\n\n".join(parts), "ocr-model", ocr.version, True, locations, warnings, evidence=evidence)

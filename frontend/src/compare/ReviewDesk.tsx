@@ -4,7 +4,7 @@ import { BookOpen, GitCompareArrows, LocateFixed, Search } from 'lucide-react';
 import { ResultReview, pageLabel, type ResultPane, type ReviewEvidence, type ReviewLocation } from './ResultReview';
 import { columnName } from './worksheet';
 import { Highlighted, TextFind, type ResultPlace } from './TextFind';
-import { clearPaint, isSearchable, type FindQuery } from './textFind';
+import { clearPaint, isSearchable, type FindQuery } from './textSearch';
 import type { SourceFind } from '../api/live';
 import { lines } from './diff';
 import { lineKinds } from '../markdown';

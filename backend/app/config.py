@@ -41,6 +41,9 @@ class Settings:
     drm_signatures: tuple[DrmSignature, ...] = ()
     ooxml_prepare: bool = True
     qc_reverify: bool = True
+    # 파싱 옵션의 기본값(문서마다 다시 파싱할 때 바꿀 수 있다). 숨긴 행·열: exclude·include, 그림 설명: 모델이 만든 설명을 결과에 넣을지.
+    xlsx_hidden: str = "exclude"
+    image_description: bool = False
 
     max_csv_output_bytes: int = 100 * 1024 * 1024
     ocr_enabled: bool = True
@@ -63,7 +66,9 @@ class Settings:
                    ocr_enabled=os.getenv("DOCOPS_OCR", "1").strip().lower() not in {"0", "false", "no", "off"},
                    ocr_model_dir=Path(os.environ["DOCOPS_OCR_MODELS"]).expanduser() if os.getenv("DOCOPS_OCR_MODELS") else None,
                    drm_signatures=parse_signatures(os.environ.get("DOCOPS_DRM_SIGNATURES")), ooxml_prepare=prepare,
-                   qc_reverify=os.environ.get("DOCOPS_QC_REVERIFY", "1").strip().lower() not in ("0", "false", "no", "off"))
+                   qc_reverify=os.environ.get("DOCOPS_QC_REVERIFY", "1").strip().lower() not in ("0", "false", "no", "off"),
+                   xlsx_hidden="include" if os.environ.get("DOCOPS_XLSX_HIDDEN", "").strip().lower() == "include" else "exclude",
+                   image_description=os.environ.get("DOCOPS_IMAGE_DESCRIPTION", "0").strip().lower() in ("1", "true", "yes", "on"))
 
     @property
     def runtime_id(self) -> str:

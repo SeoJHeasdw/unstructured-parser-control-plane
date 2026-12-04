@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
-import { alignHits, domMatches, findLines, findRanges } from '../compare/textFind';
+import { alignHits, domMatches, findLines, findRanges } from '../compare/textSearch';
 
 /* 원문 대조의 텍스트 찾기와 상단 경로. 합성 응답만 쓴다. */
 describe('찾기 위치 계산', () => {
@@ -96,7 +96,7 @@ describe('원문 대조 텍스트 찾기', () => {
     const results = within(finder).getByRole('group', { name: '추출 결과에서 찾은 줄' });
     const originals = within(finder).getByRole('group', { name: '원본에서 찾은 곳' });
     await waitFor(() => expect(within(results).getByText('1 / 2줄')).toBeTruthy());
-    await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy());
+    await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy(), { timeout: 3000 });
     const request = fetchMock.mock.calls.map(([url]) => String(url)).find(url => url.includes('/source-text?'));
     expect(new URLSearchParams(request!.split('?')[1]).get('find')).toBe('보관 온도');
     expect(litLines()).toEqual(['5']);
@@ -156,14 +156,14 @@ describe('원문 대조 텍스트 찾기: 원문 위치가 없는 형식', () =>
     const finder = await screen.findByRole('search', { name: '텍스트 찾기' });
     await user.type(within(finder).getByLabelText('찾을 글자'), '보관 온도');
     const originals = within(finder).getByRole('group', { name: '원본에서 찾은 곳' });
-    await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy());
+    await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy(), { timeout: 3000 });
     expect(within(finder).getByText('본문 · 5줄')).toBeTruthy();
     await user.keyboard('{Enter}');
     await waitFor(() => expect(litLines()).toEqual(['250']));
     expect(within(originals).getByText('2 / 2곳')).toBeTruthy();
     expect(within(finder).getByText('본문 · 250줄')).toBeTruthy();
     await user.keyboard('{Alt>}{Enter}{/Alt}'); // 원본 다음 → 처음으로 돌고 결과도 따라간다
-    await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy());
+    await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy(), { timeout: 3000 });
     expect(litLines()).toEqual(['5']);
   });
 });

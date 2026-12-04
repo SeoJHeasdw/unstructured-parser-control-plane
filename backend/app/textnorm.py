@@ -9,7 +9,7 @@ import unicodedata
 
 # ---------------------------------------------------------------- Symbol 글꼴
 
-# Word '기호 삽입'·PowerPoint 기호 글꼴은 문자를 유니코드가 아닌 글꼴 코드(0x20~0xFF, 저장 시 F0xx)로 둔다.
+# Symbol 글꼴: Word '기호 삽입'·PowerPoint 기호 글꼴은 문자를 유니코드가 아닌 글꼴 코드(0x20~0xFF, 저장 시 F0xx)로 둔다.
 # Adobe Symbol 인코딩 기준. 괄호 조각처럼 단독 의미가 약한 코드는 넣지 않는다(미변환으로 보고).
 _SYMBOL_FONT = {
     0x20: " ", 0x21: "!", 0x22: "∀", 0x23: "#", 0x24: "∃", 0x25: "%", 0x26: "&", 0x27: "∋", 0x28: "(", 0x29: ")",
@@ -30,36 +30,87 @@ _SYMBOL_FONT = {
     0xDD: "⇑", 0xDE: "⇒", 0xDF: "⇓", 0xE0: "◊", 0xE1: "〈", 0xE2: "®", 0xE3: "©", 0xE4: "™", 0xE5: "∑", 0xF1: "〉",
     0xF2: "∫",
 }
-_SYMBOL_FONTS = {"symbol", "symbol mt", "standardsymbolsps"}
+# Wingdings 계열은 그림 글꼴이다. 같은 뜻의 흔한 유니코드로 바꾼다(🡪 U+1F86A 대신 →: 맑은 고딕에 없는 글자는 다시 네모가 된다).
+# 뜻이 분명한 글자만 넣고, 나머지는 SYMBOL_PLACEHOLDER로 자리를 남긴다(빼면 'A → B'가 'A  B'가 된다).
+_ARROWS = dict(zip(range(0xDF, 0xEF), "←→↑↓↖↗↙↘←→↑↓↖↗↙↘"))
+_WINGDINGS = {
+    0x20: " ", 0x21: "✏", 0x22: "✂", 0x23: "✁", 0x28: "☎", 0x29: "✆", 0x2A: "✉", 0x36: "⌛", 0x37: "⌨", 0x3E: "✇",
+    0x3F: "✍", 0x41: "✌", 0x45: "☜", 0x46: "☞", 0x47: "☝", 0x48: "☟", 0x4A: "☺", 0x4C: "☹", 0x4E: "☠", 0x51: "✈",
+    0x52: "☼", 0x54: "❄", 0x56: "✞", 0x58: "✠", 0x59: "✡", 0x5A: "☪", 0x5B: "☯", 0x5D: "☸",
+    **dict(zip(range(0x5E, 0x6A), "♈♉♊♋♌♍♎♏♐♑♒♓")),
+    0x6C: "●", 0x6D: "❍", 0x6E: "■", 0x6F: "□", 0x70: "□", 0x71: "❑", 0x72: "❒", 0x73: "⬧", 0x74: "⧫", 0x75: "◆",
+    0x76: "❖", 0x77: "⬥", 0x78: "⌧", 0x7A: "⌘", 0x80: "⓪", **dict(zip(range(0x81, 0x8B), "①②③④⑤⑥⑦⑧⑨⑩")), 0x8B: "⓿",
+    **dict(zip(range(0x8C, 0x96), "❶❷❸❹❺❻❼❽❾❿")), 0x9E: "·", 0x9F: "•", 0xA0: "▪", 0xA1: "○", 0xA2: "◯", 0xA4: "◉",
+    0xA5: "◎", 0xA7: "▪", 0xA8: "◻", 0xAA: "✦", 0xAB: "★", 0xAC: "✶", 0xAD: "✴", 0xAE: "✹", 0xAF: "✵", 0xB1: "⌖",
+    0xB2: "⟡", 0xB3: "⌑", 0xB5: "✪", 0xB6: "✰", 0xD5: "⌫", 0xD6: "⌦", 0xD7: "◀", 0xD8: "➢", 0xD9: "▲", 0xDA: "▼",
+    **_ARROWS, 0xEF: "⇦", 0xF0: "⇨", 0xF1: "⇧", 0xF2: "⇩", 0xF3: "⬄", 0xF4: "⇳", 0xF5: "⬀", 0xF6: "⬁", 0xF7: "⬃",
+    0xF8: "⬂", 0xFB: "✗", 0xFC: "✓", 0xFD: "☒", 0xFE: "☑",
+}
+_WINGDINGS_2 = {0x20: " ", 0x4F: "✗", 0x50: "✓", 0x52: "☑", 0x54: "☒", 0xA3: "☐"}
+_WINGDINGS_3 = {0x20: " ", 0x70: "▲", 0x71: "▼", 0x74: "◀", 0x75: "▶"}
+_FONT_TABLES = {"symbol": _SYMBOL_FONT, "symbol mt": _SYMBOL_FONT, "standardsymbolsps": _SYMBOL_FONT,
+                "wingdings": _WINGDINGS, "wingdings 2": _WINGDINGS_2, "wingdings 3": _WINGDINGS_3, "webdings": {0x20: " "}}
 _DIGITS = {ord(str(d)): str(d) for d in range(10)}
+SYMBOL_PLACEHOLDER = "[기호]"
+
+
+def _table(font: str | None) -> dict | None:
+    return _FONT_TABLES.get((font or "").strip().casefold())
 
 
 def symbol_font_char(font: str | None, code: int) -> str | None:
-    """기호 글꼴 코드를 유니코드로 바꾼다. 모르는 글꼴(Wingdings 등)이나 코드는 None."""
-    if (font or "").strip().casefold() not in _SYMBOL_FONTS:
+    """기호 글꼴 코드를 유니코드로 바꾼다. 모르는 글꼴이나 표에 없는 코드는 None."""
+    table = _table(font)
+    if table is None:
         return None
     if 0xF000 <= code <= 0xF0FF:
         code -= 0xF000
-    if 0x30 <= code <= 0x39:
+    if table is _SYMBOL_FONT and 0x30 <= code <= 0x39:
         return _DIGITS[code]
-    return _SYMBOL_FONT.get(code)
+    return table.get(code)
 
 
 def is_symbol_font(font: str | None) -> bool:
-    return (font or "").strip().casefold() in _SYMBOL_FONTS
+    return _table(font) is not None
 
 
-def map_symbol_font_text(font: str | None, text: str) -> tuple[str, int]:
-    """기호 글꼴로 쓴 사설 영역(F0xx) 글자를 유니코드로 바꾼다. (결과, 바꾼 개수)"""
+def map_symbol_font_text(font: str | None, text: str, *, private_only: bool = False) -> tuple[str, int, int]:
+    """기호 글꼴로 쓴 글자(0x20~0xFF와 사설 영역 F000~F0FF)를 유니코드로 바꾼다. (결과, 바꾼 수, 표에 없어 자리 표시한 수)
+    한글처럼 그 밖의 글자는 Office가 다른 글꼴로 대신 그리므로 그대로 둔다. private_only면 사설 영역 글자만 바꾼다."""
     if not is_symbol_font(font):
-        return text, 0
-    changed, out = 0, []
+        return text, 0, 0
+    converted = unmapped = 0
+    out = []
     for ch in text:
-        mapped = symbol_font_char(font, ord(ch)) if 0xF020 <= ord(ch) <= 0xF0FF else None
-        if mapped is not None:
-            changed += 1
-        out.append(mapped if mapped is not None else ch)
-    return "".join(out), changed
+        code = ord(ch)
+        if not ((code <= 0xFF and not private_only) or 0xF000 <= code <= 0xF0FF) or ch in "\t\r\n":
+            out.append(ch)
+            continue
+        mapped = symbol_font_char(font, code)
+        if mapped is None:
+            unmapped += 1
+            out.append(SYMBOL_PLACEHOLDER)
+        else:
+            converted += mapped != ch
+            out.append(mapped)
+    return "".join(out), converted, unmapped
+
+
+def map_drawing_run(latin: str | None, sym: str | None, text: str) -> tuple[str, int, int]:
+    """DrawingML 글자(PowerPoint·Excel 도형): 본문 글꼴(a:latin)이 기호 글꼴이면 글 전체, 기호 글꼴(a:sym)만 기호 글꼴이면
+    '기호 삽입'으로 넣은 사설 영역 글자만 바꾼다."""
+    if is_symbol_font(latin):
+        return map_symbol_font_text(latin, text)
+    return map_symbol_font_text(sym, text, private_only=True)
+
+
+def private_use(text: str) -> dict[str, int]:
+    """글꼴 정보 없이 남은 사설 영역 글자(화면에 네모로 보일 수 있다)."""
+    counts: dict[str, int] = {}
+    for ch in text:
+        if 0xE000 <= ord(ch) <= 0xF8FF:
+            counts[ch] = counts.get(ch, 0) + 1
+    return counts
 
 
 # ---------------------------------------------------------------- 위·아래첨자

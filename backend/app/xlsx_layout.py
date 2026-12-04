@@ -1,0 +1,240 @@
+"""워크시트의 화면 배치: 열 너비·행 높이(px), 숨긴 열·행, 필터·그룹 접기로 가려진 행, 병합 범위, 칸 안 체크박스.
+
+셀 값만 읽는 파서(Docling·openpyxl 읽기 전용)는 이 정보를 버린다. 체크박스 위치 계산, 숨긴 행·열 처리, 원본 보기가 같은 값을 쓴다.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import io
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+
+from app.fidelity.probe import MAX_PART, _part, _rels, q
+
+HIDDEN_POLICIES = ("exclude", "include")
+DEFAULT_HIDDEN_POLICY = "exclude"
+# 기본 글꼴(Calibri 11)의 숫자 폭. Excel 열 너비(문자 수, 여백 포함) → px = trunc(7 × 너비 + 0.49).
+_DIGIT_PX = 7
+_DEFAULT_WIDTH = 64 / 7   # 표준 열 너비(화면 표시 8.43자 = 저장 단위 64px/7, 여백 포함)
+_DEFAULT_HEIGHT = 15.0    # 표준 행 높이(pt, 20px)
+_REF = re.compile(r"\$?([A-Z]{1,3})\$?(\d{1,7})")
+
+
+def col_index(letters: str) -> int:
+    number = 0
+    for char in letters:
+        number = number * 26 + ord(char) - 64
+    return number
+
+
+def cell_ref(ref: str) -> tuple[int, int] | None:
+    """'B8' → (행 8, 열 2)."""
+    found = _REF.fullmatch(ref.strip())
+    return (int(found.group(2)), col_index(found.group(1))) if found else None
+
+
+def range_ref(ref: str) -> tuple[int, int, int, int] | None:
+    """'A1:G20' → (위 행, 왼 열, 아래 행, 오른 열)."""
+    first, _, last = ref.partition(":")
+    start, end = cell_ref(first), cell_ref(last or first)
+    if not start or not end:
+        return None
+    return min(start[0], end[0]), min(start[1], end[1]), max(start[0], end[0]), max(start[1], end[1])
+
+
+@dataclass
+class SheetLayout:
+    widths: dict[int, float] = field(default_factory=dict)     # 열(1부터) → 너비(문자 수)
+    default_width: float = _DEFAULT_WIDTH
+    heights: dict[int, float] = field(default_factory=dict)    # 행(1부터) → 높이(pt)
+    default_height: float = _DEFAULT_HEIGHT
+    hidden_cols: set[int] = field(default_factory=set)        # 직접 숨긴 열
+    hidden_rows: set[int] = field(default_factory=set)        # 직접 숨긴 행
+    folded_cols: set[int] = field(default_factory=set)        # 그룹 접기로 가려진 열
+    folded_rows: set[int] = field(default_factory=set)        # 그룹 접기로 가려진 행
+    filtered_rows: set[int] = field(default_factory=set)      # 필터 범위 안에서 가려진 행
+    merges: list[tuple[int, int, int, int]] = field(default_factory=list)  # (위, 왼, 아래, 오른), 1부터
+    checkbox_cells: dict[tuple[int, int], bool] = field(default_factory=dict)  # 칸 안 체크박스(TRUE/FALSE 값)
+
+    def col_px(self, column: int) -> int:
+        width = self.widths.get(column, self.default_width)
+        return 0 if column in self.hidden_cols or column in self.folded_cols else int(_DIGIT_PX * width + 0.49)
+
+    def row_px(self, row: int) -> int:
+        if row in self.hidden_rows or row in self.folded_rows or row in self.filtered_rows:
+            return 0
+        return round(self.heights.get(row, self.default_height) * 96 / 72)
+
+    def shown_col_px(self, column: int) -> int:
+        """숨김과 상관없이 열을 펼쳤을 때의 폭."""
+        return int(_DIGIT_PX * self.widths.get(column, self.default_width) + 0.49)
+
+    def excluded(self, policy: str) -> tuple[set[int], set[int]]:
+        """정책에 따라 결과에서 뺄 (행, 열). 필터·그룹 접기로 가려진 행·열은 저장할 때의 화면 상태라 데이터로 둔다."""
+        if policy != "exclude":
+            return set(), set()
+        return set(self.hidden_rows), set(self.hidden_cols)
+
+
+def _checkbox_styles(archive: zipfile.ZipFile, names: set[str]) -> set[int]:
+    """칸 안 체크박스(Excel 365 '삽입 > 확인란') 서식 번호. 기능 속성 묶음에 Checkbox가 있을 때만 본다."""
+    bag = next((name for name in names if name.lower().startswith("xl/featurepropertybag/") and name.lower().endswith(".xml")), None)
+    if not bag or b'type="Checkbox"' not in archive.read(bag):
+        return set()
+    root = _part(archive, "xl/styles.xml")
+    xfs = root.find(q("x", "cellXfs")) if root is not None else None
+    found = set()
+    for index, xf in enumerate(xfs if xfs is not None else []):
+        if any(child.tag.endswith("}xfComplement") for child in xf.iter()):
+            found.add(index)
+    return found
+
+
+def _sheet_parts(archive: zipfile.ZipFile) -> list[tuple[str, str]]:
+    workbook = _part(archive, "xl/workbook.xml")
+    if workbook is None:
+        return []
+    rels = _rels(archive, "xl/workbook.xml")
+    return [(sheet.get("name") or "", rels.get(sheet.get(q("r", "id")) or "", "")) for sheet in workbook.iter(q("x", "sheet"))]
+
+
+def _table_filters(archive: zipfile.ZipFile, part: str, names: set[str]) -> list[tuple[int, int, int, int]]:
+    ranges = []
+    for target in _rels(archive, part).values():
+        if not re.fullmatch(r"xl/tables/[^/]+\.xml", target) or target not in names:
+            continue
+        root = _part(archive, target)
+        if root is not None and root.find(q("x", "autoFilter")) is not None:
+            found = range_ref(root.get("ref", ""))
+            if found:
+                ranges.append(found)
+    return ranges
+
+
+def _read_sheet(data: bytes, checkbox_styles: set[int], filters: list[tuple[int, int, int, int]]) -> SheetLayout:
+    layout = SheetLayout()
+    base_width = None
+    hidden_candidates: dict[int, int] = {}  # 숨긴 행 → 그룹 수준
+    for _, element in ET.iterparse(io.BytesIO(data), events=("end",)):
+        tag = element.tag.rsplit("}", 1)[-1]
+        if tag == "sheetFormatPr":
+            try:
+                if element.get("defaultColWidth"):
+                    layout.default_width = float(element.get("defaultColWidth"))
+                elif element.get("baseColWidth"):
+                    base_width = float(element.get("baseColWidth"))
+                if element.get("defaultRowHeight"):
+                    layout.default_height = float(element.get("defaultRowHeight"))
+            except ValueError:
+                pass
+        elif tag == "col":
+            try:
+                low, high = int(element.get("min", "0")), int(element.get("max", "0"))
+                width = float(element.get("width")) if element.get("width") else None
+            except ValueError:
+                continue
+            hidden = element.get("hidden") in ("1", "true")
+            folded = hidden and int(element.get("outlineLevel", "0") or 0) > 0
+            for column in range(max(1, low), min(high, 16_384) + 1):
+                if width is not None:
+                    layout.widths[column] = width
+                if folded:
+                    layout.folded_cols.add(column)
+                elif hidden:
+                    layout.hidden_cols.add(column)
+        elif tag == "row":
+            try:
+                number = int(element.get("r", "0"))
+            except ValueError:
+                number = 0
+            if number:
+                if element.get("ht"):
+                    try:
+                        layout.heights[number] = float(element.get("ht"))
+                    except ValueError:
+                        pass
+                if element.get("hidden") in ("1", "true"):
+                    hidden_candidates[number] = int(element.get("outlineLevel", "0") or 0)
+            element.clear()
+        elif tag == "c":
+            if checkbox_styles and element.get("t") == "b":
+                try:
+                    style = int(element.get("s", "0") or 0)
+                except ValueError:
+                    style = 0
+                ref = cell_ref(element.get("r", ""))
+                value = next((child.text for child in element if child.tag.endswith("}v")), None)
+                if style in checkbox_styles and ref and value in ("0", "1"):
+                    layout.checkbox_cells[ref] = value == "1"
+        elif tag == "autoFilter":
+            found = range_ref(element.get("ref", ""))
+            if found:
+                filters = [*filters, found]
+        elif tag == "mergeCell":
+            found = range_ref(element.get("ref", ""))
+            if found and found[:2] != found[2:]:
+                layout.merges.append(found)
+    if base_width is not None and layout.default_width == _DEFAULT_WIDTH:
+        # 기본 열 폭: 글자 폭 × baseColWidth + 여백 5px을 8px 단위로 올린다(baseColWidth 8 → 64px).
+        layout.default_width = (-(-(_DIGIT_PX * base_width + 5) // 8) * 8) / _DIGIT_PX
+    for number, level in hidden_candidates.items():
+        if level > 0:
+            layout.folded_rows.add(number)
+        elif any(top < number <= bottom for top, _, bottom, _ in filters):  # 머리 행(top) 아래만 필터 대상
+            layout.filtered_rows.add(number)
+        else:
+            layout.hidden_rows.add(number)
+    return layout
+
+
+def read_layouts(path, sheets: set[str] | None = None) -> dict[str, SheetLayout]:
+    """{시트 이름: 배치}. 통합문서가 아니거나 읽을 수 없는 시트는 빠진다."""
+    try:
+        archive = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile):
+        return {}
+    layouts: dict[str, SheetLayout] = {}
+    with archive:
+        names = set(archive.namelist())
+        styles = _checkbox_styles(archive, names)
+        for title, part in _sheet_parts(archive):
+            if (sheets is not None and title not in sheets) or part not in names:
+                continue
+            info = archive.getinfo(part)
+            if info.file_size > MAX_PART:
+                continue
+            data = archive.read(info)
+            if b"<!DOCTYPE" in data[:4096] or b"<!ENTITY" in data:
+                continue
+            try:
+                layouts[title] = _read_sheet(data, styles, _table_filters(archive, part, names))
+            except ET.ParseError:
+                continue
+    return layouts
+
+
+def col_letters(column: int) -> str:
+    letters = ""
+    while column:
+        column, rest = divmod(column - 1, 26)
+        letters = chr(65 + rest) + letters
+    return letters
+
+
+def describe_ranges(numbers: set[int], letters: bool = False) -> str:
+    """{4,5,6,9} → '4~6, 9' (letters면 'D~F, I')."""
+    if not numbers:
+        return ""
+    ordered = sorted(numbers)
+    spans, start, last = [], ordered[0], ordered[0]
+    for number in ordered[1:]:
+        if number == last + 1:
+            last = number
+            continue
+        spans.append((start, last))
+        start = last = number
+    spans.append((start, last))
+    name = col_letters if letters else str
+    return ", ".join(name(a) if a == b else f"{name(a)}~{name(b)}" for a, b in spans[:12]) + (" …" if len(spans) > 12 else "")
+

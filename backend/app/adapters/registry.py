@@ -44,7 +44,8 @@ class ParserRegistry:
         return {extension: self.parser_name(extension) or parser for extension, parser in PARSER_BY_EXTENSION.items()}
 
     def parse(self, path: Path, extension: str, options: dict | None = None) -> ParsedDocument:
-        """options: 텍스트·CSV의 원천 계약(encoding, csv_delimiter). 다른 형식은 받지 않는다(서비스가 미리 거른다)."""
+        """options: 텍스트·CSV의 원천 계약(encoding, csv_delimiter)과 파싱 옵션(xlsx_hidden, image_description).
+        형식에 맞지 않는 옵션은 서비스가 미리 거른다."""
         if extension == "SVG":
             return parse_svg(path, self.settings)
         if extension == "EML":
@@ -57,7 +58,7 @@ class ParserRegistry:
             from app.adapters.html import parse_html
             return parse_html(path, extension, self.settings)
         if extension in IMAGE_FORMATS:
-            return parse_image(path, extension, self.settings)
+            return parse_image(path, extension, self.settings, options)
         if extension in TEXT_FORMATS:
             return self.text.parse(path, extension, options)
         if extension == "PDF":
@@ -66,8 +67,8 @@ class ParserRegistry:
             with PDFIUM:
                 if not self.pdf_models_ready():
                     from app.adapters.pdf_text import parse_pdf_text
-                    return parse_pdf_text(path, self.settings)
-                return self.docling.parse(path, extension)
+                    return parse_pdf_text(path, self.settings, options)
+                return self.docling.parse(path, extension, options)
         if extension in DOCLING_FORMATS:
-            return self.docling.parse(path, extension)
+            return self.docling.parse(path, extension, options)
         raise UnsupportedFormat("이 파일 형식은 아직 처리 경로가 없습니다.")

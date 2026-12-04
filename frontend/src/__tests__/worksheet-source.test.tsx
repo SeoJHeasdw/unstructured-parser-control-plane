@@ -19,13 +19,39 @@ describe('원문 대조의 XLSX 원본 칸', () => {
     render(<WorksheetSource data={sheet()} onLocation={vi.fn()} />);
     const table = within(screen.getByRole('region', { name: '시트 원본 셀 값' })).getByRole('table');
     expect(table.className).toBe('is-sized');
-    expect([...table.querySelectorAll('col')].map(col => col.style.width)).toEqual(['46px', '28px', '420px', '98px', '64px']);
-    expect(table.style.width).toBe(`${46 + 28 + 420 + 98 + 64}px`);
+    expect([...table.querySelectorAll('col')].map(col => col.style.width)).toEqual(['46px', '28px', '420px', '98px', '14px']);
+    expect(table.style.width).toBe(`${46 + 28 + 420 + 98 + 14}px`);
     const cells = [...table.querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')]);
     expect(cells[1][1].textContent).toBe(long);
     expect(cells[1][1].className).toBe('is-cell');
     expect(cells[2][1].textContent).toBe('첫째 줄\n둘째 줄');
     expect(within(table).getByRole('columnheader', { name: 'D숨김' })).toBeTruthy();
+  });
+
+  it('숨긴 열·행은 Excel처럼 접어 두고, 버튼으로 펼치면 빗금 위에 값을 보인다', async () => {
+    const user = userEvent.setup();
+    render(<WorksheetSource data={sheet({ hidden_rows: [false, false, true] })} onLocation={vi.fn()} />);
+    const table = within(screen.getByRole('region', { name: '시트 원본 셀 값' })).getByRole('table');
+    const cells = () => [...table.querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')]);
+    expect(cells()[1][3].textContent).toBe('');
+    expect(cells()[2][1].textContent).toBe('');
+    expect(table.querySelectorAll('tbody tr')[2].className).toBe('is-hidden-row is-folded');
+    await user.click(screen.getByRole('button', { name: '숨긴 열·행 2개 펼치기' }));
+    expect(cells()[1][3].textContent).toBe('숨긴 값');
+    expect(cells()[1][3].className).toContain('is-hidden-cell');
+    expect(cells()[2][1].textContent).toBe('첫째 줄\n둘째 줄');
+    expect([...table.querySelectorAll('col')].map(col => col.style.width).at(-1)).toBe('64px');
+    expect(screen.getByRole('button', { name: '숨긴 열·행 접기' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('병합 범위는 첫 칸 하나로 합쳐 그린다', () => {
+    render(<WorksheetSource data={sheet({ merges: [[0, 1, 1, 2], [1, 0, 2, 1]] })} onLocation={vi.fn()} />);
+    const rows = [...screen.getByRole('table').querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')]);
+    expect(rows[0].length).toBe(3);
+    expect(rows[0][1].colSpan).toBe(2);
+    expect(rows[0][1].textContent).toBe('점검 내용');
+    expect(rows[1][0].rowSpan).toBe(2);
+    expect(rows[2].length).toBe(3);
   });
 
   it('Excel 한 칸 한도를 넘어 앞부분만 받은 칸은 잘렸다고 밝힌다', () => {

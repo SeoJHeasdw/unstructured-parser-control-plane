@@ -3,8 +3,8 @@ import type { KeyboardEvent, RefObject } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, LoaderCircle, Search, X } from 'lucide-react';
 import type { SourceFind, SourceHit } from '../api/live';
 import type { ReviewLocation } from './ResultReview';
-import { alignHits, clearPaint, domMatches, findLines, findRanges, isSearchable, paintMatches, scrollToRange } from './textFind';
-import type { FindQuery } from './textFind';
+import { alignHits, clearPaint, domMatches, findLines, findRanges, isSearchable, paintMatches, scrollToRange } from './textSearch';
+import type { FindQuery } from './textSearch';
 
 /** 결과 줄의 원문 위치(쪽·슬라이드 또는 시트·행) */
 export type ResultPlace = { page?: number; sheet?: string; row?: number; cell?: string };

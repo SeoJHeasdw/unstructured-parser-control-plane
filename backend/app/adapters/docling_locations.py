@@ -27,8 +27,9 @@ def markdown_parts(document, markdown: str):
     return spans
 
 
-def markdown_locations(document, markdown: str, extension: str, parts=None) -> list[ResultLocation]:
-    """PDF·PPTX는 쪽(슬라이드) 번호, XLSX·XLSM 표와 표 밖 한 줄 글은 시트·행·열."""
+def markdown_locations(document, markdown: str, extension: str, parts=None, maps=None) -> list[ResultLocation]:
+    """PDF·PPTX는 쪽(슬라이드) 번호, XLSX·XLSM 표와 표 밖 한 줄 글은 시트·행·열.
+    maps: 숨긴 행·열을 뺀 표의 {표 참조: (남은 시트 행, 남은 시트 열)}."""
     from docling_core.types.doc.document import TableItem
 
     parts = parts if parts is not None else markdown_parts(document, markdown)
@@ -44,10 +45,10 @@ def markdown_locations(document, markdown: str, extension: str, parts=None) -> l
             elif pages and extension == "PDF":
                 locations.extend(_pdf_spans(items, text, text_lines, line))
         elif len(items) == 1 and isinstance(items[0], TableItem):
-            locations.extend(_worksheet_rows(document, items[0], text_lines, line))
+            locations.extend(_worksheet_rows(document, items[0], text_lines, line, maps))
         elif any(isinstance(item, TableItem) for item in items):
             # 한 시트에 표가 여럿이면(빈 행으로 나뉜 블록, 따로 떨어진 병합 비고 행) 직렬화기가 시트 묶음 하나로 낸다.
-            locations.extend(_grouped_tables(document, [item for item in items if isinstance(item, TableItem)], text_lines, line))
+            locations.extend(_grouped_tables(document, [item for item in items if isinstance(item, TableItem)], text_lines, line, maps))
             if extension in ("XLSX", "XLSM"):
                 locations.extend(_sheet_texts(document, [item for item in items if not isinstance(item, TableItem)], text_lines, line))
         elif extension in ("XLSX", "XLSM"):
@@ -55,7 +56,7 @@ def markdown_locations(document, markdown: str, extension: str, parts=None) -> l
     return locations
 
 
-def _grouped_tables(document, tables, lines: list[str], first_line: int) -> list[ResultLocation]:
+def _grouped_tables(document, tables, lines: list[str], first_line: int, maps=None) -> list[ResultLocation]:
     """조각 안의 표 블록(빈 줄로 나뉜 '|' 블록)을 문서 순서의 표 항목과 짝짓는다. 수가 다르면 짝을 정할 수 없어 위치를 남기지 않는다."""
     blocks, start = [], None
     for index, text in enumerate(lines + [""]):
@@ -69,7 +70,7 @@ def _grouped_tables(document, tables, lines: list[str], first_line: int) -> list
         return []
     result = []
     for table, (begin, end) in zip(tables, blocks):
-        result.extend(_worksheet_rows(document, table, lines[begin:end], first_line + begin))
+        result.extend(_worksheet_rows(document, table, lines[begin:end], first_line + begin, maps))
     return result
 
 
@@ -138,7 +139,7 @@ def _worksheet_text(document, item, line: int) -> list[ResultLocation]:
                            columns=int(box.r) - int(box.l))]
 
 
-def _worksheet_rows(document, table, lines: list[str], start_line: int) -> list[ResultLocation]:
+def _worksheet_rows(document, table, lines: list[str], start_line: int, maps=None) -> list[ResultLocation]:
     if len(table.prov) != 1 or table.parent is None:
         return []
     sheet = table.parent.resolve(document)
@@ -151,6 +152,16 @@ def _worksheet_rows(document, table, lines: list[str], start_line: int) -> list[
     width, height = int(box.r) - left, int(box.b) - top
     sep = next((i for i, line in enumerate(lines) if _TABLE_SEPARATOR.fullmatch(line)), 0)
     row_indexes = [sep - 1, *range(sep + 1, len(lines))]
+    kept = (maps or {}).get(table.self_ref)
+    if kept:  # 숨긴 행·열을 뺀 표: 남은 시트 행을 차례로 짝짓는다
+        rows, cols = kept
+        if sep == 0 or len(rows) != len(row_indexes) or len(cols) != table.data.num_cols:
+            return []
+        if any(not lines[i].strip().startswith("|") for i in row_indexes):
+            return []
+        return [ResultLocation(start_line=start_line + index, end_line=start_line + index, sheet=sheet.name,
+                               row=rows[offset], column=cols[0], columns=cols[-1] - cols[0] + 1)
+                for offset, index in enumerate(row_indexes)]
     # Flattened headers or missing rows make an exact worksheet row ambiguous.
     if sep == 0 or height != len(row_indexes) or width != table.data.num_cols:
         return []

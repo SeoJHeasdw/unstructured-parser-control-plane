@@ -1,4 +1,5 @@
-"""Docling 표 칸 손질: 가로 병합 칸은 값을 맨 왼쪽 칸에만 남기고, 시트 칸 주소로 받은 글자(체크박스 등)를 그 칸에 붙인다.
+"""Docling 표 칸 손질: 가로 병합 칸은 값을 맨 왼쪽 칸에만 남기고, 시트 칸 주소로 받은 글자(체크박스 등)를 그 칸에 붙이고,
+정책에 따라 숨긴 행·열을 뺀다.
 
 Markdown 표는 병합을 나타내지 못해 Docling은 병합 범위의 칸마다 같은 값을 쓴다. 가로 병합(B:C)이면 원본에 한 번 있는 값이
 옆 칸에 한 번 더 생겨 다른 값처럼 보이고 숫자는 두 번 세어진다. 세로 병합은 행마다 반복해 둔다(각 행이 어느 구간인지 남도록).
@@ -82,3 +83,85 @@ def place_cell_texts(document, texts: dict[str, dict[tuple[int, int], str]]) -> 
                 cell.text = f"{cell.text} {text}" if cell.text.strip() else text
             del left[sheet][(row, column)]
     return {sheet: cells for sheet, cells in left.items() if cells}
+
+
+def _cell_of(data, r: int, c: int):
+    return next((cell for cell in data.table_cells if cell.start_row_offset_idx <= r < cell.end_row_offset_idx
+                 and cell.start_col_offset_idx <= c < cell.end_col_offset_idx), None)
+
+
+def replace_cell_texts(document, texts: dict[str, dict[tuple[int, int], str]]) -> int:
+    """{시트: {(행, 열): 글자}}로 그 칸 글자를 바꾼다(칸 안 체크박스의 True/False → ☑/☐). 바꾼 칸 수."""
+    changed = 0
+    for table in getattr(document, "tables", None) or []:
+        origin = _sheet_origin(document, table)
+        if origin is None or not texts.get(origin[0]):
+            continue
+        sheet, top, first = origin
+        for (row, column), text in texts[sheet].items():
+            cell = _cell_of(table.data, row - 1 - top, column - 1 - first)
+            if cell is not None and cell.text != text:
+                cell.text = text
+                changed += 1
+    return changed
+
+
+def _kept_span(start: int, end: int, index: dict[int, int]) -> tuple[int, int] | None:
+    kept = [index[i] for i in range(start, end) if i in index]
+    return (min(kept), max(kept) + 1) if kept else None
+
+
+def drop_hidden(document, excluded: dict[str, tuple[set[int], set[int]]]):
+    """{시트: (숨긴 행, 숨긴 열)}(1부터)의 칸을 표와 표 밖 글에서 뺀다.
+    (표마다 남은 시트 행·열 {표 참조: (행 목록, 열 목록)}, 뺀 값 있는 칸 수, 지운 항목 수)."""
+    maps: dict[str, tuple[list[int], list[int]]] = {}
+    dropped_values = 0
+    doomed = []
+    for table in getattr(document, "tables", None) or []:
+        origin = _sheet_origin(document, table)
+        if origin is None or origin[0] not in excluded:
+            continue
+        sheet, top, first = origin
+        rows_hidden, cols_hidden = excluded[sheet]
+        data = table.data
+        rows = [top + i + 1 for i in range(data.num_rows)]
+        cols = [first + j + 1 for j in range(data.num_cols)]
+        keep_rows = [i for i, row in enumerate(rows) if row not in rows_hidden]
+        keep_cols = [j for j, col in enumerate(cols) if col not in cols_hidden]
+        if len(keep_rows) == data.num_rows and len(keep_cols) == data.num_cols:
+            continue
+        row_index = {old: new for new, old in enumerate(keep_rows)}
+        col_index = {old: new for new, old in enumerate(keep_cols)}
+        cells = []
+        for cell in data.table_cells:
+            row_span = _kept_span(cell.start_row_offset_idx, cell.end_row_offset_idx, row_index)
+            col_span = _kept_span(cell.start_col_offset_idx, cell.end_col_offset_idx, col_index)
+            if row_span is None or col_span is None:
+                dropped_values += bool(cell.text.strip())
+                continue
+            cells.append(cell.model_copy(update={
+                "start_row_offset_idx": row_span[0], "end_row_offset_idx": row_span[1], "row_span": row_span[1] - row_span[0],
+                "start_col_offset_idx": col_span[0], "end_col_offset_idx": col_span[1], "col_span": col_span[1] - col_span[0]}))
+        if not keep_rows or not keep_cols:
+            doomed.append(table)
+            continue
+        data.table_cells = cells
+        data.num_rows, data.num_cols = len(keep_rows), len(keep_cols)
+        maps[table.self_ref] = ([rows[i] for i in keep_rows], [cols[j] for j in keep_cols])
+    for item in getattr(document, "texts", None) or []:
+        if len(getattr(item, "prov", None) or []) != 1 or item.parent is None:
+            continue
+        sheet = item.parent.resolve(document)
+        if getattr(sheet, "label", None) != "sheet" or sheet.name not in excluded:
+            continue
+        box = item.prov[0].bbox
+        if box.coord_origin != "TOPLEFT" or not float(box.t).is_integer() or not float(box.l).is_integer():
+            continue
+        rows_hidden, cols_hidden = excluded[sheet.name]
+        if int(box.t) + 1 in rows_hidden or int(box.l) + 1 in cols_hidden:
+            dropped_values += bool((item.text or "").strip())
+            doomed.append(item)
+    if doomed:
+        document.delete_items(node_items=doomed)
+    return maps, dropped_values, len(doomed)
+

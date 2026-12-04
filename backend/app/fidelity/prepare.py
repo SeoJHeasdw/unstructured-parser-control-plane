@@ -10,7 +10,7 @@ import re
 import shutil
 import zipfile
 
-from app.textnorm import is_symbol_font, map_symbol_font_text, symbol_font_char, to_script
+from app.textnorm import SYMBOL_PLACEHOLDER, is_symbol_font, map_drawing_run, map_symbol_font_text, symbol_font_char, to_script
 
 _FLAGS = re.DOTALL
 
@@ -69,8 +69,9 @@ def _w_run(match: re.Match, stats: PrepareStats) -> str:
             mapped = None
         if mapped is None:
             stats.symbol_font_unmapped += 1
-            return m.group(0)
-        stats.symbol_font_converted += 1
+            mapped = SYMBOL_PLACEHOLDER  # 파서는 w:sym을 버린다: 자리를 남겨야 'A → B'가 'A  B'가 되지 않는다
+        else:
+            stats.symbol_font_converted += 1
         return f'<w:t xml:space="preserve">{html.escape(mapped, quote=False)}</w:t>'
 
     body = _W_SYM.sub(sym, body)
@@ -78,8 +79,9 @@ def _w_run(match: re.Match, stats: PrepareStats) -> str:
     font = (_attr(fonts.group(1), "w:ascii") or _attr(fonts.group(1), "w:hAnsi")) if fonts else None
     if is_symbol_font(font):
         def pua(text: str) -> str:
-            mapped, count = map_symbol_font_text(font, text)
+            mapped, count, unmapped = map_symbol_font_text(font, text)
             stats.symbol_font_converted += count
+            stats.symbol_font_unmapped += unmapped
             return mapped
         body, _ = _convert_texts(body, "w:t", pua)
     script = _W_SCRIPT.search(body)
@@ -95,28 +97,105 @@ def _w_run(match: re.Match, stats: PrepareStats) -> str:
 
 # ---------------------------------------------------------------- SpreadsheetML (공유 문자열·셀 안 서식 문자열)
 
-_X_RUN = re.compile(r"(<r(?:\s[^>]*)?>)((?:(?!<r[\s>]).)*?)(</r>)", _FLAGS)
-_X_SCRIPT = re.compile(r'<vertAlign\b[^>]*val\s*=\s*["\'](superscript|subscript)["\']')
+# 이름공간 접두사(x:)가 붙은 통합문서(OpenXML SDK 등으로 만든 파일)도 같은 요소다.
+_X_RUN = re.compile(r"(<(?:\w+:)?r(?:\s[^>]*)?>)((?:(?!<(?:\w+:)?r[\s>]).)*?)(</(?:\w+:)?r>)", _FLAGS)
+_X_SCRIPT = re.compile(r'<(?:\w+:)?vertAlign\b[^>]*val\s*=\s*["\'](superscript|subscript)["\']')
+_X_FONT = re.compile(r"<(?:\w+:)?rFont\b([^>]*)/>")
+_X_T = r"(?:\w+:)?t"
+_X_CELL = re.compile(r"<(?P<p>(?:\w+:)?)c\b(?P<attrs>[^>]*?)(?:/>|>(?P<body>.*?)</(?P=p)c>)", _FLAGS)
+_X_SI = re.compile(r"<(?:\w+:)?si\b[^>]*?(?:/>|>.*?</(?:\w+:)?si>)", _FLAGS)
 
 
 def _x_run(match: re.Match, stats: PrepareStats) -> str:
     start, body, end = match.groups()
-    font = re.search(r"<rFont\b([^>]*)/>", body)
+    font = _X_FONT.search(body)
     if font and is_symbol_font(_attr(font.group(1), "val")):
         def pua(text: str) -> str:
-            mapped, count = map_symbol_font_text(_attr(font.group(1), "val"), text)
+            mapped, count, unmapped = map_symbol_font_text(_attr(font.group(1), "val"), text)
             stats.symbol_font_converted += count
+            stats.symbol_font_unmapped += unmapped
             return mapped
-        body, _ = _convert_texts(body, "t", pua)
+        body, _ = _convert_texts(body, _X_T, pua)
     script = _X_SCRIPT.search(body)
     if script:
         kind = "sup" if script.group(1) == "superscript" else "sub"
-        body, ok = _convert_texts(body, "t", lambda text: to_script(text, kind))
+        body, ok = _convert_texts(body, _X_T, lambda text: to_script(text, kind))
         if ok:
             stats.scripts_converted += 1
-        elif re.search(r"<t(?:\s[^>]*)?>[^<]*\S", body):
+        elif re.search(r"<(?:\w+:)?t(?:\s[^>]*)?>[^<]*\S", body):
             stats.scripts_kept += 1
     return start + body + end
+
+
+def _texts(fragment: str) -> str:
+    return "".join(html.unescape(t) for t in re.findall(r"<(?:\w+:)?t(?:\s[^>]*)?>(.*?)</(?:\w+:)?t>", fragment, _FLAGS))
+
+
+def symbol_cell_text(fragment: str, cell_font: str) -> tuple[str, int, int]:
+    """기호 글꼴 칸의 문자열(<si>·<is>). 글자 단위 글꼴(rFont)이 있으면 그 글꼴, 없으면 칸 글꼴로 바꾼다."""
+    runs = _X_RUN.findall(fragment)
+    pieces = []
+    if not runs:
+        pieces.append((cell_font, _texts(fragment)))
+    for _, body, _ in runs:
+        font = _X_FONT.search(body)
+        pieces.append((_attr(font.group(1), "val") if font else cell_font, _texts(body)))
+    out, converted, unmapped = [], 0, 0
+    for font, text in pieces:
+        mapped, count, missing = map_symbol_font_text(font, text)
+        out.append(mapped)
+        converted, unmapped = converted + count, unmapped + missing
+    return "".join(out), converted, unmapped
+
+
+def workbook_symbol_styles(styles_xml: str) -> dict[int, str]:
+    """{칸 서식 번호: 기호 글꼴 이름}: 칸 글꼴(셀 서식)이 Wingdings·Symbol인 서식."""
+    fonts_block = re.search(r"<(?:\w+:)?fonts\b.*?</(?:\w+:)?fonts>", styles_xml, _FLAGS)
+    fonts = [(_attr(name.group(1), "val") if name else None)
+             for name in (re.search(r"<(?:\w+:)?name\b([^>]*)/>", font) for font in
+                          re.findall(r"<(?:\w+:)?font\b.*?</(?:\w+:)?font>|<(?:\w+:)?font\b[^>]*/>", fonts_block.group(0) if fonts_block else "", _FLAGS))]
+    xfs_block = re.search(r"<(?:\w+:)?cellXfs\b.*?</(?:\w+:)?cellXfs>", styles_xml, _FLAGS)
+    found = {}
+    for index, xf in enumerate(re.findall(r"<(?:\w+:)?xf\b[^>]*>", xfs_block.group(0) if xfs_block else "")):
+        try:
+            font_id = int(_attr(xf, "fontId") or 0)
+        except ValueError:
+            continue
+        if font_id < len(fonts) and is_symbol_font(fonts[font_id]):
+            found[index] = fonts[font_id]
+    return found
+
+
+def _symbol_cells(text: str, styles: dict[int, str], shared: list[str], stats: PrepareStats) -> str:
+    """칸 글꼴이 기호 글꼴인 글자 칸을 바꾼 글자의 인라인 문자열로 바꾼다(공유 문자열은 다른 글꼴 칸과 같이 쓰일 수 있다)."""
+    def cell(match: re.Match) -> str:
+        prefix, attrs, body = match.group("p"), match.group("attrs"), match.group("body")
+        try:
+            font = styles.get(int(_attr(attrs, "s") or -1))
+        except ValueError:
+            font = None
+        kind = _attr(attrs, "t")
+        if font is None or body is None or kind not in ("s", "str", "inlineStr"):
+            return match.group(0)
+        if kind == "s":
+            index = re.search(r"<(?:\w+:)?v>\s*(\d+)\s*</(?:\w+:)?v>", body)
+            if not index or int(index.group(1)) >= len(shared):
+                return match.group(0)
+            text, count, missing = symbol_cell_text(shared[int(index.group(1))], font)
+        elif kind == "str":
+            value = re.search(r"<(?:\w+:)?v>(.*?)</(?:\w+:)?v>", body, _FLAGS)
+            text, count, missing = map_symbol_font_text(font, html.unescape(value.group(1)) if value else "")
+        else:
+            text, count, missing = symbol_cell_text(body, font)
+        if not count and not missing:
+            return match.group(0)
+        stats.symbol_font_converted += count
+        stats.symbol_font_unmapped += missing
+        formula = re.search(r"<(?:\w+:)?f\b.*?(?:/>|</(?:\w+:)?f>)", body, _FLAGS)
+        attrs = re.sub(r'\st\s*=\s*"[^"]*"', "", attrs)
+        return (f'<{prefix}c{attrs} t="inlineStr">{formula.group(0) if formula else ""}<{prefix}is><{prefix}t xml:space="preserve">'
+                f'{html.escape(text, quote=False)}</{prefix}t></{prefix}is></{prefix}c>')
+    return _X_CELL.sub(cell, text)
 
 
 # ---------------------------------------------------------------- DrawingML (PowerPoint 글상자)
@@ -127,11 +206,14 @@ _A_RUN = re.compile(r"(<a:r(?:\s[^>]*)?>)((?:(?!<a:r[\s>]).)*?)(</a:r>)", _FLAGS
 def _a_run(match: re.Match, stats: PrepareStats) -> str:
     start, body, end = match.groups()
     props = re.search(r"<a:rPr\b([^>]*)>", body)
-    sym_font = re.search(r'<a:(?:sym|latin)\b[^>]*typeface\s*=\s*"([^"]*)"', body)
-    if sym_font and is_symbol_font(sym_font.group(1)):
+    latin = re.search(r'<a:latin\b[^>]*typeface\s*=\s*"([^"]*)"', body)
+    sym = re.search(r'<a:sym\b[^>]*typeface\s*=\s*"([^"]*)"', body)
+    latin, sym = (html.unescape(latin.group(1)) if latin else None), (html.unescape(sym.group(1)) if sym else None)
+    if is_symbol_font(latin) or is_symbol_font(sym):
         def pua(text: str) -> str:
-            mapped, count = map_symbol_font_text(sym_font.group(1), text)
+            mapped, count, unmapped = map_drawing_run(latin, sym, text)
             stats.symbol_font_converted += count
+            stats.symbol_font_unmapped += unmapped
             return mapped
         body, _ = _convert_texts(body, "a:t", pua)
     baseline = _attr(props.group(1), "baseline") if props else None
@@ -158,6 +240,19 @@ def _targets(extension: str, names: list[str]) -> dict[str, tuple[re.Pattern, ob
     return result
 
 
+def _read_part(archive: zipfile.ZipFile, name: str | None, limit: int, read):
+    try:
+        info = archive.getinfo(name or "")
+    except KeyError:
+        return None
+    if info.file_size > limit:
+        return None
+    try:
+        return read(archive.read(info).decode("utf-8"))
+    except UnicodeDecodeError:
+        return None
+
+
 def prepare_copy(source: Path, target: Path, extension: str, max_part_bytes: int = 64 * 1024 * 1024,
                  *, only_if_changed: bool = False) -> PrepareStats:
     """Write corrected XML first. The service needs a complete copy only when a correction was made."""
@@ -165,6 +260,12 @@ def prepare_copy(source: Path, target: Path, extension: str, max_part_bytes: int
     with zipfile.ZipFile(source) as archive, zipfile.ZipFile(target, "w") as out:
         infos = archive.infolist()
         targets = _targets(extension, archive.namelist())
+        styles, shared = {}, []
+        if extension in ("XLSX", "XLSM"):
+            styles = _read_part(archive, "xl/styles.xml", max_part_bytes, workbook_symbol_styles) or {}
+            if styles:
+                shared_part = next((name for name in archive.namelist() if re.fullmatch(r"xl/sharedStrings[^/]*\.xml", name, re.I)), None)
+                shared = (_read_part(archive, shared_part, max_part_bytes, lambda text: _X_SI.findall(text)) or []) if shared_part else []
         for info in infos:
             if info.filename not in targets or info.file_size > max_part_bytes:
                 continue
@@ -173,9 +274,11 @@ def prepare_copy(source: Path, target: Path, extension: str, max_part_bytes: int
             except UnicodeDecodeError:
                 continue
             pattern, handler = targets[info.filename]
-            before = (stats.symbol_font_converted, stats.scripts_converted)
+            before = (stats.symbol_font_converted, stats.symbol_font_unmapped, stats.scripts_converted)
             updated = pattern.sub(lambda m: handler(m, stats), text)
-            if before != (stats.symbol_font_converted, stats.scripts_converted):
+            if styles and info.filename.lower().startswith("xl/worksheets/"):
+                updated = _symbol_cells(updated, styles, shared, stats)
+            if before != (stats.symbol_font_converted, stats.symbol_font_unmapped, stats.scripts_converted):
                 stats.parts_changed.append(info.filename)
                 out.writestr(copy(info), updated.encode("utf-8"))
         if stats.changed or not only_if_changed:
@@ -185,3 +288,36 @@ def prepare_copy(source: Path, target: Path, extension: str, max_part_bytes: int
                     with archive.open(info) as original, out.open(copy(info), "w") as destination:
                         shutil.copyfileobj(original, destination, length=256 * 1024)
     return stats
+
+
+def workbook_run_symbols(path) -> dict[str, str]:
+    """글자 단위 기호 글꼴(rFont)이 섞인 문자열의 원문 → 바꾼 글. 원본 글자·원본 보기가 사본 보정과 같은 글을 보이게 한다."""
+    found: dict[str, str] = {}
+    with zipfile.ZipFile(path) as archive:
+        for info in archive.infolist():
+            name = info.filename
+            if not re.fullmatch(r"xl/(sharedStrings[^/]*|worksheets/[^/]+)\.xml", name, re.I) or info.file_size > 64 * 1024 * 1024:
+                continue
+            data = archive.read(info)
+            if b"rFont" not in data:
+                continue
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            for fragment in re.findall(r"<(?:\w+:)?(?:si|is)\b[^>]*>.*?</(?:\w+:)?(?:si|is)>", text, _FLAGS):
+                fonts = [_attr(font, "val") for font in _X_FONT.findall(fragment)]
+                if not any(is_symbol_font(font) for font in fonts):
+                    continue
+                mapped, count, missing = symbol_cell_text(fragment, "")
+                if count or missing:
+                    found[_texts(fragment)] = mapped
+    return found
+
+
+def symbol_view(value: str, cell_font: str | None, run_symbols: dict[str, str]) -> str:
+    """칸에 보이는 글: 칸 글꼴이 기호 글꼴이면 그 글꼴로, 글자 단위 기호 글꼴 문자열이면 바꾼 글로."""
+    if is_symbol_font(cell_font):
+        return map_symbol_font_text(cell_font, value)[0]
+    return run_symbols.get(value, value)
+

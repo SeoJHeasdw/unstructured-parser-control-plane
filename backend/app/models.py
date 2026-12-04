@@ -122,9 +122,12 @@ class StoredParseRun(ParseRun):
 
 
 class ProcessOptions(BaseModel):
-    """텍스트·CSV 파싱에 쓸 원천 계약. 비우면 파서가 고른다."""
+    """파싱 옵션. 비우면 파서가 고르거나 서버 기본값(.env)을 쓴다.
+    텍스트·CSV의 원천 계약(구분자·인코딩), 통합문서의 숨긴 행·열 정책, 그림이 있는 형식의 그림 설명(모델 생성)."""
     csv_delimiter: Literal[",", ";", "\t", "|"] | None = None
     encoding: Literal["utf-8", "utf-8-sig", "cp949", "utf-16", "utf-16-le", "utf-16-be", "utf-32"] | None = None
+    xlsx_hidden: Literal["exclude", "include"] | None = None
+    image_description: Literal["on", "off"] | None = None
 
 class HistoryEntry(BaseModel):
     created_at: str

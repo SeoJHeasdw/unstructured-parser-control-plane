@@ -13,8 +13,8 @@ from urllib.parse import unquote_to_bytes
 
 from app.fidelity.pictures import PictureOcr
 from app.format_gate import main_part
-from app.textnorm import (LOW_CONTRAST, contrast_ratio, map_symbol_font_text, parse_hex_color, special_counts,
-                          symbol_font_char, to_script)
+from app.textnorm import (LOW_CONTRAST, SYMBOL_PLACEHOLDER, contrast_ratio, map_drawing_run, map_symbol_font_text,
+                          parse_hex_color, special_counts, symbol_font_char, to_script)
 
 NS = {
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
@@ -154,9 +154,13 @@ def _picture_bytes(inv, archive, name, limit):
 def _ocr_item(inv, data, location, ctx):
     if inv.ocr and data:
         text = inv.ocr.read(data, location)
+        item = {k: ctx[k] for k in ("sheet", "row", "column", "columns") if k in ctx}
         if text:
-            item = {k: ctx[k] for k in ("sheet", "row", "column", "columns") if k in ctx}
             inv.add_item({**item, "kind": "image_ocr", "text": text, "location": location})
+        if getattr(inv.ocr, "describing", False):
+            summary = inv.ocr.describe(data)
+            if summary:
+                inv.add_item({**item, "kind": "image_description", "text": summary, "location": location})
 
 
 def _svg_elements(inv, root):
@@ -357,6 +361,7 @@ class _Docx:
                 if mapped is None:
                     self.inv.symbol_font["unmapped"] += 1
                     self.inv.example(self.inv.symbol_font, {"font": sym_font, "code": code, "location": st.get("loc", "")})
+                    parts.append(SYMBOL_PLACEHOLDER)
                 else:
                     self.inv.symbol_font["converted"] += 1
                     parts.append(mapped)
@@ -368,8 +373,9 @@ class _Docx:
                 parts.append("-")
             elif tag != q("w", "rPr") and tag not in _SKIP_W:
                 self.walk(child, st)
-        text, mapped = map_symbol_font_text(font, "".join(parts))
+        text, mapped, unmapped = map_symbol_font_text(font, "".join(parts))
         self.inv.symbol_font["converted"] += mapped
+        self.inv.symbol_font["unmapped"] += unmapped
         if not text:
             return
         para = st.get("para")
@@ -498,7 +504,7 @@ def _rich(inv: Inventory, node: ET.Element, ns: str) -> tuple[str, list[dict]]:
     out, flattened = [], []
     for run in runs:
         text = "".join(t.text or "" for t in run.findall(text_tag))
-        script, font = None, None
+        script, font, latin_font = None, None, None
         if ns == "x":
             props = run.find(q("x", "rPr"))
             if props is not None:
@@ -513,10 +519,12 @@ def _rich(inv: Inventory, node: ET.Element, ns: str) -> tuple[str, list[dict]]:
                 baseline = props.get("baseline", "0")
                 if baseline.lstrip("-").isdigit() and int(baseline):
                     script = "sup" if int(baseline) > 0 else "sub"
-                sym = props.find(q("a", "sym"))
+                latin, sym = props.find(q("a", "latin")), props.find(q("a", "sym"))
+                latin_font = latin.get("typeface") if latin is not None else None
                 font = sym.get("typeface") if sym is not None else None
-        text, mapped = map_symbol_font_text(font, text)
+        text, mapped, unmapped = (map_drawing_run(latin_font, font, text) if ns != "x" else map_symbol_font_text(font, text))
         inv.symbol_font["converted"] += mapped
+        inv.symbol_font["unmapped"] += unmapped
         if script and text.strip():
             converted = to_script(text, script)
             if converted is not None:
@@ -550,8 +558,16 @@ def _styles(archive: zipfile.ZipFile, inv: Inventory, part: str) -> list[tuple[s
     return result
 
 
-def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory) -> None:
+def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, hidden: str = "exclude") -> None:
+    """hidden: 실행의 숨긴 행·열 정책. exclude면 직접 숨긴 행·열의 칸은 기대 글자에서 뺀다(파서 결과와 같은 기준)."""
+    from app.fidelity.prepare import workbook_symbol_styles
+    from app.xlsx_layout import read_layouts
     names = set(archive.namelist())
+    layouts = read_layouts(archive.filename) if archive.filename else {}
+    try:
+        symbol_styles = workbook_symbol_styles(archive.read("xl/styles.xml").decode("utf-8")) if "xl/styles.xml" in names else {}
+    except UnicodeDecodeError:
+        symbol_styles = {}
     book = main_part(archive, names) or "xl/workbook.xml"
     workbook = _part(archive, book, inv)
     if workbook is None:
@@ -573,8 +589,14 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory) -> None:
             continue
         values: dict[str, str] = {}
         shared_formulas = {}
+        layout = layouts.get(name)
+        skip_rows, skip_cols = layout.excluded(hidden) if layout else (set(), set())
         for c in root.iter(q("x", "c")):
             ref, kind = c.get("r", ""), c.get("t")
+            if skip_rows or skip_cols:
+                anchor = re.fullmatch(r"([A-Z]{1,3})([1-9][0-9]{0,6})", ref)
+                if anchor and (int(anchor[2]) in skip_rows or _col_index(anchor[1]) + 1 in skip_cols):
+                    continue
             formula = c.find(q("x", "f"))
             if formula is not None and sheet.get("state") not in {"hidden", "veryHidden"}:
                 expression = formula.text or ""
@@ -617,6 +639,14 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory) -> None:
                 continue
             if not text:
                 continue
+            try:
+                cell_font = symbol_styles.get(int(c.get("s", "0") or 0))
+            except ValueError:
+                cell_font = None
+            if cell_font:  # 칸 글꼴이 기호 글꼴(사본 보정과 같은 기준)
+                text, mapped, unmapped = map_symbol_font_text(cell_font, text)
+                inv.symbol_font["converted"] += mapped
+                inv.symbol_font["unmapped"] += unmapped
             location = f"{name}!{ref}"
             values[ref] = text
             for entry in flattened:
@@ -641,7 +671,7 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory) -> None:
         sheet_rels = _rels(archive, path)
         drawing = root.find(q("x", "drawing"))
         if drawing is not None and sheet_rels.get(drawing.get(q("r", "id")) or ""):
-            _probe_drawing(archive, inv, sheet_rels[drawing.get(q("r", "id"))], name)
+            _probe_drawing(archive, inv, sheet_rels[drawing.get(q("r", "id"))], name, (skip_rows, skip_cols))
 
 
 def _col_index(letters: str) -> int:
@@ -662,13 +692,16 @@ def _marker(anchor: ET.Element, tag: str) -> tuple[int, int] | None:
         return None
 
 
-def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: str) -> None:
+def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: str,
+                   skip: tuple[set[int], set[int]] = (set(), set())) -> None:
     root = _part(archive, part, inv)
     if root is None:
         return
     rels = _rels(archive, part)
     for anchor in root:
         start = _marker(anchor, "from")
+        if start and (start[1] + 1 in skip[0] or start[0] + 1 in skip[1]):
+            continue  # 결과에서 뺀 숨긴 행·열에 놓인 도형
         end = _marker(anchor, "to") or start
         if start:
             area = f"{_col_letters(start[0])}{start[1] + 1}" + (f":{_col_letters(end[0])}{end[1] + 1}" if end != start else "")
@@ -680,6 +713,10 @@ def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: s
             for child in el:
                 if child.tag == q("xdr", "grpSp"):
                     visit(child, True)
+                elif child.tag == q("mc", "AlternateContent"):
+                    choice = next(iter(child), None)  # Fallback은 같은 도형의 대체 표현이다
+                    if choice is not None:
+                        visit(choice, group)
                 elif child.tag == q("xdr", "sp"):
                     body = child.find(q("xdr", "txBody"))
                     lines = []
@@ -751,13 +788,13 @@ def _probe_pptx(archive: zipfile.ZipFile, inv: Inventory) -> None:
         visit(root, False)
 
 
-def probe(path, extension: str, ocr: PictureOcr | None = None) -> dict:
+def probe(path, extension: str, ocr: PictureOcr | None = None, hidden: str = "exclude") -> dict:
     inv = Inventory(extension, ocr)
     with zipfile.ZipFile(path) as archive:
         if extension in ("DOCX", "DOCM"):
             _probe_docx(archive, inv)
         elif extension in ("XLSX", "XLSM"):
-            _probe_xlsx(archive, inv)
+            _probe_xlsx(archive, inv, hidden)
         elif extension in ("PPTX", "PPTM"):
             _probe_pptx(archive, inv)
     if ocr:

@@ -7,12 +7,20 @@ export type LiveResult = { id: string; markdown: string; parser: string; parser_
 export type ResultLocation = { start_line: number; end_line: number; page: number | null; start_offset?: number | null; end_offset?: number | null; sheet: string | null; row: number | null; column: number | null; columns: number | null };
 export type ParseRun = { run_id: string; completed_at: string | null; parser: string | null; parser_version: string | null; ocr_enabled: boolean | null; is_latest: boolean; duration_ms?: number | null };
 export type StoredParseRun = ParseRun & { markdown: string; warnings: string[]; locations: ResultLocation[]; evidence?: Record<string, unknown> | null; options?: ProcessOptions | null };
-export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?: 'utf-8' | 'utf-8-sig' | 'cp949' | 'utf-16' | 'utf-16-le' | 'utf-16-be' | 'utf-32' };
+export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?: 'utf-8' | 'utf-8-sig' | 'cp949' | 'utf-16' | 'utf-16-le' | 'utf-16-be' | 'utf-32';
+  /** 통합문서의 숨긴 행·열: 빼고 읽기(기본) · 포함 */
+  xlsx_hidden?: 'exclude' | 'include';
+  /** 그림 설명(모델 생성)을 결과에 넣을지 */
+  image_description?: 'on' | 'off' };
 export type SourcePreview =
  | { kind: 'text'; text: string; truncated: boolean }
  | { kind: 'sheet'; sheets: string[]; sheet: string; first_row: number; cell: string; columns: string[]; rows: string[][];
-     /** 원본 열의 화면 폭(px)과 숨김. 열 너비를 읽지 못했거나 예전 서버면 없다 */
+     /** 원본 열의 화면 폭(px, 숨긴 열은 펼쳤을 때의 폭)과 숨김. 열 너비를 읽지 못했거나 예전 서버면 없다 */
      widths?: number[] | null; hidden?: boolean[] | null;
+     /** 창 안 행의 숨김(직접 숨김·필터·그룹 접기). 예전 서버면 없다 */
+     hidden_rows?: boolean[] | null;
+     /** 창 안 병합 범위: [창 안 행, 창 안 열, 행 수, 열 수] */
+     merges?: [number, number, number, number][];
      /** Excel 한 칸 최대 글자 수(32,767자)를 넘어 앞부분만 보낸 칸: [창 안 행, 창 안 열, 원본 글자 수] */
      cut?: [number, number, number][] };
 

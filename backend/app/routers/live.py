@@ -82,7 +82,8 @@ def get_document(doc_id: str, request: Request):
 
 @router.post("/{doc_id}/process", response_model=LiveDocument, status_code=202)
 def process_document(doc_id: str, request: Request, options: ProcessOptions | None = Body(None)):
-    """파싱 접수. 본문(선택)으로 텍스트·CSV의 원천 계약(구분자·인코딩)을 지정할 수 있다."""
+    """파싱 접수. 본문(선택)으로 텍스트·CSV의 원천 계약(구분자·인코딩), 통합문서의 숨긴 행·열 정책,
+    그림 설명(모델 생성) 여부를 지정할 수 있다."""
     try:
         document = request.app.state.documents.enqueue(doc_id, options.model_dump(exclude_none=True) if options else None)
     except MissingDocument:

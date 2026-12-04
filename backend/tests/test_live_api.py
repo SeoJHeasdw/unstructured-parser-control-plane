@@ -363,6 +363,7 @@ def test_worksheet_preview_without_column_widths_still_reads_cells(client, monke
     data = io.BytesIO()
     book.save(data)
     doc_id = upload(client, "합성.xlsx", data.getvalue()).json()["id"]
-    monkeypatch.setattr(source_preview, "_sheet_head", lambda path, title: (_ for _ in ()).throw(OSError("읽기 실패")))
+    from app import xlsx_layout
+    monkeypatch.setattr(xlsx_layout, "read_layouts", lambda path, sheets=None: (_ for _ in ()).throw(OSError("읽기 실패")))
     preview = client.get(f"/api/live/documents/{doc_id}/source-preview").json()
     assert preview["rows"][0][0] == "값" and preview["widths"] is None and preview["hidden"] is None

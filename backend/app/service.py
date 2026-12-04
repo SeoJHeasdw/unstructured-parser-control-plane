@@ -18,7 +18,7 @@ from app.adapters.base import ParserError, UnsupportedFormat
 from app.adapters.docling import WORKBOOKS
 from app.adapters.registry import ParserRegistry, TEXT_FORMATS
 from app.config import Settings
-from app.adapters.ocr import ModelOcr
+from app.adapters.ocr import DESCRIPTION_UNAVAILABLE, ModelOcr, wants_description
 from app.fidelity.pictures import PictureOcr
 from app.fidelity import OOXML_FORMATS, assess, prepare_copy, prepared_copy_path, probe
 from app.filelock import try_lock, unlock
@@ -67,6 +67,31 @@ def clean_name(filename: str | None) -> tuple[str, str]:
     if len(name) > 220:
         name = name[:200] + ("." + suffix if extension else "")
     return name, extension
+
+# 그림 설명(모델이 만든 설명) 옵션을 받는 형식: 그림을 OCR 모델로 읽는 경로가 있는 형식.
+PICTURE_FORMATS = {"PDF", "DOCX", "DOCM", "PPTX", "XLSX", "XLSM", *IMAGE_FORMATS}
+_OPTION_VALUES = {"xlsx_hidden": ("exclude", "include"), "image_description": ("on", "off")}
+
+
+def check_options(fmt: str, options: dict) -> None:
+    """형식에 맞지 않거나 모르는 파싱 옵션은 접수하지 않는다(조용히 무시하면 사용자가 바꾼 줄 안다)."""
+    for key, value in options.items():
+        if key in ("encoding", "csv_delimiter"):
+            if fmt not in TEXT_FORMATS:
+                raise Conflict("구분자·인코딩 지정은 텍스트·CSV 문서에만 쓸 수 있습니다.")
+            if key == "csv_delimiter" and fmt != "CSV":
+                raise Conflict("구분자 지정은 CSV 문서에만 쓸 수 있습니다.")
+        elif key == "xlsx_hidden":
+            if fmt not in WORKBOOKS:
+                raise Conflict("숨긴 행·열 옵션은 통합문서(XLSX·XLSM)에만 쓸 수 있습니다.")
+        elif key == "image_description":
+            if fmt not in PICTURE_FORMATS:
+                raise Conflict("그림 설명 옵션은 그림을 읽는 형식(PDF·Office·이미지)에만 쓸 수 있습니다.")
+        else:
+            raise Conflict(f"알 수 없는 파싱 옵션입니다: {key}")
+        if key in _OPTION_VALUES and value not in _OPTION_VALUES[key]:
+            raise Conflict(f"{key} 값은 {' · '.join(_OPTION_VALUES[key])} 중 하나여야 합니다.")
+
 
 class DocumentService:
     def __init__(self, settings: Settings):
@@ -285,14 +310,12 @@ class DocumentService:
         return self.get(doc_id), run_id
 
     def enqueue(self, doc_id: str, options: dict | None = None) -> dict:
-        """options: 사용자가 지정한 원천 계약(텍스트·CSV의 encoding, csv_delimiter)."""
+        """options: 사용자가 지정한 원천 계약(텍스트·CSV의 encoding, csv_delimiter)과 파싱 옵션
+        (통합문서의 xlsx_hidden: exclude·include, 그림이 있는 형식의 image_description: on·off)."""
         with self._admission_lock:
             doc = self.get(doc_id)
             options = {key: value for key, value in (options or {}).items() if value not in (None, "")}
-            if options and doc["format"] not in TEXT_FORMATS:
-                raise Conflict("구분자·인코딩 지정은 텍스트·CSV 문서에만 쓸 수 있습니다.")
-            if options.get("csv_delimiter") and doc["format"] != "CSV":
-                raise Conflict("구분자 지정은 CSV 문서에만 쓸 수 있습니다.")
+            check_options(doc["format"], options)
             if doc["status"] == "processing":
                 raise Conflict("이미 처리 중인 문서입니다.")
             if self._stopping.is_set() or not self._worker or not self._worker.is_alive():
@@ -348,9 +371,12 @@ class DocumentService:
                     ocr_enabled = parsed.ocr_enabled
                     if extension in OOXML_FORMATS:
                         ocr = ModelOcr(self.settings)
-                        pictures = PictureOcr(ocr) if ocr.configured else None
+                        describe = wants_description(self.settings, options)
+                        pictures = PictureOcr(ocr, describe=describe) if ocr.configured else None
+                        if describe and not ocr.configured:
+                            warnings.append(DESCRIPTION_UNAVAILABLE)
                         try:
-                            inventory = probe(path, extension, pictures)
+                            inventory = probe(path, extension, pictures, hidden=(parsed.evidence or {}).get("hidden") or "include")
                             markdown, extra, notes, fidelity = assess(inventory, markdown, prepared)
                             locations += extra
                             warnings += notes
@@ -399,31 +425,32 @@ class DocumentService:
             except Exception as exc:  # noqa: BLE001 — 원장은 '미평가'로 남고 조회할 때 다시 계산한다
                 logger.info("QC after parse skipped (%s)", type(exc).__name__)
 
+    def _run_parser(self, path: Path, extension: str, options: dict | None):
+        return self.parsers.parse(path, extension, options) if options else self.parsers.parse(path, extension)
+
     def _parse(self, path: Path, extension: str, options: dict | None = None):
         """(파싱 결과, 사본 보정 통계 | None, 경고)."""
-        if options:
-            return self.parsers.parse(path, extension, options), None, []
         if extension not in OOXML_FORMATS:
-            return self.parsers.parse(path, extension), None, []
+            return self._run_parser(path, extension, options), None, []
         self.parsers.docling.check_office_archive(path)
         if not self.settings.ooxml_prepare:
-            return self.parsers.parse(path, extension), None, []
+            return self._run_parser(path, extension, options), None, []
         with tempfile.TemporaryDirectory(prefix=_WORK_PREFIX, dir=self.settings.work, ignore_cleanup_errors=True) as workdir:
             target = prepared_copy_path(Path(workdir), extension)
             try:
                 stats = prepare_copy(path, target, extension, only_if_changed=True)
             except Exception as exc:
                 logger.warning("OOXML preparation skipped (%s)", type(exc).__name__)
-                return self.parsers.parse(path, extension), None, [PREPARE_FALLBACK_WARNING]
+                return self._run_parser(path, extension, options), None, [PREPARE_FALLBACK_WARNING]
             if not stats.changed:
-                return self.parsers.parse(path, extension), stats.as_dict(), []
+                return self._run_parser(path, extension, options), stats.as_dict(), []
             try:
-                return self.parsers.parse(target, extension), stats.as_dict(), []
+                return self._run_parser(target, extension, options), stats.as_dict(), []
             except ParserError as exc:
                 if exc.code == "parser_unavailable":
                     raise
                 logger.warning("Prepared copy failed to parse; retrying the original (%s)", exc.code)
-        return self.parsers.parse(path, extension), None, [PREPARE_FALLBACK_WARNING]
+        return self._run_parser(path, extension, options), None, [PREPARE_FALLBACK_WARNING]
 
     def _source_path(self, doc: dict) -> Path:
         source_name = doc["source_file"]
@@ -457,7 +484,7 @@ class DocumentService:
     def source_text(self, doc_id: str, dialect: dict | None = None) -> tuple[dict, SourceText]:
         """파서와 별개로 읽은 원본 글자(app/source_text.py). dialect: 그 실행에 기록된 인코딩·구분자."""
         doc, path = self.original(doc_id)
-        key = (doc_id, (dialect or {}).get("encoding"), (dialect or {}).get("delimiter"))
+        key = (doc_id, (dialect or {}).get("encoding"), (dialect or {}).get("delimiter"), (dialect or {}).get("hidden"))
         with self._cache_lock:
             cached = self._sources.get(key)
             if cached is not None:
@@ -507,6 +534,9 @@ class DocumentService:
             else:
                 evidence = stored.get("evidence") or {}
                 dialect = {"encoding": evidence.get("encoding"), "delimiter": evidence.get("delimiter")} if evidence.get("encoding") else None
+                if doc["format"] in WORKBOOKS:
+                    # 숨긴 행·열 정책이 생기기 전 실행은 숨긴 칸까지 결과에 넣었다(include).
+                    dialect = {"hidden": evidence.get("hidden") or "include"}
                 try:
                     _, source = self.source_text(doc_id, dialect)
                 except Conflict as exc:

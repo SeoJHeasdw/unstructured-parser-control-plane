@@ -6,7 +6,8 @@ from app.models import ResultLocation
 from app.textnorm import compatibility_form, special_counts
 
 SUPPLEMENT_MARK = "<!-- docops:supplement -->"
-_KIND_LABEL = {"floating_text": "글상자", "svg_text": "SVG 글자", "image_ocr": "그림 OCR", "section_text": "머리말·꼬리말", "footnote": "각주·미주", "formula": "수식 원문"}
+_KIND_LABEL = {"floating_text": "글상자", "svg_text": "SVG 글자", "image_ocr": "그림 OCR", "image_description": "그림 설명 · 모델 생성",
+               "section_text": "머리말·꼬리말", "footnote": "각주·미주", "formula": "수식 원문"}
 
 
 def _compact(text: str) -> str:
@@ -24,7 +25,7 @@ def assess(inventory: dict, markdown: str, prepared: dict | None = None) -> tupl
     missing_items = []
     next_offset = {}
     for item in inventory.get("items", []):
-        if item["kind"] in {"image_ocr", "formula"}:
+        if item["kind"] in {"image_ocr", "image_description", "formula"}:
             missing_items.append(item)
             continue
         key = _compact(item["text"])

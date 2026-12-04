@@ -10,13 +10,15 @@ import zipfile
 from app.adapters.base import ParsedDocument, ParserError
 from app.config import Settings
 from app.docling_models import missing_files
-from app.adapters.ocr import MAX_FRAME_PIXELS, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING, ModelOcr
+from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MAX_FRAME_PIXELS, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING,
+                              ModelOcr, description_block, wants_description)
 from app.models import ResultLocation
 from app.ocr_model import THINKING_ONLY
 from app.adapters.docling_locations import markdown_locations, markdown_parts, sheet_of
 from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
-from app.adapters.table_spans import blank_column_spans, place_cell_texts
-from app.xlsx_controls import column_letters, control_texts, read_controls
+from app.adapters.table_spans import blank_column_spans, drop_hidden, place_cell_texts, replace_cell_texts
+from app.xlsx_controls import cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
+from app.xlsx_layout import DEFAULT_HIDDEN_POLICY, HIDDEN_POLICIES, describe_ranges, read_layouts
 from app.adapters.pptx_notes import note_lines, pptx_notes
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,8 @@ MAX_OFFICE_ENTRIES = 10_000
 WORKBOOKS = {"XLSX", "XLSM"}
 CONTROLS_NOTE = "체크박스·옵션 단추 {count}개의 선택 상태를 칸 글자로 넣었습니다(☑ 선택 · ☐ 선택 안 함, 옵션 단추는 ◉ · ○). 파서 결과에는 없던 글자입니다."
 CONTROLS_UNREAD = "읽지 못한 체크박스·옵션 단추 {count}개(ActiveX 등): 선택 상태는 원본에서 확인하세요."
+BOXES_NOTE = "셀 위 글상자·도형 {count}개의 글을 도형 왼쪽 위가 놓인 칸에 넣었습니다(표 밖이면 시트 끝에 칸 주소와 함께). 파서 결과에는 없던 글자입니다."
+CELL_CHECKS_NOTE = "칸 안 체크박스 {count}개의 TRUE/FALSE 값을 ☑ · ☐로 적었습니다."
 OFFICE = {"DOCX", "DOCM", "PPTX", *WORKBOOKS}
 LOCATED = {"PDF", "PPTX", *WORKBOOKS}  # 원문 위치를 남기는 형식: PDF 쪽, PPTX 슬라이드, 워크시트 행
 # python-docx(Docling Word 처리기)는 매크로 사용 문서의 본문 형식을 받지 않는다. 내용 형식만 DOCX로 바꾼 사본을 읽는다.
@@ -202,14 +206,14 @@ class DoclingAdapter:
                 if sheet and sheet not in seen:
                     seen.add(sheet)
                     inserts.append((start, [f"## 시트: {sheet}", ""], None))
-        # 어느 표에도 들지 않은 칸의 체크박스: 그 시트 내용 끝(시트 내용이 없으면 문서 끝)에 칸 주소와 함께.
+        # 어느 표에도 들지 않은 칸의 체크박스·글상자: 그 시트 내용 끝(시트 내용이 없으면 문서 끝)에 칸 주소와 함께.
         line_count = markdown.count("\n") + 1 if markdown else 0
         for sheet, cells in (loose or {}).items():
             ends = [end for _, end, _, items in parts or [] if any(sheet_of(document, item) == sheet for item in items)]
             at = max(ends) + 1 if ends else line_count + 1
             inserts.append((at, [""] if ends else ([""] if markdown else []) + [f"## 시트: {sheet}", ""], None))
-            for (row, column), text in sorted(cells.items()):
-                inserts.append((at, [f"체크박스 {column_letters(column)}{row}: {text}"], {"sheet": sheet, "row": row, "column": column, "columns": 1}))
+            for (row, column), (label, text) in sorted(cells.items()):
+                inserts.append((at, [f"{label} {column_letters(column)}{row}: {text}"], {"sheet": sheet, "row": row, "column": column, "columns": 1}))
         if extension == "PPTX":
             try:
                 slides = pptx_notes(path)
@@ -237,7 +241,63 @@ class DoclingAdapter:
             notes.append(f"표 맨 위의 전체 너비 병합 행 {lifted}개(제목·안내 문구)를 표 위 문단으로 옮겼습니다(칸마다 반복하지 않음).")
         return markdown, locations, notes
 
-    def parse(self, path: Path, extension: str) -> ParsedDocument:
+    def _workbook(self, path: Path, document, policy: str):
+        """통합문서 칸 보정: 칸 안 체크박스, 셀 위 체크박스·글상자, 가로 병합, 숨긴 행·열. (표 밖 글, 행 대응표, 경고, 판정 근거)"""
+        layouts = read_layouts(path)
+        controls, unread = read_controls(path, layouts)
+        boxes = read_text_boxes(path, layouts)
+        checks = cell_checkboxes(layouts)
+        notes = []
+        blank_column_spans(document)
+        if checks and replace_cell_texts(document, checks):
+            notes.append(CELL_CHECKS_NOTE.format(count=sum(len(cells) for cells in checks.values())))
+        loose: dict[str, dict[tuple[int, int], tuple[str, str]]] = {}
+        for label, texts in (("체크박스", {sheet: control_texts(items) for sheet, items in controls.items()}), ("글상자", boxes)):
+            if not texts:
+                continue
+            for sheet, cells in place_cell_texts(document, texts).items():
+                for cell, text in cells.items():
+                    old = loose.setdefault(sheet, {}).get(cell)
+                    loose[sheet][cell] = (old[0], f"{old[1]} {text}") if old else (label, text)
+        if controls:
+            notes.append(CONTROLS_NOTE.format(count=sum(len(items) for items in controls.values())))
+        if unread:
+            notes.append(CONTROLS_UNREAD.format(count=unread))
+        if boxes:
+            notes.append(BOXES_NOTE.format(count=sum(len(cells) for cells in boxes.values())))
+        excluded = {sheet: layout.excluded(policy) for sheet, layout in layouts.items() if any(layout.excluded(policy))}
+        maps, dropped = {}, 0
+        if excluded:
+            loose = {sheet: {cell: value for cell, value in cells.items()
+                             if sheet not in excluded or (cell[0] not in excluded[sheet][0] and cell[1] not in excluded[sheet][1])}
+                     for sheet, cells in loose.items()}
+            loose = {sheet: cells for sheet, cells in loose.items() if cells}
+            maps, dropped, _ = drop_hidden(document, excluded)
+        hidden_summary = {}
+        for sheet, layout in layouts.items():
+            parts = []
+            if layout.hidden_cols:
+                parts.append(f"열 {describe_ranges(layout.hidden_cols, letters=True)}")
+            if layout.hidden_rows:
+                parts.append(f"행 {describe_ranges(layout.hidden_rows)}")
+            if parts:
+                hidden_summary[sheet] = " · ".join(parts)
+        if hidden_summary:
+            places = "; ".join(f"'{sheet}' {where}" for sheet, where in list(hidden_summary.items())[:5]) + (" 외" if len(hidden_summary) > 5 else "")
+            if policy == "exclude":
+                notes.append(f"숨긴 행·열을 결과에서 뺐습니다({places}, 값이 있던 칸 {dropped}개). 원문 대조의 원본 보기에서 볼 수 있고, "
+                             "파싱 옵션 '숨긴 행·열: 포함'으로 다시 파싱하면 결과에 넣습니다.")
+            else:
+                notes.append(f"숨긴 행·열이 결과에 들어 있습니다({places}). 결과 표에는 숨김 표시가 없습니다.")
+        screened = {sheet: len(layout.filtered_rows | layout.folded_rows) + len(layout.folded_cols)
+                    for sheet, layout in layouts.items() if layout.filtered_rows or layout.folded_rows or layout.folded_cols}
+        if screened:
+            notes.append(f"필터·그룹 접기로 가려진 행·열 {sum(screened.values())}개는 저장할 때의 화면 상태라 데이터로 보고 결과에 넣었습니다.")
+        evidence = {"kind": "xlsx", "hidden": policy, "hidden_sheets": hidden_summary, "hidden_dropped_cells": dropped}
+        return loose, maps, notes, evidence
+
+    def parse(self, path: Path, extension: str, options: dict | None = None) -> ParsedDocument:
+        """options: xlsx_hidden(exclude·include) — 통합문서의 숨긴 행·열 정책."""
         # Set these before importing model libraries so their first initialization is offline.
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -265,12 +325,20 @@ class DoclingAdapter:
         else:
             fmt = {"DOCX": InputFormat.DOCX, "DOCM": InputFormat.DOCX, "PPTX": InputFormat.PPTX, "XLSX": InputFormat.XLSX, "XLSM": InputFormat.XLSX}[extension]
             converter = DocumentConverter(allowed_formats=[fmt])
+            if extension in WORKBOOKS:
+                from app.xlsx_format import install_docling_display
+                install_docling_display()
+        policy = (options or {}).get("xlsx_hidden") or self.settings.xlsx_hidden
+        policy = policy if policy in HIDDEN_POLICIES else DEFAULT_HIDDEN_POLICY
         warnings = []
         try:
             result = self._convert(converter, _word_source(path) if extension in ("DOCX", "DOCM") else path, extension)
-            controls, unread = read_controls(path) if extension in WORKBOOKS else ({}, 0)
-            blank_column_spans(result.document)
-            loose = place_cell_texts(result.document, {sheet: control_texts(items) for sheet, items in controls.items()}) if controls else {}
+            loose, maps, evidence = {}, None, None
+            if extension in WORKBOOKS:
+                loose, maps, notes, evidence = self._workbook(path, result.document, policy)
+                warnings.extend(notes)
+            else:
+                blank_column_spans(result.document)
             markdown = result.document.export_to_markdown()
             # Image-only PDF exports may contain a placeholder comment but no text.
             visible_text = re.sub(r"<!--.*?-->|!\[[^\]]*\]\([^)]*\)", "", markdown, flags=re.DOTALL)
@@ -281,16 +349,12 @@ class DoclingAdapter:
             if markdown and extension in LOCATED:
                 try:
                     parts = markdown_parts(result.document, markdown)
-                    locations = markdown_locations(result.document, markdown, extension, parts)
+                    locations = markdown_locations(result.document, markdown, extension, parts, maps)
                 except Exception as exc:
                     logger.warning("Source locations could not be exported (%s)", type(exc).__name__)
             if markdown or loose:
                 markdown, locations, notes = self._structure(path, extension, result.document, markdown, locations, parts, loose)
                 warnings.extend(notes)
-            if controls:
-                warnings.append(CONTROLS_NOTE.format(count=sum(len(items) for items in controls.values())))
-            if unread:
-                warnings.append(CONTROLS_UNREAD.format(count=unread))
             if extension == "PDF":
                 empty = sorted(set(range(1, count + 1)) - _pages_with_content(result.document))
                 read, repeated, truncated = {}, [], set()
@@ -304,6 +368,13 @@ class DoclingAdapter:
                         if page_text.text.strip():
                             read[number] = page_text.text.strip()
                     empty = [number for number in empty if number not in read]
+                describe = wants_description(self.settings, options)
+                described = {}  # 글자가 없는 쪽의 그림 설명(모델 생성)
+                if describe and empty and ocr.configured:
+                    for number, image in _render(path, empty):
+                        summary = ocr.describe(image)
+                        if summary:
+                            described[number] = f"_(이 쪽에서 글자를 찾지 못함)_\n\n{description_block(summary)}"
                 figures, skipped = {}, 0
                 if ocr.configured and markdown:
                     pictures = _big_pictures(result.document, set(read) | set(empty))
@@ -324,17 +395,31 @@ class DoclingAdapter:
                                 truncated.add(number)
                             if picture_text.text.strip():
                                 texts.append(f"{PICTURE_LABEL}\n{picture_text.text.strip()}")
+                            summary = ocr.describe(crop) if describe else ""
+                            if summary:
+                                texts.append(description_block(summary))
                         if texts:
                             figures[number] = "\n\n".join(texts)
-                if not markdown and not read:
+                if not markdown and not read and not described:
                     if truncated:
                         raise ParserError(THINKING_ONLY, code="parse_failed")
                     message = ("PDF에서 글자를 찾지 못했습니다(OCR 모델로도 읽지 못함)." if ocr.configured
                                else f"PDF 텍스트 층에서 글자를 찾지 못했습니다. {MODEL_HELP}")
                     raise ParserError(message, code="no_text")
-                if read or figures:
-                    markdown, locations = _insert_pages(markdown, locations, {**read, **figures})
+                from app.pdf_forms import form_lines
+                forms = form_lines(path)
+                extra = {**read, **described, **figures}
+                for number, lines_ in forms.items():  # 양식 입력값: 값은 위젯에만 있다
+                    block = "\n".join(lines_)
+                    extra[number] = f"{extra[number]}\n\n{block}" if number in extra else block
+                if forms:
+                    warnings.append("PDF 양식 입력값(글 상자 값·체크 상태)을 쪽 끝 '[양식 입력값]'에 넣었습니다: "
+                                    + ", ".join(map(str, sorted(forms))) + "쪽. 이름표는 위젯 옆 글자로 잡았으니 원본과 대조해 주세요.")
+                if extra:
+                    markdown, locations = _insert_pages(markdown, locations, extra)
                 warnings += ocr.notes()
+                if describe and not ocr.configured:
+                    warnings.append(DESCRIPTION_UNAVAILABLE)
                 if read:
                     warnings.append("OCR 모델로 읽은 PDF 쪽: " + ", ".join(map(str, sorted(read))) + f" ({ocr.name}). "
                                     + OCR_READ_WARNING.split(". ", 1)[1])
@@ -352,7 +437,7 @@ class DoclingAdapter:
                     warnings.append("본문 글자나 표가 추출되지 않은 PDF 페이지: " + ", ".join(map(str, empty)))
             return ParsedDocument(markdown=markdown, parser="docling", parser_version=version,
                                   ocr_enabled=ocr.configured if extension == "PDF" else None,
-                                  locations=locations, warnings=warnings)
+                                  locations=locations, warnings=warnings, evidence=evidence)
         except ParserError:
             raise
         except Exception as exc:

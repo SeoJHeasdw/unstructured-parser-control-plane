@@ -49,6 +49,7 @@ _FOLD = str.maketrans({
 })
 PICTURE_LABEL = "[그림 속 글자]"
 SUPPLEMENT_OCR = "[그림 OCR"
+DESCRIPTION_MARK = "[그림 설명"  # 모델이 만든 그림 설명: 원본 글자가 아니므로 숫자 대조에서 뺀다
 
 
 def fold(text: str) -> str:
@@ -612,7 +613,7 @@ class Verifier:
             if read_until is not None and line_no > read_until:
                 continue
             raw = self.raw[line_no - 1]
-            if PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw:
+            if PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw or DESCRIPTION_MARK in raw:
                 continue
             ordinal = _ORDINAL.match(raw)
             for value in dict.fromkeys(numbers(self.plain[line_no])):
@@ -859,6 +860,8 @@ class Verifier:
                 if not choices:
                     continue
                 position = _column_index(cell["cell"]) - start_column if unit.sheet else _csv_column(cell["cell"]) - 1
+                if unit.sheet and unit.skipped_cols:  # 결과에서 뺀 숨긴 열만큼 앞당겨진다
+                    position -= sum(1 for column in unit.skipped_cols if start_column <= column < _column_index(cell["cell"]))
                 if 0 <= position < len(result_cells) and result_cells[position] in choices:
                     matched += len(compact(cell["value"]))
                 elif any(choice in result_cells for choice in choices):

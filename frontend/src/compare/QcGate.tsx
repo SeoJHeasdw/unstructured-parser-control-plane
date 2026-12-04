@@ -68,6 +68,39 @@ export function QcGateChip({ gate, checks, ruleVersion }: { gate: QcGate; checks
 }
 
 const DELIMITER_LABELS: Record<string, string> = { ',': '쉼표 ,', ';': '세미콜론 ;', '\t': '탭', '|': '세로선 |' };
+const WORKBOOK_FORMATS = ['XLSX', 'XLSM'];
+const PICTURE_FORMATS = ['PDF', 'DOCX', 'DOCM', 'PPTX', 'XLSX', 'XLSM', 'PNG', 'JPG', 'JPEG', 'BMP', 'TIF', 'TIFF', 'GIF', 'WEBP'];
+
+/** 통합문서의 숨긴 행·열, 그림 설명(모델 생성)을 골라 다시 파싱한다. 비워 두면 서버 기본값(.env)을 쓴다. */
+export function ParseOptionsForm({ format, busy, onProcess }: { format: string; busy: boolean; onProcess: (options: ProcessOptions) => void }) {
+  const [hidden, setHidden] = useState('');
+  const [describe, setDescribe] = useState('');
+  const upper = format.toUpperCase();
+  const workbook = WORKBOOK_FORMATS.includes(upper);
+  const pictures = PICTURE_FORMATS.includes(upper);
+  if (!workbook && !pictures) return null;
+  return <form className="qc-contract" aria-label="파싱 옵션" onSubmit={event => {
+    event.preventDefault();
+    const options: ProcessOptions = {};
+    if (workbook && hidden) options.xlsx_hidden = hidden as ProcessOptions['xlsx_hidden'];
+    if (pictures && describe) options.image_description = describe as ProcessOptions['image_description'];
+    onProcess(options);
+  }}>
+    <strong>파싱 옵션</strong>
+    <small>이 문서만 다른 옵션으로 다시 파싱합니다. 비워 두면 서버 기본값을 씁니다.</small>
+    {workbook && <label>숨긴 행·열<select value={hidden} onChange={event => setHidden(event.target.value)}>
+      <option value="">기본값(빼고 읽기)</option>
+      <option value="exclude">빼고 읽기 — Excel 화면에 보이는 칸만</option>
+      <option value="include">포함 — 숨긴 칸도 결과에 넣기</option>
+    </select></label>}
+    {pictures && <label>그림 설명<select value={describe} onChange={event => setDescribe(event.target.value)}>
+      <option value="">기본값(넣지 않음)</option>
+      <option value="off">넣지 않음 — 그림 속 글자만</option>
+      <option value="on">넣기 — 모델이 만든 설명을 결과·검색에 넣기</option>
+    </select></label>}
+    <button type="submit" className="lw-btn is-compact" disabled={busy || (!hidden && !describe)}>옵션으로 다시 파싱</button>
+  </form>;
+}
 const ENCODINGS = ['utf-8', 'cp949', 'utf-8-sig', 'utf-16', 'utf-16-le', 'utf-16-be'] as const;
 
 /** 문서 상세의 '자동 대조' 칸: 판정 상태, 이유, 검사 항목. 텍스트·CSV는 원천 형식(구분자·인코딩)을 지정해 다시 파싱할 수 있다. */
@@ -127,5 +160,6 @@ export function QcPanel({ doc, onCompare, onProcess, busy }: { doc: LiveDoc; onC
       </select></label>
       <button type="submit" className="lw-btn is-compact" disabled={busy || (!delimiter && !encoding)}>지정해 다시 파싱</button>
     </form>}
+    <ParseOptionsForm format={doc.format} busy={busy} onProcess={onProcess} />
   </section>;
 }

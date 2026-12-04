@@ -11,7 +11,8 @@ import re
 
 from app.adapters.base import ParsedDocument, ParserError
 from app.adapters.docling import MAX_PICTURES, PICTURE_LABEL, PICTURE_SHARE, RENDER_SCALE, _pdf_pages, _render
-from app.adapters.ocr import MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING, ModelOcr
+from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING, ModelOcr,
+                              description_block, wants_description)
 from app.config import Settings
 from app.models import ResultLocation
 from app.ocr_model import THINKING_ONLY
@@ -44,7 +45,7 @@ def garbled(text: str) -> bool:
     return len(visible) >= 20 and len(_GARBLED.findall(text)) / len(visible) > 0.1
 
 
-def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
+def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) -> ParsedDocument:
     try:
         import pypdfium2 as pdfium
     except ImportError as exc:
@@ -56,8 +57,10 @@ def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
     ocr = ModelOcr(settings)
     count = _pdf_pages(path, RENDER_SCALE if ocr.configured else 1.0)
     import pypdfium2.raw as pdfium_raw
-    from app.pdf_layers import observe
+    from app.pdf_forms import form_lines
+    from app.pdf_layers import observe, visible_text
     pages: dict[int, str] = {}
+    removed: dict[int, dict] = {}  # 쪽 → 화면에 보이지 않아 뺀 글자(CropBox 밖·가린 글자)
     pictures: dict[int, list[tuple[float, float, float, float]]] = {}  # 쪽 → 큰 그림 상자(왼쪽 위 기준, PDF 포인트)
     hidden: dict[int, list[dict]] = {}  # 쪽 → 그림 위의 보이지 않는 글자 묶음(화면 값으로 확인되지 않은 글자)
     bounds: dict[int, list[tuple[float, float, float, float]]] = {}  # 쪽 → 큰 그림의 PDF 좌표(왼쪽, 아래, 오른쪽, 위)
@@ -68,8 +71,11 @@ def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
                 page = pdf[index]
                 textpage = page.get_textpage()
                 try:
-                    pages[index + 1] = clean(textpage.get_text_range())
                     layers = observe(page, textpage)
+                    text, cut = visible_text(page, textpage, layers)
+                    pages[index + 1] = clean(text)
+                    if cut:
+                        removed[index + 1] = cut
                     if layers.regions:
                         hidden[index + 1] = [region.as_dict() for region in layers.regions]
                     width, height = page.get_size()
@@ -85,6 +91,10 @@ def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
                     page.close()
     except pdfium.PdfiumError as exc:
         raise ParserError("PDF의 글자 층을 읽을 수 없습니다.", code="format_unrecognized") from exc
+    forms = form_lines(path)
+    for number, lines_ in forms.items():  # 양식 입력값: 글자 층에는 이름표만 있고 값은 위젯에만 있다
+        block = "\n".join(lines_)
+        pages[number] = f"{pages.get(number, '').rstrip()}\n\n{block}" if (pages.get(number) or "").strip() else block
     broken = [number for number, text in pages.items() if text and garbled(text)]
     empty = [number for number, text in pages.items() if not text.strip()]
     read, repeated, truncated = {}, [], set()
@@ -98,6 +108,13 @@ def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
             if result.text.strip():
                 read[number] = result.text.strip()
         empty = [number for number in empty if number not in read]
+    describe = wants_description(settings, options)
+    described: dict[int, str] = {}  # 쪽 → 글자가 없는 쪽의 그림 설명(모델 생성)
+    if describe and empty and ocr.configured:
+        for number, image in _render(path, empty):
+            summary = ocr.describe(image)
+            if summary:
+                described[number] = description_block(summary)
     # 글자가 있는 쪽의 큰 그림(현장 기록지·도장·도표 사진 등). 쪽 전체를 OCR한 쪽은 뺀다.
     pictures = {number: boxes for number, boxes in pictures.items() if number not in read and number not in empty}
     figures, skipped = {}, 0
@@ -110,7 +127,8 @@ def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
                     skipped += 1
                     continue
                 budget -= 1
-                result = ocr.read(image.crop((int(left * RENDER_SCALE), int(top * RENDER_SCALE), int(right * RENDER_SCALE), int(bottom * RENDER_SCALE))))
+                crop = image.crop((int(left * RENDER_SCALE), int(top * RENDER_SCALE), int(right * RENDER_SCALE), int(bottom * RENDER_SCALE)))
+                result = ocr.read(crop)
                 if result.repeated:
                     repeated.append(number)
                 if result.truncated:
@@ -118,9 +136,12 @@ def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
                 if result.text.strip():
                     texts.append(f"{PICTURE_LABEL}\n{result.text.strip()}")
                     picture_ocr.setdefault(number, []).append({"bbox": [round(v, 1) for v in bounds[number][position]], "text": result.text.strip()[:2000]})
+                summary = ocr.describe(crop) if describe else ""
+                if summary:
+                    texts.append(description_block(summary))
             if texts:
                 figures[number] = "\n\n".join(texts)
-    if not any(text.strip() for text in pages.values()) and not read:
+    if not any(text.strip() for text in pages.values()) and not read and not described:
         if truncated:
             raise ParserError(THINKING_ONLY, code="parse_failed")
         raise ParserError("PDF에서 글자를 찾지 못했습니다(OCR 모델로도 읽지 못함)." if ocr.configured
@@ -131,6 +152,8 @@ def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
         text = read.get(number) or pages.get(number, "")
         if number in figures:
             text = f"{text}\n\n{figures[number]}" if text.strip() else figures[number]
+        if number in described:
+            text = f"{text}\n\n{described[number]}" if text.strip() else f"_(이 쪽에서 글자를 찾지 못함)_\n\n{described[number]}"
         if not text.strip():
             continue
         if lines:
@@ -143,7 +166,9 @@ def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
     if read:
         warnings.append("OCR 모델로 읽은 PDF 쪽: " + ", ".join(map(str, sorted(read))) + f" ({ocr.name}). "
                         + OCR_READ_WARNING.split(". ", 1)[1])
-    if figures:
+    if describe and not ocr.configured:
+        warnings.append(DESCRIPTION_UNAVAILABLE)
+    if figures and any(PICTURE_LABEL in text for text in figures.values()):
         found = sum(text.count(PICTURE_LABEL) for text in figures.values())
         warnings.append("OCR 모델로 읽은 PDF 그림이 있는 쪽: " + ", ".join(map(str, sorted(figures)))
                         + f" (그림 {found}개, {ocr.name}). 쪽 끝에 '{PICTURE_LABEL}'로 덧붙였고 원본과 대조가 필요합니다.")
@@ -165,8 +190,20 @@ def parse_pdf_text(path: Path, settings: Settings) -> ParsedDocument:
                         + " (글꼴에 글자 대응표가 없음). 원본과 대조하고, 필요하면 OCR 모델로 다시 읽어야 합니다.")
     if empty:
         warnings.append("본문 글자가 추출되지 않은 PDF 페이지: " + ", ".join(map(str, empty)))
+    if forms:
+        warnings.append("PDF 양식 입력값(글 상자 값·체크 상태)을 쪽 끝 '[양식 입력값]'에 넣었습니다: " + ", ".join(map(str, sorted(forms)))
+                        + "쪽. 글자 층에는 이름표만 있고 값은 양식 위젯에만 있습니다. 이름표는 위젯 옆 글자로 잡았으니 원본과 대조해 주세요.")
+    for number, cut in sorted(removed.items()):
+        parts = []
+        if cut.get("covered"):
+            parts.append(f"뒤에 그린 도형·그림에 가린 글자 '{cut['covered'][:80]}'")
+        if cut.get("outside"):
+            parts.append(f"쪽의 보이는 범위(CropBox) 밖 글자 '{cut['outside'][:80]}'")
+        warnings.append(f"PDF {number}쪽: 화면에 보이지 않는 " + " · ".join(parts) + "을(를) 결과에서 뺐습니다(초안·가림 처리일 수 있음). 원본에서 확인하세요.")
     evidence = {"kind": "pdf", "pages": count, "hidden_layer_pages": sorted(hidden),
+                "removed": {str(page): cut for page, cut in removed.items()}, "form_pages": sorted(forms),
                 "hidden_regions": {str(page): regions for page, regions in hidden.items()},
-                "picture_ocr": {str(page): items for page, items in picture_ocr.items()}}
+                "picture_ocr": {str(page): items for page, items in picture_ocr.items()},
+                "image_description": "on" if describe else "off"}
     return ParsedDocument(markdown="\n".join(lines), parser=PARSER, parser_version=f"pypdfium2 {version}",
                           ocr_enabled=ocr.configured, locations=locations, warnings=warnings, evidence=evidence)
