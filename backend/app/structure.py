@@ -343,6 +343,10 @@ def _ooxml(node: dict, archive: zipfile.ZipFile, names: set, depth: int, budget:
         node["stats"]["images"] = len(media)
         _flag(node, "has-images")
     rels_by_part: dict[str, dict] = {}
+    slide_order = {}
+    if kind == "pptx":
+        from app.pptx_layers import slide_numbers
+        slide_order = slide_numbers(archive)  # 파일 이름 번호가 아니라 발표 순서
     for rels_name in sorted(name for name in names if name.endswith(".rels") and "/_rels/" in name):
         folder = rels_name.split("/_rels/")[0]
         source = posixpath.join(folder, posixpath.basename(rels_name)[:-5])
@@ -354,15 +358,16 @@ def _ooxml(node: dict, archive: zipfile.ZipFile, names: set, depth: int, budget:
             rel_type = attrs.get("Type", "").rsplit("/", 1)[-1]
             if kind == "xlsx" and rel_type == "hyperlink" and "/worksheets/" in source:
                 continue  # 시트 하이퍼링크는 셀 위치와 함께 아래에서 기록
-            _add_link(node, budget, REL_KIND.get(rel_type, "external"), attrs.get("Target", ""), _part_label(source), rel_type)
+            _add_link(node, budget, REL_KIND.get(rel_type, "external"), attrs.get("Target", ""), _part_label(source, slide_order), rel_type)
     for name in sorted(n for n in names if "/embeddings/" in n and not n.endswith("/")):
         _embedded(node, archive.read(name), posixpath.basename(name), name, depth, budget)
     if kind == "docx":
         _docx_text(node, archive, names, budget)
     elif kind == "pptx":
-        slides = sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)), key=lambda n: int(re.search(r"(\d+)", n).group(1)))
+        from app.pptx_layers import slide_parts
+        slides = [(number, part) for number, part, _ in slide_parts(archive) if part in names]
         node["stats"]["slides"] = len(slides)
-        _scan(node, budget, ((f"슬라이드 {int(re.search(r'(\d+)', s).group(1))}", _texts(_read(archive, s), "a:t")) for s in slides))
+        _scan(node, budget, ((f"슬라이드 {number}", _texts(_read(archive, part), "a:t")) for number, part in slides))
     elif kind == "xlsx":
         _xlsx(node, archive, names, rels_by_part, budget)
 
@@ -387,7 +392,9 @@ def _macros(node: dict, archive: zipfile.ZipFile, budget: Budget) -> None:
     _scan(node, budget, segments)
 
 
-def _part_label(part: str) -> str:
+def _part_label(part: str, slide_order: dict[str, int] | None = None) -> str:
+    if slide_order and part in slide_order:
+        return f"슬라이드 {slide_order[part]}"
     match = re.search(r"slide(\d+)\.xml$", part)
     if match:
         return f"슬라이드 {match.group(1)}"

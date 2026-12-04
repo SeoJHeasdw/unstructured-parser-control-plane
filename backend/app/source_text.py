@@ -334,18 +334,21 @@ def _text_body(body) -> list[str]:
     return [_drawing_paragraph(p) for p in body.findall(q("a", "p"))] if body is not None else []
 
 
-def _shapes(tree, lines: list[SourceLine], prefix: str, budget: _Budget, counter: list[int]) -> None:
+def _shapes(tree, lines: list[SourceLine], prefix: str, budget: _Budget, counter: list[int], skip: frozenset = frozenset()) -> None:
+    """skip: 화면에서 가려진 도형 id(파서도 같은 도형을 뺀다)."""
     for el in tree:
         tag = el.tag
         if tag == q("mc", "AlternateContent"):
             branch = el.find(q("mc", "Choice"))
             branch = branch if branch is not None else el.find(q("mc", "Fallback"))
             if branch is not None:
-                _shapes(branch, lines, prefix, budget, counter)
+                _shapes(branch, lines, prefix, budget, counter, skip)
         elif tag == q("p", "grpSp"):
-            _shapes(el, lines, prefix, budget, counter)
+            _shapes(el, lines, prefix, budget, counter, skip)
         elif tag == q("p", "sp"):
             info = el.find(f"{q('p', 'nvSpPr')}/{q('p', 'cNvPr')}")
+            if info is not None and info.get("id") in skip:
+                continue
             name = (info.get("name") if info is not None else None) or "도형"
             text = "\n".join(t for t in _text_body(el.find(q("p", "txBody"))) if t.strip())
             text = _clean(text)
@@ -367,6 +370,7 @@ def _shapes(tree, lines: list[SourceLine], prefix: str, budget: _Budget, counter
 
 
 def _pptx(path, budget: _Budget) -> SourceText:
+    from app.pptx_layers import chart_lines, covered_shapes
     units: list[SourceUnit] = []
     notes_out: list[str] = []
     with zipfile.ZipFile(path) as archive:
@@ -393,8 +397,15 @@ def _pptx(path, budget: _Budget) -> SourceText:
             if root.get("show") == "0":
                 unit.kind, unit.note = "hidden", "숨긴 슬라이드"
             tree = root.find(f"{q('p', 'cSld')}/{q('p', 'spTree')}")
+            covered = covered_shapes(root)
+            if covered:
+                unit.note = ((unit.note + " · ") if unit.note else "") + "가려진 도형 글자는 대조에서 뺌: " + ", ".join(
+                    f"'{' '.join(shape['text'])[:40]}'" for shape in covered[:3])
             if tree is not None:
-                _shapes(tree, unit.lines, f"슬라이드 {number}", budget, [0])
+                _shapes(tree, unit.lines, f"슬라이드 {number}", budget, [0], frozenset(shape["id"] for shape in covered))
+            for line in chart_lines(archive, slide):  # 차트 숫자는 차트 부분의 캐시에 있다(파서도 차트 표로 읽는다)
+                if budget.take(line):
+                    unit.lines.append(SourceLine(text=line, ref=f"슬라이드 {number} · 차트"))
             slide_rels = _rels(archive, slide)
             notes_part = next((target for target in slide_rels.values() if "notesSlide" in target), None)
             notes = _part(archive, notes_part) if notes_part else None

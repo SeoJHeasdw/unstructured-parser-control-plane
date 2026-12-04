@@ -4,7 +4,7 @@
  * 읽는 것: 슬라이드 크기·순서·숨김, 도형 위치(그룹 좌표 변환 포함), 자리표시자의 위치·글자 크기 상속(레이아웃 → 마스터),
  * 글자(크기·굵게·기울임·밑줄·색·위첨자·글머리표·단계·정렬), 채우기·선 색(테마 색 포함), 그림, 표(병합), 차트·SmartArt 자리,
  * 배경, 레이아웃·마스터의 장식 도형, 발표자 메모.
- * 하지 않는 것: 매크로·하이퍼링크 실행, 애니메이션, 도형 효과(그림자·3D), 차트 그리기, 자유형 도형의 정확한 윤곽.
+ * 하지 않는 것: 매크로·하이퍼링크 실행, 애니메이션, 도형 효과(그림자·3D), 차트 그리기(제목과 저장된 계열 값만 글로), 자유형 도형의 정확한 윤곽.
  * 모든 글자는 React가 텍스트로 넣는다(HTML 주입 없음). 그림은 Blob URL로만 쓴다.
  */
 import JSZip from 'jszip';
@@ -20,10 +20,11 @@ export type Shape =
   | { kind: 'table'; box: Box; name: string; columns: number[]; rows: { height: number; cells: Cell[] }[] }
   | { kind: 'placeholder'; box: Box; name: string; label: string; texts: string[] };
 export type Slide = { number: number; hidden: boolean; background?: string; backgroundImage?: string; shapes: Shape[]; notes: string; layout: string };
-export type Deck = { width: number; height: number; slides: Slide[]; urls: string[] };
+/** total: 파일의 전체 슬라이드 수(그린 것은 앞 MAX_SLIDES장까지) */
+export type Deck = { width: number; height: number; slides: Slide[]; urls: string[]; total: number };
 
 export const EMU_PER_PT = 12700;
-const MAX_SLIDES = 500;
+export const MAX_SLIDES = 500;
 const MAX_SHAPES = 3000;
 const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif' };
 const DEFAULT_INSET: [number, number, number, number] = [91440, 45720, 91440, 45720];
@@ -260,6 +261,20 @@ function textBody(body: Element | null, levels: Levels, bodyPrs: (Element | null
 type Transform = (box: Box) => Box;
 const identity: Transform = box => box;
 
+/** 그룹의 회전·뒤집기를 자식에 적용한다: 자식 가운데를 그룹 가운데 기준으로 돌리고(뒤집고) 각도를 더한다. */
+export function rotateInGroup(child: Box, group: Box): Box {
+  if (!group.rot && !group.flipH && !group.flipV) return child;
+  const gx = group.x + group.w / 2, gy = group.y + group.h / 2;
+  let dx = child.x + child.w / 2 - gx, dy = child.y + child.h / 2 - gy;
+  if (group.flipH) dx = -dx;
+  if (group.flipV) dy = -dy;
+  const angle = group.rot * Math.PI / 180;
+  const rx = dx * Math.cos(angle) - dy * Math.sin(angle), ry = dx * Math.sin(angle) + dy * Math.cos(angle);
+  const rot = ((child.rot * (group.flipH !== group.flipV ? -1 : 1)) + group.rot) % 360;
+  return { ...child, x: gx + rx - child.w / 2, y: gy + ry - child.h / 2, rot,
+    flipH: child.flipH !== group.flipH, flipV: child.flipV !== group.flipV };
+}
+
 function readXfrm(xfrm: Element | null): Box | null {
   const off = kid(xfrm, 'off'), ext = kid(xfrm, 'ext');
   if (!xfrm || !off || !ext) return null;
@@ -324,7 +339,7 @@ async function walk(tree: Element, scope: Scope, transform: Transform) {
       const cx = num(chOff.getAttribute('x')), cy = num(chOff.getAttribute('y'));
       const sx = num(chExt.getAttribute('cx')) ? box.w / num(chExt.getAttribute('cx')) : 1;
       const sy = num(chExt.getAttribute('cy')) ? box.h / num(chExt.getAttribute('cy')) : 1;
-      const inner: Transform = child => transform({ ...child, x: box.x + (child.x - cx) * sx, y: box.y + (child.y - cy) * sy, w: child.w * sx, h: child.h * sy });
+      const inner: Transform = child => transform(rotateInGroup({ ...child, x: box.x + (child.x - cx) * sx, y: box.y + (child.y - cy) * sy, w: child.w * sx, h: child.h * sy }, box));
       await walk(el, scope, inner);
       continue;
     }
@@ -399,8 +414,28 @@ async function graphicTexts(data: Element | null, ctx: Ctx): Promise<string[]> {
   const doc = await ctx.pkg.doc(rel.target);
   if (!doc) return [];
   const scope = rel.type === 'chart' ? Array.from(doc.getElementsByTagNameNS('*', 'title')).slice(0, 1) : [doc.documentElement];
-  return scope.flatMap(node => Array.from(node.getElementsByTagNameNS('*', 'p')).map(p => Array.from(p.getElementsByTagNameNS('*', 't')).map(t => t.textContent ?? '').join('')))
-    .filter(text => text.trim()).slice(0, 40);
+  const texts = scope.flatMap(node => Array.from(node.getElementsByTagNameNS('*', 'p')).map(p => Array.from(p.getElementsByTagNameNS('*', 't')).map(t => t.textContent ?? '').join('')))
+    .filter(text => text.trim());
+  if (rel.type === 'chart') texts.push(...chartValues(doc));
+  return texts.slice(0, 40);
+}
+
+/** 차트에 저장된 계열 값(캐시): 계열 이름 한 줄, 점마다 '범주 값'. 서버의 원본 글자와 같은 단위다. */
+export function chartValues(doc: Document): string[] {
+  const points = (el: Element | null) => {
+    const cache = el ? (el.getElementsByTagNameNS('*', 'numCache')[0] ?? el.getElementsByTagNameNS('*', 'strCache')[0]) : undefined;
+    if (!cache) return [] as string[];
+    return kids(cache, 'pt').sort((a, b) => num(a.getAttribute('idx')) - num(b.getAttribute('idx'))).map(pt => kid(pt, 'v')?.textContent ?? '');
+  };
+  const out: string[] = [];
+  for (const series of Array.from(doc.getElementsByTagNameNS('*', 'ser'))) {
+    const values = points(kid(series, 'val') ?? kid(series, 'yVal'));
+    if (!values.length) continue;
+    const categories = points(kid(series, 'cat') ?? kid(series, 'xVal'));
+    out.push(points(kid(series, 'tx')).join(' ') || '계열');
+    values.forEach((value, index) => out.push(index < categories.length ? `${categories[index]} ${value}` : value));
+  }
+  return out;
 }
 
 async function background(doc: Document | null, ctx: Ctx): Promise<{ color?: string; image?: string } | undefined> {
@@ -453,7 +488,8 @@ export async function readPptx(data: ArrayBuffer | Uint8Array, toUrl: (data: Uin
   const width = num(size?.getAttribute('cx'), 12192000), height = num(size?.getAttribute('cy'), 6858000);
   const defaultStyle = kid(root, 'defaultTextStyle');
   const rels = await pkg.relsOf('ppt/presentation.xml');
-  const slideParts = kids(kid(root, 'sldIdLst'), 'sldId').map(el => rels.get(relId(el, 'id') ?? '')?.target).filter((t): t is string => !!t).slice(0, MAX_SLIDES);
+  const allParts = kids(kid(root, 'sldIdLst'), 'sldId').map(el => rels.get(relId(el, 'id') ?? '')?.target).filter((t): t is string => !!t);
+  const slideParts = allParts.slice(0, MAX_SLIDES);
   const slides: Slide[] = [];
   for (const [index, part] of slideParts.entries()) {
     const doc = await pkg.doc(part);
@@ -488,5 +524,5 @@ export async function readPptx(data: ArrayBuffer | Uint8Array, toUrl: (data: Uin
     slides.push({ number: index + 1, hidden: doc.documentElement.getAttribute('show') === '0', background: bg?.color, backgroundImage: bg?.image,
       shapes: out, notes: await notesText(pkg, part), layout: path(layoutDoc?.documentElement, 'cSld')?.getAttribute('name') ?? '' });
   }
-  return { width, height, slides, urls: pkg.urls };
+  return { width, height, slides, urls: pkg.urls, total: allParts.length };
 }

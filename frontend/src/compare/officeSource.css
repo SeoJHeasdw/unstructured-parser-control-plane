@@ -40,3 +40,4 @@
 .pptx-slide.is-target figcaption strong { color: var(--evidence-ink); }
 /* 원문 대조 칸에서는 PDF 보기와 같은 높이로 두고 안에서 스크롤한다(근거 버튼으로 슬라이드에 옮겨 갈 수 있게). */
 .office-source:not(.is-expanded) { height: clamp(420px, 68dvh, 850px); }
+.pptx-count .pptx-cut { color: var(--warn); font-weight: 650; }

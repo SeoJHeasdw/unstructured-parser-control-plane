@@ -100,7 +100,8 @@ function PptxSource({ data, target }: { data: ArrayBuffer; target?: number }) {
   if (!deck) return <p className="office-status" role="status">슬라이드를 그리는 중…</p>;
   const hidden = deck.slides.filter(slide => slide.hidden).length;
   return <div className="pptx-source" ref={list}>
-    <p className="pptx-count">슬라이드 {deck.slides.length}장{hidden ? ` · 숨긴 슬라이드 ${hidden}장` : ''}</p>
+    <p className="pptx-count">슬라이드 {deck.slides.length}장{hidden ? ` · 숨긴 슬라이드 ${hidden}장` : ''}
+      {deck.total > deck.slides.length && <strong className="pptx-cut"> · 전체 {deck.total.toLocaleString('ko-KR')}장 중 앞 {deck.slides.length.toLocaleString('ko-KR')}장만 그렸습니다(나머지는 원본 파일에서 확인)</strong>}</p>
     {deck.slides.map(slide => <figure key={slide.number} data-slide={slide.number} className={`pptx-slide${slide.hidden ? ' is-hidden' : ''}${slide.number === target ? ' is-target' : ''}`} aria-label={`슬라이드 ${slide.number}`}>
       <figcaption><strong>슬라이드 {slide.number}</strong>{slide.hidden && <span className="pptx-flag"><EyeOff size={12} aria-hidden="true" />숨긴 슬라이드</span>}{slide.layout && <small>{slide.layout}</small>}</figcaption>
       <Stage deck={deck} slide={slide} />

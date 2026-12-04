@@ -19,7 +19,8 @@ from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
 from app.adapters.table_spans import blank_column_spans, drop_hidden, place_cell_texts, replace_cell_texts
 from app.xlsx_controls import cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
 from app.xlsx_layout import DEFAULT_HIDDEN_POLICY, HIDDEN_POLICIES, describe_ranges, read_layouts
-from app.adapters.pptx_notes import note_lines, pptx_notes
+from app.adapters.pptx_notes import MAX_SLIDES, note_lines, pptx_notes
+from app.pptx_layers import covered_by_slide, slide_parts
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,24 @@ def _pages_with_content(document):
     return pages
 
 
+def _drop_covered(document, covered: dict[int, list[dict]]) -> list[tuple[int, str]]:
+    """가려진 도형의 문단과 글자가 같은 그 슬라이드의 글 항목을 지운다. [(슬라이드, 글)]."""
+    wanted = {(number, " ".join(text.split())) for number, shapes in covered.items() for shape in shapes for text in shape["text"]}
+    if not wanted:
+        return []
+    doomed, removed = [], []
+    for item in getattr(document, "texts", None) or []:
+        key = " ".join((getattr(item, "text", "") or "").split())
+        pages = {prov.page_no for prov in getattr(item, "prov", None) or []}
+        hit = next(((page, key) for page in pages if (page, key) in wanted), None)
+        if hit:
+            doomed.append(item)
+            removed.append(hit)
+    if doomed:
+        document.delete_items(node_items=doomed)
+    return removed
+
+
 class DoclingAdapter:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -173,8 +192,13 @@ class DoclingAdapter:
             raise ParserError("Office 문서 형식을 확인할 수 없거나 파일이 손상되었습니다.", code="format_unrecognized") from exc
 
     def _convert(self, converter, path, extension):
-        # Docling counts each Excel sheet as a page. Each sheet is already an Office ZIP part.
-        page_limit = MAX_OFFICE_ENTRIES if extension in WORKBOOKS else MAX_PDF_PAGES
+        # Docling counts each Excel sheet and each slide as a page. Each is already an Office ZIP part.
+        page_limit = MAX_OFFICE_ENTRIES if extension in WORKBOOKS else MAX_SLIDES if extension == "PPTX" else MAX_PDF_PAGES
+        if extension == "PPTX":
+            with zipfile.ZipFile(path) as archive:
+                count = len(slide_parts(archive))
+            if count > MAX_SLIDES:
+                raise ParserError(f"슬라이드가 {count:,}장으로 처리 한도({MAX_SLIDES:,}장)를 넘었습니다.", code="limit_exceeded")
         result = converter.convert(path, max_file_size=self.settings.max_upload_bytes, max_num_pages=page_limit)
         if getattr(result.status, "value", str(result.status)) != "success":
             raise ParserError("Docling이 문서를 완전히 변환하지 못했습니다. 원본 상태를 확인해 주세요.")
@@ -217,9 +241,15 @@ class DoclingAdapter:
         if extension == "PPTX":
             try:
                 slides = pptx_notes(path)
+                with zipfile.ZipFile(path) as archive:
+                    hidden = [number for number, _, flag in slide_parts(archive) if flag]
             except Exception as exc:
                 logger.warning("Speaker notes could not be read (%s)", type(exc).__name__)
-                slides, notes = {}, ["발표자 메모를 읽지 못했습니다. 메모는 원본에서 확인해 주세요."]
+                slides, hidden, notes = {}, [], ["발표자 메모를 읽지 못했습니다. 메모는 원본에서 확인해 주세요."]
+            if hidden:
+                # 숨긴 슬라이드는 파서가 본문을 빼므로 메모도 뺀다(본문 없이 메모만 남으면 다른 값으로 보인다).
+                slides = {number: text for number, text in slides.items() if number not in hidden}
+                notes.append("숨긴 슬라이드 " + ", ".join(map(str, hidden)) + "의 본문과 발표자 메모는 결과에 넣지 않았습니다(발표 화면에 나오지 않음).")
             line_count = markdown.count("\n") + 1
             for number, text in sorted(slides.items()):
                 pages = [(start, end, {prov.page_no for item in items for prov in item.prov}) for start, end, _, items in parts or []]
@@ -339,6 +369,13 @@ class DoclingAdapter:
                 warnings.extend(notes)
             else:
                 blank_column_spans(result.document)
+            if extension == "PPTX":
+                removed = _drop_covered(result.document, covered_by_slide(path))
+                if removed:
+                    warnings.append("뒤에 그린 도형·그림에 가려 화면에 보이지 않는 글자를 결과에서 뺐습니다: " + "; ".join(
+                        f"슬라이드 {number} '{text[:60]}'" for number, text in removed[:5]) + (" 외" if len(removed) > 5 else "")
+                        + ". 예전 값·초안일 수 있으니 원본에서 확인하세요.")
+                    evidence = {"kind": "pptx", "covered": [{"slide": number, "text": text} for number, text in removed]}
             markdown = result.document.export_to_markdown()
             # Image-only PDF exports may contain a placeholder comment but no text.
             visible_text = re.sub(r"<!--.*?-->|!\[[^\]]*\]\([^)]*\)", "", markdown, flags=re.DOTALL)

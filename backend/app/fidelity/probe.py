@@ -151,7 +151,46 @@ def _picture_bytes(inv, archive, name, limit):
     return archive.read(info)
 
 
+def _crops(root: ET.Element | None) -> dict[int, tuple[int, int, int, int]]:
+    """{id(blip): (l, t, r, b)}: 그림 채우기의 자르기(a:srcRect, 1/1000 %). 같은 그림 파일을 다르게 잘라 여러 번 놓을 수 있다."""
+    found = {}
+    for fill in (root.iter() if root is not None else ()):
+        if not fill.tag.endswith("}blipFill"):
+            continue
+        blip = next((child for child in fill if child.tag.endswith("}blip")), None)
+        rect = next((child for child in fill if child.tag.endswith("}srcRect")), None)
+        if blip is None or rect is None:
+            continue
+        try:
+            crop = tuple(max(0, int(rect.get(side, "0") or 0)) for side in ("l", "t", "r", "b"))
+        except ValueError:
+            continue
+        if any(crop):
+            found[id(blip)] = crop
+    return found
+
+
+def _cropped(data: bytes, crop: tuple[int, int, int, int]) -> bytes:
+    """화면에 보이는 잘린 영역만(OCR이 잘라 낸 부분까지 읽지 않게). 읽지 못하면 원래 그림."""
+    try:
+        from io import BytesIO
+        from PIL import Image
+        with Image.open(BytesIO(data)) as image:
+            width, height = image.size
+            left, top, right, bottom = (value / 100000 for value in crop)
+            box = (round(width * left), round(height * top), round(width * (1 - right)), round(height * (1 - bottom)))
+            if box[2] - box[0] < 2 or box[3] - box[1] < 2:
+                return data
+            out = BytesIO()
+            image.crop(box).save(out, format="PNG")
+            return out.getvalue()
+    except Exception:  # noqa: BLE001 — 자르기는 보조다
+        return data
+
+
 def _ocr_item(inv, data, location, ctx):
+    if data and ctx.get("crop"):
+        data = _cropped(data, ctx["crop"])
     if inv.ocr and data:
         text = inv.ocr.read(data, location)
         item = {k: ctx[k] for k in ("sheet", "row", "column", "columns") if k in ctx}
@@ -289,8 +328,11 @@ class _Docx:
         self.archive, self.inv = archive, inv
         self.rels = _rels(archive, part)
         self.paragraphs = self.tables = 0
+        self.crops: dict | None = None
 
     def walk(self, el: ET.Element, st: dict) -> None:
+        if self.crops is None:  # 처음 받는 요소가 부분의 뿌리다
+            self.crops = _crops(el)
         tag = el.tag
         if tag in _SKIP_W:
             return
@@ -442,7 +484,8 @@ class _Docx:
 
     def blip(self, el: ET.Element, st: dict) -> None:
         target, svg_target = _blip_targets(el, self.rels)
-        _image(self.inv, self.archive, target, svg_target, st.get("loc", "본문"), st)
+        crop = self.crops.get(id(el))
+        _image(self.inv, self.archive, target, svg_target, st.get("loc", "본문"), {**st, "crop": crop} if crop else st)
 
     def vml_image(self, el: ET.Element, st: dict) -> None:
         target = self.rels.get(el.get(q("r", "id")) or "")
@@ -698,6 +741,7 @@ def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: s
     if root is None:
         return
     rels = _rels(archive, part)
+    crops = _crops(root)
     for anchor in root:
         start = _marker(anchor, "from")
         if start and (start[1] + 1 in skip[0] or start[0] + 1 in skip[1]):
@@ -737,7 +781,7 @@ def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: s
                     blip = child.find(f".//{q('a', 'blip')}")
                     if blip is not None:
                         target, svg_target = _blip_targets(blip, rels)
-                        ctx = {"group": group, "sheet": sheet}
+                        ctx = {"group": group, "sheet": sheet, "crop": crops.get(id(blip))}
                         if start:
                             ctx.update(row=start[1] + 1, column=start[0] + 1, columns=max(1, end[0] - start[0] + 1))
                         _image(inv, archive, target, svg_target, location, ctx)
@@ -763,6 +807,7 @@ def _probe_pptx(archive: zipfile.ZipFile, inv: Inventory) -> None:
             inv.notes.append(f"슬라이드 {number}의 원본 참조를 찾을 수 없습니다.")
             continue
         root = _part(archive, slide, inv)
+        crops = _crops(root)
         if root is None:
             continue
         location = f"슬라이드 {number}"
@@ -780,7 +825,7 @@ def _probe_pptx(archive: zipfile.ZipFile, inv: Inventory) -> None:
                     visit(child, True)
                 elif child.tag == q("a", "blip"):
                     target, svg_target = _blip_targets(child, rels)
-                    _image(inv, archive, target, svg_target, location, {"group": group})
+                    _image(inv, archive, target, svg_target, location, {"group": group, "crop": crops.get(id(child))})
                 elif child.tag == q("p", "graphicFrame") and child.find(f".//{{http://schemas.openxmlformats.org/drawingml/2006/chart}}chart") is not None:
                     inv.images["charts"] += 1
                 else:

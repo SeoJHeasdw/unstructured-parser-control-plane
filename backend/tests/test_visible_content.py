@@ -294,3 +294,61 @@ def test_picture_description_is_opt_in_and_labelled(client, monkeypatch):
         assert not [spot for spot in report["spots"] if spot["kind"] == "extra_number"]  # 설명 속 숫자는 원본 글자가 아니다
     finally:
         fake.close()
+
+
+# ---------------------------------------------------------------- PPTX(합성 검수 표본 samples/pptx-review)
+
+from pathlib import Path
+
+PPTX_SAMPLES = Path(__file__).resolve().parents[2] / "samples" / "pptx-review"
+
+
+def _sample(name: str) -> bytes:
+    path = PPTX_SAMPLES / name
+    if not path.is_file():
+        pytest.skip("합성 PPTX 표본이 없습니다")
+    return path.read_bytes()
+
+
+def test_pptx_slide_order_chart_cache_covered_shapes_and_hidden_notes(client, tmp_path):
+    pytest.importorskip("docling.document_converter")
+    data = _sample("audit-ppt-layout.pptx")
+    result, stored, report = _parse(client, "발표 검수.pptx", data)
+    text = result["markdown"]
+    assert "CURRENT 42.5 bar" in text and "OBSOLETE 84.2 bar" not in text  # 뒤에 그린 불투명 도형에 가린 글자
+    assert stored["evidence"]["covered"] == [{"slide": 2, "text": "OBSOLETE 84.2 bar"}]
+    assert "61.25" in text and "83.75" in text and "HIDDEN-NOTE" not in text and "98.75" not in text
+    assert any("숨긴 슬라이드 4의 본문과 발표자 메모" in w for w in result["warnings"]), result["warnings"]
+    assert report["spots_total"] == 0, report["spots"]  # 차트 숫자는 원본 차트 캐시에 있다
+    from app.structure import inspect_file
+    path = tmp_path / "발표 검수.pptx"
+    path.write_bytes(data)
+    links = inspect_file(path, path.name)["root"]["links"]
+    assert [link["location"] for link in links if link["kind"] == "hyperlink"] == ["슬라이드 3"]  # 파일 번호(slide1.xml)가 아니라 발표 순서
+
+
+def test_pptx_cropped_pictures_reach_ocr_as_shown(tmp_path):
+    from io import BytesIO
+    from PIL import Image
+    from app.fidelity.probe import probe
+    path = tmp_path / "잘린 그림.pptx"
+    path.write_bytes(_sample("audit-ppt-image-crop.pptx"))
+
+    class Recorder:
+        describing, stats, applied, errors = False, {}, True, []
+
+        def __init__(self):
+            self.seen = []
+
+        def read(self, data, location):
+            self.seen.append(Image.open(BytesIO(data)).convert("L").tobytes())
+            return ""
+    recorder = Recorder()
+    probe(path, "PPTX", recorder)
+    assert len(recorder.seen) == 2 and recorder.seen[0] != recorder.seen[1]  # 왼쪽·오른쪽을 따로(원본 전체가 아니라)
+
+
+def test_pptx_over_500_slides_is_parsed(client):
+    pytest.importorskip("docling.document_converter")
+    result, _, _ = _parse(client, "501장.pptx", _sample("audit-ppt-501.pptx"))
+    assert "SLIDE-BOUNDARY-501" in result["markdown"]

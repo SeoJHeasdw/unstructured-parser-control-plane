@@ -158,3 +158,26 @@ describe('PPTX 숫자 속성 기본값', () => {
     expect(note.kind === 'shape' && note.text!.paras[0].runs[0].size).toBe(14);
   });
 });
+
+describe('PPTX 원문 보기: 그룹 회전과 차트 값', () => {
+  it('90° 돈 그룹의 자식은 그룹 가운데를 축으로 자리와 각도가 함께 돈다', async () => {
+    const { rotateInGroup } = await import('../compare/pptx');
+    const group = { x: 0, y: 0, w: 200, h: 100, rot: 90, flipH: false, flipV: false };
+    const child = rotateInGroup({ x: 0, y: 0, w: 100, h: 20, rot: 0, flipH: false, flipV: false }, group);
+    expect(child.rot).toBe(90);
+    expect(Math.round(child.x + child.w / 2)).toBe(140);   // (50,10) → 가운데(100,50) 기준 90° → (140,0)
+    expect(Math.round(child.y + child.h / 2)).toBe(0);
+    expect(rotateInGroup(child, { ...group, rot: 0 })).toEqual(child);
+  });
+
+  it('차트는 그리지 않아도 저장된 계열 값을 글로 보인다', async () => {
+    const { chartValues } = await import('../compare/pptx');
+    const c = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+    const doc = new DOMParser().parseFromString(`<c:chartSpace xmlns:c="${c}"><c:chart><c:plotArea><c:barChart><c:ser>
+      <c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>Measured</c:v></c:pt></c:strCache></c:strRef></c:tx>
+      <c:cat><c:strRef><c:strCache><c:pt idx="1"><c:v>AUG</c:v></c:pt><c:pt idx="0"><c:v>JUL</c:v></c:pt></c:strCache></c:strRef></c:cat>
+      <c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>61.25</c:v></c:pt><c:pt idx="1"><c:v>83.75</c:v></c:pt></c:numCache></c:numRef></c:val>
+      </c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>`, 'application/xml');
+    expect(chartValues(doc)).toEqual(['Measured', 'JUL 61.25', 'AUG 83.75']);
+  });
+});
