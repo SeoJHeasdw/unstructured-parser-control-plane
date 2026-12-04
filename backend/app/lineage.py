@@ -26,7 +26,8 @@ from app.textnorm import name_key
 # 이름에 순서 표시가 없을 때, 업로드 시각 차이가 이보다 작으면 같은 반입으로 보고 순서를 정하지 않는다.
 SAME_BATCH_SECONDS = 3600
 DIMS = ("rev", "version", "date")
-SIGNAL_LABEL = {"rev": "Rev 표기", "version": "버전 번호", "date": "파일명 날짜", "final": "'최종' 표기", "copy": "사본 표시", "docno": "문서번호"}
+SIGNAL_LABEL = {"rev": "Rev 표기", "version": "버전 번호", "date": "파일명 날짜", "final": "'최종' 표기", "copy": "사본 표시", "docno": "문서번호",
+                "draft": "'초안' 표기", "approved": "'승인' 표기"}
 REASON_LABEL = {"rev": "Rev 표기", "version": "버전 번호", "date": "파일명 날짜", "final": "'최종' 표기", "upload": "업로드 시각", "format": "형식만 다름", "content": "같은 내용"}
 EXT_FAMILY = {
     "DOC": "word", "DOCX": "word", "DOCM": "word", "DOT": "word", "DOTX": "word", "RTF": "word",
@@ -43,6 +44,11 @@ _B = r"(?<![A-Za-z0-9])"
 _E = r"(?![A-Za-z0-9])"
 FINAL_KO = re.compile(r"(?:(진짜|찐)[ _-]?)?(최+)종((?:[ _-]*(?:최+종|수정본|수정))*)")
 FINAL_EN = re.compile(_B + r"final((?:[ _-]*final)*)" + _E, re.I)
+# 업무 상태 표시: 판 순서가 아니라 승인 여부다. 이름 끝(판 표시를 뗀 뒤)이나 괄호 안에 있을 때만 읽는다('승인 절차서'의 '승인'은 제목이다).
+_STATUS_WORDS = r"초안|작성[ _-]?중|검토[ _-]?중|검토용|승인본?|확정본|결재본|발행본|draft|wip|approved|released"
+STATUS_TAIL = re.compile(r"(?:^|(?<=[\s_\-.(\[【]))(?P<w>" + _STATUS_WORDS + r")[\s)\]】_.-]*$", re.I)
+STATUS_BRACKET = re.compile(r"[\[(【]\s*(?P<w>" + _STATUS_WORDS + r")\s*[\])】]", re.I)
+_DRAFT = re.compile(r"초안|작성|검토|draft|wip", re.I)
 COPY = (
     re.compile(r"[ _]*-?[ _]*복사본(?:[ _]*\(?(\d{1,3})\)?)?"),
     re.compile(r"[ _]+사본(?:[ _]*\(?(\d{1,3})\)?)?\s*$"),
@@ -92,6 +98,7 @@ class NameInfo:
     date: int | None = None
     final: int = 0
     copy: bool = False
+    status: str | None = None  # 'draft'(초안·검토중) · 'approved'(승인·확정·결재)
     signals: list = field(default_factory=list)
 
     @property
@@ -170,6 +177,7 @@ def parse_name(name: str) -> NameInfo:
 
     work = FINAL_EN.sub(final_en, FINAL_KO.sub(final_ko, work))
 
+
     def copy(match: re.Match) -> str:
         info.copy = True
         signal("copy", match.group(0))
@@ -210,6 +218,18 @@ def parse_name(name: str) -> NameInfo:
 
     for pattern in VERSIONS:
         work = pattern.sub(version, work)
+
+    def status(match: re.Match) -> str:
+        code = "draft" if _DRAFT.search(match.group("w")) else "approved"
+        info.status = "draft" if "draft" in (code, info.status) else code  # 둘 다 있으면 초안으로 본다
+        signal(code, match.group("w"))
+        return " "
+
+    work = STATUS_BRACKET.sub(status, work)
+    for _ in range(3):  # '_승인본_검토중'처럼 끝에 여럿
+        work, found = STATUS_TAIL.subn(status, work.rstrip(" _-."))
+        if not found:
+            break
 
     work = _PLACEHOLDER.sub(lambda m: kept[ord(m.group(1)) - 0xE100], work)
     title = re.sub(r"\(\s*\)|\[\s*\]|【\s*】", " ", work)
@@ -615,6 +635,12 @@ def _decide_latest(order: list, entries: dict, info: dict) -> dict:
                 reason("upload", other_id, "이름에 순서 표시가 없어 업로드 시각으로 판단")
             else:
                 reason(decided, other_id)
+    if t.status == "draft":
+        approved = [other_id for other_id in order[:-1] if info[other_id].status == "approved"]
+        if approved:
+            other_id = approved[-1]
+            conflict("draft-latest", other_id, f"'{top['label']}'이(가) 판 순서상 나중이지만 이름에 초안 표시가 있고, 승인 표시는 "
+                                               f"'{entries[other_id]['label']}'에 있습니다. 업무상 유효한 판은 담당자가 정하세요.")
     status = "hold" if conflicts else "confirmed"
     if conflicts:
         top["candidate"] = True

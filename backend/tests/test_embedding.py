@@ -55,7 +55,7 @@ class FakeEmbeddings(BaseHTTPRequestHandler):
         if model not in DIMS:
             return self._send(404, {"error": "model not found"})
         inputs = body["input"]
-        if any(len(text) > 2000 for text in inputs):
+        if any(len(text) > 2000 or "임베딩 실패 유도" in text for text in inputs):
             return self._send(400, {"error": {"message": "This model's maximum context length is 512 tokens"}})
         if model == "fake-slow":
             time.sleep(0.15)
@@ -519,3 +519,21 @@ def test_semantic_strategy_reports_missing_connection(client):
     result = client.post("/api/retrieval/chunk", json={"source": {"sample": "report"}, "embed": True,
                                                        "strategies": [{"id": "sem", "kind": "semantic", "params": {}}]}).json()["results"][0]
     assert "임베딩 연결이 없습니다" in result["error"] and result["kind"] == "semantic"
+
+
+def test_failed_queries_stay_in_the_denominator_and_numbers_match_whole(client, configured):
+    """검토: 질의 실패를 분모에서 빼면 남은 질문만으로 점수가 부풀고, 부분 문자열 일치는 '10.19 bar'를 '0.19 bar' 정답으로 셌다."""
+    from app.embedding import fold_text, phrase_in
+    assert phrase_in("0.19 bar", fold_text("현행 0.19 bar")) and not phrase_in("0.19 bar", fold_text("이전 판 10.19 bar"))
+    assert not phrase_in("AW-26-0017", fold_text("AW-26-00171")) and phrase_in("9월 3.4", fold_text("| 9월 | 3.4 | 3.45 |"))
+    doc = add_document(client, "기준.txt", "# 기준\n\n현행 압력 기준은 0.19 bar이다.\n\n이전 판 문구: 10.19 bar")
+    questions = [{"question": "현행 압력 기준", "doc_id": doc, "answer": "0.19 bar"},
+                 {"question": "임베딩 실패 유도", "doc_id": doc, "answer": "0.19 bar"}]
+    client.put("/api/retrieval/questions", json={"questions": questions})
+    body = {"doc_ids": [doc], "presets": [{"id": "fx", "kind": "fixed", "params": {"unit": "chars", "size": 40, "overlap": 0}}],
+            "candidates": [{"id": "s", "connection": "embed", "model": "fake-small", "max_tokens": 512}]}
+    started = client.post("/api/retrieval/runs", json=body)
+    assert started.status_code == 202, started.text
+    combo = wait_run(client)["results"][0]
+    assert combo["query_failures"] == 1 and combo["per_question"][1]["failed"]
+    assert combo["questions"] == 2 and combo["span_questions"] == 2 and combo["doc"]["hit@10"] == 0.5

@@ -8,6 +8,7 @@ API 키는 응답·로그·오류 메시지에 내보내지 않는다(app.llm._s
 """
 from array import array
 import base64
+import functools
 from dataclasses import dataclass
 import hashlib
 import heapq
@@ -315,6 +316,29 @@ _STRIP = re.compile(r"[\s|*`]+")
 def normalize_phrase(text: str) -> str:
     """정답 문구 비교용: NFKC, 대소문자 무시, 공백과 마크다운 표·강조 기호 제거."""
     return _STRIP.sub("", unicodedata.normalize("NFKC", text or "").casefold())
+
+
+def fold_text(text: str) -> str:
+    """정답 문구를 찾을 청크 글: NFKC와 대소문자만 맞추고 띄어쓰기·표 구분자는 남긴다(숫자 경계를 보려고)."""
+    return unicodedata.normalize("NFKC", text or "").casefold()
+
+
+@functools.lru_cache(maxsize=1024)
+def _phrase_pattern(answer: str) -> re.Pattern | None:
+    phrase = normalize_phrase(answer)
+    if not phrase:
+        return None
+    body = r"[\s|*`]*".join(re.escape(ch) for ch in phrase)
+    before = r"(?<![\d.,])" if phrase[0].isdigit() or phrase[0] == "." else ""
+    after = r"(?!\d|[.,]\d)" if phrase[-1].isdigit() else ""
+    return re.compile(before + body + after)
+
+
+def phrase_in(answer: str, folded: str) -> bool:
+    """정답 문구가 청크(fold_text)에 있는지. 띄어쓰기·표 구분자는 건너뛰고, 숫자로 시작·끝나는 문구는 앞뒤가 숫자로
+    이어지는 자리를 맞힌 것으로 보지 않는다('0.19 bar'는 '10.19 bar' 안에 있지 않다, 'AW-26-0017'은 'AW-26-00171' 안에 없다)."""
+    pattern = _phrase_pattern(answer or "")
+    return bool(pattern and pattern.search(folded))
 
 
 def rank_metrics(relevant: list[bool], n_relevant: int) -> dict:

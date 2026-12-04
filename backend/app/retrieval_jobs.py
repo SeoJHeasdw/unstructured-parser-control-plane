@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from app.chunking import (QUESTION_KINDS, SAMPLE_PREFIX, SAMPLES, ChunkingError, Source, estimate_tokens, infer_question_kind,
                           line_pages, normalize_strategy, run_strategy, sample_source)
-from app.embedding import (EmbedConnection, EmbedError, VectorCache, embed_batch, mean_metrics, model_key, normalize_phrase,
+from app.embedding import (EmbedConnection, EmbedError, VectorCache, embed_batch, mean_metrics, model_key, normalize_phrase, phrase_in, fold_text,
                            rank_metrics, spec_for, text_hash, top_k, unit_vector, MAX_BATCH, MAX_BATCH_CHARS)
 
 CAPS = {"max_chunks": 5000, "max_questions": 500, "max_presets": 4, "max_candidates": 6, "max_documents": 200,
@@ -407,7 +407,7 @@ def build_plan(body: dict, service, questions: list[dict], connections: list[Emb
         corpora[preset["id"]] = chunks
     top = _int(body.get("top_k"), 10, CAPS["top_k_min"], CAPS["top_k_max"], "상위 k")
     plan = Plan(documents, presets, corpora, candidates, chosen, skipped, top)
-    plan.normalized = {pid: [normalize_phrase(c["text"]) for c in chunks] for pid, chunks in corpora.items()}
+    plan.normalized = {pid: [fold_text(c["text"]) for c in chunks] for pid, chunks in corpora.items()}
     return plan
 
 
@@ -626,6 +626,14 @@ class EvalRun:
             self._check()
             qv = q_vecs[q["index"]]
             if qv is None:
+                # 질의 임베딩 실패는 빠진 정답이다: 분모에 남겨 0점으로 센다(빼면 남은 질문만으로 점수가 부풀려진다).
+                miss = rank_metrics([], 1)
+                doc_rows.append(miss)
+                rows_for_kind = kind_rows.setdefault(q.get("kind") or "text", {"doc": [], "span": []})
+                rows_for_kind["doc"].append(miss)
+                if q["answer"]:
+                    span_rows.append(miss)
+                    rows_for_kind["span"].append(miss)
                 per_question.append({"failed": True, "doc_rank": None, "span_rank": None})
                 tops.append(None)
                 self._advance(1)
@@ -640,10 +648,10 @@ class EvalRun:
             entry = {"doc_rank": doc_m["rank"], "span_rank": None, "top_score": round(top[0][1], 4) if top else None}
             if q["answer"]:
                 phrase = normalize_phrase(q["answer"])
-                holders = [i for i in per_doc.get(target, []) if phrase and phrase in norm[i]]
+                holders = [i for i in per_doc.get(target, []) if phrase and phrase_in(q["answer"], norm[i])]
                 if not holders:
                     phrase_missing += 1
-                span_m = rank_metrics([doc_of[i] == target and bool(phrase) and phrase in norm[i] for i, _ in top], len(holders))
+                span_m = rank_metrics([doc_of[i] == target and bool(phrase) and phrase_in(q["answer"], norm[i]) for i, _ in top], len(holders))
                 span_rows.append(span_m)
                 rows_for_kind["span"].append(span_m)
                 entry["span_rank"] = span_m["rank"]
@@ -701,7 +709,7 @@ class EvalRun:
             hit_doc = c["doc_id"] == question["doc_id"]
             results.append({"rank": rank, "score": round(score, 4), "doc_id": c["doc_id"], "doc_name": names.get(c["doc_id"], ""),
                             "chunk_index": c["index"], "heading_path": c["heading_path"], "chars": c["chars"], "est_tokens": c["est_tokens"],
-                            "text": c["text"], "hit_doc": hit_doc, "hit_span": bool(phrase) and hit_doc and phrase in norm[i]})
+                            "text": c["text"], "hit_doc": hit_doc, "hit_span": bool(phrase) and hit_doc and phrase_in(question["answer"], norm[i])})
         return {"combo": combo_key, "question": question, "failed": tops[index] is None, "results": results[: self.plan.top_k]}
 
     def _persist(self) -> None:

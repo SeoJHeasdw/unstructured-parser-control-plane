@@ -192,3 +192,16 @@ def test_api_example_shows_every_state_and_live_is_read_only(tmp_path):
         assert after["instances"][linked["instance"]]["name"] == "SOP-QC-0012_교정_Rev2.docx" and linked["source_family"] == family["id"]
         assert not any(r["target"].startswith("SOP-QC-0040") for r in after["references"])  # 자기 문서번호는 제외
         assert after["instances"][f"d:{first['id']}"]["analysed"] is False
+
+
+def test_draft_named_later_does_not_become_the_confirmed_latest_over_an_approved_one():
+    """검토: 'rev2_승인'과 'rev3_초안'만 있으면 판 순서로 Rev 3 초안을 최신 확정으로 표시했다. 승인 여부는 판 순서와 따로 본다."""
+    result = build_lineage([doc("a", "SOP-QC-0754_rev2_승인.pdf", "2026-12-01T09:00:00"), doc("b", "SOP-QC-0754_rev3_초안.pdf", "2026-12-02T09:00:00")])
+    [family] = result["families"]
+    latest = family["latest"]
+    assert latest["status"] == "hold" and [c["code"] for c in latest["conflicts"]] == ["draft-latest"]
+    assert "업무상 유효한 판은 담당자가 정하세요" in latest["conflicts"][0]["message"]
+    assert parse_name("점검표_v3_초안.xlsx").status == "draft" and parse_name("보고서(승인)_v2.docx").status == "approved"
+    assert parse_name("승인 절차서_v1.docx").title == "승인 절차서" and parse_name("승인 절차서_v1.docx").status is None  # 제목 속 '승인'
+    plain = build_lineage([doc("c", "점검표_v2.xlsx", "2026-12-01T09:00:00"), doc("d", "점검표_v3.xlsx", "2026-12-02T09:00:00")])
+    assert plain["families"][0]["latest"]["status"] == "confirmed"
