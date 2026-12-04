@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
-import type { FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
+import { Component, useEffect, useRef, useState } from 'react';
+import type { ErrorInfo, FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { ArrowDownToLine, ArrowLeft, ArrowRight, Eye, EyeOff, ExternalLink, FileText, Maximize2, MoveHorizontal, RotateCcw } from 'lucide-react';
-import type { SourcePreview } from '../api/live';
+import { getSourceImage, getSourceTextIndex, getSourceUnit } from '../api/live';
+import type { SourcePreview, SourceUnitLines } from '../api/live';
 import { Modal } from '../ui';
 import type { ReviewLocation } from './ResultReview';
 import { cellCoordinates, clampColumnWidth, COLUMN_MAX_PX, COLUMN_MIN_PX, fitColumnWidth } from './worksheet';
@@ -35,9 +36,9 @@ export function OriginalPane({ name, label, href, downloadName, preview, fallbac
       </div>
     </header>
     {expanded ? <div className="compare-source-placeholder"><p>원본을 확대해 보고 있어요.</p></div>
-      : preview ? preview(false) : <div className="compare-source-placeholder">{fallback}</div>}
+      : preview ? <SourceErrorBoundary key={name}>{preview(false)}</SourceErrorBoundary> : <div className="compare-source-placeholder">{fallback}</div>}
     {expanded && <Modal open title="원본 문서" subtitle={name} size="xl" flush onClose={() => setExpanded(false)} extra={originalLink}>
-      <div className="compare-source-expanded">{preview ? preview(true) : <div className="compare-source-placeholder">{fallback}</div>}</div>
+      <div className="compare-source-expanded">{preview ? <SourceErrorBoundary key={name}>{preview(true)}</SourceErrorBoundary> : <div className="compare-source-placeholder">{fallback}</div>}</div>
     </Modal>}
   </section>;
 }
@@ -113,6 +114,7 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
   const folded = (index: number) => hiddenCols[index] && !showHidden;
   const shown = widths && widths.map((width, index) => folded(index) ? HIDDEN_COLUMN_PX : width);
   const { origin: mergeOrigin, covered } = mergeMap(data);
+  const formulas = new Map((data.formulas ?? []).map(([row, col, formula, uncached]) => [`${row}:${col}`, { formula, uncached }]));
 
   function onGripKey(event: KeyboardEvent<HTMLElement>, index: number) {
     const step = event.shiftKey ? KEY_STEP_PX * 4 : KEY_STEP_PX;
@@ -135,7 +137,7 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
   return <div className="compare-sheet-preview">
     <div className="compare-sheet-selector">
       <label className="compare-sheet-select">시트 <select value={data.sheet} onChange={event => onLocation({ page: null, sheet: event.target.value, cell: 'A1' })}>
-        {data.sheets.map(name => <option key={name}>{name}</option>)}
+        {data.sheets.map(name => <option key={name} value={name}>{name}{data.hidden_sheets?.[name] ? (data.hidden_sheets[name] === 'veryHidden' ? ' (매우 숨김 시트)' : ' (숨긴 시트)') : ''}</option>)}
       </select></label>
       <div className="compare-sheet-widths" role="group" aria-label="열 너비">
         <button type="button" className="button-quiet" onClick={fitAll} data-tip="보이는 열마다 내용 길이에 맞춥니다. 헤더 오른쪽 끝을 끌거나 방향키로 한 열씩 조절할 수도 있어요.">
@@ -152,6 +154,7 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
         <button type="submit" className="button-secondary">이동</button>
       </form>
     </div>
+    {data.hidden_sheets?.[data.sheet] && <p className="compare-sheet-hidden-note" role="note">이 시트는 Excel에서 {data.hidden_sheets[data.sheet] === 'veryHidden' ? '매우 숨김(시트 목록에도 안 보임)' : '숨긴'} 시트입니다. 파싱 결과에는 들어가지 않습니다.</p>}
     <div className="compare-sheet-scroll" role="region" aria-label="시트 원본 셀 값" tabIndex={0}>
       <table className={shown ? 'is-sized' : undefined} style={shown ? { width: ROW_HEADER_PX + shown.reduce((sum, width) => sum + width, 0) } : undefined}>
       {shown && <colgroup><col style={{ width: ROW_HEADER_PX }} />{shown.map((width, index) => <col key={data.columns[index]} style={{ width }} />)}</colgroup>}
@@ -177,11 +180,14 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
           if (covered.has(key)) return null;
           const span = mergeOrigin.get(key);
           const total = cut.get(key);
+          const formula = formulas.get(key);
           const classes = [data.cell === `${data.columns[col]}${data.first_row + index}` ? 'is-cell' : '', span ? 'is-merged' : '',
-            hiddenCols[col] || hiddenRows[index] ? 'is-hidden-cell' : ''].filter(Boolean).join(' ');
+            hiddenCols[col] || hiddenRows[index] ? 'is-hidden-cell' : '', formula ? 'has-formula' : ''].filter(Boolean).join(' ');
           const hide = rowFolded || folded(col);
+          const tip = [span && `병합 ${span[0]}×${span[1]}칸`, formula && `수식 ${formula.formula}${formula.uncached ? ' · 저장된 계산값 없음(Excel에서 열면 계산됨)' : ''}`]
+            .filter(Boolean).join(' · ');
           return <td key={data.columns[col]} className={classes} rowSpan={span?.[0]} colSpan={span?.[1]}
-            data-tip={span ? `병합 ${span[0]}×${span[1]}칸` : undefined}>{hide ? null : value}
+            data-tip={tip || undefined} aria-description={formula ? `수식 ${formula.formula}` : undefined}>{hide ? null : value}
             {!hide && total !== undefined && <span className="compare-sheet-cut">… 원본 칸 {total.toLocaleString()}자 중 앞 {value.length.toLocaleString()}자만 보입니다(Excel 한 칸 한도 초과)</span>}</td>;
         })}
       </tr>; })}</tbody>
@@ -192,3 +198,83 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
 export function TextSource({ text, truncated }: { text: string; truncated: boolean }) {
   return <div className="compare-paper"><pre>{text || '빈 원본 파일입니다.'}</pre>{truncated && <p>원본의 처음 60,000자</p>}</div>;
 }
+
+/** 원본 그리기가 렌더 중 오류를 내도 검수 화면 전체가 멈추지 않게 그 칸만 안내로 바꾼다. */
+export class SourceErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: Error, info: ErrorInfo) { console.error('[원본 보기] 그리기 실패', error, info.componentStack); }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <div className="compare-source-placeholder" role="alert">
+      <strong>이 원본을 화면에 그리지 못했어요</strong>
+      <p>파일의 일부 구조를 이 화면이 처리하지 못했습니다. 원본 다운로드로 확인하고, 이 파일을 알려 주시면 고치겠습니다.</p>
+      <button type="button" className="button-secondary" onClick={() => this.setState({ failed: false })}>다시 그리기</button>
+    </div>;
+  }
+}
+
+const UNIT_KIND: Record<string, string> = { hidden: '숨김', scan: '글자 층 없음', garbled: '글자 깨짐', empty: '빈 단위', hidden_text: '숨은 글자 층', chart: '차트' };
+const TEXT_VIEW_LINES = 3000;
+
+/** 화면에 그리지 못하는 형식(메일·HTML 등)의 원본 보기: 서버가 파서와 별개로 읽은 원본 글자를 단위별로 보인다. */
+export function SourceTextView({ id }: { id: string }) {
+  const [state, setState] = useState<{ units: SourceUnitLines[]; method: string; notes: string[]; cut: boolean; error?: string; done: boolean }>(
+    { units: [], method: '', notes: [], cut: false, done: false });
+  useEffect(() => {
+    const controller = new AbortController();
+    (async () => {
+      const index = await getSourceTextIndex(id, controller.signal);
+      const units: SourceUnitLines[] = [];
+      let lines = 0;
+      for (const info of index.units) {
+        if (lines >= TEXT_VIEW_LINES) break;
+        const unit = await getSourceUnit(id, info.key, controller.signal);
+        units.push({ ...unit, lines: unit.lines.slice(0, TEXT_VIEW_LINES - lines) });
+        lines += unit.lines.length;
+        if (!controller.signal.aborted) setState({ units: [...units], method: index.method, notes: index.notes, cut: index.truncated, done: false });
+      }
+      if (!controller.signal.aborted) setState({ units, method: index.method, notes: index.notes, cut: index.truncated || lines > TEXT_VIEW_LINES, done: true });
+    })().catch(reason => {
+      if (!controller.signal.aborted) setState(previous => ({ ...previous, done: true, error: reason instanceof Error ? reason.message : '원본 글자를 읽지 못했어요.' }));
+    });
+    return () => controller.abort();
+  }, [id]);
+  return <div className="compare-paper source-text-view" aria-label="원본 글자">
+    <p className="source-text-note">원본 글자 · {state.method || '파서와 별개로 읽음'} · 서식·배치는 보이지 않습니다. 정확한 모양은 원본 다운로드로 확인하세요.</p>
+    {state.error && <p role="alert">{state.error}</p>}
+    {!state.done && !state.units.length && !state.error && <p role="status">원본 글자를 읽는 중…</p>}
+    {state.units.map(unit => <section key={unit.key} className={`source-text-unit is-${unit.kind}`} aria-label={unit.label}>
+      <h3>{unit.label}{UNIT_KIND[unit.kind] && <small>{UNIT_KIND[unit.kind]}</small>}</h3>
+      {unit.note && <p className="source-text-unit-note">{unit.note}</p>}
+      {unit.lines.length ? <pre>{unit.lines.map(line => line.text).join('\n')}</pre> : <p className="source-text-unit-note">글자 없음</p>}
+    </section>)}
+    {state.cut && state.done && <p className="source-text-note">앞부분만 보입니다(원본이 길어 일부만 읽었거나 화면 한도 {TEXT_VIEW_LINES.toLocaleString('ko-KR')}줄).</p>}
+    {state.notes.map(note => <p key={note} className="source-text-note">{note}</p>)}
+  </div>;
+}
+
+/** 그림 원본을 서버가 PNG로 그린 프레임으로 보인다(TIFF 등 브라우저가 못 그리는 형식, 여러 쪽 그림). */
+export function ImageFrames({ id, name }: { id: string; name: string }) {
+  const [frame, setFrame] = useState(1);
+  const [state, setState] = useState<{ url?: string; frames: number; error?: string }>({ frames: 1 });
+  useEffect(() => {
+    const controller = new AbortController();
+    let url: string | undefined;
+    getSourceImage(id, frame, controller.signal).then(({ blob, frames }) => {
+      if (controller.signal.aborted) return;
+      url = URL.createObjectURL(blob);
+      setState({ url, frames });
+    }).catch(reason => { if (!controller.signal.aborted) setState(previous => ({ ...previous, url: undefined, error: reason instanceof Error ? reason.message : '그림을 그리지 못했어요.' })); });
+    return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [id, frame]);
+  return <div className="compare-image-source">
+    {state.frames > 1 && <div className="compare-source-pages" role="group" aria-label="그림 프레임">
+      <button type="button" className="plain-icon" aria-label="이전 프레임" onClick={() => setFrame(value => value - 1)} disabled={frame <= 1}><ArrowLeft size={16} aria-hidden="true" /></button>
+      <span aria-live="polite">{frame} / {state.frames}프레임</span>
+      <button type="button" className="plain-icon" aria-label="다음 프레임" onClick={() => setFrame(value => value + 1)} disabled={frame >= state.frames}><ArrowRight size={16} aria-hidden="true" /></button>
+    </div>}
+    {state.error ? <p role="alert">{state.error}</p> : state.url ? <img src={state.url} alt={`${name} ${frame}프레임`} /> : <p role="status">그림을 그리는 중…</p>}
+  </div>;
+}
+

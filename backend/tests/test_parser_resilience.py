@@ -158,7 +158,8 @@ def test_many_worksheets_preserve_order_values_and_source_rows(tmp_path):
         preview = client.get(url + "/source-preview", params={"sheet": names[-1], "cell": "A2"}).json()
         assert preview["sheets"] == names[:501] + ["빈 양식", "숨긴 양식"] + names[501:]
         assert preview["sheet"] == names[-1] and preview["rows"][1][:2] == ["TAG1000", "1000"]
-        assert preview["rows"][2][1] == "=SUM(B2,7)"
+        # 칸에는 Excel처럼 저장된 계산값(openpyxl로 만든 파일은 없음), 수식은 칸 설명으로 따로
+        assert preview["rows"][2][1] == "" and [2, 1, "=SUM(B2,7)", True] in preview["formulas"]
 
 
 def test_pdf_page_limit_with_many_sheet_support(tmp_path):

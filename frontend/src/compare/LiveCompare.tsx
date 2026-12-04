@@ -8,7 +8,7 @@ import { ReviewDesk } from './ReviewDesk';
 import { ReviewChecks } from './ReviewChecks';
 import type { ReviewFocus, ReviewMode } from '../navigation';
 import { RunSummary } from './RunSummary';
-import { OriginalPane, PdfSource, TextSource, WorksheetSource } from './SourceViewer';
+import { ImageFrames, OriginalPane, PdfSource, SourceTextView, TextSource, WorksheetSource } from './SourceViewer';
 import type { RunSide } from './RunSummary';
 import type { ResultPane, ReviewLocation } from './ResultReview';
 
@@ -105,7 +105,10 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
   if (available?.error) return framed(errorPanel(available.error));
   if (!available) return framed(pending);
   const pairError = baseline?.error || candidate?.error;
-  if (!runs.length) return framed(<CompareState title="성공한 파싱 실행이 없습니다" message="문서 상세에서 처리 상태와 이력을 확인하세요."/>);
+  if (!runs.length) return framed(<div className="compare-no-run">
+    <SourceOriginal doc={doc} active={active} location={location} onLocation={setLocation}/>
+    <CompareState title="성공한 파싱 실행이 없습니다" message={doc.error ? `마지막 처리: ${doc.error}` : '문서 상세에서 처리 상태와 이력을 확인하세요.'}/>
+  </div>);
   return <ReviewDesk key={left + '/' + right} mode={mode} onMode={onMode} canCompare={runs.length > 1}
     heading={heading} fill={!!heading} initialLine={focus?.line && (!focus.run || focus.run === sourceId) ? focus.line : undefined}
     checks={(show, tools) => <ReviewChecks doc={doc} runId={sourceId} runs={runs} onRun={run => { setSourceRun(run); setLocation(undefined); }}
@@ -139,6 +142,10 @@ function runPane(run: StoredParseRun | undefined, doc: LiveDoc): ResultPane | un
   </div> };
 }
 
+// 브라우저가 그리지 못하는 그림(TIFF)은 서버가 프레임을 PNG로 그린다(EXIF 방향 적용, 여러 쪽 넘김).
+const SERVER_IMAGE = new Set(['TIF', 'TIFF']);
+// 서식을 그리지 못하는 형식은 서버가 파서와 별개로 읽은 원본 글자로 보인다.
+const TEXT_VIEW = new Set(['EML', 'MSG', 'HTM', 'HTML', 'MHT', 'MHTML']);
 const IMAGE_MIME: Readonly<Record<string, string>> = Object.freeze({
   PNG: 'image/png', JPEG: 'image/jpeg', JPG: 'image/jpeg', GIF: 'image/gif', WEBP: 'image/webp', BMP: 'image/bmp', AVIF: 'image/avif',
   // <img>로만 보이므로 SVG 안의 스크립트는 돌지 않는다.
@@ -184,6 +191,8 @@ function SourceOriginal({ doc, active, location, onLocation }: {
   }, [image?.data]);
 
   const renderPreview = pdf ? (expanded: boolean) => <PdfSource href={href} page={page} expanded={expanded} />
+    : SERVER_IMAGE.has(format) ? () => <ImageFrames id={id} name={doc.name} />
+    : TEXT_VIEW.has(format) ? () => <SourceTextView id={id} />
     : data?.kind === 'sheet' ? () => <WorksheetSource key={`${data.sheet}!${data.cell}`} scope={doc.id} data={data} onLocation={onLocation} />
     : data?.kind === 'text' ? () => <TextSource {...data} />
     : imageUrl && !imageFailed ? () => <div className="compare-image-source"><img src={imageUrl} alt={doc.name} onError={() => setImageFailed(true)} /></div>
@@ -198,6 +207,7 @@ function SourceOriginal({ doc, active, location, onLocation }: {
       ? '원본을 다운로드하면 전용 앱에서 페이지 배치와 서식을 그대로 확인할 수 있어요.'
       : '원본 파일을 내려받아 열 수 있어요.'}</p></div>;
 
-  return <OriginalPane name={doc.name} label={format === 'XLSX' || format === 'XLSM' ? `${format} 셀 값` : office ? `${format} · 브라우저 재현` : format || '원본 파일'}
+  return <OriginalPane name={doc.name} label={format === 'XLSX' || format === 'XLSM' ? `${format} 셀 값` : office ? `${format} · 브라우저 재현`
+    : TEXT_VIEW.has(format) ? `${format} · 원본 글자` : format || '원본 파일'}
     href={pdf ? `${href}#page=${page}` : href} downloadName={pdf ? undefined : doc.name} preview={renderPreview} fallback={fallback} />;
 }

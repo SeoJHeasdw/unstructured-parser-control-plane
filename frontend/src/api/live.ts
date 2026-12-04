@@ -15,12 +15,16 @@ export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?
 export type SourcePreview =
  | { kind: 'text'; text: string; truncated: boolean }
  | { kind: 'sheet'; sheets: string[]; sheet: string; first_row: number; cell: string; columns: string[]; rows: string[][];
+     /** 숨긴 시트: {이름: 'hidden' | 'veryHidden'}. 예전 서버면 없다 */
+     hidden_sheets?: Record<string, string>;
      /** 원본 열의 화면 폭(px, 숨긴 열은 펼쳤을 때의 폭)과 숨김. 열 너비를 읽지 못했거나 예전 서버면 없다 */
      widths?: number[] | null; hidden?: boolean[] | null;
      /** 창 안 행의 숨김(직접 숨김·필터·그룹 접기). 예전 서버면 없다 */
      hidden_rows?: boolean[] | null;
      /** 창 안 병합 범위: [창 안 행, 창 안 열, 행 수, 열 수] */
      merges?: [number, number, number, number][];
+     /** 창 안 수식 칸: [창 안 행, 창 안 열, '=수식', 저장된 계산값 없음]. 칸에는 Excel처럼 저장된 계산값을 보인다 */
+     formulas?: [number, number, string, boolean][];
      /** Excel 한 칸 최대 글자 수(32,767자)를 넘어 앞부분만 보낸 칸: [창 안 행, 창 안 열, 원본 글자 수] */
      cut?: [number, number, number][] };
 
@@ -76,6 +80,24 @@ export async function getSourcePreview(id: string, signal: AbortSignal, sheet?: 
  if (sheet) params.set('sheet', sheet);
  if (cell) params.set('cell', cell);
  return readResponse<SourcePreview>(await fetch(`${documentUrl(id)}/source-preview?${params}`, {signal}));
+}
+
+/** 파서와 별개로 읽은 원본 글자의 단위(쪽·슬라이드·시트·메일 본문 등)와 줄. 화면에 그리지 못하는 형식의 원본 보기로 쓴다. */
+export type SourceUnitInfo = { key: string; label: string; page: number | null; sheet: string | null; kind: string; note: string; chars: number };
+export type SourceTextIndex = { format: string; method: string; notes: string[]; truncated: boolean; units: SourceUnitInfo[] };
+export type SourceUnitLines = SourceUnitInfo & { lines: { text: string; ref: string }[] };
+export async function getSourceTextIndex(id: string, signal: AbortSignal): Promise<SourceTextIndex> {
+  return readResponse<SourceTextIndex>(await fetch(`${documentUrl(id)}/source-text`, {signal}));
+}
+export async function getSourceUnit(id: string, unit: string, signal: AbortSignal): Promise<SourceUnitLines> {
+  const body = await readResponse<{ unit: SourceUnitLines }>(await fetch(`${documentUrl(id)}/source-text?${new URLSearchParams({ unit })}`, {signal}));
+  return body.unit;
+}
+/** 그림 원본 한 프레임(PNG, 서버가 EXIF 방향 적용). TIFF처럼 브라우저가 못 그리는 형식과 여러 쪽 그림 */
+export async function getSourceImage(id: string, frame: number, signal: AbortSignal): Promise<{ blob: Blob; frames: number }> {
+  const response = await fetch(`${documentUrl(id)}/source-image?frame=${frame}`, {signal});
+  if (!response.ok) await readResponse(response);
+  return { blob: await response.blob(), frames: Number(response.headers.get('X-Frame-Count') || 1) || 1 };
 }
 
 /** 원본에서 찾은 줄(파서와 별개로 읽은 원본 글자). cell은 통합문서에서 처음 나온 셀. */

@@ -139,6 +139,9 @@ def test_text_box_over_a_cell_goes_into_that_cell_even_inside_alternate_content(
     path = tmp_path / "글상자.xlsx"
     path.write_bytes(data)
     assert read_text_boxes(path) == {"실사": {(2, 2): "별도 승인번호 EX-26-014"}}
+    from app.source_preview import worksheet_preview
+    preview = worksheet_preview(path, "실사", "A3")
+    assert preview["cell"] == "A3" and preview["rows"][1][1] == "별도 승인번호 EX-26-014"  # 요청한 칸 주소를 그대로 돌려준다
     if pytest.importorskip("docling.document_converter"):
         result, _, report = _parse(client, "글상자.xlsx", data)
         line = next(line for line in result["markdown"].split("\n") if "예외 승인 증빙" in line)
@@ -352,3 +355,68 @@ def test_pptx_over_500_slides_is_parsed(client):
     pytest.importorskip("docling.document_converter")
     result, _, _ = _parse(client, "501장.pptx", _sample("audit-ppt-501.pptx"))
     assert "SLIDE-BOUNDARY-501" in result["markdown"]
+
+
+# ---------------------------------------------------------------- 원문 보기
+
+def test_source_image_frames_for_formats_the_browser_cannot_draw(client):
+    from PIL import Image
+    frames = [Image.new("RGB", (40, 20), color) for color in ("white", "black", "red")]
+    data = io.BytesIO()
+    frames[0].save(data, format="TIFF", save_all=True, append_images=frames[1:])
+    doc = client.post("/api/live/documents", files={"file": ("운송기록.tiff", data.getvalue(), "image/tiff")}).json()
+    response = client.get(f"/api/live/documents/{doc['id']}/source-image", params={"frame": 2})
+    assert response.status_code == 200 and response.headers["content-type"] == "image/png" and response.headers["x-frame-count"] == "3"
+    assert Image.open(io.BytesIO(response.content)).convert("L").getpixel((5, 5)) == 0  # 둘째 프레임(검정)
+    assert client.get(f"/api/live/documents/{doc['id']}/source-image", params={"frame": 4}).status_code == 409
+    other = client.post("/api/live/documents", files={"file": ("a.txt", b"x", "text/plain")}).json()
+    assert client.get(f"/api/live/documents/{other['id']}/source-image").status_code == 409
+
+
+def test_sheet_preview_shows_cached_values_formulas_and_hidden_sheets(tmp_path):
+    import openpyxl
+    from app.source_preview import worksheet_preview
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "대장"
+    sheet["A1"], sheet["B1"] = 2, "=A1*3"
+    book.create_sheet("보관").sheet_state = "hidden"
+    path = tmp_path / "수식.xlsx"
+    book.save(path)
+    preview = worksheet_preview(path, "대장", "A1")
+    assert preview["rows"][0][1] == "" and preview["formulas"] == [[0, 1, "=A1*3", True]]  # openpyxl은 계산값을 저장하지 않는다
+    assert preview["hidden_sheets"] == {"보관": "hidden"}
+
+
+def test_pdf_falls_back_to_the_text_layer_when_docling_finds_no_text(tmp_path, monkeypatch):
+    from app.adapters.base import ParserError
+    from app.adapters.registry import ParserRegistry
+    registry = ParserRegistry(Settings(runtime_dir=tmp_path / "rt"))
+    monkeypatch.setattr(registry, "pdf_models_ready", lambda: True)
+
+    def no_text(*args, **kwargs):
+        raise ParserError("PDF 텍스트 층에서 글자를 찾지 못했습니다.", code="no_text")
+    monkeypatch.setattr(registry.docling, "parse", no_text)
+    path = tmp_path / "상장.pdf"
+    path.write_bytes(_pdf([b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                           b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+                           b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", _stream("BT /F1 10 Tf 20 20 Td (AW-26-00017) Tj ET\n")]))
+    parsed = registry.parse(path, "PDF")
+    assert "AW-26-00017" in parsed.markdown and parsed.warnings[0].startswith("Docling PDF 경로가 글자를 찾지 못해")
+
+
+def test_merged_note_beside_a_table_on_the_same_row_is_not_reported_missing(client):
+    """표 머리글과 같은 시트 행에 떨어진 병합 칸 글이 있으면 결과가 두 줄로 나뉜다. 대조는 그 행의 다른 줄도 본다."""
+    pytest.importorskip("docling.document_converter")
+    import openpyxl
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "값 '특수'#시트"
+    for row in (("월", "값"), ("7월", 61.25), ("8월", 83.75)):
+        sheet.append(row)
+    sheet.merge_cells("D1:H1")
+    sheet["D1"] = "창 경계를 넘는 병합 범위"
+    data = io.BytesIO()
+    book.save(data)
+    result, _, report = _parse(client, "특수시트.xlsx", data.getvalue())
+    assert "창 경계를 넘는 병합 범위" in result["markdown"] and report["spots_total"] == 0, report["spots"]

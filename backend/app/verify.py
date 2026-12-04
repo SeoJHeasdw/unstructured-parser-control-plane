@@ -855,9 +855,18 @@ class Verifier:
             result_cells = _cells(self.raw[target - 1]) if target else []
             # 원본 칸 하나만 나타낸 표 밖 줄(예: '체크박스 F9: ☑ 확인'): 짧은 값도 그 줄 안에 있으면 맞다
             single = bool(target) and span == 1 and not self.raw[target - 1].lstrip().startswith("|")
+            # 같은 시트 행이 결과에서 여러 줄로 나뉜 경우(표 머리글과 따로 떨어진 병합 칸 글 등): 다른 줄도 그 행이다.
+            alternates = [(_cells(self.raw[t - 1]), sp == 1 and not self.raw[t - 1].lstrip().startswith("|"))
+                          for t, _, sp in (self._rows.get((unit.sheet, line.row)) or [])[1:]] if unit.sheet and located else []
             missing, shifted = [], []
             for cell, choices in zip(cells, options):
                 if not choices:
+                    continue
+                if alternates and not (result_cells and any(choice in result_cells for choice in choices)) and any(
+                        any(choice in alt_cells for choice in choices)
+                        or any(choice and choice in "".join(alt_cells) for choice in choices if len(choice) >= 4 or alt_single)
+                        for alt_cells, alt_single in alternates):
+                    matched += len(compact(cell["value"]))
                     continue
                 position = _column_index(cell["cell"]) - start_column if unit.sheet else _csv_column(cell["cell"]) - 1
                 if unit.sheet and unit.skipped_cols:  # 결과에서 뺀 숨긴 열만큼 앞당겨진다

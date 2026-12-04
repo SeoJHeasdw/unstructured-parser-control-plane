@@ -465,6 +465,29 @@ class DocumentService:
             raise Conflict("저장된 원본 파일을 찾을 수 없습니다.")
         return doc, path
 
+    def source_image(self, doc_id: str, frame: int) -> tuple[bytes, int]:
+        """그림 원본의 한 프레임(1부터)을 PNG로: 브라우저가 못 그리는 TIFF·여러 쪽 그림, EXIF 방향 적용. (PNG, 프레임 수)"""
+        doc, path = self.original(doc_id)
+        if doc["format"] not in IMAGE_FORMATS:
+            raise Conflict("그림 원본이 아닙니다.")
+        from app.adapters.ocr import ImageBudget, iter_frames, _png
+        try:
+            from PIL import Image
+            with Image.open(path) as probe_image:
+                total = int(getattr(probe_image, "n_frames", 1) or 1)
+            if not 1 <= frame <= total:
+                raise Conflict(f"프레임은 1~{total}입니다.")
+            for number, image in iter_frames(path, ImageBudget(), IMAGE_FORMATS[doc["format"]]):
+                if number == frame:
+                    return _png(image), total
+        except Conflict:
+            raise
+        except ParserError as exc:
+            raise Conflict(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 — 손상·지원하지 않는 그림
+            raise Conflict("그림 원본을 읽을 수 없습니다.") from exc
+        raise Conflict("그림 프레임을 찾지 못했습니다.")
+
     def source_preview(self, doc_id: str, sheet: str | None, cell: str) -> dict:
         doc, path = self.original(doc_id)
         try:

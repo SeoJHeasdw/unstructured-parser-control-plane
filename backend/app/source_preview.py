@@ -20,9 +20,12 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
     if row > 1_048_576 or column > 16_384:
         raise ParserError("셀 주소가 워크시트 범위를 벗어납니다.")
     try:
-        book = load_workbook(path, read_only=True, data_only=False, keep_links=False)
+        # Excel 화면처럼 저장된 계산값(data_only)을 보이고, 수식은 칸 설명(formulas)으로 따로 준다.
+        book = load_workbook(path, read_only=True, data_only=True, keep_links=False)
         try:
             sheets = [entry.title for entry in book.worksheets if isinstance(entry, ReadOnlyWorksheet)]
+            hidden_sheets = {entry.title: entry.sheet_state for entry in book.worksheets
+                             if isinstance(entry, ReadOnlyWorksheet) and getattr(entry, "sheet_state", "visible") != "visible"}
             if not sheets or (sheet is not None and sheet not in sheets):
                 raise ParserError("워크시트를 찾을 수 없습니다.")
             title = sheet or sheets[0]
@@ -64,6 +67,7 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                     texts.append(text)
                 rows.append(texts)
             rows.extend([[""] * (last_col - first_col + 1) for _ in range(last_row - first_row + 1 - len(rows))])
+            formulas = _formulas(path, title, first_row, last_row, first_col, last_col)
         finally:
             book.close()
         from app.xlsx_controls import control_texts, read_controls, read_text_boxes
@@ -73,8 +77,8 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
         except Exception:  # noqa: BLE001 — 체크박스·글상자는 보조 글자다
             controls, boxes = {}, {}
         marks = control_texts(controls.get(title, []))
-        for cell, text in boxes.items():
-            marks[cell] = f"{marks[cell]} {text}" if cell in marks else text
+        for place, text in boxes.items():
+            marks[place] = f"{marks[place]} {text}" if place in marks else text
         for (row_number, column_number), mark in marks.items():
             if first_row <= row_number <= last_row and first_col <= column_number <= last_col:
                 old = rows[row_number - first_row][column_number - first_col]
@@ -89,13 +93,36 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
             bottom, right = min(bottom, last_row), min(right, last_col)
             if (bottom - top) or (right - left):
                 merges.append([top - first_row, left - first_col, bottom - top + 1, right - left + 1])
-        return {"kind": "sheet", "sheets": sheets, "sheet": title, "first_row": first_row, "cell": cell,
+        return {"kind": "sheet", "sheets": sheets, "hidden_sheets": hidden_sheets, "sheet": title, "first_row": first_row, "cell": cell,
                 "columns": [get_column_letter(index) for index in range(first_col, last_col + 1)], "rows": rows,
                 "widths": widths, "hidden": [column in layout.hidden_cols or column in layout.folded_cols for column in span] if known else None,
                 "hidden_rows": [row in layout.hidden_rows or row in layout.folded_rows or row in layout.filtered_rows
                                 for row in range(first_row, last_row + 1)] if known else None,
-                "merges": merges, "cut": cut}
+                "merges": merges, "cut": cut,
+                "formulas": [[r, c, formula, rows[r][c] == ""] for r, c, formula in formulas]}
     except ParserError:
         raise
     except Exception as exc:
         raise ParserError("원본 워크시트를 읽을 수 없습니다.") from exc
+
+
+def _formulas(path: Path, title: str, first_row: int, last_row: int, first_col: int, last_col: int) -> list[tuple[int, int, str]]:
+    """창 안 수식 칸 [(창 안 행, 창 안 열, '=수식')]. 읽지 못하면 빈 목록(값은 그대로 보인다)."""
+    from openpyxl import load_workbook
+    try:
+        book = load_workbook(path, read_only=True, data_only=False, keep_links=False)
+    except Exception:  # noqa: BLE001 — 수식은 보조 설명이다
+        return []
+    try:
+        found = []
+        for r, cells in enumerate(book[title].iter_rows(min_row=first_row, max_row=last_row, min_col=first_col,
+                                                        max_col=last_col, values_only=True)):
+            for c, value in enumerate(cells):
+                if isinstance(value, str) and value.startswith("=") and len(value) > 1:
+                    found.append((r, c, value[:500]))
+        return found
+    except Exception:  # noqa: BLE001
+        return []
+    finally:
+        book.close()
+

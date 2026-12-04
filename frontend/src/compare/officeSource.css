@@ -41,3 +41,8 @@
 /* 원문 대조 칸에서는 PDF 보기와 같은 높이로 두고 안에서 스크롤한다(근거 버튼으로 슬라이드에 옮겨 갈 수 있게). */
 .office-source:not(.is-expanded) { height: clamp(420px, 68dvh, 850px); }
 .pptx-count .pptx-cut { color: var(--warn); font-weight: 650; }
+/* 변경 추적: Word 기본 표시처럼 삽입은 밑줄, 삭제는 취소선 */
+.docx-changes { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 0 0 8px; padding: 6px 10px;
+  border-radius: 5px; background: var(--warn-soft); color: var(--ink-2); font-size: 12px; }
+.docx-host ins { color: #1f5fa8; text-decoration: underline; }
+.docx-host del { color: #a33b3b; text-decoration: line-through; }

@@ -28,26 +28,46 @@ export function sanitizeLinks(root: HTMLElement) {
   }
 }
 
+/** 변경 추적(삽입·삭제) 표시가 있는 Word 본문인지. Word는 기본으로 이 표시를 보이므로 원본 보기에서도 켜 볼 수 있게 한다. */
+async function hasTrackedChanges(data: ArrayBuffer): Promise<boolean> {
+  try {
+    const { default: JSZip } = await import('jszip');
+    const body = await (await JSZip.loadAsync(data)).file('word/document.xml')?.async('string');
+    return !!body && /<w:(?:ins|del)\b/.test(body);
+  } catch {
+    return false;
+  }
+}
+
 function DocxSource({ data }: { data: ArrayBuffer }) {
   const host = useRef<HTMLDivElement>(null);
   const styles = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<{ ready: boolean; error?: string }>({ ready: false });
+  const [tracked, setTracked] = useState(false);
+  const [showChanges, setShowChanges] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    hasTrackedChanges(data).then(found => { if (alive) setTracked(found); });
+    return () => { alive = false; };
+  }, [data]);
   useEffect(() => {
     let alive = true;
     const body = host.current, style = styles.current;
     if (!body || !style) return;
     setState({ ready: false });
+    body.replaceChildren();
+    style.replaceChildren();
     import('docx-preview').then(({ renderAsync }) => renderAsync(data, body, style, {
       className: 'docx', inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: true, useBase64URL: true,
       // 문서 안 HTML 조각(altChunk)은 같은 출처의 iframe에 들어가 스크립트가 돌 수 있어 그리지 않는다.
-      renderAltChunks: false, renderComments: false, renderChanges: false, experimental: false,
+      renderAltChunks: false, renderComments: false, renderChanges: showChanges, experimental: showChanges,
     })).then(() => {
       if (!alive) return;
       sanitizeLinks(body);
       setState({ ready: true });
     }).catch(() => { if (alive) setState({ ready: false, error: 'Word 원본을 그리지 못했어요. 원본 다운로드로 확인하세요.' }); });
     return () => { alive = false; };
-  }, [data]);
+  }, [data, showChanges]);
   // 쪽 폭(A4 약 794px)이 칸보다 넓으면 줄여서 맞춘다.
   useEffect(() => {
     const body = host.current;
@@ -65,6 +85,11 @@ function DocxSource({ data }: { data: ArrayBuffer }) {
     return () => observer.disconnect();
   }, [state.ready]);
   return <div className="docx-source">
+    {tracked && <div className="docx-changes" role="note">
+      <span>이 문서에는 변경 추적(삽입·삭제) 표시가 있습니다. {showChanges ? '삽입은 밑줄, 삭제는 취소선으로 보입니다.' : '지금은 변경을 반영한 최종본만 보입니다(파싱 결과와 같은 기준).'}</span>
+      <button type="button" className="button-quiet" aria-pressed={showChanges} onClick={() => setShowChanges(value => !value)}>
+        {showChanges ? '최종본만 보기' : '변경 추적 보기'}</button>
+    </div>}
     {!state.ready && !state.error && <p className="office-status" role="status">Word 원본을 그리는 중…</p>}
     {state.error && <p className="office-status is-error" role="alert">{state.error}</p>}
     <div ref={styles} hidden />
@@ -102,9 +127,12 @@ function PptxSource({ data, target }: { data: ArrayBuffer; target?: number }) {
   return <div className="pptx-source" ref={list}>
     <p className="pptx-count">슬라이드 {deck.slides.length}장{hidden ? ` · 숨긴 슬라이드 ${hidden}장` : ''}
       {deck.total > deck.slides.length && <strong className="pptx-cut"> · 전체 {deck.total.toLocaleString('ko-KR')}장 중 앞 {deck.slides.length.toLocaleString('ko-KR')}장만 그렸습니다(나머지는 원본 파일에서 확인)</strong>}</p>
+    {target !== undefined && target > deck.slides.length && <p className="office-status is-error" role="status">
+      슬라이드 {target.toLocaleString('ko-KR')}은 화면에 그린 범위(앞 {deck.slides.length.toLocaleString('ko-KR')}장) 밖입니다. 원본 다운로드로 확인하세요.</p>}
     {deck.slides.map(slide => <figure key={slide.number} data-slide={slide.number} className={`pptx-slide${slide.hidden ? ' is-hidden' : ''}${slide.number === target ? ' is-target' : ''}`} aria-label={`슬라이드 ${slide.number}`}>
-      <figcaption><strong>슬라이드 {slide.number}</strong>{slide.hidden && <span className="pptx-flag"><EyeOff size={12} aria-hidden="true" />숨긴 슬라이드</span>}{slide.layout && <small>{slide.layout}</small>}</figcaption>
-      <Stage deck={deck} slide={slide} />
+      <figcaption><strong>슬라이드 {slide.number}</strong>{slide.hidden && <span className="pptx-flag"><EyeOff size={12} aria-hidden="true" />숨긴 슬라이드</span>}{slide.layout && <small>{slide.layout}</small>}
+        {slide.skipped ? <span className="pptx-flag is-warn">그리지 못한 도형 {slide.skipped}개</span> : null}</figcaption>
+      {slide.failed ? <p className="office-status is-error" role="alert">이 슬라이드를 그리지 못했어요. 원본 다운로드로 확인하세요.</p> : <Stage deck={deck} slide={slide} />}
       {slide.notes && <details className="pptx-notes"><summary><StickyNote size={13} aria-hidden="true" />발표자 메모</summary><p>{slide.notes}</p></details>}
     </figure>)}
   </div>;

@@ -1,6 +1,8 @@
 """Explicit parser selection; unknown extensions never fall through silently."""
+from dataclasses import replace
 from pathlib import Path
-from app.adapters.base import ParsedDocument, UnsupportedFormat
+
+from app.adapters.base import ParsedDocument, ParserError, UnsupportedFormat
 from app.adapters.docling import DoclingAdapter
 from app.adapters.ocr import parse_image
 from app.adapters.svg import parse_svg
@@ -65,10 +67,17 @@ class ParserRegistry:
             # PDFium(pypdfium2·Docling PDF 백엔드)은 스레드 안전하지 않다: 원본 읽기 API와 겹치지 않게 잠근다.
             from app.pdf_layers import PDFIUM
             with PDFIUM:
+                from app.adapters.pdf_text import parse_pdf_text
                 if not self.pdf_models_ready():
-                    from app.adapters.pdf_text import parse_pdf_text
                     return parse_pdf_text(path, self.settings, options)
-                return self.docling.parse(path, extension, options)
+                try:
+                    return self.docling.parse(path, extension, options)
+                except ParserError as exc:
+                    if exc.code != "no_text":
+                        raise
+                # Docling 레이아웃이 작은 글자 층(번호 한 줄 등)을 놓칠 수 있다: 글자 층 파서로 다시 읽는다.
+                parsed = parse_pdf_text(path, self.settings, options)
+                return replace(parsed, warnings=["Docling PDF 경로가 글자를 찾지 못해 글자 층 파서로 다시 읽었습니다.", *parsed.warnings])
         if extension in DOCLING_FORMATS:
             return self.docling.parse(path, extension, options)
         raise UnsupportedFormat("이 파일 형식은 아직 처리 경로가 없습니다.")

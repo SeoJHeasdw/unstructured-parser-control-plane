@@ -586,3 +586,18 @@ mark.find-hit { padding: 0 1px; border-radius: 2px; background: #fde68a; color: 
 ::highlight(docops-find) { background-color: #fde68a; color: inherit; }
 ::highlight(docops-find-current) { background-color: #f59e0b; color: #1f1300; }
 @container (max-width: 640px) { .tf-field { flex-basis: calc(100% - 42px); max-width: none; } .tf-close { order: -1; margin-left: 0; } .tf-field { order: -2; } .text-find { position: relative; } .tf-list-anchor { position: static; } }
+/* 그림 프레임(서버가 그린 PNG): 쪽 넘김 막대를 그림 위에 */
+.compare-image-source:has(> .compare-source-pages) { flex-direction: column; align-items: center; gap: 8px; }
+/* 원본 글자 보기(메일·HTML 등 화면에 그리지 못하는 형식) */
+.source-text-view .source-text-note { color: var(--ink-3); font-size: 12px; margin-bottom: 10px; }
+.source-text-unit { border-top: 1px solid var(--rule); padding-block: 10px; }
+.source-text-unit h3 { font-size: 13px; color: var(--ink-1); margin: 0 0 6px; display: flex; gap: 6px; align-items: baseline; }
+.source-text-unit h3 small { font-size: 11px; font-weight: 600; color: var(--warn); }
+.source-text-unit-note { color: var(--ink-3); font-size: 12px; margin-bottom: 6px; }
+.source-text-unit.is-hidden pre { color: var(--ink-3); }
+/* 수식 칸: 칸에는 저장된 계산값, 모서리 표시와 설명에 수식 */
+.compare-sheet-preview td.has-formula { background-image: linear-gradient(225deg, color-mix(in srgb, var(--accent) 55%, transparent) 0 5px, transparent 5px); }
+/* 성공한 실행이 없어도 원본은 본다(실패 이유를 원본에서 확인) */
+.compare-no-run { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 900px) { .compare-no-run { grid-template-columns: 1fr; } }
+.compare-sheet-hidden-note { margin: 0 0 8px; padding: 6px 10px; border-radius: 5px; background: var(--warn-soft); color: var(--warn); font-size: 12px; font-weight: 600; }

@@ -19,7 +19,9 @@ export type Shape =
   | { kind: 'picture'; box: Box; name: string; src?: string; unsupported?: string; crop?: [number, number, number, number] }
   | { kind: 'table'; box: Box; name: string; columns: number[]; rows: { height: number; cells: Cell[] }[] }
   | { kind: 'placeholder'; box: Box; name: string; label: string; texts: string[] };
-export type Slide = { number: number; hidden: boolean; background?: string; backgroundImage?: string; shapes: Shape[]; notes: string; layout: string };
+/** failed: 슬라이드를 그리지 못함, skipped: 그리지 못하고 건너뛴 도형 수 */
+export type Slide = { number: number; hidden: boolean; background?: string; backgroundImage?: string; shapes: Shape[]; notes: string; layout: string;
+  failed?: boolean; skipped?: number };
 /** total: 파일의 전체 슬라이드 수(그린 것은 앞 MAX_SLIDES장까지) */
 export type Deck = { width: number; height: number; slides: Slide[]; urls: string[]; total: number };
 
@@ -312,7 +314,8 @@ function findTemplate(ph: Placeholder, layout: Templates, master: Templates) {
   return [fromLayout, fromMaster].filter((t): t is Template => !!t);
 }
 
-type Scope = { ctx: Ctx; layout: Templates; master: Templates; txStyles: Element | null; defaultStyle: Element | null; out: Shape[]; fromTemplate: boolean };
+type Scope = { ctx: Ctx; layout: Templates; master: Templates; txStyles: Element | null; defaultStyle: Element | null; out: Shape[]; fromTemplate: boolean;
+  /** 그리지 못하고 건너뛴 도형 수 */ skipped: { count: number } };
 
 function styleFor(ph: Placeholder | null, scope: Scope) {
   if (!ph) return path(scope.txStyles, 'otherStyle') ?? scope.defaultStyle;
@@ -323,33 +326,43 @@ function styleFor(ph: Placeholder | null, scope: Scope) {
 async function walk(tree: Element, scope: Scope, transform: Transform) {
   for (const raw of Array.from(tree.children)) {
     if (scope.out.length >= MAX_SHAPES) return;
+    try {
+      await walkOne(raw, scope, transform);
+    } catch {
+      scope.skipped.count += 1; // 도형 하나의 이상한 구조 때문에 슬라이드 전체를 잃지 않는다
+    }
+  }
+}
+
+async function walkOne(raw: Element, scope: Scope, transform: Transform) {
+  {
     let el = raw;
     if (el.localName === 'AlternateContent') {
       // 새 기능(mc:Choice) 대신 호환용 대체본(mc:Fallback)을 쓴다. 대체본이 없으면 Choice.
       const branch = kid(el, 'Fallback') ?? kid(el, 'Choice');
       if (branch) await walk(branch, scope, transform);
-      continue;
+      return;
     }
     const name = path(Array.from(el.children).find(child => child.localName.startsWith('nv')), 'cNvPr')?.getAttribute('name') ?? '';
     if (el.localName === 'grpSp') {
       const xfrm = path(el, 'grpSpPr', 'xfrm');
       const box = readXfrm(xfrm);
       const chOff = kid(xfrm, 'chOff'), chExt = kid(xfrm, 'chExt');
-      if (!box || !chOff || !chExt) { await walk(el, scope, transform); continue; }
+      if (!box || !chOff || !chExt) { await walk(el, scope, transform); return; }
       const cx = num(chOff.getAttribute('x')), cy = num(chOff.getAttribute('y'));
       const sx = num(chExt.getAttribute('cx')) ? box.w / num(chExt.getAttribute('cx')) : 1;
       const sy = num(chExt.getAttribute('cy')) ? box.h / num(chExt.getAttribute('cy')) : 1;
       const inner: Transform = child => transform(rotateInGroup({ ...child, x: box.x + (child.x - cx) * sx, y: box.y + (child.y - cy) * sy, w: child.w * sx, h: child.h * sy }, box));
       await walk(el, scope, inner);
-      continue;
+      return;
     }
     if (el.localName === 'sp' || el.localName === 'cxnSp') {
       const ph = placeholderOf(el);
-      if (ph && scope.fromTemplate) continue; // 레이아웃·마스터의 자리표시자는 '제목을 입력하십시오' 같은 틀이라 그리지 않는다
+      if (ph && scope.fromTemplate) return; // 레이아웃·마스터의 자리표시자는 '제목을 입력하십시오' 같은 틀이라 그리지 않는다
       const found = ph ? findTemplate(ph, scope.layout, scope.master) : [];
       const spPr = kid(el, 'spPr');
       const box = readXfrm(kid(spPr, 'xfrm')) ?? found.map(t => readXfrm(path(t.sp, 'spPr', 'xfrm'))).find(Boolean) ?? null;
-      if (!box) continue;
+      if (!box) return;
       const style = kid(el, 'style');
       const refColor = (name: string) => { const ref = kid(style, name); return ref && num(ref.getAttribute('idx')) > 0 ? colorIn(ref, scope.ctx.theme) : undefined; };
       const ln = kid(spPr, 'ln');
@@ -365,23 +378,23 @@ async function walk(tree: Element, scope: Scope, transform: Transform) {
         line: lineFill ?? refColor('lnRef'), lineWidth: num(ln?.getAttribute('w'), 12700),
         text: textBody(kid(el, 'txBody'), levels, found.map(t => path(t.sp, 'txBody', 'bodyPr')), scope.ctx, fontColor),
       });
-      continue;
+      return;
     }
     if (el.localName === 'pic') {
       const ph = placeholderOf(el);
-      if (ph && scope.fromTemplate) continue;
+      if (ph && scope.fromTemplate) return;
       const found = ph ? findTemplate(ph, scope.layout, scope.master) : [];
       const box = readXfrm(path(el, 'spPr', 'xfrm')) ?? found.map(t => readXfrm(path(t.sp, 'spPr', 'xfrm'))).find(Boolean) ?? null;
-      if (!box) continue;
+      if (!box) return;
       const blipFill = kid(el, 'blipFill');
       const src = path(blipFill, 'srcRect');
       const crop = src ? (['l', 't', 'r', 'b'].map(side => num(src.getAttribute(side)) / 100000) as [number, number, number, number]) : undefined;
       scope.out.push({ kind: 'picture', box: transform(box), name, ...(await scope.ctx.pkg.image(scope.ctx.part, relId(kid(blipFill, 'blip'), 'embed'))), crop });
-      continue;
+      return;
     }
     if (el.localName === 'graphicFrame') {
       const box = readXfrm(kid(el, 'xfrm'));
-      if (!box) continue;
+      if (!box) return;
       const data = path(el, 'graphic', 'graphicData');
       const uri = data?.getAttribute('uri') ?? '';
       const table = kid(data, 'tbl');
@@ -492,8 +505,21 @@ export async function readPptx(data: ArrayBuffer | Uint8Array, toUrl: (data: Uin
   const slideParts = allParts.slice(0, MAX_SLIDES);
   const slides: Slide[] = [];
   for (const [index, part] of slideParts.entries()) {
+    try {
+      const slide = await drawSlide(pkg, part, index + 1, defaultStyle);
+      slides.push(slide ?? { number: index + 1, hidden: false, shapes: [], notes: '', layout: '', failed: true });
+    } catch {
+      // 슬라이드 하나를 그리지 못해도 나머지 슬라이드와 번호는 그대로 둔다.
+      slides.push({ number: index + 1, hidden: false, shapes: [], notes: '', layout: '', failed: true });
+    }
+  }
+  return { width, height, slides, urls: pkg.urls, total: allParts.length };
+}
+
+async function drawSlide(pkg: Package, part: string, number: number, defaultStyle: Element | null): Promise<Slide | null> {
+  {
     const doc = await pkg.doc(part);
-    if (!doc) continue;
+    if (!doc) return null;
     const layoutPart = await pkg.related(part, 'slideLayout');
     const layoutDoc = layoutPart ? await pkg.doc(layoutPart) : null;
     const masterPart = layoutPart ? await pkg.related(layoutPart, 'slideMaster') : null;
@@ -505,7 +531,8 @@ export async function readPptx(data: ArrayBuffer | Uint8Array, toUrl: (data: Uin
     const layout = templates(layoutDoc, layoutPart ?? ''), master = templates(masterDoc, masterPart ?? '');
     const txStyles = masterDoc?.getElementsByTagNameNS('*', 'txStyles')[0] ?? null;
     const out: Shape[] = [];
-    const base = { layout, master, txStyles, defaultStyle, out };
+    const skipped = { count: 0 };
+    const base = { layout, master, txStyles, defaultStyle, out, skipped };
     const showMaster = (d: Document | null) => d?.documentElement.getAttribute('showMasterSp') !== '0';
     // 장식 도형(로고·띠): 마스터 → 레이아웃 → 슬라이드 순으로 쌓는다.
     if (showMaster(doc) && showMaster(layoutDoc) && masterDoc && masterPart) {
@@ -521,8 +548,8 @@ export async function readPptx(data: ArrayBuffer | Uint8Array, toUrl: (data: Uin
     if (tree) await walk(tree, { ...base, ctx, fromTemplate: false }, identity);
     const bg = await background(doc, ctx) ?? (layoutPart ? await background(layoutDoc, { pkg, theme, part: layoutPart }) : undefined)
       ?? (masterPart ? await background(masterDoc, { pkg, theme, part: masterPart }) : undefined);
-    slides.push({ number: index + 1, hidden: doc.documentElement.getAttribute('show') === '0', background: bg?.color, backgroundImage: bg?.image,
-      shapes: out, notes: await notesText(pkg, part), layout: path(layoutDoc?.documentElement, 'cSld')?.getAttribute('name') ?? '' });
+    return { number, hidden: doc.documentElement.getAttribute('show') === '0', background: bg?.color, backgroundImage: bg?.image,
+      shapes: out, notes: await notesText(pkg, part), layout: path(layoutDoc?.documentElement, 'cSld')?.getAttribute('name') ?? '',
+      skipped: skipped.count || undefined };
   }
-  return { width, height, slides, urls: pkg.urls, total: allParts.length };
 }

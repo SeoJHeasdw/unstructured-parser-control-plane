@@ -2,7 +2,7 @@
 from importlib.util import find_spec
 
 from fastapi import APIRouter, Body, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from app.adapters.ocr import layout_ready
 from app.docling_models import missing_files
 from app.ocr_model import choose_method, load_ocr
@@ -144,6 +144,17 @@ def get_source_preview(doc_id: str, request: Request, sheet: str | None = Query(
         raise HTTPException(404, "문서를 찾을 수 없습니다.")
     except Conflict as exc:
         raise HTTPException(409, str(exc))
+
+@router.get("/{doc_id}/source-image")
+def get_source_image(doc_id: str, request: Request, frame: int = Query(1, ge=1, le=10_000)):
+    """그림 원본의 한 프레임을 PNG로(TIFF처럼 브라우저가 못 그리는 형식, 여러 쪽 그림). 헤더 X-Frame-Count에 전체 프레임 수."""
+    try:
+        data, total = request.app.state.documents.source_image(doc_id, frame)
+    except MissingDocument:
+        raise HTTPException(404, "문서를 찾을 수 없습니다.")
+    except Conflict as exc:
+        raise HTTPException(409, str(exc))
+    return Response(content=data, media_type="image/png", headers={"X-Frame-Count": str(total), "Cache-Control": "no-store"})
 
 @router.get("/{doc_id}/history", response_model=DocumentHistory)
 def get_history(doc_id: str, request: Request):
