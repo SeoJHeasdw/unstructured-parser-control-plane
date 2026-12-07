@@ -85,7 +85,7 @@ export default function ChunkBrowser({ source, detail, textField, onTextField, p
       </button>
       {applied && !optionsOpen && <span className="vdb-chip is-filter" data-tip={applied} data-tip-overflow={oneLine(applied, 48) === applied ? true : undefined}><code>{oneLine(applied, 48)}</code><button type="button" aria-label="조건 지우기" data-tip="조건 지우기" onClick={clearFilter}><X size={12} /></button></span>}
       <span className="vdb-toolbar-gap" />
-      <span className="vdb-range" aria-live="polite">{loading ? <LoaderCircle size={14} className="vdb-spin" aria-label="불러오는 중" /> : rows.length ? `${fmtCount(offset + 1)}–${fmtCount(end)}` : '0건'}{total !== null && <> / <b>{fmtCount(total)}</b>건</>}</span>
+      <span className="vdb-range" aria-live="polite">{loading ? <LoaderCircle size={14} className="ui-spin" aria-label="불러오는 중" /> : rows.length ? `${fmtCount(offset + 1)}–${fmtCount(end)}` : '0건'}{total !== null && <> / <b>{fmtCount(total)}</b>건</>}</span>
       <div className="vdb-pager">
         <button type="button" className="plain-icon" aria-label="첫 페이지" data-tip="첫 페이지" disabled={loading || offset === 0} onClick={() => setOffset(0)}><ChevronsLeft size={16} /></button>
         <button type="button" className="plain-icon" aria-label="이전 페이지" data-tip="이전 페이지" disabled={loading || offset === 0} onClick={() => setOffset(offset - pageSize)}><ChevronLeft size={16} /></button>

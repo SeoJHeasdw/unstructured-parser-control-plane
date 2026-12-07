@@ -388,7 +388,7 @@ export default function AgentActivity({ active = true, onNavigate }: { active?: 
       <span className="ag-source"><Bot size={16} aria-hidden="true" />서버의 <code>runtime/agent</code> 기록과 검수 요청</span>
       {checkedAt && <span className="ag-checked">마지막 확인 <time dateTime={checkedAt.toISOString()}>{clock.format(checkedAt)}</time> · 화면이 보일 때 10초마다 확인</span>}
       <button type="button" className="button-secondary ag-refresh" onClick={() => void load()} disabled={loading}>
-        {loading ? <LoaderCircle size={15} className="ag-spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}새로고침</button>
+        {loading ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}새로고침</button>
     </div>
     {error && activity && <div className="ag-message is-warn" role="alert"><TriangleAlert size={16} aria-hidden="true" /><span>마지막 조회 결과입니다. {error}</span>
       <button type="button" onClick={() => void load()} disabled={loading}>다시 시도</button></div>}

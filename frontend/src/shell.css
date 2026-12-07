@@ -118,7 +118,7 @@
 .shell-notice { border: 1px solid #dfe5fb; background: var(--accent-soft); border-radius: 10px; font-size: 13px; line-height: 1.5; }
 .shell-notice button { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 6px; background: none; color: inherit; }
 .shell-notice button:hover { background: #e0e6ff; }
-.shell-spinner { width: 23px; height: 23px; flex: none; border: 2px solid #dfe5fb; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+.shell-spinner { width: 23px; height: 23px; flex: none; border: 2px solid #dfe5fb; border-top-color: var(--accent); border-radius: 50%; }
 
 .workspace-intro {
   display: grid; position: relative; isolation: isolate; overflow: hidden;
@@ -305,7 +305,7 @@
 }
 @media (pointer:coarse) { :is(.shell-nav-item,.workspace-back,.example-nav a,.ee-btn,.condition-preset select,.review-modes button,.review-mobile-switch button) { min-height: 44px; } }
 @media (prefers-reduced-motion:reduce) {
-  :is(.shell-root,.ui-dialog,.ui-overlay), :is(.shell-root,.ui-dialog,.ui-overlay) *, :is(.shell-root,.ui-dialog,.ui-overlay) *::before, :is(.shell-root,.ui-dialog,.ui-overlay) *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+  :is(.shell-root,.ui-dialog,.ui-overlay), :is(.shell-root,.ui-dialog,.ui-overlay) *:not(.ui-spin), :is(.shell-root,.ui-dialog,.ui-overlay) *::before, :is(.shell-root,.ui-dialog,.ui-overlay) *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
 
 .shell-nav-rule { width:calc(100% - 16px); border:0; border-top:1px solid var(--rule); margin:10px auto; }

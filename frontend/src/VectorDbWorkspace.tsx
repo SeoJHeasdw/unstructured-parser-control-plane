@@ -191,7 +191,7 @@ function SourcePanel({ info, source, fallback, tree, busy, stale, tip, onSource,
           {info.sources.map(item => <button key={item.key} type="button" aria-pressed={source === item.key} disabled={!item.available} onClick={() => onSource(item.key)}>{item.label}</button>)}
         </div>}
         <button type="button" className="button-secondary vdb-refresh" aria-label="다시 불러오기" onClick={onRefresh} disabled={busy}>
-          <RefreshCw size={16} className={busy ? 'vdb-spin' : undefined} aria-hidden="true" /> 새로고침
+          <RefreshCw size={16} className={busy ? 'ui-spin' : undefined} aria-hidden="true" /> 새로고침
         </button>
       </div>
     </div>
@@ -260,13 +260,13 @@ function MilvusControl({ info, tip }: { info: SourcesInfo; tip: Tip }) {
       <i aria-hidden />{checking ? '연결 확인 중' : result ? (result.ok ? `연결됨 · ${result.latency_ms} ms` : '연결 확인 실패') : 'Milvus 설정됨'}
     </span>
     <button type="button" className="vdb-conn-check" onClick={run} disabled={checking}>
-      {checking ? <LoaderCircle size={16} className="vdb-spin" aria-hidden="true" /> : <PlugZap size={16} aria-hidden="true" />} 연결 확인
+      {checking ? <LoaderCircle size={16} className="ui-spin" aria-hidden="true" /> : <PlugZap size={16} aria-hidden="true" />} 연결 확인
     </button>
     {!checking && result && (!result.ok || result.db_found === false) && <span className="vdb-conn-result">{result.ok ? `설정한 데이터베이스 ${milvus.db}을(를) 찾을 수 없습니다.` : result.error ?? 'Milvus에 연결하지 못했습니다.'}</span>}
   </span>;
 }
 
-const Loading = ({ label }: { label: string }) => <p className="vdb-loading is-page" role="status"><LoaderCircle size={16} className="vdb-spin" aria-hidden /> {label}</p>;
+const Loading = ({ label }: { label: string }) => <p className="vdb-loading is-page" role="status"><LoaderCircle size={16} className="ui-spin" aria-hidden /> {label}</p>;
 
 function Problem({ title, message, onRetry }: { title: string; message: string; onRetry: () => void }) {
   return <div className="vdb-problem" role="alert">

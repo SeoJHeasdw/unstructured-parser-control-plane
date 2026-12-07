@@ -147,7 +147,7 @@ export default function ChunkBench({ active, requestedSource, onSourceChange }: 
     returnAction.current = null;
   }, [measureOpen, presetOpen, openColumn]);
   const empty = () => {
-    if (!ready) return <div className="cb-empty" role="status"><LoaderCircle className="cb-spin" size={24} aria-hidden="true" /><b>문서를 불러오는 중입니다</b></div>;
+    if (!ready) return <div className="cb-empty" role="status"><LoaderCircle className="ui-spin" size={24} aria-hidden="true" /><b>문서를 불러오는 중입니다</b></div>;
     if (requestedSource && !sourceKey) {
       const failure = requestedSource.startsWith('doc:') ? docsError : loadError;
       return <div className="cb-empty" role="alert"><FileText size={24}/><b>선택한 원문을 불러올 수 없습니다</b>
@@ -165,7 +165,7 @@ export default function ChunkBench({ active, requestedSource, onSourceChange }: 
     </div>;
     if (runError) return <div className="cb-empty" role="alert"><span className="cb-empty-icon is-error"><AlertCircle size={23} aria-hidden="true" /></span><b>문서를 나누지 못했습니다</b><p>{runError}</p>
       <button type="button" className="button-secondary cb-btn" onClick={refresh}>다시 나누기</button></div>;
-    return <div className="cb-empty" role="status"><LoaderCircle className="cb-spin" size={24} aria-hidden="true" /><b>선택한 문서를 나누는 중입니다</b><p>{chosen.length}개 전략의 결과를 계산하고 있어요.</p></div>;
+    return <div className="cb-empty" role="status"><LoaderCircle className="ui-spin" size={24} aria-hidden="true" /><b>선택한 문서를 나누는 중입니다</b><p>{chosen.length}개 전략의 결과를 계산하고 있어요.</p></div>;
   };
 
   return <div className="cb-root">
@@ -183,7 +183,7 @@ export default function ChunkBench({ active, requestedSource, onSourceChange }: 
       </div>
       <div className="cb-bar-actions">
         <button type="button" className="button-primary cb-btn" disabled={!runKey || running} onClick={refresh}>
-          <RefreshCw size={16} className={running ? 'cb-spin' : ''} aria-hidden="true" /> {running ? '나누는 중' : pending.length ? '임베딩 계산하고 나누기' : '나누기'}
+          <RefreshCw size={16} className={running ? 'ui-spin' : ''} aria-hidden="true" /> {running ? '나누는 중' : pending.length ? '임베딩 계산하고 나누기' : '나누기'}
         </button>
       </div>
       {Object.values(composition).some(count => count > 0) && <div className="cb-composition"><CompositionBar composition={composition} /></div>}

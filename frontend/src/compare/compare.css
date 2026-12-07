@@ -543,7 +543,6 @@ button.compare-line-no:hover { background: var(--pane-mark); }
   border: 0; border-radius: 6px; background: transparent; color: var(--ink-1); font: inherit; font-size: 12.5px; text-align: left; }
 .rc-list button:hover, .rc-list button[aria-current] { background: var(--accent-soft); }
 .rc-line-text { overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
-.rc-spin { animation: spin .8s linear infinite; }
 @container (max-width: 640px) { .rc-nav { position: relative; flex-basis: 100%; margin-left: 0; } .rc-list-anchor { position: static; } .rc-list { left: 0; right: 0; width: auto; } .rc-list button { grid-template-columns: max-content minmax(0, 1fr); } .rc-list .rc-where, .rc-list .rc-state { display: none; } }
 
 /* 추출 결과 칸: 빈 줄은 얇게(줄 번호는 숨김), 채우기 화면에서는 머리를 한 줄로 */

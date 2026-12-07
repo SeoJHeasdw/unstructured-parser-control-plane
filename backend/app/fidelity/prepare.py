@@ -290,34 +290,59 @@ def prepare_copy(source: Path, target: Path, extension: str, max_part_bytes: int
     return stats
 
 
-def workbook_run_symbols(path) -> dict[str, str]:
-    """글자 단위 기호 글꼴(rFont)이 섞인 문자열의 원문 → 바꾼 글. 원본 글자·원본 보기가 사본 보정과 같은 글을 보이게 한다."""
-    found: dict[str, str] = {}
+_X_PHONETIC = re.compile(r"<(?:\w+:)?rPh\b.*?</(?:\w+:)?rPh>", _FLAGS)  # 읽는 법 표기: openpyxl 칸 값에 들지 않는다
+_RUN_MARKS = ("rFont", "vertAlign")
+
+
+def _run_text(fragment: str) -> str | None:
+    """문자열(<si>·<is>)을 사본 보정(_x_run)과 같이 바꾼 글. 바뀐 글자가 없으면 None."""
+    body = _X_PHONETIC.sub("", fragment)
+    text = _texts(_X_RUN.sub(lambda m: _x_run(m, PrepareStats()), body))
+    return text if text != _texts(body) else None
+
+
+def workbook_run_cells(path, sheets: set[str] | None = None, max_part_bytes: int = 64 * 1024 * 1024) -> dict[str, dict[tuple[int, int], str]]:
+    """{시트: {(행, 열): 글}}: 글자 단위 서식(기호 글꼴·위/아래첨자)을 사본 보정과 같이 바꾼 칸.
+    openpyxl은 서식 조각을 이어 붙여(10⁶ → '106') 준다. 같은 평문의 다른 칸까지 바꾸지 않게 칸 위치로 짝짓는다."""
+    from app.xlsx_layout import cell_ref, sheet_parts
+    found: dict[str, dict[tuple[int, int], str]] = {}
     with zipfile.ZipFile(path) as archive:
-        for info in archive.infolist():
-            name = info.filename
-            if not re.fullmatch(r"xl/(sharedStrings[^/]*|worksheets/[^/]+)\.xml", name, re.I) or info.file_size > 64 * 1024 * 1024:
+        names = archive.namelist()
+        shared_part = next((name for name in names if re.fullmatch(r"xl/sharedStrings[^/]*\.xml", name, re.I)), None)
+        shared = (_read_part(archive, shared_part, max_part_bytes, lambda text: text) or "") if shared_part else ""
+        changed: dict[int, str] = {}
+        if any(mark in shared for mark in _RUN_MARKS):
+            for index, fragment in enumerate(_X_SI.findall(shared)):
+                if any(mark in fragment for mark in _RUN_MARKS) and (text := _run_text(fragment)) is not None:
+                    changed[index] = text
+        for title, part in sheet_parts(archive):
+            if sheets is not None and title not in sheets:
                 continue
-            data = archive.read(info)
-            if b"rFont" not in data:
+            data = _read_part(archive, part, max_part_bytes, lambda text: text)
+            if not data or (not changed and not any(mark in data for mark in _RUN_MARKS)):
                 continue
-            try:
-                text = data.decode("utf-8")
-            except UnicodeDecodeError:
-                continue
-            for fragment in re.findall(r"<(?:\w+:)?(?:si|is)\b[^>]*>.*?</(?:\w+:)?(?:si|is)>", text, _FLAGS):
-                fonts = [_attr(font, "val") for font in _X_FONT.findall(fragment)]
-                if not any(is_symbol_font(font) for font in fonts):
+            cells: dict[tuple[int, int], str] = {}
+            for match in _X_CELL.finditer(data):
+                body, attrs = match.group("body"), match.group("attrs")
+                ref = cell_ref(_attr(attrs, "r") or "")
+                if not body or not ref:
                     continue
-                mapped, count, missing = symbol_cell_text(fragment, "")
-                if count or missing:
-                    found[_texts(fragment)] = mapped
+                kind, text = _attr(attrs, "t"), None
+                if kind == "s" and changed:
+                    index = re.search(r"<(?:\w+:)?v>\s*(\d+)\s*</(?:\w+:)?v>", body)
+                    text = changed.get(int(index.group(1))) if index else None
+                elif kind == "inlineStr" and any(mark in body for mark in _RUN_MARKS):
+                    text = _run_text(body)
+                if text is not None:
+                    cells[ref] = text
+            if cells:
+                found[title] = cells
     return found
 
 
-def symbol_view(value: str, cell_font: str | None, run_symbols: dict[str, str]) -> str:
-    """칸에 보이는 글: 칸 글꼴이 기호 글꼴이면 그 글꼴로, 글자 단위 기호 글꼴 문자열이면 바꾼 글로."""
+def symbol_view(value: str, cell_font: str | None, run_text: str | None = None) -> str:
+    """칸에 보이는 글: 칸 글꼴이 기호 글꼴이면 그 글꼴로, 글자 단위 서식을 바꾼 칸(workbook_run_cells)이면 그 글로."""
     if is_symbol_font(cell_font):
         return map_symbol_font_text(cell_font, value)[0]
-    return run_symbols.get(value, value)
+    return run_text if run_text is not None else value
 

@@ -78,10 +78,7 @@
   .mw-config-missing, .mw-gateway .mw-message, .mw-list { margin-inline: 13px; }
   .mw-message time { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .mw-workspace .mw-spin, .mw-setup-arrow { animation: none; transition: none; } }
-.mw-workspace .mw-spin { animation: mw-rotate .9s linear infinite; }
-@keyframes mw-rotate { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .mw-workspace .mw-spin { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .mw-setup-arrow { animation: none; transition: none; } }
 
 /* ---------- 화면에서 편집 ---------- */
 .mw-gateway-head p { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

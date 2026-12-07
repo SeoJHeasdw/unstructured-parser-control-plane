@@ -42,7 +42,7 @@ export function CompareState({ icon: Icon = FileSearch, title, message, actions,
   icon?: LucideIcon; title: string; message?: string; actions?: ReactNode; tone?: 'neutral' | 'error' | 'loading';
 }) {
   return <section className={`panel compare-empty is-${tone}`} role={tone === 'error' ? 'alert' : tone === 'loading' ? 'status' : undefined}>
-    <span className="compare-empty-icon" aria-hidden="true">{tone === 'loading' ? <span className="shell-spinner" /> : <Icon size={24} />}</span>
+    <span className="compare-empty-icon" aria-hidden="true">{tone === 'loading' ? <span className="shell-spinner ui-spin" /> : <Icon size={24} />}</span>
     <div><h2>{title}</h2>{message && <p>{message}</p>}</div>
     {actions && <div className="compare-empty-actions">{actions}</div>}
   </section>;

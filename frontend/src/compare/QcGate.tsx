@@ -127,7 +127,7 @@ export function QcPanel({ doc, onCompare, onProcess, busy }: { doc: LiveDoc; onC
   const isCsv = doc.format.toUpperCase() === 'CSV';
   const alternatives = (contractReasons.find(reason => reason.code === 'delimiter_ambiguous')?.alternatives as string[] | undefined) ?? [];
   const used = contractReasons.find(reason => reason.code === 'delimiter_ambiguous')?.delimiter as string | undefined;
-  if (!current || (!data && !current.error)) return <section className="qc-panel" aria-label="자동 대조"><p className="qc-loading"><LoaderCircle size={14} className="live-spin" aria-hidden="true" />자동 대조 판정을 불러오는 중입니다.</p></section>;
+  if (!current || (!data && !current.error)) return <section className="qc-panel" aria-label="자동 대조"><p className="qc-loading"><LoaderCircle size={14} className="ui-spin" aria-hidden="true" />자동 대조 판정을 불러오는 중입니다.</p></section>;
   if (current.error || !gate) return <section className="qc-panel is-muted" aria-label="자동 대조"><p><ListChecks size={15} aria-hidden="true" />자동 대조 없음 · {current.error ?? '이 서버는 판정 상태를 보내지 않습니다.'}</p></section>;
   return <section className={`qc-panel is-${gate.state}`} aria-label="자동 대조 판정">
     <header>

@@ -160,7 +160,7 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
         {result && onNavigate && <WorkspaceLink className="lw-btn" to={{page:'chunking', doc:doc.id}} onNavigate={onNavigate}><Scissors size={16}/>{result.is_stale ? '이전 성공본 청킹' : '청킹 비교'}</WorkspaceLink>}
         {hasComparison && <button className="lw-btn is-compare" onClick={onCompare}><GitCompareArrows size={17} />원문과 대조</button>}
         {doc.status === 'unsupported' ? <a className="lw-btn" href="#detail-formats" onClick={() => { const node = document.querySelector<HTMLDetailsElement>('#detail-formats'); if (node) node.open = true; }}>지원 형식 보기</a> : replaceFile && failed ? <button className="lw-btn" onClick={onPickFile}>다른 파일 추가</button> : <button className={`lw-btn ${hasComparison ? '' : 'is-primary'}`} disabled={running || !!submittingId} onClick={() => onProcess()}>
-          {submitting || running ? <LoaderCircle size={16} className="live-spin" /> : doc.status === 'uploaded' ? <Play size={16} /> : <RefreshCw size={16} />}
+          {submitting || running ? <LoaderCircle size={16} className="ui-spin" /> : doc.status === 'uploaded' ? <Play size={16} /> : <RefreshCw size={16} />}
           {submitting ? '접수 중' : running ? '처리 중 / 대기' : doc.status === 'uploaded' ? '파싱 실행' : '다시 파싱 실행'}
         </button>}
       </div>

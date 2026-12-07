@@ -19,9 +19,6 @@
 .cb-root{color:var(--ink-1);min-width:0;padding-bottom:32px;font-variant-numeric:tabular-nums}
 .cb-btn{min-height:36px;padding:0 14px;font-size:13px}
 .cb-btn:disabled{opacity:.5;cursor:default}
-.cb-spin{animation:cb-spin 1s linear infinite}
-@keyframes cb-spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.cb-spin{animation:none}}
 
 /* 원문, 구성과 조작을 한 표면에 묶는다. */
 .cb-root { container-type: inline-size; }

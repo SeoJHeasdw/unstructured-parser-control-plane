@@ -214,7 +214,10 @@
 }
 :where(.button-secondary, .button-primary, .button-quiet, .lw-btn, .ee-btn, .cb-btn, .fi-button, .vdb-refresh):active:not(:disabled) { scale: .98; }
 :where(.plain-icon, .inventory-icon-button, .lw-icon-btn, .ln-icon, .ln-close, .pr-reload, .rb-icon, .ui-dialog-close):active:not(:disabled) { scale: .92; }
-/* 모션 감소: 포털로 뜨는 창까지 포함해 전환·반복 회전을 모두 끈다. */
+.ui-spin { animation: ui-spin 1s linear infinite; }
+@keyframes ui-spin { to { transform: rotate(360deg); } }
+/* Windows '애니메이션 효과' 끔·원격 데스크톱도 브라우저에는 모션 감소로 보인다: 진행 중 회전(.ui-spin)만 느리게 남긴다. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  *:not(.ui-spin), *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  .ui-spin { animation-duration: 2s; }
 }

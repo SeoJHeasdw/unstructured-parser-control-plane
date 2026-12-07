@@ -222,7 +222,7 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
   const otherRun = current?.runId && current.runId !== runId ? runs.find(run => run.run_id === current.runId) : undefined;
   const stale = !!data && (data.is_latest === false || (data.document_status !== undefined && data.document_status !== 'completed'));
   let status: ReactNode = null;
-  if (!verifyState || (!verifyState.data && !verifyState.error)) status = <span className="rc-muted"><LoaderCircle size={14} className="rc-spin" aria-hidden="true" />자동 대조 중</span>;
+  if (!verifyState || (!verifyState.data && !verifyState.error)) status = <span className="rc-muted"><LoaderCircle size={14} className="ui-spin" aria-hidden="true" />자동 대조 중</span>;
   else if (verifyState.error) status = <span className="rc-muted" data-tip={verifyState.error}>자동 대조 없음</span>;
   else if (summary) status = <span className="rc-muted" data-tip={`${data!.method}${data!.notes.length ? ' · ' + data!.notes.join(' / ') : ''}`}>
     원본 글자 {summary.coverage === null ? '—' : `${Math.round(summary.coverage * 1000) / 10}%`} 일치</span>;
@@ -262,7 +262,7 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
             </button></li>)}
             {!shown.length && !remaining && <li className="rc-empty">{filter === 'todo' ? '판정할 곳이 남지 않았습니다.' : '확인할 곳이 없습니다.'}</li>}
             {remaining > 0 && <li className="rc-more"><button type="button" onClick={() => void loadMore()} disabled={verifyState?.loadingMore}>
-              {verifyState?.loadingMore ? <LoaderCircle size={14} className="rc-spin" aria-hidden="true" /> : null}
+              {verifyState?.loadingMore ? <LoaderCircle size={14} className="ui-spin" aria-hidden="true" /> : null}
               <span>자동 대조 다음 {Math.min(PAGE, remaining).toLocaleString('ko-KR')}곳 더 보기</span><small>남은 {remaining.toLocaleString('ko-KR')}곳 · 우선순위 순</small></button></li>}
           </ul>}
         </div>
@@ -297,7 +297,7 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
         <button type="button" className={`rc-verdict is-memo${current.review?.comment ? ' has-note' : ''}`} aria-expanded={memo !== null} disabled={saving}
           data-tip={current.review?.comment ? '메모 있음 · 고치기' : '판정 이유를 적어 둡니다'}
           onClick={() => setMemo(memo === null ? current.review?.comment ?? '' : null)}><MessageSquare size={14} aria-hidden="true" />메모</button>
-        {saving && <LoaderCircle size={14} className="rc-spin" aria-label="저장 중" />}
+        {saving && <LoaderCircle size={14} className="ui-spin" aria-label="저장 중" />}
         <button type="button" className="rc-fold" aria-expanded={!folded} aria-controls="rc-detail-body" onClick={() => setFolded(!folded)}
           aria-label={folded ? '확인할 곳 내용 펼치기' : '확인할 곳 내용 접기'}
           data-tip={folded ? '원본·결과 글을 펼칩니다' : '원본·결과 글을 접어 아래 대조 칸을 넓힙니다'}>

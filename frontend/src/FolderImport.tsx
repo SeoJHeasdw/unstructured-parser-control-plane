@@ -142,7 +142,7 @@ export default function FolderImport({ onClose, onImported, onParse }: Props) {
  return <Modal open onClose={close} size="lg" flush initialFocus={searchRef} title="허용 폴더에서 가져오기"
   subtitle="콘솔 서버가 이 컴퓨터의 허용 폴더에서 직접 읽어 로컬 저장소에 복사합니다. 브라우저로 파일을 보내지 않으며 파싱은 따로 실행합니다."
   footer={<div className="fi-foot">
-   <span aria-live="polite">{importing ? <><LoaderCircle size={15} className="live-spin" aria-hidden="true"/>가져오는 중 · {importing.done}/{importing.total}</>
+   <span aria-live="polite">{importing ? <><LoaderCircle size={15} className="ui-spin" aria-hidden="true"/>가져오는 중 · {importing.done}/{importing.total}</>
      : selected.size ? <>선택 {selected.size.toLocaleString('ko-KR')}개 · {displaySize(totalBytes)}<button type="button" className="fi-link" onClick={() => setSelected(new Map())}>선택 해제</button></> : '가져올 파일을 고르세요.'}</span>
    <div>
     <button type="button" className="button-secondary" onClick={close} disabled={!!importing}>닫기</button>
@@ -198,7 +198,7 @@ export default function FolderImport({ onClose, onImported, onParse }: Props) {
        <FileState file={file} maxBytes={maxBytes}/>
       </label>;
      })}
-     {listLoading && !listing && <p className="fi-placeholder" role="status"><LoaderCircle size={16} className="live-spin" aria-hidden="true"/>폴더를 읽는 중입니다.</p>}
+     {listLoading && !listing && <p className="fi-placeholder" role="status"><LoaderCircle size={16} className="ui-spin" aria-hidden="true"/>폴더를 읽는 중입니다.</p>}
      {listing && !folders.length && !files.length && <p className="fi-placeholder">{needle ? '이름이 맞는 항목이 없습니다.' : '이 폴더에는 가져올 파일이 없습니다.'}</p>}
     </div>
    </>}

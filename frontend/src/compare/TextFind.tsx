@@ -208,7 +208,7 @@ export function TextFind({ lines, query, onQuery, onClose, inputRef, fromLine, p
   const current = server ? hits[originalIndex] : undefined;
   let originalStatus;
   if (!searchable) originalStatus = '–';
-  else if (server && !loaded?.data && !loaded?.error) originalStatus = <LoaderCircle size={13} className="rc-spin" aria-label="원본에서 찾는 중" />;
+  else if (server && !loaded?.data && !loaded?.error) originalStatus = <LoaderCircle size={13} className="ui-spin" aria-label="원본에서 찾는 중" />;
   else if (loaded?.error) originalStatus = <span data-tip={loaded.error}>찾을 수 없음</span>;
   else if (!originalTotal) originalStatus = '없음';
   else originalStatus = <>{originalIndex >= 0 ? count(originalIndex + 1) : '–'} / {count(originalTotal)}{loaded?.data?.more && originalTotal >= 10000 ? '+' : ''}곳</>;

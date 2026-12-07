@@ -89,11 +89,11 @@ export function StructurePanel({ doc, onInspected }: { doc: LiveDoc; onInspected
   return <section className="st-root" aria-label="문서 구조와 링크">
     <div className="st-head">
       <div><GitFork size={16} /><strong>구조 · 링크</strong>{structure && <small>{new Date(structure.inspected_at).toLocaleString('ko-KR', { hour12: false })} 분석</small>}</div>
-      <button className="live-primary st-run" onClick={() => void run()} disabled={running}>{running ? <LoaderCircle size={14} className="live-spin" /> : <ScanSearch size={14} />} {structure ? '다시 분석' : '구조 분석'}</button>
+      <button className="live-primary st-run" onClick={() => void run()} disabled={running}>{running ? <LoaderCircle size={14} className="ui-spin" /> : <ScanSearch size={14} />} {structure ? '다시 분석' : '구조 분석'}</button>
     </div>
     {error && <div className="st-error" role="alert"><TriangleAlert size={14} /> {error}</div>}
     {loadError && !error && <div className="st-empty">{loadError}</div>}
-    {loadError ? null : loading ? <div className="st-empty"><LoaderCircle size={15} className="live-spin" /> 분석 결과를 확인하는 중</div> : !structure ? <div className="st-empty">파일 안의 압축 항목·첨부·내장 개체와 다른 문서를 가리키는 링크·문서번호를 찾습니다. 원본은 바꾸지 않고 파싱과도 별개입니다.</div> : <>
+    {loadError ? null : loading ? <div className="st-empty"><LoaderCircle size={15} className="ui-spin" /> 분석 결과를 확인하는 중</div> : !structure ? <div className="st-empty">파일 안의 압축 항목·첨부·내장 개체와 다른 문서를 가리키는 링크·문서번호를 찾습니다. 원본은 바꾸지 않고 파싱과도 별개입니다.</div> : <>
       <div className="st-summary">
         <div><span>하위 문서</span><b>{s!.derived}</b></div>
         <div><span>최대 깊이</span><b>{s!.max_depth}</b></div>
@@ -153,7 +153,7 @@ export function StructureOverviewStrip({ onInspected }: { onInspected: () => voi
     <div><span>최대 깊이</span><b>{overview.max_depth}</b></div>
     <div><span>링크·참조 후보</span><b>{overview.links}</b></div>
     <div className={warn ? 'is-warn' : ''}><span>암호화·불일치·실패</span><b>{warn}</b></div>
-    <button className="live-secondary" onClick={() => void runAll()} disabled={!!progress || !documents.length}>{progress ? <><LoaderCircle size={14} className="live-spin" /> {progress.done}/{progress.total}</> : <><ScanSearch size={14} /> {documents.length}개 문서 구조 분석</>}</button>
+    <button className="live-secondary" onClick={() => void runAll()} disabled={!!progress || !documents.length}>{progress ? <><LoaderCircle size={14} className="ui-spin" /> {progress.done}/{progress.total}</> : <><ScanSearch size={14} /> {documents.length}개 문서 구조 분석</>}</button>
     {outcome && <p role="status">{outcome}</p>}
   </div>;
 }

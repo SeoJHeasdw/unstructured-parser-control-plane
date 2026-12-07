@@ -492,7 +492,7 @@ def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY) 
                     wanted.setdefault(ref[0], set()).update(ref[1])
     found: dict[tuple[str, str], object] = {}
     from app.xlsx_controls import cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
-    from app.fidelity.prepare import symbol_view, workbook_run_symbols
+    from app.fidelity.prepare import symbol_view, workbook_run_cells
     from app.xlsx_format import display as _shown
     from app.xlsx_layout import describe_ranges, read_layouts
     layouts = read_layouts(path)
@@ -504,9 +504,9 @@ def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY) 
         notes.append("체크박스·옵션 단추·글상자를 읽지 못해 그 칸의 선택 상태와 글상자는 대조하지 않았습니다.")
     in_cell = cell_checkboxes(layouts)
     try:
-        run_symbols = workbook_run_symbols(path)
-    except Exception:  # noqa: BLE001 — 기호 글꼴 표기는 보조 후보다
-        run_symbols = {}
+        run_texts = workbook_run_cells(path)
+    except Exception:  # noqa: BLE001 — 기호 글꼴·첨자 표기는 보조 후보다
+        run_texts = {}
     try:
         book = load_workbook(path, read_only=True, data_only=True, keep_links=False)
     except Exception as exc:  # noqa: BLE001 — 손상·암호 통합문서
@@ -557,9 +557,9 @@ def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY) 
                             font = cell.font.name
                         except Exception:  # noqa: BLE001 — 서식 정보가 없는 칸
                             font = None
-                        seen = symbol_view(value, font, run_symbols)
+                        seen = symbol_view(value, font, run_texts.get(title, {}).get((cell.row, cell.column)))
                         if seen != value:
-                            texts = [seen, *texts]  # 화면 글자(기호 글꼴)를 먼저, 저장된 글자는 후보로
+                            texts = [seen, *texts]  # 화면 글자(기호 글꼴·첨자)를 먼저, 저장된 글자는 후보로
                     shown = _shown(value, getattr(cell, "number_format", None))
                     if shown is not None:
                         texts = [shown, *(text for text in texts if text != shown)]  # 화면 표기(00047·0.00 bar)를 먼저

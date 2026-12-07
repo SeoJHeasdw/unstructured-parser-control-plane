@@ -388,8 +388,8 @@ export default function LiveWorkspace({ active = true, route, onRoute, onFamily,
   {actionError && <div className="lw-message is-error" role="alert"><CircleAlert size={17}/><span>{actionError}</span><button aria-label="오류 닫기" onClick={() => setActionError('')}>×</button></div>}
   {!!failedFiles.length && <div className="lw-message is-error" role="alert"><CircleAlert size={17}/><div><strong>{failedFiles.length}개 파일 저장 실패</strong><ul>{failedFiles.map(({file, reason}, i) => <li key={i}>{file.name} · {reason}</li>)}</ul><button onClick={() => void upload(failedFiles.map(f => f.file))}>실패한 파일만 다시 저장</button></div></div>}
   {pollExhausted && <div className="lw-message is-warning" role="status"><Clock3 size={17}/><span>자동 상태 확인이 멈췄습니다.</span><button onClick={() => void refresh(true)}>상태 새로고침</button></div>}
-  {bulkProcessing && <div className="lw-progress" role="status"><LoaderCircle size={16} className="live-spin"/>가져온 문서의 파싱을 접수하는 중입니다.</div>}
-  {uploading && <div className="lw-progress" role="status"><LoaderCircle size={16} className="live-spin"/>파일 저장 중 · {uploadProgress.done}/{uploadProgress.total}<progress aria-label="파일 업로드 진행률" value={uploadProgress.done} max={uploadProgress.total}/></div>}
+  {bulkProcessing && <div className="lw-progress" role="status"><LoaderCircle size={16} className="ui-spin"/>가져온 문서의 파싱을 접수하는 중입니다.</div>}
+  {uploading && <div className="lw-progress" role="status"><LoaderCircle size={16} className="ui-spin"/>파일 저장 중 · {uploadProgress.done}/{uploadProgress.total}<progress aria-label="파일 업로드 진행률" value={uploadProgress.done} max={uploadProgress.total}/></div>}
   {listError && (documents.length > 0 || current) && <div className="lw-message is-warning" role="alert"><CircleAlert size={17}/><span>마지막 조회 결과입니다. {listError}</span><button onClick={() => void refresh(true)}>다시 시도</button></div>}
   {!selectedId && <section className="lw-inbox" aria-labelledby="lw-inbox-title">
     <header className="lw-inbox-head">
@@ -439,7 +439,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onFamily,
              <time dateTime={doc.updated_at}>{displayDate(doc.updated_at)}</time>
            </a></li>)}</ul>
            {remaining > 0 && !legacy && <div className="lw-more"><button className="lw-btn" onClick={() => void loadMore()} disabled={loadingMore || !listMeta.next}>
-             {loadingMore && <LoaderCircle size={16} className="live-spin" />}{Math.min(PAGE, remaining).toLocaleString('ko-KR')}개 더 보기<small>남은 {remaining.toLocaleString('ko-KR')}개</small></button></div>}
+             {loadingMore && <LoaderCircle size={16} className="ui-spin" />}{Math.min(PAGE, remaining).toLocaleString('ko-KR')}개 더 보기<small>남은 {remaining.toLocaleString('ko-KR')}개</small></button></div>}
          </>}
       </div>
     </div>

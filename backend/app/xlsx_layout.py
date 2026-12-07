@@ -91,7 +91,7 @@ def _checkbox_styles(archive: zipfile.ZipFile, names: set[str]) -> set[int]:
     return found
 
 
-def _sheet_parts(archive: zipfile.ZipFile) -> list[tuple[str, str]]:
+def sheet_parts(archive: zipfile.ZipFile) -> list[tuple[str, str]]:
     workbook = _part(archive, "xl/workbook.xml")
     if workbook is None:
         return []
@@ -198,7 +198,7 @@ def read_layouts(path, sheets: set[str] | None = None) -> dict[str, SheetLayout]
     with archive:
         names = set(archive.namelist())
         styles = _checkbox_styles(archive, names)
-        for title, part in _sheet_parts(archive):
+        for title, part in sheet_parts(archive):
             if (sheets is not None and title not in sheets) or part not in names:
                 continue
             info = archive.getinfo(part)

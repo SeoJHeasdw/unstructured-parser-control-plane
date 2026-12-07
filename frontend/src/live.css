@@ -147,8 +147,6 @@
 .lw-timeline time { flex: none; color: var(--lw-muted); font-size: 13px; }
 .lw-progress { color: var(--accent); background: var(--accent-soft); align-items: center; }
 .lw-progress progress { accent-color: var(--accent); }
-.live-spin { animation: live-rotation 1s linear infinite; }
-@keyframes live-rotation { to { transform: rotate(360deg); } }
 @media (hover:hover) and (pointer:fine) {
   .lw-row:hover,.lw-icon-btn:hover,.lw-btn:hover:not(:disabled) { background-color: #f1f4f6; }
   .lw-row:hover .lw-file-copy strong,.lw-back:hover { text-decoration: underline; }
@@ -180,7 +178,7 @@
   .lw-tools input,.lw-tools select { font-size: 16px; }
 }
 @media (prefers-reduced-motion:reduce) {
-  .lw-workspace *, .lw-workspace *::before, .lw-workspace *::after { animation: none !important; transition: none !important; }
+  .lw-workspace *:not(.ui-spin), .lw-workspace *::before, .lw-workspace *::after { animation: none !important; transition: none !important; }
 }
 
 .lw-history { padding: 16px 20px; overflow-wrap: anywhere; }

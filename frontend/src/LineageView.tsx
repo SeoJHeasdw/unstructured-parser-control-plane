@@ -126,7 +126,7 @@ function LineageScreen({ active, onOpenLive, documentId }: { active: boolean; do
       </div>
     </div>;
   } else if (!data) {
-    body = <div className="panel ln-state-panel" role="status"><span className="ln-state-icon"><span className="shell-spinner" aria-hidden="true" /></span><div><h2>문서 계보를 불러오는 중입니다</h2><p>{source === 'example' ? '예시 데이터로 판과 관계를 계산하고 있습니다.' : '올린 파일과 구조 분석 결과로 판과 관계를 계산하고 있습니다.'}</p></div></div>;
+    body = <div className="panel ln-state-panel" role="status"><span className="ln-state-icon"><span className="shell-spinner ui-spin" aria-hidden="true" /></span><div><h2>문서 계보를 불러오는 중입니다</h2><p>{source === 'example' ? '예시 데이터로 판과 관계를 계산하고 있습니다.' : '올린 파일과 구조 분석 결과로 판과 관계를 계산하고 있습니다.'}</p></div></div>;
   } else if (!data.families.length) {
     body = <div className="panel ln-state-panel">
       <span className="ln-state-icon"><FolderOpen size={22} aria-hidden="true" /></span>

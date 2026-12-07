@@ -51,8 +51,6 @@
 .vdb-pages { gap: 19px; border-bottom: 1px solid var(--rule); }
 .vdb-pages .ui-tab { gap: 7px; min-height: 43px; padding-inline: 4px; }
 .vdb-shell > .ui-tabpanel { padding-top: 16px; }
-.vdb-spin { animation: vdb-rotate .95s linear infinite; }
-@keyframes vdb-rotate { to { transform: rotate(360deg); } }
 
 /* 컬렉션 브라우저 */
 .vdb-main{display:grid;grid-template-columns:clamp(226px,20vw,284px) minmax(0,1fr);gap:14px;align-items:start}
@@ -415,7 +413,7 @@ button.vdb-tile.is-muted:hover{background:var(--surface-2)}
   .vdb-vec-stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .vdb-spin, .vdb-ti-chev svg, .vdb-tile { animation: none; transition: none; }
+  .vdb-ti-chev svg, .vdb-tile { animation: none; transition: none; }
 }
 
 .vdb-options, .vdb-disc-body, .vdb-doc-pick { animation: ui-enter-down .18s var(--ease-out); }

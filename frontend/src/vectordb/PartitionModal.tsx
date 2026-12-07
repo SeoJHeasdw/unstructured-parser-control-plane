@@ -53,7 +53,7 @@ export default function PartitionModal({ source, part, onClose }: { source: Sour
 
   return <Modal open onClose={onClose} size="xl" flush title={part.partition} subtitle={subtitle} tabs={tabs} extra={<span className="ui-pill is-accent">{source === 'example' ? '예시 데이터' : 'Milvus 데이터'}</span>}>
     {detailError ? <div className="vdb-pop is-pad"><div className="vdb-problem" role="alert"><TriangleAlert size={18} aria-hidden="true" /><div><strong>컬렉션을 읽을 수 없습니다</strong><p>{detailError}</p></div><button className="button-secondary" type="button" onClick={() => setRetry(value => value + 1)}><RefreshCw size={15} aria-hidden="true" /> 다시 시도</button></div></div>
-      : !detail ? <div className="vdb-pop is-pad"><p className="vdb-loading"><LoaderCircle size={16} className="vdb-spin" aria-hidden /> 컬렉션 정보를 불러오는 중</p></div>
+      : !detail ? <div className="vdb-pop is-pad"><p className="vdb-loading"><LoaderCircle size={16} className="ui-spin" aria-hidden /> 컬렉션 정보를 불러오는 중</p></div>
         : <>
           <div className="vdb-tabbody" hidden={tab !== 'chunks'}>
             <ChunkTab source={source} target={target} part={part} detail={detail} stack={stack} onPick={pickChunk} onNavigate={navigate}
@@ -122,7 +122,7 @@ function ChunkTab({ source, target, part, detail, stack, onPick, onNavigate, onB
     </div>
     <div ref={paneRef} tabIndex={-1} className="vdb-pane" aria-label="청크 상세">
       {top ? <DetailPane source={source} detail={detail} textField={null} stack={stack} onBack={onBack} onNavigate={onNavigate} showPartition={false} />
-        : loading ? <p className="vdb-loading"><LoaderCircle size={16} className="vdb-spin" aria-hidden /> 청크를 불러오는 중</p> : null}
+        : loading ? <p className="vdb-loading"><LoaderCircle size={16} className="ui-spin" aria-hidden /> 청크를 불러오는 중</p> : null}
     </div>
   </div>;
 }
@@ -168,7 +168,7 @@ function DocTab({ source, target, part, detail, doc, onDoc, onOpenChunk, paneRef
   const current = docs?.find(d => d.value === doc) ?? null;
   return <div className="ui-split vdb-pop">
     <div className="vdb-plist">
-      {!docs ? <p className="vdb-loading is-pad"><LoaderCircle size={14} className="vdb-spin" aria-hidden /> 문서를 모으는 중</p>
+      {!docs ? <p className="vdb-loading is-pad"><LoaderCircle size={14} className="ui-spin" aria-hidden /> 문서를 모으는 중</p>
         : <ListBox<DocCount> label="문서 목록" items={docs} getKey={d => d.value} value={doc} onChange={onDoc}
           render={d => <div className="vdb-opt is-doc"><b>{d.value}</b><span className="ui-num">{fmtCount(d.count)}</span></div>} />}
       {docs && <div className="vdb-plist-foot"><span className="ui-num">문서 {fmtCount(docs.length)}개{scanned.truncated ? ` · 앞 ${fmtCount(scanned.rows)}개 청크에서 찾음` : ''}</span></div>}

@@ -37,7 +37,7 @@ const normalizeListing = (body: Partial<Listing>): Listing => ({ connections: bo
 
 function GatewayStatus({ configured, pending, result, okLabel = '응답 확인' }: { configured: boolean; pending?: Operation; result?: Outcome; okLabel?: string }) {
   if (!configured) return <span className="ui-pill mw-chip">미설정</span>;
-  if (pending === 'test') return <span className="ui-pill is-accent mw-chip"><LoaderCircle size={13} className="mw-spin" aria-hidden="true" /> 확인 중</span>;
+  if (pending === 'test') return <span className="ui-pill is-accent mw-chip"><LoaderCircle size={13} className="ui-spin" aria-hidden="true" /> 확인 중</span>;
   if (!result) return <span className="ui-pill mw-chip"><Clock size={13} aria-hidden="true" /> 확인 전</span>;
   return <span className={`ui-pill mw-chip ${result.ok ? 'is-ok' : 'is-bad'}`}>
     {result.ok ? <CircleCheck size={13} aria-hidden="true" /> : <CircleX size={13} aria-hidden="true" />}
@@ -182,10 +182,10 @@ export default function ModelWorkspace() {
       <div className="mw-gateway-actions">
         {conn.configured ? <>
           <button className="button-primary" disabled={!canRun} onClick={() => void run(conn.key, 'test', `/api/models/${conn.key}/test`)}>
-            {running === 'test' ? <LoaderCircle size={16} className="mw-spin" aria-hidden="true" /> : <PlugZap size={16} aria-hidden="true" />}{running === 'test' ? '응답 확인 중' : '연결 확인'}
+            {running === 'test' ? <LoaderCircle size={16} className="ui-spin" aria-hidden="true" /> : <PlugZap size={16} aria-hidden="true" />}{running === 'test' ? '응답 확인 중' : '연결 확인'}
           </button>
           <button className="button-secondary" disabled={!canRun} onClick={() => void run(conn.key, 'list', `/api/models/${conn.key}/models`)}>
-            {running === 'list' ? <LoaderCircle size={16} className="mw-spin" aria-hidden="true" /> : <ListTree size={16} aria-hidden="true" />}{running === 'list' ? '목록 조회 중' : '모델 목록 조회'}
+            {running === 'list' ? <LoaderCircle size={16} className="ui-spin" aria-hidden="true" /> : <ListTree size={16} aria-hidden="true" />}{running === 'list' ? '목록 조회 중' : '모델 목록 조회'}
           </button>
           <button className="button-quiet mw-edit" disabled={blocked} onClick={() => editChat(conn)}><Pencil size={15} aria-hidden="true" />설정 편집</button>
         </> : <>
@@ -226,7 +226,7 @@ export default function ModelWorkspace() {
           {conn.models.length > 1 && <select className="mw-model-pick" aria-label="확인할 임베딩 모델" value={model} onChange={event => setEmbedModel(event.target.value)}>
             {conn.models.map(id => <option key={id} value={id}>{id}</option>)}</select>}
           <button className="button-primary" disabled={!canRun} onClick={() => void run('embedding', 'test', '/api/models/embedding/test', { model })}>
-            {running === 'test' ? <LoaderCircle size={16} className="mw-spin" aria-hidden="true" /> : <PlugZap size={16} aria-hidden="true" />}{running === 'test' ? '임베딩 확인 중' : '임베딩 확인'}
+            {running === 'test' ? <LoaderCircle size={16} className="ui-spin" aria-hidden="true" /> : <PlugZap size={16} aria-hidden="true" />}{running === 'test' ? '임베딩 확인 중' : '임베딩 확인'}
           </button>
           <button className="button-secondary" disabled={!conn.configured || !!running || blocked} onClick={() => void run('embedding', 'list', '/api/models/embedding/models')}>
             <ListTree size={16} aria-hidden="true" />모델 목록 조회
@@ -272,7 +272,7 @@ export default function ModelWorkspace() {
       <div className="mw-gateway-actions">
         {conn.configured ? <>
           <button className="button-primary" disabled={!canRun} onClick={() => void run('ocr', 'test', '/api/models/ocr/test')}>
-            {running === 'test' ? <LoaderCircle size={16} className="mw-spin" aria-hidden="true" /> : <PlugZap size={16} aria-hidden="true" />}{running === 'test' ? 'OCR 확인 중' : 'OCR 확인'}
+            {running === 'test' ? <LoaderCircle size={16} className="ui-spin" aria-hidden="true" /> : <PlugZap size={16} aria-hidden="true" />}{running === 'test' ? 'OCR 확인 중' : 'OCR 확인'}
           </button>
           <button className="button-quiet mw-edit" disabled={blocked} onClick={edit}><Pencil size={15} aria-hidden="true" />설정 편집</button>
         </> : <button className="button-primary" disabled={blocked} onClick={edit}><Pencil size={16} aria-hidden="true" />연결 설정</button>}
@@ -297,13 +297,13 @@ export default function ModelWorkspace() {
       <div className="mw-overview-actions">
         {listing && !loadError && <span className="ui-pill is-accent"><b className="ui-num">{configured}/{chats.length}</b> 생성 모델 설정됨</span>}
         <button className="button-secondary" onClick={() => setReload(value => value + 1)} disabled={reloadBusy}>
-          <RefreshCw size={16} className={loading ? 'mw-spin' : undefined} aria-hidden="true" /> 다시 읽기
+          <RefreshCw size={16} className={loading ? 'ui-spin' : undefined} aria-hidden="true" /> 다시 읽기
         </button>
       </div>
     </section>
     {notice && <div className="mw-notice" role="status"><CheckIcon size={16} aria-hidden="true" /><span>{notice}</span>
       <button className="plain-icon" aria-label="안내 닫기" data-tip="닫기" onClick={() => setNotice('')}><X size={15} /></button></div>}
-    {loading && !listing && <div className="mw-state" role="status"><LoaderCircle size={20} className="mw-spin" aria-hidden="true" /> 설정 불러오는 중</div>}
+    {loading && !listing && <div className="mw-state" role="status"><LoaderCircle size={20} className="ui-spin" aria-hidden="true" /> 설정 불러오는 중</div>}
     {loadError && <div className="mw-message is-bad mw-load-error" role="alert">
       <TriangleAlert size={18} aria-hidden="true" /><div><strong>모델 설정을 확인할 수 없습니다</strong><span>{loadError}</span></div>
       <button className="button-secondary" onClick={() => setReload(value => value + 1)} disabled={reloadBusy}>다시 시도</button>
@@ -372,7 +372,7 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
       {value.saved && <button type="button" className="button-quiet mw-forget" disabled={!!busy} onClick={() => void forget()}
         data-tip="화면에서 저장한 값을 지우고 서버의 .env 값을 씁니다."><RotateCcw size={14} aria-hidden="true" />.env 값으로 되돌리기</button>}
       <button type="button" className="button-secondary" disabled={!canCheck || !!busy} onClick={() => void test()}>
-        {busy === 'test' ? <LoaderCircle size={15} className="mw-spin" aria-hidden="true" /> : <PlugZap size={15} aria-hidden="true" />}저장 전 확인</button>
+        {busy === 'test' ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <PlugZap size={15} aria-hidden="true" />}저장 전 확인</button>
       <button type="button" className="button-quiet" onClick={onClose}>취소</button>
       <button type="button" className="button-primary" disabled={!!busy} onClick={() => void save()}>{busy === 'save' ? '저장 중' : '저장'}</button>
     </>}>
@@ -410,7 +410,7 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
       </details>}
       <div className="mw-pick">
         <button type="button" className="button-quiet" disabled={!draft.base_url.trim() || !!busy} onClick={() => void list()}>
-          {busy === 'list' ? <LoaderCircle size={15} className="mw-spin" aria-hidden="true" /> : <ListTree size={15} aria-hidden="true" />}게이트웨이 모델 목록 불러오기</button>
+          {busy === 'list' ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <ListTree size={15} aria-hidden="true" />}게이트웨이 모델 목록 불러오기</button>
         {listed && (listed.ok ? (listed.models?.length ? <ul className="mw-pick-list" aria-label="불러온 모델">
           {listed.models.map(id => { const on = embed ? draft.models.includes(id) : draft.model_id === id; return <li key={id}>
             <button type="button" aria-pressed={on} onClick={() => toggleModel(id)}>{on ? <CheckIcon size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}<code>{id}</code></button></li>; })}

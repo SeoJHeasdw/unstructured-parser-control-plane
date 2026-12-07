@@ -313,3 +313,20 @@ def test_corpus_pdf_text_layer_is_read_per_page(name):
     source = read_source(path, "PDF", Settings(runtime_dir=path.parent))
     assert [unit.page for unit in source.units] == list(range(1, len(source.units) + 1))
     assert source.units[0].lines[0].ref == "1쪽 1줄" and all(unit.kind == "text" for unit in source.units)
+
+
+def test_rule_key_covers_every_module_the_source_text_and_comparison_call():
+    """규칙 키는 원본 글자·대조가 부르는 모듈을 모두 본다: 그 파일만 고친 업데이트도 기존 문서를 다시 대조하게.
+    새 import는 규칙 모듈에 넣거나 아래 예외(파서·OCR 호출, 타입·설정)에 이유와 함께 둔다."""
+    import ast
+    from pathlib import Path
+    exempt = {"adapters/base.py", "config.py", "models.py",  # 오류·결과 타입, 설정
+              "adapters/pdf_text.py", "adapters/docling.py", "adapters/ocr.py", "ocr_model.py", "fidelity/pictures.py",  # 파서·OCR 호출
+              "structure.py", "vba.py"}  # 형식 판별 보조(대조는 저장된 형식으로 읽는다)
+    root = Path(qc.__file__).parent
+    for name in qc._RULE_MODULES:
+        for node in ast.walk(ast.parse((root / name).read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("app."):
+                base = node.module[4:].replace(".", "/")
+                target = f"{base}.py" if (root / f"{base}.py").is_file() else f"{base}/__init__.py"
+                assert target in qc._RULE_MODULES or target in exempt, f"{name} → {target}"

@@ -31,7 +31,7 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
             title = sheet or sheets[0]
             first_row, first_col = max(1, row - 3), max(1, column - 2)
             last_row, last_col = min(1_048_576, row + 8), min(16_384, column + 4)
-            from app.fidelity.prepare import symbol_view, workbook_run_symbols
+            from app.fidelity.prepare import symbol_view, workbook_run_cells
             from app.xlsx_format import display
             from app.xlsx_layout import SheetLayout, read_layouts
             try:
@@ -40,9 +40,9 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                 known = None
             layout = known or SheetLayout()
             try:
-                run_symbols = workbook_run_symbols(path)
-            except Exception:  # noqa: BLE001 — 기호 글꼴 표기는 보조다
-                run_symbols = {}
+                run_texts = workbook_run_cells(path, {title}).get(title, {})
+            except Exception:  # noqa: BLE001 — 기호 글꼴·첨자 표기는 보조다
+                run_texts = {}
             values = book[title].iter_rows(min_row=first_row, max_row=last_row, min_col=first_col, max_col=last_col)
             rows, cut = [], []
             for r, cells in enumerate(values):
@@ -56,7 +56,7 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                             font = item.font.name
                         except Exception:  # noqa: BLE001 — 서식이 없는 칸
                             font = None
-                        text = symbol_view(value, font, run_symbols)
+                        text = symbol_view(value, font, run_texts.get((first_row + r, first_col + c)))
                     elif value is not None:
                         text = display(value, getattr(item, "number_format", None)) or str(value)
                     else:
