@@ -87,7 +87,8 @@ def chart_lines(archive: zipfile.ZipFile, slide: str) -> list[str]:
 
 # ---------------------------------------------------------------- 가려진 도형
 
-def _box(xfrm) -> tuple[float, float, float, float] | None:
+def _box(xfrm, turn: bool = True) -> tuple[float, float, float, float] | None:
+    """xfrm 상자(EMU). turn이면 90°·270° 회전을 반영한 화면 상자, 아니면 회전 전 상자(파서가 남기는 도형 위치)."""
     if xfrm is None:
         return None
     off, ext = xfrm.find(q("a", "off")), xfrm.find(q("a", "ext"))
@@ -96,7 +97,7 @@ def _box(xfrm) -> tuple[float, float, float, float] | None:
         w, h = float(ext.get("cx")), float(ext.get("cy"))
     except (AttributeError, TypeError, ValueError):
         return None
-    if int(xfrm.get("rot", "0") or 0) // 60000 % 180 == 90:  # 90°·270° 회전은 가운데를 축으로 가로세로가 바뀐다
+    if turn and int(xfrm.get("rot", "0") or 0) // 60000 % 180 == 90:  # 90°·270° 회전은 가운데를 축으로 가로세로가 바뀐다
         cx, cy = x + w / 2, y + h / 2
         x, y, w, h = cx - h / 2, cy - w / 2, h, w
     return x, y, x + w, y + h
@@ -137,22 +138,77 @@ def _area(box) -> float:
     return max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
 
 
-def _overlap(a, b) -> float:
-    return _area((max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])))
+def _inside(a, b) -> tuple[float, float, float, float]:
+    return max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
 
 
-def _walk(tree, mapper, items: list) -> None:
+def _full(region) -> float:
+    return 1.0
+
+
+OPAQUE_ALPHA = 250  # 이 알파 이상인 그림 화소는 아래 글자를 가린다
+_MAX_PICTURE_BYTES = 20 * 1024 * 1024
+_MAX_PICTURE_PIXELS = 25_000_000
+
+
+def _alpha_channel(data: bytes):
+    """그림의 알파 채널(L) 또는 None(투명한 화소가 없거나 읽지 못함 → 불투명으로 본다)."""
+    import io
+    from PIL import Image
+    try:
+        image = Image.open(io.BytesIO(data))
+        if image.width * image.height > _MAX_PICTURE_PIXELS:
+            return None
+        if image.mode not in ("RGBA", "LA", "PA") and "transparency" not in image.info:
+            return None
+        alpha = image.convert("RGBA").getchannel("A")
+    except Exception:  # noqa: BLE001 — EMF·WMF 등 PIL이 못 여는 그림
+        return None
+    low, _ = alpha.getextrema()
+    return None if low >= OPAQUE_ALPHA else alpha
+
+
+def _picture_opacity(el, box, picture):
+    """그림이 덮는 정도: 영역(슬라이드 좌표) → 그 안의 불투명한 화소 비율. 그림 전체를 투명하게 둔 그림(alphaModFix)은 None."""
+    blip = el.find(f".//{q('a', 'blip')}")
+    if blip is None:
+        return _full
+    mod = blip.find(q("a", "alphaModFix"))
+    if mod is not None and int(mod.get("amt", "100000") or 100000) < 100000:
+        return None
+    alpha = picture(blip.get(q("r", "embed"))) if picture else None
+    if alpha is None:
+        return _full
+    crop = el.find(f".//{q('a', 'srcRect')}")
+    cut = [int(crop.get(side, "0") or 0) / 100000 if crop is not None else 0.0 for side in ("l", "t", "r", "b")]
+    width, height = alpha.size
+    left, top = cut[0] * width, cut[1] * height
+    shown_w, shown_h = max(1.0, (1 - cut[0] - cut[2]) * width), max(1.0, (1 - cut[1] - cut[3]) * height)
+
+    def opacity(region) -> float:
+        span_w, span_h = max(box[2] - box[0], 1.0), max(box[3] - box[1], 1.0)
+        x0 = int(left + (region[0] - box[0]) / span_w * shown_w)
+        y0 = int(top + (region[1] - box[1]) / span_h * shown_h)
+        x1 = max(x0 + 1, int(left + (region[2] - box[0]) / span_w * shown_w + 0.999))
+        y1 = max(y0 + 1, int(top + (region[3] - box[1]) / span_h * shown_h + 0.999))
+        counts = alpha.crop((max(0, x0), max(0, y0), min(width, x1), min(height, y1))).histogram()
+        return sum(counts[OPAQUE_ALPHA:]) / max(1, sum(counts))
+    return opacity
+
+
+def _walk(tree, mapper, items: list, picture=None) -> None:
     for el in tree:
         tag = el.tag
         if tag == q("mc", "AlternateContent"):
             branch = el.find(q("mc", "Choice"))
             if branch is not None:
-                _walk(branch, mapper, items)
+                _walk(branch, mapper, items, picture)
         elif tag == q("p", "grpSp"):
-            _walk(el, _mapper(el.find(f"{q('p', 'grpSpPr')}/{q('a', 'xfrm')}"), mapper), items)
+            _walk(el, _mapper(el.find(f"{q('p', 'grpSpPr')}/{q('a', 'xfrm')}"), mapper), items, picture)
         elif tag in (q("p", "sp"), q("p", "pic")):
             props = el.find(q("p", "spPr"))
-            box = _box(props.find(q("a", "xfrm")) if props is not None else None)
+            xfrm = props.find(q("a", "xfrm")) if props is not None else None
+            box = _box(xfrm)
             if box is None:
                 continue
             info = el.find(f".//{q('p', 'cNvPr')}")
@@ -162,24 +218,49 @@ def _walk(tree, mapper, items: list) -> None:
                 line = "".join(t.text or "" for t in paragraph.iter(q("a", "t")))
                 if line.strip():
                     text.append(line)
-            items.append({"id": info.get("id") if info is not None else None, "box": mapper(box), "text": text,
-                          "cover": tag == q("p", "pic") or _opaque(el)})
+            shown = mapper(box)
+            cover = (_opaque(el) and _full) if tag == q("p", "sp") else _picture_opacity(el, shown, picture)
+            items.append({"id": info.get("id") if info is not None else None, "box": shown, "frame": mapper(_box(xfrm, turn=False)),
+                          "text": text, "cover": cover or None})
 
 
-def covered_shapes(root: ET.Element) -> list[dict]:
-    """뒤에 그린 불투명 도형·그림에 가려진 글자 도형: [{'id', 'text': [문단]}]."""
+def _pictures(archive: zipfile.ZipFile | None, part: str | None):
+    """슬라이드 관계 번호 → 그림의 알파 채널(없으면 None)."""
+    if archive is None or not part:
+        return None
+    rels = _rels(archive, part)
+    cache: dict = {}
+
+    def load(rid):
+        target = rels.get(rid or "")
+        if target not in cache:
+            try:
+                info = archive.getinfo(target or "")
+                cache[target] = _alpha_channel(archive.read(info)) if info.file_size <= _MAX_PICTURE_BYTES else None
+            except KeyError:
+                cache[target] = None
+        return cache[target]
+    return load
+
+
+def covered_shapes(root: ET.Element, archive: zipfile.ZipFile | None = None, part: str | None = None) -> list[dict]:
+    """뒤에 그린 불투명 도형·그림에 가려진 글자 도형: [{'id', 'text': [문단], 'frame': 회전 전 상자(EMU)}].
+    그림은 겹친 부분의 불투명한 화소만 덮개로 센다(archive·part가 있으면 그림을 읽는다)."""
     tree = root.find(f"{q('p', 'cSld')}/{q('p', 'spTree')}") if root is not None else None
     if tree is None:
         return []
     items: list[dict] = []
-    _walk(tree, lambda box: box, items)
+    _walk(tree, lambda box: box, items, _pictures(archive, part))
     covered = []
     for index, item in enumerate(items):
         if not item["text"]:
             continue
         area = _area(item["box"])
-        if area and any(later["cover"] and _overlap(item["box"], later["box"]) >= COVERED * area for later in items[index + 1:]):
-            covered.append({"id": item["id"], "text": item["text"]})
+        for later in items[index + 1:]:
+            region = _inside(item["box"], later["box"])
+            if area and later["cover"] and _area(region) and _area(region) * later["cover"](region) >= COVERED * area:
+                covered.append({"id": item["id"], "text": item["text"], "frame": item["frame"]})
+                break
     return covered
 
 
@@ -189,7 +270,7 @@ def covered_by_slide(path) -> dict[int, list[dict]]:
     with zipfile.ZipFile(path) as archive:
         for number, part, _ in slide_parts(archive):
             root = _part(archive, part) if part else None
-            shapes = covered_shapes(root)
+            shapes = covered_shapes(root, archive, part)
             if shapes:
                 found[number] = shapes
     return found

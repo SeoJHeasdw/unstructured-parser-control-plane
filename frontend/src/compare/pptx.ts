@@ -501,12 +501,13 @@ export async function readPptx(data: ArrayBuffer | Uint8Array, toUrl: (data: Uin
   const width = num(size?.getAttribute('cx'), 12192000), height = num(size?.getAttribute('cy'), 6858000);
   const defaultStyle = kid(root, 'defaultTextStyle');
   const rels = await pkg.relsOf('ppt/presentation.xml');
-  const allParts = kids(kid(root, 'sldIdLst'), 'sldId').map(el => rels.get(relId(el, 'id') ?? '')?.target).filter((t): t is string => !!t);
+  // 관계가 끊긴 슬라이드도 자리를 남긴다: 빼면 뒤 슬라이드 번호가 당겨져 파서·원본 글자의 슬라이드 번호와 어긋난다.
+  const allParts = kids(kid(root, 'sldIdLst'), 'sldId').map(el => rels.get(relId(el, 'id') ?? '')?.target);
   const slideParts = allParts.slice(0, MAX_SLIDES);
   const slides: Slide[] = [];
   for (const [index, part] of slideParts.entries()) {
     try {
-      const slide = await drawSlide(pkg, part, index + 1, defaultStyle);
+      const slide = part ? await drawSlide(pkg, part, index + 1, defaultStyle) : null;
       slides.push(slide ?? { number: index + 1, hidden: false, shapes: [], notes: '', layout: '', failed: true });
     } catch {
       // 슬라이드 하나를 그리지 못해도 나머지 슬라이드와 번호는 그대로 둔다.

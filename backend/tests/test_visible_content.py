@@ -87,6 +87,9 @@ def test_number_formats_show_what_excel_shows():
     assert display(10203.45, '#,##0.00" ppm"') == "10,203.45 ppm" and display(0.00037, "0.00%") == "0.04%"
     assert display(-5, "#,##0;(#,##0)") == "(5)" and display(7, "000-00") == "000-07" and display(1234567, '#,##0,"천"') == "1,235천"
     assert display(0.30000000000000004, "General") == "0.3" and display(47.0, "General") == "47"
+    # 마지막 숫자 자리 뒤·소수점 바로 앞의 쉼표도 1,000으로 나눈다(Microsoft 문서의 백만 단위 '0.0,,"M"').
+    assert display(2_500_000, '0.0,,"M"') == "2.5M" and display(2_500_000, '#,##0.0,,"M"') == "2.5M"
+    assert display(1234, "0,.0") == "1.2" and display(1_234_567, "#,##0.00,") == "1,234.57" and display(-2_500_000, '0.0,,"M";(0.0,,"M")') == "(2.5M)"
     for unsupported in ("# ?/?", "0.00E+00", "yyyy-mm-dd", "[>100]0;0"):
         assert display(12, unsupported) is None  # 해석하지 못한 서식은 원래 처리에 맡긴다
     assert display(True, "0") is None and display("00047", "@") is None
@@ -229,6 +232,84 @@ def test_pdf_reads_form_values_and_drops_covered_and_cropped_text(client):
     assert report["spots_total"] == 0, report["spots"]
 
 
+def _one_page(content: str) -> bytes:
+    return _pdf([b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                 b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+                 b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", _stream(content)])
+
+
+def test_pdf_keeps_text_written_over_a_cover_and_drops_only_what_it_hides(client, tmp_path):
+    """흰 상자로 'OLD: 71'을 덮고 같은 자리에 'NEW: 17'을 쓴 쪽은 처음부터 'NEW: 17'만 쓴 쪽과 화면이 같다.
+    결과·원본 글자·원본 찾기 모두 'NEW: 17' 하나여야 한다: 덮개보다 나중에 그린 글자는 가려지지 않았다."""
+    from app.source_find import search
+    from app.source_text import read_source
+    edited = _one_page("BT /F1 12 Tf 40 600 Td (OLD: 71) Tj ET\n1 1 1 rg 35 595 80 20 re f\n"
+                       "BT /F1 12 Tf 40 600 Td (NEW: 17) Tj ET\nBT /F1 12 Tf 40 560 Td (Result: PASS) Tj ET\n")
+    plain = _one_page("BT /F1 12 Tf 40 600 Td (NEW: 17) Tj ET\nBT /F1 12 Tf 40 560 Td (Result: PASS) Tj ET\n")
+    texts = []
+    for name, data in (("수정본.pdf", edited), ("대조군.pdf", plain)):
+        result, stored, report = _parse(client, name, data)
+        text = result["markdown"]
+        assert "NEW: 17" in text and "Result: PASS" in text and "OLD" not in text and "71" not in text, text
+        assert report["spots_total"] == 0, report["spots"]
+        assert (stored["evidence"].get("removed") or {}).get("1") == ({"covered": "OLD: 71"} if name == "수정본.pdf" else None)
+        path = tmp_path / name
+        path.write_bytes(data)
+        source = read_source(path, "PDF", Settings(runtime_dir=tmp_path / "rt"))
+        texts.append(" ".join(line.text for unit in source.units for line in unit.lines))
+        assert search(source, "NEW: 17")["total"] == 1
+    assert texts[0] == texts[1]
+
+
+@pytest.mark.parametrize("pieces", [["OLD: 71", "NEW: 17"], ["OLD: 71 NEW: 17"]])
+def test_docling_pdf_result_drops_only_the_covered_object(tmp_path, pieces):
+    """PDF 모델 경로(Docling)도 같은 기준: 가린 글자 객체의 글만 겹치는 항목에서 한 번 빼고, 덮개 뒤에 쓴 새 값과 다른 글은 남긴다."""
+    pytest.importorskip("docling_core")
+    from docling_core.types.doc import BoundingBox, CoordOrigin, DocItemLabel, DoclingDocument, ProvenanceItem, Size
+    from app.adapters.docling import _drop_pdf_covered
+    from app.pdf_layers import covered_runs
+    path = tmp_path / "수정본.pdf"
+    path.write_bytes(_one_page("BT /F1 12 Tf 40 600 Td (OLD: 71) Tj ET\n1 1 1 rg 35 595 80 20 re f\n"
+                               "BT /F1 12 Tf 40 600 Td (NEW: 17) Tj ET\nBT /F1 12 Tf 40 560 Td (Result: PASS OLD: 71) Tj ET\n"))
+    runs = covered_runs(path)
+    assert [text for _, text in runs[1]] == ["OLD: 71"]
+    document = DoclingDocument(name="수정본")
+    document.add_page(page_no=1, size=Size(width=595, height=842))
+    for text, bottom in [*((piece, 598) for piece in pieces), ("Result: PASS OLD: 71", 558)]:
+        place = BoundingBox(l=40, t=bottom + 14, r=120, b=bottom, coord_origin=CoordOrigin.BOTTOMLEFT)
+        document.add_text(label=DocItemLabel.TEXT, text=text, prov=ProvenanceItem(page_no=1, bbox=place, charspan=(0, len(text))))
+    assert _drop_pdf_covered(document, runs) == {1: ["OLD: 71"]}
+    assert [item.text for item in document.texts] == ["NEW: 17", "Result: PASS OLD: 71"]  # 다른 자리의 같은 글은 보이는 글이다
+
+
+# ---------------------------------------------------------------- Word 변경 추적
+
+MOVE = 'w:author="QA" w:date="2026-12-01T09:00:00Z"'
+
+
+def moved_docx() -> bytes:
+    """'HOLD LOT 12'를 변경 추적 '이동'으로 '초안 메모' 문단에서 '최종 판정' 문단으로 옮긴 문서. 일반 삽입도 하나 둔다."""
+    return files.docx(
+        files.para(files.run("Final decision. "), '<w:moveToRangeStart w:id="11" w:name="move1" ' + MOVE + '/>',
+                   f'<w:moveTo w:id="12" {MOVE}><w:r><w:t>HOLD LOT 12</w:t></w:r></w:moveTo>', '<w:moveToRangeEnd w:id="11"/>')
+        + files.para(files.run("Draft note: "), '<w:moveFromRangeStart w:id="13" w:name="move1" ' + MOVE + '/>',
+                     f'<w:moveFrom w:id="14" {MOVE}><w:r><w:t>HOLD LOT 12</w:t></w:r></w:moveFrom>', '<w:moveFromRangeEnd w:id="13"/>')
+        + files.para(files.run("Reviewer: "), f'<w:ins w:id="15" {MOVE}><w:r><w:t>J. Kim</w:t></w:r></w:ins>'))
+
+
+def test_word_tracked_move_keeps_the_moved_text_at_its_new_place(client, tmp_path):
+    """변경 추적 '이동'은 Word 화면(최종본)처럼 새 자리에만 보인다. 파서가 이동해 온 글을 빠뜨리면 최종 판정 문구가 사라진다."""
+    from app.source_text import read_source
+    result, _, report = _parse(client, "판정.docx", moved_docx())
+    text = result["markdown"]
+    assert "Final decision. HOLD LOT 12" in text and text.count("HOLD LOT 12") == 1 and "Reviewer: J. Kim" in text, text
+    assert report["spots_total"] == 0, report["spots"]
+    path = tmp_path / "판정.docx"
+    path.write_bytes(moved_docx())
+    lines = [line.text.strip() for line in read_source(path, "DOCX", Settings(runtime_dir=tmp_path / "rt")).units[0].lines]
+    assert lines == ["Final decision. HOLD LOT 12", "Draft note:", "Reviewer: J. Kim"]
+
+
 # ---------------------------------------------------------------- 메일
 
 def _mail(subject: str) -> EmailMessage:
@@ -330,6 +411,49 @@ def test_pptx_slide_order_chart_cache_covered_shapes_and_hidden_notes(client, tm
     assert [link["location"] for link in links if link["kind"] == "hyperlink"] == ["슬라이드 3"]  # 파일 번호(slide1.xml)가 아니라 발표 순서
 
 
+def _two_pass_deck(cover: str) -> bytes:
+    """같은 'PASS' 글상자 두 개(위·아래). cover: rect(위쪽만 흰 사각형) · clear(완전 투명 PNG를 쪽 전체에) · top(위 절반만 불투명한 PNG)."""
+    pptx = pytest.importorskip("pptx")
+    from PIL import Image
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Pt
+    deck = pptx.Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    for top in (Pt(100), Pt(400)):
+        slide.shapes.add_textbox(Pt(100), top, Pt(200), Pt(40)).text_frame.text = "PASS"
+    if cover == "rect":
+        shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Pt(90), Pt(90), Pt(220), Pt(60))
+        shape.fill.solid()
+        shape.fill.fore_color.rgb = RGBColor(255, 255, 255)
+    else:
+        image = Image.new("RGBA", (40, 40), (255, 255, 255, 0))
+        if cover == "top":
+            image.paste((255, 255, 255, 255), (0, 0, 40, 20))
+        data = io.BytesIO()
+        image.save(data, format="PNG")
+        data.seek(0)
+        slide.shapes.add_picture(data, 0, 0, deck.slide_width, deck.slide_height)
+    out = io.BytesIO()
+    deck.save(out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("cover, shown", [("rect", 1), ("clear", 2), ("top", 1)])
+def test_pptx_covered_text_is_removed_by_shape_not_by_matching_text(client, tmp_path, cover, shown):
+    """가린 도형만 뺀다: 같은 글('PASS')의 보이는 도형은 남고, 투명한 그림은 덮개가 아니다(불투명한 부분만 가린다)."""
+    pytest.importorskip("docling.document_converter")
+    from app.source_text import read_source
+    data = _two_pass_deck(cover)
+    result, stored, report = _parse(client, f"{cover}.pptx", data)
+    assert result["markdown"].count("PASS") == shown, result["markdown"]
+    assert ((stored["evidence"] or {}).get("covered") or []) == ([{"slide": 1, "text": "PASS"}] if shown == 1 else [])
+    assert report["spots_total"] == 0, report["spots"]
+    path = tmp_path / f"{cover}.pptx"
+    path.write_bytes(data)
+    assert sum(line.text.count("PASS") for line in read_source(path, "PPTX", Settings(runtime_dir=tmp_path / "rt")).units[0].lines) == shown
+
+
 def test_pptx_cropped_pictures_reach_ocr_as_shown(tmp_path):
     from io import BytesIO
     from PIL import Image
@@ -373,6 +497,21 @@ def test_source_image_frames_for_formats_the_browser_cannot_draw(client):
     assert client.get(f"/api/live/documents/{other['id']}/source-image").status_code == 409
 
 
+def test_source_image_opens_every_frame_past_the_ocr_frame_budget(client):
+    """129장 TIFF(각 12×12): 화면 보기는 OCR 예산(128프레임)과 별개로 마지막 장까지 연다."""
+    from PIL import Image
+    from app.adapters.ocr import MAX_FRAMES
+    count = MAX_FRAMES + 1
+    frames = [Image.new("L", (12, 12), 255 if index % 2 else 0) for index in range(count)]
+    data = io.BytesIO()
+    frames[0].save(data, format="TIFF", save_all=True, append_images=frames[1:])
+    doc = client.post("/api/live/documents", files={"file": ("묶음.tiff", data.getvalue(), "image/tiff")}).json()
+    response = client.get(f"/api/live/documents/{doc['id']}/source-image", params={"frame": count})
+    assert response.status_code == 200, response.text
+    assert response.headers["x-frame-count"] == str(count)
+    assert Image.open(io.BytesIO(response.content)).convert("L").getpixel((5, 5)) == 0  # 129번째(홀수 번째) 장은 검정
+
+
 def test_sheet_preview_shows_cached_values_formulas_and_hidden_sheets(tmp_path):
     import openpyxl
     from app.source_preview import worksheet_preview
@@ -386,6 +525,24 @@ def test_sheet_preview_shows_cached_values_formulas_and_hidden_sheets(tmp_path):
     preview = worksheet_preview(path, "대장", "A1")
     assert preview["rows"][0][1] == "" and preview["formulas"] == [[0, 1, "=A1*3", True]]  # openpyxl은 계산값을 저장하지 않는다
     assert preview["hidden_sheets"] == {"보관": "hidden"}
+
+
+def test_sheet_preview_inside_a_wide_merge_keeps_its_value_and_range(tmp_path):
+    """A1:M1 병합 안의 H1로 옮기면 창은 F1:L1이 된다: 창 밖 첫 칸(A1)의 값을 창 안 병합 부분에 두고 원래 범위를 알린다."""
+    import openpyxl
+    from app.source_preview import worksheet_preview
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "출하"
+    sheet["A1"], sheet["A2"], sheet["H2"] = "RELEASE LIMIT 17", "항목", "기준"
+    sheet.merge_cells("A1:M1")
+    path = tmp_path / "병합.xlsx"
+    book.save(path)
+    near = worksheet_preview(path, "출하", "A1")
+    assert near["rows"][0][0] == "RELEASE LIMIT 17" and near["merges"] == [[0, 0, 1, 5, "A1:M1"]]
+    inside = worksheet_preview(path, "출하", "H1")
+    assert inside["columns"][0] == "F" and inside["rows"][0][0] == "RELEASE LIMIT 17" and inside["rows"][1][2] == "기준"
+    assert inside["merges"] == [[0, 0, 1, 7, "A1:M1"]]
 
 
 def test_sheet_preview_and_source_text_show_rich_text_scripts_like_the_parser_copy(tmp_path):

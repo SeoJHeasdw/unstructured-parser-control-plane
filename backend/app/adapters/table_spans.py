@@ -17,6 +17,21 @@ def _leading_full_width_rows(data) -> int:
         rows = cell.end_row_offset_idx
 
 
+def leading_titles(document) -> list[list[str]]:
+    """Markdown에 나오는 표 순서대로, 맨 위 전체 너비 병합 칸의 행별 글. 병합이 아닌 표는 빈 목록."""
+    from docling_core.types.doc.document import TableItem
+
+    found = []
+    for item, _ in document.iterate_items():
+        data = getattr(item, "data", None) if isinstance(item, TableItem) else None
+        if data is None or not data.table_cells:
+            continue
+        rows = _leading_full_width_rows(data)
+        found.append([next(c.text for c in data.table_cells if c.start_col_offset_idx == 0 and c.start_row_offset_idx <= row < c.end_row_offset_idx)
+                      for row in range(rows)])
+    return found
+
+
 def blank_column_spans(document) -> int:
     """가로로 병합된 칸을 맨 왼쪽 칸(값)과 빈 칸으로 나눈다. 나눈 병합 칸 수를 돌려준다."""
     from docling_core.types.doc.document import TableCell

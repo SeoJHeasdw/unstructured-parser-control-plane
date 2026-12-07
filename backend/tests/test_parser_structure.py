@@ -233,12 +233,13 @@ def test_full_width_merged_title_rows_move_above_the_table():
     markdown = ("앞 문단\n\n| 2026 교정 일정 | 2026 교정 일정 | 2026 교정 일정 |\n|---|---|---|\n| 가상 문서 | 가상 문서 | 가상 문서 |\n"
                 "| 장비 | 이름 | 상태 |\n| A-1 | 저울 | 완료 |\n| 0 | 0 | 0 |\n\n| 같음 | 같음 |\n|---|---|")
     rows = [ResultLocation(start_line=n, end_line=n, sheet="S", row=r, column=1, columns=3) for n, r in ((3, 1), (5, 2), (6, 3), (7, 4), (8, 5))]
-    out, moved, lifted = lift_title_rows(markdown, rows)
+    assert lift_title_rows(markdown, rows, [[], []]) == (markdown, rows, 0)  # 병합 칸이 아니면 값이 같아도 표 행이다
+    out, moved, lifted = lift_title_rows(markdown, rows, [["2026 교정 일정", "가상 문서"], ["같음"]])
     assert out == ("앞 문단\n\n2026 교정 일정\n\n가상 문서\n\n| 장비 | 이름 | 상태 |\n|---|---|---|\n| A-1 | 저울 | 완료 |\n| 0 | 0 | 0 |\n\n같음")
     assert lifted == 3  # 숫자만 같은 행(0|0|0)과 표 중간 행은 옮기지 않는다
     lines = out.split("\n")
     assert [(lines[loc.start_line - 1].split(" | ")[0], loc.row) for loc in moved] == [("2026 교정 일정", 1), ("가상 문서", 2), ("| 장비", 3), ("| A-1", 4), ("| 0", 5)]
-    assert lift_title_rows("| a | b |\n|---|---|\n| 1 | 2 |", rows) == ("| a | b |\n|---|---|\n| 1 | 2 |", rows, 0)
+    assert lift_title_rows("| a | b |\n|---|---|\n| 1 | 2 |", rows, [["a"]]) == ("| a | b |\n|---|---|\n| 1 | 2 |", rows, 0)
 
 
 # ---------------------------------------------------------------- 병합 칸
@@ -253,7 +254,7 @@ def test_horizontal_merge_keeps_value_once_vertical_repeats_and_top_title_row_st
     pytest.importorskip("docling_core")
     from docling_core.types.doc.document import DoclingDocument, TableCell, TableData
     from app.adapters.markdown_edit import lift_title_rows
-    from app.adapters.table_spans import blank_column_spans
+    from app.adapters.table_spans import blank_column_spans, leading_titles
 
     def cell(text, row, col, rows=1, cols=1):
         return TableCell(text=text, row_span=rows, col_span=cols, start_row_offset_idx=row, end_row_offset_idx=row + rows,
@@ -269,7 +270,8 @@ def test_horizontal_merge_keeps_value_once_vertical_repeats_and_top_title_row_st
     document = DoclingDocument(name="합성")
     document.add_table(data=data)
     assert blank_column_spans(document) == 4  # 내용·42.5·■ 2구간·값. 맨 위 제목 행은 그대로
-    markdown, _, lifted = lift_title_rows(document.export_to_markdown(), [])
+    assert leading_titles(document) == [["교정 일정 2026"]]
+    markdown, _, lifted = lift_title_rows(document.export_to_markdown(), [], leading_titles(document))
     assert lifted == 1 and markdown.startswith("교정 일정 2026\n")
     assert _table_rows(markdown) == [
         ["번호", "내용", "", "판정"],
@@ -302,6 +304,29 @@ def test_real_docling_workbook_merged_columns_appear_once(tmp_path):
     ]
     rows = {loc.row: parsed.markdown.split("\n")[loc.start_line - 1] for loc in parsed.locations if loc.sheet == "A"}
     assert "42.5" in rows[3] and "냉동고 온도 기록 확인" in rows[2]  # 원문 위치는 그대로 같은 행을 가리킨다
+
+
+def test_real_docling_workbook_same_values_in_separate_columns_stay_a_table(tmp_path):
+    """병합 칸이 없는데 두 열 값이 같은 행(Status·Status, PASS·PASS)은 표 행이다. 실제로 병합한 제목 행만 문단으로 옮긴다."""
+    pytest.importorskip("docling.document_converter")
+    from openpyxl import Workbook
+    from app.adapters.docling import DoclingAdapter
+    for merged in (False, True):
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "판정"
+        rows = [["출하 판정", "출하 판정"]] if merged else []
+        for row in [*rows, ["Status", "Status"], ["PASS", "PASS"], ["FAIL", "PASS"]]:
+            sheet.append(row)
+        if merged:
+            sheet.merge_cells("A1:B1")
+        path = tmp_path / f"판정{int(merged)}.xlsx"
+        book.save(path)
+        parsed = DoclingAdapter(Settings(tmp_path)).parse(path, "XLSX")
+        assert _table_rows(parsed.markdown) == [["Status", "Status"], ["PASS", "PASS"], ["FAIL", "PASS"]], parsed.markdown
+        paragraphs = [line for line in parsed.markdown.split("\n") if line.strip() and not line.startswith(("|", "#"))]
+        assert paragraphs == (["출하 판정"] if merged else []), parsed.markdown
+        assert not any("전체 너비 병합 행" in w for w in parsed.warnings) or merged, parsed.warnings
 
 
 def test_real_docling_title_taken_out_of_the_table_keeps_its_sheet_cell(tmp_path):

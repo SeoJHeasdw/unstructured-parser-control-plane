@@ -16,10 +16,11 @@ from app.models import ResultLocation
 from app.ocr_model import THINKING_ONLY
 from app.adapters.docling_locations import markdown_locations, markdown_parts, sheet_of
 from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
-from app.adapters.table_spans import blank_column_spans, drop_hidden, place_cell_texts, replace_cell_texts
+from app.adapters.table_spans import blank_column_spans, drop_hidden, leading_titles, place_cell_texts, replace_cell_texts
 from app.xlsx_controls import cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
 from app.xlsx_layout import DEFAULT_HIDDEN_POLICY, HIDDEN_POLICIES, describe_ranges, read_layouts
 from app.adapters.pptx_notes import MAX_SLIDES, note_lines, pptx_notes
+from app.pdf_layers import _overlap, covered_runs, removed_warning
 from app.pptx_layers import covered_by_slide, slide_parts
 
 logger = logging.getLogger(__name__)
@@ -147,19 +148,81 @@ def _pages_with_content(document):
     return pages
 
 
+_SAME_PLACE_EMU = 12700  # 1pt: 파서가 남긴 도형 위치와 원본 xfrm의 반올림 차이
+
+
+def _same_place(frame, bbox) -> bool:
+    if frame is None or bbox is None:
+        return False
+    top, bottom = min(bbox.t, bbox.b), max(bbox.t, bbox.b)
+    return max(abs(frame[0] - bbox.l), abs(frame[1] - top), abs(frame[2] - bbox.r), abs(frame[3] - bottom)) <= _SAME_PLACE_EMU
+
+
 def _drop_covered(document, covered: dict[int, list[dict]]) -> list[tuple[int, str]]:
-    """가려진 도형의 문단과 글자가 같은 그 슬라이드의 글 항목을 지운다. [(슬라이드, 글)]."""
-    wanted = {(number, " ".join(text.split())) for number, shapes in covered.items() for shape in shapes for text in shape["text"]}
-    if not wanted:
+    """가려진 도형의 글 항목을 지운다: 같은 슬라이드에서 위치 상자가 그 도형과 같은 항목만(같은 글의 보이는 도형은 남는다).
+    위치로 찾지 못하면 그 글이 슬라이드에 하나뿐일 때만 지운다. [(슬라이드, 글)]."""
+    if not covered:
         return []
+    entries = [(item, prov.page_no, prov.bbox, " ".join((getattr(item, "text", "") or "").split()))
+               for item in getattr(document, "texts", None) or [] for prov in getattr(item, "prov", None) or []]
     doomed, removed = [], []
+    for number, shapes in sorted(covered.items()):
+        here = [(item, bbox, key) for item, page, bbox, key in entries if page == number]
+        for shape in shapes:
+            texts = [" ".join(text.split()) for text in shape["text"]]
+            hits = [(item, key) for item, bbox, key in here if key in texts and _same_place(shape.get("frame"), bbox)]
+            if not hits:
+                for text in texts:
+                    same = [item for item, _, key in here if key == text]
+                    hits += [(same[0], text)] if len(same) == 1 else []
+            for item, key in hits:
+                if not any(item is seen for seen in doomed):
+                    doomed.append(item)
+                    removed.append((number, key))
+    if doomed:
+        document.delete_items(node_items=doomed)
+    return removed
+
+
+def _drop_pdf_covered(document, runs: dict[int, list[tuple[tuple[float, float, float, float], str]]]) -> dict[int, list[str]]:
+    """가린 글자 객체의 글을 같은 쪽에서 상자가 겹치는 글 항목·표 칸에서 한 번 뺀다(덮개 뒤에 같은 자리에 쓴 새 글은 남는다). {쪽: [뺀 글]}."""
+    if not runs:
+        return {}
+
+    def box(bbox, page_no):
+        page = (getattr(document, "pages", None) or {}).get(page_no)
+        if bbox is None or page is None:
+            return None
+        found = bbox.to_bottom_left_origin(page.size.height)
+        return (found.l, min(found.b, found.t), found.r, max(found.b, found.t))
+
+    holders = []  # (쪽, 상자, 글을 가진 항목·칸)
     for item in getattr(document, "texts", None) or []:
-        key = " ".join((getattr(item, "text", "") or "").split())
-        pages = {prov.page_no for prov in getattr(item, "prov", None) or []}
-        hit = next(((page, key) for page in pages if (page, key) in wanted), None)
-        if hit:
-            doomed.append(item)
-            removed.append(hit)
+        holders += [(prov.page_no, box(prov.bbox, prov.page_no), item) for prov in getattr(item, "prov", None) or []]
+    for table in getattr(document, "tables", None) or []:
+        pages = [prov.page_no for prov in getattr(table, "prov", None) or []]
+        for cell in getattr(getattr(table, "data", None), "table_cells", None) or []:
+            holders += [(page, box(getattr(cell, "bbox", None), page), cell) for page in pages[:1]]
+    removed: dict[int, list[str]] = {}
+    for page_no, items in sorted(runs.items()):
+        for cover, text in items:
+            key = " ".join(text.split())
+            best, share = None, 0.0
+            for page, place, holder in holders:
+                if page != page_no or place is None or key not in " ".join((holder.text or "").split()):
+                    continue
+                area = _overlap(cover, place)
+                if area > share:
+                    best, share = holder, area
+            if best is None:
+                continue
+            left = " ".join(" ".join(best.text.split()).replace(key, " ", 1).split())
+            best.text = left
+            if hasattr(best, "orig"):
+                best.orig = left
+            removed.setdefault(page_no, []).append(key)
+    doomed = [item for item in getattr(document, "texts", None) or [] if not (item.text or "").strip()
+              and any(prov.page_no in removed for prov in getattr(item, "prov", None) or [])]
     if doomed:
         document.delete_items(node_items=doomed)
     return removed
@@ -266,7 +329,7 @@ class DoclingAdapter:
         inserts += table_gaps(markdown)
         if inserts:
             markdown, locations = insert_lines(markdown, locations, inserts)
-        markdown, locations, lifted = lift_title_rows(markdown, locations)
+        markdown, locations, lifted = lift_title_rows(markdown, locations, leading_titles(document))
         if lifted:
             notes.append(f"표 맨 위의 전체 너비 병합 행 {lifted}개(제목·안내 문구)를 표 위 문단으로 옮겼습니다(칸마다 반복하지 않음).")
         return markdown, locations, notes
@@ -376,6 +439,11 @@ class DoclingAdapter:
                         f"슬라이드 {number} '{text[:60]}'" for number, text in removed[:5]) + (" 외" if len(removed) > 5 else "")
                         + ". 예전 값·초안일 수 있으니 원본에서 확인하세요.")
                     evidence = {"kind": "pptx", "covered": [{"slide": number, "text": text} for number, text in removed]}
+            if extension == "PDF":
+                dropped = _drop_pdf_covered(result.document, covered_runs(path))
+                warnings += [removed_warning(number, {"covered": "; ".join(texts)}) for number, texts in sorted(dropped.items())]
+                if dropped:
+                    evidence = {"kind": "pdf", "removed": {str(number): {"covered": "; ".join(texts)} for number, texts in dropped.items()}}
             markdown = result.document.export_to_markdown()
             # Image-only PDF exports may contain a placeholder comment but no text.
             visible_text = re.sub(r"<!--.*?-->|!\[[^\]]*\]\([^)]*\)", "", markdown, flags=re.DOTALL)

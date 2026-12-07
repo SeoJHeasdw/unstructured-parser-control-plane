@@ -21,8 +21,8 @@ export type SourcePreview =
      widths?: number[] | null; hidden?: boolean[] | null;
      /** 창 안 행의 숨김(직접 숨김·필터·그룹 접기). 예전 서버면 없다 */
      hidden_rows?: boolean[] | null;
-     /** 창 안 병합 범위: [창 안 행, 창 안 열, 행 수, 열 수] */
-     merges?: [number, number, number, number][];
+     /** 창 안 병합 범위: [창 안 행, 창 안 열, 행 수, 열 수, 원래 범위('A1:M1')]. 첫 칸이 창 밖이면 그 값이 창 안 첫 칸에 온다 */
+     merges?: ([number, number, number, number] | [number, number, number, number, string])[];
      /** 창 안 수식 칸: [창 안 행, 창 안 열, '=수식', 저장된 계산값 없음]. 칸에는 Excel처럼 저장된 계산값을 보인다 */
      formulas?: [number, number, string, boolean][];
      /** Excel 한 칸 최대 글자 수(32,767자)를 넘어 앞부분만 보낸 칸: [창 안 행, 창 안 열, 원본 글자 수] */

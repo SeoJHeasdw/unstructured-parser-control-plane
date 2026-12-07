@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import JSZip from 'jszip';
 import type { LiveDoc } from '../api/live';
 import { DocumentRuns } from '../compare/LiveCompare';
-import { ImageFrames, SourceErrorBoundary, SourceTextView, WorksheetSource } from '../compare/SourceViewer';
+import { ImageFrames, OriginalPane, SourceErrorBoundary, SourceTextView, WorksheetSource } from '../compare/SourceViewer';
 import type { Worksheet } from '../compare/SourceViewer';
 import { readPptx } from '../compare/pptx';
 
@@ -44,6 +44,21 @@ describe('원문 보기 안전장치', () => {
     await user.click(screen.getByRole('button', { name: '다음 프레임' }));
     await waitFor(() => expect(asked.at(-1)).toContain('frame=2'));
     expect(screen.getByRole('img', { name: '운송기록.tiff 2프레임' })).toBeTruthy();
+  });
+
+  it('2프레임에서 크게 보기를 눌러도 같은 프레임을 보인다', async () => {
+    const user = userEvent.setup();
+    const asked: string[] = [];
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:frame', revokeObjectURL: () => {} }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => { asked.push(url); return { ok: true, status: 200, headers: new Headers({ 'X-Frame-Count': '3' }), blob: async () => new Blob(['png']) }; }));
+    render(<OriginalPane name="묶음.tiff" label="그림" preview={() => <ImageFrames id="bundle" name="묶음.tiff" />} />);
+    expect(await screen.findByText('1 / 3프레임')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '다음 프레임' }));
+    expect(await screen.findByText('2 / 3프레임')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '크게 보기' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('2 / 3프레임')).toBeTruthy();
+    expect(asked.at(-1)).toContain('frame=2');
   });
 
   it('성공한 실행이 없어도 원본은 보여 실패 이유를 원본에서 확인한다', async () => {

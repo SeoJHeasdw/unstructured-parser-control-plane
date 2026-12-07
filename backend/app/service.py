@@ -470,23 +470,24 @@ class DocumentService:
         doc, path = self.original(doc_id)
         if doc["format"] not in IMAGE_FORMATS:
             raise Conflict("그림 원본이 아닙니다.")
-        from app.adapters.ocr import ImageBudget, iter_frames, _png
+        from app.adapters.ocr import MAX_FRAME_PIXELS, _png
         try:
-            from PIL import Image
-            with Image.open(path) as probe_image:
-                total = int(getattr(probe_image, "n_frames", 1) or 1)
-            if not 1 <= frame <= total:
-                raise Conflict(f"프레임은 1~{total}입니다.")
-            for number, image in iter_frames(path, ImageBudget(), IMAGE_FORMATS[doc["format"]]):
-                if number == frame:
-                    return _png(image), total
+            from PIL import Image, ImageOps
+            # 보기는 요청한 한 장만 그린다: OCR 예산(프레임 수·전체 화소)이 아니라 그 장의 해상도만 본다.
+            with Image.open(path, formats=sorted(set(IMAGE_FORMATS.values()))) as image:
+                if image.format != IMAGE_FORMATS[doc["format"]]:
+                    raise Conflict("확장자와 실제 이미지 형식이 다릅니다.")
+                total = int(getattr(image, "n_frames", 1) or 1)
+                if not 1 <= frame <= total:
+                    raise Conflict(f"프레임은 1~{total}입니다.")
+                image.seek(frame - 1)
+                if image.width * image.height > MAX_FRAME_PIXELS:
+                    raise Conflict(f"{frame}프레임은 해상도가 화면에 그리는 한도를 넘습니다. 원본 다운로드로 확인하세요.")
+                return _png(ImageOps.exif_transpose(image).copy()), total
         except Conflict:
             raise
-        except ParserError as exc:
-            raise Conflict(str(exc)) from exc
         except Exception as exc:  # noqa: BLE001 — 손상·지원하지 않는 그림
             raise Conflict("그림 원본을 읽을 수 없습니다.") from exc
-        raise Conflict("그림 프레임을 찾지 못했습니다.")
 
     def source_preview(self, doc_id: str, sheet: str | None, cell: str) -> dict:
         doc, path = self.original(doc_id)

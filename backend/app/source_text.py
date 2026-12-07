@@ -397,7 +397,7 @@ def _pptx(path, budget: _Budget) -> SourceText:
             if root.get("show") == "0":
                 unit.kind, unit.note = "hidden", "숨긴 슬라이드"
             tree = root.find(f"{q('p', 'cSld')}/{q('p', 'spTree')}")
-            covered = covered_shapes(root)
+            covered = covered_shapes(root, archive, slide)
             if covered:
                 unit.note = ((unit.note + " · ") if unit.note else "") + "가려진 도형 글자는 대조에서 뺌: " + ", ".join(
                     f"'{' '.join(shape['text'])[:40]}'" for shape in covered[:3])

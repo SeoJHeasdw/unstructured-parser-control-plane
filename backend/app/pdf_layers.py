@@ -42,7 +42,8 @@ class PageLayers:
     images: int = 0
     regions: list[HiddenRegion] = field(default_factory=list)
     covered: list[tuple[float, float, float, float]] = field(default_factory=list)  # 뒤에 그린 불투명 도형·그림이 덮은 글자 상자
-    covered_text: list[str] = field(default_factory=list)
+    covered_text: list[str] = field(default_factory=list)  # 그 글자 객체의 글(covered와 같은 순서)
+    covered_objects: set[int] = field(default_factory=set)  # 그 글자 객체(pdfium 핸들 주소)
     measured: bool = True
 
     @property
@@ -89,7 +90,7 @@ def observe(page, textpage) -> PageLayers:
             if best is not None and share >= OVER_IMAGE:
                 layers.invisible_over_image += count
                 grouped.setdefault(best, []).append(text)
-        _find_covered(page, layers)
+        _find_covered(page, textpage, layers)
         for index, texts in grouped.items():
             joined = " ".join(" ".join(texts).split())
             layers.regions.append(HiddenRegion(bbox=images[index], text=joined, numbers=_NUMBER.findall(joined),
@@ -111,11 +112,16 @@ def _opaque_fill(obj) -> bool:
     return a.value == 255
 
 
-def _find_covered(page, layers: PageLayers) -> None:
-    """보이는 글자 객체 뒤(그리는 순서상 나중)에 그린 불투명 도형·그림이 글자 상자를 덮는지."""
+def _handle(pointer) -> int | None:
+    import ctypes
+    return ctypes.cast(pointer, ctypes.c_void_p).value
+
+
+def _find_covered(page, textpage, layers: PageLayers) -> None:
+    """보이는 글자 객체 뒤(그리는 순서상 나중)에 그린 불투명 도형·그림이 글자 상자를 덮는지. 덮개보다 나중에 그린 글자는 그 위에 보인다."""
     import pypdfium2.raw as raw
     texts, covers = [], []
-    for order, obj in enumerate(page.get_objects(max_depth=4)):
+    for order, obj in enumerate(page.get_objects(max_depth=4, textpage=textpage)):
         kind = obj.type
         if kind == raw.FPDF_PAGEOBJ_TEXT:
             if raw.FPDFTextObj_GetTextRenderMode(obj.raw) == raw.FPDF_TEXTRENDERMODE_INVISIBLE:
@@ -128,13 +134,54 @@ def _find_covered(page, layers: PageLayers) -> None:
     for order, box, obj in texts:
         if any(after > order and _overlap(box, cover) >= COVERED * max(_area(box), 1e-6) for after, cover in covers):
             layers.covered.append(box)
+            layers.covered_objects.add(_handle(obj.raw))
+            try:
+                layers.covered_text.append(" ".join(obj.extract().split()))
+            except Exception:  # noqa: BLE001 — 글을 못 읽어도 위치로 뺀다
+                layers.covered_text.append("")
+
+
+def covered_runs(path) -> dict[int, list[tuple[tuple[float, float, float, float], str]]]:
+    """쪽 번호 → 가린 글자 객체 [(상자, 글)]. 글자 층을 읽지 않는 파서(Docling)의 결과에서 같은 글을 빼는 데 쓴다."""
+    import pypdfium2 as pdfium
+    found: dict[int, list] = {}
+    with PDFIUM:
+        try:
+            pdf = pdfium.PdfDocument(str(path))
+        except Exception:  # noqa: BLE001 — 열지 못하면 파서 오류가 따로 난다
+            return found
+        try:
+            for index in range(len(pdf)):
+                page = pdf[index]
+                textpage = page.get_textpage()
+                try:
+                    layers = observe(page, textpage)
+                    runs = [(box, text) for box, text in zip(layers.covered, layers.covered_text) if text]
+                    if runs and layers.measured:
+                        found[index + 1] = runs
+                finally:
+                    textpage.close()
+                    page.close()
+        finally:
+            pdf.close()
+    return found
+
+
+def removed_warning(number: int, cut: dict) -> str:
+    parts = []
+    if cut.get("covered"):
+        parts.append(f"뒤에 그린 도형·그림에 가린 글자 '{cut['covered'][:80]}'")
+    if cut.get("outside"):
+        parts.append(f"쪽의 보이는 범위(CropBox) 밖 글자 '{cut['outside'][:80]}'")
+    return f"PDF {number}쪽: 화면에 보이지 않는 " + " · ".join(parts) + "을(를) 결과에서 뺐습니다(초안·가림 처리일 수 있음). 원본에서 확인하세요."
 
 
 def visible_text(page, textpage, layers: PageLayers | None) -> tuple[str, dict]:
-    """화면에 보이는 글자 층: CropBox 밖 글자와 가린 글자를 뺀다. (글, {'outside': 뺀 글자, 'covered': 뺀 글자})"""
+    """화면에 보이는 글자 층: CropBox 밖 글자와 가린 글자 객체의 글자를 뺀다. (글, {'outside': 뺀 글자, 'covered': 뺀 글자})"""
+    import pypdfium2.raw as raw
     crop, media = page.get_cropbox(), page.get_mediabox()
     cropped = any(abs(a - b) > _CROP_SLACK for a, b in zip(crop, media))
-    covered = list(layers.covered) if layers and layers.measured else []
+    covered = set(layers.covered_objects) if layers and layers.measured else set()
     if not cropped and not covered:
         return textpage.get_text_range(), {}
     count = textpage.count_chars()
@@ -149,7 +196,7 @@ def visible_text(page, textpage, layers: PageLayers | None) -> tuple[str, dict]:
         if cropped and not (crop[0] <= x <= crop[2] and crop[1] <= y <= crop[3]):
             keep.append(False)
             cut["outside"].append(index)
-        elif any(box[0] <= x <= box[2] and box[1] <= y <= box[3] for box in covered):
+        elif covered and _handle(raw.FPDFText_GetTextObject(textpage.raw, index)) in covered:
             keep.append(False)
             cut["covered"].append(index)
         else:
@@ -166,5 +213,6 @@ def visible_text(page, textpage, layers: PageLayers | None) -> tuple[str, dict]:
         text = "".join(textpage.get_text_range(i, 1) for i in indexes)
         if text.strip():
             removed[reason] = " ".join(text.split())
-    return "".join(pieces), removed
+    # 지운 글자 옆에 pdfium이 만든 단어·줄 구분이 줄 끝에 남는다.
+    return "\n".join(line.strip(" ") for line in "".join(pieces).split("\n")), removed
 

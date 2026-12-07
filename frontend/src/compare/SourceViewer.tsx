@@ -5,7 +5,7 @@ import { getSourceImage, getSourceTextIndex, getSourceUnit } from '../api/live';
 import type { SourcePreview, SourceUnitLines } from '../api/live';
 import { Modal } from '../ui';
 import type { ReviewLocation } from './ResultReview';
-import { cellCoordinates, clampColumnWidth, COLUMN_MAX_PX, COLUMN_MIN_PX, fitColumnWidth } from './worksheet';
+import { cellCoordinates, clampColumnWidth, COLUMN_MAX_PX, COLUMN_MIN_PX, columnName, fitColumnWidth } from './worksheet';
 
 type OriginalProps = {
   name: string;
@@ -66,15 +66,24 @@ function sheetWidths(data: Worksheet) {
   return data.widths.map((width, index) => Math.min(COLUMN_MAX_PX, Math.max(data.hidden?.[index] ? 64 : COLUMN_MIN_PX, width)));
 }
 
-/** 병합 범위의 첫 칸 → [행 수, 열 수], 범위에 덮인 나머지 칸 */
+/** 병합 범위의 첫 칸 → [행 수, 열 수, 원래 범위], 범위에 덮인 칸 → 그 병합의 첫 칸 */
 function mergeMap(data: Worksheet) {
-  const origin = new Map<string, [number, number]>();
-  const covered = new Set<string>();
-  for (const [row, col, rows, cols] of data.merges ?? []) {
-    origin.set(`${row}:${col}`, [rows, cols]);
-    for (let r = row; r < row + rows; r += 1) for (let c = col; c < col + cols; c += 1) if (r !== row || c !== col) covered.add(`${r}:${c}`);
+  const origin = new Map<string, [number, number, string | undefined]>();
+  const covered = new Map<string, string>();
+  for (const [row, col, rows, cols, range] of data.merges ?? []) {
+    origin.set(`${row}:${col}`, [rows, cols, range]);
+    for (let r = row; r < row + rows; r += 1) for (let c = col; c < col + cols; c += 1) if (r !== row || c !== col) covered.set(`${r}:${c}`, `${row}:${col}`);
   }
   return { origin, covered };
+}
+
+/** 고른 셀의 창 안 칸. 병합에 덮인 칸이면 그 병합 칸이다(Excel도 병합 칸 전체를 고른다). */
+function targetKey(data: Worksheet, covered: Map<string, string>) {
+  const target = cellCoordinates(data.cell);
+  const col = target ? data.columns.indexOf(columnName(target.column)) : -1;
+  if (!target || col < 0) return '';
+  const key = `${target.row - data.first_row}:${col}`;
+  return covered.get(key) ?? key;
 }
 
 // 셀 위치를 옮기면 표가 새로 그려지므로, 사용자가 조절한 열 너비는 화면 밖에 문서·시트·열 기준으로 기억한다.
@@ -114,6 +123,7 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
   const folded = (index: number) => hiddenCols[index] && !showHidden;
   const shown = widths && widths.map((width, index) => folded(index) ? HIDDEN_COLUMN_PX : width);
   const { origin: mergeOrigin, covered } = mergeMap(data);
+  const selected = targetKey(data, covered);
   const formulas = new Map((data.formulas ?? []).map(([row, col, formula, uncached]) => [`${row}:${col}`, { formula, uncached }]));
 
   function onGripKey(event: KeyboardEvent<HTMLElement>, index: number) {
@@ -181,10 +191,10 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
           const span = mergeOrigin.get(key);
           const total = cut.get(key);
           const formula = formulas.get(key);
-          const classes = [data.cell === `${data.columns[col]}${data.first_row + index}` ? 'is-cell' : '', span ? 'is-merged' : '',
+          const classes = [key === selected ? 'is-cell' : '', span ? 'is-merged' : '',
             hiddenCols[col] || hiddenRows[index] ? 'is-hidden-cell' : '', formula ? 'has-formula' : ''].filter(Boolean).join(' ');
           const hide = rowFolded || folded(col);
-          const tip = [span && `병합 ${span[0]}×${span[1]}칸`, formula && `수식 ${formula.formula}${formula.uncached ? ' · 저장된 계산값 없음(Excel에서 열면 계산됨)' : ''}`]
+          const tip = [span && (span[2] ? `병합 ${span[2]}` : `병합 ${span[0]}×${span[1]}칸`), formula && `수식 ${formula.formula}${formula.uncached ? ' · 저장된 계산값 없음(Excel에서 열면 계산됨)' : ''}`]
             .filter(Boolean).join(' · ');
           return <td key={data.columns[col]} className={classes} rowSpan={span?.[0]} colSpan={span?.[1]}
             data-tip={tip || undefined} aria-description={formula ? `수식 ${formula.formula}` : undefined}>{hide ? null : value}
@@ -254,9 +264,13 @@ export function SourceTextView({ id }: { id: string }) {
   </div>;
 }
 
+// '크게 보기'는 미리보기를 내리고 팝업에 새로 그린다: 보던 프레임은 화면 밖에 문서별로 기억한다.
+const shownFrames = new Map<string, number>();
+
 /** 그림 원본을 서버가 PNG로 그린 프레임으로 보인다(TIFF 등 브라우저가 못 그리는 형식, 여러 쪽 그림). */
 export function ImageFrames({ id, name }: { id: string; name: string }) {
-  const [frame, setFrame] = useState(1);
+  const [frame, setFrameState] = useState(() => shownFrames.get(id) ?? 1);
+  const setFrame = (next: (value: number) => number) => setFrameState(value => { const moved = next(value); shownFrames.set(id, moved); return moved; });
   const [state, setState] = useState<{ url?: string; frames: number; error?: string }>({ frames: 1 });
   useEffect(() => {
     const controller = new AbortController();

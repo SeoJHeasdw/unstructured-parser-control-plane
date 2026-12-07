@@ -43,30 +43,39 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                 run_texts = workbook_run_cells(path, {title}).get(title, {})
             except Exception:  # noqa: BLE001 — 기호 글꼴·첨자 표기는 보조다
                 run_texts = {}
+            def shown(item, row_number: int, column_number: int) -> str:
+                value = getattr(item, "value", None)
+                if isinstance(value, bool) and (row_number, column_number) in layout.checkbox_cells:
+                    return "☑" if value else "☐"  # 칸 안 체크박스
+                if isinstance(value, str):
+                    try:
+                        font = item.font.name
+                    except Exception:  # noqa: BLE001 — 서식이 없는 칸
+                        font = None
+                    return symbol_view(value, font, run_texts.get((row_number, column_number)))
+                return (display(value, getattr(item, "number_format", None)) or str(value)) if value is not None else ""
+
             values = book[title].iter_rows(min_row=first_row, max_row=last_row, min_col=first_col, max_col=last_col)
-            rows, cut = [], []
-            for r, cells in enumerate(values):
-                texts = []
-                for c, item in enumerate(cells):
-                    value = getattr(item, "value", None)
-                    if isinstance(value, bool) and (first_row + r, first_col + c) in layout.checkbox_cells:
-                        text = "☑" if value else "☐"  # 칸 안 체크박스
-                    elif isinstance(value, str):
-                        try:
-                            font = item.font.name
-                        except Exception:  # noqa: BLE001 — 서식이 없는 칸
-                            font = None
-                        text = symbol_view(value, font, run_texts.get((first_row + r, first_col + c)))
-                    elif value is not None:
-                        text = display(value, getattr(item, "number_format", None)) or str(value)
-                    else:
-                        text = ""
+            rows = [[shown(item, first_row + r, first_col + c) for c, item in enumerate(cells)] for r, cells in enumerate(values)]
+            rows.extend([[""] * (last_col - first_col + 1) for _ in range(last_row - first_row + 1 - len(rows))])
+            merges = []
+            for top, left, bottom, right in layout.merges:
+                if bottom < first_row or top > last_row or right < first_col or left > last_col:
+                    continue
+                inner_top, inner_left = max(top, first_row), max(left, first_col)
+                inner_bottom, inner_right = min(bottom, last_row), min(right, last_col)
+                if (top, left) != (inner_top, inner_left):  # 값이 있는 첫 칸이 창 밖: 창 안에 보이는 병합 부분에 그 값을 둔다
+                    origin = next(book[title].iter_rows(min_row=top, max_row=top, min_col=left, max_col=left), ())
+                    rows[inner_top - first_row][inner_left - first_col] = shown(origin[0], top, left) if origin else ""
+                if (inner_bottom - inner_top) or (inner_right - inner_left) or (top, left) != (inner_top, inner_left):
+                    merges.append([inner_top - first_row, inner_left - first_col, inner_bottom - inner_top + 1, inner_right - inner_left + 1,
+                                   f"{get_column_letter(left)}{top}:{get_column_letter(right)}{bottom}"])
+            cut = []
+            for r, texts in enumerate(rows):
+                for c, text in enumerate(texts):
                     if len(text) > CELL_LIMIT:
                         cut.append([r, c, len(text)])
-                        text = text[:CELL_LIMIT]
-                    texts.append(text)
-                rows.append(texts)
-            rows.extend([[""] * (last_col - first_col + 1) for _ in range(last_row - first_row + 1 - len(rows))])
+                        texts[c] = text[:CELL_LIMIT]
             formulas = _formulas(path, title, first_row, last_row, first_col, last_col)
         finally:
             book.close()
@@ -85,14 +94,6 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                 rows[row_number - first_row][column_number - first_col] = f"{old} {mark}" if old.strip() else mark
         span = range(first_col, last_col + 1)
         widths = [layout.shown_col_px(column) for column in span] if known else None
-        merges = []
-        for top, left, bottom, right in layout.merges:
-            if bottom < first_row or top > last_row or right < first_col or left > last_col:
-                continue
-            top, left = max(top, first_row), max(left, first_col)
-            bottom, right = min(bottom, last_row), min(right, last_col)
-            if (bottom - top) or (right - left):
-                merges.append([top - first_row, left - first_col, bottom - top + 1, right - left + 1])
         return {"kind": "sheet", "sheets": sheets, "hidden_sheets": hidden_sheets, "sheet": title, "first_row": first_row, "cell": cell,
                 "columns": [get_column_letter(index) for index in range(first_col, last_col + 1)], "rows": rows,
                 "widths": widths, "hidden": [column in layout.hidden_cols or column in layout.folded_cols for column in span] if known else None,

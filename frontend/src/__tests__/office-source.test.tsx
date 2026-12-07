@@ -148,6 +148,45 @@ describe('DOCX 원본', () => {
   });
 });
 
+describe('DOCX 변경 추적 이동', () => {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  const MOVE = 'w:author="QA" w:date="2026-12-01T09:00:00Z"';
+  const body = `<w:p><w:r><w:t xml:space="preserve">Final decision. </w:t></w:r><w:moveToRangeStart w:id="1" w:name="m" ${MOVE}/>`
+    + `<w:moveTo w:id="2" ${MOVE}><w:r><w:t>HOLD LOT 12</w:t></w:r></w:moveTo><w:moveToRangeEnd w:id="1"/></w:p>`
+    + `<w:p><w:r><w:t xml:space="preserve">Draft note: </w:t></w:r><w:moveFrom w:id="3" ${MOVE}><w:r><w:t>HOLD LOT 12</w:t></w:r></w:moveFrom></w:p>`;
+
+  it('최종본은 옮겨 온 자리만, 변경 보기는 옮겨 온 글을 삽입·옛 자리를 삭제로 바꾼다', async () => {
+    const { rewriteMoves } = await import('../compare/docxMoves');
+    expect(rewriteMoves(body, false)).toBe('<w:p><w:r><w:t xml:space="preserve">Final decision. </w:t></w:r><w:moveToRangeStart w:id="1" w:name="m" '
+      + `${MOVE}/><w:r><w:t>HOLD LOT 12</w:t></w:r><w:moveToRangeEnd w:id="1"/></w:p><w:p><w:r><w:t xml:space="preserve">Draft note: </w:t></w:r></w:p>`);
+    const changes = rewriteMoves(body, true);
+    expect(changes).toContain(`<w:ins w:id="2" ${MOVE}><w:r><w:t>HOLD LOT 12</w:t></w:r></w:ins>`);
+    expect(changes).toContain(`<w:del w:id="3" ${MOVE}><w:r><w:delText>HOLD LOT 12</w:delText></w:r></w:del>`);
+  });
+
+  it('원본 보기에 옮겨 온 판정 문구가 보이고 변경 추적 버튼이 뜬다', async () => {
+    const zip = new JSZip();
+    zip.file('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+    zip.file('_rels/.rels', rels([['rId1', 'officeDocument', 'word/document.xml']]));
+    zip.file('word/document.xml', `<w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>`);
+    render(<OfficeSource kind="docx" data={await zip.generateAsync({ type: 'arraybuffer' })} expanded={false} />);
+    expect(await screen.findByText('HOLD LOT 12', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getAllByText('HOLD LOT 12').length).toBe(1);
+    expect(await screen.findByRole('button', { name: '변경 추적 보기' })).toBeTruthy();
+  });
+});
+
+describe('PPTX 부분 손상', () => {
+  it('관계가 끊긴 슬라이드도 자리를 남겨 뒤 슬라이드 번호가 당겨지지 않는다', async () => {
+    const zip = await JSZip.loadAsync(await samplePptx());
+    zip.file('ppt/presentation.xml', (await zip.file('ppt/presentation.xml')!.async('string'))
+      .replace('<p:sldId id="257" r:id="rId3"/>', '<p:sldId id="258" r:id="rId9"/><p:sldId id="257" r:id="rId3"/>'));
+    const deck = await readPptx(await zip.generateAsync({ type: 'arraybuffer' }), fakeUrl);
+    expect(deck.slides.map(slide => [slide.number, Boolean(slide.failed)])).toEqual([[1, false], [2, true], [3, false]]);
+    expect(deck.total).toBe(3);
+  });
+});
+
 describe('PPTX 숫자 속성 기본값', () => {
   it('글자 자동 맞춤에 비율이 없으면 100%로 본다', async () => {
     const zip = await JSZip.loadAsync(await samplePptx());

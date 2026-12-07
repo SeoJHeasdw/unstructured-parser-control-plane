@@ -91,8 +91,11 @@ def _render(value: Decimal, tokens: list[tuple[str, str]]) -> str:
     dec_ph = "".join(text for kind, text in tokens[int_end + 1:last + 1] if kind == "ph") if int_end <= last else ""
     int_kinds = kinds[first:int_end]
     grouping = any(kind == "comma" and "ph" in int_kinds[i + 1:] for i, kind in enumerate(int_kinds))
-    # 숫자 자리 바로 뒤의 쉼표는 1,000으로 나눈다(#,##0,"천").
-    scale, after = 0, int_end
+    # 정수 자리 끝(소수점 바로 앞)과 마지막 숫자 자리 뒤의 쉼표는 하나에 1,000으로 나눈다(#,##0,"천" · 0,.0 · 0.0,,"M").
+    scale, before = 0, int_end - 1
+    while before > first and kinds[before] == "comma":
+        scale, before = scale + 1, before - 1
+    after = last + 1
     while after < len(kinds) and kinds[after] == "comma":
         scale, after = scale + 1, after + 1
     value *= Decimal(100) ** kinds.count("pct")

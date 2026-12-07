@@ -68,16 +68,18 @@ def _title_row(line: str) -> str | None:
     return cells[0].replace("\\|", "|")
 
 
-def lift_title_rows(markdown: str, locations: list[ResultLocation]):
+def lift_title_rows(markdown: str, locations: list[ResultLocation], titles: list[list[str]]):
     """표 맨 위의 전체 너비 병합 행(제목·안내 문구)을 표 위 문단으로 옮긴다.
 
     Docling은 병합 셀 값을 칸마다 반복해, 시트 제목처럼 표 전체에 걸친 셀이 26칸에 26번 들어간다(검색 청크도 오염).
+    titles: Markdown 표 순서대로 실제 전체 너비 병합 칸의 글(table_spans.leading_titles). 칸 값이 우연히 같은 행은 옮기지 않는다.
     맨 위 행들만 옮기고(표 중간 행은 그대로), 옮긴 줄의 원문 위치는 그대로 따라간다. (새 글, 위치, 옮긴 행 수)
     """
     lines = markdown.split("\n")
     out: list[str] = []
     moved: dict[int, int] = {}
     lifted = 0
+    tables = 0
     i = 0
     while i < len(lines):
         is_table = lines[i].lstrip().startswith("|") and i + 1 < len(lines) and _TABLE_SEPARATOR.fullmatch(lines[i + 1])
@@ -89,23 +91,30 @@ def lift_title_rows(markdown: str, locations: list[ResultLocation]):
         end = i + 2
         while end < len(lines) and lines[end].lstrip().startswith("|"):
             end += 1
-        titles = []  # (원래 줄 번호, 글자)
-        if (text := _title_row(lines[i])) is not None:
-            titles.append((i + 1, text))
+        expected = [" ".join(text.split()) for text in (titles[tables] if tables < len(titles) else [])]
+        tables += 1
+
+        def title(index: int, line: str) -> str | None:
+            text = _title_row(line)
+            return text if text is not None and index < len(expected) and " ".join(text.split()) == expected[index] else None
+
+        found = []  # (원래 줄 번호, 글자)
+        if (text := title(0, lines[i])) is not None:
+            found.append((i + 1, text))
             row = i + 2
-            while row < end and (text := _title_row(lines[row])) is not None:
-                titles.append((row + 1, text))
+            while row < end and (text := title(len(found), lines[row])) is not None:
+                found.append((row + 1, text))
                 row += 1
         else:
             row = None
-        if not titles:
+        if not found:
             for index in range(i, end):
                 moved[index + 1] = len(out) + 1
                 out.append(lines[index])
             i = end
             continue
-        lifted += len(titles)
-        for number, text in titles:
+        lifted += len(found)
+        for number, text in found:
             moved[number] = len(out) + 1
             out.extend([text, ""])
         if row < end:  # 남은 첫 행을 머리글로 삼고 구분선을 그 아래에 둔다

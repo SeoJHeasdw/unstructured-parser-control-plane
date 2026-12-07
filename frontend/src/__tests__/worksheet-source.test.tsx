@@ -54,6 +54,16 @@ describe('원문 대조의 XLSX 원본 칸', () => {
     expect(rows[2].length).toBe(3);
   });
 
+  it('병합 안의 셀로 옮기면 그 병합 칸을 고른 칸으로 강조하고 원래 범위를 알린다', () => {
+    render(<WorksheetSource data={sheet({ columns: ['F', 'G', 'H', 'I'], cell: 'H1', rows: [['RELEASE LIMIT 17', '', '', ''], ['', '', '', '']],
+      widths: undefined, hidden: undefined, merges: [[0, 0, 1, 4, 'A1:M1']] })} onLocation={vi.fn()} />);
+    const cells = [...screen.getByRole('table').querySelectorAll('tbody tr')][0].querySelectorAll('td');
+    expect(cells.length).toBe(1);
+    expect(cells[0].textContent).toBe('RELEASE LIMIT 17');
+    expect(cells[0].className).toContain('is-cell');
+    expect(cells[0].getAttribute('data-tip')).toBe('병합 A1:M1');
+  });
+
   it('Excel 한 칸 한도를 넘어 앞부분만 받은 칸은 잘렸다고 밝힌다', () => {
     render(<WorksheetSource data={sheet({ cut: [[1, 1, 40000]] })} onLocation={vi.fn()} />);
     expect(screen.getByText(/원본 칸 40,000자 중 앞 1,005자만 보입니다/)).toBeTruthy();

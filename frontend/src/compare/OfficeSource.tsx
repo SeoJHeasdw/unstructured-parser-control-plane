@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { EyeOff, ImageOff, StickyNote } from 'lucide-react';
+import { withMoves } from './docxMoves';
 import { EMU_PER_PT, readPptx } from './pptx';
 import type { Box, Deck, Para, Shape, TextBody } from './pptx';
 import './officeSource.css';
@@ -28,12 +29,12 @@ export function sanitizeLinks(root: HTMLElement) {
   }
 }
 
-/** 변경 추적(삽입·삭제) 표시가 있는 Word 본문인지. Word는 기본으로 이 표시를 보이므로 원본 보기에서도 켜 볼 수 있게 한다. */
+/** 변경 추적(삽입·삭제·이동) 표시가 있는 Word 본문인지. Word는 기본으로 이 표시를 보이므로 원본 보기에서도 켜 볼 수 있게 한다. */
 async function hasTrackedChanges(data: ArrayBuffer): Promise<boolean> {
   try {
     const { default: JSZip } = await import('jszip');
     const body = await (await JSZip.loadAsync(data)).file('word/document.xml')?.async('string');
-    return !!body && /<w:(?:ins|del)\b/.test(body);
+    return !!body && /<w:(?:ins|del|moveFrom|moveTo)\b/.test(body);
   } catch {
     return false;
   }
@@ -57,7 +58,7 @@ function DocxSource({ data }: { data: ArrayBuffer }) {
     setState({ ready: false });
     body.replaceChildren();
     style.replaceChildren();
-    import('docx-preview').then(({ renderAsync }) => renderAsync(data, body, style, {
+    Promise.all([import('docx-preview'), withMoves(data, showChanges)]).then(([{ renderAsync }, source]) => renderAsync(source, body, style, {
       className: 'docx', inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: true, useBase64URL: true,
       // 문서 안 HTML 조각(altChunk)은 같은 출처의 iframe에 들어가 스크립트가 돌 수 있어 그리지 않는다.
       renderAltChunks: false, renderComments: false, renderChanges: showChanges, experimental: showChanges,
@@ -86,7 +87,7 @@ function DocxSource({ data }: { data: ArrayBuffer }) {
   }, [state.ready]);
   return <div className="docx-source">
     {tracked && <div className="docx-changes" role="note">
-      <span>이 문서에는 변경 추적(삽입·삭제) 표시가 있습니다. {showChanges ? '삽입은 밑줄, 삭제는 취소선으로 보입니다.' : '지금은 변경을 반영한 최종본만 보입니다(파싱 결과와 같은 기준).'}</span>
+      <span>이 문서에는 변경 추적(삽입·삭제·이동) 표시가 있습니다. {showChanges ? '삽입·옮겨 온 글은 밑줄, 삭제·옮겨 간 옛 자리는 취소선으로 보입니다.' : '지금은 변경을 반영한 최종본만 보입니다(파싱 결과와 같은 기준).'}</span>
       <button type="button" className="button-quiet" aria-pressed={showChanges} onClick={() => setShowChanges(value => !value)}>
         {showChanges ? '최종본만 보기' : '변경 추적 보기'}</button>
     </div>}

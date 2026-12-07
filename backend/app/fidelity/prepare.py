@@ -21,12 +21,13 @@ class PrepareStats:
     symbol_font_unmapped: int = 0
     scripts_converted: int = 0
     scripts_kept: int = 0
+    moves_accepted: int = 0
     parts_changed: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {"symbol_font_converted": self.symbol_font_converted, "symbol_font_unmapped": self.symbol_font_unmapped,
                 "scripts_converted": self.scripts_converted, "scripts_kept": self.scripts_kept,
-                "parts_changed": self.parts_changed}
+                "moves_accepted": self.moves_accepted, "parts_changed": self.parts_changed}
 
     @property
     def changed(self) -> bool:
@@ -56,6 +57,22 @@ def _convert_texts(body: str, text_tag: str, convert) -> tuple[str, bool]:
 _W_RUN = re.compile(r"(<w:r(?:\s[^>]*)?>)((?:(?!<w:r[\s>]).)*?)(</w:r>)", _FLAGS)
 _W_SYM = re.compile(r"<w:sym\b([^>]*)/>")
 _W_SCRIPT = re.compile(r'<w:vertAlign\b[^>]*w:val\s*=\s*["\'](superscript|subscript)["\']')
+
+
+# 변경 추적 '이동': python-docx(Docling)는 w:moveTo 안의 실행을 읽지 않아 옮겨 온 글이 통째로 빠진다.
+_W_MOVE_MARK = re.compile(r"<w:move(?:From|To)\b[^>]*/>")  # 문단 기호의 이동 표시(w:rPr 안)
+_W_MOVE_FROM = re.compile(r"<w:moveFrom\b(?:[^>]*[^/])?>.*?</w:moveFrom>", _FLAGS)
+_W_MOVE_TO = re.compile(r"<w:moveTo\b(?:[^>]*[^/])?>(.*?)</w:moveTo>", _FLAGS)
+
+
+def accept_moves(text: str, stats: PrepareStats) -> str:
+    """Word 최종본처럼 이동을 받아들인다: 옮겨 간 옛 자리(moveFrom)는 지우고 새 자리(moveTo)는 감싼 태그만 푼다."""
+    if "<w:move" not in text:
+        return text
+    text, removed = _W_MOVE_FROM.subn("", text)
+    text, kept = _W_MOVE_TO.subn(r"\1", text)
+    stats.moves_accepted += kept + removed
+    return _W_MOVE_MARK.sub("", text)
 
 
 def _w_run(match: re.Match, stats: PrepareStats) -> str:
@@ -274,11 +291,13 @@ def prepare_copy(source: Path, target: Path, extension: str, max_part_bytes: int
             except UnicodeDecodeError:
                 continue
             pattern, handler = targets[info.filename]
-            before = (stats.symbol_font_converted, stats.symbol_font_unmapped, stats.scripts_converted)
+            before = (stats.symbol_font_converted, stats.symbol_font_unmapped, stats.scripts_converted, stats.moves_accepted)
+            if handler is _w_run:
+                text = accept_moves(text, stats)
             updated = pattern.sub(lambda m: handler(m, stats), text)
             if styles and info.filename.lower().startswith("xl/worksheets/"):
                 updated = _symbol_cells(updated, styles, shared, stats)
-            if before != (stats.symbol_font_converted, stats.symbol_font_unmapped, stats.scripts_converted):
+            if before != (stats.symbol_font_converted, stats.symbol_font_unmapped, stats.scripts_converted, stats.moves_accepted):
                 stats.parts_changed.append(info.filename)
                 out.writestr(copy(info), updated.encode("utf-8"))
         if stats.changed or not only_if_changed:

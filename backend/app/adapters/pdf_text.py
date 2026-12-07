@@ -58,7 +58,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     count = _pdf_pages(path, RENDER_SCALE if ocr.configured else 1.0)
     import pypdfium2.raw as pdfium_raw
     from app.pdf_forms import form_lines
-    from app.pdf_layers import observe, visible_text
+    from app.pdf_layers import observe, removed_warning, visible_text
     pages: dict[int, str] = {}
     removed: dict[int, dict] = {}  # 쪽 → 화면에 보이지 않아 뺀 글자(CropBox 밖·가린 글자)
     pictures: dict[int, list[tuple[float, float, float, float]]] = {}  # 쪽 → 큰 그림 상자(왼쪽 위 기준, PDF 포인트)
@@ -193,13 +193,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     if forms:
         warnings.append("PDF 양식 입력값(글 상자 값·체크 상태)을 쪽 끝 '[양식 입력값]'에 넣었습니다: " + ", ".join(map(str, sorted(forms)))
                         + "쪽. 글자 층에는 이름표만 있고 값은 양식 위젯에만 있습니다. 이름표는 위젯 옆 글자로 잡았으니 원본과 대조해 주세요.")
-    for number, cut in sorted(removed.items()):
-        parts = []
-        if cut.get("covered"):
-            parts.append(f"뒤에 그린 도형·그림에 가린 글자 '{cut['covered'][:80]}'")
-        if cut.get("outside"):
-            parts.append(f"쪽의 보이는 범위(CropBox) 밖 글자 '{cut['outside'][:80]}'")
-        warnings.append(f"PDF {number}쪽: 화면에 보이지 않는 " + " · ".join(parts) + "을(를) 결과에서 뺐습니다(초안·가림 처리일 수 있음). 원본에서 확인하세요.")
+    warnings += [removed_warning(number, cut) for number, cut in sorted(removed.items())]
     evidence = {"kind": "pdf", "pages": count, "hidden_layer_pages": sorted(hidden),
                 "removed": {str(page): cut for page, cut in removed.items()}, "form_pages": sorted(forms),
                 "hidden_regions": {str(page): regions for page, regions in hidden.items()},
