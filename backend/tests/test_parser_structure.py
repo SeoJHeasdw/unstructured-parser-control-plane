@@ -350,3 +350,36 @@ def test_real_docling_title_taken_out_of_the_table_keeps_its_sheet_cell(tmp_path
     source = read_source(path, "XLSX", Settings(runtime_dir=tmp_path / "rt"))
     locations = [loc.model_dump(exclude_none=True) for loc in parsed.locations]
     assert verify(source, parsed.markdown, locations, parsed.parser, "XLSX")["spots"] == []
+
+
+def test_slide_footer_placeholders_are_not_reported_missing_but_body_text_still_is(tmp_path):
+    pytest.importorskip("docling.document_converter")
+    pptx = pytest.importorskip("pptx")
+    from pptx.enum.shapes import PP_PLACEHOLDER
+    from app.adapters.docling import DoclingAdapter
+    from app.source_text import read_source
+    from app.verify import verify
+    deck = pptx.Presentation()
+    for title in ("첫 슬라이드", "둘째 슬라이드", "셋째 슬라이드"):
+        slide = deck.slides.add_slide(deck.slide_layouts[5])
+        slide.shapes.title.text = title
+        for placeholder in slide.slide_layout.placeholders:
+            if placeholder.placeholder_format.type in (PP_PLACEHOLDER.FOOTER, PP_PLACEHOLDER.DATE):
+                slide.shapes.clone_placeholder(placeholder)
+        for shape in slide.placeholders:
+            if shape.placeholder_format.type == PP_PLACEHOLDER.FOOTER:
+                shape.text = "대외비 · 가상 문서"
+            elif shape.placeholder_format.type == PP_PLACEHOLDER.DATE:
+                shape.text = "2026-12-08"
+    path = tmp_path / "footer.pptx"
+    deck.save(path)
+    settings = Settings(tmp_path)
+    source = read_source(path, "PPTX", settings)
+    assert {line.text for unit in source.units for line in unit.lines if line.furniture} == {"대외비 · 가상 문서", "2026-12-08"}
+    parsed = DoclingAdapter(settings).parse(path, "PPTX")
+    assert "대외비" not in parsed.markdown
+    locations = [loc.model_dump() for loc in parsed.locations]
+    assert verify(source, parsed.markdown, locations, parsed.parser, "PPTX", parsed.evidence)["spots"] == []
+    dropped = parsed.markdown.replace("둘째 슬라이드", "")
+    spots = verify(source, dropped, locations, parsed.parser, "PPTX", parsed.evidence)["spots"]
+    assert [spot["source_hit"] for spot in spots] == ["둘째 슬라이드"]

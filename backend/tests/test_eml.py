@@ -114,3 +114,24 @@ def test_pictures_in_the_html_alternative_are_listed_even_when_plain_text_is_sho
     assert "계기판 그림을 확인해 주세요." in plain.markdown and "계기판 그림:" not in plain.markdown  # 대표 본문은 하나
     assert "표시하지 않은 대체 본문(HTML 등)" in plain.markdown and "(표시하지 않은 대체 본문)" in plain.warnings[-1]
     assert "| 표시한 본문 |" in results[False].markdown
+
+
+def test_mail_nested_past_the_depth_limit_is_unread_in_the_source_not_missing(tmp_path):
+    inner = EmailMessage()
+    inner["Subject"] = "가장 안쪽"
+    inner.set_content("가장 안쪽 본문 pH 6.1")
+    for depth in range(4, 0, -1):
+        outer = EmailMessage()
+        outer["Subject"] = f"{depth}단계"
+        outer.set_content(f"{depth}단계 본문")
+        outer.add_attachment(inner)
+        inner = outer
+    path = tmp_path / "깊은.eml"
+    path.write_bytes(bytes(inner))
+    settings = Settings(runtime_dir=tmp_path / "rt")
+    parsed = parse_eml(path, settings)
+    assert "가장 안쪽 본문" not in parsed.markdown
+    result = verify(read_source(path, "EML", settings), parsed.markdown, [], parsed.parser, "EML", parsed.evidence)
+    assert result["spots"] == []
+    unread = [r for r in result["reasons"] if r["code"] == "source_unread"]
+    assert unread and "깊이 한도" in unread[0]["message"]

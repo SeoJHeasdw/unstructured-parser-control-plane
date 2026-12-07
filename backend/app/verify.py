@@ -40,6 +40,9 @@ _MEANINGFUL = set("%‰°<>=≤≥±~")  # 숫자와 함께 뜻이 바뀌는 ASC
 
 def _sensitive(text: str) -> bool:
     return any(ch.isdigit() or ch in _MEANINGFUL or is_special(ch) for ch in text)
+
+
+
 _IGNORED = set("|*_`\\\u200b\u200c\u200d\u2060\ufeff\u00ad")
 _FOLD = str.maketrans({
     "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-", "\u2015": "-", "\u2212": "-", "\ufe63": "-", "\uff0d": "-",
@@ -461,8 +464,8 @@ class Verifier:
         return len(self.source.units)
 
     def _furniture(self) -> set[str]:
-        # Docling은 쪽 머리말을 결과 본문에 넣지 않는다.
-        if self.fmt not in ("PDF", "PPTX", "PPTM"):
+        # Docling PDF 경로만 쪽 머리말·꼬리말을 결과 본문에서 뺀다(글자 층 파서 pdf-text는 그대로 둔다).
+        if self.fmt != "PDF" or self.parser == "pdf-text":
             return set()
         units = [unit for unit in self.source.units if unit.lines]
         if len(units) < 3:
@@ -515,7 +518,7 @@ class Verifier:
         for line in unit.lines:
             plain = self.source_plain(line.text)
             c = compact(plain)
-            if not c or (id(line) in edges and _DIGIT.sub("#", c) in furniture):
+            if not c or line.furniture or (id(line) in edges and _DIGIT.sub("#", c) in furniture):
                 continue
             lines.append((line, plain, c))
         if not lines:

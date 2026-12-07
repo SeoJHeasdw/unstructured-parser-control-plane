@@ -396,7 +396,7 @@ Docling 실행 시 `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`을 설정하며 
 | `scan`·`source_garbled` | ○ | 글자 층 없는 쪽(OCR 결과)·깨진 글자 층 |
 | `hidden_layer` | ○ | 그림 위 보이지 않는 글자 층에서 읽은 값(화면 값 미확인) |
 | `shared_layer` | PDF ○ / XLSX·MSG × | 결과와 대조 기준이 같은 원천(pdf-text 글자 층 · openpyxl 저장 값 · MSG 속성 스트림) |
-| `source_unread` | ○ | 원본에 있지만 대조 기준으로 읽지 못한 부분(2026-11-28: 압축 RTF로만 저장된 MSG 본문) |
+| `source_unread` | ○ | 원본에 있지만 대조 기준으로 읽지 못한 부분(압축 RTF로만 저장된 MSG 본문, 파서의 깊이 한도 3단계를 넘어 펼치지 않은 EML 첨부 메일) |
 | `unlocated` | ○ | 원문 위치가 없어 단위별로 대조하지 못함 |
 | `truncated`·`findings_capped` | ○ | 원본이 커서 앞부분만(`unread`: 대조하지 않은 결과 줄·행 수) · 의심점 2만 곳 초과. 2026-11-28부터 원본을 상한(400만 자)까지 온전한 줄·레코드만 읽고, 위치 없는 결과도 **읽은 범위까지만** 대조한다. 그 뒤 결과는 의심점으로도 확인으로도 세지 않는다(예전에는 읽지 않은 CSV 행이 모두 `row_extra`, TXT 숫자가 모두 `extra_number`였고, 뒤쪽의 같은 글 때문에 앞의 차이를 놓쳤다) |
 | `delimiter_ambiguous`·`encoding_uncertain`·`ragged`·`no_evidence`·`grid_unavailable` | ○ | CSV 계약 미충족(아래) |

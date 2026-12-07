@@ -67,11 +67,30 @@ def _grouped_tables(document, tables, lines: list[str], first_line: int, maps=No
             blocks.append((start, index))
         start = None
     if len(blocks) != len(tables):
-        return []
+        blocks = _blocks_of(tables, blocks, lines)
+        if blocks is None:
+            return []
     result = []
     for table, (begin, end) in zip(tables, blocks):
         result.extend(_worksheet_rows(document, table, lines[begin:end], first_line + begin, maps))
     return result
+
+
+def _blocks_of(tables, blocks, lines: list[str]):
+    """표 블록이 표 항목보다 많을 때(차트 그림도 데이터를 표로 낸다) 머리글 행이 같은 블록을 차례로 고른다. 못 고르면 None."""
+    def head(cells) -> list[str]:
+        return [" ".join(str(text).split()) for text in cells]
+    chosen, start = [], 0
+    for table in tables:
+        grid = table.data.grid if table.data.num_rows else []
+        expected = head(cell.text for cell in grid[0]) if grid else []
+        found = next((i for i in range(start, len(blocks))
+                      if head(part for part in lines[blocks[i][0]].strip().strip("|").split("|")) == expected), None)
+        if found is None:
+            return None
+        chosen.append(blocks[found])
+        start = found + 1
+    return chosen
 
 
 def sheet_of(document, item) -> str | None:

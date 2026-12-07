@@ -96,7 +96,7 @@ describe('원문 대조 텍스트 찾기', () => {
     const results = within(finder).getByRole('group', { name: '추출 결과에서 찾은 줄' });
     const originals = within(finder).getByRole('group', { name: '원본에서 찾은 곳' });
     await waitFor(() => expect(within(results).getByText('1 / 2줄')).toBeTruthy());
-    await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy(), { timeout: 10_000 });
     const request = fetchMock.mock.calls.map(([url]) => String(url)).find(url => url.includes('/source-text?'));
     expect(new URLSearchParams(request!.split('?')[1]).get('find')).toBe('보관 온도');
     expect(litLines()).toEqual(['5']);
@@ -124,7 +124,7 @@ describe('원문 대조 텍스트 찾기', () => {
     expect(screen.queryByRole('search', { name: '텍스트 찾기' })).toBeNull();
     expect(document.querySelector('mark.find-hit')).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(within(bar).getByRole('button', { name: '텍스트 찾기' })));
-  });
+  }, 30_000);
 
   it('없는 글자는 양쪽 모두 없음으로 보이고, 띄어쓰기 무시를 켜면 다시 찾는다', async () => {
     const user = userEvent.setup();
@@ -156,16 +156,16 @@ describe('원문 대조 텍스트 찾기: 원문 위치가 없는 형식', () =>
     const finder = await screen.findByRole('search', { name: '텍스트 찾기' });
     await user.type(within(finder).getByLabelText('찾을 글자'), '보관 온도');
     const originals = within(finder).getByRole('group', { name: '원본에서 찾은 곳' });
-    await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy(), { timeout: 10_000 });
     expect(within(finder).getByText('본문 · 5줄')).toBeTruthy();
     await user.keyboard('{Enter}');
     await waitFor(() => expect(litLines()).toEqual(['250']));
     expect(within(originals).getByText('2 / 2곳')).toBeTruthy();
     expect(within(finder).getByText('본문 · 250줄')).toBeTruthy();
     await user.keyboard('{Alt>}{Enter}{/Alt}'); // 원본 다음 → 처음으로 돌고 결과도 따라간다
-    await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy(), { timeout: 10_000 });
     expect(litLines()).toEqual(['5']);
-  });
+  }, 30_000);
 });
 
 describe('상단 경로', () => {

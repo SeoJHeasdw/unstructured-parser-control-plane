@@ -48,6 +48,7 @@ class SourceLine:
     ref: str                      # 사람이 읽는 위치: '3쪽 12줄', '문단 4', '표 2 · 3행', '5행', '메모'
     row: int | None = None        # XLSX·CSV 원본 행 번호
     cells: list[dict] | None = None  # XLSX·CSV: [{'cell': 'B5', 'value': '0.5', 'alts': ['50%']}]
+    furniture: bool | None = None  # 파서가 본문에서 빼는 줄(PPTX 꼬리말·날짜·슬라이드 번호 자리표시자)
 
 
 @dataclass
@@ -334,6 +335,10 @@ def _text_body(body) -> list[str]:
     return [_drawing_paragraph(p) for p in body.findall(q("a", "p"))] if body is not None else []
 
 
+# Docling PPTX는 이 자리표시자를 본문이 아닌 장식 층(furniture)에 둔다.
+_FURNITURE_PLACEHOLDERS = {"ftr", "dt", "sldNum"}
+
+
 def _shapes(tree, lines: list[SourceLine], prefix: str, budget: _Budget, counter: list[int], skip: frozenset = frozenset()) -> None:
     """skip: 화면에서 가려진 도형 id(파서도 같은 도형을 뺀다)."""
     for el in tree:
@@ -352,10 +357,12 @@ def _shapes(tree, lines: list[SourceLine], prefix: str, budget: _Budget, counter
             name = (info.get("name") if info is not None else None) or "도형"
             text = "\n".join(t for t in _text_body(el.find(q("p", "txBody"))) if t.strip())
             text = _clean(text)
+            placeholder = el.find(f"{q('p', 'nvSpPr')}/{q('p', 'nvPr')}/{q('p', 'ph')}")
+            furniture = True if placeholder is not None and placeholder.get("type") in _FURNITURE_PLACEHOLDERS else None
             if text.strip() and budget.take(text):
                 for part in text.split("\n"):
                     if part.strip():
-                        lines.append(SourceLine(text=part, ref=f"{prefix} · {name}"))
+                        lines.append(SourceLine(text=part, ref=f"{prefix} · {name}", furniture=furniture))
         elif tag == q("p", "graphicFrame"):
             table = el.find(f".//{q('a', 'tbl')}")
             if table is None:
@@ -717,21 +724,25 @@ def _eml(path, budget: _Budget) -> SourceText:
             value = (part.get_payload(decode=True) or b"").decode(part.get_content_charset() or "utf-8", "replace")
         return value if isinstance(value, str) else ""
 
-    from app.adapters.eml import _attached_mail, _human, _referenced  # 결과의 첨부 목록과 같은 표기·분류로 대조한다
+    from app.adapters.eml import MAX_DEPTH, _attached_mail, _human, _referenced  # 결과의 첨부 목록과 같은 표기·분류로 대조한다
+    unread: list[str] = []
 
-    def nested(inner, address: str) -> None:
+    def nested(inner, address: str, depth: int) -> None:
         files.lines.append(SourceLine(text=f"첨부 메일 (위치 {address}): {' '.join(str(inner.get('subject') or '(제목 없음)').split())}",
                                       ref=f"첨부 메일 {address}"))
+        if depth >= MAX_DEPTH:  # 파서와 같은 깊이에서 멈춘다: 그 아래는 결과에 없고 경고로만 남는다
+            unread.append(f"깊이 한도({MAX_DEPTH}단계)로 펼치지 않은 첨부 메일 위치 {address}")
+            return
         header_lines(inner, address)
-        walk(inner, address, referenced=_referenced(inner))
+        walk(inner, address, referenced=_referenced(inner), depth=depth)
 
-    def walk(part, address: str, shown: bool = True, referenced: frozenset | set = frozenset()):
+    def walk(part, address: str, shown: bool = True, referenced: frozenset | set = frozenset(), depth: int = 0):
         ctype = part.get_content_type()
         if ctype == "message/rfc822":
             payload = part.get_payload()
             inner = payload[0] if isinstance(payload, list) and payload else payload
             if inner is not None and hasattr(inner, "get_content_type"):
-                nested(inner, address)
+                nested(inner, address, depth + 1)
             return
         if part.is_multipart():
             children = list(part.iter_parts())
@@ -741,13 +752,13 @@ def _eml(path, budget: _Budget) -> SourceText:
                 chosen = (plain[:1] or [c for c in children if c.get_content_type() == "text/html"][:1] or [None])[0]
             for index, child in enumerate(children, start=1):
                 # 대표 본문이 아닌 표현도 그림·첨부는 센다(글은 읽지 않는다)
-                walk(child, f"{address}.{index}", shown if chosen is None else shown and child is chosen, referenced)
+                walk(child, f"{address}.{index}", shown if chosen is None else shown and child is chosen, referenced, depth)
             return
         cid = (part.get("content-id") or "").strip().strip("<>")
         if part.get_filename() or part.get_content_disposition() == "attachment" or ctype == "application/octet-stream":
             inner = _attached_mail(part, part.get_filename())
             if inner is not None:  # octet-stream 등으로 붙은 메일
-                nested(inner, address)
+                nested(inner, address, depth + 1)
                 return
         if (part.get_filename() or part.get_content_disposition() == "attachment") and not (
                 ctype.startswith("image/") and cid and cid.lower() in referenced):  # 본문이 cid:로 참조한 그림은 본문 그림
@@ -777,7 +788,8 @@ def _eml(path, budget: _Budget) -> SourceText:
 
     walk(message, "1", referenced=_referenced(message))
     units = [unit for unit in (headers, body, files) if unit.lines] or [body]
-    return SourceText("EML", "메일 MIME 직접 읽기(헤더·글 본문·첨부 이름, 파서의 HTML 변환과 별개)", units, [], budget.truncated, layer="mime_parts")
+    return SourceText("EML", "메일 MIME 직접 읽기(헤더·글 본문·첨부 이름, 파서의 HTML 변환과 별개)", units, [], budget.truncated, layer="mime_parts",
+                      unread=unread)
 
 
 # ---------------------------------------------------------------- HTM·HTML·MHT
