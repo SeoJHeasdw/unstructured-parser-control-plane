@@ -6,6 +6,7 @@ import pytest
 
 from app.formats import IMAGE_FORMATS
 from app.ocr_model import DEFAULTS
+from app.textnorm import LIST_NUMERAL
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend" / "src"
@@ -39,3 +40,10 @@ def test_reset_guide_lists_what_reset_deletes():
     assert match
     shown = re.findall(r"\['([^']+)', '", match.group(1))
     assert shown == [name for name, label in console.RESET_ITEMS if label]
+
+
+def test_list_numeral_matches_the_server():
+    """읽기 보기가 원본 번호로 보는 글과 자동 대조가 목록 표시로 보는 글이 같다."""
+    match = re.search(r"export const LIST_NUMERAL = (.*?);\n", _source("markdown.ts"), re.S)
+    assert match
+    assert "".join(re.findall(r"String\.raw`([^`]*)`", match.group(1))) == LIST_NUMERAL

@@ -251,7 +251,7 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
                 <span className="source-evidence">{shown.map(([label, loc]) => <button className="evidence-link is-icon" key={label} aria-label={label} data-tip={label} onClick={() => reveal(loc, number)}><LocateFixed size={14}/></button>)}</span></span>
               : heading ? <span className={`source-heading is-h${heading.level}`}><span className="source-level" aria-label={`제목 ${heading.level}단계`}>H{heading.level}</span>{inline(heading.text)}</span>
               : item ? <span className="source-item" style={{ ['--depth' as string]: item.depth }}>
-                <span className="source-marker" aria-hidden={item.ordered ? undefined : true}>{item.ordered ? item.marker : BULLETS[item.depth % BULLETS.length]}</span>{inline(item.text)}</span>
+                <span className="source-marker" aria-hidden={item.ordered || item.original ? undefined : true}>{item.ordered || item.original ? item.marker : BULLETS[item.depth % BULLETS.length]}</span>{inline(item.text)}</span>
               : quote ? <span className="source-quote">{inline(quote.text)}</span>
               : textMode === 'read' && /^\s*<!--\s*image\s*-->\s*$/.test(value) ? <span className="source-figure">그림 자리 · 그림 안 글자 없음</span>
               : value ? textMode === 'read' && kind?.role !== 'code' ? inline(value) : mark(value) : ' ';

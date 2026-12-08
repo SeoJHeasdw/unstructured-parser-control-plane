@@ -570,6 +570,11 @@ class Source:
 
 
 _SENT = re.compile(r"(?:[.?!…。？！]+[\"'”’)\]」』]*[ \t　]+)|(?:[ \t]*\n\s*)")
+# textnorm.LIST_NUMERAL과 같은 글(이 모듈은 표준 라이브러리만 쓴다, 시험이 대조).
+_LIST_NUMERAL = (r"\d{1,3}|[０-９]{1,3}|[IVXLCDMivxlcdm]{1,6}|[A-Za-z]|[가나다라마바사아자차카타파하ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ]"
+                 r"|(?:열|스물|서른|마흔|쉰|예순|일흔|여든|아흔)(?:하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉)?|하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉"
+                 r"|[영일이삼사오육칠팔구십백천만]{1,6}|[〇零一二三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]{1,6}|[甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌戍亥]")
+_NUMBER_PREFIX = re.compile(r"[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+)?(?:" + _LIST_NUMERAL + r")(?:\.(?:" + _LIST_NUMERAL + r"))*")
 _ABBREVIATIONS = {"e.g", "i.e", "vs", "no", "rev", "fig", "dr", "mr", "ms", "st", "vol", "pp", "p", "co", "inc", "ltd", "approx", "ref", "sec"}
 
 
@@ -584,7 +589,7 @@ def sentence_bounds(text: str, s: int, e: int) -> list[int]:
                 j -= 1
             word = text[j:k]
             line_start = text.rfind("\n", s, k) + 1 if text.rfind("\n", s, k) >= 0 else s
-            if word.isdigit() and len(word) <= 3 and not text[max(line_start, s):j].strip():
+            if _NUMBER_PREFIX.fullmatch(text, max(line_start, s), k):
                 continue
             if word.lower() in _ABBREVIATIONS or (len(word) == 1 and word.isupper()):
                 continue

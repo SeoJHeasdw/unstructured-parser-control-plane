@@ -53,9 +53,12 @@ function nest(items: ListItem[]): Tree[] {
 function List({ nodes }: { nodes: Tree[] }) {
   const ordered = nodes.every(node => node.item.ordered);
   const start = ordered ? parseInt(nodes[0]?.item.marker ?? '1', 10) : undefined;
-  const items = nodes.map((node, index) => <li key={index} data-marker={ordered ? undefined : node.item.ordered ? node.item.marker : undefined}>
-    <Inline text={node.item.text} />{node.children.length > 0 && <List nodes={node.children} />}
-  </li>);
+  const items = nodes.map((node, index) => {
+    const marker = node.item.original || (!ordered && node.item.ordered) ? node.item.marker : undefined;
+    return <li key={index} data-marker={marker}>
+      {marker && <span className="md-marker">{marker} </span>}<Inline text={node.item.text} />{node.children.length > 0 && <List nodes={node.children} />}
+    </li>;
+  });
   return ordered ? <ol start={start && start !== 1 ? start : undefined}>{items}</ol> : <ul>{items}</ul>;
 }
 

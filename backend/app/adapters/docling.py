@@ -417,7 +417,11 @@ class DoclingAdapter:
             converter = self._pdf()
         else:
             fmt = {"DOCX": InputFormat.DOCX, "DOCM": InputFormat.DOCX, "PPTX": InputFormat.PPTX, "XLSX": InputFormat.XLSX, "XLSM": InputFormat.XLSX}[extension]
-            converter = DocumentConverter(allowed_formats=[fmt])
+            format_options = {}
+            if fmt == InputFormat.DOCX:
+                from app.adapters.word_numbering import word_format_option
+                format_options[fmt] = word_format_option()
+            converter = DocumentConverter(allowed_formats=[fmt], format_options=format_options)
             if extension in WORKBOOKS:
                 from app.xlsx_format import install_docling_display
                 install_docling_display()

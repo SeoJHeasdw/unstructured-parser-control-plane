@@ -13,7 +13,7 @@ from app.adapters.text import DELIMITERS, decode_table
 from app.fidelity.report import SUPPLEMENT_MARK
 from app.qc import assign_ids, priority, reason, rule_key
 from app.source_text import SourceLine, SourceText, SourceUnit
-from app.textnorm import is_special
+from app.textnorm import LIST_NUMERAL, is_special
 from app.xlsx_controls import column_letters
 
 SEVERITY = ("high", "medium", "low")
@@ -26,9 +26,9 @@ _BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
 # 줄 앞 글머리 기호(여러 개·기울임 표시 안쪽 포함). Docling이 목록 표시로 바꾸는 기호를 담고, 뜻이 있는 ✓·✗·※는 뺀다.
 _BULLETS = re.compile(r"^(?:[^\S\n]*[*_]?[-*+•·▪●○■□◦‣⁃–∙▫►▶▸➤➢⁌⁍][^\S\n]+)+", re.MULTILINE)
-# 파서가 번호 매기기 서식으로 만든 목록 표시(원본 XML에는 글자로 없음): 1. · (1) · 1.2. · 제1조 · ① · ⑴ · I. · a) · (가) · →1.
-_LIST_MARKER = re.compile(r"^\s*(?:[-*+]\s+)?(?P<marker>(?:[^\w\s()]{1,2}\s?)?\(?(?:제\s?\d{1,3}\s?[조항장절관편]|\d{1,3}(?:\.\d{1,3})*[.)]"
-                          r"|[IVXLCDMivxlcdm]{1,6}[.)]|[A-Za-z가나다라마바사아자차카타파하][.)]|[①-⑳㉑-㉟㊱-㊿⑴-⒇⒈-⒛㉠-㉻㈀-㈜])\)?)\s")
+# 파서가 번호 매기기 서식으로 만든 목록 표시(원본 XML에는 글자로 없음): 1. · (1) · 1.2. · 제1조 · ① · ⑴ · I. · a) · (가) · ㄱ. · 십일. · 스물하나. · 가.1. · →1.
+_LIST_MARKER = re.compile(r"^\s*(?:[-*+]\s+)?(?P<marker>(?:[^\w\s()]{1,2}\s?)?\(?(?:제\s?(?:" + LIST_NUMERAL + r")\s?[조항장절관편]"
+                          r"|(?:" + LIST_NUMERAL + r")(?:\.(?:" + LIST_NUMERAL + r"))*[.)．、]|[①-⑳㉑-㉟㊱-㊿⑴-⒇⒈-⒛㉠-㉻㈀-㈜])\)?)\s")
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
 _SHEET_HEADING = re.compile(r"^## 시트: (.+)$")  # Docling 어댑터가 시트 내용 앞에 넣는 제목
 _QUOTE = re.compile(r"^\s*>\s?")

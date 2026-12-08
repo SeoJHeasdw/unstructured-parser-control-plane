@@ -14,7 +14,7 @@
 .md-list li { margin: 2px 0; padding-left: 2px; white-space: pre-wrap; }
 .md-list li::marker { color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .md-list li[data-marker] { list-style: none; }
-.md-list li[data-marker]::before { content: attr(data-marker) " "; color: var(--ink-3); font-variant-numeric: tabular-nums; margin-left: -1.4em; }
+.md-marker { display: inline-block; min-width: 1.4em; margin-left: -1.4em; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: pre; }
 .md-list ul ul { list-style-type: circle; }
 .md-list ul ul ul { list-style-type: square; }
 .md-table-wrap { position: relative; margin: 6px 0 22px; overflow-x: auto; border: 1px solid var(--rule); border-radius: var(--r-1); background: var(--surface); }

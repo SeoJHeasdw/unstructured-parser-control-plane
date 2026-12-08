@@ -52,6 +52,16 @@ describe('Markdown 블록 해석', () => {
     expect(table.line).toBe(16);
   });
 
+  it('글머리표 뒤의 원본 번호는 표지로 옮기고, 글 가운데의 숫자·낱말은 글로 둔다', () => {
+    const lines = ['- 가. 세부', '- ㄱ. 자음', '- 스물하나. 고유어', '- 一、 한자', '- １． 전각', '- →1. 화살표', '- ① 원', '- 가.1. 섞음',
+      '- 결과 값', '- 1.5 이상', '- (주) 회사', '3. 번호'];
+    const [list] = parseMarkdown(lines.join('\n'));
+    expect(list.kind === 'list' && list.items.map(item => [item.original, item.marker, item.text])).toEqual([
+      [true, '가.', '세부'], [true, 'ㄱ.', '자음'], [true, '스물하나.', '고유어'], [true, '一、', '한자'], [true, '１．', '전각'],
+      [true, '→1.', '화살표'], [true, '①', '원'], [true, '가.1.', '섞음'],
+      [false, '-', '결과 값'], [false, '-', '1.5 이상'], [false, '-', '(주) 회사'], [false, '3.', '번호']]);
+  });
+
   it('줄을 버리지 않는다: 해석하지 못한 줄과 주석도 남긴다', () => {
     const blocks = parseMarkdown('| 머리글만 있는 줄 |\n그냥 문장\n<!-- 다른 주석 -->\n![로고](image1.png)');
     expect(blocks).toEqual([
@@ -103,6 +113,16 @@ describe('읽기 보기', () => {
     const list = screen.getByText('나 항목').closest('ol');
     expect(list?.getAttribute('start')).toBe('3');
     expect(list?.querySelector('[data-marker]')).toBeNull();
+  });
+
+  it('글머리표 뒤의 원본 번호(가.·1)·(가)·제1조)는 글머리표 대신 글자로 보인다', () => {
+    render(<MarkdownView markdown={'1. 공문\n    - 가. 세부\n        - 1) 항목\n            - (가) 하위\n- 제1조 목적\n- 결과 값\n- 1.5 이상'} />);
+    const item = screen.getByText('세부').closest('li');
+    expect(item?.getAttribute('data-marker')).toBe('가.');
+    expect(item?.firstChild?.textContent).toBe('가. ');
+    expect(['항목', '하위', '목적'].map(text => screen.getByText(text).closest('li')?.getAttribute('data-marker'))).toEqual(['1)', '(가)', '제1조']);
+    expect(['결과 값', '1.5 이상'].map(text => screen.getByText(text).closest('li')?.hasAttribute('data-marker'))).toEqual([false, false]);
+    expect(screen.getByText('공문').closest('li')?.getAttribute('data-marker')).toBe('1.');
   });
 
   it('숫자만 든 열은 오른쪽 정렬한다', () => {
@@ -165,6 +185,14 @@ describe('원문 대조 추출 결과의 읽기 보기', () => {
     expect(lineAt(14).textContent).toBe('14**코드는 그대로**');
     await user.click(screen.getByRole('radio', { name: 'Markdown 원문' }));
     expect([lineAt(1).textContent, lineAt(3).textContent, lineAt(7).textContent]).toEqual(['1고객사 **Northwind Bio** 보고', '3- 시료 보관', '7> 발표자 메모: 확인']);
+  });
+
+  it('글머리표 뒤의 원본 번호는 글머리표 대신 번호 칸에 보인다', () => {
+    render(<ReviewDesk mode="source" onMode={() => {}} canCompare={false} original={<p>원본</p>} summary={null}
+      sourcePane={{ text: '- 가. 세부\n    - (1) 하위\n- 결과 값', locations: [], meta: null }} onLocation={() => {}} />);
+    expect([lineAt(1), lineAt(2), lineAt(3)].map(line => line.querySelector('.source-item')?.textContent)).toEqual(['가.세부', '(1)하위', '•결과 값']);
+    expect(lineAt(1).querySelector('.source-marker')?.hasAttribute('aria-hidden')).toBe(false);
+    expect(lineAt(3).querySelector('.source-marker')?.getAttribute('aria-hidden')).toBe('true');
   });
 
   it('읽기 보기에서는 화면에 보이는 글로 찾는다(굵게 표시가 낀 글도 찾는다)', async () => {

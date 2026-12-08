@@ -5,7 +5,8 @@
  */
 
 export type Align = 'left' | 'center' | 'right' | null;
-export type ListItem = { depth: number; ordered: boolean; marker: string; text: string; line: number };
+/** ordered: Markdown 번호 목록(1. 2.). original: 글머리표 항목의 글 머리에 있던 원본 번호(가.·1)·제1조·①)를 marker로 옮긴 항목. */
+export type ListItem = { depth: number; ordered: boolean; original: boolean; marker: string; text: string; line: number };
 export type Block =
   | { kind: 'heading'; level: number; text: string; line: number }
   | { kind: 'paragraph'; text: string; line: number }
@@ -33,6 +34,13 @@ export function headingOf(line: string): { level: number; text: string } | null 
   return { level: match[1].length, text: text.trim() };
 }
 const LIST = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+/** Word 번호 매기기 형식이 만드는 번호 한 자리(서버 textnorm.LIST_NUMERAL과 같은 글, 시험이 대조). */
+export const LIST_NUMERAL = String.raw`\d{1,3}|[０-９]{1,3}|[IVXLCDMivxlcdm]{1,6}|[A-Za-z]|[가나다라마바사아자차카타파하ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ]`
+  + String.raw`|(?:열|스물|서른|마흔|쉰|예순|일흔|여든|아흔)(?:하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉)?|하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉`
+  + String.raw`|[영일이삼사오육칠팔구십백천만]{1,6}|[〇零一二三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]{1,6}|[甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌戍亥]`;
+/** Docling이 글머리표 뒤에 남기는 원본 번호('- 가. 항목', '- (1) 항목', '- 제1조 항목', '- ① 항목', '- →1. 항목'). 서버 대조의 목록 표시 규칙과 같다. */
+const ORIGINAL_NUMBER = new RegExp(String.raw`^((?:[^\p{L}\p{N}_\s()]{1,2}\s?)?\(?(?:제\s?(?:${LIST_NUMERAL})\s?[조항장절관편]`
+  + String.raw`|(?:${LIST_NUMERAL})(?:\.(?:${LIST_NUMERAL}))*[.)．、]|[①-⑳㉑-㉟㊱-㊿⑴-⒇⒈-⒛㉠-㉻㈀-㈜])\)?)\s+(.*)$`, 'u');
 const SEPARATOR = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 const COMMENT = /^\s*<!--\s*([\s\S]*?)\s*-->\s*$/;
 const IMAGE = /^\s*!\[([^\]]*)\]\(([^)]*)\)\s*$/;
@@ -121,7 +129,10 @@ export function parseMarkdown(markdown: string): Block[] {
         const indent = match[1].replace(/\t/g, '    ').length;
         while (indents.length && indents[indents.length - 1] > indent) indents.pop();
         if (!indents.length || indents[indents.length - 1] < indent) indents.push(indent);
-        items.push({ depth: indents.length - 1, ordered: /\d/.test(match[2]), marker: match[2], text: match[3], line: i + 1 });
+        const ordered = /\d/.test(match[2]);
+        const original = ordered ? null : ORIGINAL_NUMBER.exec(match[3]);
+        items.push({ depth: indents.length - 1, ordered, original: Boolean(original), marker: original ? original[1] : match[2],
+          text: original ? original[2] : match[3], line: i + 1 });
         i++;
       }
       blocks.push({ kind: 'list', items, line: number });
@@ -184,7 +195,7 @@ export function displayWidth(text: string) {
 export type TableLine = { role: 'head' | 'rule' | 'row'; cells: string[]; columns: string };
 /** 줄 단위 화면(원문 대조)이 쓰는 줄 해석. 읽기 보기와 같은 블록 해석기(parseMarkdown)에서 나온다. */
 export type LineKind = TableLine | { role: 'heading'; level: number; text: string } | { role: 'code' }
-  | { role: 'item'; depth: number; ordered: boolean; marker: string; text: string } | { role: 'quote'; text: string };
+  | { role: 'item'; depth: number; ordered: boolean; original: boolean; marker: string; text: string } | { role: 'quote'; text: string };
 
 /** 줄 번호 → 표 줄·제목 줄·코드 줄·목록 항목 줄·인용 줄. 같은 표의 줄은 같은 칸 너비를 쓴다. 코드 블록 안의 '# …'은 제목이 아니다. */
 export function lineKinds(markdown: string): Map<number, LineKind> {
@@ -201,7 +212,7 @@ export function lineKinds(markdown: string): Map<number, LineKind> {
       result.set(block.line + 1, { role: 'rule', cells: [], columns });
       block.rows.forEach((row, index) => result.set(block.line + 2 + index, { role: 'row', cells: row, columns }));
     } else if (block.kind === 'list') {
-      for (const { line, depth, ordered, marker, text } of block.items) result.set(line, { role: 'item', depth, ordered, marker, text: text.split('\n')[0] });
+      for (const { line, depth, ordered, original, marker, text } of block.items) result.set(line, { role: 'item', depth, ordered, original, marker, text: text.split('\n')[0] });
     } else if (block.kind === 'quote') {
       block.text.split('\n').forEach((text, index) => result.set(block.line + index, { role: 'quote', text }));
     }

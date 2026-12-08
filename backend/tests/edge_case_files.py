@@ -202,8 +202,27 @@ def numbering_xml(levels: list[tuple[str, str, str]]) -> str:
     return abstract + "".join(f'<w:num w:numId="{i + 1}"><w:abstractNumId w:val="{i}"/></w:num>' for i in range(len(levels)))
 
 
-def list_para(num_id: int, text: str) -> str:
-    return f'<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{num_id}"/></w:numPr></w:pPr>{run(text)}</w:p>'
+def numbering_lists(*lists: list[tuple]) -> str:
+    """번호 목록 정의를 차례로(numId는 1부터). 목록마다 수준 0부터 (numFmt, lvlText[, 시작 값])."""
+    abstract, nums = [], []
+    for i, levels in enumerate(lists):
+        lvls = "".join(
+            f'<w:lvl w:ilvl="{n}"><w:start w:val="{level[2] if len(level) > 2 else 1}"/><w:numFmt w:val="{level[0]}"/>'
+            f'<w:lvlText w:val="{level[1]}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="{400 * (n + 1)}" w:hanging="400"/></w:pPr></w:lvl>'
+            for n, level in enumerate(levels))
+        abstract.append(f'<w:abstractNum w:abstractNumId="{i}">{lvls}</w:abstractNum>')
+        nums.append(f'<w:num w:numId="{i + 1}"><w:abstractNumId w:val="{i}"/></w:num>')
+    return "".join(abstract) + "".join(nums)
+
+
+def heading_style(style_id: str = "Heading1", level: int = 1) -> str:
+    return (f'<w:style w:type="paragraph" w:styleId="{style_id}"><w:name w:val="heading {level}"/>'
+            f'<w:pPr><w:outlineLvl w:val="{level - 1}"/></w:pPr></w:style>')
+
+
+def list_para(num_id: int, text: str, ilvl: int = 0, style: str | None = None) -> str:
+    pstyle = f'<w:pStyle w:val="{style}"/>' if style else ""
+    return f'<w:p><w:pPr>{pstyle}<w:numPr><w:ilvl w:val="{ilvl}"/><w:numId w:val="{num_id}"/></w:numPr></w:pPr>{run(text)}</w:p>'
 
 
 def edge_case_docx() -> bytes:
