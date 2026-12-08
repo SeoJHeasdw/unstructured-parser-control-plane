@@ -96,6 +96,30 @@ def map_symbol_font_text(font: str | None, text: str, *, private_only: bool = Fa
     return "".join(out), converted, unmapped
 
 
+def map_word_text(fonts: dict, text: str, *, private_only: bool = False) -> tuple[str, int, int]:
+    """Word 실행 글자를 글꼴 칸(ascii·hAnsi·eastAsia·hint, 상속을 푼 값)에 따라 바꾼다. (결과, 바꾼 수, 자리 표시한 수)
+    Word는 0x20~0x7F를 ascii 글꼴로, 0x80~0xFF를 hAnsi 글꼴로, 사설 영역을 hAnsi 글꼴(eastAsia 힌트면 eastAsia 글꼴)로 그린다.
+    사설 영역 F000~F0FF는 기호 글꼴 코드라 그 칸이 기호 글꼴이 아니어도 다른 칸의 기호 글꼴로 바꾼다. private_only면 사설 영역만."""
+    ascii_font, hansi_font, east_font = fonts.get("ascii"), fonts.get("hAnsi"), fonts.get("eastAsia")
+    hinted = east_font if fonts.get("hint") == "eastAsia" else None
+    private = next((font for font in (hinted, hansi_font, ascii_font, east_font) if is_symbol_font(font)), None)
+    latin = hansi_font if hansi_font is not None else ascii_font
+    if not (private or is_symbol_font(ascii_font) or is_symbol_font(latin)):
+        return text, 0, 0
+    converted = unmapped = 0
+    out = []
+    for ch in text:
+        code = ord(ch)
+        font = private if 0xF000 <= code <= 0xF0FF else None if private_only else ascii_font if code <= 0x7F else latin if code <= 0xFF else None
+        if font is None or ch in "\t\r\n" or not is_symbol_font(font):
+            out.append(ch)
+            continue
+        mapped, count, missing = map_symbol_font_text(font, ch)
+        converted, unmapped = converted + count, unmapped + missing
+        out.append(mapped)
+    return "".join(out), converted, unmapped
+
+
 def map_drawing_run(latin: str | None, sym: str | None, text: str) -> tuple[str, int, int]:
     """DrawingML 글자(PowerPoint·Excel 도형): 본문 글꼴(a:latin)이 기호 글꼴이면 글 전체, 기호 글꼴(a:sym)만 기호 글꼴이면
     '기호 삽입'으로 넣은 사설 영역 글자만 바꾼다."""

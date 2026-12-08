@@ -12,8 +12,9 @@ import zipfile
 from urllib.parse import unquote_to_bytes
 
 from app.fidelity.pictures import PictureOcr
+from app.fidelity.prepare import WordFonts, font_slots
 from app.format_gate import main_part
-from app.textnorm import (LOW_CONTRAST, SYMBOL_PLACEHOLDER, contrast_ratio, map_drawing_run, map_symbol_font_text,
+from app.textnorm import (LOW_CONTRAST, SYMBOL_PLACEHOLDER, contrast_ratio, map_drawing_run, map_symbol_font_text, map_word_text,
                           parse_hex_color, special_counts, symbol_font_char, to_script)
 
 NS = {
@@ -327,6 +328,7 @@ class _Docx:
     def __init__(self, archive: zipfile.ZipFile, inv: Inventory, part: str):
         self.archive, self.inv = archive, inv
         self.rels = _rels(archive, part)
+        self.fonts = WordFonts.of(archive, MAX_PART)
         self.paragraphs = self.tables = 0
         self.crops: dict | None = None
 
@@ -360,9 +362,12 @@ class _Docx:
             self.paragraphs += 1
             st = {**st, "loc": f"{st.get('prefix', '')}문단 {self.paragraphs}"}
         collector = {"text": [], "low": []}
-        bg = _shd(el.find(q("w", "pPr"))) or st.get("bg")
+        props = el.find(q("w", "pPr"))
+        bg = _shd(props) or st.get("bg")
+        style = props.find(q("w", "pStyle")) if props is not None else None
+        paragraph_style = style.get(q("w", "val")) if style is not None else None
         for child in el:
-            self.walk(child, {**st, "bg": bg, "para": collector})
+            self.walk(child, {**st, "bg": bg, "para": collector, "pstyle": paragraph_style})
         text = "".join(collector["text"])
         if collector["low"]:
             low_text = "".join(t for t, _, _ in collector["low"])
@@ -375,7 +380,8 @@ class _Docx:
 
     def run(self, el: ET.Element, st: dict) -> None:
         rpr = el.find(q("w", "rPr"))
-        script = color = font = None
+        script = color = run_style = None
+        direct: dict = {}
         vanish = False
         bg = st.get("bg")
         if rpr is not None:
@@ -387,7 +393,9 @@ class _Docx:
             vanish_el = rpr.find(q("w", "vanish"))
             vanish = vanish_el is not None and vanish_el.get(q("w", "val"), "true") not in ("0", "false")
             fonts = rpr.find(q("w", "rFonts"))
-            font = (fonts.get(q("w", "ascii")) or fonts.get(q("w", "hAnsi"))) if fonts is not None else None
+            direct = font_slots({name.rsplit("}", 1)[-1]: value for name, value in fonts.attrib.items()}) if fonts is not None else {}
+            style = rpr.find(q("w", "rStyle"))
+            run_style = style.get(q("w", "val")) if style is not None else None
             bg = _shd(rpr) or bg
         parts = []
         for child in el:
@@ -415,7 +423,7 @@ class _Docx:
                 parts.append("-")
             elif tag != q("w", "rPr") and tag not in _SKIP_W:
                 self.walk(child, st)
-        text, mapped, unmapped = map_symbol_font_text(font, "".join(parts))
+        text, mapped, unmapped = map_word_text(self.fonts.resolve(direct, run_style, st.get("pstyle")), "".join(parts))
         self.inv.symbol_font["converted"] += mapped
         self.inv.symbol_font["unmapped"] += unmapped
         if not text:
@@ -646,8 +654,9 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, hidden: str = "exclude
                 shared_id = formula.get("si") if formula.get("t") == "shared" else None
                 if shared_id is not None and expression:
                     shared_formulas[shared_id] = (ref, expression)
-                cached = c.findtext(q("x", "v"))
-                if not cached:
+                cached = c.find(q("x", "v"))
+                # Excel은 빈 글을 낸 수식(IFERROR(…, ""))을 t="str"과 빈 <v>로 저장한다. 계산하지 않고 만든 파일은 빈 <v>만 둔다.
+                if cached is None or not (cached.text or kind == "str"):
                     inv.uncached_formulas += 1
                     if not expression and shared_id in shared_formulas:
                         from openpyxl.formula.translate import Translator, TranslatorError
@@ -702,6 +711,10 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, hidden: str = "exclude
                 ratio = contrast_ratio(color, fill or "FFFFFF")
                 if ratio < LOW_CONTRAST:
                     inv.low_contrast.append({"text": text[:200], "color": color, "ratio": ratio, "location": location})
+        for (row, column), target in sorted((layout.pictures if layout else {}).items()):
+            if row not in skip_rows and column not in skip_cols:
+                _image(inv, archive, target, None, f"{name}!{_col_letters(column - 1)}{row} 칸 안 그림",
+                       {"sheet": name, "row": row, "column": column, "columns": 1})
         merges = root.find(q("x", "mergeCells"))
         for merge in (merges if merges is not None else []):
             ref = merge.get("ref", "")

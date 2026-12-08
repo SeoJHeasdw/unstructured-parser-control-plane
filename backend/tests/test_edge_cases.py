@@ -3,6 +3,7 @@
 모두 합성 파일로 재현한다. Docling 없이도 도는 테스트와, Docling이 설치된 환경에서만 도는 실측 테스트를 나눈다.
 """
 import io
+import re
 import time
 import unicodedata
 import zipfile
@@ -15,6 +16,7 @@ from app.config import Settings
 from app.fidelity import assess, prepare_copy, probe
 from app.format_gate import check, parse_signatures
 from app.lineage import parse_name
+from app.source_text import read_source
 from app.textnorm import contrast_ratio, display_name, map_symbol_font_text, name_key, symbol_font_char, to_script
 from main import create_app
 from tests import edge_case_files as files
@@ -219,6 +221,67 @@ def test_prepare_converts_symbol_font_and_scripts_only_in_the_copy(tmp_path):
     assert pstats.scripts_converted == 1 and pstats.symbol_font_converted == 1 and ">²<" in slide_xml and ">≥<" in slide_xml
 
 
+WINGDINGS = 'w:ascii="Wingdings" w:hAnsi="Wingdings"'
+
+
+def _word_font_slots() -> bytes:
+    """Word가 기호 글꼴로 그리는 글자: 사설 영역은 hAnsi 칸(eastAsia 힌트면 eastAsia 칸), 0x80~0xFF는 hAnsi 칸이고
+    글꼴은 직접 서식 → 문자 스타일 → 문단 스타일(바탕 스타일 포함) 순으로 물려받는다. 테마 글꼴 속성은 같은 칸의 글꼴 이름보다 앞선다."""
+    styles = (files.font_style("paragraph", "Normal", "", default=True) + files.font_style("character", "SymChar", WINGDINGS)
+              + files.font_style("paragraph", "SymPara", WINGDINGS, "Normal") + files.font_style("paragraph", "SymChild", "", "SymPara"))
+    body = "".join([
+        files.para(files.run("A "), files.fonts_run("", 'w:ascii="맑은 고딕" w:eastAsia="맑은 고딕" w:hAnsi="Wingdings"'), files.run(" B")),
+        files.para(files.run("C "), files.fonts_run("", style="SymChar"), files.run(" D")),
+        files.styled_para("SymChild", files.run(" 문단 스타일")),
+        files.para(files.fonts_run("", 'w:ascii="Wingdings" w:eastAsia="Wingdings" w:hAnsi="Wingdings" w:hint="eastAsia"'), files.run(" 힌트")),
+        files.para(files.fonts_run("§ 항목", WINGDINGS)),
+        files.para(files.run("테마 "), files.fonts_run("", 'w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi" ' + WINGDINGS)),
+    ])
+    numbering = files.numbering_xml([("decimal", "%1.", "Wingdings"), ("bullet", "§", "Wingdings"), ("bullet", "o", "Courier New"),
+                                     ("bullet", "", "Wingdings")])
+    return files.docx(body + "".join(files.list_para(n, f"목록 {n}") for n in range(1, 5)), styles=styles, numbering=numbering)
+
+
+FONT_SLOT_LINES = ["A → B", "C → D", "• 문단 스타일", "• 힌트", "▪ 항목", "테마 "]
+
+
+def test_symbol_font_glyphs_follow_word_font_slots_and_style_inheritance(tmp_path):
+    source = tmp_path / "slots.docx"
+    source.write_bytes(_word_font_slots())
+    stats = prepare_copy(source, tmp_path / "prepared.docx", "DOCX")
+    xml = _part((tmp_path / "prepared.docx").read_bytes(), "word/document.xml")
+    paragraphs = ["".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", p)) for p in xml.split("</w:p>")][:6]
+    assert paragraphs == FONT_SLOT_LINES
+    # 번호 수준은 사설 영역만('%1.'은 그대로), 글머리 기호 수준은 글 전체. 표에 없는 글머리 기호는 자리 표시로 바꾸지 않는다.
+    numbering = _part((tmp_path / "prepared.docx").read_bytes(), "word/numbering.xml")
+    assert re.findall(r'lvlText w:val="([^"]*)"', numbering) == ["→%1.", "▪", "o", ""]
+    assert stats.symbol_font_converted == 7 and stats.symbol_font_unmapped == 0
+
+    inventory = probe(source, "DOCX")
+    assert inventory["symbol_font"]["converted"] == 5 and inventory["symbol_font"]["unmapped"] == 0
+    lines = [line.text for line in read_source(source, "DOCX", Settings(runtime_dir=tmp_path)).units[0].lines]
+    assert lines[:6] == FONT_SLOT_LINES  # 자동 대조의 원본 글자도 파서 사본과 같은 규칙으로 읽는다
+
+
+def test_display_copy_maps_only_symbol_glyphs_and_downloads_stay_original(client):
+    data = _word_font_slots()
+    doc = upload(client, "기호.docx", data).json()
+    shown = client.get(f"/api/live/documents/{doc['id']}/source", params={"view": "display"})
+    assert shown.status_code == 200 and shown.content != data
+    xml = _part(shown.content, "word/document.xml")
+    assert "→" in xml and "</w:t>" in xml  # 테마 글꼴 글자는 Word에서도 기호 글꼴로 그리지 않는다
+    assert 'lvlText w:val="▪"' in _part(shown.content, "word/numbering.xml")
+    assert client.get(f"/api/live/documents/{doc['id']}/source").content == data
+    assert list(client.app.state.documents.settings.work.iterdir()) == []  # 보낸 뒤 사본을 지운다
+
+    scripts = files.docx(files.para(files.run("면적 m"), files.run("2", sup=True)))
+    plain = upload(client, "첨자.docx", scripts).json()
+    assert client.get(f"/api/live/documents/{plain['id']}/source", params={"view": "display"}).content == scripts  # 첨자 서식은 원본 그대로 그린다
+    sheet = upload(client, "표.xlsx", files.edge_case_xlsx()).json()
+    assert client.get(f"/api/live/documents/{sheet['id']}/source", params={"view": "display"}).content == files.edge_case_xlsx()
+    assert client.get(f"/api/live/documents/{doc['id']}/source", params={"view": "other"}).status_code == 422
+
+
 # ---------------------------------------------------------------- 원본 인벤토리
 
 def test_docx_inventory_covers_each_edge_case(tmp_path):
@@ -263,7 +326,6 @@ def test_symbol_heavy_file_counts_215_including_formatted_squares(tmp_path):
 
 
 def _docx_lines(data: bytes) -> list[str]:
-    import re
     xml = _part(data, "word/document.xml")
     lines = []
     for paragraph in xml.split("</w:p>"):

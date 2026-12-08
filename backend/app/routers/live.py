@@ -1,8 +1,10 @@
 """File metadata, explicit parsing, and local result routes."""
 from importlib.util import find_spec
+import shutil
 
 from fastapi import APIRouter, Body, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
+from starlette.background import BackgroundTask
 from app.adapters.ocr import layout_ready
 from app.docling_models import missing_files
 from app.ocr_model import choose_method, load_ocr
@@ -122,9 +124,14 @@ def get_parse_run(doc_id: str, run_id: str, request: Request):
         raise HTTPException(409, str(exc))
 
 @router.get("/{doc_id}/source")
-def get_original(doc_id: str, request: Request):
+def get_original(doc_id: str, request: Request, view: str | None = Query(None, pattern="^display$")):
+    """원본 파일. view=display면 Word 원본의 기호 글꼴 글자를 유니코드로 바꾼 원문 보기용 사본(내려받기는 늘 원본)."""
+    cleanup = None
     try:
-        doc, path = request.app.state.documents.original(doc_id)
+        if view == "display":
+            doc, path, cleanup = request.app.state.documents.display_original(doc_id)
+        else:
+            doc, path = request.app.state.documents.original(doc_id)
     except MissingDocument:
         raise HTTPException(404, "문서를 찾을 수 없습니다.")
     except Conflict as exc:
@@ -134,7 +141,8 @@ def get_original(doc_id: str, request: Request):
                         filename=doc["name"], content_disposition_type="inline" if pdf else "attachment",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                                  "Cross-Origin-Resource-Policy": "same-origin",
-                                 "Content-Security-Policy": "frame-ancestors 'self'"})
+                                 "Content-Security-Policy": "frame-ancestors 'self'"},
+                        background=BackgroundTask(shutil.rmtree, cleanup, ignore_errors=True) if cleanup else None)
 
 @router.get("/{doc_id}/source-preview")
 def get_source_preview(doc_id: str, request: Request, sheet: str | None = Query(None, max_length=31), cell: str = Query("A1", max_length=10)):

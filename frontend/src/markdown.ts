@@ -5,7 +5,7 @@
  */
 
 export type Align = 'left' | 'center' | 'right' | null;
-export type ListItem = { depth: number; ordered: boolean; marker: string; text: string };
+export type ListItem = { depth: number; ordered: boolean; marker: string; text: string; line: number };
 export type Block =
   | { kind: 'heading'; level: number; text: string; line: number }
   | { kind: 'paragraph'; text: string; line: number }
@@ -121,7 +121,7 @@ export function parseMarkdown(markdown: string): Block[] {
         const indent = match[1].replace(/\t/g, '    ').length;
         while (indents.length && indents[indents.length - 1] > indent) indents.pop();
         if (!indents.length || indents[indents.length - 1] < indent) indents.push(indent);
-        items.push({ depth: indents.length - 1, ordered: /\d/.test(match[2]), marker: match[2], text: match[3] });
+        items.push({ depth: indents.length - 1, ordered: /\d/.test(match[2]), marker: match[2], text: match[3], line: i + 1 });
         i++;
       }
       blocks.push({ kind: 'list', items, line: number });
@@ -145,6 +145,9 @@ export type Span = { text: string; bold?: boolean; italic?: boolean; code?: bool
 
 const INLINE = /(`+)([\s\S]*?)\1|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~|\*([^*\s][^*]*?)\*|(?<![\w\\])_([^_\s][^_]*?)_(?!\w)|\[([^\]]+)\]\(([^)\s]+)\)/g;
 const ESCAPE = /\\([\\`*_{}[\]()#+\-.!|<>~])/g;
+
+/** 읽기 보기에 보이는 글: 굵게·기울임 표시와 이스케이프를 걷는다(찾기가 화면에 보이는 글로 찾는다). */
+export const inlineText = (text: string) => parseInline(text).map(span => span.text).join('');
 
 /** 굵게·기울임·코드·취소선·링크만 알아본다. 링크는 주소를 보여 줄 뿐 열지 않는다. */
 export function parseInline(text: string, inherited: Omit<Span, 'text'> = {}): Span[] {
@@ -180,9 +183,10 @@ export function displayWidth(text: string) {
 
 export type TableLine = { role: 'head' | 'rule' | 'row'; cells: string[]; columns: string };
 /** 줄 단위 화면(원문 대조)이 쓰는 줄 해석. 읽기 보기와 같은 블록 해석기(parseMarkdown)에서 나온다. */
-export type LineKind = TableLine | { role: 'heading'; level: number; text: string } | { role: 'code' };
+export type LineKind = TableLine | { role: 'heading'; level: number; text: string } | { role: 'code' }
+  | { role: 'item'; depth: number; ordered: boolean; marker: string; text: string } | { role: 'quote'; text: string };
 
-/** 줄 번호 → 표 줄·제목 줄·코드 줄. 같은 표의 줄은 같은 칸 너비를 쓴다. 코드 블록 안의 '# …'은 제목이 아니다. */
+/** 줄 번호 → 표 줄·제목 줄·코드 줄·목록 항목 줄·인용 줄. 같은 표의 줄은 같은 칸 너비를 쓴다. 코드 블록 안의 '# …'은 제목이 아니다. */
 export function lineKinds(markdown: string): Map<number, LineKind> {
   const result = new Map<number, LineKind>();
   for (const block of parseMarkdown(markdown)) {
@@ -196,6 +200,10 @@ export function lineKinds(markdown: string): Map<number, LineKind> {
       result.set(block.line, { role: 'head', cells: block.header, columns });
       result.set(block.line + 1, { role: 'rule', cells: [], columns });
       block.rows.forEach((row, index) => result.set(block.line + 2 + index, { role: 'row', cells: row, columns }));
+    } else if (block.kind === 'list') {
+      for (const { line, depth, ordered, marker, text } of block.items) result.set(line, { role: 'item', depth, ordered, marker, text: text.split('\n')[0] });
+    } else if (block.kind === 'quote') {
+      block.text.split('\n').forEach((text, index) => result.set(block.line + index, { role: 'quote', text }));
     }
   }
   return result;

@@ -12,7 +12,8 @@ import './officeSource.css';
  */
 export default function OfficeSource({ kind, data, expanded, page }: { kind: 'docx' | 'pptx'; data: ArrayBuffer; expanded: boolean; page?: number }) {
   return <div className={`office-source${expanded ? ' is-expanded' : ''}`}>
-    <p className="office-note">브라우저에서 다시 그린 원본입니다. {kind === 'docx' ? 'Word' : 'PowerPoint'}와 글꼴·줄바꿈·{kind === 'docx' ? '쪽 나눔' : '도형 효과'}이 다를 수 있으니, 정확한 배치는 원본 다운로드로 확인하세요.</p>
+    <p className="office-note">브라우저에서 다시 그린 원본입니다. {kind === 'docx' ? 'Word' : 'PowerPoint'}와 글꼴·줄바꿈·{kind === 'docx' ? '쪽 나눔' : '도형 효과'}이 다를 수 있으니, 정확한 배치는 원본 다운로드로 확인하세요.
+      {kind === 'docx' && ' 기호 글꼴(Wingdings·Symbol) 글자와 글머리 기호는 추출 결과와 같은 유니코드 기호로 바꿔 그립니다.'}</p>
     {kind === 'docx' ? <DocxSource data={data} /> : <PptxSource data={data} target={page} />}
   </div>;
 }

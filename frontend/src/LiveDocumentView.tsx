@@ -13,7 +13,7 @@ export type DisplayStatus = LiveStatus | 'no_text';
 export const statusLabels: Record<DisplayStatus, string> = {
   uploaded: '실행 전', processing: '처리 중 / 대기', completed: '처리 완료', failed: '처리 실패', unsupported: '지원 안 됨', no_text: '글자 없음',
 };
-const statusIcons = { uploaded: Clock3, processing: LoaderCircle, completed: CircleCheck, failed: CircleAlert, unsupported: CircleSlash, no_text: CircleDashed };
+const statusIcons: Partial<Record<DisplayStatus, typeof Clock3>> = { uploaded: Clock3, completed: CircleCheck, failed: CircleAlert, unsupported: CircleSlash, no_text: CircleDashed };
 
 /** 서버의 이미지 형식 목록(app/formats.py IMAGE_FORMATS)과 같다. */
 const IMAGE_FORMATS = ['PNG', 'JPG', 'JPEG', 'BMP', 'TIFF', 'TIF', 'GIF', 'WEBP'];
@@ -55,7 +55,8 @@ export function displaySize(bytes: number) {
 
 export function StatusBadge({ status }: { status: DisplayStatus }) {
   const Icon = statusIcons[status] ?? AlertCircle;
-  return <span className={`lw-status is-${status}`}><Icon size={15} aria-hidden="true" />{statusLabels[status] ?? status}</span>;
+  return <span className={`lw-status is-${status}`}>
+    {status === 'processing' ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <Icon size={15} aria-hidden="true" />}{statusLabels[status] ?? status}</span>;
 }
 
 export function FileGlyph({ format }: { format: string }) {

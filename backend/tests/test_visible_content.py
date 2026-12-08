@@ -173,6 +173,42 @@ def test_in_cell_checkbox_values_become_marks(client):
     assert report["spots_total"] == 0, report["spots"]
 
 
+def _cell_picture_book() -> bytes:
+    """Analytical!C19는 칸 안 그림, C20은 그림이 아닌 서식 있는 값. 둘 다 칸 값은 #VALUE!로 저장된다."""
+    import openpyxl
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Analytical"
+    for row in (["Test", "Method", "Picture", "Spec"], ["Purity", "SEC-HPLC", "자리", "≥ 95%"], ["Identity", "Peptide map", "자리", "Conforms"]):
+        sheet.append(row)
+    sheet.move_range("A1:D3", rows=17)
+    data = io.BytesIO()
+    book.save(data)
+    return files.with_cell_pictures(data.getvalue(), [("xl/worksheets/sheet1.xml", "C19", "image"), ("xl/worksheets/sheet1.xml", "C20", "entity")])
+
+
+def test_a_picture_placed_in_a_cell_is_a_picture_not_its_stored_error_value(tmp_path):
+    from app.source_preview import CELL_PICTURE, worksheet_preview
+    from app.source_text import read_source
+    path = tmp_path / "칸 그림.xlsx"
+    path.write_bytes(_cell_picture_book())
+    assert read_layouts(path)["Analytical"].pictures == {(19, 3): "xl/media/cell1.png"}
+    rows = {line.row: {cell["cell"]: cell["value"] for cell in line.cells} for line in read_source(path, "XLSX", None).units[0].lines}
+    assert rows[19] == {"A19": "Purity", "B19": "SEC-HPLC", "D19": "≥ 95%"}  # 그림 칸의 #VALUE!는 화면 글자가 아니다
+    assert rows[20]["C20"] == "#VALUE!"  # 그림이 아닌 서식 있는 값은 그대로 둔다
+    preview = worksheet_preview(path, "Analytical", "C19")
+    assert preview["rows"][3][2] == CELL_PICTURE and preview["rows"][4][2] == "#VALUE!"
+
+
+def test_a_picture_in_a_cell_is_counted_as_a_picture_and_not_reported_as_a_changed_value(client):
+    pytest.importorskip("docling.document_converter")
+    result, _, report = _parse(client, "칸 그림.xlsx", _cell_picture_book())
+    row = next(line for line in result["markdown"].split("\n") if line.startswith("| Purity"))
+    assert "<!-- image -->" in row
+    assert [spot["kind"] for spot in report["spots"]] == ["image_unread"], report["spots"]
+    assert any("래스터 그림 1개" in warning for warning in result["warnings"]), result["warnings"]
+
+
 def test_options_are_checked_against_the_format(client):
     doc = client.post("/api/live/documents", files={"file": ("a.csv", b"a,b\n1,2\n", "text/csv")}).json()
     for options, message in (({"xlsx_hidden": "include"}, "통합문서"), ({"image_description": "on"}, "그림을 읽는 형식")):
@@ -526,6 +562,34 @@ def test_sheet_preview_shows_cached_values_formulas_and_hidden_sheets(tmp_path):
     preview = worksheet_preview(path, "대장", "A1")
     assert preview["rows"][0][1] == "" and preview["formulas"] == [[0, 1, "=A1*3", True]]  # openpyxl은 계산값을 저장하지 않는다
     assert preview["hidden_sheets"] == {"보관": "hidden"}
+
+
+def _blank_result_formula() -> bytes:
+    """B1은 Excel이 계산해 빈 글을 저장한 수식(t="str", 빈 <v>), C1은 계산값 없이 만든 수식."""
+    import openpyxl
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "3. DP"
+    sheet["A1"], sheet["B1"], sheet["C1"] = "Yield", '=IFERROR(#REF!*1000000/#REF!/$E44/$F44, "")', "=SUM(10,32)"
+    data = io.BytesIO()
+    book.save(data)
+    return _patch(data.getvalue(), {"xl/worksheets/sheet1.xml": ('<c r="B1">', '<c r="B1" t="str">')})
+
+
+def test_a_formula_saved_with_an_empty_text_result_has_a_result(tmp_path):
+    from app.source_preview import worksheet_preview
+    path = tmp_path / "빈 결과.xlsx"
+    path.write_bytes(_blank_result_formula())
+    preview = worksheet_preview(path, "3. DP", "A1")
+    assert preview["rows"][0][1:3] == ["", ""]
+    assert preview["formulas"] == [[0, 1, '=IFERROR(#REF!*1000000/#REF!/$E44/$F44, "")', False], [0, 2, "=SUM(10,32)", True]]
+
+
+def test_only_formulas_without_a_saved_result_are_supplemented(client):
+    pytest.importorskip("docling.document_converter")
+    result, _, _ = _parse(client, "빈 결과.xlsx", _blank_result_formula())
+    assert "IFERROR" not in result["markdown"] and "=SUM(10,32)" in result["markdown"]
+    assert any("수식 셀 1개" in warning for warning in result["warnings"]), result["warnings"]
 
 
 def test_sheet_preview_inside_a_wide_merge_keeps_its_value_and_range(tmp_path):

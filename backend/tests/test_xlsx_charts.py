@@ -170,6 +170,38 @@ def test_more_points_than_the_cap_is_a_partial_check_not_done(tmp_path):
     assert partial["blocking"] and "2,000/2,001" in partial["message"]
 
 
+def test_chart_lines_are_not_compared_with_the_next_sheet(tmp_path):
+    """차트 제목·데이터 표 줄은 위치가 없다: 다음 시트 원본과 대조하면 '원본 셀·차트 값으로 설명되지 않습니다'가 나온다."""
+    pytest.importorskip("docling.document_converter")
+    from openpyxl.chart import BarChart, Reference
+    from app.adapters.docling import DoclingAdapter
+    book = openpyxl.Workbook()
+    book.active.title = "#1. General"
+    for row in (["Item", "Value"], ["Product", "NB-01"]):
+        book.active.append(row)
+    sheet = book.create_sheet("#4. DSP")
+    for row in (["Step", "Yield (%)"], ["Capture", 92], ["Polish", 85]):
+        sheet.append(row)
+    chart = BarChart()
+    chart.title = "Yield"
+    chart.add_data(Reference(sheet, min_col=2, min_row=1, max_row=3), titles_from_data=True)
+    chart.set_categories(Reference(sheet, min_col=1, min_row=2, max_row=3))
+    sheet.add_chart(chart, "D2")
+    last = book.create_sheet("Last")
+    for row in (["Item", "Value"], ["Owner", "QA"]):
+        last.append(row)
+    path = tmp_path / "three.xlsx"
+    book.save(path)
+    settings = Settings(runtime_dir=tmp_path / "rt")
+    parsed = DoclingAdapter(settings).parse(path, "XLSX")
+    lines = parsed.markdown.split("\n")
+    chart_line = next(n for n, line in enumerate(lines, 1) if line.startswith("| Capture") and "92" in line and n > lines.index("Bar chart"))
+    assert not any(loc.start_line <= chart_line <= loc.end_line for loc in parsed.locations)  # 차트 데이터 표에는 위치가 없다
+    locations = [loc.model_dump() for loc in parsed.locations]
+    result = verify(read_source(path, "XLSX", settings), parsed.markdown, locations, parsed.parser, "XLSX", parsed.evidence)
+    assert result["spots"] == []
+
+
 def test_a_chart_drawn_as_an_extra_table_does_not_hide_the_sheet_row_locations(tmp_path):
     pytest.importorskip("docling.document_converter")
     from app.adapters.docling import DoclingAdapter

@@ -31,6 +31,8 @@ export type SourcePreview =
 const DOCUMENTS_URL = '/api/live/documents';
 const documentUrl = (id:string) => `${DOCUMENTS_URL}/${encodeURIComponent(id)}`;
 export const liveSourceUrl = (id: string) => `${documentUrl(id)}/source`;
+/** 원문 보기용 Word 원본: 기호 글꼴(Wingdings·Symbol) 글자를 결과와 같은 유니코드 기호로 바꾼 사본(브라우저에 기호 글꼴이 없을 수 있다). */
+export const liveSourceViewUrl = (id: string) => `${liveSourceUrl(id)}?view=display`;
 
 export class LiveRequestError extends Error {
  constructor(message: string, readonly status: number) { super(message); }

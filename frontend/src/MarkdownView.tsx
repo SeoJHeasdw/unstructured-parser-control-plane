@@ -21,9 +21,12 @@ export function ResultModeSwitch({ value, onChange }: { value: ResultMode; onCha
 
 const PAGE = 400; // 큰 결과도 화면이 멈추지 않게 나눠 그린다.
 
-function Inline({ text }: { text: string }) {
+/** 굵게·기울임·코드·취소선·링크를 그린다. mark: 글자 조각마다 덧칠(찾기 표시). offset은 보이는 글 전체에서 조각이 시작하는 자리. */
+export function Inline({ text, mark }: { text: string; mark?: (text: string, offset: number) => ReactNode }) {
+  let offset = 0;
   return <>{parseInline(text).map((span, index) => {
-    let node: ReactNode = span.text;
+    let node: ReactNode = mark ? mark(span.text, offset) : span.text;
+    offset += span.text.length;
     if (span.code) node = <code>{node}</code>;
     if (span.href) node = <span className="md-link" data-tip={span.href}>{node}</span>;
     if (span.strike) node = <s>{node}</s>;

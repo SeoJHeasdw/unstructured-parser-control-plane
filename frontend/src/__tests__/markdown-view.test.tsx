@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { displayWidth, isNumeric, parseInline, parseMarkdown, splitRow, tableLines } from '../markdown';
 import { ReviewDesk } from '../compare/ReviewDesk';
@@ -145,6 +145,36 @@ describe('원문 대조의 추출 결과', () => {
     expect(lines[17].querySelector('small')?.textContent).toBe('18');
     await user.click(screen.getByRole('radio', { name: 'Markdown 원문' }));
     expect(document.querySelectorAll('.source-line')[17].textContent).toBe('18| 온도            | ≤ −70℃        | −72℃ 적합       |');
+  });
+});
+
+describe('원문 대조 추출 결과의 읽기 보기', () => {
+  const TEXT = '고객사 **Northwind Bio** 보고\n\n- 시료 보관\n    - 냉동 **-70℃**\n1. 절차 확인\n\n> 발표자 메모: 확인\n\n| 항목 | 값 |\n|---|---|\n| **굵은 칸** | 1 |\n\n```\n**코드는 그대로**\n```';
+  const lineAt = (n: number) => document.querySelectorAll('.source-line')[n - 1];
+
+  it('굵게·목록·인용 표시를 그리고 줄 번호는 그대로 둔다. Markdown 원문은 저장된 글자 그대로다', async () => {
+    const user = userEvent.setup();
+    render(<ReviewDesk mode="source" onMode={() => {}} canCompare={false} original={<p>원본</p>} summary={null}
+      sourcePane={{ text: TEXT, locations: [], meta: null }} onLocation={() => {}} />);
+    expect(document.querySelectorAll('.source-line').length).toBe(TEXT.split('\n').length);
+    expect(lineAt(1).textContent).toBe('1고객사 Northwind Bio 보고');
+    expect(lineAt(1).querySelector('strong')?.textContent).toBe('Northwind Bio');
+    expect([lineAt(3), lineAt(4), lineAt(5)].map(line => line.querySelector('.source-item')?.textContent)).toEqual(['•시료 보관', '◦냉동 -70℃', '1.절차 확인']);
+    expect(lineAt(7).querySelector('.source-quote')?.textContent).toBe('발표자 메모: 확인');
+    expect(lineAt(11).querySelector('.source-cells strong')?.textContent).toBe('굵은 칸');
+    expect(lineAt(14).textContent).toBe('14**코드는 그대로**');
+    await user.click(screen.getByRole('radio', { name: 'Markdown 원문' }));
+    expect([lineAt(1).textContent, lineAt(3).textContent, lineAt(7).textContent]).toEqual(['1고객사 **Northwind Bio** 보고', '3- 시료 보관', '7> 발표자 메모: 확인']);
+  });
+
+  it('읽기 보기에서는 화면에 보이는 글로 찾는다(굵게 표시가 낀 글도 찾는다)', async () => {
+    const user = userEvent.setup();
+    render(<ReviewDesk mode="source" onMode={() => {}} canCompare={false} original={<p>원본</p>} summary={null}
+      sourcePane={{ text: '고객사 **Northwind** Bio 보고', locations: [], meta: null }} onLocation={() => {}} />);
+    await user.click(screen.getByRole('button', { name: /텍스트 찾기/ }));
+    await user.type(screen.getByRole('textbox', { name: '찾을 글자' }), 'Northwind Bio{Enter}');
+    await waitFor(() => expect(within(screen.getByRole('group', { name: '추출 결과에서 찾은 줄' })).getByText(/1 \/ 1줄/)).toBeTruthy());
+    expect(document.querySelector('.source-line strong mark.find-hit')?.textContent).toBe('Northwind');
   });
 });
 

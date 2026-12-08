@@ -1,4 +1,4 @@
-"""워크시트의 화면 배치: 열 너비·행 높이(px), 숨긴 열·행, 필터·그룹 접기로 가려진 행, 병합 범위, 칸 안 체크박스.
+"""워크시트의 화면 배치: 열 너비·행 높이(px), 숨긴 열·행, 필터·그룹 접기로 가려진 행, 병합 범위, 칸 안 체크박스·그림.
 
 셀 값만 읽는 파서(Docling·openpyxl 읽기 전용)는 이 정보를 버린다. 체크박스 위치 계산, 숨긴 행·열 처리, 원본 보기가 같은 값을 쓴다.
 """
@@ -10,7 +10,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 
-from app.fidelity.probe import MAX_PART, _part, _rels, q
+from app.fidelity.probe import MAX_PART, _part, _rels, _typed_target, q
 
 HIDDEN_POLICIES = ("exclude", "include")
 DEFAULT_HIDDEN_POLICY = "exclude"
@@ -19,6 +19,7 @@ _DIGIT_PX = 7
 _DEFAULT_WIDTH = 64 / 7   # 표준 열 너비(화면 표시 8.43자 = 저장 단위 64px/7, 여백 포함)
 _DEFAULT_HEIGHT = 15.0    # 표준 행 높이(pt, 20px)
 _REF = re.compile(r"\$?([A-Z]{1,3})\$?(\d{1,7})")
+_RICH = "{http://schemas.microsoft.com/office/spreadsheetml/2017/richdata}"
 
 
 def col_index(letters: str) -> int:
@@ -56,6 +57,7 @@ class SheetLayout:
     filtered_rows: set[int] = field(default_factory=set)      # 필터 범위 안에서 가려진 행
     merges: list[tuple[int, int, int, int]] = field(default_factory=list)  # (위, 왼, 아래, 오른), 1부터
     checkbox_cells: dict[tuple[int, int], bool] = field(default_factory=dict)  # 칸 안 체크박스(TRUE/FALSE 값)
+    pictures: dict[tuple[int, int], str] = field(default_factory=dict)        # 칸 안 그림 → 그림 부분 경로
 
     def col_px(self, column: int) -> int:
         width = self.widths.get(column, self.default_width)
@@ -91,6 +93,57 @@ def _checkbox_styles(archive: zipfile.ZipFile, names: set[str]) -> set[int]:
     return found
 
 
+def _index(text: str | None, size: int) -> int | None:
+    try:
+        number = int(text or "")
+    except ValueError:
+        return None
+    return number if 0 <= number < size else None
+
+
+def cell_pictures(archive: zipfile.ZipFile) -> dict[int, str]:
+    """칸 안 그림(Excel 365 '셀에 배치'): {칸의 vm 번호(1부터): 그림 부분 경로}. 칸 값은 옛 프로그램용 #VALUE!로 저장된다.
+    칸 vm → valueMetadata → futureMetadata XLRICHVALUE → rdrichvalue rv → 구조 '_localImage' → richValueRel → 그림."""
+    book = "xl/workbook.xml"
+    parts = [_typed_target(archive, book, kind) for kind in ("sheetMetadata", "rdRichValue", "rdRichValueStructure", "richValueRel")]
+    if not all(parts):
+        return {}
+    metadata, values, structures, relations = (_part(archive, part) for part in parts)
+    if metadata is None or values is None or structures is None or relations is None:
+        return {}
+    kinds = [node.get("name") for node in metadata.iter(q("x", "metadataType"))]
+    if "XLRICHVALUE" not in kinds:
+        return {}
+    rich_type = str(kinds.index("XLRICHVALUE") + 1)
+    future = next((node for node in metadata.iter(q("x", "futureMetadata")) if node.get("name") == "XLRICHVALUE"), None)
+    blocks = [next((node.get("i") for node in block.iter(_RICH + "rvb")), None) for block in future.findall(q("x", "bk"))] \
+        if future is not None else []
+    shapes = [(node.get("t"), [key.get("n") for key in node.findall(_RICH + "k")]) for node in structures.findall(_RICH + "s")]
+    targets = _rels(archive, parts[3])
+    linked = [targets.get(node.get(q("r", "id")) or "") for node in relations]
+    images: dict[int, str] = {}
+    rich_values = values.findall(_RICH + "rv")
+    for number, node in enumerate(rich_values):
+        shape = _index(node.get("s"), len(shapes))
+        if shape is None or shapes[shape][0] != "_localImage":
+            continue
+        fields = dict(zip(shapes[shape][1], (value.text for value in node.findall(_RICH + "v"))))
+        link = _index(fields.get("_rvRel:LocalImageIdentifier"), len(linked))
+        if link is not None and linked[link]:
+            images[number] = linked[link]
+    pictures: dict[int, str] = {}
+    held = metadata.find(q("x", "valueMetadata"))
+    for vm, block in enumerate(held.findall(q("x", "bk")) if held is not None else [], start=1):
+        record = block.find(q("x", "rc"))
+        if record is None or record.get("t") != rich_type:
+            continue
+        future_index = _index(record.get("v"), len(blocks))
+        value = _index(blocks[future_index], len(rich_values)) if future_index is not None else None
+        if value is not None and value in images:
+            pictures[vm] = images[value]
+    return pictures
+
+
 def sheet_parts(archive: zipfile.ZipFile) -> list[tuple[str, str]]:
     workbook = _part(archive, "xl/workbook.xml")
     if workbook is None:
@@ -112,7 +165,8 @@ def _table_filters(archive: zipfile.ZipFile, part: str, names: set[str]) -> list
     return ranges
 
 
-def _read_sheet(data: bytes, checkbox_styles: set[int], filters: list[tuple[int, int, int, int]]) -> SheetLayout:
+def _read_sheet(data: bytes, checkbox_styles: set[int], filters: list[tuple[int, int, int, int]],
+                pictures: dict[int, str] | None = None) -> SheetLayout:
     layout = SheetLayout()
     base_width = None
     hidden_candidates: dict[int, int] = {}  # 숨긴 행 → 그룹 수준
@@ -158,6 +212,11 @@ def _read_sheet(data: bytes, checkbox_styles: set[int], filters: list[tuple[int,
                     hidden_candidates[number] = int(element.get("outlineLevel", "0") or 0)
             element.clear()
         elif tag == "c":
+            if pictures and element.get("vm"):
+                ref = cell_ref(element.get("r", ""))
+                vm = _index(element.get("vm"), 1 << 31)
+                if ref and vm in pictures:
+                    layout.pictures[ref] = pictures[vm]
             if checkbox_styles and element.get("t") == "b":
                 try:
                     style = int(element.get("s", "0") or 0)
@@ -198,6 +257,7 @@ def read_layouts(path, sheets: set[str] | None = None) -> dict[str, SheetLayout]
     with archive:
         names = set(archive.namelist())
         styles = _checkbox_styles(archive, names)
+        pictures = cell_pictures(archive)
         for title, part in sheet_parts(archive):
             if (sheets is not None and title not in sheets) or part not in names:
                 continue
@@ -208,7 +268,7 @@ def read_layouts(path, sheets: set[str] | None = None) -> dict[str, SheetLayout]
             if b"<!DOCTYPE" in data[:4096] or b"<!ENTITY" in data:
                 continue
             try:
-                layouts[title] = _read_sheet(data, styles, _table_filters(archive, part, names))
+                layouts[title] = _read_sheet(data, styles, _table_filters(archive, part, names), pictures)
             except ET.ParseError:
                 continue
     return layouts

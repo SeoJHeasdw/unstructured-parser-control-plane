@@ -34,6 +34,9 @@ describe('진행 중 회전 표시', () => {
     expect(Object.keys(sources).length).toBeGreaterThan(20);
     for (const [file, source] of Object.entries(sources)) {
       for (const tag of source.match(/<LoaderCircle\b[^>]*>/g) ?? []) expect(tag, file).toContain('ui-spin');
+      // 표(상태 → 아이콘)에 값으로 넣으면 위 검사를 비켜 가 회전 없이 그려진다: 가져오기와 JSX 태그로만 쓴다.
+      const loose = source.replace(/^import[^;]*;/gm, '').replace(/<LoaderCircle\b/g, '').match(/\bLoaderCircle\b/g) ?? [];
+      expect(loose, file).toEqual([]);
       for (const tag of source.match(/className="shell-spinner[^"]*"/g) ?? []) expect(tag, file).toContain('ui-spin');
       expect(source.match(/\b(?!ui-)[a-z]+-spin\b/g) ?? [], file).toEqual([]);
     }

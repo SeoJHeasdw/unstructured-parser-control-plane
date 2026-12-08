@@ -465,6 +465,24 @@ class DocumentService:
             raise Conflict("저장된 원본 파일을 찾을 수 없습니다.")
         return doc, path
 
+    def display_original(self, doc_id: str) -> tuple[dict, Path, Path | None]:
+        """원문 보기(브라우저)용 Word 원본: 기호 글꼴(Wingdings·Symbol) 글자만 파서 사본과 같은 유니코드 기호로 바꾼 사본.
+        브라우저에는 기호 글꼴이 없을 수 있다. (문서, 보낼 파일, 다 보낸 뒤 지울 임시 폴더 | None). 바꿀 글자가 없으면 원본 그대로."""
+        doc, path = self.original(doc_id)
+        if doc["format"] not in ("DOCX", "DOCM"):
+            return doc, path, None
+        workdir = Path(tempfile.mkdtemp(prefix=_WORK_PREFIX, dir=self.settings.work))
+        target = prepared_copy_path(workdir, doc["format"])
+        try:
+            changed = prepare_copy(path, target, doc["format"], only_if_changed=True, symbols_only=True).changed
+        except Exception as exc:  # noqa: BLE001 — 사본을 못 만들면 원본을 그대로 보인다
+            logger.warning("Display copy skipped (%s)", type(exc).__name__)
+            changed = False
+        if not changed:
+            shutil.rmtree(workdir, ignore_errors=True)
+            return doc, path, None
+        return doc, target, workdir
+
     def source_image(self, doc_id: str, frame: int) -> tuple[bytes, int]:
         """그림 원본의 한 프레임(1부터)을 PNG로: 브라우저가 못 그리는 TIFF·여러 쪽 그림, EXIF 방향 적용. (PNG, 프레임 수)"""
         doc, path = self.original(doc_id)

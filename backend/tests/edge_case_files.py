@@ -154,18 +154,56 @@ def table(rows: list[list[str]], columns: int) -> str:
             + "".join("<w:tr>" + "".join(row) + "</w:tr>" for row in rows) + "</w:tbl>")
 
 
-def docx(body: str, media: dict | None = None) -> bytes:
-    """media: {rId: (파일명, bytes)} — word/media/에 두고 관계를 만든다."""
+def docx(body: str, media: dict | None = None, *, styles: str | None = None, numbering: str | None = None) -> bytes:
+    """media: {rId: (파일명, bytes)} — word/media/에 두고 관계를 만든다. styles·numbering: w:styles·w:numbering 안에 둘 XML."""
     media = media or {}
+    types = {"/word/document.xml": "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"}
+    rels = [(rid, IMAGE_REL, f"media/{name}") for rid, (name, _) in media.items()]
     files = {
-        "[Content_Types].xml": _types({"/word/document.xml": "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"}),
         "_rels/.rels": _rels([("rId1", R + "/officeDocument", "word/document.xml")]),
         "word/document.xml": f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {NS_DOC}><w:body>{body}<w:sectPr/></w:body></w:document>',
-        "word/_rels/document.xml.rels": _rels([(rid, IMAGE_REL, f"media/{name}") for rid, (name, _) in media.items()]),
     }
+    for part, inner in (("styles", styles), ("numbering", numbering)):
+        if inner is not None:
+            types[f"/word/{part}.xml"] = f"application/vnd.openxmlformats-officedocument.wordprocessingml.{part}+xml"
+            rels.append((f"rId{part}", f"{R}/{part}", f"{part}.xml"))
+            files[f"word/{part}.xml"] = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{part} xmlns:w="{W}">{inner}</w:{part}>'
+    files["[Content_Types].xml"] = _types(types)
+    files["word/_rels/document.xml.rels"] = _rels(rels)
     for name, data in media.values():
         files[f"word/media/{name}"] = data
     return _package(files)
+
+
+def fonts_run(text: str, fonts: str = "", style: str | None = None) -> str:
+    """글꼴 칸(w:rFonts 속성)이나 문자 스타일을 지정한 실행."""
+    props = (f'<w:rStyle w:val="{style}"/>' if style else "") + (f"<w:rFonts {fonts}/>" if fonts else "")
+    return f'<w:r><w:rPr>{props}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>'
+
+
+def styled_para(style: str, *runs: str) -> str:
+    return f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>{"".join(runs)}</w:p>'
+
+
+def font_style(kind: str, style_id: str, fonts: str, based_on: str | None = None, *, default: bool = False) -> str:
+    """kind: paragraph·character. fonts: w:rFonts 속성."""
+    flag = ' w:default="1"' if default else ""
+    return (f'<w:style w:type="{kind}"{flag} w:styleId="{style_id}"><w:name w:val="{style_id}"/>'
+            + (f'<w:basedOn w:val="{based_on}"/>' if based_on else "") + (f"<w:rPr><w:rFonts {fonts}/></w:rPr>" if fonts else "") + "</w:style>")
+
+
+def numbering_xml(levels: list[tuple[str, str, str]]) -> str:
+    """수준 0만 둔 목록 정의를 차례로: (numFmt, lvlText, 글꼴). numId는 1부터."""
+    abstract = "".join(
+        f'<w:abstractNum w:abstractNumId="{i}"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="{fmt}"/>'
+        f'<w:lvlText w:val="{text}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="800" w:hanging="400"/></w:pPr>'
+        f'<w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:hint="default"/></w:rPr></w:lvl></w:abstractNum>'
+        for i, (fmt, text, font) in enumerate(levels))
+    return abstract + "".join(f'<w:num w:numId="{i + 1}"><w:abstractNumId w:val="{i}"/></w:num>' for i in range(len(levels)))
+
+
+def list_para(num_id: int, text: str) -> str:
+    return f'<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{num_id}"/></w:numPr></w:pPr>{run(text)}</w:p>'
 
 
 def edge_case_docx() -> bytes:
@@ -412,3 +450,74 @@ def with_form_controls(workbook: bytes, controls: list[tuple], *, activex: int =
         for name, data in extra.items():
             target.writestr(name, data)
     return out.getvalue()
+
+
+# ---------------------------------------------------------------- 칸 안 그림(Excel 365 '셀에 배치')
+
+RICH = "http://schemas.microsoft.com/office/spreadsheetml/2017/richdata"
+
+
+def with_cell_pictures(workbook: bytes, cells: list[tuple[str, str, str]]) -> bytes:
+    """칸 값을 서식 있는 값(rich value)으로 바꾼다. cells: (시트 부분, 칸 주소, 'image' | 'entity').
+
+    'image'는 칸 안 그림(구조 _localImage, 그림 부분 xl/media/cellN.png), 'entity'는 그림이 아닌 서식 있는 값(연결된 데이터 형식 흉내).
+    두 경우 모두 칸에는 Excel처럼 t="e"와 #VALUE!, vm 번호만 남는다. 칸이 든 행은 미리 있어야 한다."""
+    import re
+    source = zipfile.ZipFile(io.BytesIO(workbook))
+    files = {name: source.read(name) for name in source.namelist()}
+    structures = ['<s t="_localImage"><k n="_rvRel:LocalImageIdentifier" t="i"/><k n="CalcOrigin" t="i"/></s>',
+                  '<s t="_linkedEntity"><k n="%EntityId" t="s"/><k n="_DisplayString" t="s"/></s>']
+    values, links, picture = [], [], 0
+    for vm, (part, ref, kind) in enumerate(cells, start=1):
+        if kind == "image":
+            picture += 1
+            values.append(f'<rv s="0"><v>{len(links)}</v><v>5</v></rv>')
+            links.append(f"../media/cell{picture}.png")
+            files[f"xl/media/cell{picture}.png"] = png(8, 8)
+        else:
+            values.append('<rv s="1"><v>ENTITY-1</v><v>Synthetic Entity</v></rv>')
+        xml = files[part].decode()
+        row = re.search(rf'<row r="{re.sub(r"[A-Z]", "", ref)}"[^>]*>(.*?)</row>', xml, re.S)
+        assert row, (part, ref)
+        column = re.match(r"[A-Z]+", ref).group(0)
+        kept = [(m.group(1), m.group(0)) for m in re.finditer(r'<c r="([A-Z]+)\d+"[^>]*?(?:/>|>.*?</c>)', row.group(1), re.S)
+                if m.group(1) != column]
+        kept.append((column, f'<c r="{ref}" t="e" vm="{vm}"><v>#VALUE!</v></c>'))
+        kept.sort(key=lambda item: (len(item[0]), item[0]))
+        files[part] = (xml[:row.start(1)] + "".join(text for _, text in kept) + xml[row.end(1):]).encode()
+    count = len(cells)
+    files["xl/metadata.xml"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xlrd="{RICH}">'
+        '<metadataTypes count="1"><metadataType name="XLRICHVALUE" minSupportedVersion="120000"/></metadataTypes>'
+        f'<futureMetadata name="XLRICHVALUE" count="{count}">'
+        + "".join(f'<bk><extLst><ext uri="{{3e2802c4-a4d2-4d8b-9148-e3be6c30e623}}"><xlrd:rvb i="{i}"/></ext></extLst></bk>' for i in range(count))
+        + f'</futureMetadata><valueMetadata count="{count}">' + "".join(f'<bk><rc t="1" v="{i}"/></bk>' for i in range(count))
+        + "</valueMetadata></metadata>").encode()
+    files["xl/richData/rdrichvalue.xml"] = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><rvData xmlns="{RICH}" count="{count}">'
+                                            + "".join(values) + "</rvData>").encode()
+    files["xl/richData/rdrichvaluestructure.xml"] = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><rvStructures xmlns="{RICH}" '
+                                                     f'count="2">{"".join(structures)}</rvStructures>').encode()
+    files["xl/richData/richValueRel.xml"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><richValueRels '
+        f'xmlns="http://schemas.microsoft.com/office/spreadsheetml/2022/richvaluerel" xmlns:r="{R}">'
+        + "".join(f'<rel r:id="rIdP{i}"/>' for i in range(len(links))) + "</richValueRels>").encode()
+    files["xl/richData/_rels/richValueRel.xml.rels"] = _rels([(f"rIdP{i}", IMAGE_REL, target) for i, target in enumerate(links)]).encode()
+    rels = files["xl/_rels/workbook.xml.rels"].decode()
+    files["xl/_rels/workbook.xml.rels"] = rels.replace("</Relationships>", (
+        f'<Relationship Id="rIdM" Type="{R}/sheetMetadata" Target="metadata.xml"/>'
+        '<Relationship Id="rIdRV" Type="http://schemas.microsoft.com/office/2017/06/relationships/rdRichValue" Target="richData/rdrichvalue.xml"/>'
+        '<Relationship Id="rIdRS" Type="http://schemas.microsoft.com/office/2017/06/relationships/rdRichValueStructure" '
+        'Target="richData/rdrichvaluestructure.xml"/>'
+        '<Relationship Id="rIdRR" Type="http://schemas.microsoft.com/office/2022/10/relationships/richValueRel" Target="richData/richValueRel.xml"/>'
+        "</Relationships>")).encode()
+    types = files["[Content_Types].xml"].decode()
+    if 'Extension="png"' not in types:
+        types = types.replace("</Types>", '<Default Extension="png" ContentType="image/png"/></Types>')
+    files["[Content_Types].xml"] = types.replace("</Types>", (
+        '<Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/>'
+        '<Override PartName="/xl/richData/rdrichvalue.xml" ContentType="application/vnd.ms-excel.rdrichvalue+xml"/>'
+        '<Override PartName="/xl/richData/rdrichvaluestructure.xml" ContentType="application/vnd.ms-excel.rdrichvaluestructure+xml"/>'
+        '<Override PartName="/xl/richData/richValueRel.xml" ContentType="application/vnd.ms-excel.richvaluerel+xml"/>'
+        "</Types>")).encode()
+    return _package(files)

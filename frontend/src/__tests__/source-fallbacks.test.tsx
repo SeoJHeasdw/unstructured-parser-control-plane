@@ -81,6 +81,18 @@ describe('원문 보기 안전장치', () => {
     expect(await screen.findByRole('img', { name: '운송기록.tiff 1프레임' })).toBeTruthy();
   });
 
+  it('Word 원본 보기는 기호 글꼴 글자를 바꾼 사본을 받고, 내려받기는 원본 그대로다', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      asked.push(url);
+      return url.endsWith('/runs') ? json({ runs: [] }) : { ok: false, status: 404, headers: new Headers(), arrayBuffer: async () => new ArrayBuffer(0) };
+    }));
+    render(<DocumentRuns active mode="source" onMode={vi.fn()} doc={{ id: 'w1', format: 'DOCX', name: '공정.docx' } as LiveDoc} />);
+    await waitFor(() => expect(asked).toContain('/api/live/documents/w1/source?view=display'));
+    expect(asked.filter(url => url.endsWith('/source'))).toEqual([]);
+    expect(screen.getByRole('link', { name: /원본/ }).getAttribute('href')).toBe('/api/live/documents/w1/source');
+  });
+
   it('XLSX 칸은 저장된 계산값을 보이고 수식은 칸 설명으로, 숨긴 시트는 표시한다', () => {
     const data: Worksheet = { kind: 'sheet', sheets: ['교정 대장', '보관'], hidden_sheets: { 보관: 'hidden' }, sheet: '보관', first_row: 1, cell: 'A1',
       columns: ['A', 'B'], rows: [['PX-04', '#DIV/0!'], ['PX-03', '']], formulas: [[0, 1, '=1/0', false], [1, 1, '=IF(1=1,"",0)', true]] };

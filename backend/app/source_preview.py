@@ -7,6 +7,7 @@ from app.adapters.base import ParserError
 _CELL = re.compile(r"[A-Z]{1,3}[1-9][0-9]{0,6}")
 # Excel이 한 칸에 담을 수 있는 최대 글자 수. 이보다 긴 값은 다른 프로그램이 만든 파일에서만 나온다.
 CELL_LIMIT = 32_767
+CELL_PICTURE = "[그림]"  # 칸 안 그림(Excel 365 '셀에 배치')을 둔 칸
 
 
 def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
@@ -44,6 +45,8 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
             except Exception:  # noqa: BLE001 — 기호 글꼴·첨자 표기는 보조다
                 run_texts = {}
             def shown(item, row_number: int, column_number: int) -> str:
+                if (row_number, column_number) in layout.pictures:
+                    return CELL_PICTURE
                 value = getattr(item, "value", None)
                 if isinstance(value, bool) and (row_number, column_number) in layout.checkbox_cells:
                     return "☑" if value else "☐"  # 칸 안 체크박스
@@ -56,7 +59,11 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                 return (display(value, getattr(item, "number_format", None)) or str(value)) if value is not None else ""
 
             values = book[title].iter_rows(min_row=first_row, max_row=last_row, min_col=first_col, max_col=last_col)
-            rows = [[shown(item, first_row + r, first_col + c) for c, item in enumerate(cells)] for r, cells in enumerate(values)]
+            rows, blank_results = [], set()
+            for r, cells in enumerate(values):
+                rows.append([shown(item, first_row + r, first_col + c) for c, item in enumerate(cells)])
+                # 빈 글을 낸 수식의 저장된 계산값(t="str", 빈 <v>)
+                blank_results.update((r, c) for c, item in enumerate(cells) if getattr(item, "data_type", None) == "str")
             rows.extend([[""] * (last_col - first_col + 1) for _ in range(last_row - first_row + 1 - len(rows))])
             merges = []
             for top, left, bottom, right in layout.merges:
@@ -100,7 +107,7 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                 "hidden_rows": [row in layout.hidden_rows or row in layout.folded_rows or row in layout.filtered_rows
                                 for row in range(first_row, last_row + 1)] if known else None,
                 "merges": merges, "cut": cut,
-                "formulas": [[r, c, formula, rows[r][c] == ""] for r, c, formula in formulas]}
+                "formulas": [[r, c, formula, rows[r][c] == "" and (r, c) not in blank_results] for r, c, formula in formulas]}
     except ParserError:
         raise
     except Exception as exc:

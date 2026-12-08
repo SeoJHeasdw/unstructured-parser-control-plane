@@ -48,6 +48,35 @@ def test_console_labels_and_list_numbers_are_not_extra_text():
     assert verify(source, markdown, [{"start_line": 1, "end_line": 4, "page": 1}], "docling", "PPTX")["spots"] == []
 
 
+def test_bullet_glyphs_at_line_start_are_compared_the_same_way_on_both_sides():
+    """줄 앞 기호를 원본·결과 한쪽에서만 걷으면 '●'가 결과에만 있는 글(또는 빠진 글)로 잡힌다: 표 첫 칸, 굵게 쓴 줄,
+    목록 표시 뒤의 기호, 문단 안 줄바꿈, 파서가 목록 표시로 바꾼 기호."""
+    source = SourceText("DOCX", "test", [_unit("body", "본문", [
+        _row("● 시료 보관", "-70℃"), _row("● 운송", "드라이아이스", ref="표 1 · 2행"),
+        "● 주요 내용 굵게", "● 기호만 굵은 줄", "● 목록 안 기호", "● 첫 줄\n● 둘째 줄", "➢ 화살표 글머리 줄", "※ 참고 사항"])])
+    markdown = ("| ● 시료 보관 | -70℃ |\n|---|---|\n| ● 운송 | 드라이아이스 |\n\n**● 주요 내용 굵게**\n\n**●** 기호만 굵은 줄\n\n"
+                "- ● 목록 안 기호\n\n● 첫 줄  \n● 둘째 줄\n\n- 화살표 글머리 줄\n\n※ 참고 사항")
+    assert verify(source, markdown, [], "docling", "DOCX")["spots"] == []
+
+
+def test_a_bullet_glyph_that_is_not_at_line_start_or_carries_meaning_is_still_compared():
+    source = SourceText("DOCX", "test", [_unit("body", "본문", ["시료 보관 기준", "✓ 확인 완료"])])
+    result = verify(source, "시료 ● 보관 기준\n\n- 확인 완료", [], "docling", "DOCX")
+    kinds = {(spot["kind"], spot["result_hit"] or spot.get("source_hit")) for spot in result["spots"]}
+    assert ("added", "●") in kinds
+    assert any(spot["kind"] != "added" and "✓" in spot["message"] for spot in result["spots"])
+
+
+def test_list_numbers_made_from_numbering_formats_are_not_extra_text():
+    """Docling은 번호 매기기 서식(lvlText·numFmt)으로 목록 표시를 만든다. 원본 XML에는 글자로 없으므로 결과에만 있는 글이 아니다."""
+    lines = ["시료 보관 조건", "운송 조건", "보관 기간 기록", "교정 주기 확인", "세부 절차 안내", "참고 문서 목록"]
+    source = SourceText("DOCX", "test", [_unit("body", "본문", lines)])
+    markdown = "- 제1조 시료 보관 조건\n- ① 운송 조건\n- →1. 보관 기간 기록\n- 1.2. 교정 주기 확인\n(1) 세부 절차 안내\n- (가) 참고 문서 목록"
+    assert verify(source, markdown, [], "docling", "DOCX")["spots"] == []
+    inside = verify(source, "시료 ① 보관 조건\n" + "\n".join(lines[1:]), [], "docling", "DOCX")
+    assert [(spot["kind"], spot["result_hit"]) for spot in inside["spots"]] == [("added", "①")]
+
+
 def test_text_moved_to_another_line_is_not_reported_as_extra():
     """원본 한 줄(그림 대체 글 + 링크 글)이 결과에서 두 줄로 나뉘고 순서가 바뀌어도 결과에만 있는 글이 아니다."""
     source = SourceText("HTM", "test", [_unit("body", "본문", ["공정 흐름도 관련 문서 7", "꼬리 문구 9"])])
@@ -152,6 +181,32 @@ def test_values_in_cells_that_are_empty_in_the_source_are_added_unless_verticall
     assert repeated["spots"] == []  # 세로 병합: 파서는 이어지는 행마다 값을 반복한다
     invented = verify(SourceText("XLSX", "test", [sheet]), "## 시트: 기록\n| 구간 1 | 17 |\n| 구간 9 | 18 |", locations, "docling", "XLSX")
     assert [(s["kind"], s["cell"]) for s in invented["spots"]] == [("cell_added", "A3")]
+
+
+def test_rows_without_a_location_are_compared_only_with_the_sheet_whose_title_they_follow():
+    """행 위치를 정하지 못한 표는 앞뒤 시트가 아니라 앞의 '## 시트:' 제목이 가리키는 시트 원본과 대조한다."""
+    first = _sheet([(1, [("A1", "Project"), ("B1", "NB-01")])], "#1. General Information")
+    middle = _sheet([(1, [("A1", "#4. Downstream Process Development")]), (2, [("A2", "Capture"), ("B2", "Protein A")])], "#4. DSP")
+    last = _sheet([(1, [("A1", "Owner"), ("B1", "QA")])], "Last")
+    markdown = "\n".join(["## 시트: #1. General Information", "", "| Project | NB-01 |", "|---|---|", "",
+                          "## 시트: #4. DSP", "", "| #4. Downstream Process Development | | |", "|---|---|---|", "| Capture | Protein A | |", "",
+                          "## 시트: Last", "", "| Owner | QA |", "|---|---|"])
+    located = [{"start_line": 3, "end_line": 3, "sheet": "#1. General Information", "row": 1, "column": 1, "columns": 2},
+               {"start_line": 14, "end_line": 14, "sheet": "Last", "row": 1, "column": 1, "columns": 2}]
+    source = SourceText("XLSX", "test", [first, middle, last])
+    assert verify(source, markdown, located, "docling", "XLSX")["spots"] == []
+    changed = verify(source, markdown.replace("Protein A", "Protein G"), located, "docling", "XLSX")
+    assert changed["spots"] and {s["sheet"] for s in changed["spots"]} == {"#4. DSP"}
+
+
+def test_cell_spots_quote_the_result_cell_as_shown():
+    sheet = _sheet([(1, [("A1", "Step"), ("B1", "Resin")]), (2, [("A2", "Capture"), ("B2", "Protein A")])], "DSP")
+    markdown = "## 시트: DSP\n| Step | Resin | |\n|---|---|---|\n| Capture | Protein G | Load 3 g/L |"
+    locations = [{"start_line": 2, "end_line": 2, "sheet": "DSP", "row": 1, "column": 1, "columns": 3},
+                 {"start_line": 4, "end_line": 4, "sheet": "DSP", "row": 2, "column": 1, "columns": 3}]
+    spots = verify(SourceText("XLSX", "test", [sheet]), markdown, locations, "docling", "XLSX")["spots"]
+    assert sorted((s["kind"], s["result_hit"]) for s in spots) == [("cell_added", "Load 3 g/L"), ("cell_changed", "Protein G")]
+    assert all("ProteinG" not in s["message"] and "Load3g/L" not in s["message"] for s in spots)
 
 
 def test_chart_data_table_values_are_compared_with_the_chart():

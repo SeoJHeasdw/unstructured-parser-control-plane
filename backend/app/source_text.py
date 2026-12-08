@@ -593,6 +593,8 @@ def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY) 
                         continue
                     if cell.row in skip_rows or cell.column in skip_cols:
                         continue
+                    if layout and (cell.row, cell.column) in layout.pictures:
+                        continue  # 칸 안 그림: 저장된 #VALUE!는 옛 프로그램용 값이고 화면에는 그림만 있다
                     row_number = cell.row
                     texts = cell_texts(value, getattr(cell, "number_format", None))
                     if isinstance(value, str):

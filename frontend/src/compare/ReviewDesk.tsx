@@ -4,17 +4,33 @@ import { BookOpen, GitCompareArrows, LocateFixed, Search } from 'lucide-react';
 import { ResultReview, pageLabel, type ResultPane, type ReviewEvidence, type ReviewLocation } from './ResultReview';
 import { columnName } from './worksheet';
 import { Highlighted, TextFind, type ResultPlace } from './TextFind';
-import { clearPaint, isSearchable, type FindQuery } from './textSearch';
+import { clearPaint, findRanges, isSearchable, type FindQuery } from './textSearch';
 import type { SourceFind } from '../api/live';
 import { lines } from './diff';
-import { lineKinds } from '../markdown';
+import { inlineText, lineKinds } from '../markdown';
 import type { LineKind } from '../markdown';
-import { ResultModeSwitch, useResultMode } from '../MarkdownView';
+import { Inline, ResultModeSwitch, useResultMode } from '../MarkdownView';
 import type { ReviewMode } from '../navigation';
 import type { ShowAt } from './ReviewChecks';
 import './compare.css';
 
 const SPLIT_KEY = 'docops.review.split';
+/** 읽기 보기의 글머리표: 결과 Markdown의 '-'는 목록 표시일 뿐이라 깊이마다 브라우저 기본 모양(●·○·■ 차례)으로 그린다. */
+const BULLETS = ['•', '◦', '▪'];
+
+function paint(part: string, offset: number, ranges: [number, number][]): ReactNode {
+  const pieces: ReactNode[] = [];
+  let at = 0;
+  for (const [start, end] of ranges) {
+    const from = Math.max(start - offset, at), to = Math.min(end - offset, part.length);
+    if (to <= from) continue;
+    if (from > at) pieces.push(part.slice(at, from));
+    pieces.push(<mark key={from} className="find-hit">{part.slice(from, to)}</mark>);
+    at = to;
+  }
+  if (at < part.length) pieces.push(part.slice(at));
+  return pieces;
+}
 const SPLIT_MIN = 25, SPLIT_MAX = 75;
 function readSplit() {
   try {
@@ -69,6 +85,7 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
   // 읽기 보기: 줄 번호와 원문 위치는 그대로 두고 표 줄은 칸으로, 제목 줄은 제목으로 그린다. 읽기 보기(상세)와 같은 블록 해석기를 쓴다
   // (한글 폭을 2칸으로 세어 같은 표는 같은 칸 너비. 코드 블록 안의 '# …'·'#LOT-7'은 제목이 아니다).
   const kinds = useMemo(() => textMode === 'read' && sourcePane?.text ? lineKinds(sourcePane.text) : new Map<number, LineKind>(), [sourcePane?.text, textMode]);
+  const findLines = useMemo(() => textMode === 'read' ? output.map(inlineText) : output, [output, textMode]);
   useEffect(() => { if (mode === 'runs') setOpenedRuns(true); }, [mode]);
   const lastSource = useRef(sourceKey);
   useEffect(() => {
@@ -100,6 +117,11 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
   const lit = (number: number) => !!highlight && highlight.text === sourcePane?.text && number >= highlight.line && number <= (highlight.end ?? highlight.line);
   const marking = findOpen && isSearchable(findQuery) ? findQuery : null;
   const mark = (text: string) => marking ? <Highlighted text={text} query={marking} /> : text;
+  // 찾은 범위는 보이는 글 전체에서 잡고 조각(굵게·기울임)마다 나눠 칠한다: 'Northwind **Bio**'에서도 'Northwind Bio'를 칠한다.
+  const inline = (text: string) => {
+    const ranges = marking ? findRanges(inlineText(text), marking, 200) : [];
+    return <Inline text={text} mark={ranges.length ? (part, offset) => paint(part, offset, ranges) : undefined} />;
+  };
   const openFind = useCallback(() => {
     setFindOpen(true);
     requestAnimationFrame(() => { findInput.current?.focus(); findInput.current?.select(); });
@@ -186,7 +208,7 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
     </div>{!canCompare && <small>실행 비교는 성공한 결과 2개부터 가능합니다.</small>}</div>
     <div hidden={view !== 'source'} className="review-source-view">
       {checks?.(show, findButton)}
-      {findOpen && <TextFind lines={output} query={findQuery} onQuery={setFindQuery} onClose={closeFind} inputRef={findInput}
+      {findOpen && <TextFind lines={findLines} query={findQuery} onQuery={setFindQuery} onClose={closeFind} inputRef={findInput}
         fromLine={highlight?.text === sourcePane?.text && highlight ? highlight.line : shownPage * 120 + 1} placeOf={placeOf}
         goResult={findResult} goOriginal={findOriginal} findSource={findSource} sourceRoot={source} originalNote={findNote} />}
       <div className="review-mobile-switch" role="group" aria-label="대조 자료">
@@ -221,12 +243,18 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
             const kind = kinds.get(number);
             const table = kind && (kind.role === 'head' || kind.role === 'rule' || kind.role === 'row') ? kind : undefined;
             const heading = kind?.role === 'heading' ? kind : null;
+            const item = kind?.role === 'item' ? kind : null;
+            const quote = kind?.role === 'quote' ? kind : null;
             const body = table ? table.role === 'rule' ? <span className="source-cells-rule" aria-hidden="true" />
-              : <span className="source-table-line"><span className={`source-cells${table.role === 'head' ? ' is-head' : ''}`} style={{ gridTemplateColumns: table.columns }}>{table.cells.map((cell, c) => <span key={c}>{mark(cell)}</span>)}</span>
+              : <span className="source-table-line"><span className={`source-cells${table.role === 'head' ? ' is-head' : ''}`} style={{ gridTemplateColumns: table.columns }}>{table.cells.map((cell, c) => <span key={c}>{inline(cell)}</span>)}</span>
                 {/* 표 줄은 칸 정렬이 흐트러지지 않게 근거를 오른쪽 고정 칸에 아이콘으로 단다 */}
                 <span className="source-evidence">{shown.map(([label, loc]) => <button className="evidence-link is-icon" key={label} aria-label={label} data-tip={label} onClick={() => reveal(loc, number)}><LocateFixed size={14}/></button>)}</span></span>
-              : heading ? <span className={`source-heading is-h${heading.level}`}><span className="source-level" aria-label={`제목 ${heading.level}단계`}>H{heading.level}</span>{mark(heading.text)}</span>
-              : textMode === 'read' && /^\s*<!--\s*image\s*-->\s*$/.test(value) ? <span className="source-figure">그림 자리 · 그림 안 글자 없음</span> : value ? mark(value) : ' ';
+              : heading ? <span className={`source-heading is-h${heading.level}`}><span className="source-level" aria-label={`제목 ${heading.level}단계`}>H{heading.level}</span>{inline(heading.text)}</span>
+              : item ? <span className="source-item" style={{ ['--depth' as string]: item.depth }}>
+                <span className="source-marker" aria-hidden={item.ordered ? undefined : true}>{item.ordered ? item.marker : BULLETS[item.depth % BULLETS.length]}</span>{inline(item.text)}</span>
+              : quote ? <span className="source-quote">{inline(quote.text)}</span>
+              : textMode === 'read' && /^\s*<!--\s*image\s*-->\s*$/.test(value) ? <span className="source-figure">그림 자리 · 그림 안 글자 없음</span>
+              : value ? textMode === 'read' && kind?.role !== 'code' ? inline(value) : mark(value) : ' ';
             return <div className={'source-line' + (table ? table.role === 'rule' ? ' is-table is-rule' : ' is-table' : '') + (!value.trim() && !table ? ' is-blank' : '') + (lit(number) ? ' is-evidence' : '')} key={number}><small aria-hidden="true">{number}</small><div>{body}
               {!table && shown.map(([label, loc]) => <button className="evidence-link" key={label} onClick={() => reveal(loc, number)}><LocateFixed size={14}/>{label}</button>)}</div></div>;
           }); })()}</div>

@@ -10,7 +10,8 @@ import re
 import shutil
 import zipfile
 
-from app.textnorm import SYMBOL_PLACEHOLDER, is_symbol_font, map_drawing_run, map_symbol_font_text, symbol_font_char, to_script
+from app.textnorm import (SYMBOL_PLACEHOLDER, is_symbol_font, map_drawing_run, map_symbol_font_text, map_word_text, symbol_font_char,
+                          to_script)
 
 _FLAGS = re.DOTALL
 
@@ -57,6 +58,126 @@ def _convert_texts(body: str, text_tag: str, convert) -> tuple[str, bool]:
 _W_RUN = re.compile(r"(<w:r(?:\s[^>]*)?>)((?:(?!<w:r[\s>]).)*?)(</w:r>)", _FLAGS)
 _W_SYM = re.compile(r"<w:sym\b([^>]*)/>")
 _W_SCRIPT = re.compile(r'<w:vertAlign\b[^>]*w:val\s*=\s*["\'](superscript|subscript)["\']')
+_W_RFONTS = re.compile(r"<w:rFonts\b([^>]*?)/?>")
+_W_RSTYLE = re.compile(r"<w:rStyle\b([^>]*?)/?>")
+_W_STYLE = re.compile(r"<w:style\b([^>]*)>(.*?)</w:style>", _FLAGS)
+_W_DEFAULTS = re.compile(r"<w:rPrDefault\b[^>]*>(.*?)</w:rPrDefault>", _FLAGS)
+_W_PARAGRAPH_TOKEN = re.compile(r"<w:p(?=[\s>/])[^>]*?(/?)>|</w:p>|<w:pStyle\b[^>]*?/?>|<w:r(?=[\s>])")
+_TAG_ATTR = re.compile(r'(?:[\w.-]+:)?([\w.-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')')
+_FONT_SLOTS = ("ascii", "hAnsi", "eastAsia", "cs")
+THEME_FONT = "@theme"  # 테마 글꼴(본문·제목 글꼴): 기호 글꼴이 아니다
+
+
+def tag_attrs(fragment: str) -> dict[str, str]:
+    """태그 속성 조각 → {로컬 이름: 값}."""
+    return {m.group(1): html.unescape(m.group(2) if m.group(2) is not None else m.group(3)) for m in _TAG_ATTR.finditer(fragment)}
+
+
+def font_slots(attrs: dict[str, str]) -> dict[str, str]:
+    """w:rFonts 속성(로컬 이름) → 글꼴 칸. 테마 글꼴 속성은 같은 칸의 글꼴 이름보다 앞선다."""
+    slots = {}
+    for slot in _FONT_SLOTS:
+        if attrs.get(slot + "Theme"):
+            slots[slot] = THEME_FONT
+        elif attrs.get(slot) is not None:
+            slots[slot] = attrs[slot]
+    if attrs.get("hint"):
+        slots["hint"] = attrs["hint"]
+    return slots
+
+
+class WordFonts:
+    """Word 실행의 글꼴 칸. 직접 서식 → 문자 스타일 → 문단 스타일(없으면 기본 문단 스타일) → 문서 기본값 순으로 칸마다 물려받는다."""
+
+    def __init__(self, styles_xml: str | None = None):
+        self._styles: dict[str, tuple[str | None, dict]] = {}
+        self._default_paragraph: str | None = None
+        self._defaults: dict = {}
+        self._chains: dict[str | None, dict] = {}
+        if not styles_xml:
+            return
+        for found in _W_STYLE.finditer(styles_xml):
+            attrs, body = tag_attrs(found.group(1)), found.group(2)
+            style = attrs.get("styleId")
+            if not style or attrs.get("type") == "table":
+                continue
+            based = re.search(r"<w:basedOn\b([^>]*?)/?>", body)
+            props = re.search(r"<w:rPr\b[^>]*>(.*?)</w:rPr>", body, _FLAGS)
+            fonts = _W_RFONTS.search(props.group(1)) if props else None
+            self._styles[style] = (tag_attrs(based.group(1)).get("val") if based else None, font_slots(tag_attrs(fonts.group(1))) if fonts else {})
+            if attrs.get("type") == "paragraph" and attrs.get("default") in ("1", "true", "on"):
+                self._default_paragraph = style
+        defaults = _W_DEFAULTS.search(styles_xml)
+        fonts = _W_RFONTS.search(defaults.group(1)) if defaults else None
+        self._defaults = font_slots(tag_attrs(fonts.group(1))) if fonts else {}
+
+    @classmethod
+    def of(cls, archive: zipfile.ZipFile, limit: int = 64 * 1024 * 1024) -> "WordFonts":
+        return cls(_read_part(archive, "word/styles.xml", limit, lambda text: text))
+
+    def _chain(self, style: str | None) -> dict:
+        if style not in self._chains:
+            merged, seen = {}, set()
+            name = style
+            while name and name not in seen and len(seen) < 32:
+                seen.add(name)
+                based, fonts = self._styles.get(name, (None, {}))
+                for slot, value in fonts.items():
+                    merged.setdefault(slot, value)
+                name = based
+            self._chains[style] = merged
+        return self._chains[style]
+
+    def resolve(self, direct: dict, run_style: str | None = None, paragraph_style: str | None = None) -> dict:
+        fonts = dict(direct)
+        for layer in (self._chain(run_style), self._chain(paragraph_style or self._default_paragraph), self._defaults):
+            for slot, value in layer.items():
+                fonts.setdefault(slot, value)
+        return fonts
+
+
+_W_LEVEL = re.compile(r"<w:lvl\b[^>]*>.*?</w:lvl>", _FLAGS)
+_W_LEVEL_TEXT = re.compile(r'(<w:lvlText\b[^>]*?\bw:val\s*=\s*")([^"]*)(")')
+_W_BULLET_LEVEL = re.compile(r'<w:numFmt\b[^>]*\bw:val\s*=\s*"bullet"')
+
+
+def level_texts(text: str, fonts: WordFonts, stats: PrepareStats) -> str:
+    """번호 매기기(numbering.xml) 수준 글(lvlText)의 기호 글꼴 글자. 글머리 기호 수준은 글 전체(Wingdings 'l' = ●),
+    번호 수준은 사설 영역 글자만 바꾼다('%1.'의 자리 표시는 그대로). Docling은 번호 목록 표시에 이 글을 쓴다."""
+    def level(match: re.Match) -> str:
+        block = match.group(0)
+        direct = _W_RFONTS.search(block)
+        slots = fonts.resolve(font_slots(tag_attrs(direct.group(1))) if direct else {})
+        bullet = _W_BULLET_LEVEL.search(block) is not None
+
+        def value(found: re.Match) -> str:
+            mapped, count, unmapped = map_word_text(slots, html.unescape(found.group(2)), private_only=not bullet)
+            if unmapped and bullet:
+                return found.group(0)  # 글머리 기호 글은 결과에 나오지 않는다: 표에 없는 기호는 자리 표시로 바꾸지 않는다
+            stats.symbol_font_converted += count
+            stats.symbol_font_unmapped += unmapped
+            return found.group(1) + html.escape(mapped) + found.group(3)
+        return _W_LEVEL_TEXT.sub(value, block)
+    return _W_LEVEL.sub(level, text)
+
+
+def _paragraph_styles(text: str) -> dict[int, str | None]:
+    """실행(<w:r>) 시작 위치 → 그 실행이 든 문단의 스타일. 글상자 안 문단처럼 문단 안의 문단도 따로 센다."""
+    stack: list[str | None] = []
+    styles: dict[int, str | None] = {}
+    for token in _W_PARAGRAPH_TOKEN.finditer(text):
+        tag = token.group(0)
+        if tag == "</w:p>":
+            if stack:
+                stack.pop()
+        elif tag.startswith("<w:pStyle"):
+            if stack:
+                stack[-1] = tag_attrs(tag[len("<w:pStyle"):]).get("val")
+        elif tag.startswith("<w:r"):
+            styles[token.start()] = stack[-1] if stack else None
+        elif not token.group(1):
+            stack.append(None)
+    return styles
 
 
 # 변경 추적 '이동': python-docx(Docling)는 w:moveTo 안의 실행을 읽지 않아 옮겨 온 글이 통째로 빠진다.
@@ -75,7 +196,8 @@ def accept_moves(text: str, stats: PrepareStats) -> str:
     return _W_MOVE_MARK.sub("", text)
 
 
-def _w_run(match: re.Match, stats: PrepareStats) -> str:
+def _w_run(match: re.Match, stats: PrepareStats, fonts: WordFonts | None = None, paragraph_style: str | None = None,
+           scripts: bool = True) -> str:
     start, body, end = match.groups()
 
     def sym(m: re.Match) -> str:
@@ -92,16 +214,19 @@ def _w_run(match: re.Match, stats: PrepareStats) -> str:
         return f'<w:t xml:space="preserve">{html.escape(mapped, quote=False)}</w:t>'
 
     body = _W_SYM.sub(sym, body)
-    fonts = re.search(r"<w:rFonts\b([^>]*)/>", body)
-    font = (_attr(fonts.group(1), "w:ascii") or _attr(fonts.group(1), "w:hAnsi")) if fonts else None
-    if is_symbol_font(font):
+    direct = _W_RFONTS.search(body)
+    style = _W_RSTYLE.search(body)
+    slots = font_slots(tag_attrs(direct.group(1))) if direct else {}
+    slots = (fonts or WordFonts()).resolve(slots, tag_attrs(style.group(1)).get("val") if style else None, paragraph_style)
+
+    if any(is_symbol_font(font) for font in slots.values()):
         def pua(text: str) -> str:
-            mapped, count, unmapped = map_symbol_font_text(font, text)
+            mapped, count, unmapped = map_word_text(slots, text)
             stats.symbol_font_converted += count
             stats.symbol_font_unmapped += unmapped
             return mapped
         body, _ = _convert_texts(body, "w:t", pua)
-    script = _W_SCRIPT.search(body)
+    script = _W_SCRIPT.search(body) if scripts else None
     if script:
         kind = "sup" if script.group(1) == "superscript" else "sub"
         body, ok = _convert_texts(body, "w:t", lambda text: to_script(text, kind))
@@ -271,13 +396,14 @@ def _read_part(archive: zipfile.ZipFile, name: str | None, limit: int, read):
 
 
 def prepare_copy(source: Path, target: Path, extension: str, max_part_bytes: int = 64 * 1024 * 1024,
-                 *, only_if_changed: bool = False) -> PrepareStats:
-    """Write corrected XML first. The service needs a complete copy only when a correction was made."""
+                 *, only_if_changed: bool = False, symbols_only: bool = False) -> PrepareStats:
+    """Write corrected XML first. The service needs a complete copy only when a correction was made.
+    symbols_only: Word 기호 글꼴 글자만 바꾼다(원문 보기용: 첨자 서식·변경 추적은 그대로 둔다)."""
     stats = PrepareStats()
     with zipfile.ZipFile(source) as archive, zipfile.ZipFile(target, "w") as out:
         infos = archive.infolist()
         targets = _targets(extension, archive.namelist())
-        styles, shared = {}, []
+        styles, shared, fonts = {}, [], None
         if extension in ("XLSX", "XLSM"):
             styles = _read_part(archive, "xl/styles.xml", max_part_bytes, workbook_symbol_styles) or {}
             if styles:
@@ -293,8 +419,16 @@ def prepare_copy(source: Path, target: Path, extension: str, max_part_bytes: int
             pattern, handler = targets[info.filename]
             before = (stats.symbol_font_converted, stats.symbol_font_unmapped, stats.scripts_converted, stats.moves_accepted)
             if handler is _w_run:
-                text = accept_moves(text, stats)
-            updated = pattern.sub(lambda m: handler(m, stats), text)
+                if fonts is None:
+                    fonts = WordFonts.of(archive, max_part_bytes)
+                if not symbols_only:
+                    text = accept_moves(text, stats)
+                paragraphs = _paragraph_styles(text)
+                updated = pattern.sub(lambda m: _w_run(m, stats, fonts, paragraphs.get(m.start()), not symbols_only), text)
+                if info.filename == "word/numbering.xml":
+                    updated = level_texts(updated, fonts, stats)
+            else:
+                updated = pattern.sub(lambda m: handler(m, stats), text)
             if styles and info.filename.lower().startswith("xl/worksheets/"):
                 updated = _symbol_cells(updated, styles, shared, stats)
             if before != (stats.symbol_font_converted, stats.symbol_font_unmapped, stats.scripts_converted, stats.moves_accepted):

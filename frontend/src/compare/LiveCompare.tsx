@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowRightLeft, FileSearch, TriangleAlert } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { findSourceText, getParseRun, getSourcePreview, listParseRuns, liveSourceUrl } from '../api/live';
+import { findSourceText, getParseRun, getSourcePreview, listParseRuns, liveSourceUrl, liveSourceViewUrl } from '../api/live';
 import type { LiveDoc, ParseRun, StoredParseRun } from '../api/live';
 import { ReviewDesk } from './ReviewDesk';
 import { ReviewChecks } from './ReviewChecks';
@@ -172,10 +172,10 @@ function SourceOriginal({ doc, active, location, onLocation }: {
     return new Blob([await response.blob()], { type: imageType });
   }, [href, imageType]);
   const loadOffice = useCallback(async (signal: AbortSignal) => {
-    const response = await fetch(href, { signal });
+    const response = await fetch(office === 'docx' ? liveSourceViewUrl(id) : href, { signal });
     if (!response.ok) throw Error('원본 파일을 불러오지 못했어요.');
     return response.arrayBuffer();
-  }, [href]);
+  }, [href, id, office]);
   const preview = useLoad(loadPreview, active && canPreview, retry);
   const image = useLoad(loadImage, active && !!imageType, retry);
   const officeFile = useLoad(loadOffice, active && !!office, retry);
