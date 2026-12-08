@@ -19,6 +19,7 @@ from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
 from app.adapters.table_spans import blank_column_spans, drop_hidden, leading_titles, place_cell_texts, replace_cell_texts
 from app.xlsx_controls import cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
 from app.xlsx_layout import DEFAULT_HIDDEN_POLICY, HIDDEN_POLICIES, describe_ranges, read_layouts
+from app.adapters.docx_comments import comment_lines, docx_comments
 from app.adapters.pptx_notes import MAX_SLIDES, note_lines, pptx_notes
 from app.pdf_layers import _overlap, covered_runs, removed_warning
 from app.pptx_layers import covered_by_slide, slide_parts
@@ -283,8 +284,10 @@ class DoclingAdapter:
         self._pdf_models = model_key
         return self._pdf_converter
 
-    def _structure(self, path: Path, extension: str, document, markdown: str, locations: list, parts, loose=None, notes_policy: str = "include"):
-        """파서 결과에 빠진 구조를 보탠다: 시트 제목, 발표자 메모(파싱 설정 pptx_notes), 목록 바로 뒤 표 앞의 빈 줄. 기존 줄은 바꾸지 않는다."""
+    def _structure(self, path: Path, extension: str, document, markdown: str, locations: list, parts, loose=None, notes_policy: str = "include",
+                   comments_policy: str = "include"):
+        """파서 결과에 빠진 구조를 보탠다: 시트 제목, 발표자 메모(파싱 설정 pptx_notes), Word 메모(docx_comments), 목록 바로 뒤 표 앞의
+        빈 줄. 기존 줄은 바꾸지 않는다."""
         inserts, notes = [], []
         if extension in WORKBOOKS and parts:
             seen = set()
@@ -329,6 +332,20 @@ class DoclingAdapter:
                     inserts.append((line_count + 1, ["", *note_lines(number, text)], {"page": number}))
             if slides:
                 notes.append(f"발표자 메모 {len(slides)}개를 슬라이드 내용 끝에 '> 발표자 메모(슬라이드 N)'으로 붙였습니다(파서 결과에는 없던 글자).")
+        if extension in ("DOCX", "DOCM"):
+            try:
+                comments = docx_comments(path)
+            except Exception as exc:
+                logger.warning("Word comments could not be read (%s)", type(exc).__name__)
+                comments, notes = [], [*notes, "Word 메모(댓글)를 읽지 못했습니다. 메모는 원본에서 확인해 주세요."]
+            if comments and comments_policy == "exclude":
+                notes.append(f"Word 메모 {len(comments)}개는 파싱 설정(Word 메모: 빼기)에 따라 넣지 않았습니다.")
+            elif comments:
+                block = ["", f"## Word 메모 {len(comments)}개", ""]
+                for number, (author, text) in enumerate(comments, start=1):
+                    block += comment_lines(number, author, text)
+                inserts.append((markdown.count("\n") + 2, block, None))
+                notes.append(f"Word 메모 {len(comments)}개를 본문 뒤 '> 메모 N(작성자)'로 붙였습니다(붙은 글의 위치는 원본에서 확인).")
         inserts += table_gaps(markdown)
         if inserts:
             markdown, locations = insert_lines(markdown, locations, inserts)
@@ -337,7 +354,7 @@ class DoclingAdapter:
             notes.append(f"표 맨 위의 전체 너비 병합 행 {lifted}개(제목·안내 문구)를 표 위 문단으로 옮겼습니다(칸마다 반복하지 않음).")
         return markdown, locations, notes
 
-    def _workbook(self, path: Path, document, policy: str):
+    def _workbook(self, path: Path, document, policy: str, screened: str = "include"):
         """통합문서 칸 보정: 칸 안 체크박스, 셀 위 체크박스·글상자, 가로 병합, 숨긴 행·열. (표 밖 글, 행 대응표, 경고, 판정 근거)"""
         layouts = read_layouts(path)
         controls, unread = read_controls(path, layouts)
@@ -361,7 +378,7 @@ class DoclingAdapter:
             notes.append(CONTROLS_UNREAD.format(count=unread))
         if boxes:
             notes.append(BOXES_NOTE.format(count=sum(len(cells) for cells in boxes.values())))
-        excluded = {sheet: layout.excluded(policy) for sheet, layout in layouts.items() if any(layout.excluded(policy))}
+        excluded = {sheet: layout.excluded(policy, screened) for sheet, layout in layouts.items() if any(layout.excluded(policy, screened))}
         maps, dropped = {}, 0
         if excluded:
             loose = {sheet: {cell: value for cell, value in cells.items()
@@ -385,10 +402,12 @@ class DoclingAdapter:
                              "파싱 옵션 '숨긴 행·열: 포함'으로 다시 파싱하면 결과에 넣습니다.")
             else:
                 notes.append(f"숨긴 행·열이 결과에 들어 있습니다({places}). 결과 표에는 숨김 표시가 없습니다.")
-        screened = {sheet: len(layout.filtered_rows | layout.folded_rows) + len(layout.folded_cols)
+        folded = {sheet: len(layout.filtered_rows | layout.folded_rows) + len(layout.folded_cols)
                     for sheet, layout in layouts.items() if layout.filtered_rows or layout.folded_rows or layout.folded_cols}
-        if screened:
-            notes.append(f"필터·그룹 접기로 가려진 행·열 {sum(screened.values())}개는 저장할 때의 화면 상태라 데이터로 보고 결과에 넣었습니다.")
+        if folded and screened == "exclude":
+            notes.append(f"필터·그룹 접기로 가려진 행·열 {sum(folded.values())}개는 파싱 설정(가려진 행·열: 빼기)에 따라 결과에서 뺐습니다.")
+        elif folded:
+            notes.append(f"필터·그룹 접기로 가려진 행·열 {sum(folded.values())}개는 저장할 때의 화면 상태라 데이터로 보고 결과에 넣었습니다.")
         evidence = {"kind": "xlsx", "hidden": policy, "hidden_sheets": hidden_summary, "hidden_dropped_cells": dropped}
         return loose, maps, notes, evidence
 
@@ -435,18 +454,18 @@ class DoclingAdapter:
             result = self._convert(converter, _word_source(path) if extension in ("DOCX", "DOCM") else path, extension)
             loose, maps, evidence = {}, None, None
             if extension in WORKBOOKS:
-                loose, maps, notes, evidence = self._workbook(path, result.document, policy)
+                loose, maps, notes, evidence = self._workbook(path, result.document, policy, (options or {}).get("xlsx_screened") or "include")
                 warnings.extend(notes)
             else:
                 blank_column_spans(result.document)
-            if extension == "PPTX":
+            if extension == "PPTX" and (options or {}).get("pptx_covered") != "include":
                 removed = _drop_covered(result.document, covered_by_slide(path))
                 if removed:
                     warnings.append("뒤에 그린 도형·그림에 가려 화면에 보이지 않는 글자를 결과에서 뺐습니다: " + "; ".join(
                         f"슬라이드 {number} '{text[:60]}'" for number, text in removed[:5]) + (" 외" if len(removed) > 5 else "")
                         + ". 예전 값·초안일 수 있으니 원본에서 확인하세요.")
                     evidence = {"kind": "pptx", "covered": [{"slide": number, "text": text} for number, text in removed]}
-            if extension == "PDF":
+            if extension == "PDF" and (options or {}).get("pdf_covered") != "include":
                 dropped = _drop_pdf_covered(result.document, covered_runs(path))
                 warnings += [removed_warning(number, {"covered": "; ".join(texts)}) for number, texts in sorted(dropped.items())]
                 if dropped:
@@ -466,7 +485,8 @@ class DoclingAdapter:
                     logger.warning("Source locations could not be exported (%s)", type(exc).__name__)
             if markdown or loose:
                 markdown, locations, notes = self._structure(path, extension, result.document, markdown, locations, parts, loose,
-                                                             (options or {}).get("pptx_notes") or "include")
+                                                             (options or {}).get("pptx_notes") or "include",
+                                                             (options or {}).get("docx_comments") or "include")
                 warnings.extend(notes)
             if extension == "PDF":
                 empty = sorted(set(range(1, count + 1)) - _pages_with_content(result.document))

@@ -176,12 +176,13 @@ def removed_warning(number: int, cut: dict) -> str:
     return f"PDF {number}쪽: 화면에 보이지 않는 " + " · ".join(parts) + "을(를) 결과에서 뺐습니다(초안·가림 처리일 수 있음). 원본에서 확인하세요."
 
 
-def visible_text(page, textpage, layers: PageLayers | None) -> tuple[str, dict]:
-    """화면에 보이는 글자 층: CropBox 밖 글자와 가린 글자 객체의 글자를 뺀다. (글, {'outside': 뺀 글자, 'covered': 뺀 글자})"""
+def visible_text(page, textpage, layers: PageLayers | None, *, keep_covered: bool = False, keep_outside: bool = False) -> tuple[str, dict]:
+    """화면에 보이는 글자 층: CropBox 밖 글자와 가린 글자 객체의 글자를 뺀다(파싱 설정 pdf_cropped·pdf_covered가 넣기면 남긴다).
+    (글, {'outside': 뺀 글자, 'covered': 뺀 글자})"""
     import pypdfium2.raw as raw
     crop, media = page.get_cropbox(), page.get_mediabox()
-    cropped = any(abs(a - b) > _CROP_SLACK for a, b in zip(crop, media))
-    covered = set(layers.covered_objects) if layers and layers.measured else set()
+    cropped = not keep_outside and any(abs(a - b) > _CROP_SLACK for a, b in zip(crop, media))
+    covered = set(layers.covered_objects) if layers and layers.measured and not keep_covered else set()
     if not cropped and not covered:
         return textpage.get_text_range(), {}
     count = textpage.count_chars()

@@ -72,11 +72,13 @@ class SheetLayout:
         """숨김과 상관없이 열을 펼쳤을 때의 폭."""
         return int(_DIGIT_PX * self.widths.get(column, self.default_width) + 0.49)
 
-    def excluded(self, policy: str) -> tuple[set[int], set[int]]:
-        """정책에 따라 결과에서 뺄 (행, 열). 필터·그룹 접기로 가려진 행·열은 저장할 때의 화면 상태라 데이터로 둔다."""
-        if policy != "exclude":
-            return set(), set()
-        return set(self.hidden_rows), set(self.hidden_cols)
+    def excluded(self, policy: str, screened: str = "include") -> tuple[set[int], set[int]]:
+        """파싱 설정에 따라 결과에서 뺄 (행, 열). policy: 숨긴 행·열(xlsx_hidden), screened: 필터·그룹 접기로 가려진 행·열(xlsx_screened)."""
+        rows, cols = (set(self.hidden_rows), set(self.hidden_cols)) if policy == "exclude" else (set(), set())
+        if screened == "exclude":
+            rows |= self.filtered_rows | self.folded_rows
+            cols |= self.folded_cols
+        return rows, cols
 
 
 def _checkbox_styles(archive: zipfile.ZipFile, names: set[str]) -> set[int]:

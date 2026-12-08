@@ -21,6 +21,7 @@ from app.config import Settings
 from app.adapters.ocr import DESCRIPTION_UNAVAILABLE, ModelOcr, wants_description
 from app.fidelity.pictures import PictureOcr
 from app.fidelity import OOXML_FORMATS, assess, prepare_copy, prepared_copy_path, probe
+from app.fidelity.reveal import reveal_copy
 from app.filelock import try_lock, unlock
 from app.format_gate import check as check_format
 from app.formats import IMAGE_FORMATS
@@ -438,28 +439,31 @@ class DocumentService:
         return self.parsers.parse(path, extension, options) if options else self.parsers.parse(path, extension)
 
     def _parse(self, path: Path, extension: str, options: dict | None = None):
-        """(파싱 결과, 사본 보정 통계 | None, 경고)."""
+        """(파싱 결과, 사본 보정 통계 | None, 경고). 파싱 설정이 숨긴 내용을 넣으라면 그 표시를 지운 사본을 먼저 만든다."""
         if extension not in OOXML_FORMATS:
             return self._run_parser(path, extension, options), None, []
         self.parsers.docling.check_office_archive(path)
-        if not self.settings.ooxml_prepare:
-            return self._run_parser(path, extension, options), None, []
         with tempfile.TemporaryDirectory(prefix=_WORK_PREFIX, dir=self.settings.work, ignore_cleanup_errors=True) as workdir:
+            revealed = Path(workdir) / ("revealed" + path.suffix.lower())
+            notes = reveal_copy(path, revealed, extension, options or {})
+            base = revealed if notes else path
+            if not self.settings.ooxml_prepare:
+                return self._run_parser(base, extension, options), None, notes
             target = prepared_copy_path(Path(workdir), extension)
             try:
-                stats = prepare_copy(path, target, extension, only_if_changed=True)
+                stats = prepare_copy(base, target, extension, only_if_changed=True)
             except Exception as exc:
                 logger.warning("OOXML preparation skipped (%s)", type(exc).__name__)
-                return self._run_parser(path, extension, options), None, [PREPARE_FALLBACK_WARNING]
+                return self._run_parser(base, extension, options), None, [*notes, PREPARE_FALLBACK_WARNING]
             if not stats.changed:
-                return self._run_parser(path, extension, options), stats.as_dict(), []
+                return self._run_parser(base, extension, options), stats.as_dict(), notes
             try:
-                return self._run_parser(target, extension, options), stats.as_dict(), []
+                return self._run_parser(target, extension, options), stats.as_dict(), notes
             except ParserError as exc:
                 if exc.code == "parser_unavailable":
                     raise
                 logger.warning("Prepared copy failed to parse; retrying the original (%s)", exc.code)
-        return self._run_parser(path, extension, options), None, [PREPARE_FALLBACK_WARNING]
+            return self._run_parser(base, extension, options), None, [*notes, PREPARE_FALLBACK_WARNING]
 
     def _source_path(self, doc: dict) -> Path:
         source_name = doc["source_file"]

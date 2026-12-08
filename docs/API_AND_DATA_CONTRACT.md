@@ -28,7 +28,7 @@
 | `GET /api/live/import/entries?root=&path=&recursive=` | 허용 폴더 안 한 폴더의 하위 폴더와 파일. `recursive=true`면 하위 폴더 파일까지 평평하게(최대 5,000개, 넘으면 `truncated`). 파일마다 `state`(`ready` 파서 있음, `no_parser` 저장만, `empty`, `too_large`)와 이름·크기가 같은 기존 문서 `existing:[{id,seq,status}]` | `200`, `ImportListing` | `400` 허용 폴더 밖·숨김·없는 경로, `404` 허용 폴더 번호 없음 |
 | `POST /api/live/import` | JSON `{root, paths:[상대 경로 1~1000개]}`. 파일마다 복사해 저장하고, 이름·크기·SHA-256이 같은 원본이 있으면 그 문서를 돌려준다. 파싱하지 않음 | `200`, `{items:[{path, outcome:"imported"\|"reused"\|"failed", document?, reason?}]}` | 파일별 실패는 `failed`와 `reason`(밖·숨김·빈 파일·크기 초과·읽기 실패). `404` 허용 폴더 번호 없음, `422` 경로 목록 형식 |
 | `GET /api/live/documents/{id}` | 해당 문서 상태 | `200`, `LiveDocument` | `404` ID 형식이 틀렸거나 없는 문서 |
-| `POST /api/live/documents/{id}/process` | 기존 원본에 대한 처리 요청. 바디는 선택(2026-11-27): 텍스트·CSV의 **원천 계약** `{csv_delimiter?: "," \| ";" \| "\t" \| "\|", encoding?: "utf-8" \| "utf-8-sig" \| "cp949" \| "utf-16" \| "utf-16-le" \| "utf-16-be" \| "utf-32"}`. 지정하면 파서가 고르지 않고 그 값으로 읽고, 실행의 `options`와 `evidence`(근거 `declared`)에 남는다. 파싱 옵션: 파싱 설정 항목(§11 '파싱 설정', `xlsx_hidden`·`pptx_notes`·`html_details`·`mail_body`·`image_description`)을 이 문서만 다르게 고른다. 비우면 파싱 설정 화면의 저장값 > `.env` > 추천 기본값. 실행의 `options`에는 고른 값만, `evidence.policies`에는 실제로 쓴 값이 남는다. 형식에 맞지 않는 옵션은 `409` | `202`, 접수 시 `status: "processing"` | `404` 문서 없음, `409` 이미 처리/대기 중·텍스트·CSV가 아닌 문서에 계약 지정, `422` 지원하지 않는 값, `503` 대기열 만석 또는 작업자 사용 불가 |
+| `POST /api/live/documents/{id}/process` | 기존 원본에 대한 처리 요청. 바디는 선택(2026-11-27): 텍스트·CSV의 **원천 계약** `{csv_delimiter?: "," \| ";" \| "\t" \| "\|", encoding?: "utf-8" \| "utf-8-sig" \| "cp949" \| "utf-16" \| "utf-16-le" \| "utf-16-be" \| "utf-32"}`. 지정하면 파서가 고르지 않고 그 값으로 읽고, 실행의 `options`와 `evidence`(근거 `declared`)에 남는다. 파싱 옵션: 파싱 설정 항목(§11 '파싱 설정'의 14개, 예 `xlsx_hidden`·`pptx_notes`·`docx_changes`)을 이 문서만 다르게 고른다. 비우면 파싱 설정 화면의 저장값 > `.env` > 추천 기본값. 실행의 `options`에는 고른 값만, `evidence.policies`에는 실제로 쓴 값이 남는다. 형식에 맞지 않는 옵션은 `409` | `202`, 접수 시 `status: "processing"` | `404` 문서 없음, `409` 이미 처리/대기 중·텍스트·CSV가 아닌 문서에 계약 지정, `422` 지원하지 않는 값, `503` 대기열 만석 또는 작업자 사용 불가 |
 | `GET /api/live/documents/{id}/result` | 마지막 성공 결과 | `200`, `ParseResult` | `404` 문서 없음, `409` 성공 결과 없음 **또는 결과 포인터·파일·메타데이터 오류** |
 | `GET /api/live/documents/{id}/runs` | 같은 원본의 성공 실행 이력. 실행마다 파서·버전·OCR 여부와 처리 시간 `duration_ms`(2026-11-17부터 기록, 이전 실행은 `null`) | `200`, `{ "runs": [...] }` | `404` 문서 없음 |
 | `GET /api/live/documents/{id}/runs/{run_id}` | 선택한 성공 실행의 Markdown·경고·위치, 판정 근거 `evidence`와 사용자가 지정한 원천 계약 `options`(2026-11-27, 예전 실행은 `null`) | `200`, `StoredParseRun` | `404` 문서 또는 실행 없음, `409` 결과 읽기 오류 |
@@ -441,12 +441,21 @@ Docling 실행 시 `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`을 설정하며 
 | 항목 | 형식 | 값 (추천 기본값 굵게) | 원본 글자도 따름 | 그 전 실행(legacy) |
 |---|---|---|---|---|
 | `xlsx_hidden` | XLSX·XLSM | **`exclude`** 숨긴 행·열 빼기 · `include` | ○ (`evidence.hidden`) | `include` |
+| `xlsx_screened` | XLSX·XLSM | **`include`** 필터·그룹 접기로 가려진 행·열도 데이터로 · `exclude` 저장된 화면에 보이는 칸만 | ○ | `include` |
+| `xlsx_hidden_sheets` | XLSX·XLSM | **`exclude`** 숨긴 시트(매우 숨김 포함) 빼기, 이름은 `evidence.hidden_sheets` · `include` 사본에서 숨김 표시를 지워 파서가 읽게 | ○ | `exclude` |
+| `pptx_hidden_slides` | PPTX | **`exclude`** 숨긴 슬라이드와 그 메모 빼기 · `include` 사본에서 `show="0"`을 지워 본문·메모 넣기 | ○ | `exclude` |
+| `pptx_covered` | PPTX | **`exclude`** 뒤에 그린 불투명 도형·그림에 가린 글 빼기(경고, `evidence.covered`) · `include` | ○ | `exclude` |
+| `pdf_covered` | PDF | **`exclude`** 덮개(상자)로 가린 글자 빼기(경고, `evidence.removed`) · `include` | ○ | `exclude` |
+| `pdf_cropped` | PDF | **`exclude`** CropBox 밖 글자 빼기 · `include`(글자 층 파서 `pdf-text` 경로. Docling PDF 모델 경로는 Docling이 범위를 정한다) | ○ | `exclude` |
+| `docx_hidden_text` | DOCX·DOCM | **`exclude`** 숨김 서식(`w:vanish`) 글자 빼기 · `include` 사본에서 숨김 표시를 지워 넣기 | ○ | `exclude` |
+| `docx_changes` | DOCX·DOCM | **`final`** 변경 추적을 받아들인 최종본 · `original` 사본에서 삽입을 지우고 삭제를 되살린 변경 전 글 | ○ | `final` |
+| `docx_comments` | DOCX·DOCM | **`include`** 메모(댓글)를 본문 뒤 `## Word 메모 N개` 아래 `> 메모 N(작성자): 글`로 · `exclude` | ○ (단위 `comments`) | `exclude` |
 | `pptx_notes` | PPTX | **`include`** 발표자 메모를 `> 발표자 메모(슬라이드 N):`로 · `exclude` | ○ | `include` |
 | `html_details` | HTM·HTML·MHT | **`keep`** 닫힌 `<details>` 본문 넣기 · `drop` 요약 줄만(경고) | ○ | `keep` |
 | `mail_body` | EML | **`auto`** HTML에만 있는 글이 있으면 HTML, 같으면 텍스트 · `html` · `plain`(내지 않은 본문은 숨김 단위·`alternative_only`) | ○ | `plain` |
 | `image_description` | PDF·Office·이미지 | **`off`** · `on` 모델이 만든 그림 설명 | — | — |
 
-숨긴 요소(`hidden`·`display:none`), 숨긴 슬라이드, 가린 글자는 아직 항목이 아니다(늘 뺀다).
+'넣기'인 숨긴 시트·숨긴 슬라이드·Word 숨김 글자·변경 전 글은 임시 사본에서 그 표시만 지워 파서에 넘긴다(`app/fidelity/reveal.py`, 원본 파일은 그대로, 결과 경고에 몇 곳인지 남김). 원본 글자는 원본 파일을 따로 읽으면서 같은 값을 따른다. HTML의 숨긴 요소(`hidden`·`display:none`)는 화면에 없는 글이라 항목이 아니다(늘 뺀다).
 
 ### PDF 네이티브 호출 직렬화
 

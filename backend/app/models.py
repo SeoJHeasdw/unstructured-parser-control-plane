@@ -127,6 +127,15 @@ class ProcessOptions(BaseModel):
     csv_delimiter: Literal[",", ";", "\t", "|"] | None = None
     encoding: Literal["utf-8", "utf-8-sig", "cp949", "utf-16", "utf-16-le", "utf-16-be", "utf-32"] | None = None
     xlsx_hidden: Literal["exclude", "include"] | None = None
+    xlsx_screened: Literal["include", "exclude"] | None = None
+    xlsx_hidden_sheets: Literal["exclude", "include"] | None = None
+    pptx_hidden_slides: Literal["exclude", "include"] | None = None
+    pptx_covered: Literal["exclude", "include"] | None = None
+    pdf_covered: Literal["exclude", "include"] | None = None
+    pdf_cropped: Literal["exclude", "include"] | None = None
+    docx_hidden_text: Literal["exclude", "include"] | None = None
+    docx_changes: Literal["final", "original"] | None = None
+    docx_comments: Literal["include", "exclude"] | None = None
     pptx_notes: Literal["include", "exclude"] | None = None
     html_details: Literal["keep", "drop"] | None = None
     mail_body: Literal["auto", "html", "plain"] | None = None

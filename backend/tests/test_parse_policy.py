@@ -127,7 +127,8 @@ def test_the_settings_screen_value_reaches_new_parses_and_their_comparison(clien
     assert notes["value"] == notes["default"] == "include" and notes["origin"] == "default" and notes["reason"]
     deck = _deck_with_notes()
     stored, report = _parse(client, "회의.pptx", deck)
-    assert "NOTE-QA-0301" in stored["markdown"] and stored["evidence"]["policies"] == {"pptx_notes": "include", "image_description": "off"}
+    assert "NOTE-QA-0301" in stored["markdown"] and stored["evidence"]["policies"] == {
+        "pptx_notes": "include", "pptx_hidden_slides": "exclude", "pptx_covered": "exclude", "image_description": "off"}
     saved = client.put("/api/live/parse-settings", json={"values": {"pptx_notes": "exclude"}}).json()["policies"]
     assert next(item for item in saved if item["key"] == "pptx_notes")["origin"] == "saved"
     stored, report = _parse(client, "회의 메모 뺌.pptx", deck)
@@ -162,3 +163,134 @@ def test_mail_body_setting_is_followed_by_parser_and_source(tmp_path, preference
     assert shown in parsed.markdown and [unit.kind for unit in source.units if unit.key not in ("headers", "body", "attachments")] == [hidden_kind]
     kinds = [s["kind"] for s in verify(source, parsed.markdown, [], parsed.parser, "EML", parsed.evidence)["spots"]]
     assert kinds == ([spot] if spot else [])
+
+
+# ---------------------------------------------------------------- 숨김·가림·변경 추적·메모: 문서별 옵션으로 넣고 빼기
+
+def _one_pdf_page(content: str, crop: str = "") -> bytes:
+    from tests.test_visible_content import _pdf, _stream
+    return _pdf([b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                 b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] " + crop.encode()
+                 + b" /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+                 b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", _stream(content)])
+
+
+@pytest.mark.parametrize("options, covered, outside", [
+    (None, False, False), ({"pdf_covered": "include"}, True, False), ({"pdf_cropped": "include"}, False, True)])
+def test_pdf_covered_and_cropped_text_follow_the_option(client, options, covered, outside):
+    data = _one_pdf_page("BT /F1 12 Tf 40 640 Td (Approved limit: 30.0 C) Tj ET\nBT /F1 12 Tf 40 600 Td (Draft limit: 36.0 C) Tj ET\n"
+                         "0 0 0 rg 35 595 200 20 re f\nBT /F1 12 Tf 560 400 Td (GUTTER-9987) Tj ET\n", "/CropBox [0 0 541 842]")
+    stored, report = _parse(client, "덮개.pdf", data, options)
+    text = stored["markdown"]
+    assert "Approved limit: 30.0 C" in text and ("36.0" in text) is covered, text
+    if stored["parser"].startswith("pdf"):  # 잘린 영역은 글자 층 파서 경로의 설정(Docling PDF 모델은 보이는 범위를 스스로 정한다)
+        assert ("GUTTER-9987" in text) is outside, text
+    assert report["spots"] == [], report["spots"]
+
+
+def _deck_with_hidden_slide() -> bytes:
+    pptx = pytest.importorskip("pptx")
+    deck = pptx.Presentation()
+    shown = deck.slides.add_slide(deck.slide_layouts[5])
+    shown.shapes.title.text = "확정 교정값 0.08 bar"
+    draft = deck.slides.add_slide(deck.slide_layouts[5])
+    draft.shapes.title.text = "초안 교정값 DRAFT-0.11 bar"
+    draft.notes_slide.notes_text_frame.text = "숨긴 슬라이드 메모 NOTE-H-7"
+    draft._element.set("show", "0")
+    buffer = io.BytesIO()
+    deck.save(buffer)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("include", [False, True])
+def test_hidden_slides_and_their_notes_follow_the_option(client, include):
+    pytest.importorskip("docling.document_converter")
+    stored, report = _parse(client, "숨긴 슬라이드.pptx", _deck_with_hidden_slide(), {"pptx_hidden_slides": "include"} if include else None)
+    text = stored["markdown"]
+    assert "확정 교정값 0.08 bar" in text and ("DRAFT-0.11" in text) is include and ("NOTE-H-7" in text) is include, text
+    assert stored["evidence"]["policies"]["pptx_hidden_slides"] == ("include" if include else "exclude")
+    assert report["spots"] == [], report["spots"]
+
+
+@pytest.mark.parametrize("include", [False, True])
+def test_text_covered_by_a_shape_follows_the_option(client, include):
+    pytest.importorskip("docling.document_converter")
+    from tests.test_visible_content import _two_pass_deck
+    stored, report = _parse(client, "가림.pptx", _two_pass_deck("rect"), {"pptx_covered": "include"} if include else None)
+    assert stored["markdown"].count("PASS") == (2 if include else 1), stored["markdown"]
+    assert {spot["kind"] for spot in report["spots"]} <= {"image_unread"}, report["spots"]
+
+
+def _screened_book() -> bytes:
+    openpyxl = pytest.importorskip("openpyxl")
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "결과"
+    for row in (("항목", "값"), ("보이는 행", "VIS-11"), ("필터로 가린 행", "FILTERED-22"), ("요약", "SUM-44"), ("접힌 행", "FOLDED-33")):
+        sheet.append(row)
+    sheet.auto_filter.ref = "A1:B3"
+    sheet.row_dimensions[3].hidden = True
+    sheet.row_dimensions[5].outlineLevel = 1
+    sheet.row_dimensions[5].hidden = True
+    hidden = book.create_sheet("계산")
+    hidden["A1"], hidden["B1"] = "숨긴 기준", "HIDDEN-SHEET-77"
+    hidden.sheet_state = "hidden"
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("options, screened, hidden_sheet", [
+    (None, True, False), ({"xlsx_screened": "exclude"}, False, False), ({"xlsx_hidden_sheets": "include"}, True, True)])
+def test_filtered_folded_rows_and_hidden_sheets_follow_the_option(client, options, screened, hidden_sheet):
+    pytest.importorskip("docling.document_converter")
+    stored, report = _parse(client, "가린 행.xlsx", _screened_book(), options)
+    text = stored["markdown"]
+    assert "VIS-11" in text and "SUM-44" in text, text
+    assert ("FILTERED-22" in text) is screened and ("FOLDED-33" in text) is screened and ("HIDDEN-SHEET-77" in text) is hidden_sheet, text
+    assert report["spots"] == [], report["spots"]
+
+
+def _word_with_hidden_changes_and_comment() -> bytes:
+    from tests import edge_case_files as files
+    from tests.test_visible_content import MOVE, _patch
+    data = files.docx(
+        files.para(files.run("보이는 글 VIS-W-1. "), files.run("HIDDEN-RUN-5", vanish=True))
+        + files.para(files.run("판정 "), f'<w:del w:id="21" {MOVE}><w:r><w:delText>OLD-DEL-8</w:delText></w:r></w:del>',
+                     f'<w:ins w:id="22" {MOVE}><w:r><w:t>NEW-INS-9</w:t></w:r></w:ins>')
+        + files.para(files.run("검토 끝")))
+    comments = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="{files.W}">'
+                '<w:comment w:id="0" w:author="QA 검토"><w:p><w:r><w:t>COMMENT-NOTE-4 확인 필요</w:t></w:r></w:p></w:comment></w:comments>')
+    return _patch(data, {
+        "word/comments.xml": comments,
+        "word/_rels/document.xml.rels": ("</Relationships>", f'<Relationship Id="rIdC" Type="{files.R}/comments" Target="comments.xml"/></Relationships>'),
+        "[Content_Types].xml": ("</Types>", '<Override PartName="/word/comments.xml" '
+                                'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/></Types>')})
+
+
+@pytest.mark.parametrize("options, present, absent", [
+    (None, ["VIS-W-1", "NEW-INS-9", "> 메모 1(QA 검토): COMMENT-NOTE-4"], ["HIDDEN-RUN-5", "OLD-DEL-8"]),
+    ({"docx_hidden_text": "include"}, ["HIDDEN-RUN-5", "NEW-INS-9"], ["OLD-DEL-8"]),
+    ({"docx_changes": "original"}, ["OLD-DEL-8"], ["NEW-INS-9", "HIDDEN-RUN-5"]),
+    ({"docx_comments": "exclude"}, ["VIS-W-1"], ["COMMENT-NOTE-4"])])
+def test_word_hidden_text_tracked_changes_and_comments_follow_the_option(client, options, present, absent):
+    pytest.importorskip("docling.document_converter")
+    stored, report = _parse(client, "검토본.docx", _word_with_hidden_changes_and_comment(), options)
+    text = stored["markdown"]
+    assert all(value in text for value in present) and not any(value in text for value in absent), text
+    assert report["spots"] == [], report["spots"]
+
+
+def test_reveal_copy_changes_only_the_copy(tmp_path):
+    from app.fidelity.reveal import reveal_copy
+    source = tmp_path / "원본.docx"
+    source.write_bytes(_word_with_hidden_changes_and_comment())
+    before = source.read_bytes()
+    assert reveal_copy(source, tmp_path / "a.docx", "DOCX", {"docx_hidden_text": "exclude", "docx_changes": "final"}) == []
+    assert not (tmp_path / "a.docx").exists()
+    notes = reveal_copy(source, tmp_path / "b.docx", "DOCX", {"docx_hidden_text": "include", "docx_changes": "original"})
+    assert len(notes) == 2 and source.read_bytes() == before
+    import zipfile
+    with zipfile.ZipFile(tmp_path / "b.docx") as archive:
+        xml = archive.read("word/document.xml").decode()
+    assert "<w:vanish" not in xml and "NEW-INS-9" not in xml and "<w:t>OLD-DEL-8</w:t>" in xml and "delText" not in xml

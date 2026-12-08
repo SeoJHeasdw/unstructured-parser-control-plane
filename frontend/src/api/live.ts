@@ -9,9 +9,12 @@ export type ParseRun = { run_id: string; completed_at: string | null; parser: st
 export type StoredParseRun = ParseRun & { markdown: string; warnings: string[]; locations: ResultLocation[]; evidence?: Record<string, unknown> | null; options?: ProcessOptions | null };
 /** 원천 계약(텍스트·CSV)과 파싱 설정 항목(서버 app/parse_policy.py). 비우면 파싱 설정 화면의 값을 쓴다. */
 export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?: 'utf-8' | 'utf-8-sig' | 'cp949' | 'utf-16' | 'utf-16-le' | 'utf-16-be' | 'utf-32';
-  xlsx_hidden?: 'exclude' | 'include'; pptx_notes?: 'include' | 'exclude'; html_details?: 'keep' | 'drop';
-  mail_body?: 'auto' | 'html' | 'plain'; image_description?: 'on' | 'off' };
-export type PolicyKey = 'xlsx_hidden' | 'pptx_notes' | 'html_details' | 'mail_body' | 'image_description';
+  xlsx_hidden?: 'exclude' | 'include'; xlsx_screened?: 'include' | 'exclude'; xlsx_hidden_sheets?: 'exclude' | 'include';
+  pptx_hidden_slides?: 'exclude' | 'include'; pptx_covered?: 'exclude' | 'include'; pptx_notes?: 'include' | 'exclude';
+  pdf_covered?: 'exclude' | 'include'; pdf_cropped?: 'exclude' | 'include';
+  docx_hidden_text?: 'exclude' | 'include'; docx_changes?: 'final' | 'original'; docx_comments?: 'include' | 'exclude';
+  html_details?: 'keep' | 'drop'; mail_body?: 'auto' | 'html' | 'plain'; image_description?: 'on' | 'off' };
+export type PolicyKey = Exclude<keyof ProcessOptions, 'csv_delimiter' | 'encoding'>;
 /** 파싱 설정 항목: 고를 값, 추천 기본값과 이유, 지금 값과 출처(saved: 이 화면에서 저장 · env: .env · default: 추천 기본값). */
 export type ParsePolicy = { key: PolicyKey; label: string; group: string; formats: string[]; choices: { value: string; label: string }[];
   default: string; reason: string; value: string; origin: 'saved' | 'env' | 'default'; checked_by_source: boolean };

@@ -315,6 +315,8 @@ def _blip_targets(blip: ET.Element, rels: dict) -> tuple[str | None, str | None]
 
 _SKIP_W = {q("w", "del"), q("w", "delText"), q("w", "instrText"), q("w", "rPrChange"), q("w", "pPrChange"), q("mc", "Fallback"),
            q("w", "moveFrom")}
+# 변경 전 글(파싱 설정 docx_changes=original): 삽입·이동해 온 글은 빼고, 삭제·이동해 간 옛 자리의 글을 읽는다.
+_SKIP_W_ORIGINAL = (_SKIP_W - {q("w", "del"), q("w", "delText"), q("w", "moveFrom")}) | {q("w", "ins"), q("w", "moveTo")}
 
 
 def _shd(props: ET.Element | None) -> str | None:
@@ -331,12 +333,16 @@ class _Docx:
         self.fonts = WordFonts.of(archive, MAX_PART)
         self.paragraphs = self.tables = 0
         self.crops: dict | None = None
+        self.skip, self.text_tags, self.keep_hidden = _SKIP_W, {q("w", "t")}, False
+
+    def track_original(self) -> None:
+        self.skip, self.text_tags = _SKIP_W_ORIGINAL, {q("w", "t"), q("w", "delText")}
 
     def walk(self, el: ET.Element, st: dict) -> None:
         if self.crops is None:  # 처음 받는 요소가 부분의 뿌리다
             self.crops = _crops(el)
         tag = el.tag
-        if tag in _SKIP_W:
+        if tag in self.skip:
             return
         if tag == q("mc", "AlternateContent"):
             choice = el.find(q("mc", "Choice"))
@@ -400,7 +406,7 @@ class _Docx:
         parts = []
         for child in el:
             tag = child.tag
-            if tag == q("w", "t"):
+            if tag in self.text_tags:
                 parts.append(child.text or "")
             elif tag == q("w", "sym"):
                 sym_font, code = child.get(q("w", "font")), child.get(q("w", "char")) or ""
@@ -421,7 +427,7 @@ class _Docx:
                 parts.append("\n")
             elif tag == q("w", "noBreakHyphen"):
                 parts.append("-")
-            elif tag != q("w", "rPr") and tag not in _SKIP_W:
+            elif tag != q("w", "rPr") and tag not in self.skip:
                 self.walk(child, st)
         text, mapped, unmapped = map_word_text(self.fonts.resolve(direct, run_style, st.get("pstyle")), "".join(parts))
         self.inv.symbol_font["converted"] += mapped
@@ -438,7 +444,7 @@ class _Docx:
                 self.inv.scripts["flattened"] += 1
                 before = "".join(t[-12:] for t in para["text"][-12:])[-12:] if para else ""
                 self.inv.example(self.inv.scripts, {"kind": script, "text": text, "context": before, "location": st.get("loc", "")})
-        if vanish:
+        if vanish and not self.keep_hidden:
             self.inv.hidden.append({"text": text[:200], "location": st.get("loc", "")})
             return
         self.inv.text(text)

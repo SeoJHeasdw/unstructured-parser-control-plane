@@ -72,7 +72,8 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                 textpage = page.get_textpage()
                 try:
                     layers = observe(page, textpage)
-                    text, cut = visible_text(page, textpage, layers)
+                    text, cut = visible_text(page, textpage, layers, keep_covered=(options or {}).get("pdf_covered") == "include",
+                                             keep_outside=(options or {}).get("pdf_cropped") == "include")
                     pages[index + 1] = clean(text)
                     if cut:
                         removed[index + 1] = cut

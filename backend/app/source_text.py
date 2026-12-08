@@ -159,7 +159,8 @@ def _box_area(box) -> float:
     return max(0.0, right - left) * max(0.0, top - bottom)
 
 
-def _pdf(path, budget: _Budget) -> SourceText:
+def _pdf(path, budget: _Budget, policies: dict | None = None) -> SourceText:
+    policies = policies or {}
     try:
         import pypdfium2 as pdfium
     except ImportError as exc:
@@ -182,7 +183,8 @@ def _pdf(path, budget: _Budget) -> SourceText:
                 textpage = page.get_textpage()
                 try:
                     layers = observe(page, textpage)
-                    shown, cut = visible_text(page, textpage, layers)  # 파서와 같은 기준: CropBox 밖·가린 글자는 화면에 없다
+                    shown, cut = visible_text(page, textpage, layers, keep_covered=policies.get("pdf_covered") == "include",
+                                              keep_outside=policies.get("pdf_cropped") == "include")  # 파서와 같은 기준
                     text = _clean(shown)
                     width, height = page.get_size()
                     big = sum(1 for image in page.get_objects(filter=[pdfium_raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)
@@ -226,9 +228,14 @@ def _pdf(path, budget: _Budget) -> SourceText:
 class _DocxLines(_Docx):
     """fidelity 인벤토리의 DOCX 읽기(기호 글꼴·첨자 변환, 숨김 글자 제외)를 그대로 쓰고 문단·표 행을 줄로 남긴다."""
 
-    def __init__(self, archive: zipfile.ZipFile, part: str, lines: list[SourceLine], budget: _Budget, prefix: str = ""):
+    def __init__(self, archive: zipfile.ZipFile, part: str, lines: list[SourceLine], budget: _Budget, prefix: str = "",
+                 policies: dict | None = None):
         super().__init__(archive, Inventory("DOCX"), part)
         self.lines, self.budget, self.prefix = lines, budget, prefix
+        policies = policies or {}
+        self.keep_hidden = policies.get("docx_hidden_text") == "include"
+        if policies.get("docx_changes") == "original":
+            self.track_original()
 
     def emit(self, text: str, ref: str, columns: list[str] | None = None) -> None:
         text = _clean(text).strip("\n")
@@ -291,7 +298,9 @@ class _DocxLines(_Docx):
         return None
 
 
-def _docx(path, budget: _Budget) -> SourceText:
+def _docx(path, budget: _Budget, policies: dict | None = None) -> SourceText:
+    """policies: 그 실행의 숨김 글자·변경 추적·메모 설정(파서와 같은 값)."""
+    policies = policies or {}
     units: list[SourceUnit] = []
     with zipfile.ZipFile(path) as archive:
         part = main_part(archive, set(archive.namelist())) or "word/document.xml"
@@ -300,7 +309,7 @@ def _docx(path, budget: _Budget) -> SourceText:
         if body is None:
             raise SourceUnavailable("DOCX 본문(word/document.xml)을 읽을 수 없습니다.")
         main = SourceUnit(key="body", label="본문")
-        reader = _DocxLines(archive, part, main.lines, budget)
+        reader = _DocxLines(archive, part, main.lines, budget, policies=policies)
         reader.walk(body, {})
         units.append(main)
         sections = SourceUnit(key="headers", label="머리말·꼬리말")
@@ -313,7 +322,7 @@ def _docx(path, budget: _Budget) -> SourceText:
                 seen.add(target)
                 section = _part(archive, target)
                 if section is not None:
-                    _DocxLines(archive, target, sections.lines, budget, prefix=f"{label} ").walk(section, {})
+                    _DocxLines(archive, target, sections.lines, budget, prefix=f"{label} ", policies=policies).walk(section, {})
         # 머리말은 쪽마다 같은 글이 여럿(첫 쪽·짝수 쪽) 있을 수 있다. 같은 글은 한 번만.
         unique: dict[str, SourceLine] = {}
         for line in sections.lines:
@@ -332,9 +341,16 @@ def _docx(path, budget: _Budget) -> SourceText:
                 number = numbers.get(note.get(q("w", "id")) or "")
                 if number is None or note.get(q("w", "type")) in ("separator", "continuationSeparator", "continuationNotice"):
                     continue
-                _DocxLines(archive, target, notes.lines, budget, prefix=f"{label} {number} ").walk(note, {})
+                _DocxLines(archive, target, notes.lines, budget, prefix=f"{label} {number} ", policies=policies).walk(note, {})
         if notes.lines:
             units.append(notes)
+        comments = SourceUnit(key="comments", label="Word 메모")
+        target = _typed_target(archive, part, "comments")
+        holder = _part(archive, target) if target and policies.get("docx_comments", "include") == "include" else None
+        for number, comment in enumerate(holder.findall(q("w", "comment")) if holder is not None else (), 1):
+            _DocxLines(archive, target, comments.lines, budget, prefix=f"메모 {number} ", policies=policies).walk(comment, {})
+        if comments.lines:
+            units.append(comments)
     return SourceText("DOCX", "Office XML 직접 읽기(파서와 별개)", units, [], budget.truncated, layer="ooxml_xml")
 
 
@@ -412,8 +428,12 @@ def _shapes(tree, lines: list[SourceLine], prefix: str, budget: _Budget, counter
                     lines.append(SourceLine(text=text, ref=f"{prefix} · 표 {counter[0]} {row_index}행", columns=[_clean(c) for c in cells]))
 
 
-def _pptx(path, budget: _Budget, with_notes: bool = True) -> SourceText:
+def _pptx(path, budget: _Budget, policies: dict | None = None) -> SourceText:
+    """policies: 그 실행의 발표자 메모·숨긴 슬라이드·가린 글자 설정(파서와 같은 값)."""
     from app.pptx_layers import chart_lines, covered_shapes
+    policies = policies or {}
+    with_notes = policies.get("pptx_notes") != "exclude"
+    keep_hidden, keep_covered = policies.get("pptx_hidden_slides") == "include", policies.get("pptx_covered") == "include"
     units: list[SourceUnit] = []
     notes_out: list[str] = []
     with zipfile.ZipFile(path) as archive:
@@ -437,10 +457,10 @@ def _pptx(path, budget: _Budget, with_notes: bool = True) -> SourceText:
             if root is None:
                 unit.kind, unit.note = "empty", "슬라이드 원본을 읽을 수 없습니다."
                 continue
-            if root.get("show") == "0":
-                unit.kind, unit.note = "hidden", "숨긴 슬라이드"
+            if root.get("show") in ("0", "false"):
+                unit.kind, unit.note = ("text", "숨긴 슬라이드(파싱 설정에 따라 결과에 넣음)") if keep_hidden else ("hidden", "숨긴 슬라이드")
             tree = root.find(f"{q('p', 'cSld')}/{q('p', 'spTree')}")
-            covered = covered_shapes(root, archive, slide)
+            covered = [] if keep_covered else covered_shapes(root, archive, slide)
             if covered:
                 unit.note = ((unit.note + " · ") if unit.note else "") + "가려진 도형 글자는 대조에서 뺌: " + ", ".join(
                     f"'{' '.join(shape['text'])[:40]}'" for shape in covered[:3])
@@ -507,8 +527,12 @@ def cell_texts(value, number_format: str | None) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY) -> SourceText:
-    """hidden: 그 실행의 숨긴 행·열 정책. exclude면 직접 숨긴 행·열 칸은 파서 결과처럼 대조에서 뺀다."""
+def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY, policies: dict | None = None) -> SourceText:
+    """hidden: 그 실행의 숨긴 행·열 정책. exclude면 직접 숨긴 행·열 칸은 파서 결과처럼 대조에서 뺀다.
+    policies: 필터·그룹 접기로 가려진 행·열(xlsx_screened)과 숨긴 시트(xlsx_hidden_sheets) 설정."""
+    policies = policies or {}
+    screened = policies.get("xlsx_screened") or "include"
+    keep_hidden_sheets = policies.get("xlsx_hidden_sheets") == "include"
     try:
         from openpyxl import load_workbook
         from openpyxl.worksheet._read_only import ReadOnlyWorksheet
@@ -563,14 +587,14 @@ def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY) 
                 unit.kind, unit.note = "empty", "차트 시트(셀 없음)"
                 continue
             if getattr(sheet, "sheet_state", "visible") != "visible":
-                unit.kind, unit.note = "hidden", "숨긴 시트"
+                unit.kind, unit.note = ("text", "숨긴 시트(파싱 설정에 따라 결과에 넣음)") if keep_hidden_sheets else ("hidden", "숨긴 시트")
             sheet.reset_dimensions()  # 잘못 저장된 크기 정보(dimension) 때문에 행을 놓치지 않게 끝까지 읽는다
             # 셀 위에 떠 있는 체크박스·옵션 단추('☑ Yes ☐ No')와 글상자: 파서 결과와 같은 글자를 그 칸 값에 붙인다.
             pending = control_texts(controls.get(title, []))
             for cell, text in (boxes.get(title) or {}).items():
                 pending[cell] = f"{pending[cell]} {text}" if cell in pending else text
             layout = layouts.get(title)
-            skip_rows, skip_cols = layout.excluded(hidden) if layout else (set(), set())
+            skip_rows, skip_cols = layout.excluded(hidden, screened) if layout else (set(), set())
             unit.skipped_cols = sorted(skip_cols)
             if skip_rows or skip_cols:
                 pending = {cell: mark for cell, mark in pending.items() if cell[0] not in skip_rows and cell[1] not in skip_cols}
@@ -1153,16 +1177,16 @@ def read_source(path, fmt: str, settings, dialect: dict | None = None) -> Source
     budget = _Budget()
     policies = (dialect or {}).get("policies") or {}  # 그 실행이 쓴 파싱 설정(app/parse_policy.py), 없으면 추천 기본값
     if fmt == "PDF":
-        return _pdf(path, budget)
+        return _pdf(path, budget, policies)
     if fmt in ("DOCX", "DOCM", "PPTX", "PPTM", "XLSX", "XLSM"):
         try:
             if fmt in ("DOCX", "DOCM"):
-                return _docx(path, budget)
+                return _docx(path, budget, policies)
             if fmt in ("PPTX", "PPTM"):
-                return _pptx(path, budget, policies.get("pptx_notes") != "exclude")
+                return _pptx(path, budget, policies)
         except (zipfile.BadZipFile, KeyError, OSError, ValueError) as exc:
             raise SourceUnavailable("Office 원본을 열 수 없습니다(암호·손상·형식 불일치).") from exc
-        return _xlsx(path, fmt, budget, (dialect or {}).get("hidden") or DEFAULT_HIDDEN_POLICY)
+        return _xlsx(path, fmt, budget, (dialect or {}).get("hidden") or DEFAULT_HIDDEN_POLICY, policies)
     if fmt in TEXT_FORMATS:
         return _text(path, fmt, settings, budget, dialect)
     if fmt == "EML":

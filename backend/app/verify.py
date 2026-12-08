@@ -107,7 +107,7 @@ _FOLD = str.maketrans({
 })
 IMAGE_MARK = "<!-- image -->"  # Docling이 그림 자리에 남기는 표시
 # 콘솔이 결과에 넣는 이름표(원본 글이 아니다): 역방향 검사에서 원본으로 설명된 것으로 본다.
-_CONSOLE_LABEL = re.compile(r"\[양식\s*입력값\]|^\s*(?:체크박스|글상자)\s+[A-Z]{1,3}\d+\s*:|발표자\s*메모\(\s*슬라이드\s*\d+\s*\)\s*:|^\s*시트\s*:|^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)"
+_CONSOLE_LABEL = re.compile(r"\[양식\s*입력값\]|^\s*(?:체크박스|글상자)\s+[A-Z]{1,3}\d+\s*:|발표자\s*메모\(\s*슬라이드\s*\d+\s*\)\s*:|^\s*메모\s*\d+\s*(?:\([^)]*\))?\s*:|^Word\s*메모\s*\d+\s*개$|^\s*시트\s*:|^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)"
                             r"(?: chart)?$|^_\(.*\)_$|^\(본문 없음\)$", re.IGNORECASE)
 _MAIL_STRUCTURE = re.compile(r"^\s*(?:\||#|_\()")  # 메일 결과의 헤더·첨부 표, 제목, 콘솔 안내
 _CHART_KIND = re.compile(r"^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)(?: chart)?$", re.IGNORECASE)
