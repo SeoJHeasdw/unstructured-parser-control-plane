@@ -82,6 +82,29 @@ def test_picture_model_absent_and_extension_mismatch(tmp_path):
         assert process(client, "bad.jpg", b"plain text", "failed")["error_code"] == "format_mismatch"
 
 
+def test_photo_with_exif_orientation_reaches_the_ocr_model_upright(tmp_path, monkeypatch):
+    """휴대폰 사진은 화소를 눕힌 채 회전 정보(EXIF Orientation)만 적는다. OCR 모델에는 화면처럼 세운 그림을 보낸다."""
+    pil = pytest.importorskip("PIL.Image")
+    sizes = []
+
+    def answer(prompt, png):
+        sizes.append(pil.open(io.BytesIO(png)).size)
+        return "NAMEPLATE 7"
+    fake = FakeOcr(answer)
+    fake.env(monkeypatch, mode="page")
+    try:
+        photo = pil.new("RGB", (60, 20), (90, 90, 90))
+        exif = photo.getexif()
+        exif[0x0112] = 6  # 시계 방향 90° 돌려 보라는 표시
+        out = io.BytesIO()
+        photo.save(out, "JPEG", exif=exif)
+        with TestClient(create_app(Settings(tmp_path))) as client:
+            assert process(client, "명판.jpg", out.getvalue())["markdown"] == "NAMEPLATE 7"
+        assert sizes == [(20, 60)]
+    finally:
+        fake.close()
+
+
 def test_image_frames_are_read_by_ocr_model(tmp_path, monkeypatch):
     """여러 프레임 TIFF: 프레임마다 OCR 모델을 부르고 쪽 위치·빈 프레임·OCR 경고를 남긴다. 글자 없는 사진은 no_text."""
     pil = pytest.importorskip("PIL.Image")

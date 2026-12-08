@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, Bot, Boxes, Database, FileSearch, FlaskConical, FolderOpen, GitBranch, GitCompareArrows, ListChecks, Network, Scissors, Settings2, SlidersHorizontal, Workflow } from 'lucide-react';
+import { BookOpen, Bot, Boxes, Database, FileSearch, FlaskConical, FolderOpen, GitBranch, GitCompareArrows, ListChecks, Network, Scissors, Settings2, ShieldCheck, SlidersHorizontal, Workflow } from 'lucide-react';
 
 export const destinations = {
   live: { label: '문서함', group: '실제 문서', icon: FolderOpen, description: '파일 업로드와 파싱, 추출 결과 검수', alias: '실제 파일 처리' },
@@ -7,6 +7,7 @@ export const destinations = {
   parsers: { label: '파서 플로우', group: '문서 처리', icon: Workflow, description: '파일 형식별 파서와 추출 단계, 처리 문서를 확인합니다.', alias: '파서 파이프라인 파서 관리 라우팅 OCR' },
   analysis: { label: '분석 도구', group: '분석 도구', icon: Boxes, description: '문서 분석과 검색 품질 평가', alias: '' },
   chunking: { label: '청킹 비교', group: '문서 처리', icon: Scissors, description: '같은 원문을 여러 전략으로 나누고 청크를 비교합니다.', alias: '청킹 벤치 전략 관리' },
+  edgecases: { label: '엣지 케이스', group: '문서 처리', icon: ShieldCheck, description: '파서가 흔히 틀리는 문서 함정과 이 콘솔의 처리(늘 같은 처리·파싱 설정·사람 확인)를 봅니다.', alias: '엣지케이스 함정 사례 숨긴 행 병합 체크박스 변경 추적 가린 글자 메일 OCR 고객 설명 처리 목록 근거 시험' },
   embedding: { label: '임베딩 평가', group: '분석 도구', icon: ListChecks, description: '질문별 검색 정확도와 모델 입력 한도를 비교합니다.', alias: '' },
   relations: { label: '문서 계보', group: '분석 도구', icon: Network, description: '문서군의 판과 첨부 파일, 참조 근거를 확인합니다.', alias: '' },
   vectordb: { label: '벡터 DB', group: '분석 도구', icon: Database, description: '컬렉션과 파티션에 저장된 청크를 읽습니다.', alias: '' },

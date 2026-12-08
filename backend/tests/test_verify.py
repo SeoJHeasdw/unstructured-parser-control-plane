@@ -330,3 +330,15 @@ def test_rule_key_covers_every_module_the_source_text_and_comparison_call():
                 base = node.module[4:].replace(".", "/")
                 target = f"{base}.py" if (root / f"{base}.py").is_file() else f"{base}/__init__.py"
                 assert target in qc._RULE_MODULES or target in exempt, f"{name} → {target}"
+
+
+def test_a_garbled_pdf_text_layer_goes_to_a_person_instead_of_passing():
+    """글꼴에 유니코드 대응이 없는 쪽은 파서와 원본 글자가 같은 깨진 글을 읽어 '일치'한다. 그 일치를 통과로 두지 않는다."""
+    broken = "\x01\x02\x03 \x04\x05 \x06\x07\x08"
+    page = SourceUnit(key="p1", label="1쪽", page=1, kind="garbled", note="글자 층이 깨져 있음",
+                      lines=[SourceLine(text=broken, ref="1쪽 1줄")])
+    clean = SourceUnit(key="p2", label="2쪽", page=2, lines=[SourceLine(text="Result: PASS 2.05 bar", ref="2쪽 1줄")])
+    source = SourceText("PDF", "test", [page, clean], [], False, layer="pdf_text_layer")
+    report = verify(source, f"{broken}\n\nResult: PASS 2.05 bar", [], "pdf-text", "PDF", None)
+    assert [(spot["kind"], spot["severity"]) for spot in report["spots"]] == [("source_garbled", "high")]
+    assert any(reason["code"] == "source_garbled" for reason in report["reasons"])

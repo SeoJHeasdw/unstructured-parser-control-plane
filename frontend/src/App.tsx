@@ -28,6 +28,7 @@ const EmbeddingEval = lazy(() => import('./EmbeddingEval'));
 const VectorDbWorkspace = lazy(() => import('./VectorDbWorkspace'));
 const AgentActivity = lazy(() => import('./AgentActivity'));
 const ParseSettings = lazy(() => import('./ParseSettings'));
+const EdgeCases = lazy(() => import('./EdgeCases'));
 
 /** 둥근 막대가 사이드바, 화살표가 누를 때 갈 방향이다(움직임은 shell.css). */
 function SidebarGlyph() {
@@ -183,6 +184,7 @@ export default function App() {
     {navLink('agent', '에이전트 작업', destinations.agent.icon, active === 'agent', expanded)}
     {navLink('parsers', '파서 플로우', destinations.parsers.icon, active === 'parsers' || active === 'pipeline', expanded)}
     {navLink('chunking', '청킹 비교', destinations.chunking.icon, active === 'chunking', expanded)}
+    {navLink('edgecases', '엣지 케이스', destinations.edgecases.icon, active === 'edgecases', expanded)}
     <hr className="shell-nav-rule" />
     {navLink('analysis', '분석 도구', Boxes, info.group === '분석 도구', expanded)}
     <div className="shell-examples">{navLink('overview', '예시 둘러보기', FlaskConical, examples.includes(active), expanded)}</div>
@@ -244,6 +246,7 @@ export default function App() {
         {keep('vectordb', <VectorDbWorkspace active={active === 'vectordb'}/>)}
         {keep('models', <ModelWorkspace/>)}
         {keep('parsing', <ParseSettings/>)}
+        {keep('edgecases', <EdgeCases active={active === 'edgecases'} onOpenSettings={() => go({page:'parsing'})}/>)}
       </div>
     </main>
     {mobileMenu && <Modal open title="탐색 메뉴" size="sm" onClose={() => setMobileMenu(false)}><div className="shell-mobile-nav">{nav(true)}{settingsNav(true)}</div></Modal>}

@@ -184,6 +184,17 @@ export async function getParseSettings(signal?: AbortSignal): Promise<ParsePolic
  return (await readResponse<{ policies: ParsePolicy[] }>(await fetch('/api/live/parse-settings', { signal }))).policies;
 }
 
+export type EdgeCaseKind = 'rule' | 'setting' | 'person';
+/** 엣지 케이스 한 항목(서버 app/edge_cases.py): 문서의 함정, 흔한 파서 결과, 콘솔의 처리와 그 처리를 고정한 시험·합성 표본. */
+export type EdgeCase = { id: string; group: string; title: string; trap: string; failure: string; handling: string; kind: EdgeCaseKind;
+  check: string; tests: string[]; samples: string[];
+  policy: { key: PolicyKey; label: string; default: string; value?: string; choices: { value: string; label: string }[] } | null };
+export type EdgeCaseCatalog = { cases: EdgeCase[]; groups: string[]; kinds: Record<EdgeCaseKind, string> };
+
+export async function getEdgeCases(signal?: AbortSignal): Promise<EdgeCaseCatalog> {
+  return readResponse<EdgeCaseCatalog>(await fetch('/api/live/edge-cases', { signal }));
+}
+
 /** 값이 null이면 저장값을 지워 .env·추천 기본값으로 돌린다. */
 export async function saveParseSettings(values: Partial<Record<PolicyKey, string | null>>): Promise<ParsePolicy[]> {
  return (await readResponse<{ policies: ParsePolicy[] }>(await fetch('/api/live/parse-settings', {

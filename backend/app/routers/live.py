@@ -5,6 +5,7 @@ import shutil
 from fastapi import APIRouter, Body, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
+from app import edge_cases
 from app.adapters.ocr import layout_ready
 from app.docling_models import missing_files
 from app.ocr_model import choose_method, load_ocr
@@ -20,6 +21,17 @@ summary_router = APIRouter(prefix="/api/live", tags=["local documents"])
 def parse_settings(request: Request):
     """파싱 설정 항목(고를 값·추천 기본값·이유)과 지금 쓰는 값. 새 파싱에 쓰이고, 문서별 다시 파싱 옵션이 먼저다."""
     return {"policies": request.app.state.documents.policies.listing()}
+
+
+@summary_router.get("/edge-cases")
+def edge_case_catalog(request: Request):
+    """엣지 케이스 목록(app/edge_cases.py)과 파싱 설정 항목의 지금 값. 서버 상태를 바꾸지 않는다."""
+    current = {item["key"]: item["value"] for item in request.app.state.documents.policies.listing()}
+    listing = edge_cases.listing()
+    for case in listing["cases"]:
+        if case["policy"]:
+            case["policy"]["value"] = current.get(case["policy"]["key"])
+    return listing
 
 
 @summary_router.put("/parse-settings")

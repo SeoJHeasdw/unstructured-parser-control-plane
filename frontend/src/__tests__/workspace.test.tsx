@@ -15,7 +15,7 @@ const fixture = {
   relations:[{id:'R-1',sourceId:'D-3',source:'대장.xlsx',location:'Sheet1 · B12',target:'SOP-QC-0040',targetId:null,evidence:'SOP-QC-0040 참조',method:'문서번호 패턴',status:'대상 미발견'}],activity:[]
 };
 
-beforeEach(()=>{ history.replaceState(null, "", "/"); installFlowDomMocks(); const store=new Map<string,string>(); vi.stubGlobal('localStorage',{getItem:(key:string)=>store.get(key) ?? null,setItem:(key:string,value:string)=>store.set(key,String(value)),removeItem:(key:string)=>store.delete(key),clear:()=>store.clear(),key:(index:number)=>[...store.keys()][index] ?? null,get length(){return store.size}});vi.stubGlobal('fetch',vi.fn(async (url:RequestInfo | URL)=>({ok:true,json:async()=>String(url).startsWith('/api/lineage')?{...JSON.parse(JSON.stringify(lineage)),source:String(url).includes('source=example')?'example':'live'}:String(url).includes('/api/live/documents')?{documents:[]}:JSON.parse(JSON.stringify(fixture))}))); });
+beforeEach(()=>{ history.replaceState(null, "", "/"); installFlowDomMocks(); const store=new Map<string,string>(); vi.stubGlobal('localStorage',{getItem:(key:string)=>store.get(key) ?? null,setItem:(key:string,value:string)=>store.set(key,String(value)),removeItem:(key:string)=>store.delete(key),clear:()=>store.clear(),key:(index:number)=>[...store.keys()][index] ?? null,get length(){return store.size}});vi.stubGlobal('fetch',vi.fn(async (url:RequestInfo | URL)=>({ok:true,json:async()=>String(url).startsWith('/api/lineage')?{...JSON.parse(JSON.stringify(lineage)),source:String(url).includes('source=example')?'example':'live'}:String(url).includes('/api/live/documents')?{documents:[]}:String(url).includes('/api/live/edge-cases')?{cases:[],groups:[],kinds:{rule:'',setting:'',person:''}}:JSON.parse(JSON.stringify(fixture))}))); });
 afterEach(()=>{cleanup();vi.unstubAllGlobals()});
 
 describe('문서 운영 Mock 콘솔',()=>{
@@ -67,6 +67,18 @@ describe('문서 운영 Mock 콘솔',()=>{
     expect(screen.getByRole('heading', { level: 1, name: '파싱 설정' })).toBeTruthy();
     expect(within(screen.getByRole('navigation', { name: '설정 메뉴' })).getByRole('link', { name: '설정' }).getAttribute('aria-current')).toBe('location');
     expect(window.location.search).toBe('?view=parsing');
+  });
+
+  it('엣지 케이스는 업무 메뉴에서 열고 화면 찾기에서 고객 설명용 말로도 찾는다', async () => {
+    const user = userEvent.setup();
+    render(<App/>);
+    const menu = within(screen.getByRole('navigation', { name: '업무 메뉴' }));
+    expect(menu.getByRole('link', { name: '엣지 케이스' }).getAttribute('href')).toContain('view=edgecases');
+    await user.click(menu.getByRole('link', { name: '엣지 케이스' }));
+    expect(screen.getByRole('heading', { level: 1, name: '엣지 케이스' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '화면 찾기' }));
+    await user.type(screen.getByRole('combobox', { name: '화면 검색' }), '함정');
+    expect(within(screen.getByRole('dialog', { name: '화면 찾기' })).getAllByRole('option')[0].textContent).toContain('엣지 케이스');
   });
 
   it('화면 찾기에서 초기화를 찾으면 방법만 안내하고 서버에 아무것도 요청하지 않는다', async () => {
