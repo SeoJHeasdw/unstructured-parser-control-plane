@@ -218,7 +218,7 @@ def test_existing_database_migrates_without_losing_result(tmp_path):
 def test_forty_pending_jobs_do_not_block_document_list(client, monkeypatch):
     started = threading.Event()
     release = threading.Event()
-    def blocked_parser(path, extension):
+    def blocked_parser(path, extension, options=None):
         started.set()
         assert release.wait(10)
         return ParsedDocument(markdown='ok', parser='python-text', parser_version='test')
@@ -247,7 +247,7 @@ def test_full_queue_returns_503_and_preserves_document_status(tmp_path, monkeypa
     with TestClient(create_app(settings)) as client:
         started = threading.Event()
         release = threading.Event()
-        def blocked_parser(path, extension):
+        def blocked_parser(path, extension, options=None):
             started.set()
             assert release.wait(10)
             return ParsedDocument(markdown='ok', parser='python-text', parser_version='test')
@@ -274,7 +274,7 @@ def test_shutdown_marks_queued_retries_failed_and_keeps_previous_result(client, 
     blocker_id = upload(client, 'blocking.txt', b'blocking').json()['id']
     started = threading.Event()
     release = threading.Event()
-    def blocked_parser(path, extension):
+    def blocked_parser(path, extension, options=None):
         started.set()
         assert release.wait(5)
         return ParsedDocument(markdown='blocker finished', parser='python-text', parser_version='test')

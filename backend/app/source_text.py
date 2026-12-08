@@ -412,7 +412,7 @@ def _shapes(tree, lines: list[SourceLine], prefix: str, budget: _Budget, counter
                     lines.append(SourceLine(text=text, ref=f"{prefix} · 표 {counter[0]} {row_index}행", columns=[_clean(c) for c in cells]))
 
 
-def _pptx(path, budget: _Budget) -> SourceText:
+def _pptx(path, budget: _Budget, with_notes: bool = True) -> SourceText:
     from app.pptx_layers import chart_lines, covered_shapes
     units: list[SourceUnit] = []
     notes_out: list[str] = []
@@ -452,7 +452,7 @@ def _pptx(path, budget: _Budget) -> SourceText:
             slide_rels = _rels(archive, slide)
             notes_part = next((target for target in slide_rels.values() if "notesSlide" in target), None)
             notes = _part(archive, notes_part) if notes_part else None
-            for shape in notes.iter(q("p", "sp")) if notes is not None else ():
+            for shape in notes.iter(q("p", "sp")) if notes is not None and with_notes else ():
                 placeholder = shape.find(f"{q('p', 'nvSpPr')}/{q('p', 'nvPr')}/{q('p', 'ph')}")
                 if placeholder is None or placeholder.get("type") != "body":
                     continue
@@ -741,7 +741,7 @@ def _text(path, fmt: str, settings, budget: _Budget, dialect: dict | None = None
                       layer="csv_records" if fmt == "CSV" else "text")
 
 
-def _eml(path, budget: _Budget) -> SourceText:
+def _eml(path, budget: _Budget, preference: str = "auto") -> SourceText:
     """메일: 주요 헤더, 파서가 고른 대체 본문(텍스트 또는 HTML), 첨부 이름. HTML은 파서의 HTML→글 변환과 따로 읽는다."""
     import email
     import email.policy
@@ -807,7 +807,7 @@ def _eml(path, budget: _Budget) -> SourceText:
             children = list(part.iter_parts())
             chosen = None
             if ctype == "multipart/alternative":
-                chosen = choose_alternative(children)  # 파서와 같은 표현을 본문으로 읽는다(고르는 규칙만 같고 읽기는 따로)
+                chosen = choose_alternative(children, preference)  # 파서와 같은 표현을 본문으로 읽는다(고르는 규칙만 같고 읽기는 따로)
                 if shown and chosen is not None and chosen.get_content_type() == "text/plain":
                     for index, child in enumerate(children, start=1):
                         if html_part(child) is not None:
@@ -902,11 +902,13 @@ class _HtmlLines(HTMLParser):
     _VOID = {"br", "img", "hr", "meta", "link", "input", "wbr", "area", "base", "col", "embed", "param", "source", "track"}
     _BLOCK = {"p", "div", "li", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "hr", "section", "article",
               "header", "footer", "nav", "aside", "main", "figure", "figcaption", "address", "ul", "ol", "dl", "form",
-              "fieldset", "legend", "caption", "center", "body", "html"}
+              "fieldset", "legend", "caption", "center", "body", "html", "details", "summary"}
 
-    def __init__(self, lines: list[SourceLine], budget: _Budget, alt: bool = True):
+    def __init__(self, lines: list[SourceLine], budget: _Budget, alt: bool = True, fold: bool = False):
         super().__init__(convert_charrefs=True)
-        self.lines, self.budget, self.alt = lines, budget, alt
+        self.lines, self.budget, self.alt, self.fold = lines, budget, alt, fold
+        self.details: list[list] = []  # 열린 <details>마다 [닫혀 있음, 요약 줄 안 깊이]
+        self.folded = 0
         self.block: list[str] = []
         self.paragraphs = 0
         self.hide: tuple[str, int] | None = None
@@ -981,7 +983,15 @@ class _HtmlLines(HTMLParser):
                 self.hide = (tag, 1)
                 self.hidden += tag not in self._SKIP
             return
+        if tag == "details":
+            closed = self.fold and "open" not in values
+            self.folded += closed and not self._hidden_fold()
+            self.details.append([closed, 0])
+        elif tag == "summary" and self.details:
+            self.details[-1][1] += 1
         if tag == "img":
+            if self._hidden_fold():
+                return
             alt = " ".join((values.get("alt") or "").split()) if self.alt else ""
             if alt:
                 (self.cell if self.cell is not None else self.block).append(" " + alt + " ")
@@ -1015,11 +1025,20 @@ class _HtmlLines(HTMLParser):
             self._flush()
             self.pre += tag == "pre"
 
+    def _hidden_fold(self) -> bool:
+        """닫힌 <details>(파싱 설정 html_details=drop) 안이면서 그 요약 줄 밖."""
+        return any(closed and not summary for closed, summary in self.details)
+
     def handle_endtag(self, tag):
         if self.hide:
             if tag == self.hide[0]:
                 self.hide = (tag, self.hide[1] - 1) if self.hide[1] > 1 else None
             return
+        if tag == "summary" and self.details and self.details[-1][1]:
+            self.details[-1][1] -= 1
+        elif tag == "details" and self.details:
+            self._flush()
+            self.details.pop()
         if tag == "table" and self.depth:
             self.depth -= 1
             if self.depth == 0:
@@ -1035,7 +1054,7 @@ class _HtmlLines(HTMLParser):
                 self.pre -= 1
 
     def handle_data(self, data):
-        if self.hide:
+        if self.hide or self._hidden_fold():
             return
         if self.cell is not None:
             self.cell.append(data)
@@ -1062,12 +1081,14 @@ def _html(path, fmt: str, budget: _Budget, dialect: dict | None) -> SourceText:
         raise SourceUnavailable(str(exc)) from exc
     markup, _, _ = convert_scripts(markup)
     unit = SourceUnit(key="body", label="본문")
-    reader = _HtmlLines(unit.lines, budget)
+    reader = _HtmlLines(unit.lines, budget, fold=((dialect or {}).get("policies") or {}).get("html_details") == "drop")
     reader.feed(markup)
     reader.close()
     notes = [f"인코딩 {evidence['encoding']}({_BASIS.get(evidence.get('encoding_basis') or '', '')})로 읽었습니다."]
     if reader.hidden:
         notes.append(f"화면에 보이지 않는 요소(hidden·display:none·visibility:hidden) {reader.hidden}개의 글은 원본 글자에서 뺐습니다.")
+    if reader.folded:
+        notes.append(f"닫힌 상세 영역(<details>) {reader.folded}곳의 본문은 파싱 설정에 따라 원본 글자에서 뺐습니다(요약 줄만).")
     label = "MHT 대표 HTML" if fmt in MHT_FORMATS else "HTML"
     return SourceText(fmt, f"{label} 직접 읽기(표준 라이브러리, 파서의 Docling 변환과 별개)", [unit], notes, budget.truncated, layer="html_dom")
 
@@ -1127,9 +1148,10 @@ def _delimiter_name(delimiter: str) -> str:
 
 
 def read_source(path, fmt: str, settings, dialect: dict | None = None) -> SourceText:
-    """원본 글자. 읽을 수 없는 형식·손상 파일은 SourceUnavailable. dialect는 텍스트·CSV에서 그 실행의 인코딩·구분자."""
+    """원본 글자. 읽을 수 없는 형식·손상 파일은 SourceUnavailable. dialect는 그 실행의 인코딩·구분자·숨긴 칸·파싱 설정(policies)."""
     fmt = (fmt or "").upper()
     budget = _Budget()
+    policies = (dialect or {}).get("policies") or {}  # 그 실행이 쓴 파싱 설정(app/parse_policy.py), 없으면 추천 기본값
     if fmt == "PDF":
         return _pdf(path, budget)
     if fmt in ("DOCX", "DOCM", "PPTX", "PPTM", "XLSX", "XLSM"):
@@ -1137,14 +1159,14 @@ def read_source(path, fmt: str, settings, dialect: dict | None = None) -> Source
             if fmt in ("DOCX", "DOCM"):
                 return _docx(path, budget)
             if fmt in ("PPTX", "PPTM"):
-                return _pptx(path, budget)
+                return _pptx(path, budget, policies.get("pptx_notes") != "exclude")
         except (zipfile.BadZipFile, KeyError, OSError, ValueError) as exc:
             raise SourceUnavailable("Office 원본을 열 수 없습니다(암호·손상·형식 불일치).") from exc
         return _xlsx(path, fmt, budget, (dialect or {}).get("hidden") or DEFAULT_HIDDEN_POLICY)
     if fmt in TEXT_FORMATS:
         return _text(path, fmt, settings, budget, dialect)
     if fmt == "EML":
-        return _eml(path, budget)
+        return _eml(path, budget, policies.get("mail_body") or "auto")
     if fmt in ("HTM", "HTML", "MHT", "MHTML"):
         return _html(path, fmt, budget, dialect)
     if fmt == "MSG":

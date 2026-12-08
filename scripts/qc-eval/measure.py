@@ -268,10 +268,9 @@ def collect(args) -> list[dict]:
 
 def collect_files(files: list[Path], models: str = "") -> list[dict]:
     """실제 서비스 경로로 파싱하고 대조에 쓰는 입력(원본 글자·결과·위치)을 모은다."""
-    from app.adapters.docling import WORKBOOKS
     from app.config import Settings
     from app.formats import IMAGE_FORMATS
-    from app.service import DocumentService
+    from app.service import DocumentService, source_dialect
 
     cases = []
     with tempfile.TemporaryDirectory(prefix="qc-eval-") as folder:
@@ -292,11 +291,8 @@ def collect_files(files: list[Path], models: str = "") -> list[dict]:
                 continue
             stored = service.parse_run(doc["id"], run_id)
             evidence = stored.get("evidence") or {}
-            dialect = {"encoding": evidence.get("encoding"), "delimiter": evidence.get("delimiter")} if evidence.get("encoding") else None
-            if state["format"] in WORKBOOKS:
-                dialect = {"hidden": evidence.get("hidden") or "include"}
             try:
-                _, source = service.source_text(doc["id"], dialect)
+                _, source = service.source_text(doc["id"], source_dialect(state["format"], evidence))
             except Exception:  # noqa: BLE001 — 원본 글자를 못 읽는 문서는 측정에서 뺀다
                 continue
             case.update(source=source, markdown=stored["markdown"], locations=stored["locations"], parser=stored["parser"],
@@ -306,20 +302,16 @@ def collect_files(files: list[Path], models: str = "") -> list[dict]:
 
 def reread_sources(cases: list[dict]) -> None:
     """캐시의 원본 글자를 지금 코드(source_text.py)로 다시 읽는다. 파싱 결과는 그대로."""
-    from app.adapters.docling import WORKBOOKS
     from app.config import Settings
+    from app.service import source_dialect
     from app.source_text import SourceUnavailable, read_source
 
     settings = Settings(runtime_dir=Path(tempfile.gettempdir()) / "qc-eval-unused")
     for case in cases:
         if "source" not in case:
             continue
-        evidence = case.get("evidence") or {}
-        dialect = {"encoding": evidence.get("encoding"), "delimiter": evidence.get("delimiter")} if evidence.get("encoding") else None
-        if case["format"] in WORKBOOKS:
-            dialect = {"hidden": evidence.get("hidden") or "include"}
-        try:
-            case["source"] = read_source(ROOT / case["file"], case["format"], settings, dialect)
+        try:  # 서비스의 자동 대조와 같은 조건(인코딩·숨긴 칸·파싱 설정)으로 읽는다
+            case["source"] = read_source(ROOT / case["file"], case["format"], settings, source_dialect(case["format"], case.get("evidence")))
         except SourceUnavailable:
             case.pop("source", None)
 

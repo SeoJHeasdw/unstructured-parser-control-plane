@@ -283,8 +283,8 @@ class DoclingAdapter:
         self._pdf_models = model_key
         return self._pdf_converter
 
-    def _structure(self, path: Path, extension: str, document, markdown: str, locations: list, parts, loose=None):
-        """파서 결과에 빠진 구조를 보탠다: 시트 제목, 발표자 메모, 목록 바로 뒤 표 앞의 빈 줄. 기존 줄은 바꾸지 않는다."""
+    def _structure(self, path: Path, extension: str, document, markdown: str, locations: list, parts, loose=None, notes_policy: str = "include"):
+        """파서 결과에 빠진 구조를 보탠다: 시트 제목, 발표자 메모(파싱 설정 pptx_notes), 목록 바로 뒤 표 앞의 빈 줄. 기존 줄은 바꾸지 않는다."""
         inserts, notes = [], []
         if extension in WORKBOOKS and parts:
             seen = set()
@@ -313,6 +313,9 @@ class DoclingAdapter:
                 # 숨긴 슬라이드는 파서가 본문을 빼므로 메모도 뺀다(본문 없이 메모만 남으면 다른 값으로 보인다).
                 slides = {number: text for number, text in slides.items() if number not in hidden}
                 notes.append("숨긴 슬라이드 " + ", ".join(map(str, hidden)) + "의 본문과 발표자 메모는 결과에 넣지 않았습니다(발표 화면에 나오지 않음).")
+            if slides and notes_policy == "exclude":
+                notes.append(f"발표자 메모 {len(slides)}개는 파싱 설정(발표자 메모: 빼기)에 따라 넣지 않았습니다.")
+                slides = {}
             line_count = markdown.count("\n") + 1
             for number, text in sorted(slides.items()):
                 pages = [(start, end, {prov.page_no for item in items for prov in item.prov}) for start, end, _, items in parts or []]
@@ -462,7 +465,8 @@ class DoclingAdapter:
                 except Exception as exc:
                     logger.warning("Source locations could not be exported (%s)", type(exc).__name__)
             if markdown or loose:
-                markdown, locations, notes = self._structure(path, extension, result.document, markdown, locations, parts, loose)
+                markdown, locations, notes = self._structure(path, extension, result.document, markdown, locations, parts, loose,
+                                                             (options or {}).get("pptx_notes") or "include")
                 warnings.extend(notes)
             if extension == "PDF":
                 empty = sorted(set(range(1, count + 1)) - _pages_with_content(result.document))

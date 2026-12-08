@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
-import { AlertCircle, ArrowLeft, ArrowRight, Boxes, ChevronRight, FlaskConical, FolderOpen, Layers3, Maximize2, Minimize2, Menu, RotateCcw, Search, Server, Settings2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Boxes, ChevronRight, FlaskConical, FolderOpen, Layers3, Maximize2, Minimize2, Menu, RotateCcw, Search, Settings2 } from 'lucide-react';
 import Dashboard from './Dashboard';
 import LiveWorkspace from './LiveWorkspace';
 import ModelWorkspace from './ModelWorkspace';
@@ -14,12 +14,12 @@ import { WorkspaceFinder } from './WorkspaceFinder';
 import type { FinderItem } from './WorkspaceFinder';
 import { ResetGuide } from './ResetGuide';
 import { Modal, TooltipLayer } from './ui';
-import { destinations, examples, toolsList, useWorkspaceRoute, workspaceHref } from './navigation';
+import { destinations, examples, settingsPages, toolsList, useWorkspaceRoute, workspaceHref } from './navigation';
 import type { Page, WorkspaceRoute } from './navigation';
 import type { AppData, DocumentFilter } from './types';
 
 /** 상단 경로의 묶음 이름을 누르면 갈 화면(묶음을 대표하는 화면이 있는 것만) */
-const GROUP_HOME: Readonly<Record<string, Page>> = { '실제 문서': 'live', '분석 도구': 'analysis', '예시': 'overview' };
+const GROUP_HOME: Readonly<Record<string, Page>> = { '실제 문서': 'live', '분석 도구': 'analysis', '예시': 'overview', '설정': 'models' };
 const ParserWorkspace = lazy(() => import('./ParserWorkspace'));
 const PipelineStudio = lazy(() => import('./PipelineStudio'));
 const LineageView = lazy(() => import('./LineageView'));
@@ -27,6 +27,7 @@ const ChunkBench = lazy(() => import('./ChunkBench'));
 const EmbeddingEval = lazy(() => import('./EmbeddingEval'));
 const VectorDbWorkspace = lazy(() => import('./VectorDbWorkspace'));
 const AgentActivity = lazy(() => import('./AgentActivity'));
+const ParseSettings = lazy(() => import('./ParseSettings'));
 
 /** 둥근 막대가 사이드바, 화살표가 누를 때 갈 방향이다(움직임은 shell.css). */
 function SidebarGlyph() {
@@ -184,8 +185,10 @@ export default function App() {
     {navLink('chunking', '청킹 비교', destinations.chunking.icon, active === 'chunking', expanded)}
     <hr className="shell-nav-rule" />
     {navLink('analysis', '분석 도구', Boxes, info.group === '분석 도구', expanded)}
-    {navLink('models', '설정', Settings2, active === 'models', expanded)}
     <div className="shell-examples">{navLink('overview', '예시 둘러보기', FlaskConical, examples.includes(active), expanded)}</div>
+  </nav>;
+  const settingsNav = (expanded: boolean) => <nav className="shell-nav-foot" aria-label="설정 메뉴">
+    {navLink('models', '설정', Settings2, settingsPages.includes(active), expanded)}
   </nav>;
   const keep = (page: Page, child: ReactNode) => (active === page || visited.includes(page)) && <div hidden={active !== page} className={page === 'pipeline' ? 'shell-fill' : undefined}><Suspense fallback={<p role="status" className="workspace-empty">화면을 불러오는 중입니다.</p>}>{child}</Suspense></div>;
   function changeLive(next: WorkspaceRoute) {
@@ -203,7 +206,7 @@ export default function App() {
           data-tip={toggleLabel} data-tip-side={expanded ? 'bottom' : 'right'} onClick={() => setSidebarOpen(!sidebarOpen)}>
           <SidebarGlyph/></button></div>
       {nav(expanded)}
-      <div className="shell-environment" data-tip={expanded ? undefined : '로컬 워크스페이스'} data-tip-side="right"><Server size={16} aria-hidden="true"/><span aria-hidden={!expanded || undefined}>로컬 워크스페이스</span></div>
+      {settingsNav(expanded)}
     </aside>
     <main className="shell-main">
       <header className="shell-header"><div className="shell-topbar">
@@ -218,6 +221,7 @@ export default function App() {
       </div></header>
       <div id="workspace-content" ref={content} tabIndex={-1} className={'shell-content' + (active === 'pipeline' ? ' is-fill' : '') + (reviewing ? ' is-review' : '')}>
         {toolsList.includes(active) && <a className="workspace-back" href={workspaceHref({page:'analysis'})} onClick={e => link(e, 'analysis')}><ArrowLeft size={15}/>분석 도구로</a>}
+        {settingsPages.includes(active) && <nav className="example-nav" aria-label="설정 화면">{settingsPages.map(page => <a key={page} href={workspaceHref({page})} aria-current={active === page ? 'page' : undefined} onClick={e => link(e, page)}>{destinations[page].label}</a>)}</nav>}
         {examples.includes(active) && <nav className="example-nav" aria-label="예시 둘러보기">{examples.map(page => <a key={page} href={workspaceHref({page})} aria-current={active === page ? 'page' : undefined} onClick={e => link(e, page)}>{destinations[page].label}</a>)}</nav>}
         {active !== 'live' && active !== 'pipeline' && <div className="shell-title-row"><div><h1 tabIndex={-1}>{info.label}</h1>{active === 'parsers' && <p>파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.</p>}{active === 'chunking' && <p>같은 원문에서 전략을 바꿔 가며 청크의 크기와 표·그림 보존 결과를 비교하세요.</p>}{active === 'agent' && <p>작업 에이전트(OpenCode 등)가 원본과 대조해 올린 검수 요청을 원문 대조로 확인하고, 다룬 문서·묶음·호출 기록을 보세요.</p>}</div>
           {active === 'parsers' && <div className="shell-flow-actions"><WorkspaceLink className="button-secondary" to={{page:'pipeline', mode:'design'}} onNavigate={openRoute}><FlaskConical size={16}/>모의 플로우 설계</WorkspaceLink>{fullscreenButton}</div>}</div>}
@@ -239,9 +243,10 @@ export default function App() {
         {keep('embedding', <EmbeddingEval active={active === 'embedding'}/>)}
         {keep('vectordb', <VectorDbWorkspace active={active === 'vectordb'}/>)}
         {keep('models', <ModelWorkspace/>)}
+        {keep('parsing', <ParseSettings/>)}
       </div>
     </main>
-    {mobileMenu && <Modal open title="탐색 메뉴" size="sm" onClose={() => setMobileMenu(false)}><div className="shell-mobile-nav">{nav(true)}</div></Modal>}
+    {mobileMenu && <Modal open title="탐색 메뉴" size="sm" onClose={() => setMobileMenu(false)}><div className="shell-mobile-nav">{nav(true)}{settingsNav(true)}</div></Modal>}
     <TooltipLayer/>
     {finderOpen && <WorkspaceFinder items={finderItems()} onClose={() => setFinderOpen(false)}/>}
     {resetGuide && <ResetGuide onClose={() => setResetGuide(false)}/>}

@@ -122,11 +122,14 @@ class StoredParseRun(ParseRun):
 
 
 class ProcessOptions(BaseModel):
-    """파싱 옵션. 비우면 파서가 고르거나 서버 기본값(.env)을 쓴다.
-    텍스트·CSV의 원천 계약(구분자·인코딩), 통합문서의 숨긴 행·열 정책, 그림이 있는 형식의 그림 설명(모델 생성)."""
+    """파싱 옵션. 비우면 파싱 설정 화면에 저장한 값·.env·추천 기본값(app/parse_policy.py)을 쓴다.
+    텍스트·CSV의 원천 계약(구분자·인코딩)과 파싱 설정 항목(테스트가 parse_policy 목록과 대조한다)."""
     csv_delimiter: Literal[",", ";", "\t", "|"] | None = None
     encoding: Literal["utf-8", "utf-8-sig", "cp949", "utf-16", "utf-16-le", "utf-16-be", "utf-32"] | None = None
     xlsx_hidden: Literal["exclude", "include"] | None = None
+    pptx_notes: Literal["include", "exclude"] | None = None
+    html_details: Literal["keep", "drop"] | None = None
+    mail_body: Literal["auto", "html", "plain"] | None = None
     image_description: Literal["on", "off"] | None = None
 
 class HistoryEntry(BaseModel):

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { CircleCheck, CircleDashed, CircleAlert, ListChecks, LoaderCircle, RefreshCw, ShieldQuestion } from 'lucide-react';
-import { getVerify } from '../api/live';
-import type { LiveDoc, ProcessOptions, QcCheck, QcGate, QcState, VerifyResult } from '../api/live';
+import { getParseSettings, getVerify } from '../api/live';
+import type { LiveDoc, ParsePolicy, ProcessOptions, QcCheck, QcGate, QcState, VerifyResult } from '../api/live';
 import './qcGate.css';
 
 /** 문서 판정 상태의 화면 이름과 뜻. 통과 후보도 기록 모드라 사람 검수를 이어 간다. */
@@ -68,37 +68,30 @@ export function QcGateChip({ gate, checks, ruleVersion }: { gate: QcGate; checks
 }
 
 const DELIMITER_LABELS: Record<string, string> = { ',': '쉼표 ,', ';': '세미콜론 ;', '\t': '탭', '|': '세로선 |' };
-const WORKBOOK_FORMATS = ['XLSX', 'XLSM'];
-const PICTURE_FORMATS = ['PDF', 'DOCX', 'DOCM', 'PPTX', 'XLSX', 'XLSM', 'PNG', 'JPG', 'JPEG', 'BMP', 'TIF', 'TIFF', 'GIF', 'WEBP'];
-
-/** 통합문서의 숨긴 행·열, 그림 설명(모델 생성)을 골라 다시 파싱한다. 비워 두면 서버 기본값(.env)을 쓴다. */
+/** 이 문서만 다른 파싱 설정으로 다시 파싱한다. 항목은 서버 목록(파싱 설정 화면과 같은 것)에서 이 형식에 맞는 것만. 비워 두면 파싱 설정 화면의 값. */
 export function ParseOptionsForm({ format, busy, onProcess }: { format: string; busy: boolean; onProcess: (options: ProcessOptions) => void }) {
-  const [hidden, setHidden] = useState('');
-  const [describe, setDescribe] = useState('');
+  const [policies, setPolicies] = useState<ParsePolicy[]>([]);
+  const [picked, setPicked] = useState<Partial<Record<string, string>>>({});
   const upper = format.toUpperCase();
-  const workbook = WORKBOOK_FORMATS.includes(upper);
-  const pictures = PICTURE_FORMATS.includes(upper);
-  if (!workbook && !pictures) return null;
-  return <form className="qc-contract" aria-label="파싱 옵션" onSubmit={event => {
-    event.preventDefault();
-    const options: ProcessOptions = {};
-    if (workbook && hidden) options.xlsx_hidden = hidden as ProcessOptions['xlsx_hidden'];
-    if (pictures && describe) options.image_description = describe as ProcessOptions['image_description'];
-    onProcess(options);
-  }}>
+  useEffect(() => {
+    const controller = new AbortController();
+    getParseSettings(controller.signal).then(list => { if (!controller.signal.aborted) setPolicies(list); }).catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+  const applicable = policies.filter(policy => policy.formats.includes(upper));
+  if (!applicable.length) return null;
+  const chosen = Object.fromEntries(Object.entries(picked).filter(([, value]) => value)) as ProcessOptions;
+  return <form className="qc-contract" aria-label="파싱 옵션" onSubmit={event => { event.preventDefault(); onProcess(chosen); }}>
     <strong>파싱 옵션</strong>
-    <small>이 문서만 다른 옵션으로 다시 파싱합니다. 비워 두면 서버 기본값을 씁니다.</small>
-    {workbook && <label>숨긴 행·열<select value={hidden} onChange={event => setHidden(event.target.value)}>
-      <option value="">기본값(빼고 읽기)</option>
-      <option value="exclude">빼고 읽기 — Excel 화면에 보이는 칸만</option>
-      <option value="include">포함 — 숨긴 칸도 결과에 넣기</option>
-    </select></label>}
-    {pictures && <label>그림 설명<select value={describe} onChange={event => setDescribe(event.target.value)}>
-      <option value="">기본값(넣지 않음)</option>
-      <option value="off">넣지 않음 — 그림 속 글자만</option>
-      <option value="on">넣기 — 모델이 만든 설명을 결과·검색에 넣기</option>
-    </select></label>}
-    <button type="submit" className="lw-btn is-compact" disabled={busy || (!hidden && !describe)}>옵션으로 다시 파싱</button>
+    <small>이 문서만 다른 옵션으로 다시 파싱합니다. 비워 두면 파싱 설정 화면의 값을 씁니다.</small>
+    {applicable.map(policy => {
+      const current = policy.choices.find(choice => choice.value === policy.value)?.label.split(' — ')[0] ?? policy.value;
+      return <label key={policy.key}>{policy.label}<select value={picked[policy.key] ?? ''} onChange={event => setPicked({ ...picked, [policy.key]: event.target.value })}>
+        <option value="">파싱 설정대로({current})</option>
+        {policy.choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}{choice.value === policy.default ? ' · 추천' : ''}</option>)}
+      </select></label>;
+    })}
+    <button type="submit" className="lw-btn is-compact" disabled={busy || !Object.keys(chosen).length}>옵션으로 다시 파싱</button>
   </form>;
 }
 const ENCODINGS = ['utf-8', 'cp949', 'utf-8-sig', 'utf-16', 'utf-16-le', 'utf-16-be'] as const;

@@ -140,7 +140,7 @@ def test_api_routes_xlsm_through_the_workbook_path(client, monkeypatch):
     service = client.app.state.documents
     seen = []
 
-    def fake_parse(path, extension):
+    def fake_parse(path, extension, options=None):
         seen.append((path.name, extension))
         return ParsedDocument(markdown="| 항목 | 값 |\n|---|---|\n| 보관 온도 | ≤ −70 |", parser="docling", parser_version="test")
 

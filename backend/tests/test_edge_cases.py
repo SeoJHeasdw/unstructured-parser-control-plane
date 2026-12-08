@@ -371,7 +371,7 @@ def test_api_parses_prepared_copy_and_stores_fidelity_report(client, monkeypatch
     service = client.app.state.documents
     seen = {}
 
-    def fake_parse(path, extension):
+    def fake_parse(path, extension, options=None):
         seen["path"], seen["shared"] = path, _part(path.read_bytes(), "xl/sharedStrings.xml")
         return ParsedDocument(markdown=DOCLING_XLSX_PREPARED, parser="docling", parser_version="test")
 
@@ -395,7 +395,7 @@ def test_prepared_copy_failure_falls_back_to_original(client, monkeypatch):
     service = client.app.state.documents
     calls = []
 
-    def flaky(path, extension):
+    def flaky(path, extension, options=None):
         calls.append(path.name)
         if path.name.startswith("prepared"):
             raise ParserError("사본 실패 예시")

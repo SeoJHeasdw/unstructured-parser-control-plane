@@ -62,11 +62,7 @@
 .shell-nav-item.is-active > svg { color: var(--accent); }
 .shell-nav-item.is-active::before { content: ''; position: absolute; width: 3px; inset: 10px auto 10px -1px; border-radius: 2px; background: var(--accent); }
 .shell-nav-item em { color: #ffdc9a; background: #4a4140; border-radius: 5px; padding: 2px 6px; font-size: 11px; font-weight: 650; font-style: normal; line-height: 1.4; }
-.shell-environment {
-  display: flex; align-items: center; gap: 9px; min-height: 45px; margin-top: 8px; padding: 6px 12px;
-  border-top: 1px solid var(--rule); color: var(--ink-3); font-size: 12px; white-space: nowrap;
-}
-.shell-environment-icon { display: grid; width: 28px; height: 28px; flex: none; place-items: center; background: #23314a; border-radius: 7px; color: #b5c6eb; }
+.shell-nav-foot { display: flex; flex-direction: column; margin: 8px -3px 0; padding: 8px 3px 0; border-top: 1px solid var(--rule); }
 .shell-collapsed .shell-nav-group { margin-bottom: 11px; }
 
 .shell-main { margin-left: var(--sidebar-width); min-width: 0; transition: margin-left var(--dur-3) var(--ease-out); }
@@ -201,7 +197,6 @@
   .shell-group-label { min-height: 24px; }
   .shell-nav-item { min-height: 34px; margin-block: 0; }
   .shell-nav { padding-bottom: 4px; }
-  .shell-environment { min-height: 41px; }
 }
 @media (max-width: 1040px) {
   .shell-root { --sidebar-width: 209px; }
@@ -353,10 +348,10 @@
 /* ---------- 사이드바 접기·펼치기 ----------
  * 폭이 줄면서 이름이 먼저 흐려지고, 아이콘은 제자리에 머문다(접힌 폭 68px의 가운데).
  * 접힌 상태에서는 로고에 마우스를 올리면 펼치기 버튼으로 바뀐다. */
-.shell-brand-text, .shell-sidebar .shell-nav-item span, .shell-environment span {
+.shell-brand-text, .shell-sidebar .shell-nav-item span {
   transition: opacity var(--dur-2) ease .06s, translate var(--dur-3) var(--ease-out);
 }
-.shell-collapsed :is(.shell-brand-text, .shell-sidebar .shell-nav-item span, .shell-environment span) {
+.shell-collapsed :is(.shell-brand-text, .shell-sidebar .shell-nav-item span) {
   opacity: 0; translate: -6px 0; pointer-events: none; transition-delay: 0s; transition-duration: .1s, var(--dur-2);
 }
 .shell-collapsed .shell-sidebar-toggle {
@@ -390,7 +385,7 @@
  * 접힌 채로 마우스를 올리거나 키보드 초점이 들어가면 본문 위로 겹쳐 펼친다(본문 폭은 그대로 52px 기준).
  * 고정이 아니어서 벗어나면 다시 접힌다. 고정하려면 머리의 단추(사이드바 펼친 채 고정)를 누른다. */
 .shell-collapsed.shell-peek .shell-sidebar { width: var(--sidebar-full); box-shadow: 6px 0 22px rgba(22, 30, 48, .16); }
-.shell-collapsed.shell-peek :is(.shell-brand-text, .shell-sidebar .shell-nav-item span, .shell-environment span) {
+.shell-collapsed.shell-peek :is(.shell-brand-text, .shell-sidebar .shell-nav-item span) {
   opacity: 1; translate: 0 0; pointer-events: auto; transition-delay: .05s; transition-duration: var(--dur-2), var(--dur-3);
 }
 .shell-collapsed.shell-peek .shell-sidebar-toggle { position: static; translate: none; width: 32px; height: 34px; border-radius: 7px; background: transparent; color: var(--ink-3); opacity: 1; }

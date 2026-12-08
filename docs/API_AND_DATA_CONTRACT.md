@@ -20,6 +20,7 @@
 |---|---|---:|---|
 | `GET /api/health` | API 기능 제공 상태 | `200` | 해당 응답은 고정값으로, Docling 설치·모델 또는 실제 문서의 파싱 성공을 확인하지 않음 |
 | `GET /api/data` | `mock-data/data.json` 전체 | `200` | 예시 파일을 읽지 못하면 서버 오류 가능 |
+| `GET /api/live/parse-settings`, `PUT /api/live/parse-settings` (2026-12-08) | 파싱 설정 항목 목록 `{policies:[{key, label, group, formats, choices:[{value, label}], default, reason, value, origin: saved\|env\|default, checked_by_source}]}`. `PUT` 바디 `{values: {항목: 값 \| null}}`(null은 저장값 지우기). 저장은 `<runtime>/settings/parsing.json`(reset이 남김). 새 파싱부터 쓰이고 이미 만든 결과는 다시 파싱해야 바뀐다. 항목과 뜻은 §11 '파싱 설정' | `200` 갱신된 목록 | `422` 모르는 항목·값 |
 | `GET /api/live/parsers` | `routes`는 지금 실제로 쓰는 확장자 → 파서 ID 매핑(이미지는 `ocr-model`). PDF는 필수 모델 파일이 갖춰지면 `docling`, 아니면 `pdf-text`(2026-11-25). `docling_installed`, `pdf_model_directory`는 패키지·폴더 확인값. `pdf_models_ready`는 필수 레이아웃·표 파일 5개가 존재하고 0바이트보다 큰지 확인한 값이며, `pdf_missing_files`는 누락·빈 파일의 모델 폴더 기준 상대 경로 목록. `ocr_models_found`는 OCR 모델 연결이 **설정됐는지**(2026-11-24부터, 호출해 보지 않음), `ocr_model`은 `{label, model_id, mode, configured}`(`mode`는 지금 쓰는 방식 `region`·`page`). 조회는 모델 로딩·호출이나 파싱을 실행하지 않는다. | `200` | |
 | `GET /api/live/documents` | 조건이 없으면 예전처럼 전체 목록 `{ "documents": [...] }`(파서 화면·에이전트·구조 분석이 쓴다). 조건(`q`·`status`·`format`·`sort`·`cursor`·`limit` 중 하나)이 있으면 **한 쪽**(2026-11-27): `{documents, total, next_cursor, facets:{formats, statuses}}`. `q`는 이름·확장자·ID 글자 포함 또는 D번호(`D12`·`#12`·`12`), `status`는 `all`·`attention`(실패+미지원)·`uploaded`·`processing`·`completed`·`failed`·`unsupported`·`no_text`(글자 없는 이미지), `format`은 확장자 목록(쉼표, 확장자 없음은 `-`, `XLSM`과 `XLSX`는 다른 값), `sort`는 `recent`(올린 순, 기본)·`updated`·`name`, `limit` 1~500(기본 50), `cursor`는 앞 응답의 `next_cursor`(정렬 열 + 바뀌지 않는 문서 번호의 키라 읽는 사이에 문서가 올라와도 같은 행이 두 번 나오지 않는다). `facets.formats`는 검색·상태 조건을 적용한 전체 집합의 확장자별 수(확장자 조건은 뺌), `facets.statuses`는 검색·확장자 조건 기준의 화면 상태별 수. 쪽 응답의 문서에는 최신 성공 실행의 자동 대조 판정 `qc:{state, label, unresolved}`가 붙는다. `ids=<ID,…>`(최대 200)는 그 문서들만(쪽 밖에서 처리 중인 작업의 완료 확인) | `200` | `400` 상태 값 오류, `403` 허용되지 않은 Origin |
 | `POST /api/live/documents` | `multipart/form-data`의 `file` **1개**. 저장만 수행 | `201`, `LiveDocument` | `400` 파일명 오류/길이 정보 문제, `403` 허용되지 않은 Origin, `413` 크기 초과, `422` 필수 파일 필드 누락 등 |
@@ -27,7 +28,7 @@
 | `GET /api/live/import/entries?root=&path=&recursive=` | 허용 폴더 안 한 폴더의 하위 폴더와 파일. `recursive=true`면 하위 폴더 파일까지 평평하게(최대 5,000개, 넘으면 `truncated`). 파일마다 `state`(`ready` 파서 있음, `no_parser` 저장만, `empty`, `too_large`)와 이름·크기가 같은 기존 문서 `existing:[{id,seq,status}]` | `200`, `ImportListing` | `400` 허용 폴더 밖·숨김·없는 경로, `404` 허용 폴더 번호 없음 |
 | `POST /api/live/import` | JSON `{root, paths:[상대 경로 1~1000개]}`. 파일마다 복사해 저장하고, 이름·크기·SHA-256이 같은 원본이 있으면 그 문서를 돌려준다. 파싱하지 않음 | `200`, `{items:[{path, outcome:"imported"\|"reused"\|"failed", document?, reason?}]}` | 파일별 실패는 `failed`와 `reason`(밖·숨김·빈 파일·크기 초과·읽기 실패). `404` 허용 폴더 번호 없음, `422` 경로 목록 형식 |
 | `GET /api/live/documents/{id}` | 해당 문서 상태 | `200`, `LiveDocument` | `404` ID 형식이 틀렸거나 없는 문서 |
-| `POST /api/live/documents/{id}/process` | 기존 원본에 대한 처리 요청. 바디는 선택(2026-11-27): 텍스트·CSV의 **원천 계약** `{csv_delimiter?: "," \| ";" \| "\t" \| "\|", encoding?: "utf-8" \| "utf-8-sig" \| "cp949" \| "utf-16" \| "utf-16-le" \| "utf-16-be" \| "utf-32"}`. 지정하면 파서가 고르지 않고 그 값으로 읽고, 실행의 `options`와 `evidence`(근거 `declared`)에 남는다. 파싱 옵션(2026-12-04): 통합문서 `xlsx_hidden: "exclude" \| "include"`(숨긴 행·열, 기본은 `.env` `DOCOPS_XLSX_HIDDEN`, 없으면 `exclude`), PDF·Office·이미지 `image_description: "on" \| "off"`(그림 설명, 기본 `DOCOPS_IMAGE_DESCRIPTION`, 없으면 끔). 형식에 맞지 않는 옵션은 `409` | `202`, 접수 시 `status: "processing"` | `404` 문서 없음, `409` 이미 처리/대기 중·텍스트·CSV가 아닌 문서에 계약 지정, `422` 지원하지 않는 값, `503` 대기열 만석 또는 작업자 사용 불가 |
+| `POST /api/live/documents/{id}/process` | 기존 원본에 대한 처리 요청. 바디는 선택(2026-11-27): 텍스트·CSV의 **원천 계약** `{csv_delimiter?: "," \| ";" \| "\t" \| "\|", encoding?: "utf-8" \| "utf-8-sig" \| "cp949" \| "utf-16" \| "utf-16-le" \| "utf-16-be" \| "utf-32"}`. 지정하면 파서가 고르지 않고 그 값으로 읽고, 실행의 `options`와 `evidence`(근거 `declared`)에 남는다. 파싱 옵션: 파싱 설정 항목(§11 '파싱 설정', `xlsx_hidden`·`pptx_notes`·`html_details`·`mail_body`·`image_description`)을 이 문서만 다르게 고른다. 비우면 파싱 설정 화면의 저장값 > `.env` > 추천 기본값. 실행의 `options`에는 고른 값만, `evidence.policies`에는 실제로 쓴 값이 남는다. 형식에 맞지 않는 옵션은 `409` | `202`, 접수 시 `status: "processing"` | `404` 문서 없음, `409` 이미 처리/대기 중·텍스트·CSV가 아닌 문서에 계약 지정, `422` 지원하지 않는 값, `503` 대기열 만석 또는 작업자 사용 불가 |
 | `GET /api/live/documents/{id}/result` | 마지막 성공 결과 | `200`, `ParseResult` | `404` 문서 없음, `409` 성공 결과 없음 **또는 결과 포인터·파일·메타데이터 오류** |
 | `GET /api/live/documents/{id}/runs` | 같은 원본의 성공 실행 이력. 실행마다 파서·버전·OCR 여부와 처리 시간 `duration_ms`(2026-11-17부터 기록, 이전 실행은 `null`) | `200`, `{ "runs": [...] }` | `404` 문서 없음 |
 | `GET /api/live/documents/{id}/runs/{run_id}` | 선택한 성공 실행의 Markdown·경고·위치, 판정 근거 `evidence`와 사용자가 지정한 원천 계약 `options`(2026-11-27, 예전 실행은 `null`) | `200`, `StoredParseRun` | `404` 문서 또는 실행 없음, `409` 결과 읽기 오류 |
@@ -279,6 +280,7 @@ stateDiagram-v2
 | 파싱용 사본 | `runtime/work/docops-prep-*/prepared.{확장자}`. 처리 중에만 존재하고, 비정상 종료로 남은 것은 다음 시작 때 잠금을 얻은 뒤 지운다 |
 | 구조 분석·에이전트·청킹 평가 | `runtime/structure/{id}.json`, `runtime/agent/`(호출 기록·묶음·원본 경로 대응), `runtime/retrieval/`(평가 실행·질문·임베딩 캐시) |
 | 모델 연결 설정 | `runtime/settings/connections.json`(0600). `reset`이 지우지 않는다 |
+| 파싱 설정 | `runtime/settings/parsing.json`(2026-12-08, 화면에서 저장한 기본값). `reset`이 지우지 않는다 |
 
 `documents`에는 현재 상태·선택 파서 외에 마지막 성공 결과용 `result_file`, `result_parser`, `result_parser_version`, `result_warnings`와 실패 사유 `error_code`가 있다. `parse_runs`에는 실행별 `fidelity`(JSON)가 있다. 기존 DB에 없는 컬럼은 시작 시 추가·보완한다. 이미 예전 코드에서 포인터가 사라진 결과를 자동 발견해 복원하는 기능은 없다.
 
@@ -431,6 +433,20 @@ Docling 실행 시 `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`을 설정하며 
 - **줄 앞 글머리 기호와 목록 번호**(2026-12-08): 줄 앞 글머리 기호(●·○·■·□·▪·•·◦·➢·▶ 등, 여러 개, 기울임·굵게 표시 안쪽 포함)는 원본·결과에서 같은 규칙으로 걷는다. 글 문서 표 행(`columns`가 있는 원본 줄)은 양쪽 다 걷지 않는다. 뜻이 있는 ✓·✗·※와 줄 가운데 기호는 그대로 비교한다. 번호 매기기 서식이 만든 줄 앞 표시(`1.`·`(1)`·`1.2.`·`제1조`·`①`·`⑴`·`I.`·`a)`·`(가)`, 기호를 붙인 `→1.`, 한글 번호 `ㄱ.`·`십일.`·`일영.`·`스물하나.`·`제가항`·`가.1.`, 한자 수 `一、`·전각 `１．`)는 원본 XML에 글자로 없으므로 결과에만 있는 글·숫자로 세지 않는다. 번호 한 자리 규칙은 `textnorm.LIST_NUMERAL` 하나이고 청킹·화면이 같은 글을 사본으로 든다(시험이 대조).
 - **XLSX 시트 영역**(2026-12-08): 위치 없는 결과 줄(차트 제목·데이터 표 등)은 앞의 `## 시트: <이름>` 제목이 가리키는 시트 원본과만 대조한다. 칸 의심점의 문구와 `result_hit`는 대조 키가 아니라 결과 칸에 보이는 글이다. 칸 안 그림(Excel 365 '셀에 배치')의 저장값 `#VALUE!`는 원본 글자에 넣지 않고 그 그림은 원본 인벤토리의 그림으로 센다(OCR 없이 넘어가면 `image_unread`).
 - **사람에게 돌리는 곳**: 그림 OCR을 적용하지 않은 결과의 그림 자리(`<!-- image -->`, 차트 그림은 빼고 문서당 30곳)와 PDF 쪽 넓이 10% 이상 그림(`source-text` 단위의 `pictures`, 실행 `evidence.picture_ocr`에 그 쪽이 없을 때)은 `image_unread`(중간). 메일 `multipart/alternative`에서 텍스트 본문을 결과로 냈을 때 HTML 본문에만 있는 줄(원본의 따로 읽은 HTML 기준)은 `source-text`의 `kind: alternative` 단위로 읽고, 결과에 없으면 `alternative_only`(숫자가 있으면 높음). HTML을 냈을 때 텍스트 본문에만 있는 줄은 숨김 단위(`key: plain-alternative`, `kind: hidden`)로 읽어 판정 근거 `hidden_excluded`로 알린다. 메일 본문 그림(`## 본문 그림` 표의 행)은 텍스트 본문을 냈어도 메일 프로그램이 보여 주므로 모두 `image_unread`. 숨긴 단위가 보이는 단위와 거의 같으면(초안 슬라이드) 보이는 단위에 없는 줄이 결과에 그대로 있는지로 넣었는지 판단한다. MD·TXT 원본의 표 행은 결과 줄처럼 링크·강조 표시를 걷고 대조한다. HTML `<details>`는 닫혀 있어도 본문을 남긴다(펼치면 보이는 글).
+
+### 파싱 설정 (2026-12-08, 사용자 결정)
+
+문서마다 답이 갈릴 수 있는 처리를 한 목록(`app/parse_policy.py` `POLICIES`)에 모았다. 화면 **설정 › 파싱 설정**에서 기본값을 고르고, 문서 상세 자동 대조 칸의 '파싱 옵션'에서 한 문서만 다르게 고른다. 값 순서: 문서별 옵션 > 화면 저장값(`settings/parsing.json`) > `.env`(`DOCOPS_<항목 대문자>`, 예 `DOCOPS_PPTX_NOTES=exclude`) > 추천 기본값. 실행마다 쓴 값을 `evidence.policies`에 남기고, 자동 대조는 그 값으로 원본 글자를 읽는다(`service.source_dialect`). 항목이 생기기 전 실행은 `legacy` 값으로 읽는다.
+
+| 항목 | 형식 | 값 (추천 기본값 굵게) | 원본 글자도 따름 | 그 전 실행(legacy) |
+|---|---|---|---|---|
+| `xlsx_hidden` | XLSX·XLSM | **`exclude`** 숨긴 행·열 빼기 · `include` | ○ (`evidence.hidden`) | `include` |
+| `pptx_notes` | PPTX | **`include`** 발표자 메모를 `> 발표자 메모(슬라이드 N):`로 · `exclude` | ○ | `include` |
+| `html_details` | HTM·HTML·MHT | **`keep`** 닫힌 `<details>` 본문 넣기 · `drop` 요약 줄만(경고) | ○ | `keep` |
+| `mail_body` | EML | **`auto`** HTML에만 있는 글이 있으면 HTML, 같으면 텍스트 · `html` · `plain`(내지 않은 본문은 숨김 단위·`alternative_only`) | ○ | `plain` |
+| `image_description` | PDF·Office·이미지 | **`off`** · `on` 모델이 만든 그림 설명 | — | — |
+
+숨긴 요소(`hidden`·`display:none`), 숨긴 슬라이드, 가린 글자는 아직 항목이 아니다(늘 뺀다).
 
 ### PDF 네이티브 호출 직렬화
 

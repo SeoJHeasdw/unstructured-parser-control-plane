@@ -7,11 +7,14 @@ export type LiveResult = { id: string; markdown: string; parser: string; parser_
 export type ResultLocation = { start_line: number; end_line: number; page: number | null; start_offset?: number | null; end_offset?: number | null; sheet: string | null; row: number | null; column: number | null; columns: number | null };
 export type ParseRun = { run_id: string; completed_at: string | null; parser: string | null; parser_version: string | null; ocr_enabled: boolean | null; is_latest: boolean; duration_ms?: number | null };
 export type StoredParseRun = ParseRun & { markdown: string; warnings: string[]; locations: ResultLocation[]; evidence?: Record<string, unknown> | null; options?: ProcessOptions | null };
+/** 원천 계약(텍스트·CSV)과 파싱 설정 항목(서버 app/parse_policy.py). 비우면 파싱 설정 화면의 값을 쓴다. */
 export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?: 'utf-8' | 'utf-8-sig' | 'cp949' | 'utf-16' | 'utf-16-le' | 'utf-16-be' | 'utf-32';
-  /** 통합문서의 숨긴 행·열: 빼고 읽기(기본) · 포함 */
-  xlsx_hidden?: 'exclude' | 'include';
-  /** 그림 설명(모델 생성)을 결과에 넣을지 */
-  image_description?: 'on' | 'off' };
+  xlsx_hidden?: 'exclude' | 'include'; pptx_notes?: 'include' | 'exclude'; html_details?: 'keep' | 'drop';
+  mail_body?: 'auto' | 'html' | 'plain'; image_description?: 'on' | 'off' };
+export type PolicyKey = 'xlsx_hidden' | 'pptx_notes' | 'html_details' | 'mail_body' | 'image_description';
+/** 파싱 설정 항목: 고를 값, 추천 기본값과 이유, 지금 값과 출처(saved: 이 화면에서 저장 · env: .env · default: 추천 기본값). */
+export type ParsePolicy = { key: PolicyKey; label: string; group: string; formats: string[]; choices: { value: string; label: string }[];
+  default: string; reason: string; value: string; origin: 'saved' | 'env' | 'default'; checked_by_source: boolean };
 export type SourcePreview =
  | { kind: 'text'; text: string; truncated: boolean }
  | { kind: 'sheet'; sheets: string[]; sheet: string; first_row: number; cell: string; columns: string[]; rows: string[][];
@@ -172,6 +175,16 @@ export async function uploadLiveDocument(file:File):Promise<LiveDoc> {
  const form=new FormData();
  form.append('file',file);
  return readResponse<LiveDoc>(await fetch(DOCUMENTS_URL,{method:'POST',body:form}));
+}
+
+export async function getParseSettings(signal?: AbortSignal): Promise<ParsePolicy[]> {
+ return (await readResponse<{ policies: ParsePolicy[] }>(await fetch('/api/live/parse-settings', { signal }))).policies;
+}
+
+/** 값이 null이면 저장값을 지워 .env·추천 기본값으로 돌린다. */
+export async function saveParseSettings(values: Partial<Record<PolicyKey, string | null>>): Promise<ParsePolicy[]> {
+ return (await readResponse<{ policies: ParsePolicy[] }>(await fetch('/api/live/parse-settings', {
+  method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }) }))).policies;
 }
 
 export async function processLiveDocument(id:string, options?: ProcessOptions):Promise<LiveDoc> {

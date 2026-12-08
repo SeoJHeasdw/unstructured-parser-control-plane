@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, Bot, Boxes, Database, FileSearch, FlaskConical, FolderOpen, GitBranch, GitCompareArrows, ListChecks, Network, Scissors, Settings2, Workflow } from 'lucide-react';
+import { BookOpen, Bot, Boxes, Database, FileSearch, FlaskConical, FolderOpen, GitBranch, GitCompareArrows, ListChecks, Network, Scissors, Settings2, SlidersHorizontal, Workflow } from 'lucide-react';
 
 export const destinations = {
   live: { label: '문서함', group: '실제 문서', icon: FolderOpen, description: '파일 업로드와 파싱, 추출 결과 검수', alias: '실제 파일 처리' },
@@ -12,6 +12,7 @@ export const destinations = {
   vectordb: { label: '벡터 DB', group: '분석 도구', icon: Database, description: '컬렉션과 파티션에 저장된 청크를 읽습니다.', alias: '' },
   search: { label: '검색 설계 참고', group: '분석 도구', icon: BookOpen, description: '검색 단계별 역할과 API 계약 초안을 살펴봅니다.', alias: '검색 파이프라인' },
   models: { label: '모델 연결', group: '설정', icon: Settings2, description: '게이트웨이 설정과 모델 응답을 확인합니다.', alias: '설정' },
+  parsing: { label: '파싱 설정', group: '설정', icon: SlidersHorizontal, description: '숨김·접힘·메모·메일 대체 본문처럼 문서마다 답이 갈리는 처리의 기본값을 정합니다.', alias: '설정 파싱 옵션 숨긴 행 열 발표자 메모 details 접힌 상세 메일 본문 HTML 텍스트 그림 설명 기본값' },
   overview: { label: '처리 현황', group: '예시', icon: FlaskConical, description: '예시 문서에서 확인이 필요한 작업을 찾습니다.', alias: '운영 대시보드 예시 둘러보기' },
   documents: { label: '예시 문서', group: '예시', icon: FileSearch, description: '준비된 예시 문서의 처리 이력과 참조를 읽습니다.', alias: '문서 탐색' },
   pipeline: { label: '모의 플로우', group: '문서 처리', icon: GitBranch, description: '예시 처리 흐름을 확인하고 경로를 편집합니다.', alias: '처리 파이프라인 처리 시뮬레이터 파서 플로우 설계' },
@@ -25,6 +26,7 @@ export type ReviewFocus = { page?: number; sheet?: string; cell?: string; line?:
 export type WorkspaceRoute = { page: Page; doc?: string; tab?: DetailTab; review?: ReviewMode; familyDoc?: string; format?: string; mode?: 'design'; sample?: string; focus?: ReviewFocus };
 export const toolsList: Page[] = ['embedding', 'relations', 'vectordb', 'search'];
 export const examples: Page[] = ['overview', 'documents', 'compare'];
+export const settingsPages: Page[] = ['models', 'parsing'];
 
 const positive = (value: string | null) => {
   const number = value && /^\d{1,6}$/.test(value) ? Number(value) : NaN;

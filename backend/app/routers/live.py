@@ -16,6 +16,25 @@ router = APIRouter(prefix="/api/live/documents", tags=["local documents"])
 summary_router = APIRouter(prefix="/api/live", tags=["local documents"])
 
 
+@summary_router.get("/parse-settings")
+def parse_settings(request: Request):
+    """파싱 설정 항목(고를 값·추천 기본값·이유)과 지금 쓰는 값. 새 파싱에 쓰이고, 문서별 다시 파싱 옵션이 먼저다."""
+    return {"policies": request.app.state.documents.policies.listing()}
+
+
+@summary_router.put("/parse-settings")
+def save_parse_settings(request: Request, body: dict = Body(...)):
+    """values: {항목: 값}. 값이 null이면 저장값을 지워 .env·추천 기본값으로 돌린다. 이미 만든 결과는 다시 파싱해야 바뀐다."""
+    values = body.get("values") if isinstance(body, dict) else None
+    if not isinstance(values, dict) or not values:
+        raise HTTPException(422, "values에 바꿀 항목을 넣어 주세요.")
+    try:
+        request.app.state.documents.policies.update(values)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return {"policies": request.app.state.documents.policies.listing()}
+
+
 @summary_router.get("/parsers")
 def parser_catalog(request: Request):
     settings = request.app.state.settings

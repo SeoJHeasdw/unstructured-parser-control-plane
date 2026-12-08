@@ -46,19 +46,19 @@ class ParserRegistry:
         return {extension: self.parser_name(extension) or parser for extension, parser in PARSER_BY_EXTENSION.items()}
 
     def parse(self, path: Path, extension: str, options: dict | None = None) -> ParsedDocument:
-        """options: 텍스트·CSV의 원천 계약(encoding, csv_delimiter)과 파싱 옵션(xlsx_hidden, image_description).
+        """options: 텍스트·CSV의 원천 계약(encoding, csv_delimiter)과 파싱 설정 항목(app/parse_policy.py).
         형식에 맞지 않는 옵션은 서비스가 미리 거른다."""
         if extension == "SVG":
             return parse_svg(path, self.settings)
         if extension == "EML":
             from app.adapters.eml import parse_eml
-            return parse_eml(path, self.settings)
+            return parse_eml(path, self.settings, options)
         if extension == "MSG":
             from app.adapters.msg import parse_msg
             return parse_msg(path, self.settings)
         if extension in WEB_FORMATS:
             from app.adapters.html import parse_html
-            return parse_html(path, extension, self.settings)
+            return parse_html(path, extension, self.settings, options)
         if extension in IMAGE_FORMATS:
             return parse_image(path, extension, self.settings, options)
         if extension in TEXT_FORMATS:

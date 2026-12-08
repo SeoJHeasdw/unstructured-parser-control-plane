@@ -126,7 +126,29 @@ def convert_scripts(markup: str) -> tuple[str, int, int]:
     return _SCRIPT.sub(swap, markup), converted, kept
 
 
-def parse_html(path: Path, extension: str, settings: Settings) -> ParsedDocument:
+_DETAILS = re.compile(r"<(/?)details\b([^>]*)>", re.I)
+_SUMMARY = re.compile(r"<summary\b.*?</summary\s*>", re.I | re.S)
+
+
+def drop_closed_details(markup: str) -> tuple[str, int]:
+    """닫힌 <details>(open 없음)의 요약 줄(<summary>) 밖 내용을 뺀다(파싱 설정 html_details=drop). (글, 뺀 영역 수)"""
+    stack, cuts = [], []
+    for match in _DETAILS.finditer(markup):
+        if not match.group(1):
+            stack.append((match.end(), not re.search(r"\bopen\b", match.group(2), re.I)))
+        elif stack:
+            start, closed = stack.pop()
+            if closed:
+                cuts.append((start, match.start()))
+    outer = [cut for cut in cuts if not any(a <= cut[0] and cut[1] <= b and (a, b) != cut for a, b in cuts)]
+    for start, end in sorted(outer, reverse=True):
+        summary = _SUMMARY.search(markup, start, end)
+        markup = markup[:start] + (summary.group(0) if summary else "") + markup[end:]
+    return markup, len(outer)
+
+
+def parse_html(path: Path, extension: str, settings: Settings, options: dict | None = None) -> ParsedDocument:
+    """options: html_details(keep·drop) — 닫힌 상세 영역의 본문(app/parse_policy.py)."""
     if path.stat().st_size > settings.max_upload_bytes:
         raise ParserError("HTML 파일이 크기 한도를 넘었습니다.", code="limit_exceeded")
     os.environ["HF_HUB_OFFLINE"] = "1"
@@ -139,6 +161,9 @@ def parse_html(path: Path, extension: str, settings: Settings) -> ParsedDocument
         raise ParserError("Docling이 설치되어 있지 않습니다. 선택 의존성을 설치한 뒤 다시 시도해 주세요.", code="parser_unavailable") from exc
     markup, evidence = read_markup(path, extension)
     markup, converted, kept = convert_scripts(markup)
+    folded = 0
+    if (options or {}).get("html_details") == "drop":
+        markup, folded = drop_closed_details(markup)
     options = HTMLBackendOptions(fetch_images=False, enable_remote_fetch=False, enable_local_fetch=False,
                                  render_page=False, infer_furniture=False, add_title=False)
     converter = DocumentConverter(allowed_formats=[InputFormat.HTML],
@@ -164,6 +189,8 @@ def parse_html(path: Path, extension: str, settings: Settings) -> ParsedDocument
     merged = len(_SPAN.findall(markup))
     if merged:
         warnings.append(MERGED_WARNING.format(count=merged))
+    if folded:
+        warnings.append(f"닫힌 상세 영역(<details>) {folded}곳의 본문은 파싱 설정(접힌 상세 영역: 빼기)에 따라 넣지 않았습니다(요약 줄만).")
     if kept:
         warnings.append(f"유니코드로 바꿀 수 없는 위·아래첨자 {kept}건은 앞 글자에 붙어 나왔습니다(예: 각주 a → 문장a).")
     if evidence.get("encoding_basis") == "guess":

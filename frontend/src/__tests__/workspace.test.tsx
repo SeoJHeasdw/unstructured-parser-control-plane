@@ -55,6 +55,20 @@ describe('문서 운영 Mock 콘솔',()=>{
     expect(screen.getByRole('heading', { level: 1, name: '임베딩 평가' })).toBeTruthy();
   });
 
+  it('설정은 사이드바 아래에 있고 모델 연결·파싱 설정을 오간다', async () => {
+    const user = userEvent.setup();
+    render(<App/>);
+    expect(screen.queryByText('로컬 워크스페이스')).toBeNull();
+    const main = screen.getByRole('navigation', { name: '업무 메뉴' });
+    expect(within(main).queryByRole('link', { name: '설정' })).toBeNull();
+    await user.click(within(screen.getByRole('navigation', { name: '설정 메뉴' })).getByRole('link', { name: '설정' }));
+    expect(screen.getByRole('heading', { level: 1, name: '모델 연결' })).toBeTruthy();
+    await user.click(within(screen.getByRole('navigation', { name: '설정 화면' })).getByRole('link', { name: '파싱 설정' }));
+    expect(screen.getByRole('heading', { level: 1, name: '파싱 설정' })).toBeTruthy();
+    expect(within(screen.getByRole('navigation', { name: '설정 메뉴' })).getByRole('link', { name: '설정' }).getAttribute('aria-current')).toBe('location');
+    expect(window.location.search).toBe('?view=parsing');
+  });
+
   it('화면 찾기에서 초기화를 찾으면 방법만 안내하고 서버에 아무것도 요청하지 않는다', async () => {
     const user = userEvent.setup();
     render(<App/>);

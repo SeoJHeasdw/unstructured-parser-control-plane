@@ -114,12 +114,14 @@ def html_only(markup: str, plain: str) -> list[str]:
     return extra
 
 
-def choose_alternative(children: list[Message]) -> Message | None:
-    """multipart/alternative에서 내보낼 표현 하나. HTML에만 있는 글이 있으면 HTML(메일 프로그램이 보여 주는 쪽), 같은 글이면
-    표 꾸밈 없는 텍스트 본문, 텍스트 본문이 없으면 HTML."""
+def choose_alternative(children: list[Message], preference: str = "auto") -> Message | None:
+    """multipart/alternative에서 내보낼 표현 하나(파싱 설정 mail_body). auto: HTML에만 있는 글이 있으면 HTML(메일 프로그램이 보여
+    주는 쪽), 같은 글이면 표 꾸밈 없는 텍스트 본문. html·plain: 그 표현이 있으면 그것. 한쪽만 있으면 그쪽."""
     plain = next((c for c in children if c.get_content_type() == "text/plain" and _content(c).strip()), None)
     rich = next((c for c in children if html_part(c) is not None), None)
     if plain is not None and rich is not None:
+        if preference in ("html", "plain"):
+            return rich if preference == "html" else plain
         return rich if html_only(_content(html_part(rich)), _content(plain)) else plain
     return plain or rich or next((c for c in children if c.is_multipart()), None)
 
@@ -183,7 +185,8 @@ def _human(size: int) -> str:
 
 
 class _Mail:
-    def __init__(self):
+    def __init__(self, preference: str = "auto"):
+        self.preference = preference
         self.referenced: set[str] = set()
         self.lines: list[str] = []
         self.attachments = 0
@@ -256,7 +259,7 @@ class _Mail:
         if part.is_multipart():
             children = list(part.iter_parts()) if isinstance(part, EmailMessage) else part.get_payload()
             if ctype == "multipart/alternative":
-                chosen = choose_alternative(children)  # 같은 본문의 다른 표현은 하나만 내보낸다
+                chosen = choose_alternative(children, self.preference)  # 같은 본문의 다른 표현은 하나만 내보낸다
                 for index, child in enumerate(children, start=1):
                     self._walk(child, f"{address}.{index}", bodies, attachments, nested, images, shown=shown and child is chosen)
                 return
@@ -288,7 +291,8 @@ class _Mail:
             attachments.append((f"이름 없는 부분 {address}", ctype, _size(part), address))
 
 
-def parse_eml(path: Path, settings: Settings) -> ParsedDocument:
+def parse_eml(path: Path, settings: Settings, options: dict | None = None) -> ParsedDocument:
+    """options: mail_body(auto·html·plain) — 텍스트·HTML 대체 본문 중 낼 것(app/parse_policy.py)."""
     if path.stat().st_size > settings.max_upload_bytes:
         raise ParserError("메일 파일이 크기 한도를 넘었습니다.", code="limit_exceeded")
     data = path.read_bytes()
@@ -298,7 +302,7 @@ def parse_eml(path: Path, settings: Settings) -> ParsedDocument:
         raise ParserError("메일(MIME) 구조를 읽을 수 없습니다.", code="format_unrecognized") from exc
     if not message.keys():
         raise ParserError("메일 헤더를 찾지 못했습니다. EML 파일인지 확인해 주세요.", code="format_unrecognized")
-    mail = _Mail()
+    mail = _Mail((options or {}).get("mail_body") or "auto")
     mail.message(message, "1", 0)
     warnings = list(mail.warnings)
     if mail.attachments:

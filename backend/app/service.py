@@ -26,7 +26,7 @@ from app.format_gate import check as check_format
 from app.formats import IMAGE_FORMATS
 from app.repository import DocumentRepository, now
 from app.source_preview import worksheet_preview
-from app import qc
+from app import parse_policy, qc
 from app.source_text import SourceText, SourceUnavailable, read_source
 from app.verify import MAX_SPOTS, image_only, verify as verify_result
 from app.structure import Budget, inspect_file
@@ -68,11 +68,6 @@ def clean_name(filename: str | None) -> tuple[str, str]:
         name = name[:200] + ("." + suffix if extension else "")
     return name, extension
 
-# 그림 설명(모델이 만든 설명) 옵션을 받는 형식: 그림을 OCR 모델로 읽는 경로가 있는 형식.
-PICTURE_FORMATS = {"PDF", "DOCX", "DOCM", "PPTX", "XLSX", "XLSM", *IMAGE_FORMATS}
-_OPTION_VALUES = {"xlsx_hidden": ("exclude", "include"), "image_description": ("on", "off")}
-
-
 def check_options(fmt: str, options: dict) -> None:
     """형식에 맞지 않거나 모르는 파싱 옵션은 접수하지 않는다(조용히 무시하면 사용자가 바꾼 줄 안다)."""
     for key, value in options.items():
@@ -81,16 +76,25 @@ def check_options(fmt: str, options: dict) -> None:
                 raise Conflict("구분자·인코딩 지정은 텍스트·CSV 문서에만 쓸 수 있습니다.")
             if key == "csv_delimiter" and fmt != "CSV":
                 raise Conflict("구분자 지정은 CSV 문서에만 쓸 수 있습니다.")
-        elif key == "xlsx_hidden":
-            if fmt not in WORKBOOKS:
-                raise Conflict("숨긴 행·열 옵션은 통합문서(XLSX·XLSM)에만 쓸 수 있습니다.")
-        elif key == "image_description":
-            if fmt not in PICTURE_FORMATS:
-                raise Conflict("그림 설명 옵션은 그림을 읽는 형식(PDF·Office·이미지)에만 쓸 수 있습니다.")
+        elif key in parse_policy.BY_KEY:
+            problem = parse_policy.check(fmt, key, value)
+            if problem:
+                raise Conflict(problem)
         else:
             raise Conflict(f"알 수 없는 파싱 옵션입니다: {key}")
-        if key in _OPTION_VALUES and value not in _OPTION_VALUES[key]:
-            raise Conflict(f"{key} 값은 {' · '.join(_OPTION_VALUES[key])} 중 하나여야 합니다.")
+
+
+def source_dialect(fmt: str, evidence: dict | None) -> dict | None:
+    """그 실행을 만든 조건(인코딩·구분자·숨긴 칸·파싱 설정)대로 원본 글자를 읽을 조건."""
+    evidence = evidence or {}
+    dialect: dict = {"encoding": evidence.get("encoding"), "delimiter": evidence.get("delimiter")} if evidence.get("encoding") else {}
+    if fmt in WORKBOOKS:
+        # 숨긴 행·열 정책이 생기기 전 실행은 숨긴 칸까지 결과에 넣었다(include).
+        dialect = {"hidden": evidence.get("hidden") or "include"}
+    policies = parse_policy.source_dialect(fmt, evidence)
+    if policies:
+        dialect["policies"] = policies
+    return dialect or None
 
 
 class DocumentService:
@@ -111,6 +115,8 @@ class DocumentService:
         self._qc_lock = threading.Lock()
         # run_id → 사용자가 지정한 원천 계약
         self._run_options: dict[str, dict] = {}
+        self.policies = parse_policy.PolicyStore(settings.runtime_dir, {
+            "xlsx_hidden": settings.xlsx_hidden, "image_description": "on" if settings.image_description else "off"})
         self._reverifier: threading.Thread | None = None
         self.reverify_state = {"state": "idle", "total": 0, "stale": 0, "done": 0, "failed": 0, "rule_version": qc.rule_key()}
 
@@ -337,7 +343,8 @@ class DocumentService:
     def process(self, doc_id: str, run_id: str) -> None:
         result_path = None
         temp_path = None
-        options = self._run_options.pop(run_id, None)
+        explicit = self._run_options.pop(run_id, None)
+        options = explicit
         committed = False
         try:
             doc = self.get(doc_id)
@@ -346,6 +353,7 @@ class DocumentService:
                 raise ParserError("저장된 파일 경로를 확인할 수 없습니다.")
             path = self.settings.uploads / source_name
             extension = doc["format"]
+            options, applied = self.policies.effective(extension, explicit)
             if self.parsers.parser_name(extension) is None:
                 from app.structure import FAMILY
                 if extension in FAMILY:
@@ -402,7 +410,8 @@ class DocumentService:
                                              parser_version=parsed.parser_version, result_file=result_name, error=None,
                                              warnings=warnings, ocr_enabled=ocr_enabled, duration_ms=duration_ms,
                                              locations=[location.model_dump() for location in locations], fidelity=fidelity,
-                                             evidence=parsed.evidence, options=options, qc_version=qc.rule_key())
+                                             evidence={**(parsed.evidence or {}), "policies": applied} if applied else parsed.evidence,
+                                             options=explicit, qc_version=qc.rule_key())
             finally:
                 if not committed:
                     result_path.unlink(missing_ok=True)
@@ -526,7 +535,8 @@ class DocumentService:
     def source_text(self, doc_id: str, dialect: dict | None = None) -> tuple[dict, SourceText]:
         """파서와 별개로 읽은 원본 글자(app/source_text.py). dialect: 그 실행에 기록된 인코딩·구분자."""
         doc, path = self.original(doc_id)
-        key = (doc_id, (dialect or {}).get("encoding"), (dialect or {}).get("delimiter"), (dialect or {}).get("hidden"))
+        key = (doc_id, (dialect or {}).get("encoding"), (dialect or {}).get("delimiter"), (dialect or {}).get("hidden"),
+               tuple(sorted(((dialect or {}).get("policies") or {}).items())))
         with self._cache_lock:
             cached = self._sources.get(key)
             if cached is not None:
@@ -575,12 +585,8 @@ class DocumentService:
                 result = image_only(stored["markdown"], doc["format"], stored["parser"])
             else:
                 evidence = stored.get("evidence") or {}
-                dialect = {"encoding": evidence.get("encoding"), "delimiter": evidence.get("delimiter")} if evidence.get("encoding") else None
-                if doc["format"] in WORKBOOKS:
-                    # 숨긴 행·열 정책이 생기기 전 실행은 숨긴 칸까지 결과에 넣었다(include).
-                    dialect = {"hidden": evidence.get("hidden") or "include"}
                 try:
-                    _, source = self.source_text(doc_id, dialect)
+                    _, source = self.source_text(doc_id, source_dialect(doc["format"], evidence))
                 except Conflict as exc:
                     self.repo.mark_qc(doc_id, run_id, qc.rule_key(), "unavailable", str(exc))
                     raise
