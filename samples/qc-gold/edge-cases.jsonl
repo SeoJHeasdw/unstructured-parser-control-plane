@@ -1,0 +1,123 @@
+{"id": "X01-01", "file": "samples/ocr-edge-cases/inputs/01_협력사실사_다중체크.xlsx", "check": "cell", "sheet": "협력사 실사", "cell": "B2", "text": "☑ Yes ☐ No", "kind": "checkbox", "severity": "high", "note": "Yes 선택 / No 미선택"}
+{"id": "X01-02", "file": "samples/ocr-edge-cases/inputs/01_협력사실사_다중체크.xlsx", "check": "cell", "sheet": "협력사 실사", "cell": "B3", "text": "☐ Yes ☑ No", "kind": "checkbox", "severity": "high", "note": "Yes 미선택 / No 선택"}
+{"id": "X01-03", "file": "samples/ocr-edge-cases/inputs/01_협력사실사_다중체크.xlsx", "check": "cell", "sheet": "협력사 실사", "cell": "B4", "text": "☑ Cisco ☐ Juniper ☑ Other", "kind": "checkbox", "severity": "high", "note": "복수 선택"}
+{"id": "X01-04", "file": "samples/ocr-edge-cases/inputs/01_협력사실사_다중체크.xlsx", "check": "cell", "sheet": "협력사 실사", "cell": "B5", "text": "☐ Yes ☐ No", "kind": "checkbox", "severity": "high", "note": "모두 미선택 = 미응답"}
+{"id": "X01-05a", "file": "samples/ocr-edge-cases/inputs/01_협력사실사_다중체크.xlsx", "check": "row", "sheet": "협력사 실사", "texts": ["접근 로그 보관 확인", "☑", "확인 완료"], "kind": "checkbox", "severity": "high"}
+{"id": "X01-05b", "file": "samples/ocr-edge-cases/inputs/01_협력사실사_다중체크.xlsx", "check": "row", "sheet": "협력사 실사", "texts": ["외부 반출 허용", "☐", "금지"], "kind": "checkbox", "severity": "high"}
+{"id": "X01-06", "file": "samples/ocr-edge-cases/inputs/01_협력사실사_다중체크.xlsx", "check": "has", "sheet": "협력사 실사", "text": "EX-26-014", "kind": "id", "severity": "high", "note": "B8 위 떠 있는 글상자"}
+{"id": "X01-07", "file": "samples/ocr-edge-cases/inputs/01_협력사실사_다중체크.xlsx", "check": "cell", "sheet": "협력사 실사", "cell": "B9", "text": "Cisco", "kind": "text", "severity": "high", "note": "드롭다운 실제 값만"}
+{"id": "X01-07b", "file": "samples/ocr-edge-cases/inputs/01_협력사실사_다중체크.xlsx", "check": "lacks", "sheet": "협력사 실사", "text": "☑ Juniper", "kind": "checkbox", "severity": "high", "note": "허용 목록을 선택으로 읽지 않음"}
+{"id": "X02-03a", "file": "samples/ocr-edge-cases/inputs/02_교정대장_숨김과표시값.xlsx", "check": "cell", "sheet": "교정 대장", "cell": "B3", "text": "00047", "kind": "id", "severity": "high", "note": "앞자리 0 유지"}
+{"id": "X02-03b", "file": "samples/ocr-edge-cases/inputs/02_교정대장_숨김과표시값.xlsx", "check": "lacks", "sheet": "교정 대장", "text": "00048-A", "kind": "hidden", "severity": "medium", "note": "숨긴 4행(기본 정책은 숨김 행 제외)"}
+{"id": "X02-04a", "file": "samples/ocr-edge-cases/inputs/02_교정대장_숨김과표시값.xlsx", "check": "cell", "sheet": "교정 대장", "cell": "C3", "text": "0.00 bar", "kind": "number_unit", "severity": "high"}
+{"id": "X02-04b", "file": "samples/ocr-edge-cases/inputs/02_교정대장_숨김과표시값.xlsx", "check": "cell", "sheet": "교정 대장", "cell": "C6", "text": "#DIV/0!", "kind": "number", "severity": "high", "note": "수식 오류를 0으로 바꾸지 않음"}
+{"id": "X02-05a", "file": "samples/ocr-edge-cases/inputs/02_교정대장_숨김과표시값.xlsx", "check": "cell", "sheet": "교정 대장", "cell": "F3", "text": "0.04%", "kind": "number_unit", "severity": "high", "note": "내부값 0.00037이 아니라 표시값"}
+{"id": "X02-05b", "file": "samples/ocr-edge-cases/inputs/02_교정대장_숨김과표시값.xlsx", "check": "cell", "sheet": "교정 대장", "cell": "F7", "text": "10,203.45 ppm", "kind": "number_unit", "severity": "high"}
+{"id": "X02-05c", "file": "samples/ocr-edge-cases/inputs/02_교정대장_숨김과표시값.xlsx", "check": "lacks", "sheet": "교정 대장", "text": "0.00037", "kind": "number", "severity": "high"}
+{"id": "X02-06", "file": "samples/ocr-edge-cases/inputs/02_교정대장_숨김과표시값.xlsx", "check": "lacks", "sheet": "교정 대장", "text": "OLD-047", "kind": "hidden", "severity": "medium", "note": "숨긴 D열의 이전 값"}
+{"id": "X02-02a", "file": "samples/ocr-edge-cases/inputs/02_교정대장_숨김과표시값.xlsx", "check": "lacks", "text": "ARCH-884", "kind": "hidden", "severity": "medium", "note": "숨긴 시트 '보관'"}
+{"id": "X02-02b", "file": "samples/ocr-edge-cases/inputs/02_교정대장_숨김과표시값.xlsx", "check": "lacks", "text": "RULE-773", "kind": "hidden", "severity": "medium", "note": "매우 숨긴 시트 '승인 규칙'"}
+{"id": "X03-01", "file": "samples/ocr-edge-cases/inputs/03_설비기록_1001시트.xlsx", "check": "has", "sheet": "기록_1001", "text": "ST-1001-Z", "kind": "id", "severity": "high", "note": "마지막 시트 AA120"}
+{"id": "X03-02", "file": "samples/ocr-edge-cases/inputs/03_설비기록_1001시트.xlsx", "check": "has", "sheet": "기록_0999", "text": "기록_0999", "kind": "structure", "severity": "medium"}
+{"id": "P04-01a", "file": "samples/ocr-edge-cases/inputs/04_상장묶음_번호만_텍스트.pdf", "check": "has", "page": 1, "text": "AW-26-00017", "kind": "id", "severity": "high"}
+{"id": "P04-01b", "file": "samples/ocr-edge-cases/inputs/04_상장묶음_번호만_텍스트.pdf", "check": "has", "page": 1, "text": "품질개선상", "kind": "image_text", "severity": "medium", "human": true}
+{"id": "P04-02", "file": "samples/ocr-edge-cases/inputs/04_상장묶음_번호만_텍스트.pdf", "check": "has", "page": 2, "text": "AW-26-00071", "kind": "image_text", "severity": "high", "human": true}
+{"id": "P04-03", "file": "samples/ocr-edge-cases/inputs/04_상장묶음_번호만_텍스트.pdf", "check": "has", "page": 3, "text": "AW-26-00107", "kind": "image_text", "severity": "high", "human": true}
+{"id": "P05-01a", "file": "samples/ocr-edge-cases/inputs/05_교정성적서_불일치_글자층.pdf", "check": "has", "page": 1, "text": "0.47 bar", "kind": "image_text", "severity": "high", "human": true, "note": "화면에 보이는 값"}
+{"id": "P05-01b", "file": "samples/ocr-edge-cases/inputs/05_교정성적서_불일치_글자층.pdf", "check": "lacks", "page": 1, "text": "0.74 bar", "kind": "hidden", "severity": "high", "note": "보이지 않는 글자 층의 값"}
+{"id": "P05-01c", "file": "samples/ocr-edge-cases/inputs/05_교정성적서_불일치_글자층.pdf", "check": "lacks", "page": 1, "text": "MIX-0471", "kind": "hidden", "severity": "high"}
+{"id": "P05-03", "file": "samples/ocr-edge-cases/inputs/05_교정성적서_불일치_글자층.pdf", "check": "count", "page": 2, "text": "004207", "n": 1, "kind": "duplicate", "severity": "medium", "note": "같은 자리에 두 번 그린 글자"}
+{"id": "P05-04a", "file": "samples/ocr-edge-cases/inputs/05_교정성적서_불일치_글자층.pdf", "check": "has", "page": 2, "text": "30.0 C", "kind": "number_unit", "severity": "high"}
+{"id": "P05-04b", "file": "samples/ocr-edge-cases/inputs/05_교정성적서_불일치_글자층.pdf", "check": "lacks", "text": "36.0 C", "kind": "covered", "severity": "high", "note": "검은 도형에 가린 값"}
+{"id": "P05-04c", "file": "samples/ocr-edge-cases/inputs/05_교정성적서_불일치_글자층.pdf", "check": "lacks", "text": "GUTTER-9987", "kind": "covered", "severity": "medium", "note": "CropBox 밖"}
+{"id": "P06-01", "file": "samples/ocr-edge-cases/inputs/06_점검대장_쪽경계_표.pdf", "check": "row", "texts": ["V-010", "0.08", "PASS"], "kind": "table_row", "severity": "high", "note": "1쪽 끝 행이 2쪽으로 이어짐"}
+{"id": "P06-02", "file": "samples/ocr-edge-cases/inputs/06_점검대장_쪽경계_표.pdf", "check": "row", "texts": ["V-009", "13.80", "RECHECK"], "kind": "table_row", "severity": "high"}
+{"id": "P06-03a", "file": "samples/ocr-edge-cases/inputs/06_점검대장_쪽경계_표.pdf", "check": "row", "texts": ["V-011", "0.80", "HOLD"], "kind": "table_row", "severity": "high"}
+{"id": "P06-03b", "file": "samples/ocr-edge-cases/inputs/06_점검대장_쪽경계_표.pdf", "check": "row", "texts": ["V-012", "<0.10", "PASS"], "kind": "table_row", "severity": "high", "note": "부등호 유지"}
+{"id": "P07-01", "file": "samples/ocr-edge-cases/inputs/07_인수양식_입력값과체크.pdf", "check": "has", "text": "000-8Q17", "kind": "id", "severity": "high", "note": "양식 위젯 값"}
+{"id": "P07-02", "file": "samples/ocr-edge-cases/inputs/07_인수양식_입력값과체크.pdf", "check": "has", "text": "☐ Approved · ☑ Hold", "kind": "checkbox", "severity": "high"}
+{"id": "P07-03a", "file": "samples/ocr-edge-cases/inputs/07_인수양식_입력값과체크.pdf", "check": "has", "text": "☑ Cisco · ☐ Other", "kind": "checkbox", "severity": "high"}
+{"id": "P07-03b", "file": "samples/ocr-edge-cases/inputs/07_인수양식_입력값과체크.pdf", "check": "has", "text": "HLD-81", "kind": "image_text", "severity": "medium", "human": true, "note": "QA 도장"}
+{"id": "P08-01", "file": "samples/ocr-edge-cases/inputs/08_사진대지_작은라벨과장식.pdf", "check": "has", "text": "EQ-0O81", "kind": "image_text", "severity": "high", "human": true, "note": "숫자 0과 영문 O"}
+{"id": "P08-02", "file": "samples/ocr-edge-cases/inputs/08_사진대지_작은라벨과장식.pdf", "check": "has", "text": "CAL-26-081", "kind": "image_text", "severity": "high", "human": true}
+{"id": "P08-00", "file": "samples/ocr-edge-cases/inputs/08_사진대지_작은라벨과장식.pdf", "check": "has", "text": "Survey ticket PH-888", "kind": "text", "severity": "medium"}
+{"id": "W09-01a", "file": "samples/ocr-edge-cases/inputs/09_인수기록_스캔겹침.docx", "check": "has", "text": "LIVE-428", "kind": "id", "severity": "high"}
+{"id": "W09-01b", "file": "samples/ocr-edge-cases/inputs/09_인수기록_스캔겹침.docx", "check": "has", "text": "AS-8821", "kind": "image_text", "severity": "high", "human": true, "note": "스캔 그림 속"}
+{"id": "W09-02a", "file": "samples/ocr-edge-cases/inputs/09_인수기록_스캔겹침.docx", "check": "has", "text": "AP-026-981", "kind": "id", "severity": "high", "note": "떠 있는 상자"}
+{"id": "W09-02b", "file": "samples/ocr-edge-cases/inputs/09_인수기록_스캔겹침.docx", "check": "has", "text": "WO-126", "kind": "id", "severity": "medium", "note": "바닥글"}
+{"id": "W11-01a", "file": "samples/ocr-edge-cases/inputs/11_교정절차_변경추적과중첩표.docx", "check": "has", "text": "10.5 bar", "kind": "number_unit", "severity": "high"}
+{"id": "W11-01b", "file": "samples/ocr-edge-cases/inputs/11_교정절차_변경추적과중첩표.docx", "check": "lacks", "text": "15.0 bar", "kind": "tracked_change", "severity": "high", "note": "삭제 이력"}
+{"id": "W11-02", "file": "samples/ocr-edge-cases/inputs/11_교정절차_변경추적과중첩표.docx", "check": "order", "texts": ["포트 A", "15 µm", "포트 B", "5 µm"], "kind": "table_row", "severity": "high", "note": "중첩 표 값이 바뀌지 않음"}
+{"id": "W11-03a", "file": "samples/ocr-edge-cases/inputs/11_교정절차_변경추적과중첩표.docx", "check": "has", "text": "REV-14", "kind": "id", "severity": "medium", "note": "머리글"}
+{"id": "W11-03b", "file": "samples/ocr-edge-cases/inputs/11_교정절차_변경추적과중첩표.docx", "check": "has", "text": "CAL-WO-119", "kind": "id", "severity": "medium", "note": "바닥글"}
+{"id": "W11-03c", "file": "samples/ocr-edge-cases/inputs/11_교정절차_변경추적과중첩표.docx", "check": "has", "text": "REV-14-Z", "kind": "image_text", "severity": "medium", "human": true, "note": "2쪽 도장 그림"}
+{"id": "T19-01a", "file": "samples/ocr-edge-cases/inputs/19_재고현황_오래된레이어.pptx", "check": "has", "page": 1, "text": "INV-R14", "kind": "id", "severity": "high"}
+{"id": "T19-01b", "file": "samples/ocr-edge-cases/inputs/19_재고현황_오래된레이어.pptx", "check": "has", "page": 1, "text": "102", "kind": "image_text", "severity": "high", "human": true, "note": "그림 속 현재 가용 수량"}
+{"id": "T19-02a", "file": "samples/ocr-edge-cases/inputs/19_재고현황_오래된레이어.pptx", "check": "lacks", "text": "120개", "kind": "covered", "severity": "high", "note": "그림에 가린 잠정 수량"}
+{"id": "T19-02b", "file": "samples/ocr-edge-cases/inputs/19_재고현황_오래된레이어.pptx", "check": "has", "text": "NOTES-602", "kind": "speaker_note", "severity": "medium"}
+{"id": "M20-02", "file": "samples/ocr-edge-cases/inputs/20_본문초안과_PDF·엑셀첨부.eml", "check": "has", "text": "AW-26-00071", "kind": "id", "severity": "high", "note": "본문 초안의 번호(본문 그대로)"}
+{"id": "M20-01", "file": "samples/ocr-edge-cases/inputs/20_본문초안과_PDF·엑셀첨부.eml", "check": "row", "texts": ["협력사 실사표.xlsx", "6.5 KB", "1.3"], "kind": "attachment", "severity": "medium"}
+{"id": "M21-01", "file": "samples/ocr-edge-cases/inputs/21_HTML본문_CID인라인과_일반첨부.eml", "check": "count", "text": "IMG-MAIL-035", "n": 1, "kind": "duplicate", "severity": "medium", "note": "두 대체 표현을 한 번만"}
+{"id": "M21-04", "file": "samples/ocr-edge-cases/inputs/21_HTML본문_CID인라인과_일반첨부.eml", "check": "row", "texts": ["추가 증빙.pdf", "application/pdf", "1.2"], "kind": "attachment", "severity": "medium"}
+{"id": "M22-01a", "file": "samples/ocr-edge-cases/inputs/22_전달메일_2단과_동일이름첨부.eml", "check": "row", "texts": ["점검결과.pdf", "28.5 KB", "1.2"], "kind": "attachment", "severity": "medium"}
+{"id": "M22-01b", "file": "samples/ocr-edge-cases/inputs/22_전달메일_2단과_동일이름첨부.eml", "check": "row", "texts": ["점검결과.pdf", "11.2 KB", "1.3.2"], "kind": "attachment", "severity": "medium"}
+{"id": "M22-02", "file": "samples/ocr-edge-cases/inputs/22_전달메일_2단과_동일이름첨부.eml", "check": "order", "texts": ["인수 양식 전달", "handover@factory.example", "Wed, 02 Dec 2026", "원천 계측 사진", "technician@factory.example", "Tue, 01 Dec 2026"], "kind": "structure", "severity": "medium"}
+{"id": "M23-01", "file": "samples/ocr-edge-cases/inputs/23_한글긴파일명과_동명첨부.eml", "check": "count", "text": "설비운영팀_교대인수인계_계측값확인_2026년12월03일_최종제출용.csv", "n": 2, "kind": "attachment", "severity": "medium", "note": "RFC 2231 이어 붙인 이름 두 개"}
+{"id": "M23-03", "file": "samples/ocr-edge-cases/inputs/23_한글긴파일명과_동명첨부.eml", "check": "row", "texts": ["인수기록.txt", "text/plain", "1.4"], "kind": "attachment", "severity": "medium"}
+{"id": "M24-02", "file": "samples/ocr-edge-cases/inputs/24_본문없이_워드원본과_0바이트첨부.eml", "check": "row", "texts": ["송신확인.txt", "0 B", "1.2"], "kind": "attachment", "severity": "medium"}
+{"id": "M26-01", "file": "samples/ocr-edge-cases/inputs/26_CP949메일과_HTML·CSV첨부.eml", "check": "has", "text": "선반 별칭은 똠-018입니다", "kind": "encoding", "severity": "high", "note": "CP949 확장 한글"}
+{"id": "M26-01b", "file": "samples/ocr-edge-cases/inputs/26_CP949메일과_HTML·CSV첨부.eml", "check": "has", "text": "KOR-018", "kind": "id", "severity": "high"}
+{"id": "M26-02", "file": "samples/ocr-edge-cases/inputs/26_CP949메일과_HTML·CSV첨부.eml", "check": "lacks", "text": "H-2601", "kind": "attachment", "severity": "medium", "note": "HTML 첨부의 내용이 본문으로 흡수되지 않음"}
+{"id": "M27-01", "file": "samples/ocr-edge-cases/inputs/27_메일첨부_콘텐츠타입차이와_참조누락.eml", "check": "has", "text": "MIME-827-A", "kind": "id", "severity": "medium"}
+{"id": "M27-02", "file": "samples/ocr-edge-cases/inputs/27_메일첨부_콘텐츠타입차이와_참조누락.eml", "check": "has", "text": "MIME-827-B", "kind": "id", "severity": "medium", "note": "octet-stream으로 붙은 메일"}
+{"id": "M28-01", "file": "samples/ocr-edge-cases/inputs/28_다단전달_깊이한도와_바깥첨부.eml", "check": "has", "text": "깊이 한도", "kind": "structure", "severity": "medium", "note": "한도에 걸린 범위를 표시"}
+{"id": "M28-02", "file": "samples/ocr-edge-cases/inputs/28_다단전달_깊이한도와_바깥첨부.eml", "check": "row", "texts": ["현재 교대표.csv", "text/csv", "1.3"], "kind": "attachment", "severity": "medium"}
+{"id": "M29-01", "file": "samples/ocr-edge-cases/inputs/29_HTML전용_루트순서와_인라인첨부.eml", "check": "has", "text": "COLD-029", "kind": "id", "severity": "high", "note": "start로 지정한 뒤쪽 HTML 루트"}
+{"id": "M29-03", "file": "samples/ocr-edge-cases/inputs/29_HTML전용_루트순서와_인라인첨부.eml", "check": "row", "texts": ["별도 지침.docx", "1.2"], "kind": "attachment", "severity": "medium"}
+{"id": "OCR01-1", "file": "samples/ocr-check/01_그림파일.png", "check": "has", "text": "원료 입고 검사 성적서", "kind": "image_text", "severity": "medium", "human": true, "note": "이미지 파일"}
+{"id": "OCR01-2", "file": "samples/ocr-check/01_그림파일.png", "check": "has", "text": "QC-IN-4471", "kind": "image_text", "severity": "high", "human": true, "note": "이미지 파일"}
+{"id": "OCR01-3", "file": "samples/ocr-check/01_그림파일.png", "check": "has", "text": "정제 완충액", "kind": "image_text", "severity": "medium", "human": true, "note": "이미지 파일"}
+{"id": "OCR01-4", "file": "samples/ocr-check/01_그림파일.png", "check": "has", "text": "한지우", "kind": "image_text", "severity": "medium", "human": true, "note": "이미지 파일"}
+{"id": "OCR01-5", "file": "samples/ocr-check/01_그림파일.png", "check": "has", "text": "수소이온농도", "kind": "image_text", "severity": "medium", "human": true, "note": "이미지 파일"}
+{"id": "OCR01-6", "file": "samples/ocr-check/01_그림파일.png", "check": "has", "text": "전기전도도", "kind": "image_text", "severity": "medium", "human": true, "note": "이미지 파일"}
+{"id": "OCR01-7", "file": "samples/ocr-check/01_그림파일.png", "check": "has", "text": "엔도톡신", "kind": "image_text", "severity": "medium", "human": true, "note": "이미지 파일"}
+{"id": "OCR01-8", "file": "samples/ocr-check/01_그림파일.png", "check": "has", "text": "7.31", "kind": "image_text", "severity": "high", "human": true, "note": "이미지 파일"}
+{"id": "OCR01-9", "file": "samples/ocr-check/01_그림파일.png", "check": "has", "text": "13.8 mS/cm", "kind": "image_text", "severity": "high", "human": true, "note": "이미지 파일"}
+{"id": "OCR01-10", "file": "samples/ocr-check/01_그림파일.png", "check": "has", "text": "0.08 EU/mL", "kind": "image_text", "severity": "high", "human": true, "note": "이미지 파일"}
+{"id": "OCR01-11", "file": "samples/ocr-check/01_그림파일.png", "check": "has", "text": "7.2 ± 0.2", "kind": "image_text", "severity": "high", "human": true, "note": "이미지 파일"}
+{"id": "OCR02-1", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "세척 밸리데이션 기록", "kind": "image_text", "severity": "medium", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-2", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "배양기", "kind": "image_text", "severity": "medium", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-3", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "총유기탄소", "kind": "image_text", "severity": "medium", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-4", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "BR-207", "kind": "image_text", "severity": "high", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-5", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "312 ppb", "kind": "image_text", "severity": "high", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-6", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "교반 날개 하단", "kind": "image_text", "severity": "medium", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-7", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "341 ppb", "kind": "image_text", "severity": "high", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-8", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "배출 밸브", "kind": "image_text", "severity": "medium", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-9", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "DEV-0932", "kind": "image_text", "severity": "high", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-10", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "일탈 및 조치 내용", "kind": "image_text", "severity": "medium", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-11", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "경보 발생", "kind": "image_text", "severity": "medium", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-12", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "9.4 °C", "kind": "image_text", "severity": "high", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-13", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "고무 패킹", "kind": "image_text", "severity": "medium", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR02-14", "file": "samples/ocr-check/02_스캔문서.pdf", "check": "has", "text": "4.1 °C", "kind": "image_text", "severity": "high", "human": true, "note": "글자 층 없는 스캔 PDF(2쪽)"}
+{"id": "OCR03-1", "file": "samples/ocr-check/03_엑셀_속_그림.xlsx", "check": "has", "text": "1.8 bar", "kind": "text", "severity": "high", "note": "XLSX 셀 + 그림"}
+{"id": "OCR03-2", "file": "samples/ocr-check/03_엑셀_속_그림.xlsx", "check": "has", "text": "압력계 명판", "kind": "image_text", "severity": "medium", "human": true, "note": "XLSX 셀 + 그림"}
+{"id": "OCR03-3", "file": "samples/ocr-check/03_엑셀_속_그림.xlsx", "check": "has", "text": "PG-63K", "kind": "image_text", "severity": "high", "human": true, "note": "XLSX 셀 + 그림"}
+{"id": "OCR03-4", "file": "samples/ocr-check/03_엑셀_속_그림.xlsx", "check": "has", "text": "88-20417", "kind": "image_text", "severity": "high", "human": true, "note": "XLSX 셀 + 그림"}
+{"id": "OCR03-5", "file": "samples/ocr-check/03_엑셀_속_그림.xlsx", "check": "has", "text": "2.5 MPa", "kind": "image_text", "severity": "high", "human": true, "note": "XLSX 셀 + 그림"}
+{"id": "OCR03-6", "file": "samples/ocr-check/03_엑셀_속_그림.xlsx", "check": "has", "text": "2027-03-10", "kind": "image_text", "severity": "high", "human": true, "note": "XLSX 셀 + 그림"}
+{"id": "OCR04-1", "file": "samples/ocr-check/04_워드_속_그림.docx", "check": "has", "text": "B동 3층", "kind": "text", "severity": "high", "note": "DOCX 본문 + 그림"}
+{"id": "OCR04-2", "file": "samples/ocr-check/04_워드_속_그림.docx", "check": "has", "text": "보관 조건 안내", "kind": "image_text", "severity": "medium", "human": true, "note": "DOCX 본문 + 그림"}
+{"id": "OCR04-3", "file": "samples/ocr-check/04_워드_속_그림.docx", "check": "has", "text": "동결건조 바이알", "kind": "image_text", "severity": "medium", "human": true, "note": "DOCX 본문 + 그림"}
+{"id": "OCR04-4", "file": "samples/ocr-check/04_워드_속_그림.docx", "check": "has", "text": "-25 ~ -15 °C", "kind": "image_text", "severity": "high", "human": true, "note": "DOCX 본문 + 그림"}
+{"id": "OCR04-5", "file": "samples/ocr-check/04_워드_속_그림.docx", "check": "has", "text": "품질보증팀", "kind": "image_text", "severity": "medium", "human": true, "note": "DOCX 본문 + 그림"}
+{"id": "OCR04-6", "file": "samples/ocr-check/04_워드_속_그림.docx", "check": "has", "text": "1,240개", "kind": "image_text", "severity": "high", "human": true, "note": "DOCX 본문 + 그림"}
+{"id": "OCR04-7", "file": "samples/ocr-check/04_워드_속_그림.docx", "check": "has", "text": "385개", "kind": "image_text", "severity": "high", "human": true, "note": "DOCX 본문 + 그림"}
+{"id": "OCR05-1", "file": "samples/ocr-check/05_파워포인트_속_그림.pptx", "check": "has", "text": "분기 실적", "kind": "text", "severity": "medium", "note": "PPTX 제목 + 그림"}
+{"id": "OCR05-2", "file": "samples/ocr-check/05_파워포인트_속_그림.pptx", "check": "has", "text": "배치별 수율", "kind": "image_text", "severity": "medium", "human": true, "note": "PPTX 제목 + 그림"}
+{"id": "OCR05-3", "file": "samples/ocr-check/05_파워포인트_속_그림.pptx", "check": "has", "text": "92.5 %", "kind": "image_text", "severity": "high", "human": true, "note": "PPTX 제목 + 그림"}
+{"id": "OCR05-4", "file": "samples/ocr-check/05_파워포인트_속_그림.pptx", "check": "has", "text": "가동-01", "kind": "image_text", "severity": "high", "human": true, "note": "PPTX 제목 + 그림"}
+{"id": "OCR05-5", "file": "samples/ocr-check/05_파워포인트_속_그림.pptx", "check": "has", "text": "94.2 %", "kind": "image_text", "severity": "high", "human": true, "note": "PPTX 제목 + 그림"}
+{"id": "OCR05-6", "file": "samples/ocr-check/05_파워포인트_속_그림.pptx", "check": "has", "text": "89.7 %", "kind": "image_text", "severity": "high", "human": true, "note": "PPTX 제목 + 그림"}
+{"id": "OCR06-1", "file": "samples/ocr-check/06_글자와_그림이_섞인.pdf", "check": "has", "text": "REV 14", "kind": "image_text", "severity": "high", "human": true, "note": "글자 층 + 큰 그림 PDF"}
+{"id": "OCR06-2", "file": "samples/ocr-check/06_글자와_그림이_섞인.pdf", "check": "has", "text": "VALVE SET", "kind": "image_text", "severity": "medium", "human": true, "note": "글자 층 + 큰 그림 PDF"}
+{"id": "OCR06-3", "file": "samples/ocr-check/06_글자와_그림이_섞인.pdf", "check": "has", "text": "6.5 bar", "kind": "image_text", "severity": "high", "human": true, "note": "글자 층 + 큰 그림 PDF"}

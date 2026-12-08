@@ -132,11 +132,12 @@ def test_word_saved_html_keeps_text_before_first_heading_and_matches_source(tmp_
     assert [code for code, _ in codes.warning_codes(parsed.warnings, None)] == ["img-skip", "merged", "sub-bad"]
     assert calls == []                                           # 외부 그림·링크를 열지 않는다
     source = read_source(path, "HTM", settings, {"encoding": parsed.evidence["encoding"]})
-    assert [line.text for line in source.units[0].lines if line.ref.startswith("표")] == ["보관 | 온도 -70℃", "습도 ≤ 30%", "공통 조건 7"]
+    assert [line.text for line in source.units[0].lines if line.ref.startswith("표")] == ["보관 | 온도 -70℃", "보관 | 습도 ≤ 30%", "공통 조건 7"]
     assert text.count("공통 조건 7") == 1 and text.count("보관") == 2  # 가로 병합은 한 번, 세로 병합은 행마다
     assert any("2개의 글은 원본 글자에서 뺐습니다" in note for note in source.notes)
     result = verify(source, text, [], parsed.parser, "HTM", parsed.evidence)
-    assert result["spots"] == [] and result["summary"]["coverage"] == 1.0
+    # 그림의 대체 글('공정 흐름도')은 원본 글이다. 바깥 그림은 열지 않아 그 속 글자는 사람이 본다.
+    assert [spot["kind"] for spot in result["spots"]] == ["image_unread"] and result["summary"]["coverage"] == 1.0
     assert result["checks"][0]["derived_from"] == "independent" and result["source_layer"] == "html_dom"
 
 
@@ -182,8 +183,8 @@ def test_mht_reads_the_start_part_and_counts_resources(client):
     assert result["markdown"].startswith("머리 문단 0.5 mL") and "17 bar" in result["markdown"]
     assert result["warnings"] == ["HTML 그림 1개는 읽지 않았습니다(그림 속 글자 없음). 외부 그림·링크는 열지 않습니다."]
     report = client.get(f"/api/live/documents/{doc['id']}/verify").json()
-    assert report["summary"]["coverage"] == 1.0 and report["spots"] == []
-    assert report["gate"]["state"] == "undetermined"            # 형식 계약 전: 기록 모드
+    assert report["summary"]["coverage"] == 1.0 and [spot["kind"] for spot in report["spots"]] == ["image_unread"]  # 읽지 않은 그림은 사람이 본다
+    assert report["gate"]["state"] == "needs_review"
     second = processed(client, "보관2.mht", mht(html, start=False))  # start가 없으면 첫 HTML 부분
     assert second["status"] == "completed"
 

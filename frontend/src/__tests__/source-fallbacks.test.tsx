@@ -34,6 +34,15 @@ describe('원문 보기 안전장치', () => {
     expect(screen.getByRole('region', { name: '메일 헤더' }).textContent).toContain('입고 메일');
   });
 
+  it('텍스트 본문을 결과로 낸 메일의 HTML 본문에만 있는 글은 따로 표시한다', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('unit=')
+      ? json({ unit: { key: 'alternative', label: '표시하지 않은 HTML 본문', kind: 'alternative', note: 'HTML 본문에만 있는 글', lines: [{ text: 'EQ-PUMP-P2', ref: 'HTML 본문 1.2 3줄' }] } })
+      : json({ format: 'EML', method: '메일 원본', notes: [], truncated: false, units: [{ key: 'alternative', label: '표시하지 않은 HTML 본문' }] })));
+    render(<SourceTextView id="mail" />);
+    expect(await screen.findByText('EQ-PUMP-P2')).toBeTruthy();
+    expect(screen.getByRole('region', { name: '표시하지 않은 HTML 본문' }).textContent).toContain('결과에 없는 HTML 본문');
+  });
+
   it('TIFF처럼 브라우저가 못 그리는 그림은 서버가 그린 프레임을 넘겨 본다', async () => {
     const user = userEvent.setup();
     const asked: string[] = [];

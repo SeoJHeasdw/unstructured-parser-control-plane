@@ -14,6 +14,7 @@ from app.fidelity.report import SUPPLEMENT_MARK
 from app.qc import assign_ids, priority, reason, rule_key
 from app.source_text import SourceText, SourceUnit
 from app.textnorm import is_special
+from app.xlsx_controls import column_letters
 
 SEVERITY = ("high", "medium", "low")
 MAX_SPOTS = 400
@@ -42,6 +43,56 @@ def _sensitive(text: str) -> bool:
     return any(ch.isdigit() or ch in _MEANINGFUL or is_special(ch) for ch in text)
 
 
+# 판정·비교를 뜻하는 낱말: 한 글자만 바뀌어도(적합 → 부적합) 결론이 뒤집힌다. 한 글자 낱말(예·유·무)은 낱말 전체가 같을 때만.
+_VERDICT_WORDS = frozenset(w.casefold() for w in (
+    "적합", "부적합", "합격", "불합격", "승인", "불승인", "미승인", "반려", "통과", "불통과", "양호", "불량", "정상", "비정상", "이상",
+    "일치", "불일치", "충족", "미충족", "만족", "불만족", "완료", "미완료", "유효", "무효", "보류", "폐기", "해당", "비해당", "있음", "없음",
+    "예", "아니오", "아니요", "가능", "불가", "이하", "미만", "초과", "이내",
+    "pass", "passed", "fail", "failed", "ok", "ng", "yes", "no", "approved", "rejected", "accept", "accepted", "reject", "conforms",
+    "complies", "conform", "release", "released", "hold", "valid", "invalid", "true", "false", "positive", "negative", "detected", "nd"))
+_VERDICT_STEMS = tuple(w for w in _VERDICT_WORDS if len(w) >= 2 and "가" <= w[0] <= "힣")
+
+
+_LATIN_HEAD = re.compile(r"[A-Za-z]+")
+
+
+def _verdict(word: str) -> bool:
+    w = word.casefold()
+    if w in _VERDICT_WORDS or (len(w) >= 2 and "가" <= w[0] <= "힣" and w.startswith(_VERDICT_STEMS)):
+        return True
+    head = _LATIN_HEAD.match(w)  # 'PASS로'처럼 로마자 낱말에 조사가 붙은 낱말
+    return bool(head) and head.end() < len(w) and head.group(0) in _VERDICT_WORDS
+
+
+def _appended(cell: str, choices: list[str], row_values: str) -> bool:
+    """결과 칸이 원본 값을 담고 원본에 없는 글이 더 붙었는지(같은 행 다른 칸 값이 합쳐진 것은 아님)."""
+    for choice in sorted((c for c in choices if c), key=len, reverse=True):
+        at = cell.find(choice)
+        if at < 0:
+            continue
+        rest = cell[:at] + cell[at + len(choice):]
+        others = row_values.replace(choices[0], "", 1)
+        return bool(rest) and rest not in others
+    return False
+
+
+def _numeric(norm: str) -> bool:
+    return bool(norm) and norm[0].isdigit()
+
+
+def _critical(tokens: list, i1: int, i2: int) -> bool:
+    """tokens[i1:i2]가 바뀌면 뜻이 뒤집히는 자리인지: 판정어, 숫자 바로 뒤의 단위, 숫자 앞 부호·부등호."""
+    for i in range(i1, min(i2, len(tokens))):
+        norm = tokens[i].norm
+        if _verdict(norm) or _sensitive(norm):
+            return True
+        if i > 0 and (_numeric(tokens[i - 1].norm) or tokens[i - 1].norm in ("°", "%")) and norm[:1].isalpha():
+            return True  # 숫자 뒤 단위(°C → °F, bar → mbar)
+        if norm in ("-", "+", "~", "/") and i + 1 < len(tokens) and _numeric(tokens[i + 1].norm):
+            return True
+    return False
+
+
 
 _IGNORED = set("|*_`\\\u200b\u200c\u200d\u2060\ufeff\u00ad")
 _FOLD = str.maketrans({
@@ -50,6 +101,13 @@ _FOLD = str.maketrans({
     "\u30fb": "·", "\u2219": "·", "\u22c5": "·", "\uff5e": "~", "\u00a0": " ", "\u3000": " ", "\u2007": " ", "\u202f": " ",
     "\ufb01": "fi", "\ufb02": "fl",
 })
+IMAGE_MARK = "<!-- image -->"  # Docling이 그림 자리에 남기는 표시
+# 콘솔이 결과에 넣는 이름표(원본 글이 아니다): 역방향 검사에서 원본으로 설명된 것으로 본다.
+_CONSOLE_LABEL = re.compile(r"\[양식\s*입력값\]|^\s*(?:체크박스|글상자)\s+[A-Z]{1,3}\d+\s*:|발표자\s*메모\(\s*슬라이드\s*\d+\s*\)\s*:|^\s*시트\s*:|^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)"
+                            r"(?: chart)?$|^_\(.*\)_$|^\(본문 없음\)$", re.IGNORECASE)
+_MAIL_STRUCTURE = re.compile(r"^\s*(?:\||#|_\()")  # 메일 결과의 헤더·첨부 표, 제목, 콘솔 안내
+_CHART_KIND = re.compile(r"^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)(?: chart)?$", re.IGNORECASE)
+MAX_IMAGE_SPOTS = 30
 PICTURE_LABEL = "[그림 속 글자]"
 SUPPLEMENT_OCR = "[그림 OCR"
 DESCRIPTION_MARK = "[그림 설명"  # 모델이 만든 그림 설명: 원본 글자가 아니므로 숫자 대조에서 뺀다
@@ -112,13 +170,22 @@ _COLUMN = re.compile(r"([A-Z]{1,3})\d+")
 _CSV_COLUMN = re.compile(r"(\d+)열")
 
 
+_GROUPING = re.compile(r"(?<![\d.,])(\d{1,3})((?:,\d{3})+)(?![\d,])")
+
+
+def value_key(text: str) -> str:
+    """칸 값 비교 기준: compact에서 천 단위 쉼표만 뺀다(1,234 = 1234)."""
+    c = compact(text)
+    return _GROUPING.sub(lambda m: m.group(1) + m.group(2).replace(",", ""), c) if "," in c else c
+
+
 def _cells(raw: str) -> list[str]:
     parts = _CELL_SPLIT.split(raw.strip())
     if parts and not parts[0].strip():
         parts = parts[1:]
     if parts and not parts[-1].strip():
         parts = parts[:-1]
-    return [compact(cell_plain(part)) for part in parts]
+    return [value_key(cell_plain(part)) for part in parts]
 
 
 def _column_index(cell: str) -> int:
@@ -148,8 +215,26 @@ class _Token:
 
 
 def _tokens(text: str) -> list[_Token]:
+    """천 단위 쉼표는 같은 숫자로 본다(1234 = 1,234)."""
     folded = fold(text)
-    return [_Token(m.group(0), m.start(), m.end()) for m in _TOKEN.finditer(folded)]
+    out = []
+    for m in _TOKEN.finditer(folded):
+        norm = m.group(0)
+        if norm[0].isdigit() and "," in norm and _THOUSANDS.fullmatch(norm):
+            norm = norm.replace(",", "")
+        out.append(_Token(norm, m.start(), m.end()))
+    return out
+
+
+def _compact_map(text: str) -> list[int]:
+    """fold(text)의 글자 위치 → compact(text)의 위치(마지막 원소는 compact 길이). compact는 fold에서 공백·꾸밈 글자만 뺀 글이다."""
+    out, kept = [], 0
+    for ch in fold(text):
+        out.append(kept)
+        if ch not in _WHITESPACE and ch not in _IGNORED:
+            kept += 1
+    out.append(kept)
+    return out
 
 
 def _clip(text: str, center: int = 0, width: int = 160) -> str:
@@ -165,14 +250,19 @@ class _Index:
         self.numbers = numbers_
         self.plain = plain
         chunks, owner = [], []
+        self.start: dict[int, int] = {}
+        offset = 0
         for n in numbers_:
             c = compact(plain[n])
             chunks.append(c)
             owner.extend([n] * len(c))
+            self.start[n] = offset
+            offset += len(c)
         self.text = "".join(chunks)
         self.owner = owner
         self.position = {n: i for i, n in enumerate(numbers_)}
         self._tokens: dict[str, set[int]] | None = None
+        self._counts: Counter | None = None
 
     @property
     def tokens(self) -> dict[str, set[int]]:
@@ -183,6 +273,12 @@ class _Index:
                     index[token.norm].add(n)
             self._tokens = index
         return self._tokens
+
+    @property
+    def counts(self) -> Counter:
+        if self._counts is None:
+            self._counts = Counter(t.norm for n in self.numbers for t in _tokens(self.plain[n]))
+        return self._counts
 
     def line_at(self, offset: int) -> int | None:
         return self.owner[offset] if 0 <= offset < len(self.owner) else (self.owner[-1] if self.owner else None)
@@ -222,6 +318,18 @@ class Verifier:
         self.hidden_missing: list[str] = []
         self.unread_result_lines = 0                       # 원본을 상한까지만 읽어 대조하지 않은 결과 줄·행
         self._table_rows: dict[int, tuple[str, list[str]]] = {}  # 결과 표 줄 → (압축한 글, 칸) — 위치 없는 표 대조에서 줄마다 한 번만 계산
+        # 결과 줄마다 원본 글로 설명된 글자(compact 기준). 끝에 설명되지 않은 글(결과에만 있는 글)을 찾는다.
+        self._covered: dict[int, bytearray] = {}
+        self._reverse_lines: set[int] = set()   # 역방향 검사 대상 결과 줄(글 단위로 대조한 줄)
+        self._changed_lines: set[int] = set()   # 정방향에서 이미 '다름'으로 짚은 결과 줄
+        self._unit_counts: Counter = Counter()  # 지금 대조하는 원본 단위의 낱말 수
+        self._sheet_lines: dict[str, set[int]] | None = None
+        self._line_owner: dict[int, str] | None = None
+        self._sheet_names: set[str] = set()
+        self._charts: dict[str, list[dict]] = {}
+        self._grid_index: dict[int, dict] = {}
+        self._result_tokens: Counter | None = None
+        self._source_tokens: Counter | None = None
         if source.truncated and not self.located:
             # 원본을 앞부분만 읽었으면 결과도 그 범위까지만 본다. 결과 전체와 세면 뒤쪽의 같은 글 때문에 앞의 차이를 놓친다.
             cut = self._read_cut()
@@ -280,6 +388,91 @@ class Verifier:
         at = self.whole.text.rfind(probe)
         return self.whole.line_at(at + len(probe) - 1) if at >= 0 else None
 
+    def _coverage(self, n: int) -> bytearray:
+        cov = self._covered.get(n)
+        if cov is None:
+            cov = self._covered[n] = bytearray(len(compact(self.plain[n])))
+        return cov
+
+    def _cover(self, index: _Index, start: int, end: int) -> None:
+        """index.text의 [start, end)를 원본으로 설명된 글로 표시한다."""
+        position = max(0, start)
+        end = min(end, len(index.text))
+        while position < end:
+            n = index.owner[position]
+            base = index.start[n]
+            cov = self._coverage(n)
+            stop = min(end, base + len(cov))
+            cov[position - base:stop - base] = b"\x01" * (stop - position)
+            position = stop
+
+    def _covered_range(self, index: _Index, start: int, end: int) -> bool:
+        position = start
+        while position < end:
+            n = index.owner[position]
+            base = index.start[n]
+            cov = self._covered.get(n)
+            stop = min(end, base + len(compact(self.plain[n])))
+            if cov is None or not all(cov[position - base:stop - base]):
+                return False
+            position = stop
+        return True
+
+    def _claim(self, index: _Index, c: str, prefer: int) -> int:
+        """c가 나오는 곳 중 아직 설명되지 않은 곳(prefer 이후 먼저)을 원본으로 설명된 글로 표시한다. 찾은 위치(없으면 -1)."""
+        first = -1
+        for begin in ((prefer, 0) if prefer > 0 else (0,)):
+            at = index.text.find(c, begin)
+            while at >= 0:
+                if first < 0:
+                    first = at
+                if not self._covered_range(index, at, at + len(c)):
+                    self._cover(index, at, at + len(c))
+                    return at
+                at = index.text.find(c, at + 1)
+        return first
+
+    def _cover_tokens(self, tokens: list[tuple[_Token, int]]) -> None:
+        """결과 낱말(낱말, 결과 줄)들을 원본으로 설명된 글로 표시한다."""
+        maps: dict[int, list[int]] = {}
+        for token, n in tokens:
+            mapping = maps.get(n)
+            if mapping is None:
+                mapping = maps[n] = _compact_map(self.plain[n])
+            cov = self._coverage(n)
+            a, b = mapping[token.start], mapping[token.end]
+            cov[a:b] = b"\x01" * (b - a)
+
+    def _claim_elsewhere(self, index: _Index, text: str, token: bool) -> None:
+        """다른 줄에서 찾은 원본 글(순서·줄바꿈 차이)을 그 자리의 결과 글로 설명된 것으로 표시한다. 낱말은 낱말 경계로만."""
+        if not token:
+            self._claim(index, text, -1)
+            return
+        for n in sorted(index.tokens.get(text) or ()):
+            if n in self._supplement:
+                continue
+            mapping = None
+            cov = self._coverage(n)
+            for candidate in _tokens(self.plain[n]):
+                if candidate.norm != text:
+                    continue
+                mapping = mapping or _compact_map(self.plain[n])
+                a, b = mapping[candidate.start], mapping[candidate.end]
+                if a < b and not all(cov[a:b]):
+                    cov[a:b] = b"\x01" * (b - a)
+                    return
+
+    def _token_count(self, norm: str, side: str) -> int:
+        """낱말 하나가 결과·원본 전체에 낱말로 나온 횟수('적합'은 '부적합' 안을 세지 않는다)."""
+        if side == "result":
+            if self._result_tokens is None:
+                self._result_tokens = Counter(t.norm for n in self.whole.numbers for t in _tokens(self.plain[n]))
+            return self._result_tokens[norm]
+        if self._source_tokens is None:
+            self._source_tokens = Counter(t.norm for unit in self.source.units for line in unit.lines
+                                          for t in _tokens(self.source_plain(line.text)))
+        return self._source_tokens[norm]
+
     def _index_for(self, unit: SourceUnit) -> tuple[_Index, bool]:
         if self.located and unit.key in self._regions:
             return _Index(self._regions[unit.key], self.plain), True
@@ -317,6 +510,9 @@ class Verifier:
             if unit.kind == "chart":
                 self.units.append(self._check_chart(unit))
                 continue
+            if unit.kind == "alternative":
+                self.units.append(self._check_alternative(unit))
+                continue
             if self.fmt == "CSV" and self.source.records is not None:
                 stats = self._check_csv_grid(unit)
                 if stats is None:
@@ -326,7 +522,9 @@ class Verifier:
             else:
                 stats = self._check_text(unit, furniture)
             self.units.append(stats)
+        self._reverse_check()
         self._image_ocr_lines()
+        self._image_unread()
         if self.fmt == "PDF" and self.parser == "pdf-text":
             self.notes.append("이 결과는 원본과 같은 PDF 글자 층으로 파싱했습니다(pdf-text). 글자 누락은 거의 드러나지 않으니 "
                               "표 구조·읽는 순서는 원문 대조로 사람이 확인하세요.")
@@ -528,6 +726,7 @@ class Verifier:
             stats["coverage"] = None
             return stats
         source_compact = "".join(c for _, _, c in lines)
+        self._unit_counts = Counter(t.norm for _, plain, _ in lines for t in _tokens(plain))
         total = sum(len(c) for _, _, c in lines)
         matched = 0
         cursor, anchor = 0, None
@@ -536,21 +735,24 @@ class Verifier:
         line_spots = 0
         needed: dict[str, int] = {}
         reported: Counter = Counter()
+        pending: list[int] = []
         for position, (line, plain, c) in enumerate(lines):
             found = index.text.find(c, cursor)
             if 0 <= found <= cursor + max(200, 2 * len(c)):
                 matched += len(c)
+                self._cover(index, found, found + len(c))
                 cursor = found + len(c)
                 anchor = index.line_at(found)
                 best_for[position] = anchor
                 continue
             anywhere = found if found >= 0 else index.text.find(c)
             if anywhere >= 0:
-                if len(c) >= 8 and c not in needed:
+                if len(c) >= 4 and c not in needed:
                     needed[c] = source_compact.count(c) - index.text.count(c)
                 deficit = needed.get(c, 0)
                 if deficit <= 0 or reported[c] >= deficit:
                     matched += len(c)
+                    self._claim(index, c, anywhere)
                     cursor = max(cursor, anywhere + len(c)) if found >= 0 else cursor
                     anchor = index.line_at(anywhere) if found >= 0 else anchor
                     best_for[position] = index.line_at(anywhere)
@@ -569,10 +771,16 @@ class Verifier:
                 matched += len(c)
                 self.supplement_hits += 1
                 continue
-            result = self._diff_line(unit, index, line, plain, c, source_compact, anchor)
+            pending.append(position)
+        # 그대로 찾은 줄이 모두 결과에 자리를 잡은 뒤에 남은 줄을 맞춘다: 빠진 줄을 아직 짝이 정해지지 않은 다른 줄과 짝짓지 않게.
+        for position in pending:
+            line, plain, c = lines[position]
+            anchor = next((best_for[p] for p in range(position - 1, -1, -1) if best_for.get(p) is not None), None)
+            result = self._diff_row(unit, index, line, plain, c, anchor) if line.columns else None
+            if result is None:
+                result = self._diff_line(unit, index, line, plain, c, source_compact, anchor)
+            self._cover_tokens(result["equal"])
             best_for[position] = result["best"]
-            if result["best"] is not None:
-                anchor = result["best"]
             matched += max(0, len(c) - result["missing"])
             if result["spot"] is not None:
                 self.spots.append(result["spot"])
@@ -604,6 +812,8 @@ class Verifier:
             # 원본을 상한까지만 읽었다: 마지막으로 맞춘 결과 줄 뒤는 대조하지 않은 범위다(차이로 세지도, 해결로 세지도 않는다).
             read_until = max((n for n in best_for.values() if n is not None), default=0)
             self.unread_result_lines = max(self.unread_result_lines, sum(1 for n in index.numbers if n > read_until and compact(self.plain[n])))
+        if not collapsed:
+            self._reverse_lines.update(n for n in index.numbers if read_until is None or n <= read_until)
         source_numbers = Counter(n for _, plain, _ in lines for n in numbers(plain))
         result_numbers = Counter(n for line_no in index.numbers for n in numbers(self.plain[line_no]))
         missing_numbers = source_numbers - result_numbers
@@ -723,37 +933,54 @@ class Verifier:
 
     def _diff_line(self, unit, index: _Index, line, plain: str, c: str, source_compact: str, anchor: int | None) -> dict:
         tokens = _tokens(plain)
-        outcome = {"best": None, "missing": len(c), "spot": None}
+        outcome = {"best": None, "missing": len(c), "spot": None, "equal": []}
         if not tokens:
             return outcome
         scores: Counter = Counter()
         anchor_at = index.position.get(anchor) if anchor is not None else None
+        full: dict[int, bool] = {}
         for norm in {token.norm for token in tokens}:
             owners = index.tokens.get(norm)
             if owners and len(owners) <= 400:
                 weight = 1.0 / len(owners)
                 for n in owners:
-                    scores[n] += weight
+                    if n in self._supplement:  # 보충 추출은 따로 본다(원래 자리가 아니다)
+                        continue
+                    if n not in full:  # 다른 원본 줄로 이미 모두 설명된 결과 줄은 이 줄의 짝이 아니다
+                        cov = self._covered.get(n)
+                        full[n] = bool(cov) and all(cov)
+                    if not full[n]:
+                        scores[n] += weight
         if anchor_at is not None:
             for n in list(scores):
                 if abs(index.position[n] - anchor_at) <= 3:
                     scores[n] *= 1.5
         if not scores:
             hit = plain.strip()
-            severity = "high" if _sensitive(hit) else "medium" if len(c) >= 6 else "low"
+            severity = "high" if _sensitive(hit) or any(_verdict(t.norm) for t in tokens) else "medium" if len(c) >= 6 else "low"
             outcome["spot"] = self.spot_entry(unit, severity, "missing", f"원본 {line.ref}의 글이 결과에 없습니다.", line.ref,
                                               anchor, plain, hit, self.result_text(anchor), "", "before")
             return outcome
         best = max(scores, key=lambda n: (scores[n], -n))
         outcome["best"] = best
         at = index.position[best]
-        window = index.numbers[max(0, at - 1): at + 2]
-        result_tokens: list[tuple[_Token, int]] = []
-        for n in window:
-            result_tokens.extend((token, n) for token in _tokens(self.plain[n]))
-        matcher = SequenceMatcher(None, [t.norm for t in tokens], [t.norm for t, _ in result_tokens], autojunk=False)
-        opcodes = matcher.get_opcodes()
-        aligned = sum(i2 - i1 for tag, i1, i2, _, _ in opcodes if tag == "equal")
+        source_norms = [t.norm for t in tokens]
+
+        def align(numbers_: list[int]):
+            found = [(token, n) for n in numbers_ for token in _tokens(self.plain[n])]
+            ops = SequenceMatcher(None, source_norms, [t.norm for t, _ in found], autojunk=False).get_opcodes()
+            return found, ops, sum(i2 - i1 for tag, i1, i2, _, _ in ops if tag == "equal")
+
+        # 가장 닮은 결과 줄 하나와 먼저 맞춘다. 원본 한 줄이 결과 여러 줄에 걸친 경우에만 앞뒤 줄을 붙인다
+        # (앞뒤 줄의 같은 낱말에 맞춰져 바뀐 글을 놓치지 않게: '±1.0 °C' → '°F'가 다음 행의 '°C'와 맞는 경우).
+        result_tokens, opcodes, aligned = align([best])
+        if aligned < len(tokens):
+            window = index.numbers[max(0, at - 1): at + 2]
+            if len(window) > 1:
+                wide = align(window)
+                if wide[2] >= aligned + 2 or (aligned < 0.6 * len(tokens) and wide[2] > aligned):
+                    result_tokens, opcodes, aligned = wide
+        outcome["equal"] = [result_tokens[j] for tag, _, _, j1, j2 in opcodes if tag == "equal" for j in range(j1, j2)]
         trusted = len(tokens) >= 3 and aligned / len(tokens) >= 0.6
         segments = []
         folded = fold(plain)
@@ -764,22 +991,39 @@ class Verifier:
             seg = compact(original)
             if not seg:
                 continue
+            single = i2 - i1 == 1
             short = len(seg) <= 3
-            if not (short and trusted) and index.text.count(seg) >= source_compact.count(seg) and (len(seg) > 1 or not seg.isdigit()):
+            whole = index is self.whole  # 위치 없는 결과: 결과 전체와 원본 전체를 센다(단위끼리 세면 다른 단위의 같은 글로 넘어간다)
+            if single:  # 낱말 하나는 낱말로 센다('적합'은 '부적합' 안에서 세지 않는다)
+                norm = tokens[i1].norm
+                elsewhere = self._token_count(norm, "result") >= self._token_count(norm, "source")
+                expected = self._token_count(norm, "source") if whole else self._unit_counts[norm]
+                in_unit = not (short and trusted) and index.counts[norm] >= expected and (len(seg) > 1 or not seg.isdigit())
+            else:
+                elsewhere = self.whole.text.count(seg) >= self.source_all.count(seg)
+                in_unit = not (short and trusted) and index.text.count(seg) >= (self.source_all if whole else source_compact).count(seg) \
+                    and (len(seg) > 1 or not seg.isdigit())
+            if in_unit:
+                self._claim_elsewhere(index, tokens[i1].norm if single else seg, single)
                 continue  # 같은 단위의 다른 곳에 있다(줄바꿈·표 칸·순서 차이)
             if len(seg) >= 4 and seg in self.supplement_text:
                 self.supplement_hits += 1
                 continue
-            moved = index is not self.whole and self.whole.text.count(seg) >= self.source_all.count(seg)
+            moved = index is not self.whole and elsewhere
+            if moved:
+                self._claim_elsewhere(self.whole, tokens[i1].norm if single else seg, single)
             produced = ""
             produced_line = result_tokens[j1][1] if j1 < len(result_tokens) else (result_tokens[-1][1] if result_tokens else best)
+            produced_tokens = [t for t, _ in result_tokens[j1:j2]] if tag == "replace" else []
             if tag == "replace" and j2 > j1:
                 first, last = result_tokens[j1], result_tokens[j2 - 1]
                 if first[1] == last[1]:
                     produced = fold(self.plain[first[1]])[first[0].start:last[0].end]
                 else:
                     produced = fold(self.plain[first[1]])[first[0].start:]
-            segments.append({"tag": tag, "original": original, "seg": seg, "moved": moved, "produced": produced, "line": produced_line})
+            critical = _critical(tokens, i1, i2) or _critical([t for t, _ in result_tokens], j1, j2) if tag == "replace" else _critical(tokens, i1, i2)
+            segments.append({"tag": tag, "original": original, "seg": seg, "moved": moved, "produced": produced, "line": produced_line,
+                             "critical": critical, "produced_tokens": produced_tokens})
         if not segments:
             outcome["missing"] = 0
             return outcome
@@ -788,10 +1032,11 @@ class Verifier:
                 entry["tag"], entry["produced"] = "delete", ""
                 entry["line"] = anchor if anchor is not None else entry["line"]
             outcome["best"] = anchor
+            outcome["equal"] = []
         real = [s for s in segments if not s["moved"]]
         if real and len(tokens) >= 3 and aligned / len(tokens) < 0.34 and sum(len(s["seg"]) for s in real) >= 0.5 * len(c):
             real = segments = [{"tag": "delete", "original": plain.strip(), "seg": c, "moved": False, "produced": "",
-                                "line": anchor if anchor is not None else real[0]["line"]}]
+                                "line": anchor if anchor is not None else real[0]["line"], "critical": _critical(tokens, 0, len(tokens))}]
         outcome["missing"] = sum(len(s["seg"]) for s in real)
         shown = (real or segments)[:3]
         hit = " … ".join(s["original"] for s in shown)
@@ -803,11 +1048,12 @@ class Verifier:
         else:
             changed = any(s["tag"] == "replace" and s["produced"] for s in real)
             kind = "changed" if changed else "missing"
-            sensitive = any(_sensitive(s["original"]) for s in real)
+            sensitive = any(_sensitive(s["original"]) or s["critical"] for s in real)
             size = sum(len(s["seg"]) for s in real)
             severity = "high" if sensitive else "medium" if size >= 6 else "low"
             if changed:
                 message = f"원본 '{_clip(hit, 0, 60)}'이(가) 결과에서 '{_clip(produced, 0, 60)}'(으)로 다릅니다."
+                self._changed_lines.update(s["line"] for s in real if s["produced"] and s["line"])
             elif hit == plain.strip():
                 message = f"원본 {line.ref}의 글이 결과에 없습니다(있어야 할 자리: 결과 줄 {target_line} 근처)." if target_line else f"원본 {line.ref}의 글이 결과에 없습니다."
             else:
@@ -825,6 +1071,229 @@ class Verifier:
                 "source": _clip(source, max(center, 0)), "source_hit": source_hit, "result": result, "result_hit": result_hit,
                 "result_role": result_role}
 
+    def _row_cells(self, n: int) -> list[str]:
+        row = self._table_rows.get(n)
+        if row is None:
+            raw = self.raw[n - 1]
+            row = self._table_rows[n] = (value_key(raw.replace("\\|", "")), _cells(raw))
+        return row[1]
+
+    def _diff_row(self, unit: SourceUnit, index: _Index, line, plain: str, c: str, anchor: int | None) -> dict | None:
+        """원본 표 행을 결과 표 행과 칸 단위로 맞춘다(칸 순서 바뀜·칸 값 바뀜·빠진 칸·덧붙은 칸). 맞는 결과 행이 없으면 None."""
+        wanted = [cell for cell in (value_key(column) for column in line.columns) if cell]
+        if len(wanted) < 2:
+            return None
+        scores: Counter = Counter()
+        for norm in {token.norm for token in _tokens(plain)}:
+            owners = index.tokens.get(norm)
+            if owners and len(owners) <= 400:
+                for n in owners:
+                    scores[n] += 1.0 / len(owners)
+        near = index.position.get(anchor) if anchor is not None else None
+        best, best_hits = None, 0.0
+        need = Counter(wanted)
+        for n, _ in scores.most_common(12):
+            if n in self._supplement or not self.raw[n - 1].lstrip().startswith("|") or _SEPARATOR.match(self.raw[n - 1]):
+                continue
+            got = Counter(cell for cell in self._row_cells(n) if cell)
+            hits = sum((need & got).values())
+            close = near is not None and abs(index.position[n] - near) <= 2
+            if hits < max(2, 0.5 * len(wanted)) or (not close and hits < len(wanted) - 2):
+                continue  # 다른 행: 빠진 행을 닮은 다른 행에 붙이지 않는다
+            if self._covered.get(n) and all(self._covered[n]):
+                continue  # 이미 다른 원본 행과 맞춘 결과 행
+            hits += 0.5 if close else 0
+            if hits > best_hits:
+                best, best_hits = n, hits
+        if best is None:
+            return None
+        got_cells = [cell for cell in self._row_cells(best) if cell]
+        outcome = {"best": best, "missing": 0, "spot": None, "equal": []}
+        if got_cells == wanted:
+            self._cover(index, index.start[best], index.start[best] + len(compact(self.plain[best])))
+            return outcome
+        problems: list[tuple[str, str, str]] = []  # (종류, 원본 칸, 결과 칸)
+        if Counter(got_cells) == need:
+            moved = [(a, b) for a, b in zip(wanted, got_cells) if a != b]
+            problems.append(("swapped", " · ".join(a for a, _ in moved[:4]), " · ".join(b for _, b in moved[:4])))
+        else:
+            ops = SequenceMatcher(None, wanted, got_cells, autojunk=False).get_opcodes()
+            deleted = [cell for tag, i1, i2, _, _ in ops if tag == "delete" for cell in wanted[i1:i2]]
+            inserted = [cell for tag, _, _, j1, j2 in ops if tag == "insert" for cell in got_cells[j1:j2]]
+            for tag, i1, i2, j1, j2 in ops:
+                if tag == "equal":
+                    continue
+                left, right = wanted[i1:i2], got_cells[j1:j2]
+                if tag == "replace" and "".join(left) == "".join(right):
+                    continue  # 칸이 합쳐지거나 나뉨(글은 같음)
+                if tag == "replace":
+                    for k in range(max(len(left), len(right))):
+                        a = left[k] if k < len(left) else ""
+                        b = right[k] if k < len(right) else ""
+                        problems.append(("changed" if a and b else "missing" if a else "added", a, b))
+                elif tag == "delete":
+                    problems.extend(("swapped" if cell in inserted else "missing", cell, "") for cell in left)
+                else:
+                    problems.extend(("added", "", cell) for cell in right if cell not in deleted)
+        if not problems:
+            self._cover(index, index.start[best], index.start[best] + len(compact(self.plain[best])))
+            return outcome
+        self._changed_lines.add(best)
+        missing_chars = sum(len(a) for kind, a, _ in problems if kind in ("changed", "missing"))
+        outcome["missing"] = missing_chars
+        critical = any(_sensitive(a + b) or any(_verdict(t.norm) for t in _tokens(a + " " + b)) for _, a, b in problems)
+        kinds = {kind for kind, _, _ in problems}
+        names = {"changed": "값이 다른 칸", "missing": "빠진 칸", "added": "원본에 없는 칸", "swapped": "자리가 바뀐 칸"}
+        described = "; ".join(
+            f"{names[kind]} " + (f"'{_clip(a, 0, 30)}' → '{_clip(b, 0, 30)}'" if a and b else f"'{_clip(a or b, 0, 30)}'")
+            for kind, a, b in problems[:4]) + (f" 외 {len(problems) - 4}곳" if len(problems) > 4 else "")
+        kind = "changed" if "changed" in kinds else "cell_swapped" if kinds == {"swapped"} else "missing" if "missing" in kinds else "added"
+        first = problems[0]
+        outcome["spot"] = self.spot_entry(unit, "high" if critical else "medium", kind,
+                                          f"원본 {line.ref}의 표 행이 결과 행과 칸 단위로 다릅니다: {described}.",
+                                          line.ref, best, plain, first[1], self.result_text(best, first[2]), first[2])
+        return outcome
+
+    def _reverse_check(self) -> None:
+        """결과 줄에서 원본 글로 설명되지 않는 조각(결과에만 있는 글)을 찾는다. 원본 → 결과 대조는 결과에 글이 덧붙은 경우
+        ('적합' → '부적합', 칸 값 뒤 숫자)를 원본 글이 결과 안에 있으므로 통과시킨다."""
+        if self.fmt in ("XLSX", "XLSM", "CSV") or not self._reverse_lines:
+            return
+        busy = {entry["line"] for entry in self.spots if entry["kind"] in ("extra_number", "garbled", "changed", "cell_swapped", "image_ocr")}
+        ocr_block = self._ocr_block_lines()
+        for n in sorted(self._reverse_lines):
+            if n in self._supplement or n in self._changed_lines or n in busy or n in ocr_block:
+                continue
+            raw = self.raw[n - 1]
+            if PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw or DESCRIPTION_MARK in raw:
+                continue
+            if self.fmt in ("EML", "MSG") and _MAIL_STRUCTURE.match(raw):
+                continue
+            plain = self.plain[n]
+            cov = self._coverage(n)
+            if not cov or all(cov):
+                continue
+            mapping = _compact_map(plain)
+            folded = fold(plain)
+            for match in _CONSOLE_LABEL.finditer(folded.strip()):
+                offset = len(folded) - len(folded.lstrip())
+                a, b = mapping[match.start() + offset], mapping[match.end() + offset]
+                cov[a:b] = b"\x01" * (b - a)
+            ordinal = _ORDINAL.match(raw)
+            tokens = _tokens(plain)
+            if ordinal and tokens and tokens[0].norm == ordinal.group(1):
+                a, b = mapping[tokens[0].start], mapping[tokens[1].end if len(tokens) > 1 and tokens[1].norm in ".)" else tokens[0].end]
+                cov[a:b] = b"\x01" * (b - a)
+            fragments: list[tuple[list[int], bool]] = []
+            for i, token in enumerate(tokens):
+                a, b = mapping[token.start], mapping[token.end]
+                if a == b or all(cov[a:b]):
+                    continue
+                attached = any(cov[a:b])
+                if fragments and fragments[-1][0][-1] == i - 1:
+                    fragments[-1][0].append(i)
+                    fragments[-1] = (fragments[-1][0], fragments[-1][1] or attached)
+                else:
+                    fragments.append(([i], attached))
+            found = []
+            for members, attached in fragments:
+                norms = [tokens[i].norm for i in members]
+                text = folded[tokens[members[0]].start:tokens[members[-1]].end]
+                symbols = any(ch in _MEANINGFUL or is_special(ch) for ch in text)
+                if not attached:
+                    numbers_ = [x for x in norms if _numeric(x)]
+                    letters = sum(len(x) for x in norms if x[:1].isalpha())
+                    verdict = any(_verdict(x) for x in norms)
+                    hangul = sum(1 for x in norms for ch in x if "가" <= ch <= "힣")
+                    wordy = hangul >= 2 or letters - hangul >= 3  # 한국어 낱말은 두 글자로도 뜻이 있다
+                    if numbers_ and all(len(x) < 2 for x in numbers_) and not wordy and not verdict and not symbols:
+                        continue  # 한 자리 번호(목록·쪽 번호)
+                    if not numbers_ and not wordy and not verdict and not symbols:
+                        continue  # 문장 부호·한 글자 조사
+                critical = _critical(tokens, members[0], members[-1] + 1) or (attached and any(
+                    _verdict(tokens[i].norm) or _numeric(tokens[i].norm) for i in members))
+                found.append((text, attached, critical))
+            if not found:
+                continue
+            shown = found[:3]
+            parts = []
+            for text, attached, _ in shown:
+                parts.append(f"'{_clip(text, 0, 40)}'" + ("(원본 글에 덧붙음)" if attached else ""))
+            unit = self._unit_of_line(n)
+            self.spot(unit, "high" if any(critical for _, _, critical in found) else "medium", "added",
+                      f"결과의 {', '.join(parts)}{' 외 ' + str(len(found) - 3) + '곳' if len(found) > 3 else ''}은(는) 원본 글로 설명되지 않습니다"
+                      "(원본에 없거나 원본보다 많이 나옴, 원본 글에 다른 글이 붙음).",
+                      line=n, result=self.result_text(n, shown[0][0]), result_hit=shown[0][0])
+
+    def _unit_of_line(self, n: int) -> SourceUnit:
+        if self._line_owner is None:
+            self._line_owner = {}
+            for key, lines in self._regions.items():
+                for line in lines:
+                    self._line_owner.setdefault(line, key)
+        owner = self._line_owner.get(n)
+        if owner:
+            unit = self.source.unit(owner)
+            if unit is not None:
+                return unit
+        return next((u for u in self.source.units if u.kind not in ("chart", "alternative") and u.lines), None) or SourceUnit(key="result", label="결과")
+
+    def _ocr_block_lines(self) -> set[int]:
+        """'[그림 속 글자]' 표시 아래 빈 줄까지(OCR 모델이 읽은 글)."""
+        lines, inside = set(), False
+        for n, raw in enumerate(self.raw, start=1):
+            if PICTURE_LABEL in raw:
+                inside = True
+                lines.add(n)
+            elif inside and not raw.strip():
+                inside = False
+            elif inside:
+                lines.add(n)
+        return lines
+
+    def _image_unread(self) -> None:
+        """OCR을 적용하지 않은 그림: 그림 속 글자·표는 결과에도 원본 글자 층에도 없어 기계 대조로는 드러나지 않는다."""
+        if any(PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw for raw in self.raw):
+            return  # 그림 OCR을 적용한 결과: 읽은 글은 image_ocr 지점으로 사람이 본다
+        places: list[tuple[SourceUnit, int | None, str]] = []
+        for n, raw in enumerate(self.raw, start=1):
+            if IMAGE_MARK in raw and n not in self._supplement:
+                following = [self.plain[k].strip() for k in range(n + 1, min(n + 7, len(self.raw) + 1)) if self.plain[k].strip()][:2]
+                if any(_CHART_KIND.match(line) for line in following):
+                    continue  # 차트 그림: 숫자는 차트 데이터 표로 냈고 원본 차트와 대조한다
+                places.append((self._unit_of_line(n), n, ""))
+        picture_ocr = self.evidence.get("picture_ocr") or {} if self.evidence.get("kind") == "pdf" else {}
+        for unit in self.source.units:
+            if unit.pictures and unit.kind == "text" and str(unit.page) not in picture_ocr and not any(
+                    p[0].key == unit.key for p in places):
+                lines = self._regions.get(unit.key) or []
+                places.append((unit, lines[0] if lines else None, f"큰 그림 {unit.pictures}개"))
+        for unit, n, what in places[:MAX_IMAGE_SPOTS]:
+            where = f"{unit.label}의 {what}" if what else "이 그림"
+            self.spot(unit, "medium", "image_unread",
+                      f"{where} 속 글자는 읽지 않았습니다(그림 OCR 미적용). 원본 글자 층에도 없어 자동 대조로는 확인할 수 없습니다. "
+                      "그림에 글자·숫자·표가 있으면 원본을 보고 확인하세요.", line=n, result=self.result_text(n) if n else "")
+        if len(places) > MAX_IMAGE_SPOTS:
+            self.notes.append(f"그림 OCR을 적용하지 않은 그림 {len(places):,}개 중 앞 {MAX_IMAGE_SPOTS}개만 의심점으로 남겼습니다.")
+
+    def _check_alternative(self, unit: SourceUnit) -> dict:
+        """메일의 표시하지 않은 HTML 본문에만 있는 글: 결과(텍스트 본문)에 없으면 사람이 HTML 본문을 봐야 한다."""
+        stats = {"key": unit.key, "label": unit.label, "page": None, "sheet": None, "kind": unit.kind, "note": unit.note,
+                 "source_chars": 0, "matched_chars": 0, "coverage": None, "numbers_missing": 0, "numbers_extra": 0, "spots": 0,
+                 "state": "checked", "result_lines": []}
+        missing = [line for line in unit.lines if compact(line.text) not in self.whole.text]
+        total = sum(len(compact(line.text)) for line in unit.lines)
+        stats.update(source_chars=total, matched_chars=total - sum(len(compact(line.text)) for line in missing))
+        stats["coverage"] = round(stats["matched_chars"] / total, 4) if total else None
+        if missing:
+            sample = " / ".join(_clip(line.text, 0, 40) for line in missing[:4])
+            self.spot(unit, "high" if any(_sensitive(line.text) for line in missing) else "medium", "alternative_only",
+                      f"메일의 HTML 본문에만 있는 글 {len(missing)}줄이 결과에 없습니다(결과는 같은 메일의 텍스트 본문을 냈고, 메일 프로그램은 "
+                      f"보통 HTML 본문을 보여 줍니다): {sample}" + (" …" if len(missing) > 4 else ""),
+                      ref=missing[0].ref, source=_clip(missing[0].text), source_hit=missing[0].text.strip())
+            stats["spots"] = 1
+        return stats
+
     def _check_cells(self, unit: SourceUnit) -> dict:
         stats = {"key": unit.key, "label": unit.label, "page": unit.page, "sheet": unit.sheet, "kind": unit.kind,
                  "note": unit.note, "source_chars": 0, "matched_chars": 0, "coverage": None, "numbers_missing": 0,
@@ -841,9 +1310,12 @@ class Verifier:
         before = len(self.spots)
         total = matched = row_spots = 0
         last_line = None
+        mapped_targets: set[int] = set()
+        grid = {(line.row, _column_index(cell["cell"])): [value_key(t) for t in (cell["value"], *cell.get("alts", [])) if compact(t)]
+                for line in unit.lines for cell in (line.cells or []) if line.row} if unit.sheet else {}
         for line in unit.lines:
             cells = line.cells or []
-            options = [[compact(text) for text in (cell["value"], *cell.get("alts", [])) if compact(text)] for cell in cells]
+            options = [[value_key(text) for text in (cell["value"], *cell.get("alts", [])) if compact(text)] for cell in cells]
             size = sum(len(compact(cell["value"])) for cell in cells)
             total += size
             target, start_column, span = None, 1, 0
@@ -862,6 +1334,8 @@ class Verifier:
             alternates = [(_cells(self.raw[t - 1]), sp == 1 and not self.raw[t - 1].lstrip().startswith("|"))
                           for t, _, sp in (self._rows.get((unit.sheet, line.row)) or [])[1:]] if unit.sheet and located else []
             missing, shifted = [], []
+            used: set[int] = set()  # 원본 칸과 맞춘 결과 칸 위치
+            row_values = "".join(choices[0] for choices in options if choices)
             for cell, choices in zip(cells, options):
                 if not choices:
                     continue
@@ -874,14 +1348,21 @@ class Verifier:
                 position = _column_index(cell["cell"]) - start_column if unit.sheet else _csv_column(cell["cell"]) - 1
                 if unit.sheet and unit.skipped_cols:  # 결과에서 뺀 숨긴 열만큼 앞당겨진다
                     position -= sum(1 for column in unit.skipped_cols if start_column <= column < _column_index(cell["cell"]))
-                if 0 <= position < len(result_cells) and result_cells[position] in choices:
+                here = result_cells[position] if 0 <= position < len(result_cells) else ""
+                if here in choices:
                     matched += len(compact(cell["value"]))
+                    used.add(position)
                 elif any(choice in result_cells for choice in choices):
                     matched += len(compact(cell["value"]))
+                    used.update(k for k, value in enumerate(result_cells) if value in choices)
                     if unit.sheet and target and located:
                         shifted.append((cell, None))
-                elif any(choice and choice in "".join(result_cells) for choice in choices if len(choice) >= 4 or single):
-                    matched += len(compact(cell["value"]))  # 칸이 합쳐졌거나 줄바꿈이 다르다
+                elif here and not single and _appended(here, choices, row_values):
+                    missing.append((cell, here))  # 제자리 칸에 원본 값 + 원본에 없는 글('온습도계' → '온습도계37.4', '1.25bar' → '1.25mbar')
+                    used.add(position)
+                elif any(choice and choice in "".join(result_cells[max(0, position - 1):position + 2] if here else result_cells)
+                         for choice in choices if len(choice) >= 4 or single):
+                    matched += len(compact(cell["value"]))  # 칸이 합쳐졌거나 줄바꿈이 다르다(제자리 칸 앞뒤에서만: 다른 칸의 같은 글로 넘어가지 않게)
                 elif len(choices[0]) >= 4 and choices[0] in self.supplement_text:
                     matched += len(compact(cell["value"]))
                 else:
@@ -889,6 +1370,14 @@ class Verifier:
                     missing.append((cell, produced))
             if target:
                 last_line = target
+            added = self._added_cells(unit, line.row, result_cells, used, start_column, grid) \
+                if unit.sheet and located and target and not single and self._rows.get((unit.sheet, line.row)) else []
+            if added:
+                mapped_targets.add(target)
+                self._added_spot(unit, line, target, added)
+                row_spots += 1
+            if target:
+                mapped_targets.add(target)
             if not missing and not shifted:
                 continue
             row_spots += 1
@@ -913,10 +1402,127 @@ class Verifier:
             self.hidden_missing.append(unit.label)
             stats.update(source_chars=total, matched_chars=matched, coverage=round(matched / total, 4), state="hidden")
             return stats
+        if unit.sheet and located and unit.kind != "hidden":
+            self._sheet_extras(unit, unit_lines, mapped_targets, grid)
         stats["source_chars"], stats["matched_chars"] = total, matched
         stats["coverage"] = round(matched / total, 4) if total else None
         stats["spots"] = len(self.spots) - before
         return stats
+
+    def _added_cells(self, unit: SourceUnit, row: int, result_cells: list[str], used: set[int], start_column: int,
+                     grid: dict) -> list[tuple[str, str]]:
+        """원본 행에서 빈 칸인데 결과 칸에 값이 있는 곳: (칸 주소, 결과 값). 세로 병합(위 칸 값 반복)과 같은 행의 다른 원본 값은 뺀다."""
+        out = []
+        by_row = self._grid_rows(grid)
+        column, skipped = start_column, set(unit.skipped_cols)
+        for k, value in enumerate(result_cells):
+            while column in skipped:
+                column += 1
+            here, column = column, column + 1
+            if not value or k in used or grid.get((row, here)):
+                continue
+            if any(value in choices for column_, choices in by_row.get(row, ())):
+                continue  # 같은 행 다른 칸의 값(열 밀림은 다른 지점이 짚는다)
+            above = next((grid[(r, here)] for r in range(row - 1, max(0, row - 500), -1) if grid.get((r, here))), None)
+            if above and value in above:
+                continue  # 세로 병합: 파서는 이어지는 행마다 값을 반복한다
+            out.append((f"{column_letters(here)}{row}", value))
+        return out
+
+    def _grid_rows(self, grid: dict) -> dict:
+        key = id(grid)
+        if self._grid_index.get(key) is None:
+            rows: dict[int, list] = defaultdict(list)
+            for (r, c), choices in grid.items():
+                rows[r].append((c, choices))
+            self._grid_index = {key: rows}
+        return self._grid_index[key]
+
+    def _added_spot(self, unit: SourceUnit, line, target: int, added: list[tuple[str, str]]) -> None:
+        names = ", ".join(f"{cell} '{_clip(value, 0, 30)}'" for cell, value in added[:4]) + (f" 외 {len(added) - 4}칸" if len(added) > 4 else "")
+        self.spot(unit, "high" if any(_sensitive(value) or _verdict(value) for _, value in added) else "medium", "cell_added",
+                  f"{unit.label} {line.ref}: 원본에서 빈 칸인 {names}에 결과 값이 있습니다(원본에 없는 값).",
+                  ref=f"{unit.sheet}!{added[0][0]}", line=target, source=_clip(line.text), result=self.result_text(target, added[0][1]),
+                  result_hit=added[0][1], cell=added[0][0])
+
+    def _sheet_extras(self, unit: SourceUnit, region: list[int], mapped: set[int], grid: dict) -> None:
+        """시트 영역에서 원본 행과 맞추지 않은 결과 줄(차트 데이터 표·차트 제목·글상자 등)을 원본 차트·셀 값과 대조한다."""
+        if self._sheet_lines is None:  # 시트마다 한 번 세면 시트 수 × 행 수가 된다(1,000시트 통합문서)
+            self._sheet_lines = defaultdict(set)
+            for (sheet, _), entries in self._rows.items():
+                self._sheet_lines[sheet].update(t for t, _, _ in entries)
+            self._sheet_names = {value_key(u.sheet) for u in self.source.units if u.sheet}
+            self._charts = defaultdict(list)
+            for u in self.source.units:
+                if u.kind == "chart" and u.chart:
+                    self._charts[u.chart.get("host")].append(u.chart)
+        rows_here = self._sheet_lines[unit.sheet]
+        charts = self._charts.get(unit.sheet, [])
+        expected: dict[str, list[list[str]]] = {}  # 범주 → 계열 값 후보들
+        names: set[str] = set()
+        titles = {value_key(chart.get("title") or "") for chart in charts if chart.get("title")}
+        for chart in charts:
+            for series in chart.get("series") or []:
+                names.add(value_key(str(series.get("name") or "")))
+                cats = series.get("category_cache") or {}
+                cats = [cats.get(str(i), cats.get(i)) for i in range(len(series.get("values") or []))] if isinstance(cats, dict) and cats else \
+                    list(series.get("categories") or series.get("category_cells") or [])
+                cache = series.get("cache") or {}
+                for i, value in enumerate(series.get("values") or []):
+                    category = value_key(_value_text(cats[i])) if i < len(cats) and cats[i] not in (None, "") else str(i + 1)
+                    shown = [_value_text(value)] + ([str(cache.get(str(i), cache.get(i)))] if cache else [])
+                    expected.setdefault(category, []).append(shown)
+        source_text = None
+        sheets = self._sheet_names
+        for n in region:
+            if n in self._supplement or n in mapped:
+                continue  # 원본 행과 맞춘 줄(같은 행의 나머지 줄·차트 제목처럼 행 위치만 받은 줄은 여기서 본다)
+            raw = self.raw[n - 1]
+            plain = self.plain[n].strip()
+            if _CHART_KIND.match(plain) or (_HEADING.match(raw) and _CONSOLE_LABEL.match(plain)):
+                continue
+            plain = _CONSOLE_LABEL.sub("", plain).strip()
+            key = value_key(plain)
+            if not key or _SEPARATOR.match(raw):
+                continue
+            if source_text is None:
+                source_text = "".join(choice for choices in grid.values() for choice in choices)
+            if n in rows_here and not raw.lstrip().startswith("|") and key in source_text:
+                continue
+            if PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw or DESCRIPTION_MARK in raw:
+                continue
+            if key in titles or (_HEADING.match(raw) and key in sheets):
+                continue  # 차트 제목, 시트 이름 제목
+            if raw.lstrip().startswith("|"):
+                cells = _cells(raw)
+                filled = [cell for cell in cells if cell]
+                if not filled or all(cell in names for cell in filled):
+                    continue  # 차트 표 머리글(계열 이름)
+                category = cells[0]
+                if category in expected and charts:
+                    shown = cells[1:]
+                    wrong = [(value, options) for value, options in zip(shown, zip(*expected[category])) if value and not any(
+                        _same_value(value, option) for option in options)] if len(expected[category]) == 1 else [
+                        (value, options) for value, options in zip(shown, expected[category]) if value and not any(
+                            _same_value(value, option) for option in options)]
+                    if wrong:
+                        value, options = wrong[0]
+                        self.spot(unit, "high", "chart_table",
+                                  f"{unit.label}의 차트 데이터 표 '{category}' 행 값 '{value}'이(가) 원본 차트 값({', '.join(map(str, options[:2]))})과 다릅니다.",
+                                  ref=f"차트 표 {category}", line=n, source=f"원본 차트 {category} = {options[0]}", source_hit=str(options[0]),
+                                  result=self.result_text(n, value), result_hit=value)
+                    continue
+                if all(cell in source_text for cell in filled):
+                    continue  # 원본 셀 값(같은 표를 한 번 더 냄)
+                self.spot(unit, "high" if any(_sensitive(cell) for cell in filled) else "medium", "added",
+                          f"{unit.label} 결과 행 '{_clip(' | '.join(filled), 0, 60)}'은(는) 원본 셀·차트 값으로 설명되지 않습니다.",
+                          line=n, result=self.result_text(n), result_hit=filled[0])
+                continue
+            if key in source_text or any(key in value_key(line.text) for line in unit.lines):
+                continue
+            self.spot(unit, "high" if _sensitive(plain) else "medium", "added",
+                      f"{unit.label} 결과 줄 '{_clip(plain, 0, 60)}'은(는) 원본 셀·차트 제목으로 설명되지 않습니다.",
+                      line=n, result=self.result_text(n), result_hit=plain)
 
     def _check_chart(self, unit: SourceUnit) -> dict:
         stats = {"key": unit.key, "label": unit.label, "page": None, "sheet": unit.sheet, "kind": "chart", "note": unit.note,
@@ -1181,7 +1787,7 @@ class Verifier:
             row = rows.get(n)
             if row is None:
                 raw = self.raw[n - 1]
-                row = rows[n] = (compact(raw.replace("\\|", "")), _cells(raw))
+                row = rows[n] = (value_key(raw.replace("\\|", "")), _cells(raw))
             if anchor not in row[0]:
                 continue
             cells = row[1]

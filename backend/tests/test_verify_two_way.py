@@ -1,0 +1,221 @@
+"""자동 대조의 양방향 검사(결과에만 있는 글), 표 행 칸 대조, 심각도, 읽지 않은 그림, 메일 HTML 본문. 합성 입력만 쓴다."""
+from pathlib import Path
+
+import pytest
+
+from app.adapters import docling as docling_adapter
+from app import source_text as source_module
+from app.source_text import SourceLine, SourceText, SourceUnit, read_source
+from app.verify import verify
+from tests import edge_case_files as office
+
+
+def _unit(key, label, lines, page=None, kind="text"):
+    return SourceUnit(key=key, label=label, page=page, kind=kind,
+                      lines=[line if isinstance(line, SourceLine) else SourceLine(text=line, ref=f"{label} {i}줄")
+                             for i, line in enumerate(lines, 1)])
+
+
+def _row(*cells, ref="표 1 · 1행"):
+    return SourceLine(text=" | ".join(cells), ref=ref, columns=list(cells))
+
+
+def _spots(result):
+    return [(spot["kind"], spot["severity"], spot["line"]) for spot in result["spots"]]
+
+
+# ---------------------------------------------------------------- 결과에만 있는 글
+
+def test_a_verdict_prefixed_in_the_result_is_caught_although_the_source_line_is_inside_it():
+    """원본 줄이 결과 줄 안에 그대로 있어도('적합 기기' ⊂ '부적합 기기') 앞에 붙은 '부'가 원본으로 설명되지 않는다."""
+    source = SourceText("PDF", "test", [_unit("p1", "1쪽", ["적합 기기의 교정 표지를 바꾼다", "판정 결과 기록"], page=1)])
+    result = verify(source, "부적합 기기의 교정 표지를 바꾼다\n판정 결과 기록", [{"start_line": 1, "end_line": 2, "page": 1}], "docling", "PDF")
+    assert _spots(result) == [("added", "high", 1)]
+    assert "부적합" in result["spots"][0]["result_hit"] and "덧붙음" in result["spots"][0]["message"]
+    clean = verify(source, "적합 기기의 교정 표지를 바꾼다\n판정 결과 기록", [{"start_line": 1, "end_line": 2, "page": 1}], "docling", "PDF")
+    assert clean["spots"] == []
+
+
+def test_a_number_appended_to_a_line_is_caught_even_if_the_number_is_elsewhere_in_the_source():
+    source = SourceText("DOCX", "test", [_unit("body", "본문", ["온습도계를 점검한다", "기준 온도 37.4 ℃"])])
+    result = verify(source, "온습도계를 점검한다 37.4\n기준 온도 37.4 ℃", [], "docling", "DOCX")
+    assert _spots(result) == [("added", "high", 1)]
+
+
+def test_console_labels_and_list_numbers_are_not_extra_text():
+    source = SourceText("PPTX", "test", [_unit("p1", "슬라이드 1", ["검토 순서", "주요 지표 확인", "다음 회의 안건 NOTES-602"], page=1)])
+    markdown = "검토 순서\n1. 주요 지표 확인\n\n> 발표자 메모(슬라이드 1): 다음 회의 안건 NOTES-602"
+    assert verify(source, markdown, [{"start_line": 1, "end_line": 4, "page": 1}], "docling", "PPTX")["spots"] == []
+
+
+def test_text_moved_to_another_line_is_not_reported_as_extra():
+    """원본 한 줄(그림 대체 글 + 링크 글)이 결과에서 두 줄로 나뉘고 순서가 바뀌어도 결과에만 있는 글이 아니다."""
+    source = SourceText("HTM", "test", [_unit("body", "본문", ["공정 흐름도 관련 문서 7", "꼬리 문구 9"])])
+    markdown = "[관련 문서 7](http://example.invalid)\n\n공정 흐름도\n\n꼬리 문구 9"
+    assert verify(source, markdown, [], "docling", "HTM")["spots"] == []
+
+
+# ---------------------------------------------------------------- 한 줄 대조·심각도
+
+def test_a_changed_unit_is_not_hidden_by_the_same_unit_on_the_next_row():
+    """다음 행에도 '°C'가 있으면 예전에는 앞뒤 줄 낱말과 맞춰 'C → F'를 놓쳤다. 숫자 뒤 단위가 바뀌면 높음."""
+    rows = [["온도 기록계", "±0.4 °C", "계측실"], ["초저온 냉동고", "±1.0 °C", "교정연구소"], ["항온 배양기", "±0.5 °C", "계측실"]]
+    source = SourceText("DOCX", "test", [_unit("body", "본문", [_row(*row, ref=f"표 1 · {i}행") for i, row in enumerate(rows, 1)])])
+    lines = ["| " + " | ".join(row) + " |" for row in rows]
+    lines[1] = lines[1].replace("°C", "°F")
+    result = verify(source, "\n".join(lines), [], "docling", "DOCX")
+    assert _spots(result) == [("changed", "high", 2)]
+
+
+def test_verdict_and_unit_changes_in_text_are_high():
+    source = SourceText("DOCX", "test", [_unit("body", "본문", ["공급 압력은 재측정에서 2.6 bar로 확인되었다", "최종 판정은 PASS로 기록한다"])])
+    result = verify(source, "공급 압력은 재측정에서 2.6 mbar로 확인되었다\n최종 판정은 FAIL로 기록한다", [], "docling", "DOCX")
+    assert sorted(_spots(result)) == [("changed", "high", 1), ("changed", "high", 2)]
+
+
+def test_thousands_separators_are_the_same_number():
+    source = SourceText("DOCX", "test", [_unit("body", "본문", ["입자 수 1250 개/mL 이하", _row("이론단수", "≥ 2000", "주 피크")])])
+    result = verify(source, "입자 수 1,250 개/mL 이하\n\n| 이론단수 | ≥ 2,000 | 주 피크 |", [], "docling", "DOCX")
+    assert result["spots"] == []
+
+
+def test_unlocated_documents_count_against_the_whole_source():
+    """위치 없는 결과(메일·DOCX)는 결과 전체를 본다: 다른 단위에 같은 낱말이 있다고 바뀐 낱말을 넘기지 않는다."""
+    headers = _unit("headers", "메일 헤더", [_row("보낸 사람", "field@factory.example"), _row("받는 사람", "records@factory.example")])
+    files = _unit("attachments", "첨부 목록", [_row("1.1", "image/jpeg", "20.8 KB", "cid:photo@factory.example")])
+    source = SourceText("EML", "test", [headers, files])
+    markdown = ("| 항목 | 값 |\n|---|---|\n| 보낸 사람 | field@factory.example |\n| 받는 사람 | records@factoay.example |\n\n"
+                "| 위치 | 형식 | 크기 | 연결 |\n|---|---|---|---|\n| 1.1 | image/jpeg | 20.8 KB | cid:photo@factory.example |")
+    result = verify(source, markdown, [], "python-eml", "EML")
+    assert [(kind, line) for kind, _, line in _spots(result)] == [("changed", 4)]
+
+
+# ---------------------------------------------------------------- 표 행(칸) 대조
+
+def test_swapped_cells_in_a_document_table_are_reported():
+    source = SourceText("DOCX", "test", [_unit("body", "본문", [_row("전도도계", "EQ-CND-02", "12개월", "±0.5 µS/cm")])])
+    result = verify(source, "| 전도도계 | ±0.5 µS/cm | 12개월 | EQ-CND-02 |", [], "docling", "DOCX")
+    assert _spots(result) == [("cell_swapped", "high", 1)]
+    assert "자리가 바뀐 칸" in result["spots"][0]["message"]
+
+
+def test_a_dropped_row_is_missing_where_it_should_be_not_paired_with_a_lookalike_row():
+    rows = [("1", "탱크부", "탱크 맨홀", "SUS316L", "25"), ("4", "탱크부", "도어 가스켓", "PTFE", "16"),
+            ("6", "탱크부", "탱크 천장", "SUS316L", "25"), ("15", "배관부", "분기 배관", "SUS316L", "25")]
+    source = SourceText("DOCX", "test", [_unit("body", "본문", [_row(*row, ref=f"표 1 · {i}행") for i, row in enumerate(rows, 1)])])
+    kept = [row for row in rows if row[0] != "6"]
+    result = verify(source, "\n".join("| " + " | ".join(row) + " |" for row in kept), [], "docling", "DOCX")
+    assert [(spot["kind"], spot["line"], spot["result_role"]) for spot in result["spots"]] == [("missing", 2, "before")]
+
+
+def test_docx_vertically_merged_cells_repeat_like_the_parser():
+    body = office.table([[office.cell(office.para(office.run("보관")), vmerge="restart"), office.cell(office.para(office.run("온도 -70℃")))],
+                         [office.cell(office.para(""), vmerge="continue"), office.cell(office.para(office.run("습도 ≤ 30%")))]], 2)
+    path = Path(pytest.importorskip("tempfile").mkdtemp()) / "병합.docx"
+    path.write_bytes(office.docx(body))
+    source = read_source(path, "DOCX", None)
+    assert [line.columns for line in source.units[0].lines] == [["보관", "온도 -70℃"], ["보관", "습도 ≤ 30%"]]
+
+
+def test_html_rowspan_cells_repeat_like_the_parser_and_colspan_stays_once(tmp_path):
+    path = tmp_path / "병합.html"
+    path.write_text("<table><tr><td rowspan=3>A</td><td rowspan=2>B</td><td>c1</td></tr><tr><td>c2</td></tr>"
+                    "<tr><td colspan=2>넓음</td></tr><tr><td>x</td><td rowspan=2 colspan=2>Z</td></tr><tr><td>y</td></tr></table>",
+                    encoding="utf-8")
+    source = read_source(path, "HTML", None)
+    assert [line.columns for line in source.units[0].lines] == [["A", "B", "c1"], ["A", "B", "c2"], ["A", "넓음"], ["x", "Z"], ["y", "Z"]]
+
+
+# ---------------------------------------------------------------- XLSX
+
+def _sheet(rows, name="기록"):
+    lines = [SourceLine(text=" · ".join(f"{c} {v}" for c, v in cells), ref=f"{n}행", row=n,
+                        cells=[{"cell": c, "value": v, "alts": []} for c, v in cells]) for n, cells in rows]
+    return SourceUnit(key=f"sheet:{name}", label=f"시트 {name}", sheet=name, lines=lines)
+
+
+def test_text_appended_to_a_cell_value_is_not_a_merged_cell():
+    sheet = _sheet([(2, [("A2", "EQ-TH-08"), ("B2", "온습도계")]), (3, [("A3", "PX-06"), ("B3", "1.25 bar")])])
+    markdown = "## 시트: 기록\n| EQ-TH-08 | 온습도계 37.4 |\n| PX-06 | 1.25 mbar |"
+    locations = [{"start_line": 2, "end_line": 2, "sheet": "기록", "row": 2}, {"start_line": 3, "end_line": 3, "sheet": "기록", "row": 3}]
+    result = verify(SourceText("XLSX", "test", [sheet]), markdown, locations, "docling", "XLSX")
+    assert sorted((s["kind"], s["cell"]) for s in result["spots"]) == [("cell_changed", "B2"), ("cell_changed", "B3")]
+    merged = verify(SourceText("XLSX", "test", [_sheet([(2, [("A2", "EQ-TH-08"), ("B2", "온습도계"), ("C2", "37.4")])])]),
+                    "## 시트: 기록\n| EQ-TH-08 | 온습도계 37.4 |", locations[:1], "docling", "XLSX")
+    assert merged["spots"] == []  # 옆 칸 값이 합쳐진 것은 원본으로 설명된다
+
+
+def test_values_in_cells_that_are_empty_in_the_source_are_added_unless_vertically_merged():
+    sheet = _sheet([(2, [("A2", "구간 1"), ("B2", "17")]), (3, [("B3", "18")])])
+    locations = [{"start_line": 2, "end_line": 2, "sheet": "기록", "row": 2}, {"start_line": 3, "end_line": 3, "sheet": "기록", "row": 3}]
+    repeated = verify(SourceText("XLSX", "test", [sheet]), "## 시트: 기록\n| 구간 1 | 17 |\n| 구간 1 | 18 |", locations, "docling", "XLSX")
+    assert repeated["spots"] == []  # 세로 병합: 파서는 이어지는 행마다 값을 반복한다
+    invented = verify(SourceText("XLSX", "test", [sheet]), "## 시트: 기록\n| 구간 1 | 17 |\n| 구간 9 | 18 |", locations, "docling", "XLSX")
+    assert [(s["kind"], s["cell"]) for s in invented["spots"]] == [("cell_added", "A3")]
+
+
+def test_chart_data_table_values_are_compared_with_the_chart():
+    sheet = _sheet([(1, [("A1", "시험번호"), ("B1", "함량")]), (2, [("A2", "RMQ-1"), ("B2", "99.2")]), (3, [("A3", "RMQ-2"), ("B3", "99.6")])], "차트")
+    chart = SourceUnit(key="chart:c1", label="차트 c1", kind="chart", chart={
+        "title": "함량 추이", "host": "차트", "series": [{"name": "함량", "values": [99.2, 99.6], "categories": ["RMQ-1", "RMQ-2"], "cache": None,
+                                                         "cells": ["B2", "B3"], "sheet": "차트", "resolved": True, "points_total": 2}]})
+    table = ["## 시트: 차트", "| 시험번호 | 함량 |", "|---|---|", "| RMQ-1 | 99.2 |", "| RMQ-2 | 99.6 |", "", "함량 추이", "", "<!-- image -->", "",
+             "Line chart", "", "|  | 함량 |", "|---|---|", "| RMQ-1 | 99.2 |", "| RMQ-2 | 99.6 |"]
+    locations = [{"start_line": 2, "end_line": 2, "sheet": "차트", "row": 1}, {"start_line": 4, "end_line": 4, "sheet": "차트", "row": 2},
+                 {"start_line": 5, "end_line": 5, "sheet": "차트", "row": 3}, {"start_line": 7, "end_line": 16, "sheet": "차트"}]
+    source = SourceText("XLSX", "test", [sheet, chart])
+    clean = verify(source, "\n".join(table), locations, "docling", "XLSX")
+    assert [s["kind"] for s in clean["spots"]] == [], clean["spots"]
+    changed = table[:]
+    changed[15] = "| RMQ-2 | 96.6 |"
+    changed[6] = "함량 츄이"
+    result = verify(source, "\n".join(changed), locations, "docling", "XLSX")
+    assert sorted((s["kind"], s["line"]) for s in result["spots"]) == [("added", 7), ("chart_table", 16)]
+
+
+# ---------------------------------------------------------------- 읽지 않은 그림
+
+def test_pictures_without_ocr_go_to_a_person_but_charts_and_ocr_results_do_not():
+    source = SourceText("DOCX", "test", [_unit("body", "본문", ["점검 구역은 B동 3층이다"])])
+    pictured = verify(source, "점검 구역은 B동 3층이다\n\n<!-- image -->", [], "docling", "DOCX")
+    assert _spots(pictured) == [("image_unread", "medium", 3)]
+    chart = verify(source, "점검 구역은 B동 3층이다\n\n<!-- image -->\n\nBar chart\n\n| | 값 |\n|---|---|", [], "docling", "DOCX")
+    assert [s["kind"] for s in chart["spots"]] != ["image_unread"]
+    read = verify(source, "점검 구역은 B동 3층이다\n\n<!-- image -->\n\n<!-- docops:supplement -->\n## 보충 추출\n\n- [그림 OCR · 본문] 1,240개",
+                  [], "docling", "DOCX")
+    assert [s["kind"] for s in read["spots"]] == ["image_ocr"]
+
+
+def test_big_pdf_pictures_without_ocr_are_flagged_per_page():
+    page = _unit("p1", "1쪽", ["사진 대지", "Survey ticket PH-888"], page=1)
+    page.pictures = 2
+    source = SourceText("PDF", "test", [page])
+    result = verify(source, "사진 대지\nSurvey ticket PH-888", [{"start_line": 1, "end_line": 2, "page": 1}], "pdf-text", "PDF",
+                    {"kind": "pdf", "picture_ocr": {}})
+    assert [(s["kind"], s["page"]) for s in result["spots"]] == [("image_unread", 1)]
+    assert "큰 그림 2개" in result["spots"][0]["message"]
+    read = verify(source, "사진 대지\nSurvey ticket PH-888", [{"start_line": 1, "end_line": 2, "page": 1}], "pdf-text", "PDF",
+                  {"kind": "pdf", "picture_ocr": {"1": [{"bbox": [0, 0, 1, 1], "text": ""}]}})
+    assert read["spots"] == []
+
+
+def test_source_and_parser_use_the_same_big_picture_share():
+    assert source_module.PICTURE_SHARE == docling_adapter.PICTURE_SHARE
+
+
+# ---------------------------------------------------------------- 메일
+
+def test_text_only_in_the_html_alternative_of_a_mail_is_reported(tmp_path):
+    from email.message import EmailMessage
+    message = EmailMessage()
+    message["From"], message["To"], message["Subject"] = "qc@example.com", "qa@example.com", "점검 결과"
+    message.set_content("점검 결과를 공유합니다.\n압력 17 bar")
+    message.add_alternative("<p>점검 결과를 공유합니다.</p><p>압력 17 bar</p><table><tr><td>EQ-PUMP-P2</td><td>조사 중</td></tr></table>",
+                            subtype="html")
+    path = tmp_path / "점검.eml"
+    path.write_bytes(bytes(message))
+    source = read_source(path, "EML", None)
+    alternative = next(unit for unit in source.units if unit.kind == "alternative")
+    assert [line.text for line in alternative.lines] == ["EQ-PUMP-P2", "조사 중"]
+    headers = next(unit for unit in source.units if unit.key == "headers")
+    assert ["보낸 사람", "qc@example.com"] in [line.columns for line in headers.lines]

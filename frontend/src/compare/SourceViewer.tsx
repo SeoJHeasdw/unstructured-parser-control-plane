@@ -224,7 +224,7 @@ export class SourceErrorBoundary extends Component<{ children: ReactNode }, { fa
   }
 }
 
-const UNIT_KIND: Record<string, string> = { hidden: '숨김', scan: '글자 층 없음', garbled: '글자 깨짐', empty: '빈 단위', hidden_text: '숨은 글자 층', chart: '차트' };
+const UNIT_KIND: Record<string, string> = { hidden: '숨김', scan: '글자 층 없음', garbled: '글자 깨짐', empty: '빈 단위', hidden_text: '숨은 글자 층', chart: '차트', alternative: '결과에 없는 HTML 본문' };
 const TEXT_VIEW_LINES = 3000;
 
 /** 화면에 그리지 못하는 형식(메일·HTML 등)의 원본 보기: 서버가 파서와 별개로 읽은 원본 글자를 단위별로 보인다. */

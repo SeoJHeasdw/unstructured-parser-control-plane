@@ -41,7 +41,11 @@ def test_plain_body_is_chosen_once_attachments_are_listed_and_nested_mail_is_add
     assert parsed.evidence == {"kind": "eml", "bodies": 2, "attachments": 1, "nested": 1, "inline_images": 0}
     assert parsed.warnings[0].startswith("첨부 1개:")
     result = verify(read_source(path, "EML", settings), text, [], parsed.parser, "EML", parsed.evidence)
-    assert result["spots"] == [] and result["summary"]["coverage"] == 1.0
+    # 텍스트 본문과 함께 온 HTML 본문에만 'pH 6.1'이 있다: 메일 프로그램이 보여 주는 HTML의 글이 결과에 없으므로 사람이 본다.
+    assert [(spot["kind"], spot["severity"]) for spot in result["spots"]] == [("alternative_only", "high")]
+    assert "pH" in result["spots"][0]["message"] and "6.1" in result["spots"][0]["message"]
+    body = next(u for u in result["units"] if u["key"] == "body")
+    assert body["coverage"] == 1.0
 
 
 def test_html_only_body_keeps_tables_and_drops_scripts(tmp_path):

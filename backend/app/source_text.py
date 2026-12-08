@@ -49,6 +49,7 @@ class SourceLine:
     row: int | None = None        # XLSX·CSV 원본 행 번호
     cells: list[dict] | None = None  # XLSX·CSV: [{'cell': 'B5', 'value': '0.5', 'alts': ['50%']}]
     furniture: bool | None = None  # 파서가 본문에서 빼는 줄(PPTX 꼬리말·날짜·슬라이드 번호 자리표시자)
+    columns: list[str] | None = None  # 글 문서의 표 행(DOCX·PPTX·HTML 표, 메일 헤더·첨부 목록): 칸마다 글. text는 ' | '로 이은 것
 
 
 @dataclass
@@ -66,6 +67,8 @@ class SourceUnit:
     chart: dict | None = None
     # XLSX·XLSM: 실행 정책으로 결과에서 뺀 숨긴 열(1부터). 결과 표의 칸 위치는 이 열들만큼 앞당겨진다.
     skipped_cols: list[int] = field(default_factory=list)
+    # PDF: 쪽 넓이의 10% 이상인 그림 수(파서가 OCR 대상으로 고르는 기준과 같음). 그림 속 글자는 글자 층에 없다.
+    pictures: int = 0
 
     @property
     def chars(self) -> int:
@@ -148,11 +151,20 @@ class _Budget:
 
 # ---------------------------------------------------------------- PDF
 
+PICTURE_SHARE = 0.10  # 파서(adapters.docling.PICTURE_SHARE)와 같은 기준: 쪽 넓이의 10% 이상인 그림
+
+
+def _box_area(box) -> float:
+    left, bottom, right, top = box
+    return max(0.0, right - left) * max(0.0, top - bottom)
+
+
 def _pdf(path, budget: _Budget) -> SourceText:
     try:
         import pypdfium2 as pdfium
     except ImportError as exc:
         raise SourceUnavailable("PDF 글자 층을 읽을 구성 요소(pypdfium2)가 없습니다. setup을 --lite 없이 실행해 주세요.") from exc
+    import pypdfium2.raw as pdfium_raw
     from app.pdf_forms import form_lines
     from app.pdf_layers import PDFIUM, observe, visible_text
     units: list[SourceUnit] = []
@@ -172,11 +184,14 @@ def _pdf(path, budget: _Budget) -> SourceText:
                     layers = observe(page, textpage)
                     shown, cut = visible_text(page, textpage, layers)  # 파서와 같은 기준: CropBox 밖·가린 글자는 화면에 없다
                     text = _clean(shown)
+                    width, height = page.get_size()
+                    big = sum(1 for image in page.get_objects(filter=[pdfium_raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)
+                              if _box_area(image.get_bounds()) >= PICTURE_SHARE * width * height)
                 finally:
                     textpage.close()
                     page.close()
                 number = index + 1
-                unit = SourceUnit(key=f"p{number}", label=f"{number}쪽", page=number)
+                unit = SourceUnit(key=f"p{number}", label=f"{number}쪽", page=number, pictures=big)
                 if cut:
                     unit.note = "화면에 보이지 않는 글자(" + ", ".join(
                         f"{'가린 글자' if reason == 'covered' else 'CropBox 밖'} '{value[:40]}'" for reason, value in cut.items()) + ")는 대조에서 뺌"
@@ -215,10 +230,10 @@ class _DocxLines(_Docx):
         super().__init__(archive, Inventory("DOCX"), part)
         self.lines, self.budget, self.prefix = lines, budget, prefix
 
-    def emit(self, text: str, ref: str) -> None:
+    def emit(self, text: str, ref: str, columns: list[str] | None = None) -> None:
         text = _clean(text).strip("\n")
         if text.strip() and self.budget.take(text):
-            self.lines.append(SourceLine(text=text, ref=ref))
+            self.lines.append(SourceLine(text=text, ref=ref, columns=[_clean(c) for c in columns] if columns is not None else None))
 
     def paragraph(self, el, st):
         if st.get("inside"):
@@ -237,15 +252,29 @@ class _DocxLines(_Docx):
             return
         self.tables += 1
         name = f"{self.prefix}표 {self.tables}"
+        above: dict[int, str] = {}  # 격자 열 → 세로 병합을 시작한 칸의 글(파서처럼 이어지는 행마다 반복)
         for row_index, tr in enumerate(el.findall(q("w", "tr")), start=1):
             cells = []
+            column = 0
             for tc in tr.findall(q("w", "tc")):
+                props = tc.find(q("w", "tcPr"))
+                grid = props.find(q("w", "gridSpan")) if props is not None else None
+                span = int(grid.get(q("w", "val"), "1")) if grid is not None and grid.get(q("w", "val"), "1").isdigit() else 1
+                merge = props.find(q("w", "vMerge")) if props is not None else None
                 out: list[str] = []
                 for child in tc:
                     self.walk(child, {**st, "inside": True, "loc": f"{name} {row_index}행", "out": out})
-                cells.append(" ".join(t.strip() for t in out if t.strip()))
+                value = " ".join(t.strip() for t in out if t.strip())
+                if merge is not None and merge.get(q("w", "val")) != "restart" and not value:
+                    value = above.get(column, "")
+                elif merge is not None:
+                    above[column] = value
+                else:
+                    above.pop(column, None)
+                cells.append(value)
+                column += max(1, span)
             if any(cells):
-                self.emit(" | ".join(cells), f"{name} · {row_index}행")
+                self.emit(" | ".join(cells), f"{name} · {row_index}행", cells)
 
     def textbox(self, el, st):
         loc = f"{st.get('loc') or self.prefix + '본문'} 글상자"
@@ -368,12 +397,19 @@ def _shapes(tree, lines: list[SourceLine], prefix: str, budget: _Budget, counter
             if table is None:
                 continue
             counter[0] += 1
+            above: dict[int, str] = {}  # 열 → 세로 병합을 시작한 칸의 글(파서처럼 이어지는 행마다 반복)
             for row_index, tr in enumerate(table.findall(q("a", "tr")), start=1):
-                cells = [" ".join(t.strip() for t in _text_body(tc.find(q("a", "txBody"))) if t.strip())
-                         for tc in tr.findall(q("a", "tc"))]
+                cells = []
+                for column, tc in enumerate(tr.findall(q("a", "tc"))):
+                    value = " ".join(t.strip() for t in _text_body(tc.find(q("a", "txBody"))) if t.strip())
+                    if tc.get("vMerge") in ("1", "true") and not value:
+                        value = above.get(column, "")
+                    else:
+                        above[column] = value
+                    cells.append(value)
                 text = _clean(" | ".join(cells))
                 if any(cells) and budget.take(text):
-                    lines.append(SourceLine(text=text, ref=f"{prefix} · 표 {counter[0]} {row_index}행"))
+                    lines.append(SourceLine(text=text, ref=f"{prefix} · 표 {counter[0]} {row_index}행", columns=[_clean(c) for c in cells]))
 
 
 def _pptx(path, budget: _Budget) -> SourceText:
@@ -410,9 +446,9 @@ def _pptx(path, budget: _Budget) -> SourceText:
                     f"'{' '.join(shape['text'])[:40]}'" for shape in covered[:3])
             if tree is not None:
                 _shapes(tree, unit.lines, f"슬라이드 {number}", budget, [0], frozenset(shape["id"] for shape in covered))
-            for line in chart_lines(archive, slide):  # 차트 숫자는 차트 부분의 캐시에 있다(파서도 차트 표로 읽는다)
+            for line, columns in chart_lines(archive, slide):  # 차트 숫자는 차트 부분의 캐시에 있다(파서도 차트 표로 읽는다)
                 if budget.take(line):
-                    unit.lines.append(SourceLine(text=line, ref=f"슬라이드 {number} · 차트"))
+                    unit.lines.append(SourceLine(text=line, ref=f"슬라이드 {number} · 차트", columns=columns))
             slide_rels = _rels(archive, slide)
             notes_part = next((target for target in slide_rels.values() if "notesSlide" in target), None)
             notes = _part(archive, notes_part) if notes_part else None
@@ -689,9 +725,13 @@ def _text(path, fmt: str, settings, budget: _Budget, dialect: dict | None = None
             else:
                 raise SourceUnavailable("CSV 원본의 따옴표·구분자를 읽을 수 없습니다.") from exc
     else:
+        table_row = re.compile(r"^\s*\|.*\|\s*$")
         for number, line in enumerate(_clean(text).split("\n"), start=1):
             if line.strip():
-                unit.lines.append(SourceLine(text=line.rstrip(), ref=f"{number}줄"))
+                columns = None
+                if fmt == "MD" and table_row.match(line) and not re.fullmatch(r"[\s|:\-]+", line):
+                    columns = [part.strip() for part in re.split(r"(?<!\\)\|", line.strip())[1:-1]]  # Markdown 표 행의 칸
+                unit.lines.append(SourceLine(text=line.rstrip(), ref=f"{number}줄", columns=columns))
     method = "원본 텍스트(파서와 같은 인코딩 판별)" + (", CSV 칸" if fmt == "CSV" else "")
     if fmt == "CSV":
         method = f"원본 CSV 레코드({encoding}, 구분자 {_delimiter_name(used['delimiter'])}" + (", 실행에 기록된 계약" if used["from_run"] else "") + ")"
@@ -705,15 +745,29 @@ def _eml(path, budget: _Budget) -> SourceText:
     import email.policy
     import html as html_lib
     message = email.message_from_bytes(path.read_bytes(), policy=email.policy.default)
+    from app.adapters.eml import _HEADERS, MAX_DEPTH, _attached_mail, _human, _referenced  # 결과의 헤더·첨부 표와 같은 표기·분류로 대조한다
     headers = SourceUnit(key="headers", label="메일 헤더")
     body = SourceUnit(key="body", label="본문")
     files = SourceUnit(key="attachments", label="첨부 목록")
+    alternative = SourceUnit(key="alternative", label="표시하지 않은 HTML 본문", kind="alternative",
+                             note="텍스트 본문을 결과로 냈을 때 같은 메일의 HTML 본문에만 있는 글(메일 프로그램은 보통 HTML을 보여 줌)")
+
+    def row(columns: list[str], ref: str) -> SourceLine | None:
+        columns = [_clean(" ".join(str(value).split())) for value in columns]
+        text = " | ".join(columns)
+        return SourceLine(text=text, ref=ref, columns=columns) if budget.take(text) else None
+
     def header_lines(part, address: str) -> None:
-        for key in ("subject", "from", "to", "cc", "date"):
+        where = "" if address == "1" else f"첨부 메일 {address} "
+        if part.get("subject"):
+            value = _clean(" ".join(str(part.get("subject")).split()))
+            if budget.take(value):
+                headers.lines.append(SourceLine(text=value, ref=f"{where}subject"))
+        for key, label in _HEADERS:
             if part.get(key):
-                value = _clean(" ".join(str(part.get(key)).split()))
-                if budget.take(value):
-                    headers.lines.append(SourceLine(text=value, ref=key if address == "1" else f"첨부 메일 {address} {key}"))
+                line = row([label, str(part.get(key))], f"{where}{key}")
+                if line:
+                    headers.lines.append(line)
 
     header_lines(message, "1")
 
@@ -724,8 +778,8 @@ def _eml(path, budget: _Budget) -> SourceText:
             value = (part.get_payload(decode=True) or b"").decode(part.get_content_charset() or "utf-8", "replace")
         return value if isinstance(value, str) else ""
 
-    from app.adapters.eml import MAX_DEPTH, _attached_mail, _human, _referenced  # 결과의 첨부 목록과 같은 표기·분류로 대조한다
     unread: list[str] = []
+    hidden_html: list[tuple[str, str, str]] = []  # (위치, 표시하지 않은 HTML 글, 대신 표시한 텍스트 본문)
 
     def nested(inner, address: str, depth: int) -> None:
         files.lines.append(SourceLine(text=f"첨부 메일 (위치 {address}): {' '.join(str(inner.get('subject') or '(제목 없음)').split())}",
@@ -750,6 +804,10 @@ def _eml(path, budget: _Budget) -> SourceText:
             if ctype == "multipart/alternative":
                 plain = [c for c in children if c.get_content_type() == "text/plain" and text_of(c).strip()]
                 chosen = (plain[:1] or [c for c in children if c.get_content_type() == "text/html"][:1] or [None])[0]
+                if shown and plain:
+                    for index, child in enumerate(children, start=1):
+                        if child.get_content_type() == "text/html":
+                            hidden_html.append((f"{address}.{index}", text_of(child), text_of(chosen)))
             for index, child in enumerate(children, start=1):
                 # 대표 본문이 아닌 표현도 그림·첨부는 센다(글은 읽지 않는다)
                 walk(child, f"{address}.{index}", shown if chosen is None else shown and child is chosen, referenced, depth)
@@ -764,16 +822,21 @@ def _eml(path, budget: _Budget) -> SourceText:
                 ctype.startswith("image/") and cid and cid.lower() in referenced):  # 본문이 cid:로 참조한 그림은 본문 그림
             payload = part.get_payload(decode=True)
             size = len(payload) if isinstance(payload, (bytes, bytearray)) else 0
-            line = f"{part.get_filename() or f'이름 없는 첨부 {address}'} {ctype} {_human(size)} {address}"
-            if budget.take(line):
-                files.lines.append(SourceLine(text=line, ref=f"첨부 {address}"))
+            line = row([part.get_filename() or f"이름 없는 첨부 {address}", ctype, _human(size), address], f"첨부 {address}")
+            if line:
+                files.lines.append(line)
             return
         if ctype.startswith("image/"):
             payload = part.get_payload(decode=True)
             size = len(payload) if isinstance(payload, (bytes, bytearray)) else 0
-            line = f"{address} {ctype} {_human(size)}" + (f" cid:{cid}" if cid else "")
-            if budget.take(line):
-                files.lines.append(SourceLine(text=line, ref=f"본문 그림 {address}"))
+            link = f"cid:{cid}" if cid else "—"
+            if cid and cid.lower() in referenced and part.get_filename():
+                link += f" · 이름 {part.get_filename()}"
+            if cid and cid.lower() not in referenced:
+                link += " · 본문에서 참조 안 함"
+            line = row([address, ctype, _human(size), link, "표시한 본문" if shown else "표시하지 않은 대체 본문(HTML 등)"], f"본문 그림 {address}")
+            if line:
+                files.lines.append(line)
             return
         if ctype in ("text/plain", "text/html") and not shown:
             return
@@ -787,7 +850,14 @@ def _eml(path, budget: _Budget) -> SourceText:
                     body.lines.append(SourceLine(text=" ".join(line.split()), ref=f"본문 {address} {number}줄"))
 
     walk(message, "1", referenced=_referenced(message))
-    units = [unit for unit in (headers, body, files) if unit.lines] or [body]
+    for address, html_body, plain_body in hidden_html:
+        shown_text = "".join(plain_body.split())
+        html_lines = html_lib.unescape(re.sub(r"<[^>]+>", "\n", re.sub(r"<(script|style|head)\b.*?</\1\s*>", " ", html_body, flags=re.S | re.I)))
+        for number, line in enumerate(_clean(html_lines).split("\n"), start=1):
+            text = " ".join(line.split())
+            if len("".join(text.split())) >= 2 and "".join(text.split()) not in shown_text and budget.take(text):
+                alternative.lines.append(SourceLine(text=text, ref=f"HTML 본문 {address} {number}줄"))
+    units = [unit for unit in (headers, body, files, alternative) if unit.lines] or [body]
     return SourceText("EML", "메일 MIME 직접 읽기(헤더·글 본문·첨부 이름, 파서의 HTML 변환과 별개)", units, [], budget.truncated, layer="mime_parts",
                       unread=unread)
 
@@ -795,6 +865,13 @@ def _eml(path, budget: _Budget) -> SourceText:
 # ---------------------------------------------------------------- HTM·HTML·MHT
 
 _HIDDEN_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
+
+
+def _span(value) -> int:
+    try:
+        return min(max(int(str(value).strip()), 1), 1000)
+    except (TypeError, ValueError):
+        return 1
 
 
 class _HtmlLines(HTMLParser):
@@ -818,6 +895,9 @@ class _HtmlLines(HTMLParser):
         self.row: list[str] | None = None
         self.cell: list[str] | None = None
         self.row_number = 0
+        self.column = 0
+        self.span = (1, 1)
+        self.carry: dict[int, list] = {}  # 세로 병합: 열 → [남은 행, 글, 가로 칸 수]
 
     def _flush(self) -> None:
         text = "".join(self.block)
@@ -831,17 +911,41 @@ class _HtmlLines(HTMLParser):
             if self.budget.take(row):
                 self.lines.append(SourceLine(text=row, ref=f"문단 {self.paragraphs}"))
 
+    def _carried(self, row_end: bool) -> None:
+        """위 행에서 내려온 세로 병합 칸을 파서처럼 이 행에도 되풀이한다."""
+        while True:
+            while self.column in self.carry:
+                left, text, width = self.carry[self.column]
+                self.row.append(text)
+                if left > 1:
+                    self.carry[self.column][0] = left - 1
+                else:
+                    del self.carry[self.column]
+                self.column += width
+            later = [column for column in self.carry if column > self.column] if row_end else []
+            if not later:
+                return
+            self.column = min(later)
+
     def _close_cell(self) -> None:
         if self.cell is not None and self.row is not None:
-            self.row.append(" ".join("".join(self.cell).split()))
+            self._carried(False)
+            text = " ".join("".join(self.cell).split())
+            self.row.append(text)
+            rows, width = self.span
+            if rows > 1:
+                self.carry[self.column] = [rows - 1, text, width]
+            self.column += width
         self.cell = None
 
     def _close_row(self) -> None:
         self._close_cell()
+        if self.row is not None:
+            self._carried(True)
         if self.row is not None and any(self.row):
             text = _clean(" | ".join(self.row))
             if self.budget.take(text):
-                self.lines.append(SourceLine(text=text, ref=f"표 {self.tables} · {self.row_number}행"))
+                self.lines.append(SourceLine(text=text, ref=f"표 {self.tables} · {self.row_number}행", columns=[_clean(c) for c in self.row]))
         self.row = None
 
     def handle_starttag(self, tag, attrs):
@@ -865,17 +969,19 @@ class _HtmlLines(HTMLParser):
                 self._flush()
                 self.tables += 1
                 self.row_number = 0
+                self.carry = {}
             self.depth += 1
             return
         if self.depth == 1 and tag == "tr":
             self._close_row()
-            self.row, self.row_number = [], self.row_number + 1
+            self.row, self.row_number, self.column = [], self.row_number + 1, 0
             return
         if self.depth == 1 and tag in ("td", "th"):
             self._close_cell()
             if self.row is None:
-                self.row, self.row_number = [], self.row_number + 1
+                self.row, self.row_number, self.column = [], self.row_number + 1, 0
             self.cell = []
+            self.span = (_span(values.get("rowspan")), _span(values.get("colspan")))
             return
         if self.depth:
             if self.cell is not None and (tag == "br" or tag in self._BLOCK):

@@ -165,8 +165,8 @@ def test_in_cell_checkbox_values_become_marks(client):
     bag = ('<?xml version="1.0" encoding="UTF-8"?><xfpb:FeaturePropertyBags xmlns:xfpb="http://schemas.microsoft.com/office/spreadsheetml/2022/featurepropertybag">'
            '<xfpb:bag type="Checkbox"/></xfpb:FeaturePropertyBags>')
     data = _patch(data, {"xl/styles.xml": styles, "xl/featurePropertyBag/featurePropertyBag.xml": bag,
-                         "xl/worksheets/sheet1.xml": ('<row r="2">', '<row r="2"><c r="B2" s="1" t="b"><v>1</v></c>')})
-    data = _patch(data, {"xl/worksheets/sheet1.xml": ('<row r="3">', '<row r="3"><c r="B3" s="1" t="b"><v>0</v></c>')})
+                         "xl/worksheets/sheet1.xml": ('<c r="A2" t="s"><v>2</v></c>', '<c r="A2" t="s"><v>2</v></c><c r="B2" s="1" t="b"><v>1</v></c>')})
+    data = _patch(data, {"xl/worksheets/sheet1.xml": ('<c r="A3" t="s"><v>3</v></c>', '<c r="A3" t="s"><v>3</v></c><c r="B3" s="1" t="b"><v>0</v></c>')})
     result, _, report = _parse(client, "확인란.xlsx", data)
     lines = [" ".join(line.split()) for line in result["markdown"].split("\n")]
     assert any(line.startswith("| 로그 보관 | ☑") for line in lines) and any(line.startswith("| 외부 반출 | ☐") for line in lines), lines
@@ -448,7 +448,8 @@ def test_pptx_covered_text_is_removed_by_shape_not_by_matching_text(client, tmp_
     result, stored, report = _parse(client, f"{cover}.pptx", data)
     assert result["markdown"].count("PASS") == shown, result["markdown"]
     assert ((stored["evidence"] or {}).get("covered") or []) == ([{"slide": 1, "text": "PASS"}] if shown == 1 else [])
-    assert report["spots_total"] == 0, report["spots"]
+    # 덮개 그림 자체는 OCR을 붙이지 않아 '읽지 않은 그림'으로 사람에게 간다. 가린 글은 의심점이 아니다.
+    assert {spot["kind"] for spot in report["spots"]} <= {"image_unread"}, report["spots"]
     path = tmp_path / f"{cover}.pptx"
     path.write_bytes(data)
     assert sum(line.text.count("PASS") for line in read_source(path, "PPTX", Settings(runtime_dir=tmp_path / "rt")).units[0].lines) == shown

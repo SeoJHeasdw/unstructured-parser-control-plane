@@ -3,6 +3,7 @@
   backend/.venv/bin/python scripts/qc-eval/measure.py <말뭉치 폴더>... [--out 보고서.json] [--models <PDF 모델 폴더>] [--cache 파싱.pickle]
 
 --cache: 파싱 결과와 원본 글자를 저장해 두고 다음부터는 대조만 다시 돌린다(대조 규칙을 고치며 반복 측정할 때).
+--reread-source: 캐시의 파싱 결과는 그대로 두고 원본 글자만 다시 읽는다(source_text.py를 고쳤을 때).
 
 1) 깨끗한 결과: 실제 서비스 경로로 파싱·대조한 의심 지점(종류·심각도)을 문서마다 모은다. 사람이 하나씩 진짜 오류인지 본다.
 2) 심은 오류: 성공한 결과의 한 줄에 실제로 생길 법한 오류를 하나씩 넣고 대조를 다시 돌려, 그 줄에 새 의심 지점이 생기는지 센다.
@@ -37,6 +38,9 @@ OCR_LOOKALIKE = {"0": "O", "1": "l", "5": "S", "8": "B"}
 WORD = re.compile(r"[A-Za-z]{5,}|[가-힣]{3,}")
 TABLE = re.compile(r"^\s*\|")
 SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}")
+# 콘솔이 만드는 고정 머리글·안내(메일 헤더·첨부 표 머리글, 이탤릭 안내): 원문이 아니므로 오류를 심지 않는다.
+CONSOLE_ROWS = re.compile(r"^\s*(?:\|\s*항목\s*\|\s*값\s*\||\|\s*이름\s*\|\s*형식\s*\|\s*크기\s*\|\s*위치\s*\||\|\s*위치\s*\|\s*형식\s*\|\s*크기\s*\|"
+                          r"\s*연결\s*\||_\()")
 
 
 def content_lines(markdown: str) -> list[int]:
@@ -45,7 +49,7 @@ def content_lines(markdown: str) -> list[int]:
     for number, line in enumerate(markdown.split("\n"), start=1):
         if "docops:supplement" in line:
             break
-        if not line.strip() or SEPARATOR.match(line) or line.lstrip().startswith(("<!--", "#")):
+        if not line.strip() or SEPARATOR.match(line) or CONSOLE_ROWS.match(line) or line.lstrip().startswith(("<!--", "#")):
             continue
         out.append(number)
     return out
@@ -185,6 +189,7 @@ def main() -> int:
     parser.add_argument("--per-kind", type=int, default=3, help="문서마다 오류 종류별로 심는 횟수")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--cache", default="", help="파싱 결과 저장 파일(있으면 다시 파싱하지 않음)")
+    parser.add_argument("--reread-source", action="store_true", help="캐시를 쓰되 원본 글자는 지금 코드로 다시 읽는다")
     args = parser.parse_args()
 
     from app.verify import verify as verify_result
@@ -193,6 +198,8 @@ def main() -> int:
     cache = Path(args.cache) if args.cache else None
     if cache and cache.exists():
         cases = pickle.loads(cache.read_bytes())
+        if args.reread_source:
+            reread_sources(cases)
     else:
         cases = collect(args)
         if cache:
@@ -245,7 +252,21 @@ def main() -> int:
     return 0
 
 
+def corpus_files(folders: list[str]) -> list[Path]:
+    return [p for base in folders for p in sorted(Path(base).rglob("*")) if p.is_file() and not p.name.startswith(".")
+            and p.suffix.lower() not in (".json", ".jsonl", ".py", ".pyc", ".md5")]
+
+
+def relative(path: Path) -> str:
+    path = path.resolve()
+    return str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
+
+
 def collect(args) -> list[dict]:
+    return collect_files(corpus_files(args.folders), args.models)
+
+
+def collect_files(files: list[Path], models: str = "") -> list[dict]:
     """실제 서비스 경로로 파싱하고 대조에 쓰는 입력(원본 글자·결과·위치)을 모은다."""
     from app.adapters.docling import WORKBOOKS
     from app.config import Settings
@@ -254,19 +275,17 @@ def collect(args) -> list[dict]:
 
     cases = []
     with tempfile.TemporaryDirectory(prefix="qc-eval-") as folder:
-        settings = Settings(runtime_dir=Path(folder), docling_artifacts=Path(args.models) if args.models else None)
+        settings = Settings(runtime_dir=Path(folder), docling_artifacts=Path(models) if models else None)
         for path in (settings.uploads, settings.results, settings.structures, settings.work):
             path.mkdir(parents=True, exist_ok=True)
         service = DocumentService(settings)
         service.repo.initialize()
-        files = [p for base in args.folders for p in sorted(Path(base).rglob("*")) if p.is_file() and not p.name.startswith(".")
-                 and p.suffix.lower() not in (".json", ".jsonl", ".py", ".pyc", ".md5")]
         for path in files:
             doc = service.store_local(path, "qc-eval")
             _, run_id = service.begin(doc["id"])
             service.process(doc["id"], run_id)
             state = service.get(doc["id"])
-            case = {"file": str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path), "format": state["format"],
+            case = {"file": relative(path), "format": state["format"],
                     "status": state["status"], "error_code": state.get("error_code")}
             cases.append(case)
             if state["status"] != "completed" or state["format"] in IMAGE_FORMATS or state["format"] == "SVG":
@@ -283,6 +302,26 @@ def collect(args) -> list[dict]:
             case.update(source=source, markdown=stored["markdown"], locations=stored["locations"], parser=stored["parser"],
                         evidence=evidence)
     return cases
+
+
+def reread_sources(cases: list[dict]) -> None:
+    """캐시의 원본 글자를 지금 코드(source_text.py)로 다시 읽는다. 파싱 결과는 그대로."""
+    from app.adapters.docling import WORKBOOKS
+    from app.config import Settings
+    from app.source_text import SourceUnavailable, read_source
+
+    settings = Settings(runtime_dir=Path(tempfile.gettempdir()) / "qc-eval-unused")
+    for case in cases:
+        if "source" not in case:
+            continue
+        evidence = case.get("evidence") or {}
+        dialect = {"encoding": evidence.get("encoding"), "delimiter": evidence.get("delimiter")} if evidence.get("encoding") else None
+        if case["format"] in WORKBOOKS:
+            dialect = {"hidden": evidence.get("hidden") or "include"}
+        try:
+            case["source"] = read_source(ROOT / case["file"], case["format"], settings, dialect)
+        except SourceUnavailable:
+            case.pop("source", None)
 
 
 def summarize(clean: list[dict], mutations: list[dict]) -> dict:

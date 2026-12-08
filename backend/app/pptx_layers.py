@@ -62,8 +62,9 @@ def _points(element) -> list[str]:
     return [points[index] for index in sorted(points)]
 
 
-def chart_lines(archive: zipfile.ZipFile, slide: str) -> list[str]:
-    """슬라이드의 차트마다 계열 이름 한 줄과 점마다 '범주 값' 한 줄(파서의 차트 표 행과 같은 단위)."""
+def chart_lines(archive: zipfile.ZipFile, slide: str) -> list[tuple[str, list[str] | None]]:
+    """슬라이드의 차트마다 (줄, 칸): 제목, 계열 이름 한 줄과 점마다 '범주 값' 한 줄(파서의 차트 표 행과 같은 단위, 칸은 [범주, 값])."""
+    from app.xlsx_charts import _title
     lines = []
     rels = _rels(archive, slide)
     root = _part(archive, slide)
@@ -74,14 +75,18 @@ def chart_lines(archive: zipfile.ZipFile, slide: str) -> list[str]:
         chart = _part(archive, target) if target else None
         if chart is None:
             continue
+        title = _title(chart)
+        if title:
+            lines.append((title, None))
         for series in chart.iter(f"{{{_C}}}ser"):
             name = " ".join(_points(series.find(f"{{{_C}}}tx"))) or "계열"
             categories = _points(series.find(f"{{{_C}}}cat"))
             values = _points(series.find(f"{{{_C}}}val")) or _points(series.find(f"{{{_C}}}yVal"))
             if not values:
                 continue
-            lines.append(name)
-            lines.extend(f"{categories[i]} {value}" if i < len(categories) else value for i, value in enumerate(values))
+            lines.append((name, None))
+            lines.extend((f"{categories[i]} {value}", [categories[i], value]) if i < len(categories) else (value, None)
+                         for i, value in enumerate(values))
     return lines
 
 
