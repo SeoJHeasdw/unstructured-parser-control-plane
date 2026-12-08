@@ -6,9 +6,9 @@
 .ps-group h2 { margin: 6px 0 0; color: var(--ink-3); font-size: var(--fs-xs); font-weight: 700; letter-spacing: .02em; }
 .ps-item { display: grid; gap: 10px; margin: 0; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); min-width: 0; }
 .ps-item[disabled] { opacity: .7; }
-.ps-item legend { display: contents; }
+.ps-item legend { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; float: left; width: 100%; padding: 0; }
 .ps-item legend strong { color: var(--ink-1); font-size: 15px; }
-.ps-formats { margin-left: 8px; color: var(--ink-3); font-size: var(--fs-xs); font-weight: 600; }
+.ps-formats { color: var(--ink-3); font-size: var(--fs-xs); font-weight: 600; }
 .ps-choices { display: grid; gap: 6px; }
 .ps-choice { display: flex; align-items: center; gap: 9px; min-height: 38px; padding: 6px 10px; border: 1px solid var(--rule); border-radius: 8px; color: var(--ink-2); font-size: var(--fs-sm); cursor: pointer; }
 .ps-choice:hover { background: var(--surface-2); }
