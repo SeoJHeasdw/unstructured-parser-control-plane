@@ -44,7 +44,28 @@ def test_fact_files_are_validated(gold, tmp_path):
 def test_repository_fact_sets_load_without_duplicates(gold):
     facts = gold.load_facts(list(gold.DEFAULT_SOURCES))
     assert len(facts) > 3000 and len({fact["id"] for fact in facts}) == len(facts)
-    edge = [fact for fact in facts if fact.get("set") == "edge-cases"]
-    assert edge and all((ROOT / fact["file"]).is_file() for fact in edge)
+    edge = [fact for fact in facts if fact.get("set") in ("edge-cases", "B1")]
+    assert {fact["set"] for fact in edge} == {"edge-cases", "B1"} and all((ROOT / fact["file"]).is_file() for fact in edge)
     pictured = [fact for fact in facts if fact.get("kind") == "image_text"]
     assert pictured and all(fact.get("human") for fact in pictured)  # 그림 속 글자는 사람(또는 OCR) 확인 대상
+
+
+def _result(gold, markdown, fmt="HTML", locations=()):
+    from app.source_text import SourceLine, SourceText, SourceUnit
+    source = SourceText(fmt, "test", [SourceUnit(key="p1" if locations else "body", label="본문", page=1 if locations else None,
+                                                 lines=[SourceLine(text="본문", ref="1줄")])])
+    return gold.Result({"markdown": markdown, "source": source, "locations": list(locations), "parser": "docling", "format": fmt,
+                        "evidence": {}})
+
+
+def test_rows_need_whole_cells_and_needles_are_cleaned_like_result_lines(gold):
+    result = _result(gold, "# 교대 인계\n\n| 공장 | 보관 허용 범위 - 설비 | 표시값 |\n|---|---|---|\n| 제1공장 | EQ-COOL-02 | 2–8 °C |")
+    assert result.check({"check": "count", "text": "# 교대 인계", "n": 1})[0]      # 줄 앞 '# '는 결과에서 제목 표시로 빠진다
+    assert not result.check({"check": "row", "texts": ["공장", "보관 허용 범위"]})[0]  # 칸의 일부는 그 칸이 아니다
+    assert result.check({"check": "row", "texts": ["제1공장", "2–8 °C"]})[0]
+
+
+def test_a_page_missing_from_a_located_result_is_an_empty_scope(gold):
+    result = _result(gold, "1쪽 글 0.08 bar", fmt="PDF", locations=[{"start_line": 1, "end_line": 1, "page": 1}])
+    assert result.check({"check": "has", "text": "0.08 bar", "page": 1})[0]
+    assert not result.check({"check": "has", "text": "0.08 bar", "page": 2})[0]  # 문서 전체에서 찾아 맞다고 하지 않는다

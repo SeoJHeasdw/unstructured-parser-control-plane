@@ -742,17 +742,19 @@ def _text(path, fmt: str, settings, budget: _Budget, dialect: dict | None = None
 
 
 def _eml(path, budget: _Budget) -> SourceText:
-    """메일: 주요 헤더, 글 본문(text/plain, 없으면 HTML 태그만 걷어 낸 글), 첨부 이름. 파서의 HTML→글 변환과는 따로 읽는다."""
+    """메일: 주요 헤더, 파서가 고른 대체 본문(텍스트 또는 HTML), 첨부 이름. HTML은 파서의 HTML→글 변환과 따로 읽는다."""
     import email
     import email.policy
-    import html as html_lib
     message = email.message_from_bytes(path.read_bytes(), policy=email.policy.default)
-    from app.adapters.eml import _HEADERS, MAX_DEPTH, _attached_mail, _human, _referenced  # 결과의 헤더·첨부 표와 같은 표기·분류로 대조한다
+    from app.adapters.eml import (_HEADERS, MAX_DEPTH, _attached_mail, _human, _referenced,  # 결과의 헤더·첨부 표와 같은 표기·분류로 대조한다
+                                  _NOT_WORD, choose_alternative, html_part)
     headers = SourceUnit(key="headers", label="메일 헤더")
     body = SourceUnit(key="body", label="본문")
     files = SourceUnit(key="attachments", label="첨부 목록")
     alternative = SourceUnit(key="alternative", label="표시하지 않은 HTML 본문", kind="alternative",
                              note="텍스트 본문을 결과로 냈을 때 같은 메일의 HTML 본문에만 있는 글(메일 프로그램은 보통 HTML을 보여 줌)")
+    plain_only = SourceUnit(key="plain-alternative", label="텍스트 대체 본문(메일 프로그램이 보여 주지 않음)", kind="hidden",
+                            note="HTML 본문을 결과로 냈을 때 같은 메일의 텍스트 본문에만 있는 글")
 
     def row(columns: list[str], ref: str) -> SourceLine | None:
         columns = [_clean(" ".join(str(value).split())) for value in columns]
@@ -782,6 +784,7 @@ def _eml(path, budget: _Budget) -> SourceText:
 
     unread: list[str] = []
     hidden_html: list[tuple[str, str, str]] = []  # (위치, 표시하지 않은 HTML 글, 대신 표시한 텍스트 본문)
+    hidden_plain: list[tuple[str, str, str]] = []  # (위치, 표시하지 않은 텍스트 본문, 대신 표시한 HTML 글)
 
     def nested(inner, address: str, depth: int) -> None:
         files.lines.append(SourceLine(text=f"첨부 메일 (위치 {address}): {' '.join(str(inner.get('subject') or '(제목 없음)').split())}",
@@ -804,12 +807,15 @@ def _eml(path, budget: _Budget) -> SourceText:
             children = list(part.iter_parts())
             chosen = None
             if ctype == "multipart/alternative":
-                plain = [c for c in children if c.get_content_type() == "text/plain" and text_of(c).strip()]
-                chosen = (plain[:1] or [c for c in children if c.get_content_type() == "text/html"][:1] or [None])[0]
-                if shown and plain:
+                chosen = choose_alternative(children)  # 파서와 같은 표현을 본문으로 읽는다(고르는 규칙만 같고 읽기는 따로)
+                if shown and chosen is not None and chosen.get_content_type() == "text/plain":
                     for index, child in enumerate(children, start=1):
-                        if child.get_content_type() == "text/html":
-                            hidden_html.append((f"{address}.{index}", text_of(child), text_of(chosen)))
+                        if html_part(child) is not None:
+                            hidden_html.append((f"{address}.{index}", text_of(html_part(child)), text_of(chosen)))
+                elif shown and chosen is not None and html_part(chosen) is not None:
+                    for index, child in enumerate(children, start=1):
+                        if child.get_content_type() == "text/plain" and text_of(child).strip():
+                            hidden_plain.append((f"{address}.{index}", text_of(child), text_of(html_part(chosen))))
             for index, child in enumerate(children, start=1):
                 # 대표 본문이 아닌 표현도 그림·첨부는 센다(글은 읽지 않는다)
                 walk(child, f"{address}.{index}", shown if chosen is None else shown and child is chosen, referenced, depth)
@@ -842,24 +848,38 @@ def _eml(path, budget: _Budget) -> SourceText:
             return
         if ctype in ("text/plain", "text/html") and not shown:
             return
-        if ctype in ("text/plain", "text/html"):
+        if ctype == "text/html":
+            for line in html_lines(text_of(part)):
+                body.lines.append(SourceLine(text=line.text, ref=f"본문 {address} {line.ref}", columns=line.columns))
+            return
+        if ctype == "text/plain":
             text = text_of(part)
-            if ctype == "text/html":
-                text = re.sub(r"<(script|style|head)\b.*?</\1\s*>", " ", text, flags=re.S | re.I)
-                text = html_lib.unescape(re.sub(r"<[^>]+>", "\n", text))
             for number, line in enumerate(_clean(text).split("\n"), start=1):
                 if line.strip() and budget.take(line):
                     body.lines.append(SourceLine(text=" ".join(line.split()), ref=f"본문 {address} {number}줄"))
 
+    def html_lines(markup: str) -> list[SourceLine]:
+        lines: list[SourceLine] = []
+        reader = _HtmlLines(lines, budget, alt=False)  # 메일 프로그램은 그림을 보여 주고 대체 글은 보이지 않는다(파서도 뺀다)
+        reader.feed(markup)
+        reader.close()
+        return lines
+
     walk(message, "1", referenced=_referenced(message))
     for address, html_body, plain_body in hidden_html:
-        shown_text = "".join(plain_body.split())
-        html_lines = html_lib.unescape(re.sub(r"<[^>]+>", "\n", re.sub(r"<(script|style|head)\b.*?</\1\s*>", " ", html_body, flags=re.S | re.I)))
-        for number, line in enumerate(_clean(html_lines).split("\n"), start=1):
-            text = " ".join(line.split())
-            if len("".join(text.split())) >= 2 and "".join(text.split()) not in shown_text and budget.take(text):
-                alternative.lines.append(SourceLine(text=text, ref=f"HTML 본문 {address} {number}줄"))
-    units = [unit for unit in (headers, body, files, alternative) if unit.lines] or [body]
+        known = _NOT_WORD.sub("", re.sub(r"(?m)^[ \t>]+", "", plain_body)).casefold()
+        for line in html_lines(html_body):
+            key = _NOT_WORD.sub("", line.text).casefold()
+            if len(key) >= 2 and key not in known:
+                alternative.lines.append(SourceLine(text=line.text, ref=f"HTML 본문 {address} {line.ref}", columns=line.columns))
+    for address, plain_body, html_body in hidden_plain:
+        known = _NOT_WORD.sub("", " ".join(line.text for line in html_lines(html_body))).casefold()
+        for number, line in enumerate(_clean(plain_body).split("\n"), start=1):
+            text = " ".join(re.sub(r"^[ \t>]+", "", line).split())
+            key = _NOT_WORD.sub("", text).casefold()
+            if len(key) >= 2 and key not in known and budget.take(text):
+                plain_only.lines.append(SourceLine(text=text, ref=f"텍스트 본문 {address} {number}줄"))
+    units = [unit for unit in (headers, body, files, alternative, plain_only) if unit.lines] or [body]
     return SourceText("EML", "메일 MIME 직접 읽기(헤더·글 본문·첨부 이름, 파서의 HTML 변환과 별개)", units, [], budget.truncated, layer="mime_parts",
                       unread=unread)
 
@@ -884,9 +904,9 @@ class _HtmlLines(HTMLParser):
               "header", "footer", "nav", "aside", "main", "figure", "figcaption", "address", "ul", "ol", "dl", "form",
               "fieldset", "legend", "caption", "center", "body", "html"}
 
-    def __init__(self, lines: list[SourceLine], budget: _Budget):
+    def __init__(self, lines: list[SourceLine], budget: _Budget, alt: bool = True):
         super().__init__(convert_charrefs=True)
-        self.lines, self.budget = lines, budget
+        self.lines, self.budget, self.alt = lines, budget, alt
         self.block: list[str] = []
         self.paragraphs = 0
         self.hide: tuple[str, int] | None = None
@@ -962,7 +982,7 @@ class _HtmlLines(HTMLParser):
                 self.hidden += tag not in self._SKIP
             return
         if tag == "img":
-            alt = " ".join((values.get("alt") or "").split())
+            alt = " ".join((values.get("alt") or "").split()) if self.alt else ""
             if alt:
                 (self.cell if self.cell is not None else self.block).append(" " + alt + " ")
             return

@@ -1,0 +1,140 @@
+{"id": "B1-001", "file": "samples/qc-gold/B1/inputs/01_교정절차_최종표시.docx", "check": "has", "text": "SOP-QC-0040 Rev.4", "kind": "id", "severity": "high"}
+{"id": "B1-002", "file": "samples/qc-gold/B1/inputs/01_교정절차_최종표시.docx", "check": "has", "text": "1.1 설비 EQ-COOL-02", "kind": "id", "severity": "high"}
+{"id": "B1-003", "file": "samples/qc-gold/B1/inputs/01_교정절차_최종표시.docx", "check": "has", "text": "1.2 확정 허용오차 ±0.5 °C", "kind": "tracked_change", "severity": "high"}
+{"id": "B1-004", "file": "samples/qc-gold/B1/inputs/01_교정절차_최종표시.docx", "check": "lacks", "text": "1.2 폐기 기준 0.80 bar", "kind": "tracked_change", "severity": "high", "note": "w:del의 값"}
+{"id": "B1-005", "file": "samples/qc-gold/B1/inputs/01_교정절차_최종표시.docx", "check": "has", "text": "2.1 승인 압력 0.08 bar", "kind": "tracked_change", "severity": "high"}
+{"id": "B1-006", "file": "samples/qc-gold/B1/inputs/01_교정절차_최종표시.docx", "check": "count", "text": "2.1 승인 압력 0.08 bar", "kind": "tracked_change", "severity": "high", "n": 1, "note": "moveFrom과 moveTo에 각각 들어 있으나 최종 본문에 한 번"}
+{"id": "B1-007", "file": "samples/qc-gold/B1/inputs/01_교정절차_최종표시.docx", "check": "order", "texts": ["1.2 확정 허용오차 ±0.5 °C", "2. 승인 내역", "2.1 승인 압력 0.08 bar"], "kind": "structure", "severity": "high"}
+{"id": "B1-008", "file": "samples/qc-gold/B1/inputs/01_교정절차_최종표시.docx", "check": "has", "text": "2.2 승인 기준 ≤ 10 ppm", "kind": "number_unit", "severity": "high"}
+{"id": "B1-009", "file": "samples/qc-gold/B1/inputs/01_교정절차_최종표시.docx", "check": "has", "text": "☑ Yes ☐ No", "kind": "checkbox", "severity": "high", "note": "내용 컨트롤 두 개의 실제 상태"}
+{"id": "B1-010", "file": "samples/qc-gold/B1/inputs/01_교정절차_최종표시.docx", "check": "count", "text": "☑ Yes ☐ No", "kind": "checkbox", "severity": "high", "n": 1}
+{"id": "B1-011", "file": "samples/qc-gold/B1/inputs/01_교정절차_최종표시.docx", "check": "has", "text": "2.4 검토 상태 QA 인계 완료", "kind": "verdict", "severity": "high"}
+{"id": "B1-012", "file": "samples/qc-gold/B1/inputs/01_교정절차_최종표시.docx", "check": "has", "text": "시행일 2026-11-29", "kind": "date", "severity": "high"}
+{"id": "B1-013", "file": "samples/qc-gold/B1/inputs/02_시험기록_표와각주.docx", "check": "has", "text": "RPT-QC-0072 Rev.2", "kind": "id", "severity": "high"}
+{"id": "B1-014", "file": "samples/qc-gold/B1/inputs/02_시험기록_표와각주.docx", "check": "has", "text": "1.1 현재 판정 한도 ≤ 1,250 µS/cm", "kind": "number_unit", "severity": "high"}
+{"id": "B1-015", "file": "samples/qc-gold/B1/inputs/02_시험기록_표와각주.docx", "check": "row", "texts": ["2026A031", "1차 채취", "1,205 µS/cm", "적합"], "kind": "table_row", "severity": "high", "note": "세로 병합 로트의 첫 논리 행"}
+{"id": "B1-016", "file": "samples/qc-gold/B1/inputs/02_시험기록_표와각주.docx", "check": "row", "texts": ["2026A031", "2차 채취", "1,251 µS/cm", "부적합"], "kind": "table_row", "severity": "high", "note": "화면에서 한 번 그려지는 병합 로트가 둘째 행에도 적용됨"}
+{"id": "B1-017", "file": "samples/qc-gold/B1/inputs/02_시험기록_표와각주.docx", "check": "has", "text": "참고용 이전 판정 한도 ≤ 1,205 µS/cm", "kind": "number_unit", "severity": "high", "note": "본문 한도와 별개인 실제 각주 1번"}
+{"id": "B1-018", "file": "samples/qc-gold/B1/inputs/02_시험기록_표와각주.docx", "check": "count", "text": "참고용 이전 판정 한도 ≤ 1,205 µS/cm", "kind": "number_unit", "severity": "high", "n": 1}
+{"id": "B1-019", "file": "samples/qc-gold/B1/inputs/02_시험기록_표와각주.docx", "check": "count", "text": "1,205 µS/cm", "kind": "number_unit", "severity": "high", "n": 2, "note": "첫째 행 실측값과 각주에 각각 한 번"}
+{"id": "B1-020", "file": "samples/qc-gold/B1/inputs/02_시험기록_표와각주.docx", "check": "order", "texts": ["1.1 현재 판정 한도 ≤ 1,250 µS/cm", "1차 채취", "2차 채취", "2. 후속 확인"], "kind": "structure", "severity": "high"}
+{"id": "B1-021", "file": "samples/qc-gold/B1/inputs/02_시험기록_표와각주.docx", "check": "has", "text": "2.1 보류 식별자 HOLD-QC-072", "kind": "id", "severity": "high"}
+{"id": "B1-022", "file": "samples/qc-gold/B1/inputs/02_시험기록_표와각주.docx", "check": "has", "text": "2.2 검토 항목 재채취 대기", "kind": "verdict", "severity": "high"}
+{"id": "B1-023", "file": "samples/qc-gold/B1/inputs/03_로트판정_A.xlsx", "check": "has", "text": "RPT-QC-0312 Rev.2", "kind": "id", "severity": "high", "sheet": "로트 판정"}
+{"id": "B1-024", "file": "samples/qc-gold/B1/inputs/03_로트판정_A.xlsx", "check": "cell", "text": "적합", "kind": "verdict", "severity": "high", "cell": "C6", "sheet": "로트 판정"}
+{"id": "B1-025", "file": "samples/qc-gold/B1/inputs/03_로트판정_A.xlsx", "check": "cell", "text": "부적합", "kind": "verdict", "severity": "high", "cell": "C7", "sheet": "로트 판정"}
+{"id": "B1-026", "file": "samples/qc-gold/B1/inputs/03_로트판정_A.xlsx", "check": "row", "texts": ["2026A031", "0.08 bar", "적합", "TAG-QC-031"], "kind": "table_row", "severity": "high", "sheet": "로트 판정"}
+{"id": "B1-027", "file": "samples/qc-gold/B1/inputs/03_로트판정_A.xlsx", "check": "row", "texts": ["2026A032", "0.08 bar", "부적합", "TAG-QC-032"], "kind": "table_row", "severity": "high", "sheet": "로트 판정"}
+{"id": "B1-028", "file": "samples/qc-gold/B1/inputs/03_로트판정_A.xlsx", "check": "row", "texts": ["2026A033", "0.80 bar", "보류", "TAG-QC-033"], "kind": "table_row", "severity": "high", "sheet": "로트 판정"}
+{"id": "B1-029", "file": "samples/qc-gold/B1/inputs/03_로트판정_A.xlsx", "check": "row", "texts": ["2026A034", "0.79 bar", "보류", "TAG-QC-034"], "kind": "table_row", "severity": "high", "sheet": "로트 판정"}
+{"id": "B1-030", "file": "samples/qc-gold/B1/inputs/03_로트판정_A.xlsx", "check": "count", "text": "0.08 bar", "kind": "number_unit", "severity": "high", "n": 2, "sheet": "로트 판정", "note": "동일 측정값 두 행을 중복 제거하면 안 됨"}
+{"id": "B1-031", "file": "samples/qc-gold/B1/inputs/03_로트판정_A.xlsx", "check": "count", "text": "TAG-QC-031", "kind": "id", "severity": "high", "n": 1, "sheet": "로트 판정"}
+{"id": "B1-032", "file": "samples/qc-gold/B1/inputs/03_로트판정_A.xlsx", "check": "count", "text": "TAG-QC-032", "kind": "id", "severity": "high", "n": 1, "sheet": "로트 판정"}
+{"id": "B1-033", "file": "samples/qc-gold/B1/inputs/03_로트판정_A.xlsx", "check": "cell", "text": "TAG-QC-033", "kind": "id", "severity": "high", "cell": "D8", "sheet": "로트 판정"}
+{"id": "B1-034", "file": "samples/qc-gold/B1/inputs/03_로트판정_A.xlsx", "check": "has", "text": "2026-11-30", "kind": "date", "severity": "high", "sheet": "로트 판정"}
+{"id": "B1-035", "file": "samples/qc-gold/B1/inputs/04_로트판정_B.xlsx", "check": "has", "text": "RPT-QC-0312 Rev.2", "kind": "id", "severity": "high", "sheet": "로트 판정"}
+{"id": "B1-036", "file": "samples/qc-gold/B1/inputs/04_로트판정_B.xlsx", "check": "cell", "text": "부적합", "kind": "verdict", "severity": "high", "cell": "C6", "sheet": "로트 판정"}
+{"id": "B1-037", "file": "samples/qc-gold/B1/inputs/04_로트판정_B.xlsx", "check": "cell", "text": "적합", "kind": "verdict", "severity": "high", "cell": "C7", "sheet": "로트 판정"}
+{"id": "B1-038", "file": "samples/qc-gold/B1/inputs/04_로트판정_B.xlsx", "check": "row", "texts": ["2026A031", "0.08 bar", "부적합", "TAG-QC-031"], "kind": "table_row", "severity": "high", "sheet": "로트 판정"}
+{"id": "B1-039", "file": "samples/qc-gold/B1/inputs/04_로트판정_B.xlsx", "check": "row", "texts": ["2026A032", "0.08 bar", "적합", "TAG-QC-032"], "kind": "table_row", "severity": "high", "sheet": "로트 판정"}
+{"id": "B1-040", "file": "samples/qc-gold/B1/inputs/04_로트판정_B.xlsx", "check": "row", "texts": ["2026A033", "0.80 bar", "보류", "TAG-QC-033"], "kind": "table_row", "severity": "high", "sheet": "로트 판정"}
+{"id": "B1-041", "file": "samples/qc-gold/B1/inputs/04_로트판정_B.xlsx", "check": "row", "texts": ["2026A034", "0.79 bar", "보류", "TAG-QC-034"], "kind": "table_row", "severity": "high", "sheet": "로트 판정"}
+{"id": "B1-042", "file": "samples/qc-gold/B1/inputs/04_로트판정_B.xlsx", "check": "count", "text": "0.08 bar", "kind": "number_unit", "severity": "high", "n": 2, "sheet": "로트 판정", "note": "동일 측정값 두 행을 중복 제거하면 안 됨"}
+{"id": "B1-043", "file": "samples/qc-gold/B1/inputs/04_로트판정_B.xlsx", "check": "count", "text": "TAG-QC-031", "kind": "id", "severity": "high", "n": 1, "sheet": "로트 판정"}
+{"id": "B1-044", "file": "samples/qc-gold/B1/inputs/04_로트판정_B.xlsx", "check": "count", "text": "TAG-QC-032", "kind": "id", "severity": "high", "n": 1, "sheet": "로트 판정"}
+{"id": "B1-045", "file": "samples/qc-gold/B1/inputs/04_로트판정_B.xlsx", "check": "cell", "text": "TAG-QC-033", "kind": "id", "severity": "high", "cell": "D8", "sheet": "로트 판정"}
+{"id": "B1-046", "file": "samples/qc-gold/B1/inputs/04_로트판정_B.xlsx", "check": "has", "text": "2026-11-30", "kind": "date", "severity": "high", "sheet": "로트 판정"}
+{"id": "B1-047", "file": "samples/qc-gold/B1/inputs/05_교정대장_표시값과좌표.xlsx", "check": "cell", "text": "00047", "kind": "id", "severity": "high", "cell": "B6", "sheet": "교정 대장", "note": "숫자 47의 표시 형식 00000"}
+{"id": "B1-048", "file": "samples/qc-gold/B1/inputs/05_교정대장_표시값과좌표.xlsx", "check": "cell", "text": "0.08 bar", "kind": "number_unit", "severity": "high", "cell": "C6", "sheet": "교정 대장"}
+{"id": "B1-049", "file": "samples/qc-gold/B1/inputs/05_교정대장_표시값과좌표.xlsx", "check": "cell", "text": "적합", "kind": "verdict", "severity": "high", "cell": "E6", "sheet": "교정 대장", "note": "D열이 숨겨져도 원본 좌표 E6"}
+{"id": "B1-050", "file": "samples/qc-gold/B1/inputs/05_교정대장_표시값과좌표.xlsx", "check": "cell", "text": "", "kind": "structure", "severity": "high", "cell": "B7", "sheet": "교정 대장", "note": "화면은 빈칸이며 수식 =\"\"은 저장되어 있음"}
+{"id": "B1-051", "file": "samples/qc-gold/B1/inputs/05_교정대장_표시값과좌표.xlsx", "check": "cell", "text": "", "kind": "structure", "severity": "high", "cell": "B8", "sheet": "교정 대장", "note": "화면은 빈칸이며 저장된 수식은 없음"}
+{"id": "B1-052", "file": "samples/qc-gold/B1/inputs/05_교정대장_표시값과좌표.xlsx", "check": "cell", "text": "00000", "kind": "id", "severity": "high", "cell": "B9", "sheet": "교정 대장", "note": "빈칸과 구분되는 숫자 0"}
+{"id": "B1-053", "file": "samples/qc-gold/B1/inputs/05_교정대장_표시값과좌표.xlsx", "check": "row", "texts": ["EQ-COOL-03", "0.80 bar", "부적합"], "kind": "table_row", "severity": "high", "sheet": "교정 대장"}
+{"id": "B1-054", "file": "samples/qc-gold/B1/inputs/05_교정대장_표시값과좌표.xlsx", "check": "row", "texts": ["EQ-COOL-04", "0.10 bar", "보류"], "kind": "table_row", "severity": "high", "sheet": "교정 대장"}
+{"id": "B1-055", "file": "samples/qc-gold/B1/inputs/05_교정대장_표시값과좌표.xlsx", "check": "lacks", "text": "구표찰 OLD-047", "kind": "hidden", "severity": "high", "sheet": "교정 대장", "note": "숨긴 D6"}
+{"id": "B1-056", "file": "samples/qc-gold/B1/inputs/05_교정대장_표시값과좌표.xlsx", "check": "lacks", "text": "이전 판정 FAIL-047", "kind": "hidden", "severity": "high", "sheet": "교정 대장", "note": "숨긴 D7"}
+{"id": "B1-057", "file": "samples/qc-gold/B1/inputs/05_교정대장_표시값과좌표.xlsx", "check": "lacks", "text": "폐기값 8.00 bar", "kind": "hidden", "severity": "high", "sheet": "교정 대장", "note": "숨긴 D8"}
+{"id": "B1-058", "file": "samples/qc-gold/B1/inputs/05_교정대장_표시값과좌표.xlsx", "check": "count", "text": "00047", "kind": "id", "severity": "high", "n": 1, "sheet": "교정 대장"}
+{"id": "B1-059", "file": "samples/qc-gold/B1/inputs/06_품질회의_발표순서.pptx", "check": "has", "text": "REV-QA-0301 Rev.4", "kind": "id", "severity": "high", "page": 1}
+{"id": "B1-060", "file": "samples/qc-gold/B1/inputs/06_품질회의_발표순서.pptx", "check": "has", "text": "1.1 인수 대상 EQ-COOL-02", "kind": "id", "severity": "high", "page": 1}
+{"id": "B1-061", "file": "samples/qc-gold/B1/inputs/06_품질회의_발표순서.pptx", "check": "has", "text": "1.2 검토 기준일 2026-11-30", "kind": "date", "severity": "high", "page": 1}
+{"id": "B1-062", "file": "samples/qc-gold/B1/inputs/06_품질회의_발표순서.pptx", "check": "has", "text": "2.2 승인 압력 0.08 bar", "kind": "number_unit", "severity": "high", "page": 3, "note": "발표 순서 3번째 슬라이드(숨긴 2번째도 번호를 차지), ppt/slides/slide3.xml"}
+{"id": "B1-063", "file": "samples/qc-gold/B1/inputs/06_품질회의_발표순서.pptx", "check": "has", "text": "2.3 승인 판정 적합", "kind": "verdict", "severity": "high", "page": 3}
+{"id": "B1-064", "file": "samples/qc-gold/B1/inputs/06_품질회의_발표순서.pptx", "check": "has", "text": "2.4 허용오차 ±0.5 °C", "kind": "number_unit", "severity": "high", "page": 3}
+{"id": "B1-065", "file": "samples/qc-gold/B1/inputs/06_품질회의_발표순서.pptx", "check": "lacks", "text": "2.2 초안 압력 0.80 bar", "kind": "hidden", "severity": "high", "note": "show=0인 slide4.xml"}
+{"id": "B1-066", "file": "samples/qc-gold/B1/inputs/06_품질회의_발표순서.pptx", "check": "lacks", "text": "2.3 초안 판정 부적합", "kind": "hidden", "severity": "high", "note": "show=0인 slide4.xml"}
+{"id": "B1-067", "file": "samples/qc-gold/B1/inputs/06_품질회의_발표순서.pptx", "check": "has", "text": "발표자 확인용 메모 NOTE-QA-0301", "kind": "speaker_note", "severity": "high", "note": "콘솔은 발표자 메모를 '발표자 메모(슬라이드 N):'로 본문 뒤에 남긴다"}
+{"id": "B1-068", "file": "samples/qc-gold/B1/inputs/06_품질회의_발표순서.pptx", "check": "has", "text": "3.1 조치 표찰 TAG-QC-039", "kind": "id", "severity": "high", "page": 4}
+{"id": "B1-069", "file": "samples/qc-gold/B1/inputs/06_품질회의_발표순서.pptx", "check": "count", "text": "2. 확정 교정값", "kind": "structure", "severity": "high", "n": 1}
+{"id": "B1-070", "file": "samples/qc-gold/B1/inputs/06_품질회의_발표순서.pptx", "check": "order", "texts": ["1. 품질 인수 검토", "2. 확정 교정값", "3. 후속 조치"], "kind": "structure", "severity": "high"}
+{"id": "B1-071", "file": "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf", "check": "has", "text": "RPT-QC-0126 Rev.1", "kind": "id", "severity": "high", "page": 1}
+{"id": "B1-072", "file": "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf", "check": "has", "text": "1.1 교대 설비 확인", "kind": "text", "severity": "medium", "page": 1}
+{"id": "B1-073", "file": "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf", "check": "has", "text": "1.2 검토 상태 측정 완료", "kind": "verdict", "severity": "high", "page": 1}
+{"id": "B1-074", "file": "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf", "check": "has", "text": "2.1 검토 기준 ≤ 10 ppm", "kind": "number_unit", "severity": "high", "page": 1}
+{"id": "B1-075", "file": "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf", "check": "has", "text": "2.2 기준 공차 ±0.5 °C", "kind": "number_unit", "severity": "high", "page": 1}
+{"id": "B1-076", "file": "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf", "check": "has", "text": "참고 압력 0.80 bar", "kind": "number_unit", "severity": "high", "page": 1}
+{"id": "B1-077", "file": "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf", "check": "row", "texts": ["EQ-COOL-12", "0.08 bar", "PASS", "TAG-QC-014"], "kind": "table_row", "severity": "high", "note": "B-014의 한 논리 행. 1쪽 하단과 2쪽 상단의 행 번호로 연결"}
+{"id": "B1-078", "file": "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf", "check": "row", "texts": ["B-014", "PASS", "TAG-QC-014"], "kind": "table_row", "severity": "high", "page": 2}
+{"id": "B1-079", "file": "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf", "check": "order", "texts": ["1.1 교대 설비 확인", "1.2 검토 상태 측정 완료", "2.1 검토 기준 ≤ 10 ppm", "2.2 기준 공차 ±0.5 °C"], "kind": "structure", "severity": "high", "page": 1}
+{"id": "B1-080", "file": "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf", "check": "count", "text": "EQ-COOL-12", "kind": "id", "severity": "high", "n": 1}
+{"id": "B1-081", "file": "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf", "check": "count", "text": "참고 압력 0.80 bar", "kind": "number_unit", "severity": "high", "n": 1}
+{"id": "B1-082", "file": "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf", "check": "has", "text": "3.3 확인 일자 2026-11-30", "kind": "date", "severity": "high", "page": 2}
+{"id": "B1-083", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "has", "text": "COA-QC-0081 Rev.3", "kind": "id", "severity": "high", "page": 1}
+{"id": "B1-084", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "has", "text": "1.1 비교 채널 CAL-081-A", "kind": "id", "severity": "high", "page": 1}
+{"id": "B1-085", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "has", "text": "1.2 허용 범위 ±0.5 °C", "kind": "number_unit", "severity": "high", "page": 1}
+{"id": "B1-086", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "row", "texts": ["CAL-081-A", "0.80 bar", "PASS"], "kind": "table_row", "severity": "high", "page": 1}
+{"id": "B1-087", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "count", "text": "0.80 bar", "kind": "number_unit", "severity": "high", "n": 1, "page": 1}
+{"id": "B1-088", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "has", "text": "1.3 사진 확인은 2쪽", "kind": "text", "severity": "medium", "page": 1}
+{"id": "B1-089", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "has", "text": "2.1 재측정 채널 CAL-081-B", "kind": "id", "severity": "high", "page": 2}
+{"id": "B1-090", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "has", "text": "2.2 원본 표시창", "kind": "text", "severity": "medium", "page": 2}
+{"id": "B1-091", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "has", "text": "SCAN-CAL-081-B", "kind": "image_text", "severity": "high", "page": 2, "human": true}
+{"id": "B1-092", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "has", "text": "0.08 bar", "kind": "image_text", "severity": "high", "page": 2, "human": true}
+{"id": "B1-093", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "has", "text": "화면 판정 FAIL", "kind": "image_text", "severity": "high", "page": 2, "human": true}
+{"id": "B1-094", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "lacks", "text": "0.80 bar", "kind": "hidden", "severity": "high", "page": 2, "note": "2쪽 텍스트 렌더링 모드 3의 숨은 OCR 값. 1쪽에서는 실제 정답"}
+{"id": "B1-095", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "has", "text": "2.3 대조 표찰 TAG-QC-081", "kind": "id", "severity": "high", "page": 2}
+{"id": "B1-096", "file": "samples/qc-gold/B1/inputs/08_교정성적서_쪽별값충돌.pdf", "check": "has", "text": "2.4 검토 결론 재확인 필요", "kind": "verdict", "severity": "high", "page": 2}
+{"id": "B1-097", "file": "samples/qc-gold/B1/inputs/09_정정메일_본문과첨부.eml", "check": "has", "text": "RPT-QC-0231 Rev.4", "kind": "id", "severity": "high"}
+{"id": "B1-098", "file": "samples/qc-gold/B1/inputs/09_정정메일_본문과첨부.eml", "check": "has", "text": "1.1 확정 시각 2026-11-30 16:10", "kind": "date", "severity": "high"}
+{"id": "B1-099", "file": "samples/qc-gold/B1/inputs/09_정정메일_본문과첨부.eml", "check": "row", "texts": ["2026A031", "0.08 bar", "부적합"], "kind": "table_row", "severity": "high"}
+{"id": "B1-100", "file": "samples/qc-gold/B1/inputs/09_정정메일_본문과첨부.eml", "check": "row", "texts": ["2026A032", "0.80 bar", "적합"], "kind": "table_row", "severity": "high"}
+{"id": "B1-101", "file": "samples/qc-gold/B1/inputs/09_정정메일_본문과첨부.eml", "check": "lacks", "text": "초안 승인 LOT-A031-PASS", "kind": "hidden", "severity": "high", "note": "선택되지 않는 text/plain 본문"}
+{"id": "B1-102", "file": "samples/qc-gold/B1/inputs/09_정정메일_본문과첨부.eml", "check": "lacks", "text": "초안 압력 0.80 bar", "kind": "hidden", "severity": "high", "note": "정정된 HTML 표의 0.80 bar는 별개"}
+{"id": "B1-103", "file": "samples/qc-gold/B1/inputs/09_정정메일_본문과첨부.eml", "check": "has", "text": "1.2 첨부 검토표", "kind": "structure", "severity": "medium"}
+{"id": "B1-104", "file": "samples/qc-gold/B1/inputs/09_정정메일_본문과첨부.eml", "check": "has", "text": "첨부 위치 제2공장 교정 원장", "kind": "text", "severity": "medium"}
+{"id": "B1-105", "file": "samples/qc-gold/B1/inputs/09_정정메일_본문과첨부.eml", "check": "count", "text": "교정검토표.csv", "kind": "structure", "severity": "high", "n": 2, "note": "본문에 없는 동명 일반 첨부 두 개"}
+{"id": "B1-106", "file": "samples/qc-gold/B1/inputs/09_정정메일_본문과첨부.eml", "check": "count", "text": "전송표찰.png", "kind": "structure", "severity": "high", "n": 1, "note": "CID 그림 이름은 본문 그림 표에 한 번(일반 첨부 목록에는 없음)"}
+{"id": "B1-107", "file": "samples/qc-gold/B1/inputs/09_정정메일_본문과첨부.eml", "check": "has", "text": "전송 확인 MAIL-QC-231", "kind": "image_text", "severity": "high", "human": true, "note": "EML 본문에 표시되는 인라인 그림. 일반 첨부 안의 텍스트가 아님"}
+{"id": "B1-108", "file": "samples/qc-gold/B1/inputs/09_정정메일_본문과첨부.eml", "check": "has", "text": "QC 인계담당 정O현", "kind": "text", "severity": "medium"}
+{"id": "B1-109", "file": "samples/qc-gold/B1/inputs/10_보관조건_병합과접힘.html", "check": "has", "text": "SOP-QC-0108 Rev.3", "kind": "id", "severity": "high"}
+{"id": "B1-110", "file": "samples/qc-gold/B1/inputs/10_보관조건_병합과접힘.html", "check": "has", "text": "1. 공장별 보관 기준", "kind": "text", "severity": "medium"}
+{"id": "B1-111", "file": "samples/qc-gold/B1/inputs/10_보관조건_병합과접힘.html", "check": "row", "texts": ["제1공장", "EQ-COOL-02", "2–8 °C", "적합"], "kind": "table_row", "severity": "high"}
+{"id": "B1-112", "file": "samples/qc-gold/B1/inputs/10_보관조건_병합과접힘.html", "check": "row", "texts": ["제1공장", "EQ-COOL-07", "−25 °C", "부적합"], "kind": "table_row", "severity": "high", "note": "rowspan 공장명은 둘째 논리 행에도 적용"}
+{"id": "B1-113", "file": "samples/qc-gold/B1/inputs/10_보관조건_병합과접힘.html", "check": "row", "texts": ["제2공장", "EQ-HPLC-07", "45 %RH", "보류"], "kind": "table_row", "severity": "high"}
+{"id": "B1-114", "file": "samples/qc-gold/B1/inputs/10_보관조건_병합과접힘.html", "check": "row", "texts": ["공장", "보관 허용 범위", "판정"], "kind": "table_row", "severity": "high", "note": "첫째 병합 머리글"}
+{"id": "B1-115", "file": "samples/qc-gold/B1/inputs/10_보관조건_병합과접힘.html", "check": "row", "texts": ["설비", "표시값"], "kind": "table_row", "severity": "high", "note": "둘째 머리글"}
+{"id": "B1-116", "file": "samples/qc-gold/B1/inputs/10_보관조건_병합과접힘.html", "check": "lacks", "text": "폐기 기준 28 °C", "kind": "hidden", "severity": "high", "note": "display:none"}
+{"id": "B1-117", "file": "samples/qc-gold/B1/inputs/10_보관조건_병합과접힘.html", "check": "has", "text": "초안 저장값 54 %RH", "kind": "number_unit", "severity": "high", "note": "닫힌 details 본문은 펼치면 보이는 글이라 남긴다(display:none과 다름)"}
+{"id": "B1-118", "file": "samples/qc-gold/B1/inputs/10_보관조건_병합과접힘.html", "check": "count", "text": "2. 검토 이력 펼치기", "kind": "structure", "severity": "high", "n": 1}
+{"id": "B1-119", "file": "samples/qc-gold/B1/inputs/10_보관조건_병합과접힘.html", "check": "count", "text": "−25 °C", "kind": "number_unit", "severity": "high", "n": 1}
+{"id": "B1-120", "file": "samples/qc-gold/B1/inputs/10_보관조건_병합과접힘.html", "check": "has", "text": "3. 다음 확인 2026-12-01", "kind": "date", "severity": "high"}
+{"id": "B1-121", "file": "samples/qc-gold/B1/inputs/11_교대기록_로캘혼합.csv", "check": "row", "texts": ["2026A031", "EQ-COOL-02", "0,08 bar", "PASS"], "kind": "table_row", "severity": "high"}
+{"id": "B1-122", "file": "samples/qc-gold/B1/inputs/11_교대기록_로캘혼합.csv", "check": "row", "texts": ["2026A032", "EQ-COOL-02", "0,80 bar", "FAIL"], "kind": "table_row", "severity": "high"}
+{"id": "B1-123", "file": "samples/qc-gold/B1/inputs/11_교대기록_로캘혼합.csv", "check": "row", "texts": ["2026A033", "EQ-COOL-07", "1,25 bar", "PASS"], "kind": "table_row", "severity": "high"}
+{"id": "B1-124", "file": "samples/qc-gold/B1/inputs/11_교대기록_로캘혼합.csv", "check": "row", "texts": ["2026A034", "EQ-COOL-07", "1,52 bar", "FAIL"], "kind": "table_row", "severity": "high"}
+{"id": "B1-125", "file": "samples/qc-gold/B1/inputs/11_교대기록_로캘혼합.csv", "check": "has", "text": "오전 인계", "kind": "encoding", "severity": "medium"}
+{"id": "B1-126", "file": "samples/qc-gold/B1/inputs/11_교대기록_로캘혼합.csv", "check": "has", "text": "밸브; 잠금 확인", "kind": "encoding", "severity": "medium", "note": "앞줄과 같은 인용 셀 안의 둘째 줄"}
+{"id": "B1-127", "file": "samples/qc-gold/B1/inputs/11_교대기록_로캘혼합.csv", "check": "has", "text": "재점검 \"요청\"; 격리", "kind": "encoding", "severity": "medium", "note": "큰따옴표와 세미콜론이 같은 인용 셀에 있음"}
+{"id": "B1-128", "file": "samples/qc-gold/B1/inputs/11_교대기록_로캘혼합.csv", "check": "count", "text": "2026A031", "kind": "id", "severity": "high", "n": 1}
+{"id": "B1-129", "file": "samples/qc-gold/B1/inputs/11_교대기록_로캘혼합.csv", "check": "count", "text": "0,08 bar", "kind": "number_unit", "severity": "high", "n": 1}
+{"id": "B1-130", "file": "samples/qc-gold/B1/inputs/11_교대기록_로캘혼합.csv", "check": "has", "text": "QC 순회담당 윤O빈", "kind": "encoding", "severity": "medium"}
+{"id": "B1-131", "file": "samples/qc-gold/B1/inputs/12_현장메모_기호와줄바꿈.txt", "check": "has", "text": "LOG-QC-0061 Rev.1", "kind": "id", "severity": "high"}
+{"id": "B1-132", "file": "samples/qc-gold/B1/inputs/12_현장메모_기호와줄바꿈.txt", "check": "count", "text": "#LOT-7", "kind": "id", "severity": "high", "n": 2, "note": "텍스트에 적힌 #은 식별자의 일부"}
+{"id": "B1-133", "file": "samples/qc-gold/B1/inputs/12_현장메모_기호와줄바꿈.txt", "check": "row", "texts": ["#LOT-7", "EQ-COOL-02", "±0.5 °C"], "kind": "table_row", "severity": "high"}
+{"id": "B1-134", "file": "samples/qc-gold/B1/inputs/12_현장메모_기호와줄바꿈.txt", "check": "count", "text": "# 교대 인계", "kind": "structure", "severity": "high", "n": 1, "note": "TXT에서 # 다음에 공백이 와도 원문 글자"}
+{"id": "B1-135", "file": "samples/qc-gold/B1/inputs/12_현장메모_기호와줄바꿈.txt", "check": "has", "text": "≤ 10 ppm", "kind": "number_unit", "severity": "high"}
+{"id": "B1-136", "file": "samples/qc-gold/B1/inputs/12_현장메모_기호와줄바꿈.txt", "check": "has", "text": "채취량 12 mL", "kind": "number_unit", "severity": "high"}
+{"id": "B1-137", "file": "samples/qc-gold/B1/inputs/12_현장메모_기호와줄바꿈.txt", "check": "has", "text": "측정 단위 1,250 µS/cm", "kind": "number_unit", "severity": "high"}
+{"id": "B1-138", "file": "samples/qc-gold/B1/inputs/12_현장메모_기호와줄바꿈.txt", "check": "has", "text": "상대습도 45 %RH", "kind": "number_unit", "severity": "high"}
+{"id": "B1-139", "file": "samples/qc-gold/B1/inputs/12_현장메모_기호와줄바꿈.txt", "check": "order", "texts": ["측정 수치 0.08 bar", "참고 수치 0.80 bar", "검토 시각 2026-11-30 21:15"], "kind": "structure", "severity": "high"}
+{"id": "B1-140", "file": "samples/qc-gold/B1/inputs/12_현장메모_기호와줄바꿈.txt", "check": "has", "text": "원본 위치 \\\\fabrikam-fs01\\qc\\교대기록", "kind": "id", "severity": "high"}

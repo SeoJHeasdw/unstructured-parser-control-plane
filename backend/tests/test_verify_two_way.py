@@ -84,6 +84,21 @@ def test_text_moved_to_another_line_is_not_reported_as_extra():
     assert verify(source, markdown, [], "docling", "HTM")["spots"] == []
 
 
+def test_a_hidden_draft_slide_is_not_compared_with_the_visible_slide_it_resembles():
+    """숨긴 초안 슬라이드는 보이는 확정 슬라이드와 제목·설비 줄이 같다. 같은 줄로 '결과에 들어갔다'고 보고 초안 값을 '바뀜'으로 짚지 않는다."""
+    draft = _unit("p2", "슬라이드 2", ["2. 확정 교정값", "2.1 설비 EQ-COOL-02", "2.2 초안 압력 0.80 bar", "2.3 초안 판정 부적합"], page=2, kind="hidden")
+    final = _unit("p3", "슬라이드 3", ["2. 확정 교정값", "2.1 설비 EQ-COOL-02", "2.2 승인 압력 0.08 bar", "2.3 승인 판정 적합"], page=3)
+    shown = "2. 확정 교정값\n2.1 설비 EQ-COOL-02\n2.2 승인 압력 0.08 bar\n2.3 승인 판정 적합"
+    located = [{"start_line": 1, "end_line": 4, "page": 3}]
+    result = verify(SourceText("PPTX", "test", [draft, final]), shown, located, "docling", "PPTX")
+    assert result["spots"] == [] and {u["key"]: u["state"] for u in result["units"]}["p2"] == "hidden"
+    # 숨긴 슬라이드를 넣은 결과(포함 옵션)에서 바뀐 값은 그대로 짚는다.
+    included = "2. 확정 교정값\n2.1 설비 EQ-COOL-02\n2.2 초안 압력 0.80 bar\n2.3 초안 판정 적합\n" + shown
+    both = [{"start_line": 1, "end_line": 4, "page": 2}, {"start_line": 5, "end_line": 8, "page": 3}]
+    kinds = [(spot["kind"], spot["severity"]) for spot in verify(SourceText("PPTX", "test", [draft, final]), included, both, "docling", "PPTX")["spots"]]
+    assert ("changed", "high") in kinds or ("added", "high") in kinds
+
+
 # ---------------------------------------------------------------- 한 줄 대조·심각도
 
 def test_a_changed_unit_is_not_hidden_by_the_same_unit_on_the_next_row():
@@ -144,6 +159,19 @@ def test_docx_vertically_merged_cells_repeat_like_the_parser():
     path.write_bytes(office.docx(body))
     source = read_source(path, "DOCX", None)
     assert [line.columns for line in source.units[0].lines] == [["보관", "온도 -70℃"], ["보관", "습도 ≤ 30%"]]
+
+
+def test_markdown_table_rows_with_links_match_the_same_markdown_result(tmp_path):
+    """MD 원본은 결과와 같은 Markdown이다: 표 행에 칸 목록이 있어도 링크·강조 표시를 결과 줄처럼 걷고 대조한다."""
+    text = ("# 현장 공유\n\n| 파일 | 담당 |\n| --- | --- |\n| [SOP-QC-014_v3.docx](<../01_sop/SOP-QC-014_v3.docx>) | **QC** |\n"
+            "| [교정일정_2026.xlsx](../04/교정일정_2026.xlsx) | 설비팀 |\n")
+    path = tmp_path / "안내.md"
+    path.write_text(text, encoding="utf-8")
+    from app.config import Settings
+    source = read_source(path, "MD", Settings(runtime_dir=tmp_path / "rt"))
+    assert any(line.columns for line in source.units[0].lines)
+    result = verify(source, text, [], "python-text", "MD")
+    assert result["spots"] == [] and result["units"][0]["coverage"] == 1.0
 
 
 def test_html_rowspan_cells_repeat_like_the_parser_and_colspan_stays_once(tmp_path):
@@ -260,17 +288,21 @@ def test_source_and_parser_use_the_same_big_picture_share():
 
 # ---------------------------------------------------------------- 메일
 
-def test_text_only_in_the_html_alternative_of_a_mail_is_reported(tmp_path):
+def test_text_only_in_the_html_alternative_of_a_mail_is_reported():
+    """텍스트 본문을 낸 결과에 같은 메일 HTML 본문에만 있는 줄이 없으면 사람이 HTML을 본다(파서의 HTML 읽기가 놓친 줄)."""
+    body = _unit("body", "본문", ["점검 결과를 공유합니다.", "압력 17 bar"])
+    alternative = _unit("alternative", "표시하지 않은 HTML 본문", [_row("EQ-PUMP-P2", "조사 중 3건", ref="HTML 본문 1.2 표 1 · 1행")], kind="alternative")
+    result = verify(SourceText("EML", "test", [body, alternative]), "점검 결과를 공유합니다.\n압력 17 bar", [], "python-eml", "EML")
+    assert _spots(result) == [("alternative_only", "high", None)] and "EQ-PUMP-P2" in result["spots"][0]["message"]
+
+
+def test_mail_headers_are_read_as_label_value_rows(tmp_path):
     from email.message import EmailMessage
     message = EmailMessage()
     message["From"], message["To"], message["Subject"] = "qc@example.com", "qa@example.com", "점검 결과"
-    message.set_content("점검 결과를 공유합니다.\n압력 17 bar")
-    message.add_alternative("<p>점검 결과를 공유합니다.</p><p>압력 17 bar</p><table><tr><td>EQ-PUMP-P2</td><td>조사 중</td></tr></table>",
-                            subtype="html")
+    message.set_content("점검 결과를 공유합니다.")
     path = tmp_path / "점검.eml"
     path.write_bytes(bytes(message))
     source = read_source(path, "EML", None)
-    alternative = next(unit for unit in source.units if unit.kind == "alternative")
-    assert [line.text for line in alternative.lines] == ["EQ-PUMP-P2", "조사 중"]
     headers = next(unit for unit in source.units if unit.key == "headers")
     assert ["보낸 사람", "qc@example.com"] in [line.columns for line in headers.lines]

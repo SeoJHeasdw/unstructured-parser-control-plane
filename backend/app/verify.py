@@ -343,6 +343,7 @@ class Verifier:
         self._grid_index: dict[int, dict] = {}
         self._result_tokens: Counter | None = None
         self._source_tokens: Counter | None = None
+        self._shown_compact: str | None = None
         if source.truncated and not self.located:
             # 원본을 앞부분만 읽었으면 결과도 그 범위까지만 본다. 결과 전체와 세면 뒤쪽의 같은 글 때문에 앞의 차이를 놓친다.
             cut = self._read_cut()
@@ -416,8 +417,9 @@ class Verifier:
         return self.whole.line_at(at + len(probe) - 1) if at >= 0 else None
 
     def _source_text(self, line: SourceLine) -> str:
-        """원본 줄의 대조용 글. 글 문서의 표 행은 그대로 둔다: 칸 앞 기호('● 시료 보관')는 칸 값이고 결과 표 줄('| ● …')도 걷지 않는다."""
-        return line.text if line.columns is not None else self.source_plain(line.text)
+        """원본 줄의 대조용 글. 글 문서의 표 행은 그대로 둔다: 칸 앞 기호('● 시료 보관')는 칸 값이고 결과 표 줄('| ● …')도 걷지 않는다.
+        Markdown·TXT 원본은 결과와 같은 Markdown이라 표 행도 결과 줄처럼 정리한다(링크·강조 표시)."""
+        return line.text if line.columns is not None and self.source_plain is source_plain else self.source_plain(line.text)
 
     def _coverage(self, n: int) -> bytearray:
         cov = self._covered.get(n)
@@ -567,7 +569,7 @@ class Verifier:
             self.notes.append("결과 줄의 원문 위치가 기록되지 않은 " + ", ".join(self.unlocated[:6]) + (f" 외 {len(self.unlocated) - 6}개" if len(self.unlocated) > 6 else "")
                               + "은(는) 문서 전체와 대조했습니다.")
         if self.hidden_missing:
-            self.notes.append("원본에서 숨긴 " + ", ".join(self.hidden_missing[:6]) + "의 내용은 결과에 없습니다(파서가 숨긴 시트·슬라이드를 넣지 않음). 필요하면 원본에서 확인하세요.")
+            self.notes.append("원본에서 숨긴 " + ", ".join(self.hidden_missing[:6]) + "의 내용은 결과에 없습니다(파서는 화면에 보이지 않는 시트·슬라이드·메일 대체 본문을 넣지 않음). 필요하면 원본에서 확인하세요.")
         if self.supplement_hits:
             self.notes.append(f"원래 위치가 아니라 결과 끝의 '보충 추출'에서만 찾은 글 {self.supplement_hits}곳이 있습니다(충실도 경고 supplement).")
         if self.located is False and self.fmt in ("PDF", "PPTX", "PPTM", "XLSX", "XLSM") and any(u.lines for u in self.source.units):
@@ -767,10 +769,12 @@ class Verifier:
         needed: dict[str, int] = {}
         reported: Counter = Counter()
         pending: list[int] = []
+        verbatim: set[int] = set()
         for position, (line, plain, c) in enumerate(lines):
             found = index.text.find(c, cursor)
             if 0 <= found <= cursor + max(200, 2 * len(c)):
                 matched += len(c)
+                verbatim.add(position)
                 self._cover(index, found, found + len(c))
                 cursor = found + len(c)
                 anchor = index.line_at(found)
@@ -783,6 +787,7 @@ class Verifier:
                 deficit = needed.get(c, 0)
                 if deficit <= 0 or reported[c] >= deficit:
                     matched += len(c)
+                    verbatim.add(position)
                     self._claim(index, c, anywhere)
                     cursor = max(cursor, anywhere + len(c)) if found >= 0 else cursor
                     anchor = index.line_at(anywhere) if found >= 0 else anchor
@@ -822,7 +827,7 @@ class Verifier:
                 line_spots += 1
         stats["source_chars"], stats["matched_chars"] = total, matched
         stats["coverage"] = round(matched / total, 4) if total else None
-        if unit.kind == "hidden" and total and matched / total < 0.5:
+        if unit.kind == "hidden" and total and self._hidden_share(lines, verbatim) < 0.5:
             self._drop(flagged.values())
             self.hidden_missing.append(unit.label)
             stats["state"] = "hidden"
@@ -1293,15 +1298,20 @@ class Verifier:
                 following = [self.plain[k].strip() for k in range(n + 1, min(n + 7, len(self.raw) + 1)) if self.plain[k].strip()][:2]
                 if any(_CHART_KIND.match(line) for line in following):
                     continue  # 차트 그림: 숫자는 차트 데이터 표로 냈고 원본 차트와 대조한다
-                places.append((self._unit_of_line(n), n, ""))
+                places.append((self._unit_of_line(n), n, "이 그림"))
         picture_ocr = self.evidence.get("picture_ocr") or {} if self.evidence.get("kind") == "pdf" else {}
         for unit in self.source.units:
             if unit.pictures and unit.kind == "text" and str(unit.page) not in picture_ocr and not any(
                     p[0].key == unit.key for p in places):
                 lines = self._regions.get(unit.key) or []
-                places.append((unit, lines[0] if lines else None, f"큰 그림 {unit.pictures}개"))
-        for unit, n, what in places[:MAX_IMAGE_SPOTS]:
-            where = f"{unit.label}의 {what}" if what else "이 그림"
+                places.append((unit, lines[0] if lines else None, f"{unit.label}의 큰 그림 {unit.pictures}개"))
+            if unit.key == "attachments":  # 메일 본문 그림: 텍스트 본문을 냈어도 메일 프로그램은 HTML과 그 그림을 보여 준다
+                for line in unit.lines:
+                    if line.ref.startswith("본문 그림") and line.columns:
+                        row = f"| {line.columns[0]} |"
+                        n = next((k for k, raw in enumerate(self.raw, start=1) if raw.lstrip().startswith(row)), None)
+                        places.append((unit, n, f"메일 본문 그림(위치 {line.columns[0]})"))
+        for unit, n, where in places[:MAX_IMAGE_SPOTS]:
             self.spot(unit, "medium", "image_unread",
                       f"{where} 속 글자는 읽지 않았습니다(그림 OCR 미적용). 원본 글자 층에도 없어 자동 대조로는 확인할 수 없습니다. "
                       "그림에 글자·숫자·표가 있으면 원본을 보고 확인하세요.", line=n, result=self.result_text(n) if n else "")
@@ -1325,6 +1335,15 @@ class Verifier:
                       ref=missing[0].ref, source=_clip(missing[0].text), source_hit=missing[0].text.strip())
             stats["spots"] = 1
         return stats
+
+    def _hidden_share(self, lines: list[tuple], verbatim: set[int]) -> float:
+        """숨긴 단위가 결과에 들어갔는지: 보이는 단위에 없는 줄 중 결과에 그대로 있는 비율. 초안 슬라이드처럼 보이는 쪽과 거의 같은
+        숨긴 단위는 같은 줄이 보이는 쪽 결과로 찾아지고 다른 줄이 '바뀜'으로 맞춰지므로 그 줄들로 넣었는지 판단하지 않는다."""
+        if self._shown_compact is None:
+            self._shown_compact = "\n".join(compact(line.text) for u in self.source.units if u.kind != "hidden" for line in u.lines)
+        distinct = [(position, c) for position, (_, _, c) in enumerate(lines) if c not in self._shown_compact]
+        total = sum(len(c) for _, c in distinct)
+        return sum(len(c) for position, c in distinct if position in verbatim) / total if total else 0.0
 
     def _check_cells(self, unit: SourceUnit) -> dict:
         stats = {"key": unit.key, "label": unit.label, "page": unit.page, "sheet": unit.sheet, "kind": unit.kind,

@@ -34,6 +34,8 @@ _GROUPING = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _SCOPE = re.compile(r"^(?:슬라이드|slide)\s*(\d+)", re.I)
 _SHEET_RANGE = re.compile(r"^(.+?)!([A-Z]{1,3}\d+)(?::[A-Z]{1,3}\d+)?$")
 _CELL = re.compile(r"^([A-Z]{1,3})(\d+)$")
+_PAGE_KEY = re.compile(r"^p\d+$")
+_SHEET_KEY = re.compile(r"^sheet:")
 
 
 # ------------------------------------------------------------------ 글 맞추기
@@ -240,13 +242,15 @@ class Result:
         self.cells = {n: [norm(c)[0] for c in _cells(line)] for n, line in enumerate(self.raw, start=1) if line.lstrip().startswith("|")}
 
     def scope(self, fact: dict) -> list[int]:
+        """사실의 범위(쪽·시트)에 해당하는 결과 줄. 결과에 위치가 있는데 그 쪽·시트가 없으면 빈 범위다(문서 전체에서 찾아 맞다고 하지 않는다)."""
         regions = self.verifier._regions
         if fact.get("anywhere"):
             return list(self.lines)
-        if fact.get("page") and f"p{fact['page']}" in regions:
-            return regions[f"p{fact['page']}"]
-        if fact.get("sheet") and f"sheet:{fact['sheet']}" in regions:
-            return regions[f"sheet:{fact['sheet']}"]
+        for key, kind in ((f"p{fact.get('page')}", _PAGE_KEY), (f"sheet:{fact.get('sheet')}", _SHEET_KEY)):
+            if key in regions:
+                return regions[key]
+            if (fact.get("page") if kind is _PAGE_KEY else fact.get("sheet")) and any(kind.match(other) for other in regions):
+                return []
         return list(self.lines)
 
     def joined(self, numbers: list[int]) -> tuple[str, list[bool], list[int]]:
@@ -260,10 +264,11 @@ class Result:
 
     def check(self, fact: dict) -> tuple[bool, list[int], str]:
         """(맞음, 관련 결과 줄, 설명)."""
+        from app.verify import cell_plain, result_plain
         lines = self.scope(fact)
         check = fact["check"]
         if check in ("has", "lacks", "count"):
-            needle = norm(str(fact["text"]))[0]
+            needle = norm(result_plain(str(fact["text"])))[0]  # 결과 줄과 같은 정리(줄 앞 '# '는 결과에서 제목 표시로 빠진다)
             text, gaps, owner = self.joined(lines)
             hits, at = [], find_word(needle, text, gaps)
             while at >= 0:
@@ -276,10 +281,11 @@ class Result:
                 return not hits, where, f"결과에 {len(hits)}번 나옴" if hits else ""
             return len(hits) == fact["n"], where or self.nearest(lines, [str(fact["text"])]), f"결과에 {len(hits)}번(정답 {fact['n']}번)"
         if check in ("row", "order"):
-            texts = [norm(str(t))[0] for t in fact["texts"] if str(t).strip()]
+            texts = [norm(result_plain(str(t)))[0] for t in fact["texts"] if str(t).strip()]
             if check == "row":
+                cells = [norm(cell_plain(str(t)))[0] for t in fact["texts"] if str(t).strip()]
                 for n in lines:
-                    if self._in_row(n, texts):
+                    if self._in_row(n, texts, cells):
                         return True, [n], ""
                 return False, self.nearest(lines, fact["texts"]), "한 행(줄)에 차례로 없음"
             text, gaps, owner = self.joined(lines)
@@ -310,18 +316,18 @@ class Result:
             return got == want, [target], "" if got == want else f"결과 칸 '{got}'"
         return False, [], "알 수 없는 check"
 
-    def _in_row(self, n: int, texts: list[str]) -> bool:
+    def _in_row(self, n: int, texts: list[str], wanted: list[str]) -> bool:
+        """표 행이면 칸마다 통째로 같아야 한다('보관 허용 범위'는 '보관 허용 범위 - 설비' 칸이 아니다). 표가 아닌 줄은 낱말 순서."""
         cells = self.cells.get(n)
         if cells is not None:
             position = 0
-            for needle in texts:
+            for needle in wanted:
                 while position < len(cells) and cells[position] != needle:
                     position += 1
                 if position >= len(cells):
-                    break
+                    return False
                 position += 1
-            else:
-                return True
+            return True
         text, gaps = self.lines[n]
         at = 0
         for needle in texts:

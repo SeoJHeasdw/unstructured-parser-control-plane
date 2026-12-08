@@ -10,6 +10,7 @@
 |---|---|---|
 | `edge-cases.jsonl` | `samples/ocr-edge-cases/inputs`(검수 항목 `checks.csv`를 기계로 확인할 수 있게 옮김), `samples/ocr-check` | 123 |
 | (자동 변환) | `samples/generated/ground_truth/gold/*.json`: 표 행·핵심 값·단위 붙은 숫자·문장·제목·캡션·발표자 메모를 읽을 때 사실로 바꾼다 | 약 3,700 |
+| `B1/facts.jsonl` | ChatGPT 묶음 B1: DOCX·XLSX·PPTX·PDF·EML·HTML·CSV·TXT 12개(`B1/inputs`, 다시 만들기·검증 `B1/build.py`). 콘솔 정책에 맞춰 고친 사실은 `B1/README.md` | 140 |
 | `GPT_EDGE_CASE_PROMPT.md` | ChatGPT로 새 엣지케이스 파일과 정답을 만들 때 붙여 넣는 지시문 | — |
 
 새 묶음은 `samples/qc-gold/<묶음>/`에 `inputs/`·`facts.jsonl`·`README.md`·`build.py`로 둔다. 평가기는 하위 폴더의 `*.jsonl`을 모두 읽는다.
@@ -29,7 +30,9 @@
 | `count` | `text`가 정확히 `n`번 나온다(중복 추출) |
 | `cell` | XLSX `sheet`의 `cell` 칸이 결과에서 `text`다(행 위치·숨긴 열 반영) |
 
-범위: `page`(PDF 쪽·PPTX 슬라이드), `sheet`. `human: true`는 원본 글자 층에 없는 사실(그림·스캔 속 글자)이다. 그 밖의 필드는 [ChatGPT 지시문](GPT_EDGE_CASE_PROMPT.md) §3.
+범위: `page`(PDF 쪽·PPTX 슬라이드 번호, 숨긴 슬라이드도 번호를 차지), `sheet`. 결과에 위치가 있는데 그 쪽·시트가 없으면 빈 범위다. 표 행이면 `row`의 글마다 칸 전체가 같아야 한다. `human: true`는 원본 글자 층에 없는 사실(그림·스캔 속 글자)이다. 그 밖의 필드는 [ChatGPT 지시문](GPT_EDGE_CASE_PROMPT.md) §3.
+
+정답은 **콘솔 정책** 기준이다: 발표자 메모는 결과에 남는다(`발표자 메모(슬라이드 N):`), 숨긴 슬라이드·시트·행·열과 `display:none`은 빠진다, 닫힌 `<details>` 본문은 남는다, 메일은 HTML에만 있는 글이 있으면 HTML 본문(아니면 텍스트 본문), 본문 그림 이름은 `## 본문 그림` 표에 나온다.
 
 ## 재기
 

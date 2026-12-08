@@ -50,7 +50,7 @@
 | `file` | 저장소 기준 경로 `samples/qc-gold/<묶음>/inputs/<파일명>` |
 | `check` | `has`(결과에 있어야 함) · `lacks`(없어야 함: 숨김·가림·삭제·초안 값) · `row`(`texts`가 한 표 행/한 줄에 이 순서로) · `order`(`texts`가 문서에서 이 순서로) · `count`(`text`가 정확히 `n`번) · `cell`(XLSX `sheet`·`cell` 칸 값이 `text`) |
 | `text` / `texts` / `n` | 확인할 글 / 글 목록(2개 이상) / 횟수 |
-| `page` · `sheet` · `cell` | 범위(선택). PDF 쪽·PPTX 슬라이드는 `page`(1부터, PPTX는 발표 순서), XLSX는 `sheet`. 표가 쪽을 넘으면 범위를 쓰지 않는다 |
+| `page` · `sheet` · `cell` | 범위(선택). PDF 쪽·PPTX 슬라이드는 `page`(1부터, PPTX는 PowerPoint 슬라이드 번호: 발표 순서이고 숨긴 슬라이드도 번호를 차지), XLSX는 `sheet`. 표가 쪽을 넘으면 범위를 쓰지 않는다 |
 | `kind` | `number_unit`·`id`·`date`·`verdict`·`checkbox`·`table_row`·`hidden`·`covered`·`tracked_change`·`image_text`·`speaker_note`·`encoding`·`structure`·`text` 중 하나 |
 | `severity` | 틀렸을 때 무게: `high`(숫자·단위·판정·식별자) · `medium` · `low` |
 | `human` | 그림·스캔 속 글자처럼 **원본 글자 층에 없는** 사실이면 `true`(OCR이나 사람만 확인 가능) |
@@ -62,6 +62,8 @@
 - 판정어는 앞뒤가 바뀌면 뜻이 뒤집히는 값으로(`적합`/`부적합`, `PASS`/`FAIL`). 숫자는 비슷한 함정값을 근처에 둔다(`0.08`과 여백의 `0.80`).
 - 체크박스·옵션 단추의 선택 상태는 `☑`(선택)·`☐`(선택 안 함)로 쓴다. 예: `"☑ Yes ☐ No"`.
 - 첨부 파일 **안의** 내용은 쓰지 않는다(지금 콘솔은 첨부 목록만 읽는다). 첨부 이름·형식·크기·위치(`1.2`)는 써도 된다.
+- 콘솔 정책을 따른다(처음 연 화면과 다를 수 있다): 발표자 메모는 결과에 **남는다**(`has`), 숨긴 슬라이드·시트·행·열과 `display:none`·`hidden`은 **빠진다**(`lacks`), 닫힌 `<details>` 본문은 펼치면 보이는 글이라 **남는다**, 메일은 HTML 본문에 텍스트 본문에 없는 글이 있으면 HTML 본문을 내고 아니면 텍스트 본문을 낸다(내지 않는 쪽의 글은 `lacks`), CID 본문 그림의 파일 이름은 결과의 '본문 그림' 표에 한 번 나온다.
+- `row`는 표 행이면 칸 값 **전체**를 쓴다(칸의 일부만 쓰지 않는다). 두 줄 머리글은 한 줄씩 `row`로 쓴다.
 
 ## 4. 함께 낼 것
 

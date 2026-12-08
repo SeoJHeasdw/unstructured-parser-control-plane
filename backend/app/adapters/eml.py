@@ -1,7 +1,7 @@
 """EML(인터넷 메일) 파서. 표준 라이브러리 email만 쓴다(새 의존성 없음).
 
-파서 품질 검수 고도화 계획 §4.4의 첫 구현:
-- 대표 본문: multipart/alternative는 text/plain을 먼저, 없으면 HTML을 글로 바꾼다(같은 본문을 두 번 넣지 않는다).
+- 대표 본문: multipart/alternative는 HTML 본문(multipart/related 안 포함)에 텍스트 본문에 없는 글이 있으면 HTML을, 같은 글이면
+  text/plain을 낸다(메일 프로그램은 HTML을 보여 준다. 같은 본문을 두 번 넣지 않는다).
   HTML 표는 Markdown 표로 옮긴다. 스크립트·스타일은 버린다. 외부 그림·링크는 열지 않는다.
 - 주요 헤더(보낸 사람·받는 사람·참조·날짜·제목)는 본문 위 표로.
 - 첨부는 목록(이름·형식·크기·MIME 위치)만 남기고 본문은 읽지 않는다. '메일 본문 완료'와 '첨부 본문 완료'는 다르다(경고로 알림).
@@ -32,29 +32,45 @@ _HEADERS = (("from", "보낸 사람"), ("to", "받는 사람"), ("cc", "참조")
 ATTACHMENT_WARNING = "첨부 파일의 본문은 읽지 않았습니다(목록만). 첨부 내용이 필요하면 첨부를 따로 올려 파싱하세요."
 
 
+_HIDDEN_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
+_VOID = {"br", "img", "hr", "meta", "link", "input", "wbr", "area", "base", "col", "embed", "param", "source", "track"}
+
+
 class _Text(HTMLParser):
-    """HTML 본문 → 글. 블록 태그는 줄바꿈, 스크립트·스타일·head는 버린다."""
+    """HTML 본문 → 글. 블록 태그는 줄바꿈, 스크립트·스타일·head와 숨긴 요소(hidden·display:none)는 버린다."""
     _BLOCK = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol", "blockquote", "pre", "hr"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.out: list[str] = []
         self.skip = 0
+        self.hide: tuple[str, int] | None = None
 
     def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style", "head", "title"):
+        if self.hide:
+            if tag == self.hide[0] and tag not in _VOID:
+                self.hide = (tag, self.hide[1] + 1)
+            return
+        values = dict(attrs)
+        if tag not in _VOID and ("hidden" in values or _HIDDEN_STYLE.search(values.get("style") or "")):
+            self.hide = (tag, 1)
+        elif tag in ("script", "style", "head", "title"):
             self.skip += 1
         elif tag in self._BLOCK:
             self.out.append("\n")
 
     def handle_endtag(self, tag):
+        if self.hide:
+            if tag == self.hide[0]:
+                self.hide = (tag, self.hide[1] - 1) if self.hide[1] > 1 else None
+            return
         if tag in ("script", "style", "head", "title"):
             self.skip = max(0, self.skip - 1)
         elif tag in self._BLOCK:
             self.out.append("\n")
 
     def handle_data(self, data):
-        if not self.skip:
+        if not self.skip and not self.hide:
             self.out.append(data)
 
 
@@ -73,6 +89,39 @@ def html_text(markup: str) -> str:
     text = "\n".join(" ".join(line.split()) for line in text.split("\n"))
     text = clean(text)
     return re.sub("\ue000T(\\d+)\ue000", lambda m: "\n" + tables[int(m.group(1))] + "\n", text)
+
+
+_NOT_WORD = re.compile(r"[\W_]+")
+
+
+def html_part(part: Message) -> Message | None:
+    """대체 본문 하나의 HTML: text/html이거나 본문 그림과 묶인 multipart/related 안의 text/html."""
+    if part.get_content_type() == "text/html":
+        return part
+    if part.get_content_type() == "multipart/related":
+        children = list(part.iter_parts()) if isinstance(part, EmailMessage) else part.get_payload()
+        return next((child for child in children if child.get_content_type() == "text/html"), None)
+    return None
+
+
+def html_only(markup: str, plain: str) -> list[str]:
+    """HTML 본문의 줄·표 칸 중 텍스트 본문에 없는 글(띄어쓰기·문장 부호·인용 표시 > 는 보지 않는다)."""
+    known = _NOT_WORD.sub("", re.sub(r"(?m)^[ \t>]+", "", plain)).casefold()
+    extra = []
+    for line in html_text(markup).split("\n"):
+        pieces = line.strip().strip("|").split("|") if line.lstrip().startswith("|") else [line]
+        extra += [piece.strip() for piece in pieces if len(key := _NOT_WORD.sub("", piece).casefold()) >= 2 and key not in known]
+    return extra
+
+
+def choose_alternative(children: list[Message]) -> Message | None:
+    """multipart/alternative에서 내보낼 표현 하나. HTML에만 있는 글이 있으면 HTML(메일 프로그램이 보여 주는 쪽), 같은 글이면
+    표 꾸밈 없는 텍스트 본문, 텍스트 본문이 없으면 HTML."""
+    plain = next((c for c in children if c.get_content_type() == "text/plain" and _content(c).strip()), None)
+    rich = next((c for c in children if html_part(c) is not None), None)
+    if plain is not None and rich is not None:
+        return rich if html_only(_content(html_part(rich)), _content(plain)) else plain
+    return plain or rich or next((c for c in children if c.is_multipart()), None)
 
 
 def _content(part: Message) -> str:
@@ -207,11 +256,7 @@ class _Mail:
         if part.is_multipart():
             children = list(part.iter_parts()) if isinstance(part, EmailMessage) else part.get_payload()
             if ctype == "multipart/alternative":
-                # 같은 본문의 다른 표현: 글(plain)이 있으면 그것만, 없으면 HTML을 내보낸다. 둘을 다 넣지 않는다.
-                plain = next((c for c in children if c.get_content_type() == "text/plain" and _content(c).strip()), None)
-                chosen = plain or next((c for c in children if c.get_content_type() == "text/html"), None)
-                if chosen is None:
-                    chosen = next((c for c in children if c.is_multipart()), None)
+                chosen = choose_alternative(children)  # 같은 본문의 다른 표현은 하나만 내보낸다
                 for index, child in enumerate(children, start=1):
                     self._walk(child, f"{address}.{index}", bodies, attachments, nested, images, shown=shown and child is chosen)
                 return
