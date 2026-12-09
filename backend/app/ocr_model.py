@@ -12,7 +12,8 @@
   OCR_TEXT_PROMPT    영역 글자 지시문(기본 'OCR:')
   OCR_TABLE_PROMPT   표 영역 지시문(기본 'Table Recognition:')
   OCR_PAGE_PROMPT    쪽 방식 지시문(기본 'document parsing.')
-  OCR_TIMEOUT        호출 한 번의 시간 제한(초, 기본 180), OCR_CONCURRENCY 동시 호출 수(기본 4)
+  OCR_CONCURRENCY    한 문서 안에서 동시에 보내는 호출 수(기본 4, 1~16). 화면 '모델 연결 › OCR'에서 저장하면 그 값을 쓴다
+  OCR_TIMEOUT        호출 한 번의 시간 제한(초, 기본 180)
 모델 출력은 Markdown으로 맞춘다: OTSL·HTML 표 → Markdown 표, LaTeX 기호(\\(\\pm\\)) → 일반 기호, 반복 폭주 자르기.
 """
 from __future__ import annotations
@@ -40,6 +41,7 @@ GENERAL_DEFAULTS = {"mode": "auto",
                     "text_prompt": _TRANSCRIBE + "읽은 글자만 출력하세요. 글자가 없으면 아무것도 출력하지 마세요.",
                     "table_prompt": _TRANSCRIBE + "표는 HTML <table>로 적고 표만 출력하세요.",
                     "page_prompt": _TRANSCRIBE + "위에서 아래 순서로 적고 표는 HTML <table>로 적으세요. 읽은 글자만 출력하고, 글자가 없으면 아무것도 출력하지 마세요."}
+CONCURRENCY_DEFAULT, CONCURRENCY_MAX = 4, 16
 MAX_TOKENS = {"document": 4096, "general": 8192}
 CHECK_TOKENS = {"document": 256, "general": 2048}  # 추론을 못 끄는 모델은 생각에도 같은 한도를 쓴다
 # 연결 확인용 그림: '시험성적서 판정: 적합' / 'OCR TEST 12.5 mg/mL'(560x150 PNG)
@@ -97,6 +99,7 @@ class OcrConnection:
     table_prompt: str = DEFAULTS["table_prompt"]
     page_prompt: str = DEFAULTS["page_prompt"]
     kind: str = "document"
+    concurrency: int = CONCURRENCY_DEFAULT
 
     @property
     def configured(self) -> bool:
@@ -105,7 +108,8 @@ class OcrConnection:
     def public(self) -> dict:
         return {"key": "ocr", "label": self.label, "base_url": self.base_url, "model_id": self.model_id,
                 "api_key_set": bool(self.api_key), "configured": self.configured, "mode": self.mode, "model_kind": self.kind,
-                "text_prompt": self.text_prompt, "table_prompt": self.table_prompt, "page_prompt": self.page_prompt}
+                "text_prompt": self.text_prompt, "table_prompt": self.table_prompt, "page_prompt": self.page_prompt,
+                "concurrency": self.concurrency}
 
 
 @dataclass(frozen=True)
@@ -152,14 +156,18 @@ def load_ocr(environ=None) -> OcrConnection:
         table_prompt=environ.get("OCR_TABLE_PROMPT", "").strip() or defaults["table_prompt"],
         page_prompt=environ.get("OCR_PAGE_PROMPT", "").strip() or defaults["page_prompt"],
         kind=kind,
+        concurrency=concurrency(environ),
     )
 
 
-def concurrency() -> int:
+def concurrency(environ=None) -> int:
+    if environ is None:
+        from app.connection_store import effective_environ
+        environ = effective_environ()
     try:
-        return max(1, min(16, int(os.environ.get("OCR_CONCURRENCY", "4"))))
+        return max(1, min(CONCURRENCY_MAX, int(str(environ.get("OCR_CONCURRENCY", "")).strip() or CONCURRENCY_DEFAULT)))
     except ValueError:
-        return 4
+        return CONCURRENCY_DEFAULT
 
 
 def _timeout() -> float:

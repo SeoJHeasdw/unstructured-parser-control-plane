@@ -23,7 +23,7 @@ from app.config import Settings
 from app.docling_models import LAYOUT_FILES, missing_files
 from app.formats import IMAGE_FORMATS
 from app.models import ResultLocation
-from app.ocr_model import THINKING_ONLY, OcrConnection, OcrError, choose_method, concurrency, cut_repetition, load_ocr, normalize, recognize
+from app.ocr_model import THINKING_ONLY, OcrConnection, OcrError, choose_method, cut_repetition, load_ocr, normalize, recognize
 
 logger = logging.getLogger(__name__)
 
@@ -210,8 +210,8 @@ class ModelOcr:
         self.served: set[str] = set()  # 게이트웨이가 응답에 적은 모델 이름
         self.described = 0             # 만든 그림 설명 수
         self.describe_failed = 0
-        # 쪽·그림·영역을 여러 스레드에서 읽어도 게이트웨이로 동시에 나가는 요청은 OCR_CONCURRENCY개까지다.
-        self.width = concurrency()
+        # 쪽·그림·영역을 여러 스레드에서 읽어도 게이트웨이로 동시에 나가는 요청은 연결의 동시 호출 수까지다.
+        self.width = self.conn.concurrency
         self._slots = threading.BoundedSemaphore(self.width)
         self._count = threading.Lock()
 

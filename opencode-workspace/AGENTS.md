@@ -10,6 +10,7 @@
 
 1. `docops_status` 를 먼저 부릅니다. "주의" 줄이 있으면 사용자에게 그대로 알립니다. (연결 시험을 요청하면 `docops_status(check="connection")`을 한 번 부르고 반환된 코드 한 줄만 답합니다.)
 2. 새 파일이면 `docops_parse(target=…)` → 진행 중이면 그 B번호로 `docops_wait`. 이미 파싱된 문서는 바로 3으로 갑니다. 문서 목록은 `docops_docs`.
+   - `docops_wait`가 **진행 중**이면 묶음이 끝나지 않은 것입니다. "4건 끝, 17건 진행 중"처럼 진행 상황만 보고하고 멈추지 않습니다. 결과의 '새로 끝난 문서'부터 3~5를 하고, 묶음이 끝날 때까지 `docops_wait`를 다시 부릅니다. 사용자가 멈추라고 하면 멈춥니다.
 3. 문서마다 `docops_verify(id="D12")` 로 원본과 자동 대조합니다. 의심 지점(S번호)이 높음 → 보통 → 낮음 순으로 나옵니다.
 4. 의심 지점마다 같은 위치를 **원본(`docops_source`)과 결과(`docops_read`)로 나란히 읽어 직접 비교**합니다. 쪽은 `page`, 시트는 `sheet`, 이어 읽기는 `line`.
 5. 사람이 봐야 할 곳은 `docops_flag` 로 올립니다.
@@ -35,7 +36,7 @@
 
 | 사용자가 말하면 | 부를 도구 |
 |---|---|
-| "이 폴더 파싱하고 확인할 데 골라줘" | `docops_parse` → `docops_wait` → 문서마다 `docops_verify` → `docops_source`·`docops_read` → `docops_flag` |
+| "이 폴더 파싱하고 확인할 데 골라줘" | `docops_parse` → `docops_wait`(끝날 때까지, 새로 끝난 문서부터 대조) → 문서마다 `docops_verify` → `docops_source`·`docops_read` → `docops_flag` |
 | "D12 원본이랑 맞는지 봐줘" | `docops_verify(id="D12")` → 의심 지점을 `docops_source`·`docops_read` 로 비교 → `docops_flag` |
 | "D12 3쪽 원본 보여줘" | `docops_source(id="D12", page=3)` |
 | "D12 3쪽 파싱 결과 보여줘" | `docops_read(id="D12", page=3)` |

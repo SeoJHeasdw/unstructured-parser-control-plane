@@ -107,6 +107,7 @@
 .mw-form > label > span, .mw-field > span, .mw-field > label { color: var(--ink-2); font-size: 13px; font-weight: 650; }
 .mw-form input:not([type=checkbox]):not([type=radio]) { min-height: 38px; padding: 0 10px; border: 1px solid var(--rule-strong); border-radius: 8px; background: var(--surface); color: var(--ink-1); font: inherit; font-size: 13.5px; }
 .mw-form input:disabled { background: var(--surface-2); color: var(--ink-4); }
+.mw-form input.mw-number { width: 120px; font-variant-numeric: tabular-nums; }
 .mw-form input:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 0; border-color: transparent; }
 .mw-form small { color: var(--ink-3); font-size: 12px; }
 .mw-form code { font: 600 .92em ui-monospace,SFMono-Regular,Consolas,monospace; }

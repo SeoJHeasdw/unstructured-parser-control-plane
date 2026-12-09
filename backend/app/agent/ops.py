@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 import platform
 import re
@@ -28,6 +29,7 @@ import sys
 import threading
 import time
 import traceback
+from typing import Callable
 import unicodedata
 from urllib.parse import urlencode
 
@@ -46,12 +48,22 @@ CALL_TEXT_LIMIT = 12000  # 호출 기록에 남기는 결과 글자 수(콘솔 '
 REF_LIMIT = 3
 LOCK_NAMES = {"thumbs.db", "desktop.ini", ".ds_store"}
 WAIT_POLL_SECONDS = 2.0  # 처리만 기다릴 때 상태를 묻는 간격(등록할 파일이 있으면 0.2초)
+PROGRESS_SECONDS = 2.0  # 진행 알림 간격. OpenCode의 MCP 요청 시간 제한 기본값(5초)보다 짧아야 한다.
+FRESH_WAIT_SECONDS = 20.0  # 길게 기다릴 때 새로 끝난 문서가 생겨도 이만큼은 모아서 돌려준다
+FRESH_LIMIT = 12
 _TABLE_SEP = re.compile(r"^\s*\|(\s*:?-+:?\s*\|)+\s*$")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _DOC_REF = re.compile(r"(?:#|d\s*-?\s*)?(\d{1,6})", re.IGNORECASE)
 _DOC_LIST = re.compile(r"^\s*((?:#|d\s*-?\s*)?\d{1,6})(\s*[, ]\s*(?:#|d\s*-?\s*)?\d{1,6})*\s*$", re.IGNORECASE)
 _HEX_ID = re.compile(r"[0-9a-f]{32}")
 _TRUE = {"true", "yes", "y", "1", "on", "예", "네", "응", "참"}
+
+
+@dataclass
+class Waiter:
+    """MCP 요청 하나의 대기 조건."""
+    notify: Callable[[str], None] | None = None  # 진행 알림을 보내면 요청 시간 제한을 다시 세는 클라이언트일 때만
+    interrupted: Callable[[], bool] = lambda: False  # 다음 요청·취소·연결 끊김이 오면 True
 
 
 class ToolError(Exception):
@@ -259,6 +271,10 @@ class Ops:
         # OpenCode의 MCP 요청 시간 제한 기본값이 5초다. 설정 없이도 시간 초과가 나지 않게 기본 대기는 4초로 두고,
         # 작업 폴더 설정(init-workspace)이 시간 제한을 늘리면서 이 값도 함께 늘린다.
         self.wait_seconds = wait_seconds if wait_seconds is not None else float(os.environ.get("DOCOPS_AGENT_WAIT_SECONDS", "4"))
+        # 진행 알림으로 시간 제한을 늘리는 클라이언트(Waiter.notify)에서는 이만큼까지 한 번에 기다린다. 0이면 쓰지 않는다.
+        self.long_wait_seconds = float(os.environ.get("DOCOPS_AGENT_LONG_WAIT_SECONDS", "300") or 0)
+        self._waiter = Waiter()
+        self._reported: dict[int, set[str]] = {}  # 묶음마다 '새로 끝난 문서'로 이미 알린 문서
         self.confirm_over = confirm_over if confirm_over is not None else int(os.environ.get("DOCOPS_AGENT_CONFIRM_OVER", "50"))
         self._pump_thread: threading.Thread | None = None
         self._pump_lock = threading.Lock()
@@ -674,28 +690,73 @@ class Ops:
         return next((batch for batch in self.store.load("batches", {"items": []})["items"] if batch["n"] == n), None)
 
     def _await(self, n: int, started: bool) -> str:
-        deadline = time.monotonic() + self.wait_seconds
+        waiter = self._waiter
+        long = waiter.notify is not None and self.long_wait_seconds > 0
+        begun = ticked = time.monotonic()
+        deadline = begun + (self.long_wait_seconds if long else self.wait_seconds)
+        reported = self._reported.setdefault(n, set())
         while True:
             batch = self._batch(n)
             if batch is None:
                 raise ToolError("internal", f"B{n} 묶음 기록을 찾지 못했습니다.")
             if batch.get("finished"):
                 return self._digest_text(batch)
-            if time.monotonic() >= deadline:
-                return self._progress_text(batch, started)
+            now = time.monotonic()
+            fresh = [item["doc"] for item in batch["items"]
+                     if item["state"] == "done" and item.get("doc") and item["doc"] not in reported]
+            if now >= deadline or waiter.interrupted() or (long and fresh and now - begun >= FRESH_WAIT_SECONDS):
+                reported.update(fresh)
+                return self._progress_text(batch, started, fresh)
+            if long and now - ticked >= PROGRESS_SECONDS:
+                done = sum(1 for item in batch["items"] if item["state"] in ("done", "error"))
+                waiter.notify(f"B{n} 끝남 {done}/{len(batch['items'])}")
+                ticked = now
             self._ensure_pump()
-            time.sleep(0.5)
+            time.sleep(0.25 if long else 0.5)
 
-    def _progress_text(self, batch: dict, started: bool) -> str:
+    def _progress_text(self, batch: dict, started: bool, fresh: list[str] | None = None) -> str:
         states = Counter(item["state"] for item in batch["items"])
         done = states["done"] + states["error"]
-        lines = [f"결과: 진행 중 B{batch['n']} — 전체 {len(batch['items'])}, 끝남 {done}, 처리 대기 {states['queued'] + states['pending']}, 등록 중 {states['file']}",
-                 f"다음: wait(batch='B{batch['n']}')로 같은 묶음을 확인하세요."]
+        label = f"B{batch['n']}"
+        lines = [f"결과: 진행 중 {label} — 전체 {len(batch['items'])}, 끝남 {done}, 처리 대기 {states['queued'] + states['pending']}, 등록 중 {states['file']}"]
+        ready = self._fresh_line(fresh or [])
+        if ready:
+            lines.append(ready[0])
+        lines.append("상태: 묶음이 아직 끝나지 않았습니다. 여기서 진행 상황만 보고하고 멈추면 남은 문서는 대조되지 않습니다.")
+        if ready and ready[1]:
+            lines.append(f"다음: 새로 끝난 문서를 verify(id=\"D{ready[1]}\")부터 대조하고(실패 문서는 doc 으로 원인 확인), "
+                         f"그다음 wait(batch='{label}')를 다시 불러 묶음이 끝날 때까지 이어 가세요.")
+        else:
+            lines.append(f"다음: 곧바로 wait(batch='{label}')를 다시 부르세요. 사용자가 멈추라고 하지 않았다면 묶음이 끝날 때까지 반복합니다.")
         if batch.get("error"):
             lines.append(f"주의: {batch['error']}")
         if started:
             lines.append("참고: CLI 창이나 OpenCode 연결이 닫히면 다음 wait 호출이 남은 등록을 이어갑니다.")
         return "\n".join(lines)
+
+    def _fresh_line(self, ids: list[str]) -> tuple[str, int | None] | None:
+        """새로 끝난 문서를 처리 결과별로 한 줄로. 처음 대조할 성공 문서 번호도 준다."""
+        if not ids:
+            return None
+        docs = {doc["id"]: doc for doc in self.documents()}
+        groups: dict[str, list[int]] = {}
+        for doc_id in ids:
+            doc = docs.get(doc_id)
+            if doc is None:
+                continue
+            groups.setdefault(doc["status"], []).append(doc["n"])
+            if doc_id not in self._touched:
+                self._touched.append(doc_id)
+        if not groups:
+            return None
+        words = {"completed": "처리됨", "failed": "실패", "unsupported": "미지원"}
+        pieces = []
+        for status, numbers in groups.items():
+            numbers = sorted(numbers)
+            shown = " ".join(f"D{n}" for n in numbers[:FRESH_LIMIT])
+            pieces.append(f"{words.get(status, status)} {shown}" + (f" +{len(numbers) - FRESH_LIMIT}" if len(numbers) > FRESH_LIMIT else ""))
+        first = min(groups.get("completed", []), default=None)
+        return f"새로 끝난 문서 {sum(map(len, groups.values()))}건: " + " · ".join(pieces), first
 
     def _ensure_pump(self) -> None:
         with self._pump_lock:
@@ -1514,8 +1575,9 @@ class Ops:
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ 호출 기록
-    def call(self, name: str, args: dict) -> tuple[str, bool]:
+    def call(self, name: str, args: dict, waiter: Waiter | None = None) -> tuple[str, bool]:
         started = time.monotonic()
+        self._waiter = waiter or Waiter()
         key = name + json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)
         # 같은 도구·같은 인자를 2분 안에 다시 부르면 기록에만 표시한다(모델에게는 막지도 경고하지도 않는다).
         repeat = bool(self._last_call and self._last_call[0] == key and started - self._last_call[1] < 120
@@ -1538,6 +1600,7 @@ class Ops:
             entry["kind"], error = "internal", True
             entry["trace"] = traceback.format_exc(limit=6)
             text = f"결과: 실패 (internal)\n원인: 작업 도구 내부 오류 {type(exc).__name__}\n다음: 사용자에게 알리세요. 같은 호출을 반복하지 마세요."
+        self._waiter = Waiter()
         entry["ms"] = round((time.monotonic() - started) * 1000)
         entry["result"] = text.split("\n", 1)[0][:200]
         entry["text"] = text[:CALL_TEXT_LIMIT]

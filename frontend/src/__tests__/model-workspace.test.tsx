@@ -201,6 +201,35 @@ describe('OCR 모델 연결', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('동시 호출 수를 카드에 보이고 편집에서 바꾸며, 비워 저장하면 .env·기본값으로 돌린다', async () => {
+    let current: Record<string, unknown> = { ...ocr, concurrency: 4 };
+    const calls = serveOcr(call => {
+      if (call.url === '/api/models/ocr' && call.method === 'PUT') {
+        const width = call.body?.concurrency;
+        current = { ...current, saved: true, concurrency: width === '' ? 4 : width };
+      }
+      return json({ connections: [configured], embedding: null, ocr: current });
+    });
+    const { user, card } = await openOcrTab();
+    expect(within(card).getByText('동시 호출')).toBeTruthy();
+    expect(within(card).getByText(/쪽·그림을 나눠 동시에 묻는 요청 수/).parentElement?.textContent).toContain('4건');
+    await user.click(within(card).getByRole('button', { name: '설정 편집' }));
+    let dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
+    const width = within(dialog).getByRole('spinbutton', { name: '동시 호출 수' }) as HTMLInputElement;
+    expect(width.value).toBe('4');
+    expect(width.getAttribute('aria-describedby') && document.getElementById(width.getAttribute('aria-describedby')!)?.textContent).toMatch(/429/);
+    await user.clear(width); await user.type(width, '2');
+    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+    expect(calls.filter(call => call.method === 'PUT').at(-1)!.body).toMatchObject({ concurrency: 2 });
+    const updated = await screen.findByRole('region', { name: 'OCR 모델' });
+    expect(within(updated).getByText(/쪽·그림을 나눠 동시에 묻는 요청 수/).parentElement?.textContent).toContain('2건');
+    await user.click(within(updated).getByRole('button', { name: '설정 편집' }));
+    dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
+    await user.clear(within(dialog).getByRole('spinbutton', { name: '동시 호출 수' }));
+    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+    expect(calls.filter(call => call.method === 'PUT').at(-1)!.body).toMatchObject({ concurrency: '' });
+  });
+
   it('새 키는 보내기만 하고 화면에 다시 보이지 않으며, 저장값을 지우면 .env 값으로 돌아간다', async () => {
     const saved = { ...ocr, saved: true };
     let current: Record<string, unknown> = saved;

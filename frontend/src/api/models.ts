@@ -7,6 +7,8 @@ export type OcrKind = 'document' | 'general';
 export type OcrPrompts = { text_prompt: string; table_prompt: string; page_prompt: string };
 export type OcrConnection = OcrPrompts & {
   key: 'ocr'; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; mode: OcrMode; model_kind?: OcrKind; saved?: boolean;
+  /** 한 문서 안에서 게이트웨이로 동시에 보내는 OCR 요청 수(1~16) */
+  concurrency?: number;
   /** 지금 이 PC에서 실제로 쓰는 방식과 그 이유 */
   method?: { mode: 'region' | 'page'; reason: string };
   defaults?: OcrPrompts & { mode: OcrMode };
@@ -15,7 +17,7 @@ export type OcrConnection = OcrPrompts & {
 export type Listing = { connections: ChatConnection[]; embedding: EmbeddingConnection | null; ocr?: OcrConnection | null };
 export type Slot = 'primary' | 'secondary' | 'embedding' | 'ocr';
 export type Check = { ok: boolean; status: number | null; latency_ms: number; reply?: string; model?: string; models?: string[]; dims?: number; tokens?: number | null; error?: string; note?: string };
-export type Draft = { label: string; base_url: string; model_id: string; models: string[]; api_key: string; clear_api_key: boolean } & Partial<OcrPrompts & { mode: OcrMode; model_kind: OcrKind }>;
+export type Draft = { label: string; base_url: string; model_id: string; models: string[]; api_key: string; clear_api_key: boolean } & Partial<OcrPrompts & { mode: OcrMode; model_kind: OcrKind; concurrency: string }>;
 
 async function readError(response: Response) {
   const body = await response.json().catch(() => null) as { detail?: unknown } | null;
@@ -43,6 +45,7 @@ const ocrFields = (draft: Draft) => ({
   label: draft.label, base_url: draft.base_url, model_id: draft.model_id, mode: draft.mode ?? 'auto',
   ...(draft.model_kind ? { model_kind: draft.model_kind } : {}),
   text_prompt: draft.text_prompt ?? '', table_prompt: draft.table_prompt ?? '', page_prompt: draft.page_prompt ?? '', ...keyPatch(draft),
+  ...(draft.concurrency !== undefined ? { concurrency: /^\d+$/.test(draft.concurrency.trim()) ? Number(draft.concurrency.trim()) : draft.concurrency.trim() } : {}),
 });
 
 export const saveConnection = (slot: Slot, draft: Draft) => send<Listing>(`/api/models/${slot}`, jsonInit('PUT', slot === 'ocr' ? ocrFields(draft) : {

@@ -98,9 +98,21 @@ def test_connection_check_and_settings_api(tmp_path, monkeypatch):
             assert listed["ok"] and listed["models"] == ["PaddleOCR-VL-1.6", "fake-ocr"]
             assert good.requests[-1]["prompt"] == "GET /models" and good.requests[-1]["auth"] == "Bearer secret"
             assert client.put("/api/models/ocr", json={"base_url": good.url, "model_id": "m", "mode": "both"}).status_code == 400
+            # 동시 호출 수: 화면에서 저장하면 다음 문서부터 그 값, 비우거나 보내지 않으면 저장값 유지, 범위 밖은 거절
+            assert saved["concurrency"] == 4
+            narrowed = client.put("/api/models/ocr", json={"base_url": good.url, "model_id": "paddle", "mode": "page", "concurrency": 2}).json()["ocr"]
+            assert narrowed["concurrency"] == 2 and ocr.ModelOcr(Settings(tmp_path)).width == 2
+            assert client.put("/api/models/ocr", json={"base_url": good.url, "model_id": "paddle", "mode": "page"}).json()["ocr"]["concurrency"] == 2
+            monkeypatch.setenv("OCR_CONCURRENCY", "3")  # 비워 저장하면 .env 값
+            assert client.put("/api/models/ocr", json={"base_url": good.url, "model_id": "paddle", "mode": "page", "concurrency": ""}).json()["ocr"]["concurrency"] == 3
+            assert client.put("/api/models/ocr", json={"base_url": good.url, "model_id": "paddle", "mode": "page", "concurrency": "2"}).json()["ocr"]["concurrency"] == 2
+            for bad in (0, 17, "넷", 2.5, -1):
+                rejected = client.put("/api/models/ocr", json={"base_url": good.url, "model_id": "paddle", "concurrency": bad})
+                assert rejected.status_code == 400 and "1~16" in rejected.json()["detail"], bad
             catalog = client.get("/api/live/parsers").json()
             assert catalog["ocr_models_found"] is True and catalog["ocr_model"]["model_id"] == "paddle"
-            assert client.delete("/api/models/ocr/saved").json()["ocr"]["configured"] is False
+            reverted = client.delete("/api/models/ocr/saved").json()["ocr"]
+            assert reverted["configured"] is False and reverted["concurrency"] == 3  # 되돌리면 .env 값
             assert load_ocr().configured is False
     finally:
         good.close()

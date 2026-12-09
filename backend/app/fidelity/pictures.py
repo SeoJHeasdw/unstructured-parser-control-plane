@@ -1,6 +1,6 @@
 """Office·SVG 문서가 실제로 참조하는 그림의 글자를 OCR 모델로 읽는 세션(같은 그림은 한 번만 읽는다).
 
-문서를 훑는 동안 start()로 그림을 맡기면 모델 호출은 OCR_CONCURRENCY개까지 동시에 나가고, 끝에 finish()·description()을
+문서를 훑는 동안 start()로 그림을 맡기면 모델 호출은 OCR 연결의 동시 호출 수까지 동시에 나가고, 끝에 finish()·description()을
 문서 순서대로 불러 결과를 받는다. 그림 풀기와 한도 계산은 맡긴 스레드에서 해 순서가 매번 같다.
 """
 from concurrent.futures import Future, ThreadPoolExecutor

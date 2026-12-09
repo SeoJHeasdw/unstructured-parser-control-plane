@@ -9,7 +9,7 @@ import './modelWorkspace.css';
 type Operation = 'test' | 'list';
 type Outcome = Check & { checkedAt: Date };
 type Results = Partial<Record<string, Partial<Record<Operation, Outcome>>>>;
-type OcrEditing = OcrPrompts & { mode: OcrMode; kind: OcrKind; defaults: OcrPrompts; general?: OcrPrompts };
+type OcrEditing = OcrPrompts & { mode: OcrMode; kind: OcrKind; defaults: OcrPrompts; general?: OcrPrompts; concurrency?: number };
 type Editing = { slot: Slot; label: string; base_url: string; model_id: string; models: string[]; api_key_set: boolean; saved: boolean; ocr?: OcrEditing };
 type Tab = 'chat' | 'embed' | 'ocr';
 
@@ -253,7 +253,7 @@ export default function ModelWorkspace() {
     const used: OcrMode = conn.method?.mode ?? conn.mode;
     const edit = () => openEditor({ slot: 'ocr', label: conn.label, base_url: conn.base_url, model_id: conn.model_id, models: [], api_key_set: conn.api_key_set, saved: !!conn.saved,
       ocr: { mode: conn.mode, text_prompt: conn.text_prompt, table_prompt: conn.table_prompt, page_prompt: conn.page_prompt,
-        kind: conn.model_kind ?? 'document', defaults: ocrDefaults(conn, 'document'), general: conn.general_defaults } });
+        kind: conn.model_kind ?? 'document', defaults: ocrDefaults(conn, 'document'), general: conn.general_defaults, concurrency: conn.concurrency } });
     return <section className="mw-gateway" aria-label={conn.label}>
       <header className="mw-gateway-head">
         <span className="mw-gateway-icon"><ScanText size={19} strokeWidth={1.8} aria-hidden="true" /></span>
@@ -265,6 +265,7 @@ export default function ModelWorkspace() {
         ['모델 ID', conn.model_id ? <code>{conn.model_id}</code> : '미설정'],
         ...(conn.general_defaults ? [['종류', <>{OCR_KINDS[conn.model_kind ?? 'document'].name} <span className="mw-sub">{OCR_KINDS[conn.model_kind ?? 'document'].detail}</span></>] as [ReactNode, ReactNode]] : []),
         ['방식', <>{OCR_MODES[used].name} <span className="mw-sub">{conn.method?.reason ?? OCR_MODES[used].detail}</span></>],
+        ...(conn.concurrency ? [['동시 호출', <><span className="ui-num">{conn.concurrency}</span>건 <span className="mw-sub">한 문서 안에서 쪽·그림을 나눠 동시에 묻는 요청 수</span></>] as [ReactNode, ReactNode]] : []),
         ['지시문', <span className="mw-chips">{OCR_PROMPTS[used].map(({ key, label }) =>
           <span key={key} className="mw-prompt">{label} <code>{conn[key] || defaults[key]}</code>{(conn[key] || defaults[key]) === defaults[key] && <small>기본</small>}</span>)}</span>],
         [<><KeyRound size={14} aria-hidden="true" /> API 키</>, conn.api_key_set ? '설정됨 (표시하지 않음)' : '없음'],
@@ -333,7 +334,8 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
   const promptDefaults = (kind: OcrKind): OcrPrompts => (kind === 'general' ? ocr?.general : ocr?.defaults) ?? OCR_DEFAULTS;
   const custom = (key: keyof OcrPrompts) => ocr && ocr[key] !== promptDefaults(ocr.kind)[key] ? ocr[key] : '';
   const [draft, setDraft] = useState<Draft>({ label: value.label, base_url: value.base_url, model_id: value.model_id, models: value.models, api_key: '', clear_api_key: false,
-    ...(ocr ? { mode: ocr.mode, ...(ocr.general ? { model_kind: ocr.kind } : {}), text_prompt: custom('text_prompt'), table_prompt: custom('table_prompt'), page_prompt: custom('page_prompt') } : {}) });
+    ...(ocr ? { mode: ocr.mode, ...(ocr.general ? { model_kind: ocr.kind } : {}), text_prompt: custom('text_prompt'), table_prompt: custom('table_prompt'), page_prompt: custom('page_prompt'),
+      ...(ocr.concurrency ? { concurrency: String(ocr.concurrency) } : {}) } : {}) });
   const [modelInput, setModelInput] = useState('');
   const [promptsOpen] = useState(() => !!ocr && (ocr.mode !== 'auto' || (Object.keys(OCR_DEFAULTS) as (keyof OcrPrompts)[]).some(key => !!custom(key))));
   const [check, setCheck] = useState<Outcome | null>(null);
@@ -400,6 +402,10 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
           <span><b>{OCR_KINDS[id].name}</b><small>({OCR_KINDS[id].detail})</small></span></label>)}
         {kind === 'general' && <small>글자를 지어낼 수 있어 숫자·단위를 원본과 대조해야 합니다. 결과마다 이 경고가 붙습니다.</small>}
       </fieldset>}
+      {ocr && <div className="mw-field"><label htmlFor={`${uid}-width`}>동시 호출 수</label>
+        <input id={`${uid}-width`} className="mw-number" type="number" inputMode="numeric" min={1} max={16} step={1} value={draft.concurrency ?? ''}
+          placeholder="4" aria-describedby={`${uid}-width-hint`} onChange={event => set({ concurrency: event.target.value })} />
+        <small id={`${uid}-width-hint`}>한 문서 안에서 쪽·그림을 나눠 게이트웨이에 동시에 보내는 OCR 요청 수입니다(1~16, 비워 저장하면 .env 값·기본 4). 게이트웨이가 429·시간 초과를 내면 낮추고, 여유가 있으면 올립니다. 다음 문서부터 적용됩니다.</small></div>}
       {ocr && <details className="mw-prompts" open={promptsOpen}>
         <summary>고급 설정 (보통 그대로 둡니다)</summary>
         <label><span>읽는 방식</span><select className="mw-select" value={mode} onChange={event => set({ mode: event.target.value as OcrMode })}>

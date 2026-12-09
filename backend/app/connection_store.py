@@ -11,11 +11,13 @@ import threading
 from urllib.parse import urlsplit
 
 from app.llm import ModelConnection
+from app.ocr_model import CONCURRENCY_MAX
 
 CHAT_KEYS = {"primary": "MODEL", "secondary": "MODEL2"}
 EMBED_PREFIX = "EMBED"
 OCR_FIELDS = (("label", "LABEL"), ("base_url", "BASE_URL"), ("model_id", "MODEL"), ("api_key", "API_KEY"), ("mode", "MODE"), ("kind", "KIND"),
-              ("text_prompt", "TEXT_PROMPT"), ("table_prompt", "TABLE_PROMPT"), ("page_prompt", "PAGE_PROMPT"))
+              ("text_prompt", "TEXT_PROMPT"), ("table_prompt", "TABLE_PROMPT"), ("page_prompt", "PAGE_PROMPT"),
+              ("concurrency", "CONCURRENCY"))
 MAX_EMBED_MODELS = 8
 _FIELDS = ("label", "base_url", "model_id", "api_key")
 
@@ -96,6 +98,14 @@ def clean_ocr_patch(body: dict) -> dict:
     patch["kind"] = kind
     for field, name in (("text_prompt", "글자 지시문"), ("table_prompt", "표 지시문"), ("page_prompt", "쪽 지시문")):
         patch[field] = _text(body.get(field), name, 500)
+    if body.get("concurrency") is not None:  # 빈 값은 저장값을 지워 .env·기본값을 쓴다
+        text = str(body["concurrency"]).strip()
+        if text:
+            width = int(text) if text.isdigit() else 0
+            if not 1 <= width <= CONCURRENCY_MAX:
+                raise StoreError(f"동시 호출 수는 1~{CONCURRENCY_MAX} 사이의 정수여야 합니다.")
+            text = str(width)
+        patch["concurrency"] = text
     if body.get("clear_api_key") is True:
         patch["api_key"] = ""
     elif isinstance(body.get("api_key"), str) and body["api_key"].strip():
@@ -167,7 +177,7 @@ class ConnectionStore:
         entry = data.get("ocr")
         if isinstance(entry, dict):
             for field, suffix in OCR_FIELDS:
-                if field in entry:
+                if field in entry and (field != "concurrency" or entry[field]):
                     env[f"OCR_{suffix}"] = entry[field]
         return env
 

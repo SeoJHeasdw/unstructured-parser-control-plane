@@ -636,3 +636,116 @@ def test_pump_waiting_on_processing_asks_only_for_those_documents(tmp_path):
     assert api.calls == [("/api/live/documents", {"ids": f"{done},{running}"})]
     states = [item["state"] for item in ops.store.load("batches", {})["items"][0]["items"]]
     assert states == ["done", "queued"]
+
+
+def _waiting_batch(tmp_path, monkeypatch, first_state: str) -> Ops:
+    """B1: 문서 D5(첫 상태 first_state)와 처리 중인 D6. 작업자는 띄우지 않는다."""
+    done, running = "a" * 32, "b" * 32
+
+    class Listing:
+        def get(self, path, **params):
+            return {"documents": [{"id": running, "seq": 6, "status": "processing"}, {"id": done, "seq": 5, "status": "completed"}]}
+
+    monkeypatch.setattr(Ops, "_ensure_pump", lambda self: None)
+    ops = Ops(tmp_path / "runtime", api=Listing(), roots=[tmp_path], wait_seconds=0)
+    ops.store.save("batches", {"next": 2, "items": [{"n": 1, "target": "x", "reparse": False, "started": "", "finished": None,
+                                                      "roots": [str(tmp_path)], "skips": {}, "error": "",
+                                                      "items": [{"path": None, "doc": done, "state": first_state, "note": ""},
+                                                                {"path": None, "doc": running, "state": "queued", "note": ""}]}]})
+    return ops
+
+
+def test_wait_hands_back_finished_documents_and_tells_the_model_to_keep_going(tmp_path, monkeypatch):
+    """진행 알림을 받는 클라이언트에는 길게 기다리며 알림을 보내고, 새로 끝난 문서가 생기면 대조할 문서와 다음 wait를 지시한다."""
+    from app.agent import ops as ops_module
+    from app.agent.ops import Waiter
+
+    monkeypatch.setattr(ops_module, "FRESH_WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(ops_module, "PROGRESS_SECONDS", 0.05)
+    ops = _waiting_batch(tmp_path, monkeypatch, "done")
+    ops.long_wait_seconds = 1.0
+    notes: list[str] = []
+    started = time.monotonic()
+    text, error = ops.call("wait", {"batch": "B1"}, Waiter(notify=notes.append))
+    assert not error and 0.3 <= time.monotonic() - started < 1.0
+    assert "새로 끝난 문서 1건: 처리됨 D5" in text and 'verify(id="D5")' in text and "wait(batch='B1')" in text
+    assert "아직 끝나지 않았습니다" in text and "멈추면" in text
+    assert notes and notes[0] == "B1 끝남 1/2"
+
+    notes.clear()  # 이미 알린 문서는 다시 알리지 않고 시간 제한까지 기다린다
+    started = time.monotonic()
+    text, _ = ops.call("wait", {"batch": "B1"}, Waiter(notify=notes.append))
+    assert time.monotonic() - started >= 1.0 and len(notes) >= 3
+    assert "새로 끝난" not in text and "곧바로 wait(batch='B1')를 다시 부르세요" in text
+
+    ops.long_wait_seconds = 30  # 다음 요청·취소가 오면 곧바로 비켜 준다
+    started = time.monotonic()
+    text, _ = ops.call("wait", {"batch": "B1"}, Waiter(notify=notes.append, interrupted=lambda: True))
+    assert time.monotonic() - started < 1 and text.startswith("결과: 진행 중 B1")
+
+    started = time.monotonic()  # 진행 알림을 못 받는 클라이언트·CLI는 짧은 대기(wait_seconds)
+    text, _ = ops.call("wait", {"batch": "B1"})
+    assert time.monotonic() - started < 1 and text.startswith("결과: 진행 중 B1")
+
+
+def test_mcp_wait_sends_progress_only_to_opencode_and_yields_to_the_next_request(tmp_path, monkeypatch):
+    from app.agent import ops as ops_module
+
+    monkeypatch.setattr(ops_module, "PROGRESS_SECONDS", 0.05)
+    ops = _waiting_batch(tmp_path, monkeypatch, "queued")
+    ops.long_wait_seconds = 30
+    stdin_read, stdin_write = os.pipe()
+    stdout_read, stdout_write = os.pipe()
+    writer, reader = os.fdopen(stdin_write, "wb"), os.fdopen(stdout_read, "rb")
+    lines: list[dict] = []
+    collector = threading.Thread(target=lambda: lines.extend(json.loads(row) for row in reader), daemon=True)
+    collector.start()
+    server = threading.Thread(target=serve, args=(ops, os.fdopen(stdin_read, "rb"), os.fdopen(stdout_write, "wb")), daemon=True)
+    server.start()
+
+    def send(message):
+        writer.write(json.dumps(message).encode("utf-8") + b"\n")
+        writer.flush()
+
+    def until(check):
+        deadline = time.monotonic() + 10
+        while not check():
+            assert time.monotonic() < deadline, lines
+            time.sleep(0.02)
+
+    def progress(token):
+        return [line["params"]["progress"] for line in list(lines)
+                if line.get("method") == "notifications/progress" and line["params"]["progressToken"] == token]
+
+    def wait_call(message_id):
+        return {"jsonrpc": "2.0", "id": message_id, "method": "tools/call",
+                "params": {"name": "wait", "arguments": {"batch": "B1"}, "_meta": {"progressToken": f"t{message_id}"}}}
+
+    send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+          "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "opencode", "version": "1.18.31"}}})
+    send(wait_call(2))
+    until(lambda: len(progress("t2")) >= 3)
+    send({"jsonrpc": "2.0", "id": 3, "method": "ping"})
+    until(lambda: any(line.get("id") == 3 for line in list(lines)))
+    send(wait_call(4))
+    until(lambda: progress("t4"))
+    send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 4, "reason": "사용자 중단"}})
+    send({"jsonrpc": "2.0", "id": 5, "method": "ping"})
+    until(lambda: any(line.get("id") == 5 for line in list(lines)))
+    writer.close()
+    server.join(timeout=10)
+    collector.join(timeout=10)
+
+    assert [line["id"] for line in lines if "id" in line] == [1, 2, 3, 5]  # 취소한 요청에는 답하지 않는다
+    ticks = progress("t2")
+    assert ticks == sorted(set(ticks))  # 진행 값은 늘기만 한다
+    reply = next(index for index, line in enumerate(lines) if line.get("id") == 2)
+    assert max(index for index, line in enumerate(lines) if line.get("method") == "notifications/progress"
+               and line["params"]["progressToken"] == "t2") < reply
+    assert lines[reply]["result"]["content"][0]["text"].startswith("결과: 진행 중 B1")
+
+    other = io.BytesIO()  # 진행 알림으로 시간 제한을 늘리는지 모르는 클라이언트에는 알림 없이 짧게 기다린다
+    serve(ops, io.BytesIO(b"".join(json.dumps(m).encode("utf-8") + b"\n" for m in (
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "other-client"}}}, wait_call(2)))), other)
+    replies = [json.loads(row) for row in other.getvalue().splitlines()]
+    assert [reply.get("id") for reply in replies] == [1, 2] and "진행 중 B1" in replies[1]["result"]["content"][0]["text"]

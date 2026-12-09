@@ -104,7 +104,7 @@ def _render(path: Path, pages: list[int]):
 
 
 def ocr_pages(ocr: ModelOcr, path: Path, pages: list[int], describe: bool):
-    """글자가 없는 쪽을 OCR 모델로 읽는다. 쪽마다 한 번만 렌더링하고 모델 호출은 OCR_CONCURRENCY개까지 동시에 보낸다.
+    """글자가 없는 쪽을 OCR 모델로 읽는다. 쪽마다 한 번만 렌더링하고 모델 호출은 OCR 연결의 동시 호출 수까지 동시에 보낸다.
     그림 설명은 OCR로도 글자를 찾지 못한 쪽에만 만든다. → (읽은 쪽 {번호: 글}, 설명 {번호: 설명}, 되풀이 쪽, 끊긴 쪽)"""
     def job(item):
         _, image = item
