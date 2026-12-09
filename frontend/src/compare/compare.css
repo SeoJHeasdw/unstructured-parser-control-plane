@@ -290,6 +290,45 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 .compare-sheet-preview tbody th { position: sticky; left: 0; z-index: 1; }
 .compare-sheet-preview .is-cell { background: var(--ok-soft); box-shadow: inset 0 0 0 2px var(--ok); }
 
+/* Excel 화면 재현: 흰 종이, 원본 글꼴·행 높이·눈금선·테두리, 줄 바꿈 없는 글은 빈 이웃 칸 위로 */
+.compare-sheet-preview.is-excel { --xl-grid: #e1e1e1; }
+.xl-canvas { position: relative; min-width: 100%; }
+.compare-sheet-preview.is-excel table { color: #000; background: #fff; line-height: 1.2; }
+.compare-sheet-preview.is-excel :is(thead :is(td, th), tbody th) { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; font-size: 11.5px; padding: 0 4px; text-align: center; color: var(--ink-3); }
+.compare-sheet-preview.is-excel thead :is(td, th) { height: 22px; z-index: 4; }
+.compare-sheet-preview.is-excel tbody th { z-index: 3; }
+.compare-sheet-preview.is-excel tbody td {
+  padding: 0 3px; min-width: 0; max-width: none; background-color: #fff; vertical-align: bottom; white-space: pre; word-break: normal;
+  overflow-wrap: normal; overflow: hidden; line-height: 1.2; }
+.compare-sheet-preview.is-excel tbody td.is-wrap { white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.compare-sheet-preview.is-excel tbody td.is-spill { position: relative; overflow: visible; }
+.compare-sheet-preview.is-excel td.is-merged { box-shadow: none; }
+.compare-sheet-preview.is-excel .is-cell, .compare-sheet-preview.is-excel td.is-merged.is-cell { box-shadow: inset 0 0 0 2px #217346; }
+.compare-sheet-preview.is-excel td.has-note { position: relative; }
+.compare-sheet-preview.is-excel td.has-note::after { content: ""; position: absolute; top: 0; right: 0; border: 4px solid transparent; border-top-color: #d13438; border-right-color: #d13438; }
+.xl-spill { position: absolute; white-space: pre; overflow: hidden; pointer-events: none; }
+.xl-spill.is-bottom { bottom: 1px; } .xl-spill.is-top { top: 1px; } .xl-spill.is-middle { top: 50%; transform: translateY(-50%); }
+.xl-spill.is-center { left: 50%; transform: translateX(-50%); } .xl-spill.is-center.is-middle { transform: translate(-50%, -50%); }
+.xl-cell-picture { display: block; max-width: 100%; max-height: 100%; margin: auto; object-fit: contain; }
+.xl-drawings { position: absolute; z-index: 2; overflow: hidden; pointer-events: none; }
+.xl-drawing { position: absolute; pointer-events: auto; transform-origin: center; }
+.xl-drawing.is-linked { outline: 2px solid #217346; outline-offset: 1px; }
+.xl-drawing.is-control { overflow: hidden; }
+.xl-geom { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; overflow: visible; }
+.xl-text { position: absolute; inset: 0; display: flex; flex-direction: column; box-sizing: border-box; overflow: visible; color: #000;
+  white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.2; }
+.xl-text.is-nowrap { white-space: pre; }
+.xl-text p { margin: 0; }
+.xl-line { position: absolute; inset: 0; overflow: visible; }
+.xl-picture { position: absolute; inset: 0; overflow: hidden; box-sizing: border-box; }
+.xl-picture img { position: absolute; max-width: none; user-select: none; }
+.xl-picture.is-missing, .xl-frame { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 3px; padding: 6px 8px; text-align: left;
+  background: repeating-linear-gradient(135deg, #f7f7f7 0 8px, #efefef 8px 16px); border: 1px dashed #9a9a9a; color: #555; font: 11.5px/1.35 Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; }
+.xl-frame { position: absolute; inset: 0; }
+.xl-frame strong { color: #222; font-size: 12.5px; }
+.xl-frame small { color: #777; }
+.xl-control { position: absolute; left: 2px; top: 50%; transform: translateY(-50%); white-space: nowrap; font: 11px/1.2 Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; color: #000; }
+
 .compare-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @container compare (max-width: 940px) {

@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowRightLeft, FileSearch, TriangleAlert } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { findOnSourcePage, findSourceText, getParseRun, getSourcePreview, listParseRuns, liveSourcePageUrl, liveSourceUrl, liveSourceViewUrl } from '../api/live';
+import { findOnSourcePage, findSourceText, getParseRun, getSourcePreview, listParseRuns, liveSourceMediaUrl, liveSourcePageUrl, liveSourceUrl, liveSourceViewUrl } from '../api/live';
 import type { FindQuery } from './textSearch';
 import type { LiveDoc, ParseRun, StoredParseRun } from '../api/live';
 import { ReviewDesk } from './ReviewDesk';
@@ -183,6 +183,7 @@ function SourceOriginal({ doc, active, location, onLocation }: {
   const data = preview?.data;
   const page = location?.page ?? 1;
   const pageImage = useCallback((number: number) => liveSourcePageUrl(id, number), [id]);
+  const media = useCallback((part: string) => liveSourceMediaUrl(id, part), [id]);
   const findOnPage = useCallback((number: number, query: FindQuery, signal: AbortSignal) => findOnSourcePage(id, number, query.text, query.ignoreSpaces, signal), [id]);
 
   useEffect(() => {
@@ -197,7 +198,7 @@ function SourceOriginal({ doc, active, location, onLocation }: {
       onPage={next => onLocation({ page: next, sheet: null })} pageImage={pageImage} findOnPage={findOnPage} />
     : SERVER_IMAGE.has(format) ? () => <ImageFrames id={id} name={doc.name} />
     : TEXT_VIEW.has(format) ? () => <SourceTextView id={id} />
-    : data?.kind === 'sheet' ? () => <WorksheetSource key={`${data.sheet}!${data.cell}`} scope={doc.id} data={data} onLocation={onLocation} />
+    : data?.kind === 'sheet' ? () => <WorksheetSource key={`${data.sheet}!${data.cell}`} scope={doc.id} data={data} onLocation={onLocation} media={media} />
     : data?.kind === 'text' ? () => <TextSource {...data} />
     : imageUrl && !imageFailed ? () => <div className="compare-image-source"><img src={imageUrl} alt={doc.name} onError={() => setImageFailed(true)} /></div>
     : office && officeFile?.data ? (expanded: boolean) => <Suspense fallback={<p className="office-status" role="status">원본 보기를 준비하는 중…</p>}>
@@ -211,7 +212,7 @@ function SourceOriginal({ doc, active, location, onLocation }: {
       ? '원본을 다운로드하면 전용 앱에서 페이지 배치와 서식을 그대로 확인할 수 있어요.'
       : '원본 파일을 내려받아 열 수 있어요.'}</p></div>;
 
-  return <OriginalPane name={doc.name} label={format === 'XLSX' || format === 'XLSM' ? `${format} 셀 값` : office ? `${format} · 브라우저 재현`
+  return <OriginalPane name={doc.name} label={format === 'XLSX' || format === 'XLSM' ? `${format} · 서식·도형 재현` : office ? `${format} · 브라우저 재현`
     : TEXT_VIEW.has(format) ? `${format} · 원본 글자` : format || '원본 파일'}
     href={pdf ? `${href}#page=${page}` : href} downloadName={pdf ? undefined : doc.name} preview={renderPreview} fallback={fallback} />;
 }

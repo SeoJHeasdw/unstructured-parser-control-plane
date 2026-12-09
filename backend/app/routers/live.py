@@ -190,6 +190,18 @@ def get_source_preview(doc_id: str, request: Request, sheet: str | None = Query(
     except Conflict as exc:
         raise HTTPException(409, str(exc))
 
+@router.get("/{doc_id}/source-media")
+def get_source_media(doc_id: str, request: Request, part: str = Query(..., min_length=4, max_length=300)):
+    """통합문서 안 그림 한 장(source-preview의 drawings·pictures가 준 경로). TIFF는 PNG로 바꿔 준다."""
+    try:
+        data, kind = request.app.state.documents.source_media(doc_id, part)
+    except MissingDocument:
+        raise HTTPException(404, "문서를 찾을 수 없습니다.")
+    except Conflict as exc:
+        raise HTTPException(409, str(exc))
+    return Response(content=data, media_type=kind, headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff",
+                                                            "Cross-Origin-Resource-Policy": "same-origin"})
+
 @router.get("/{doc_id}/source-image")
 def get_source_image(doc_id: str, request: Request, frame: int = Query(1, ge=1, le=10_000)):
     """그림 원본의 한 프레임을 PNG로(TIFF처럼 브라우저가 못 그리는 형식, 여러 쪽 그림). 헤더 X-Frame-Count에 전체 프레임 수."""

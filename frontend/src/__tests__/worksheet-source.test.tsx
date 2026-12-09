@@ -148,3 +148,97 @@ describe('원문 대조의 XLSX 원본 칸', () => {
     expect(clampColumnWidth(5000)).toBe(960);
   });
 });
+
+describe('XLSX 원본 보기의 Excel 화면 재현', () => {
+  const excel = (over: Partial<Worksheet> = {}): Worksheet => ({
+    kind: 'sheet', sheets: ['점검표'], sheet: '점검표', first_row: 1, cell: 'B2', columns: ['A', 'B', 'C', 'D'],
+    rows: [['설비 점검', '', '', ''], ['', '보관 온도', '넘치는 긴 글', ''], ['', '필수 *확인', '[그림]', '']],
+    widths: [64, 120, 80, 64], hidden: [false, false, false, false], hidden_rows: [false, false, false], heights: [40, 20, 20],
+    font: { name: '맑은 고딕', size: 11 }, gridlines: true, merges: [[0, 0, 1, 2, 'A1:B1']], cut: [],
+    styles: [
+      { bold: true, size: 18, color: '#1F3864', border: { right: [3, 'solid', '#FF0000'] } },
+      { fill: '#DDEBF7', border: { bottom: [1, 'dashed', '#808080'] } },
+      { border: { left: [2, 'solid', '#000000'] } },
+    ],
+    cell_styles: [[0, 0, 0], [1, 1, 1], [1, 2, 2]],
+    rich: [[2, 1, [{ text: '필수 ' }, { text: '*확인', bold: true, color: '#FF0000' }]]],
+    pictures: [[2, 2, 'xl/media/cell1.png', true]],
+    notes: [[1, 1, '검토자: 기준 재확인']],
+    drawings: [
+      { kind: 'shape', name: 'TextBox 2', alt: '', geom: 'rect', fill: '#FFF2CC', line: { color: '#C00000', width: 2, dash: 'dashed' }, at: 'B2',
+        from: [1, 1, 4, 10], to: [2, 3, 0, 0],
+        text: { anchor: 'middle', inset: [9.6, 4.8, 9.6, 4.8], wrap: true, vertical: null,
+          paragraphs: [{ align: 'center', size: 11, runs: [{ text: '주의: 기준 변경', bold: true, size: 12, color: '#C00000' }] }] } },
+      { kind: 'picture', name: '로고', alt: '회사 로고', src: 'xl/media/image1.png', format: 'PNG', drawable: true, line: null, at: 'A1',
+        from: [0, 0, 0, 0], ext: [120, 40], crop: [0.1, 0, 0.1, 0] },
+      { kind: 'picture', name: '도면', src: 'xl/media/image2.emf', format: 'EMF', drawable: false, line: null, at: 'D1', from: [0, 3, 0, 0], ext: [60, 30] },
+      { kind: 'frame', name: 'Chart 1', label: '막대 차트', title: '결과 추이', at: 'D2', from: [1, 3, 0, 0], ext: [200, 100] },
+      { kind: 'line', name: '선', geom: 'straightConnector1', line: { color: '#2F5597', width: 3, dash: 'solid', tail: 'triangle' }, at: 'A3', from: [2, 0, 0, 0], to: [2, 3, 10, 0] },
+      { kind: 'control', control: 'checkbox', state: 'checked', text: '☑ 확인', at: 'B2', from: [1, 1, 2, 4], to: [1, 1, 18, 60] },
+    ],
+    ...over,
+  });
+  const media = (part: string) => `/media?part=${encodeURIComponent(part)}`;
+  const cells = () => [...document.querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')]);
+
+  it('원본 글꼴·행 높이·채우기·테두리·서식 조각·메모·칸 안 그림을 칸마다 그린다', () => {
+    render(<WorksheetSource data={excel()} onLocation={vi.fn()} media={media} />);
+    const table = screen.getByRole('table');
+    expect(table.style.fontFamily).toContain('맑은 고딕');
+    expect(table.style.fontSize).toBe('14.67px');
+    expect(document.querySelector('.compare-sheet-preview')?.className).toContain('is-excel');
+    expect([...document.querySelectorAll<HTMLElement>('tbody tr')].map(row => row.style.height)).toEqual(['40px', '20px', '20px']);
+    const [first, second, third] = cells();
+    expect(first[0].style.fontWeight).toBe('700');
+    expect(first[0].style.color).toBe('rgb(31, 56, 100)');
+    expect(first[0].style.borderRight).toBe('3px solid rgb(255, 0, 0)');
+    expect(second[1].style.background).toContain('rgb(221, 235, 247)');
+    // 오른쪽 이웃 칸의 왼쪽 테두리는 이 칸의 오른쪽 선으로 한 번만 그린다(두 겹이 되지 않게)
+    expect(second[1].style.borderRight).toBe('2px solid rgb(0, 0, 0)');
+    expect(second[2].style.borderLeft).toBe('');
+    expect(second[1].style.borderBottom).toBe('1px dashed rgb(128, 128, 128)');
+    // 채운 칸은 눈금선을 가리고, 빈 칸은 눈금선
+    expect(second[0].style.borderRight).toBe('1px solid transparent');
+    expect(third[3].style.borderRight).toContain('var(--xl-grid');
+    expect(second[1].className).toContain('has-note');
+    expect(second[1].getAttribute('data-tip')).toContain('메모: 검토자: 기준 재확인');
+    const runs = [...third[1].querySelectorAll('span')];
+    expect(runs.map(run => run.textContent)).toEqual(['필수 ', '*확인']);
+    expect(runs[1].style.fontWeight).toBe('700');
+    expect(within(third[2]).getByRole('img', { name: '칸 안 그림' }).getAttribute('src')).toBe('/media?part=xl%2Fmedia%2Fcell1.png');
+  });
+
+  it('줄 바꿈 없는 긴 글은 빈 이웃 칸 위로 넘쳐 그리고, 이웃이 차 있거나 병합이면 칸 안에서 자른다', () => {
+    render(<WorksheetSource data={excel()} onLocation={vi.fn()} media={media} />);
+    const [first, second] = cells();
+    expect(second[2].className).toContain('is-spill');
+    expect(second[2].querySelector<HTMLElement>('.xl-spill')?.style.maxWidth).toBe(`${80 + 64 - 4}px`);
+    expect(second[1].className).not.toContain('is-spill'); // 오른쪽 칸에 값이 있다
+    expect(first[0].className).not.toContain('is-spill'); // 병합 칸
+  });
+
+  it('셀 위 글상자·그림·차트 자리·선·양식 컨트롤을 그리고, 고른 칸에 놓인 개체를 표시하며, 버튼으로 감춘다', async () => {
+    const user = userEvent.setup();
+    render(<WorksheetSource data={excel()} onLocation={vi.fn()} media={media} />);
+    const box = screen.getByRole('img', { name: '도형 · TextBox 2' });
+    expect(box.className).toContain('is-linked');
+    expect(within(box).getByText('주의: 기준 변경').style.color).toBe('rgb(192, 0, 0)');
+    const logo = screen.getByRole('img', { name: '그림 · 로고 · 설명: 회사 로고' });
+    const image = within(logo).getByRole('img', { name: '회사 로고' });
+    expect(image.getAttribute('src')).toBe('/media?part=xl%2Fmedia%2Fimage1.png');
+    expect(image.style.width).toBe('125%');
+    expect(image.style.left).toBe('-12.5%');
+    expect(within(screen.getByRole('img', { name: '그림 · 도면' })).getByText(/EMF.*그리지 못하는 형식/)).toBeTruthy();
+    expect(within(screen.getByRole('img', { name: '개체 · 막대 차트' })).getByText('막대 차트 · 결과 추이')).toBeTruthy();
+    expect(screen.getByRole('img', { name: '선 · 선' }).querySelector('path[marker-end]')).toBeTruthy();
+    expect(within(screen.getByRole('img', { name: '양식 컨트롤' })).getByText('☑ 확인')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '셀 위 개체 감추기' }));
+    expect(screen.queryByRole('img', { name: '도형 · TextBox 2' })).toBeNull();
+    expect(screen.getByRole('button', { name: '셀 위 개체 6개 보이기' }).getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('눈금선을 끈 시트는 빈 칸에 선을 긋지 않는다', () => {
+    render(<WorksheetSource data={excel({ gridlines: false })} onLocation={vi.fn()} media={media} />);
+    expect(cells()[2][3].style.borderRight).toBe('1px solid transparent');
+  });
+});

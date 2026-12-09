@@ -59,8 +59,11 @@ def test_source_reader_and_preview_show_the_same_marks(tmp_path):
     cells = {cell["cell"]: cell["value"] for line in source.units[0].lines for cell in line.cells}
     assert cells["B2"] == "☑ Yes ☐ No" and cells["B3"] == "☑ Beacon ☐ Single cell printer" and cells["F9"] == "☑ 확인"
     assert [line.row for line in source.units[0].lines] == [1, 2, 3, 9]
-    preview = worksheet_preview(path, "점검", "B2")
-    assert preview["rows"][1][1] == "☑ Yes ☐ No" and preview["rows"][2][1] == "☑ Beacon ☐ Single cell printer"
+    preview = worksheet_preview(path, "점검", "B2")  # 원본 보기는 컨트롤을 칸 값에 섞지 않고 원래 자리에 그린다
+    assert preview["rows"][1][1] == "" and preview["rows"][2][1] == ""
+    controls = [(item["at"], item["text"], item["from"]) for item in preview["drawings"] if item["kind"] == "control"]
+    assert controls == [("B2", "☑ Yes", [1, 1, 2, 4]), ("B2", "☐ No", [1, 1, 2, 56]), ("B3", "☑ Beacon", [2, 1, 2, 4]),
+                        ("B3", "☐ Single cell printer", [2, 1, 2, 66]), ("F9", "☑ 확인", [8, 5, 2, 2])]
 
 
 def test_real_docling_result_keeps_checkbox_states_and_matches_the_source(tmp_path):

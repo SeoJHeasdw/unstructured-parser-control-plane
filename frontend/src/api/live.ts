@@ -34,13 +34,57 @@ export type SourcePreview =
      /** Excel 한 칸 최대 글자 수(32,767자)를 넘어 앞부분만 보낸 칸: [창 안 행, 창 안 열, 원본 글자 수] */
      cut?: [number, number, number][];
      /** 원본 칸 맞춤: [창 안 행, 창 안 열, 가로, 세로]. 가로 'left'·세로 기본값이 아닌 칸만. 예전 서버면 없다 */
-     align?: [number, number, 'center' | 'right' | 'justify' | null, 'top' | 'middle' | 'bottom' | null][] };
+     align?: [number, number, 'center' | 'right' | 'justify' | null, 'top' | 'middle' | 'bottom' | null][];
+     /** 아래는 Excel 화면 재현용(예전 서버면 없다). 창 안 행의 원본 높이(px, 숨긴 행은 펼쳤을 때 높이) */
+     heights?: number[] | null;
+     /** 통합문서 기본 글꼴(pt)과 눈금선 표시 */
+     font?: { name: string; size: number }; gridlines?: boolean;
+     /** 칸 서식 목록(같은 서식은 한 번)과 [창 안 행, 창 안 열, 서식 번호]. 기본 글꼴과 같은 값은 빠진다 */
+     styles?: CellLook[]; cell_styles?: [number, number, number][];
+     /** 글자마다 서식이 다른 칸: [창 안 행, 창 안 열, 서식 조각] */
+     rich?: [number, number, TextRun[]][];
+     /** 칸 안 그림: [창 안 행, 창 안 열, 그림 부분 경로, 브라우저가 그릴 수 있는 형식] */
+     pictures?: [number, number, string, boolean][];
+     /** 칸 메모: [창 안 행, 창 안 열, 글] */
+     notes?: [number, number, string][];
+     /** 셀 위 도형·그림·선·차트 자리·양식 컨트롤(쌓인 순서) */
+     drawings?: SheetDrawing[] };
+
+export type BorderEdge = [number, 'solid' | 'dashed' | 'dotted' | 'double', string];
+export type CellLook = {
+  bold?: boolean; italic?: boolean; underline?: 'single' | 'double'; strike?: boolean; size?: number; font?: string; color?: string;
+  fill?: string; border?: Partial<Record<'top' | 'right' | 'bottom' | 'left', BorderEdge>>;
+  wrap?: boolean; shrink?: boolean; indent?: number; rotate?: number;
+};
+export type TextRun = {
+  text: string; bold?: boolean; italic?: boolean; underline?: 'single' | 'double'; strike?: boolean; size?: number;
+  font?: string; font_ea?: string; color?: string; script?: 'sup' | 'sub';
+};
+/** 창 안 자리: [행, 열(0부터), 그 행 위에서 px, 그 열 왼쪽에서 px]. px는 Excel 기준(숨긴 칸 0), 창 밖이면 음수이거나 칸보다 크다 */
+export type SheetPoint = [number, number, number, number];
+export type DrawingLine = { color: string; width: number; dash: 'solid' | 'dashed' | 'dotted'; head?: string; tail?: string };
+export type DrawingText = {
+  anchor: 'top' | 'middle' | 'bottom'; inset: [number, number, number, number]; wrap: boolean; vertical: string | null;
+  paragraphs: { align: 'left' | 'center' | 'right' | 'justify'; runs: TextRun[]; size: number }[];
+};
+type DrawingBase = { name?: string; alt?: string; rotate?: number; flip_h?: boolean; flip_v?: boolean };
+export type DrawingBody = DrawingBase & (
+  | { kind: 'shape'; geom: string; fill: string | null; opacity?: number; line: DrawingLine | null; text: DrawingText | null }
+  | { kind: 'line'; geom: string; line: DrawingLine }
+  | { kind: 'picture'; src: string | null; format: string | null; drawable: boolean; crop?: [number, number, number, number]; line: DrawingLine | null }
+  | { kind: 'group'; children: (DrawingBody & { rel: [number, number, number, number] })[] }
+  | { kind: 'frame'; label: string; title: string | null; series?: string[] }
+  | { kind: 'control'; control: 'checkbox' | 'radio'; state: string; text: string });
+/** at: 파서가 이 도형의 글을 넣는 칸(도형 왼쪽 위가 놓인 칸, 병합이면 범위 첫 칸). to(두 칸 고정) 또는 ext(크기 고정 px) */
+export type SheetDrawing = DrawingBody & { at: string; from: SheetPoint; to?: SheetPoint; ext?: [number, number] };
 
 const DOCUMENTS_URL = '/api/live/documents';
 const documentUrl = (id:string) => `${DOCUMENTS_URL}/${encodeURIComponent(id)}`;
 export const liveSourceUrl = (id: string) => `${documentUrl(id)}/source`;
 /** 원문 보기용 Word 원본: 기호 글꼴(Wingdings·Symbol) 글자를 결과와 같은 유니코드 기호로 바꾼 사본(브라우저에 기호 글꼴이 없을 수 있다). */
 export const liveSourceViewUrl = (id: string) => `${liveSourceUrl(id)}?view=display`;
+/** 통합문서 안 그림 한 장(원본 보기의 셀 위 그림·칸 안 그림). part는 source-preview가 준 경로 */
+export const liveSourceMediaUrl = (id: string, part: string) => `${documentUrl(id)}/source-media?${new URLSearchParams({ part })}`;
 
 export class LiveRequestError extends Error {
  constructor(message: string, readonly status: number) { super(message); }

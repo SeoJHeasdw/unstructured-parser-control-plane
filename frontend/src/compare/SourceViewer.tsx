@@ -1,13 +1,14 @@
 import { Component, useContext, useEffect, useRef, useState } from 'react';
-import type { ErrorInfo, FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
-import { ArrowDownToLine, ArrowLeft, ArrowRight, Eye, EyeOff, ExternalLink, FileText, Highlighter, Maximize2, MoveHorizontal, RotateCcw } from 'lucide-react';
+import type { CSSProperties, ErrorInfo, FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
+import { ArrowDownToLine, ArrowLeft, ArrowRight, Eye, EyeOff, ExternalLink, FileText, Highlighter, Maximize2, MoveHorizontal, RotateCcw, Shapes } from 'lucide-react';
 import { getSourceImage, getSourceTextIndex, getSourceUnit } from '../api/live';
-import type { PageFind, SourcePreview, SourceUnitLines } from '../api/live';
+import type { CellLook, PageFind, SourcePreview, SourceUnitLines, TextRun } from '../api/live';
 import { OriginalFind, type OriginalFindState } from './originalFind';
 import type { FindQuery } from './textSearch';
 import { Modal } from '../ui';
 import type { ReviewLocation } from './ResultReview';
 import { cellCoordinates, clampColumnWidth, COLUMN_MAX_PX, COLUMN_MIN_PX, columnName, fitColumnWidth } from './worksheet';
+import { cellBorders, fontStack, PT_PX, Runs, SheetDrawings, spillRoom, textLook, useGridGeometry } from './sheetLook';
 
 type OriginalProps = {
   name: string;
@@ -156,11 +157,37 @@ function targetKey(data: Worksheet, covered: Map<string, string>) {
 const adjustedWidths = new Map<string, number>();
 const widthKey = (scope: string, sheet: string, column: string) => `${scope}\u0000${sheet}\u0000${column}`;
 
-export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksheet; onLocation: (location: ReviewLocation) => void; scope?: string }) {
+const VERTICAL: Record<string, string> = { top: 'top', middle: 'middle', bottom: 'bottom' };
+
+/** Excel 칸 하나의 화면 서식: 글꼴·채우기·테두리·들여쓰기·줄 바꿈. 맞춤은 align이 따로 준다. */
+function excelCell(look: CellLook | undefined, align: { textAlign?: string; verticalAlign?: string } | undefined): CSSProperties {
+  const style: CSSProperties = { ...textLook(look) };
+  if (look?.fill) style.background = look.fill;
+  if (look?.indent) style[align?.textAlign === 'right' ? 'paddingRight' : 'paddingLeft'] = 3 + look.indent * 9;
+  return style;
+}
+
+function rotated(look: CellLook | undefined): CSSProperties | undefined {
+  if (!look?.rotate) return undefined;
+  if (look.rotate === 255) return { writingMode: 'vertical-rl', textOrientation: 'upright' };
+  return { display: 'inline-block', transform: `rotate(${look.rotate <= 90 ? -look.rotate : look.rotate - 90}deg)` };
+}
+
+export function WorksheetSource({ data, onLocation, scope = '', media }: {
+  data: Worksheet; onLocation: (location: ReviewLocation) => void; scope?: string;
+  /** 통합문서 안 그림 주소(셀 위 그림·칸 안 그림). 없으면 그림 자리만 표시한다 */
+  media?: (part: string) => string;
+}) {
   const [address, setAddress] = useState(data.cell);
   const [showHidden, setShowHidden] = useState(false);
+  const [showDrawings, setShowDrawings] = useState(true);
   const [, redraw] = useState(0);
   const drag = useRef<{ index: number; x: number; width: number } | null>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const excel = Array.isArray(data.styles);
+  const drawings = data.drawings ?? [];
+  const geometry = useGridGeometry(tableRef, excel && showDrawings && drawings.length > 0);
   function goToCell(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = event.currentTarget.elements.namedItem('cell') as HTMLInputElement;
@@ -192,6 +219,24 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
   const selected = targetKey(data, covered);
   const formulas = new Map((data.formulas ?? []).map(([row, col, formula, uncached]) => [`${row}:${col}`, { formula, uncached }]));
   const aligned = new Map((data.align ?? []).map(([row, col, textAlign, verticalAlign]) => [`${row}:${col}`, { textAlign: textAlign ?? undefined, verticalAlign: verticalAlign ?? undefined }]));
+  const looks = new Map((data.cell_styles ?? []).map(([row, col, index]) => [`${row}:${col}`, data.styles?.[index]]));
+  const lookAt = (row: number, col: number) => { const key = `${row}:${col}`; return looks.get(covered.get(key) ?? key); };
+  const rich = new Map<string, TextRun[]>((data.rich ?? []).map(([row, col, runs]) => [`${row}:${col}`, runs]));
+  const cellPictures = new Map((data.pictures ?? []).map(([row, col, part, drawable]) => [`${row}:${col}`, { part, drawable }]));
+  const notes = new Map((data.notes ?? []).map(([row, col, text]) => [`${row}:${col}`, text]));
+  const [selectedRow, selectedCol] = selected ? selected.split(':').map(Number) : [-1, -1];
+  const selectedAddress = selected ? `${data.columns[selectedCol]}${data.first_row + selectedRow}` : '';
+  const excelWidths = data.columns.map((_, index) => hiddenCols[index] ? 0 : data.widths?.[index] ?? NaN).map(width => Number.isNaN(width) ? undefined : width);
+  const excelHeights = data.rows.map((_, index) => hiddenRows[index] ? 0 : data.heights?.[index] ?? NaN).map(height => Number.isNaN(height) ? undefined : height);
+  const blocked = (row: number) => (col: number) => covered.has(`${row}:${col}`) || mergeOrigin.has(`${row}:${col}`) || cellPictures.has(`${row}:${col}`);
+
+  useEffect(() => {
+    const scroller = scrollRef.current, cell = scroller?.querySelector<HTMLElement>('td.is-cell');
+    if (!scroller || !cell) return;
+    const top = cell.offsetTop, left = cell.offsetLeft;
+    if (top + cell.offsetHeight > scroller.scrollTop + scroller.clientHeight || top < scroller.scrollTop) scroller.scrollTop = Math.max(0, top - scroller.clientHeight / 3);
+    if (left + cell.offsetWidth > scroller.scrollLeft + scroller.clientWidth || left < scroller.scrollLeft) scroller.scrollLeft = Math.max(0, left - scroller.clientWidth / 3);
+  }, [data]);
 
   function onGripKey(event: KeyboardEvent<HTMLElement>, index: number) {
     const step = event.shiftKey ? KEY_STEP_PX * 4 : KEY_STEP_PX;
@@ -211,7 +256,35 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
     if (drag.current) setWidth(drag.current.index, drag.current.width + event.clientX - drag.current.x);
   }
 
-  return <div className="compare-sheet-preview">
+  const gridlines = data.gridlines !== false;
+  const size: [number, number] = [data.rows.length, data.columns.length];
+  const sheetFont: CSSProperties | undefined = excel && data.font
+    ? { fontFamily: fontStack(data.font.name), fontSize: `${Math.round(data.font.size * PT_PX * 100) / 100}px` } : undefined;
+  const tableWidth = shown ? ROW_HEADER_PX + shown.reduce((sum, width) => sum + width, 0) : undefined;
+
+  function excelContent(value: string, row: string[], index: number, col: number, look: CellLook | undefined,
+    align: { textAlign?: string; verticalAlign?: string } | undefined, wrap: boolean, merged: boolean): [ReactNode, boolean] {
+    const key = `${index}:${col}`;
+    const picture = cellPictures.get(key);
+    if (picture) {
+      return [picture.drawable && media ? <img className="xl-cell-picture" src={media(picture.part)} alt="칸 안 그림" draggable={false} /> : value, false];
+    }
+    const runs = rich.get(key);
+    const inner = runs ? <Runs runs={runs} /> : value;
+    const turn = rotated(look);
+    const room = !wrap && !turn && !merged && value && shown ? spillRoom(row, col, shown, blocked(index), align?.textAlign) : null;
+    if (room) {
+      const horizontal = align?.textAlign === 'right' ? 'right' : align?.textAlign === 'center' ? 'center' : 'left';
+      const vertical = align?.verticalAlign === 'top' ? 'top' : align?.verticalAlign === 'middle' ? 'middle' : 'bottom';
+      const inset = horizontal === 'left' ? { left: 3 + (look?.indent ?? 0) * 9 } : horizontal === 'right' ? { right: 3 + (look?.indent ?? 0) * 9 } : {};
+      // 글자 장식(밑줄·취소선)은 칸 밖으로 뺀(절대 위치) 글에 이어지지 않는다.
+      const { textDecorationLine, textDecorationStyle } = textLook(look);
+      return [<span className={`xl-spill is-${horizontal} is-${vertical}`} style={{ maxWidth: room.total - 4, ...inset, textDecorationLine, textDecorationStyle }}>{inner}</span>, true];
+    }
+    return [turn ? <span style={turn}>{inner}</span> : inner, false];
+  }
+
+  return <div className={`compare-sheet-preview${excel ? ' is-excel' : ''}`}>
     <div className="compare-sheet-selector">
       <label className="compare-sheet-select">시트 <select value={data.sheet} onChange={event => onLocation({ page: null, sheet: event.target.value, cell: 'A1' })}>
         {data.sheets.map(name => <option key={name} value={name}>{name}{data.hidden_sheets?.[name] ? (data.hidden_sheets[name] === 'veryHidden' ? ' (매우 숨김 시트)' : ' (숨긴 시트)') : ''}</option>)}
@@ -224,6 +297,9 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
           data-tip="Excel에서 숨긴 열·행(필터·그룹 접기 포함)입니다. 접어 두면 Excel 화면처럼, 펼치면 숨긴 칸의 값을 빗금 위에 보여 줍니다.">
           {showHidden ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
           {showHidden ? '숨긴 열·행 접기' : `숨긴 열·행 ${hiddenCount}개 펼치기`}</button>}
+        {drawings.length > 0 && <button type="button" className="button-quiet" aria-pressed={showDrawings} onClick={() => setShowDrawings(value => !value)}
+          data-tip="셀 위에 떠 있는 글상자·도형·그림·선·차트 자리·양식 컨트롤을 원본 자리에 그렸습니다. 감추면 그 아래 칸 값을 볼 수 있어요. 차트는 자리와 제목만 보입니다.">
+          <Shapes size={14} aria-hidden="true" />{showDrawings ? '셀 위 개체 감추기' : `셀 위 개체 ${drawings.length}개 보이기`}</button>}
       </div>
       <form className="compare-cell-control" onSubmit={goToCell}>
         <input aria-label="원본 셀 주소" name="cell" value={address} autoComplete="off" maxLength={10}
@@ -232,8 +308,9 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
       </form>
     </div>
     {data.hidden_sheets?.[data.sheet] && <p className="compare-sheet-hidden-note" role="note">이 시트는 Excel에서 {data.hidden_sheets[data.sheet] === 'veryHidden' ? '매우 숨김(시트 목록에도 안 보임)' : '숨긴'} 시트입니다. 파싱 결과에는 들어가지 않습니다.</p>}
-    <div className="compare-sheet-scroll" role="region" aria-label="시트 원본 셀 값" tabIndex={0}>
-      <table className={shown ? 'is-sized' : undefined} style={shown ? { width: ROW_HEADER_PX + shown.reduce((sum, width) => sum + width, 0) } : undefined}>
+    <div className="compare-sheet-scroll" role="region" aria-label="시트 원본 셀 값" tabIndex={0} ref={scrollRef}>
+      <div className="xl-canvas" style={tableWidth ? { width: tableWidth } : undefined}>
+      <table ref={tableRef} className={shown ? 'is-sized' : undefined} style={shown || sheetFont ? { width: tableWidth, ...sheetFont } : undefined}>
       {shown && <colgroup><col style={{ width: ROW_HEADER_PX }} />{shown.map((width, index) => <col key={data.columns[index]} style={{ width }} />)}</colgroup>}
       <thead><tr><td />{data.columns.map((column, index) => <th key={column} scope="col"
         className={hiddenCols[index] ? (folded(index) ? 'is-hidden is-folded' : 'is-hidden') : undefined}
@@ -248,7 +325,9 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
       </th>)}</tr></thead>
       <tbody>{data.rows.map((row, index) => {
         const rowFolded = hiddenRows[index] && !showHidden;
-        return <tr key={data.first_row + index} className={hiddenRows[index] ? (rowFolded ? 'is-hidden-row is-folded' : 'is-hidden-row') : undefined}>
+        const height = excel && !rowFolded ? data.heights?.[index] : undefined;
+        return <tr key={data.first_row + index} className={hiddenRows[index] ? (rowFolded ? 'is-hidden-row is-folded' : 'is-hidden-row') : undefined}
+          style={height ? { height } : undefined}>
           <th scope="row" aria-label={`${data.first_row + index}${hiddenRows[index] ? '숨김' : ''}`}
             data-tip={rowFolded ? `${data.first_row + index}행은 Excel에서 숨긴 행입니다` : undefined}>
             {rowFolded ? null : <>{data.first_row + index}{hiddenRows[index] && <small>숨김</small>}</>}</th>
@@ -258,17 +337,30 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
           const span = mergeOrigin.get(key);
           const total = cut.get(key);
           const formula = formulas.get(key);
-          const classes = [key === selected ? 'is-cell' : '', span ? 'is-merged' : '',
-            hiddenCols[col] || hiddenRows[index] ? 'is-hidden-cell' : '', formula ? 'has-formula' : ''].filter(Boolean).join(' ');
+          const note = notes.get(key);
           const hide = rowFolded || folded(col);
-          const tip = [span && (span[2] ? `병합 ${span[2]}` : `병합 ${span[0]}×${span[1]}칸`), formula && `수식 ${formula.formula}${formula.uncached ? ' · 저장된 계산값 없음(Excel에서 열면 계산됨)' : ''}`]
-            .filter(Boolean).join(' · ');
-          return <td key={data.columns[col]} className={classes} rowSpan={span?.[0]} colSpan={span?.[1]} style={aligned.get(key)}
-            data-tip={tip || undefined} aria-description={formula ? `수식 ${formula.formula}` : undefined}>{hide ? null : value}
+          const align = aligned.get(key);
+          const look = excel ? looks.get(key) : undefined;
+          const wrap = !!look?.wrap || total !== undefined;
+          const [content, spill] = excel && !hide ? excelContent(value, row, index, col, look, align, wrap, !!span) : [hide ? null : value, false];
+          const classes = [key === selected ? 'is-cell' : '', span ? 'is-merged' : '',
+            hiddenCols[col] || hiddenRows[index] ? 'is-hidden-cell' : '', formula ? 'has-formula' : '',
+            excel && wrap ? 'is-wrap' : '', spill ? 'is-spill' : '', note ? 'has-note' : ''].filter(Boolean).join(' ');
+          const style = excel ? { verticalAlign: 'bottom', ...align, ...excelCell(look, align),
+            ...cellBorders(index, col, [span?.[0] ?? 1, span?.[1] ?? 1], lookAt, size, gridlines) } as CSSProperties : align;
+          const tip = [span && (span[2] ? `병합 ${span[2]}` : `병합 ${span[0]}×${span[1]}칸`), formula && `수식 ${formula.formula}${formula.uncached ? ' · 저장된 계산값 없음(Excel에서 열면 계산됨)' : ''}`,
+            note && `메모: ${note}`].filter(Boolean).join(' · ');
+          return <td key={data.columns[col]} className={classes || undefined} rowSpan={span?.[0]} colSpan={span?.[1]} style={style}
+            data-tip={tip || undefined} aria-description={formula ? `수식 ${formula.formula}` : note ? `메모 ${note}` : undefined}>{content}
             {!hide && total !== undefined && <span className="compare-sheet-cut">… 원본 칸 {total.toLocaleString()}자 중 앞 {value.length.toLocaleString()}자만 보입니다(Excel 한 칸 한도 초과)</span>}</td>;
         })}
       </tr>; })}</tbody>
-    </table></div>
+      </table>
+      {excel && showDrawings && geometry && drawings.length > 0 && <SheetDrawings drawings={drawings} geometry={geometry} media={media}
+        widths={data.columns.map((_, index) => excelWidths[index] ?? geometry.cols[index]?.[1] ?? 0)}
+        heights={data.rows.map((_, index) => excelHeights[index] ?? geometry.rows[index]?.[1] ?? 0)}
+        linked={at => at === selectedAddress} />}
+      </div></div>
   </div>;
 }
 

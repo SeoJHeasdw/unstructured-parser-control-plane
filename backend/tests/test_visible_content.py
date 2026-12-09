@@ -144,7 +144,10 @@ def test_text_box_over_a_cell_goes_into_that_cell_even_inside_alternate_content(
     assert read_text_boxes(path) == {"실사": {(2, 2): "별도 승인번호 EX-26-014"}}
     from app.source_preview import worksheet_preview
     preview = worksheet_preview(path, "실사", "A3")
-    assert preview["cell"] == "A3" and preview["rows"][1][1] == "별도 승인번호 EX-26-014"  # 요청한 칸 주소를 그대로 돌려준다
+    assert preview["cell"] == "A3" and preview["rows"][1][1] == ""  # 요청한 칸 주소를 그대로 돌려준다. 글상자는 칸 값이 아니다
+    box = next(item for item in preview["drawings"] if item["kind"] == "shape")  # 원본 보기는 글상자를 원래 자리에 그린다
+    assert box["at"] == "B2" and box["from"] == [1, 1, 0, 0] and box["to"] == [1, 3, 0, 0]
+    assert [run["text"] for paragraph in box["text"]["paragraphs"] for run in paragraph["runs"]] == ["별도 승인번호 EX-26-014"]
     if pytest.importorskip("docling.document_converter"):
         result, _, report = _parse(client, "글상자.xlsx", data)
         line = next(line for line in result["markdown"].split("\n") if "예외 승인 증빙" in line)
@@ -163,7 +166,9 @@ def test_picture_and_text_box_in_one_merged_cell_keep_both_in_reading_order(clie
     assert read_text_boxes(path) == {"1.General Info": {(1, 1): "SAMSUNG CONFIDENTIAL"}}  # 원본 글자: 그림은 글이 아니다
     assert read_text_boxes(path, pictures=True) == {"1.General Info": {(1, 1): "[그림 A1] SAMSUNG CONFIDENTIAL"}}
     from app.source_preview import worksheet_preview
-    assert worksheet_preview(path, "1.General Info", "A1")["rows"][0][0] == "[그림 A1] SAMSUNG CONFIDENTIAL"  # 원본 보기도 같은 자리
+    preview = worksheet_preview(path, "1.General Info", "A1")  # 원본 보기는 칸 값 대신 원래 자리에 그림과 글상자를 그린다
+    assert preview["rows"][0][0] == "" and [(item["kind"], item["at"]) for item in preview["drawings"]] == [("shape", "A1"), ("picture", "A1")]
+    assert preview["drawings"][1]["src"] == "xl/media/image1.png" and preview["drawings"][1]["drawable"] is True
     pytest.importorskip("docling.document_converter")
     result, _, report = _parse(client, "로고.xlsx", data)
     assert "| [그림 A1] SAMSUNG CONFIDENTIAL " in result["markdown"], result["markdown"]
@@ -227,7 +232,8 @@ def test_a_picture_placed_in_a_cell_is_a_picture_not_its_stored_error_value(tmp_
     assert rows[19] == {"A19": "Purity", "B19": "SEC-HPLC", "D19": "≥ 95%"}  # 그림 칸의 #VALUE!는 화면 글자가 아니다
     assert rows[20]["C20"] == "#VALUE!"  # 그림이 아닌 서식 있는 값은 그대로 둔다
     preview = worksheet_preview(path, "Analytical", "C19")
-    assert preview["rows"][3][2] == CELL_PICTURE and preview["rows"][4][2] == "#VALUE!"
+    assert preview["first_row"] == 1 and preview["rows"][18][2] == CELL_PICTURE and preview["rows"][19][2] == "#VALUE!"
+    assert preview["pictures"] == [[18, 2, "xl/media/cell1.png", True]]  # 원본 보기는 그 칸에 그림을 그린다
 
 
 def test_a_picture_in_a_cell_is_counted_as_a_picture_and_not_reported_as_a_changed_value(client):
@@ -652,21 +658,23 @@ def test_only_formulas_without_a_saved_result_are_supplemented(client):
 
 
 def test_sheet_preview_inside_a_wide_merge_keeps_its_value_and_range(tmp_path):
-    """A1:M1 병합 안의 H1로 옮기면 창은 F1:L1이 된다: 창 밖 첫 칸(A1)의 값을 창 안 병합 부분에 두고 원래 범위를 알린다."""
+    """A1:Z1 병합 안의 W1로 옮기면 창은 S열부터다: 창 밖 첫 칸(A1)의 값을 창 안 병합 부분에 두고 원래 범위를 알린다.
+    앞쪽 칸이면 Excel을 연 화면처럼 A1부터 보이고, 창은 내용(병합)이 끝나는 곳 조금 뒤에서 자른다."""
     import openpyxl
     from app.source_preview import worksheet_preview
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.title = "출하"
-    sheet["A1"], sheet["A2"], sheet["H2"] = "RELEASE LIMIT 17", "항목", "기준"
-    sheet.merge_cells("A1:M1")
+    sheet["A1"], sheet["A2"], sheet["W2"] = "RELEASE LIMIT 17", "항목", "기준"
+    sheet.merge_cells("A1:Z1")
     path = tmp_path / "병합.xlsx"
     book.save(path)
-    near = worksheet_preview(path, "출하", "A1")
-    assert near["rows"][0][0] == "RELEASE LIMIT 17" and near["merges"] == [[0, 0, 1, 5, "A1:M1"]]
-    inside = worksheet_preview(path, "출하", "H1")
-    assert inside["columns"][0] == "F" and inside["rows"][0][0] == "RELEASE LIMIT 17" and inside["rows"][1][2] == "기준"
-    assert inside["merges"] == [[0, 0, 1, 7, "A1:M1"]]
+    near = worksheet_preview(path, "출하", "H1")
+    assert near["columns"][0] == "A" and near["columns"][-1] == "X" and near["first_row"] == 1 and len(near["rows"]) == 12  # 창은 24열까지
+    assert near["rows"][0][0] == "RELEASE LIMIT 17" and near["merges"] == [[0, 0, 1, 24, "A1:Z1"]]
+    inside = worksheet_preview(path, "출하", "W1")
+    assert inside["columns"][0] == "S" and inside["rows"][0][0] == "RELEASE LIMIT 17" and inside["rows"][1][4] == "기준"
+    assert inside["merges"] == [[0, 0, 1, 8, "A1:Z1"]]
 
 
 def test_sheet_preview_and_source_text_show_rich_text_scripts_like_the_parser_copy(tmp_path):
