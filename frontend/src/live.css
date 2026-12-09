@@ -231,5 +231,6 @@
 .qc-funnel-states { flex-wrap: wrap; }
 .qc-funnel-state.is-needs_review { background: var(--bad-soft); } .qc-funnel-state.is-needs_review b { color: var(--bad); }
 .qc-funnel-state.is-undetermined { background: var(--warn-soft); } .qc-funnel-state.is-undetermined b { color: var(--warn); }
+.qc-funnel-state.is-no_findings { background: var(--accent-soft); } .qc-funnel-state.is-no_findings b { color: var(--accent); }
 .qc-funnel-state.is-pass_candidate { background: var(--ok-soft); } .qc-funnel-state.is-pass_candidate b { color: var(--ok); }
 .qc-funnel p { margin: 6px 0 0; color: var(--lw-muted); font-size: 12px; }

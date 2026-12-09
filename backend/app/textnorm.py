@@ -46,13 +46,29 @@ _WINGDINGS = {
     **_ARROWS, 0xEF: "⇦", 0xF0: "⇨", 0xF1: "⇧", 0xF2: "⇩", 0xF3: "⬄", 0xF4: "⇳", 0xF5: "⬀", 0xF6: "⬁", 0xF7: "⬃",
     0xF8: "⬂", 0xFB: "✗", 0xFC: "✓", 0xFD: "☒", 0xFE: "☑",
 }
-_WINGDINGS_2 = {0x20: " ", 0x4F: "✗", 0x50: "✓", 0x52: "☑", 0x54: "☒", 0xA3: "☐"}
-_WINGDINGS_3 = {0x20: " ", 0x70: "▲", 0x71: "▼", 0x74: "◀", 0x75: "▶"}
+# Wingdings 2·3은 Unicode 13 대응(dingbat-to-unicode 표)에서 흔한 글꼴에 있는 같은 모양으로 줄였다(🠒 대신 →).
+_WINGDINGS_2 = {
+    0x20: " ", 0x4F: "✗", 0x50: "✓", 0x51: "☒", 0x52: "☑", 0x53: "☒", 0x54: "☒", 0x69: "⓪", **dict(zip(range(0x6A, 0x74), "①②③④⑤⑥⑦⑧⑨⑩")),
+    0x74: "⓿", **dict(zip(range(0x75, 0x7F), "❶❷❸❹❺❻❼❽❾❿")), 0x95: "·", 0x96: "•", 0x97: "•", 0x98: "●",
+    **dict(zip(range(0x99, 0x9D), "○○○○")), 0x9D: "⊙", 0x9E: "◉", 0x9F: "▪", 0xA0: "▪", 0xA1: "■", 0xA2: "■", 0xA3: "☐",
+    **dict(zip(range(0xA4, 0xA7), "□□□")), **dict(zip(range(0xA7, 0xAA), "▣▣▣")), **dict(zip(range(0xAB, 0xAF), "◆◆◆◆")),
+    0xAF: "◇", **dict(zip(range(0xB0, 0xB3), "◈◈◈")), 0xB8: "◊", 0xEB: "✶", 0xF0: "✹", 0xF3: "✯", 0xF8: "※", 0xF9: "⁂",
+}
+_LRUD = "←→↑↓"
+_WINGDINGS_3 = {
+    0x20: " ", **dict(zip(range(0x21, 0x29), _LRUD + "↖↗↙↘")), 0x31: "↔", 0x32: "↕", **dict(zip(range(0x5A, 0x68), "←→" * 7)),
+    **dict(zip(range(0x68, 0x70), "↑↓↖↗↙↘↔↕")), **dict(zip(range(0x70, 0x7C), "▲▼△▽◀▶◁▷◣◢◤◥")), 0x7C: "◀", 0x7D: "▶", 0x7E: "▲",
+    **dict(zip(range(0x80, 0x89), "▼▲▼◀▶◀▶▲▼")), **dict(zip(range(0x89, 0xA5), _LRUD * 7)), **dict(zip(range(0xA5, 0xAC), "←→←→←→←")),
+    **dict(zip(range(0xB0, 0xB9), "→←→←→←→↑↓")), **dict(zip(range(0xB9, 0xC9), _LRUD * 4)), **dict(zip(range(0xD1, 0xE9), (_LRUD + "↖↗↙↘") * 3)),
+    **dict(zip(range(0xE9, 0xF1), "◀▶▲▼" + _LRUD)),
+}
 _FONT_TABLES = {"symbol": _SYMBOL_FONT, "symbol mt": _SYMBOL_FONT, "standardsymbolsps": _SYMBOL_FONT,
                 "wingdings": _WINGDINGS, "wingdings 2": _WINGDINGS_2, "wingdings 3": _WINGDINGS_3, "webdings": {0x20: " "}}
 _DIGITS = {ord(str(d)): str(d) for d in range(10)}
 SYMBOL_PLACEHOLDER = "[기호]"
 PUA_SLOT = "documentSymbols"  # 글꼴 칸에 기호 글꼴이 없을 때 문서가 쓰는 기호 글꼴들('|'로 이음)
+# 글머리·화살표·확인 표시로 쓰는 글자. 글꼴을 풀지 못한 기호 코드가 후보 글꼴마다 다른 글자일 때(Symbol λ·Wingdings ●) 고르는 기준이다.
+MARKER_GLYPHS = frozenset("•·▪●■□☐❑❒◆◇❖⬧⧫⬥○◯◉◎◻◈▣➢✓✗☒☑▲▼△▽◀▶◁▷☞☜☝☟※★" "←→↑↓↖↗↙↘↔↕⇐⇒⇑⇓⇔⇦⇨⇧⇩")
 
 
 def _table(font: str | None) -> dict | None:
@@ -113,8 +129,10 @@ def map_word_text(fonts: dict, text: str, *, private_only: bool = False) -> tupl
     for ch in text:
         code = ord(ch)
         if candidates and 0xF000 <= code <= 0xF0FF:
-            # 글꼴 칸에 기호 글꼴이 없는 기호 코드: 문서가 쓰는 기호 글꼴 중 그릴 수 있는 기호가 하나로 정해질 때만 그 기호.
+            # 글꼴 칸에 기호 글꼴이 없는 기호 코드: 문서가 쓰는 기호 글꼴이 그리는 글자가 하나로 정해지거나, 그중 글머리·화살표가 하나일 때 그 글자.
             drawn = {glyph for glyph in (symbol_font_char(font, code) for font in candidates) if glyph is not None}
+            if len(drawn) > 1 and len(drawn & MARKER_GLYPHS) == 1:
+                drawn &= MARKER_GLYPHS
             if len(drawn) == 1:
                 glyph = drawn.pop()
                 converted += glyph != ch
@@ -131,6 +149,39 @@ def map_word_text(fonts: dict, text: str, *, private_only: bool = False) -> tupl
         converted, unmapped = converted + count, unmapped + missing
         out.append(mapped)
     return "".join(out), converted, unmapped
+
+
+_SYMBOL_FIELD = re.compile(r"\s*SYMBOL\s+(0[xX][0-9A-Fa-f]+|\d+)(.*)", re.S | re.I)
+_FIELD_FONT = re.compile(r'\\f\s*(?:"([^"]*)"|(\S+))', re.I)
+_FIELD_SWITCH = re.compile(r"\\([uja])(?![\w])", re.I)
+
+
+def symbol_field(instr: str) -> dict | None:
+    """Word SYMBOL 필드 코드('SYMBOL 224 \\f "Wingdings" \\s 10') → {code, font, encoding}. 다른 필드는 None."""
+    found = _SYMBOL_FIELD.fullmatch(instr or "")
+    if not found:
+        return None
+    number, rest = found.group(1), found.group(2)
+    code = int(number, 16) if number[:2].lower() == "0x" else int(number)
+    font = _FIELD_FONT.search(rest)
+    switches = {switch.lower() for switch in _FIELD_SWITCH.findall(rest)}
+    encoding = "unicode" if "u" in switches else "sjis" if "j" in switches else "ansi"
+    return {"code": code, "font": (font.group(1) if font.group(1) is not None else font.group(2)).strip() if font else None, "encoding": encoding}
+
+
+def symbol_field_text(field: dict, run_font: str | None = None) -> str | None:
+    """SYMBOL 필드가 Word 화면에 그리는 글자. 글꼴(\\f)이 없으면 결과 실행의 기호 글꼴. 표에 없는 기호 글꼴 코드는 None."""
+    code, font = field["code"], field.get("font") or run_font
+    if is_symbol_font(font) and (code <= 0xFF or 0xF000 <= code <= 0xF0FF):
+        return symbol_font_char(font, code)
+    try:
+        if field.get("encoding") == "sjis":
+            return code.to_bytes(2 if code > 0xFF else 1, "big").decode("shift_jis")
+        if field.get("encoding") == "unicode" or code > 0xFF:
+            return chr(code)
+        return bytes([code]).decode("cp1252")
+    except (ValueError, OverflowError, UnicodeDecodeError):
+        return None
 
 
 def map_drawing_run(latin: str | None, sym: str | None, text: str) -> tuple[str, int, int]:

@@ -275,25 +275,71 @@ def _with_parts(data: bytes, parts: dict[str, str]) -> bytes:
 
 def test_table_bullet_codes_without_a_resolved_symbol_font_use_the_documents_symbol_font(tmp_path):
     """표 칸의 글머리 기호(U+F09F·U+F0E0)가 실행 서식에 기호 글꼴 없이 들어 있다: Word 화면에서는 표 스타일 같은 다른 층의 기호 글꼴로 그린다.
-    스타일이 쓰는 기호 글꼴(없으면 글꼴 표)로 읽고, 기호가 하나로 정해지지 않으면 [기호]로 자리를 남긴다. 직접 정한 다른 글꼴이면 그대로."""
+    스타일이 쓰는 기호 글꼴(없으면 글꼴 표)로 읽는다. 후보 글꼴마다 글자가 다르면 그중 글머리·화살표인 글자 하나를 고르고
+    (Symbol ◊·Wingdings →), 그래도 하나로 정해지지 않으면 [기호]로 자리를 남긴다. 직접 정한 다른 글꼴이면 그대로."""
     table_style = ('<w:style w:type="table" w:styleId="Check"><w:name w:val="Check"/><w:tblStylePr w:type="firstCol">'
                    '<w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr></w:tblStylePr></w:style>')
     rows = [[files.cell(files.para(files.run("\uf09f 첫 항목"))), files.cell("값")],
             [files.cell(files.para(files.run("\uf0e0 화살표"))), files.cell("값")],
-            [files.cell(files.para(files.fonts_run("\uf0e0", 'w:ascii="Arial" w:hAnsi="Arial"'), files.run(" 직접 Arial"))), files.cell("값")]]
+            [files.cell(files.para(files.fonts_run("\uf0e0", 'w:ascii="Arial" w:hAnsi="Arial"'), files.run(" 직접 Arial"))), files.cell("값")],
+            [files.cell(files.para(files.run("\uf0a7 \uf0d8 \uf06c \uf0ab 여러 기호"))), files.cell("값")]]
     font_table = '<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:font w:name="Symbol"/><w:font w:name="Wingdings"/></w:fonts>'
     styled = _with_parts(files.docx(files.table(rows, 2), styles=table_style), {"word/fontTable.xml": font_table})
-    plain = _with_parts(files.docx(files.table(rows[:2], 2)), {"word/fontTable.xml": font_table})
-    expected = {"styled": ["• 첫 항목", "→ 화살표", "\uf0e0 직접 Arial"], "plain": ["• 첫 항목", "[기호] 화살표"]}
+    plain = _with_parts(files.docx(files.table(rows[:2] + rows[3:], 2)), {"word/fontTable.xml": font_table})
+    # Symbol ♣·¬·λ 대신 Wingdings ▪·➢·●. U+F0AB는 Symbol ↔·Wingdings ★ 둘 다 글머리·화살표라 정하지 않는다.
+    expected = {"styled": ["• 첫 항목", "→ 화살표", "\uf0e0 직접 Arial", "▪ ➢ ● ★ 여러 기호"],
+                "plain": ["• 첫 항목", "→ 화살표", "▪ ➢ ● [기호] 여러 기호"]}
     for name, data in (("styled", styled), ("plain", plain)):
         source = tmp_path / f"{name}.docx"
         source.write_bytes(data)
         prepare_copy(source, tmp_path / f"{name}-prepared.docx", "DOCX")
         xml = _part((tmp_path / f"{name}-prepared.docx").read_bytes(), "word/document.xml")
         cells = ["".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", cell)) for cell in re.findall(r"<w:tc>.*?</w:tc>", xml)][::2]
-        assert cells == expected[name]  # 스타일에 Wingdings만: →. 글꼴 표에 Symbol(◊)·Wingdings(→)가 함께면 정하지 않는다
+        assert cells == expected[name]  # 스타일에 Wingdings만이면 그 글꼴. 글꼴 표에 Symbol·Wingdings가 함께면 글머리·화살표인 쪽
         lines = [line.text for line in read_source(source, "DOCX", Settings(runtime_dir=tmp_path)).units[0].lines]
         assert all(cell in " ".join(lines) for cell in expected[name])  # 자동 대조의 원본 글자도 같은 규칙
+
+
+def _symbol_field(instr: str, stored: str, fonts: str = "") -> str:
+    """Word 복합 필드: 시작 · 필드 코드 · 구분 · 저장된 결과 실행 · 끝."""
+    props = f"<w:rPr><w:rFonts {fonts}/></w:rPr>" if fonts else ""
+    return ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+            f'<w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r>'
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+            f'<w:r>{props}<w:t>{stored}</w:t></w:r>'
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+
+
+def test_word_symbol_fields_show_the_symbol_the_field_draws(client, tmp_path):
+    """SYMBOL 필드(옛 .doc에서 넘어온 문서·서식 파일의 글머리)는 필드 코드에 기호 글꼴을 적는다. 파서는 필드 코드를 버리고
+    저장된 결과 글자(글꼴 서식 없는 U+F0xx)만 읽어 네모가 된다. 필드 코드의 글꼴로 바꾸고, 결과가 없는 단순 필드는 기호를 넣는다.
+    닫히지 않은 필드가 다음 문단 글을 덮지 않고, 기호 삽입으로 얻은 '·'를 실행의 Symbol 글꼴로 다시 바꾸지 않는다."""
+    body = (files.table([[files.cell(files.para(_symbol_field(' SYMBOL 224 \\f "Wingdings" \\s 10 ', "\uf0e0"), files.run(" 화살표 항목"))),
+                          files.cell("값")],
+                         [files.cell(files.para('<w:fldSimple w:instr=" SYMBOL 159 \\f Wingdings "><w:r><w:t>\uf09f</w:t></w:r></w:fldSimple>',
+                                                files.run(" 점 항목"))), files.cell("값")]], 2)
+            + files.para('<w:fldSimple w:instr="SYMBOL 252 \\f &quot;Wingdings&quot;"/>', files.run(" 확인"))
+            + files.para(_symbol_field(" SYMBOL 0xB7 ", "\uf0b7", 'w:ascii="Symbol" w:hAnsi="Symbol"'), files.run(" 글꼴은 결과 실행"))
+            + files.para(files.fonts_run("A", 'w:ascii="Symbol" w:hAnsi="Symbol"'),
+                         '<w:r><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr><w:sym w:font="Wingdings" w:char="F09E"/></w:r>')
+            + files.para('<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>SYMBOL 224 \\f Wingdings</w:instrText></w:r>'
+                         '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>\uf0e0</w:t></w:r>')
+            + files.para(files.run("닫히지 않은 필드 다음 문단")))
+    data = files.docx(body)
+    expected = ["→ 화살표 항목", "• 점 항목", "✓ 확인", "• 글꼴은 결과 실행", "Α·", "→", "닫히지 않은 필드 다음 문단"]
+    source = tmp_path / "fields.docx"
+    source.write_bytes(data)
+    stats = prepare_copy(source, tmp_path / "fields-prepared.docx", "DOCX")
+    assert stats.symbol_font_converted >= 5 and stats.symbol_font_unmapped == 0
+    xml = _part((tmp_path / "fields-prepared.docx").read_bytes(), "word/document.xml")
+    paragraphs = ["".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", p)) for p in re.findall(r"<w:p>.*?</w:p>", xml)]
+    assert [p for p in paragraphs if p != "값"] == expected
+    lines = [line.text for line in read_source(source, "DOCX", Settings(runtime_dir=tmp_path)).units[0].lines]
+    assert all(any(text in line for line in lines) for text in expected)  # 자동 대조의 원본 글자도 같은 규칙
+    doc = processed(client, "필드.docx", data, timeout=60)
+    assert doc["status"] == "completed", doc
+    markdown = client.get(f"/api/live/documents/{doc['id']}/result").json()["markdown"]
+    assert all(text in markdown for text in expected) and "\uf0e0" not in markdown and "\uf09f" not in markdown, markdown
 
 
 def test_display_copy_maps_only_symbol_glyphs_and_downloads_stay_original(client):

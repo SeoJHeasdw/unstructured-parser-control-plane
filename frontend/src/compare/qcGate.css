@@ -1,10 +1,11 @@
-/* 자동 대조 판정 상태(검수 필요·판정 불가·통과 후보·미평가). 색은 공통 토큰의 역할만 쓴다. */
+/* 자동 대조 판정 상태(검수 필요·판정 불가·의심점 없음·통과 후보·미평가). 색은 공통 토큰의 역할만 쓴다. */
 .qc-badge { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 1px 8px; border: 1px solid transparent; border-radius: 11px;
   font: inherit; font-size: var(--fs-xs); font-weight: 700; line-height: 1.3; white-space: nowrap; }
 .qc-badge b { min-width: 16px; padding: 0 5px; border-radius: 8px; background: rgba(255, 255, 255, .7); text-align: center; }
 .qc-badge b.qc-badge-wrong { background: var(--bad); color: #fff; }
 .qc-badge.is-needs_review { background: var(--bad-soft); color: var(--bad); }
 .qc-badge.is-undetermined { background: var(--warn-soft); color: var(--warn); }
+.qc-badge.is-no_findings { background: var(--accent-soft); color: var(--accent); }
 .qc-badge.is-pass_candidate { background: var(--ok-soft); color: var(--ok); }
 .qc-badge.is-pending, .qc-badge.is-unavailable { border-color: var(--rule); background: var(--surface); color: var(--ink-3); }
 .qc-badge.is-button { cursor: pointer; }
@@ -40,6 +41,7 @@
   border-radius: var(--r-2); background: var(--surface-2); font-size: var(--fs-sm); }
 .qc-panel.is-needs_review { border-left-color: var(--bad); }
 .qc-panel.is-undetermined { border-left-color: var(--warn); }
+.qc-panel.is-no_findings { border-left-color: var(--accent); }
 .qc-panel.is-pass_candidate { border-left-color: var(--ok); }
 .qc-panel > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .qc-panel > header .lw-btn { margin-left: auto; }

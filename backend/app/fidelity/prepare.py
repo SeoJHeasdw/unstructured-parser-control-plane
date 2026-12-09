@@ -10,8 +10,8 @@ import re
 import shutil
 import zipfile
 
-from app.textnorm import (PUA_SLOT, SYMBOL_PLACEHOLDER, is_symbol_font, map_drawing_run, map_symbol_font_text, map_word_text, symbol_font_char,
-                          to_script)
+from app.textnorm import (PUA_SLOT, SYMBOL_PLACEHOLDER, is_symbol_font, map_drawing_run, map_symbol_font_text, map_word_text, symbol_field,
+                          symbol_field_text, symbol_font_char, to_script)
 
 _FLAGS = re.DOTALL
 
@@ -179,6 +179,64 @@ def level_texts(text: str, fonts: WordFonts, stats: PrepareStats) -> str:
     return _W_LEVEL.sub(level, text)
 
 
+_W_FIELD_TOKEN = re.compile(r"<w:fldChar\b([^>]*)>|<w:instrText\b(?:[^>]*[^/])?>(.*?)</w:instrText>|<w:fldSimple\b([^>]*?)(/?)>|</w:fldSimple>"
+                            r"|</w:p>|<w:r(?=[\s>])", _FLAGS)
+_W_EMPTY_SIMPLE_FIELD = re.compile(r"<w:fldSimple\b([^>]*?)/>")
+_W_SIMPLE_FIELD = re.compile(r"<w:fldSimple\b([^>]*?[^/])>((?:(?!<w:fldSimple[\s>]).)*?)</w:fldSimple>", _FLAGS)
+
+
+def _symbol_fields(text: str) -> dict[int, dict]:
+    """Word SYMBOL 필드의 결과 실행(<w:r> 시작 위치) → 필드 {symbol}. 파서는 필드 코드를 읽지 않고 저장된 결과 글자만 읽는데,
+    그 글자는 글꼴 서식 없는 기호 글꼴 코드일 수 있다. 중첩 필드는 가장 안쪽 필드를 따른다."""
+    if "SYMBOL" not in text.upper():
+        return {}
+    stack: list[dict] = []
+    runs: dict[int, dict] = {}
+    for token in _W_FIELD_TOKEN.finditer(text):
+        whole = token.group(0)
+        if whole.startswith("<w:fldChar"):
+            kind = tag_attrs(token.group(1)).get("fldCharType")
+            if kind == "begin":
+                stack.append({"instr": [], "result": False})
+            elif kind == "separate" and stack:
+                stack[-1]["result"] = True
+                stack[-1]["symbol"] = symbol_field("".join(stack[-1]["instr"]))
+            elif kind == "end" and stack:
+                stack.pop()
+        elif whole.startswith("<w:instrText"):
+            if stack and not stack[-1]["result"]:
+                stack[-1]["instr"].append(html.unescape(token.group(2)))
+        elif whole.startswith("<w:fldSimple"):
+            if not token.group(4):
+                stack.append({"result": True, "simple": True, "symbol": symbol_field(tag_attrs(token.group(3)).get("instr", ""))})
+        elif whole == "</w:fldSimple>":
+            while stack and not stack.pop().get("simple"):
+                pass
+        elif whole == "</w:p>":
+            stack = [entry for entry in stack if not entry.get("symbol")]  # 기호 필드는 문단을 넘지 않는다: 닫히지 않은 필드가 뒤 글을 덮지 않게
+        elif stack and stack[-1]["result"] and stack[-1].get("symbol"):
+            runs[token.start()] = stack[-1]
+    return runs
+
+
+def empty_symbol_fields(text: str, stats: PrepareStats) -> str:
+    """결과가 없는 단순 SYMBOL 필드(<w:fldSimple w:instr="SYMBOL …"/>): Word가 그리는 기호를 실행으로 넣는다."""
+    def replace(match: re.Match) -> str:
+        field = symbol_field(tag_attrs(match.group(1)).get("instr", ""))
+        if field is None:
+            return match.group(0)
+        glyph = _count_symbol(stats, symbol_field_text(field))
+        return f'<w:r><w:t xml:space="preserve">{html.escape(glyph, quote=False)}</w:t></w:r>'
+    return _W_EMPTY_SIMPLE_FIELD.sub(replace, text) if "<w:fldSimple" in text else text
+
+
+def unwrap_symbol_fields(text: str) -> str:
+    """SYMBOL 단순 필드는 감싼 태그를 푼다: Docling은 표 칸 안 단순 필드의 결과 실행을 읽지 않는다(합성 문서 실측)."""
+    if "<w:fldSimple" not in text:
+        return text
+    return _W_SIMPLE_FIELD.sub(lambda m: m.group(2) if symbol_field(tag_attrs(m.group(1)).get("instr", "")) else m.group(0), text)
+
+
 def _paragraph_styles(text: str) -> dict[int, str | None]:
     """실행(<w:r>) 시작 위치 → 그 실행이 든 문단의 스타일. 글상자 안 문단처럼 문단 안의 문단도 따로 센다."""
     stack: list[str | None] = []
@@ -214,9 +272,30 @@ def accept_moves(text: str, stats: PrepareStats) -> str:
     return _W_MOVE_MARK.sub("", text)
 
 
+def _count_symbol(stats: PrepareStats, mapped: str | None) -> str:
+    if mapped is None:
+        stats.symbol_font_unmapped += 1
+        return SYMBOL_PLACEHOLDER  # 파서는 w:sym을 버린다: 자리를 남겨야 'A → B'가 'A  B'가 되지 않는다
+    stats.symbol_font_converted += 1
+    return mapped
+
+
 def _w_run(match: re.Match, stats: PrepareStats, fonts: WordFonts | None = None, paragraph_style: str | None = None,
-           scripts: bool = True) -> str:
+           scripts: bool = True, field: dict | None = None) -> str:
+    """field: 이 실행이 결과인 SYMBOL 필드(_symbol_fields). 기호 삽입(w:sym)·필드 글자는 글꼴 변환 뒤에 넣는다(다시 바꾸지 않게)."""
     start, body, end = match.groups()
+    direct = _W_RFONTS.search(body)
+    style = _W_RSTYLE.search(body)
+    slots = font_slots(tag_attrs(direct.group(1))) if direct else {}
+    slots = (fonts or WordFonts()).resolve(slots, tag_attrs(style.group(1)).get("val") if style else None, paragraph_style)
+
+    if field is None and (any(is_symbol_font(slots.get(slot)) for slot in _FONT_SLOTS) or PUA_SLOT in slots):
+        def pua(text: str) -> str:
+            mapped, count, unmapped = map_word_text(slots, text)
+            stats.symbol_font_converted += count
+            stats.symbol_font_unmapped += unmapped
+            return mapped
+        body, _ = _convert_texts(body, "w:t", pua)
 
     def sym(m: re.Match) -> str:
         font, code = _attr(m.group(1), "w:font"), _attr(m.group(1), "w:char")
@@ -224,26 +303,19 @@ def _w_run(match: re.Match, stats: PrepareStats, fonts: WordFonts | None = None,
             mapped = symbol_font_char(font, int(code or "", 16))
         except ValueError:
             mapped = None
-        if mapped is None:
-            stats.symbol_font_unmapped += 1
-            mapped = SYMBOL_PLACEHOLDER  # 파서는 w:sym을 버린다: 자리를 남겨야 'A → B'가 'A  B'가 되지 않는다
-        else:
-            stats.symbol_font_converted += 1
-        return f'<w:t xml:space="preserve">{html.escape(mapped, quote=False)}</w:t>'
+        return f'<w:t xml:space="preserve">{html.escape(_count_symbol(stats, mapped), quote=False)}</w:t>'
 
     body = _W_SYM.sub(sym, body)
-    direct = _W_RFONTS.search(body)
-    style = _W_RSTYLE.search(body)
-    slots = font_slots(tag_attrs(direct.group(1))) if direct else {}
-    slots = (fonts or WordFonts()).resolve(slots, tag_attrs(style.group(1)).get("val") if style else None, paragraph_style)
+    if field is not None:
+        run_font = next((slots[slot] for slot in ("hAnsi", "ascii", "eastAsia") if is_symbol_font(slots.get(slot))), None)
 
-    if any(is_symbol_font(slots.get(slot)) for slot in _FONT_SLOTS) or PUA_SLOT in slots:
-        def pua(text: str) -> str:
-            mapped, count, unmapped = map_word_text(slots, text)
-            stats.symbol_font_converted += count
-            stats.symbol_font_unmapped += unmapped
-            return mapped
-        body, _ = _convert_texts(body, "w:t", pua)
+        def result(text: str) -> str:
+            # Word는 필드 결과를 필드 코드로 다시 그린다: 저장된 결과 글자 대신 필드의 기호 하나만 남긴다.
+            if field.get("done") or not text.strip():
+                return ""
+            field["done"] = True
+            return _count_symbol(stats, symbol_field_text(field["symbol"], run_font))
+        body, _ = _convert_texts(body, "w:t", result)
     script = _W_SCRIPT.search(body) if scripts else None
     if script:
         kind = "sup" if script.group(1) == "superscript" else "sub"
@@ -441,8 +513,10 @@ def prepare_copy(source: Path, target: Path, extension: str, max_part_bytes: int
                     fonts = WordFonts.of(archive, max_part_bytes)
                 if not symbols_only:
                     text = accept_moves(text, stats)
-                paragraphs = _paragraph_styles(text)
-                updated = pattern.sub(lambda m: _w_run(m, stats, fonts, paragraphs.get(m.start()), not symbols_only), text)
+                text = empty_symbol_fields(text, stats)
+                paragraphs, fields = _paragraph_styles(text), _symbol_fields(text)
+                updated = pattern.sub(lambda m: _w_run(m, stats, fonts, paragraphs.get(m.start()), not symbols_only, fields.get(m.start())), text)
+                updated = unwrap_symbol_fields(updated)
                 if info.filename == "word/numbering.xml":
                     updated = level_texts(updated, fonts, stats)
             else:

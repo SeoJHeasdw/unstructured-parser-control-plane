@@ -111,7 +111,7 @@ describe('문서함 서버 목록', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
       if (path === '/api/live/qc-summary') return json({ rule_version: 'v', documents: 60, parsed: 58, qc_done: 57, qc_pending: 1, qc_unavailable: 0,
-        states: { needs_review: 3, undetermined: 50, pass_candidate: 4 }, not_parsed: { unsupported_format: 2 }, human_decided: 1, processing: 0 });
+        states: { needs_review: 3, undetermined: 5, no_findings: 45, pass_candidate: 4 }, not_parsed: { unsupported_format: 2 }, human_decided: 1, processing: 0 });
       if (path.split('?')[0] !== '/api/live/documents') return json({ detail: '없음' }, 404);
       const params = new URLSearchParams(path.split('?')[1] ?? '');
       const format = params.get('format');
@@ -136,6 +136,9 @@ describe('문서함 서버 목록', () => {
     expect(within(funnel).getByText('반입 전체')).toBeTruthy();
     expect(within(funnel).getByText('못 함 2')).toBeTruthy();
     expect(within(funnel).getByText('통과 후보')).toBeTruthy();
+    // 형식 계약만 없는 깨끗한 문서는 '판정 불가'와 따로 센다
+    expect(within(funnel).getByText('의심점 없음').nextElementSibling?.textContent).toBe('45');
+    expect(within(funnel).getByText('판정 불가').nextElementSibling?.textContent).toBe('5');
     const firstRow = screen.getByRole('link', { name: /문서60\.xlsx/ });
     expect(firstRow.querySelector('.lw-status-cell .qc-badge')?.textContent).toBe('검수 필요3');
     const failedRow = screen.getByRole('link', { name: /문서59\.xlsm/ });

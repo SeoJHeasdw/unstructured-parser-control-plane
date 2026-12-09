@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { CircleCheck, CircleDashed, CircleAlert, ListChecks, LoaderCircle, RefreshCw, ShieldQuestion } from 'lucide-react';
+import { CircleCheck, CircleDashed, CircleAlert, ListChecks, LoaderCircle, RefreshCw, SearchCheck, ShieldQuestion } from 'lucide-react';
 import { getParseSettings, getVerify } from '../api/live';
 import type { LiveDoc, ParsePolicy, ProcessOptions, QcCheck, QcGate, QcState, VerifyResult } from '../api/live';
 import './qcGate.css';
@@ -8,11 +8,12 @@ import './qcGate.css';
 export const qcStateText: Record<QcState, { label: string; tip: string }> = {
   pending: { label: '미평가', tip: '이 실행에 자동 대조가 아직 닿지 않았습니다. 원문 대조를 열면 계산합니다.' },
   needs_review: { label: '검수 필요', tip: '확인하지 않은 의심점이나 열린 검수 요청이 있습니다.' },
-  undetermined: { label: '판정 불가', tip: '의심점은 없지만 검사하지 못한 범위·근거가 있습니다(스캔 쪽, 같은 원천을 두 번 읽음, 형식 계약 없음 등).' },
+  undetermined: { label: '판정 불가', tip: '의심점은 없지만 이 문서에 검사하지 못한 범위·근거가 있습니다(스캔 쪽, 깨진 글자 층, 같은 원천을 두 번 읽음, 앞부분만 대조 등).' },
+  no_findings: { label: '의심점 없음', tip: '이 문서를 다 대조했고 의심점이 없습니다. 이 형식은 통과 후보 기준(형식 계약)이 없어 통과 후보로 올리지 않고 사람이 확인해 마칩니다.' },
   pass_candidate: { label: '통과 후보', tip: '필수 조건을 모두 채웠습니다. 기록 모드라 운영 자동 통과는 하지 않고 사람 검수를 이어 갑니다.' },
   unavailable: { label: '대조 불가', tip: '원본 글자를 읽을 수 없어 자동 대조를 하지 못했습니다(손상·암호·이미지).' },
 };
-const stateIcon = { pending: CircleDashed, needs_review: CircleAlert, undetermined: ShieldQuestion, pass_candidate: CircleCheck, unavailable: CircleDashed };
+const stateIcon = { pending: CircleDashed, needs_review: CircleAlert, undetermined: ShieldQuestion, no_findings: SearchCheck, pass_candidate: CircleCheck, unavailable: CircleDashed };
 const checkState: Record<string, string> = { done: '검사함', partial: '일부', unverified: '확인 안 됨' };
 const derived: Record<string, string> = { independent: '파서와 별개로 읽음', same_layer: '파서와 같은 원천', same_contract: '파서와 같은 계약으로 읽음', none: '근거 없음' };
 
@@ -31,7 +32,7 @@ function Reasons({ gate, checks, ruleVersion }: { gate: QcGate; checks?: QcCheck
   const notes = gate.reasons.filter(reason => !reason.blocking);
   return <>
     {gate.note && <p className="qc-note">{gate.note}</p>}
-    {!!blocking.length && <><h3>{gate.state === 'pass_candidate' ? '근거' : gate.state === 'needs_review' ? '검수가 필요한 이유' : '판정하지 못한 이유'}</h3>
+    {!!blocking.length && <><h3>{gate.state === 'pass_candidate' ? '근거' : gate.state === 'needs_review' ? '검수가 필요한 이유' : gate.state === 'no_findings' ? '통과 후보가 아닌 이유' : '판정하지 못한 이유'}</h3>
       <ul className="qc-reasons">{blocking.map((reason, i) => <li key={i} className="is-blocking">{reason.message}</li>)}</ul></>}
     {!!notes.length && <><h3>참고</h3><ul className="qc-reasons">{notes.map((reason, i) => <li key={i}>{reason.message}</li>)}</ul></>}
     {!!checks?.length && <><h3>무엇을 검사했나</h3><ul className="qc-checks">{checks.map(check => <li key={check.id}>

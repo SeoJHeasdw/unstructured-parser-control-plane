@@ -1,5 +1,5 @@
 export type LiveStatus = 'uploaded' | 'processing' | 'completed' | 'failed' | 'unsupported';
-export type QcState = 'pending' | 'needs_review' | 'undetermined' | 'pass_candidate' | 'unavailable';
+export type QcState = 'pending' | 'needs_review' | 'undetermined' | 'no_findings' | 'pass_candidate' | 'unavailable';
 export type DocQc = { state: QcState; label: string; unresolved: number | null; previous?: boolean;
  wrong?: number };
 export type LiveDoc = { id: string; name: string; format: string; size_bytes: number; status: LiveStatus; created_at: string; updated_at: string; parser: string | null; error: string | null; error_code?: string | null; seq?: number | null; qc?: DocQc | null };
@@ -169,7 +169,7 @@ export async function getVerifySpot(id: string, ref: string, run: string | undef
 }
 
 export type QcSummary = { rule_version: string; documents: number; parsed: number; qc_done: number; qc_pending: number; qc_unavailable: number;
- states: Record<'needs_review' | 'undetermined' | 'pass_candidate', number>; not_parsed: Record<string, number>; human_decided: number; processing: number;
+ states: Record<'needs_review' | 'undetermined' | 'no_findings' | 'pass_candidate', number>; not_parsed: Record<string, number>; human_decided: number; processing: number;
  previous_results?: Record<string, number>;
  qc_stale?: number; reverify?: { state: 'idle' | 'running' | 'done' | 'failed' | 'stopped'; total: number; stale: number; done: number; failed: number; rule_version: string } };
 export async function getQcSummary(signal?: AbortSignal): Promise<QcSummary> {

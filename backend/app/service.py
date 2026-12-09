@@ -627,7 +627,7 @@ class DocumentService:
             header = {**result, "computed_at": now()}
             self.repo.save_qc(doc_id, run_id, qc.rule_key(), header, spots,
                               qc.machine_state(result["spots_total"], result["reasons"]),
-                              round((time.perf_counter() - started) * 1000))
+                              round((time.perf_counter() - started) * 1000), qc.settled_state(result["reasons"]))
             return header
 
     def verify(self, doc_id: str, run_id: str | None = None, *, severity: list[str] | None = None, unit: str | None = None,
@@ -714,13 +714,13 @@ class DocumentService:
         unresolved = max(0, (row["spots_total"] or 0) - row["resolved"])
         if unresolved or reviews.get("open") or reviews.get("unclear") or reviews.get("wrong"):
             return "needs_review"
-        return "undetermined" if row["blocking"] else "pass_candidate"
+        return row["settled"] or ("undetermined" if row["blocking"] else "pass_candidate")
 
     def qc_summary(self) -> dict:
         """처리 깔때기: 반입 전체 → 파싱 완료 → 자동 대조 → 판정 상태. 마지막 단계만 보고 처리율을 말하지 않도록 분모를 함께 준다."""
         rows = self.repo.qc_overview(qc.rule_key())
         out = {"rule_version": qc.rule_key(), "documents": len(rows), "parsed": 0, "qc_done": 0, "qc_pending": 0,
-               "qc_unavailable": 0, "states": {state: 0 for state in ("needs_review", "undetermined", "pass_candidate")},
+               "qc_unavailable": 0, "states": {state: 0 for state in ("needs_review", "undetermined", "no_findings", "pass_candidate")},
                "not_parsed": {}, "human_decided": 0, "processing": 0, "qc_stale": 0, "reverify": dict(self.reverify_state)}
         out["previous_results"] = {}
         for row in rows:

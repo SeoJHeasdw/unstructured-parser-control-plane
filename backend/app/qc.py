@@ -65,9 +65,12 @@ STATE_LABELS = {
     "pending": "미평가",
     "needs_review": "검수 필요",
     "undetermined": "판정 불가",
+    "no_findings": "의심점 없음",
     "pass_candidate": "통과 후보",
     "unavailable": "대조 불가",
 }
+# 문서가 아니라 형식에 걸린 이유. 이것만 남으면 이 문서는 다 대조했고 의심점이 없다(판정 불가가 아니다).
+FORMAT_REASONS = frozenset({"no_contract"})
 # 사람이 남긴 판정 중 그 의심점을 '확인됨'으로 보는 것.
 RESOLVED = {"correct"}
 
@@ -104,13 +107,17 @@ def reason(code: str, message: str, blocking: bool = True, **extra) -> dict:
     return {"code": code, "message": message, "blocking": blocking, **extra}
 
 
+def settled_state(reasons: list[dict]) -> str:
+    """의심점이 없거나 모두 확인됐을 때의 상태. 검사하지 못한 범위가 있으면 판정 불가, 형식 계약만 없으면 의심점 없음."""
+    blocking = {r.get("code") for r in reasons if r.get("blocking")}
+    if not blocking:
+        return "pass_candidate"
+    return "no_findings" if blocking <= FORMAT_REASONS else "undetermined"
+
+
 def machine_state(spots_total: int, reasons: list[dict]) -> str:
     """사람 판정을 빼고 기계 대조만으로 본 상태(목록 집계용)."""
-    if spots_total:
-        return "needs_review"
-    if any(r.get("blocking") for r in reasons):
-        return "undetermined"
-    return "pass_candidate"
+    return "needs_review" if spots_total else settled_state(reasons)
 
 
 def gate(spots: list[dict], reasons: list[dict], verdicts: dict[str, str], open_reviews: int, wrong_reviews: int,
@@ -127,16 +134,13 @@ def gate(spots: list[dict], reasons: list[dict], verdicts: dict[str, str], open_
         shown.append(reason("confirmed_wrong", f"사람이 '틀림'으로 확인한 곳 {wrong_reviews:,}건이 있습니다. 파서를 고치거나 다시 파싱해야 합니다."))
     if open_reviews:
         shown.append(reason("open_reviews", f"판정을 기다리는 검수 요청 {open_reviews:,}건이 있습니다."))
-    if shown:
-        state = "needs_review"
-    elif any(r.get("blocking") for r in reasons):
-        state = "undetermined"
-    else:
-        state = "pass_candidate"
+    state = "needs_review" if shown else settled_state(reasons)
     if stale:
         shown.append(reason("stale", "이 결과는 이전 성공본입니다. 그 뒤 처리가 실패했거나 다시 처리하는 중입니다.", blocking=False))
     out = {"state": state, "label": STATE_LABELS[state], "reasons": shown + list(reasons), "unresolved": len(unresolved) + omitted,
            "unresolved_high": high, "open_reviews": open_reviews, "wrong_reviews": wrong_reviews}
     if state == "pass_candidate":
         out["note"] = "기록 모드: 운영 자동 통과는 꺼져 있습니다. 통과 후보로 기록하고 사람 검수를 이어 갑니다."
+    elif state == "no_findings":
+        out["note"] = "자동 대조로 이 문서를 다 대조했고 의심점이 없습니다. 이 형식은 통과 후보 기준이 없어 사람이 확인해 마칩니다."
     return out

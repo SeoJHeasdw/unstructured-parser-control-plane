@@ -236,9 +236,17 @@ CASES: tuple[EdgeCase, ...] = (
              "표 칸에 글머리 기호(U+F09F·U+F0E0)를 글자로 넣었는데, 글자 서식에는 기호 글꼴이 없고 표 스타일 같은 다른 층이 기호 글꼴로 그리는 문서",
              "글꼴 정보가 없는 사설 영역 글자라 결과에 네모(인식하지 못하는 글자)로 남는다",
              "글자 서식·문자/문단 스타일이 글꼴을 정하지 않았으면 스타일이 쓰는 기호 글꼴(없으면 글꼴 표)로 읽는다. "
-             "Symbol·Wingdings처럼 기호가 둘로 갈리면 [기호]로 자리만 남긴다. 다른 글꼴을 직접 정한 글자는 Word처럼 그대로 둔다",
+             "Symbol·Wingdings처럼 글꼴마다 글자가 다르면 그중 글머리·화살표·확인 표시인 글자 하나를 쓴다(Symbol λ 대신 Wingdings ●). "
+             "그래도 하나로 정해지지 않으면 [기호]로 자리만 남긴다. 다른 글꼴을 직접 정한 글자는 Word처럼 그대로 둔다",
              "rule", "원본 글자도 같은 규칙으로 읽어 결과와 기호 하나까지 대조한다",
              ("test_edge_cases.py::test_table_bullet_codes_without_a_resolved_symbol_font_use_the_documents_symbol_font",)),
+    EdgeCase("docx-symbol-field", "Word", "기호 필드(SYMBOL)로 넣은 글머리",
+             "옛 Word 문서·서식 파일에서 넘어온 글머리·화살표·확인 표시. 필드 코드(SYMBOL 224 \\f Wingdings)에 기호 글꼴을 적고, "
+             "저장된 결과 글자에는 글꼴 서식이 없다",
+             "파서는 필드 코드를 버리고 저장된 결과 글자만 읽어 네모가 되거나, 표 칸 안 단순 필드는 글자째 빠진다",
+             "필드 코드의 글꼴·번호로 Word가 그리는 기호를 넣는다. 결과가 비어 있는 필드도 기호를 넣고, 닫히지 않은 필드는 문단 끝에서 끊는다",
+             "rule", "원본 글자도 필드 코드로 같은 기호를 읽어 대조한다",
+             ("test_edge_cases.py::test_word_symbol_fields_show_the_symbol_the_field_draws",)),
     EdgeCase("docx-korean-numbering", "Word", "한글 번호(가. ㄱ. 제1항 (1))",
              "자동 번호 형식이 가나다·자음·한자 수·괄호 번호인 문서",
              "모든 번호가 1. 2. 3.으로 바뀌거나 사라져 조항을 가리킬 수 없다",

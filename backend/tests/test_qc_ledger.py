@@ -261,6 +261,11 @@ def test_gate_orders_reviews_before_missing_evidence():
     assert gate([spot], [], {"F000000000001": "correct"}, 0, 0)["state"] == "pass_candidate"
     assert gate([spot], [], {"F000000000001": "wrong"}, 0, 1)["state"] == "needs_review"
     assert gate([], [], {}, 1, 0)["state"] == "needs_review"  # 열린 검수 요청
+    # 형식 계약만 없으면(이 문서는 다 대조함) 판정 불가가 아니라 의심점 없음. 문서에 검사 못 한 범위가 함께 있으면 판정 불가.
+    no_contract = [{"code": "no_contract", "message": "형식 계약 없음", "blocking": True}]
+    assert gate([], no_contract, {}, 0, 0)["state"] == "no_findings"
+    assert gate([spot], no_contract, {"F000000000001": "correct"}, 0, 0)["label"] == "의심점 없음"
+    assert gate([], no_contract + blocking, {}, 0, 0)["state"] == "undetermined"
 
 
 def test_pipe_file_with_a_short_row_is_not_read_as_a_certain_single_column(tmp_path):

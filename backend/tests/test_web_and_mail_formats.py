@@ -282,4 +282,4 @@ def test_msg_through_the_api(client):
     doc = processed(client, "보고.msg", full_msg())
     assert doc["status"] == "completed" and doc["parser"] == "python-msg", doc
     report = client.get(f"/api/live/documents/{doc['id']}/verify").json()
-    assert report["summary"]["coverage"] == 1.0 and report["gate"]["state"] == "undetermined"
+    assert report["summary"]["coverage"] == 1.0 and report["gate"]["state"] == "no_findings"

@@ -138,8 +138,8 @@ def test_a_correct_verdict_still_counts_after_the_rule_key_changes(tmp_path, mon
         gate_state = client.get(f"/api/live/documents/{doc_id}/verify").json()["gate"]["state"]
         listed = client.get("/api/live/documents", params={"limit": 5}).json()["documents"][0]["qc"]
         summary = client.get("/api/live/qc-summary").json()["states"]
-        assert gate_state == listed["state"] == "undetermined" and listed["unresolved"] == 0
-        assert summary["undetermined"] == 1 and summary["needs_review"] == 0
+        assert gate_state == listed["state"] == "no_findings" and listed["unresolved"] == 0  # TXT는 형식 계약만 없다
+        assert summary["no_findings"] == 1 and summary["undetermined"] == 0 and summary["needs_review"] == 0
 
 
 def test_reverification_waits_while_a_requested_parse_is_queued(tmp_path, monkeypatch):

@@ -71,7 +71,8 @@ class DocumentRepository:
                 run_id TEXT NOT NULL,
                 rule_version TEXT NOT NULL,
                 state TEXT NOT NULL,              -- pending | done | unavailable(원본을 읽을 수 없음)
-                machine_state TEXT,               -- needs_review | undetermined | pass_candidate (사람 판정 전)
+                machine_state TEXT,               -- needs_review | undetermined | no_findings | pass_candidate (사람 판정 전)
+                settled TEXT,                     -- 의심점이 없거나 모두 확인됐을 때의 상태(undetermined | no_findings | pass_candidate)
                 spots_total INTEGER, high INTEGER, blocking INTEGER,
                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT, duration_ms INTEGER,
                 result TEXT,                      -- JSON: method·summary·units·notes·reasons·checks(의심점 제외)
@@ -111,6 +112,8 @@ class DocumentRepository:
                 if column not in run_columns:
                     # evidence: 판정 근거(CSV 인코딩·구분자·열 수 등), options: 사용자가 지정한 원천 계약(구분자·인코딩)
                     conn.execute(f"ALTER TABLE parse_runs ADD COLUMN {column} TEXT")
+            if "settled" not in {row[1] for row in conn.execute("PRAGMA table_info(qc_runs)")}:
+                conn.execute("ALTER TABLE qc_runs ADD COLUMN settled TEXT")
             review_columns = {row[1] for row in conn.execute("PRAGMA table_info(review_requests)")}
             for column in ("finding_id", "rule_version"):
                 if column not in review_columns:
@@ -433,7 +436,7 @@ class DocumentRepository:
                 (document_id, run_id, rule_version, state, timestamp, timestamp, json.dumps({"error": message}, ensure_ascii=False)))
 
     def save_qc(self, document_id: str, run_id: str, rule_version: str, header: dict, spots: list[dict],
-                machine_state: str, duration_ms: int) -> None:
+                machine_state: str, duration_ms: int, settled: str | None = None) -> None:
         """원장을 한 트랜잭션으로 바꿔 쓴다(같은 키의 이전 의심점은 지운다)."""
         timestamp = now()
         counts = sum(1 for spot in spots if spot["severity"] == "high")
@@ -448,12 +451,13 @@ class DocumentRepository:
                   spot.get("unit"), spot.get("page"), spot.get("sheet"), spot.get("line"), spot.get("line_end"),
                   json.dumps(spot, ensure_ascii=False)) for spot in spots))
             conn.execute(
-                "INSERT INTO qc_runs (document_id, run_id, rule_version, state, machine_state, spots_total, high, blocking, created_at, updated_at, completed_at, duration_ms, result) "
-                "VALUES (?, ?, ?, 'done', ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(document_id, run_id, rule_version) DO UPDATE SET state='done', machine_state=excluded.machine_state, "
+                "INSERT INTO qc_runs (document_id, run_id, rule_version, state, machine_state, settled, spots_total, high, blocking, created_at, updated_at, "
+                "completed_at, duration_ms, result) "
+                "VALUES (?, ?, ?, 'done', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(document_id, run_id, rule_version) DO UPDATE SET state='done', machine_state=excluded.machine_state, settled=excluded.settled, "
                 "spots_total=excluded.spots_total, high=excluded.high, blocking=excluded.blocking, updated_at=excluded.updated_at, "
                 "completed_at=excluded.completed_at, duration_ms=excluded.duration_ms, result=excluded.result",
-                (document_id, run_id, rule_version, machine_state, header.get("spots_total", len(spots)), counts, blocking, timestamp, timestamp,
+                (document_id, run_id, rule_version, machine_state, settled, header.get("spots_total", len(spots)), counts, blocking, timestamp, timestamp,
                  timestamp, duration_ms, json.dumps(header, ensure_ascii=False)))
 
     def qc_findings(self, document_id: str, run_id: str, rule_version: str, *, severity: list[str] | None = None,
@@ -531,7 +535,7 @@ class DocumentRepository:
         with self.connect() as conn:
             docs = conn.execute(f"""
                 SELECT d.id, d.format, d.status, d.error_code, d.result_file,
-                    q.state AS qc_state, q.machine_state, q.spots_total, q.blocking,
+                    q.state AS qc_state, q.machine_state, q.settled, q.spots_total, q.blocking,
                     EXISTS (SELECT 1 FROM qc_runs o WHERE o.document_id=d.id AND d.result_file = d.id || '-' || o.run_id || '.md'
                             AND o.rule_version != ? AND o.state='done') AS stale
                 FROM documents d

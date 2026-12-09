@@ -41,8 +41,8 @@ export function QcFunnel({ revision, active }: { revision: number; active: boole
       </li>)}
       <li className="qc-funnel-states">
         <ChevronRight size={14} aria-hidden="true" className="qc-funnel-arrow" />
-        {(['needs_review', 'undetermined', 'pass_candidate'] as const).map(state => <span key={state} className={`qc-funnel-state is-${state}`} data-tip={qcStateText[state].tip}>
-          <small>{qcStateText[state].label}</small><b className="ui-num">{summary.states[state].toLocaleString('ko-KR')}</b></span>)}
+        {(['needs_review', 'undetermined', 'no_findings', 'pass_candidate'] as const).map(state => <span key={state} className={`qc-funnel-state is-${state}`} data-tip={qcStateText[state].tip}>
+          <small>{qcStateText[state].label}</small><b className="ui-num">{(summary.states[state] ?? 0).toLocaleString('ko-KR')}</b></span>)}
       </li>
     </ol>
     <p>통과 후보도 기록 모드입니다: 운영 자동 통과는 꺼져 있고 사람 검수를 이어 갑니다.{summary.human_decided ? ` 사람 판정이 있는 문서 ${summary.human_decided}개.` : ''}</p>

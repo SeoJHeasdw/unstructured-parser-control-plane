@@ -14,8 +14,8 @@ from urllib.parse import unquote_to_bytes
 from app.fidelity.pictures import PictureOcr
 from app.fidelity.prepare import WordFonts, font_slots
 from app.format_gate import main_part
-from app.textnorm import (LOW_CONTRAST, SYMBOL_PLACEHOLDER, contrast_ratio, map_drawing_run, map_symbol_font_text, map_word_text,
-                          parse_hex_color, special_counts, symbol_font_char, to_script)
+from app.textnorm import (LOW_CONTRAST, SYMBOL_PLACEHOLDER, contrast_ratio, is_symbol_font, map_drawing_run, map_symbol_font_text,
+                          map_word_text, parse_hex_color, special_counts, symbol_field, symbol_field_text, symbol_font_char, to_script)
 
 NS = {
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
@@ -347,6 +347,7 @@ class _Docx:
         self.paragraphs = self.tables = 0
         self.crops: dict | None = None
         self.skip, self.text_tags, self.keep_hidden = _SKIP_W, {q("w", "t")}, False
+        self.fields: list[dict] = []  # 열린 필드(바깥 → 안쪽): 코드를 읽는 중인지, SYMBOL 필드면 그 기호
 
     def track_original(self) -> None:
         self.skip, self.text_tags = _SKIP_W_ORIGINAL, {q("w", "t"), q("w", "delText")}
@@ -364,7 +365,7 @@ class _Docx:
                 for child in branch:
                     self.walk(child, st)
             return
-        handler = {q("w", "p"): self.paragraph, q("w", "tbl"): self.table, q("w", "r"): self.run,
+        handler = {q("w", "p"): self.paragraph, q("w", "tbl"): self.table, q("w", "r"): self.run, q("w", "fldSimple"): self.simple_field,
                    q("w", "txbxContent"): self.textbox, q("a", "blip"): self.blip, q("v", "imagedata"): self.vml_image}.get(tag)
         if handler:
             handler(el, st)
@@ -375,6 +376,39 @@ class _Docx:
             st = {**st, "object": True}
         for child in el:
             self.walk(child, st)
+
+    def _symbol(self, mapped: str | None, font: str | None, code: str, st: dict) -> str:
+        if mapped is None:
+            self.inv.symbol_font["unmapped"] += 1
+            self.inv.example(self.inv.symbol_font, {"font": font, "code": code, "location": st.get("loc", "")})
+            return SYMBOL_PLACEHOLDER
+        self.inv.symbol_font["converted"] += 1
+        return mapped
+
+    def field_char(self, kind: str | None) -> None:
+        if kind == "begin":
+            self.fields.append({"instr": [], "result": False})
+        elif kind == "separate" and self.fields:
+            self.fields[-1]["result"] = True
+            self.fields[-1]["symbol"] = symbol_field("".join(self.fields[-1]["instr"]))
+        elif kind == "end" and self.fields:
+            self.fields.pop()
+
+    def simple_field(self, el: ET.Element, st: dict) -> None:
+        """<w:fldSimple w:instr="…">: 안의 실행이 결과다. 결과가 없는 SYMBOL 필드는 Word가 그리는 기호를 문단 글자로 넣는다."""
+        field = {"instr": [], "result": True, "symbol": symbol_field(el.get(q("w", "instr")) or "")}
+        if len(el) == 0 and field["symbol"]:
+            text = self._symbol(symbol_field_text(field["symbol"]), field["symbol"].get("font"), f'{field["symbol"]["code"]:X}', st)
+            self.inv.text(text)
+            if st.get("para") is not None:
+                st["para"]["text"].append(text)
+            return
+        self.fields.append(field)
+        try:
+            for child in el:
+                self.walk(child, st)
+        finally:
+            self.fields = [entry for entry in self.fields if entry is not field]
 
     def paragraph(self, el: ET.Element, st: dict) -> None:
         if not st.get("inside"):
@@ -387,6 +421,7 @@ class _Docx:
         paragraph_style = style.get(q("w", "val")) if style is not None else None
         for child in el:
             self.walk(child, {**st, "bg": bg, "para": collector, "pstyle": paragraph_style})
+        self.fields = [field for field in self.fields if not field.get("symbol")]  # 기호 필드는 문단을 넘지 않는다
         text = "".join(collector["text"])
         if collector["low"]:
             low_text = "".join(t for t, _, _ in collector["low"])
@@ -416,35 +451,49 @@ class _Docx:
             style = rpr.find(q("w", "rStyle"))
             run_style = style.get(q("w", "val")) if style is not None else None
             bg = _shd(rpr) or bg
-        parts = []
+        slots = self.fonts.resolve(direct, run_style, st.get("pstyle"))
+        parts: list[tuple[str, bool]] = []  # (글자, 글꼴로 바꿀 글자인가): 기호 삽입·필드 기호는 이미 유니코드다
         for child in el:
             tag = child.tag
+            field = self.fields[-1] if self.fields else None
             if tag in self.text_tags:
-                parts.append(child.text or "")
+                if field and field["result"] and field.get("symbol"):
+                    # Word는 필드 결과를 필드 코드로 다시 그린다: 저장된 결과 글자 대신 필드의 기호 하나
+                    if not field.get("done") and (child.text or "").strip():
+                        field["done"] = True
+                        run_font = next((slots[slot] for slot in ("hAnsi", "ascii", "eastAsia") if is_symbol_font(slots.get(slot))), None)
+                        parts.append((self._symbol(symbol_field_text(field["symbol"], run_font), field["symbol"].get("font"),
+                                                   f'{field["symbol"]["code"]:X}', st), False))
+                    continue
+                parts.append((child.text or "", True))
             elif tag == q("w", "sym"):
                 sym_font, code = child.get(q("w", "font")), child.get(q("w", "char")) or ""
                 try:
                     mapped = symbol_font_char(sym_font, int(code, 16))
                 except ValueError:
                     mapped = None
-                if mapped is None:
-                    self.inv.symbol_font["unmapped"] += 1
-                    self.inv.example(self.inv.symbol_font, {"font": sym_font, "code": code, "location": st.get("loc", "")})
-                    parts.append(SYMBOL_PLACEHOLDER)
-                else:
-                    self.inv.symbol_font["converted"] += 1
-                    parts.append(mapped)
+                parts.append((self._symbol(mapped, sym_font, code, st), False))
+            elif tag == q("w", "fldChar"):
+                self.field_char(child.get(q("w", "fldCharType")))
+            elif tag == q("w", "instrText"):
+                if field and not field["result"]:
+                    field["instr"].append(child.text or "")
             elif tag == q("w", "tab"):
-                parts.append("\t")
+                parts.append(("\t", False))
             elif tag in (q("w", "br"), q("w", "cr")):
-                parts.append("\n")
+                parts.append(("\n", False))
             elif tag == q("w", "noBreakHyphen"):
-                parts.append("-")
+                parts.append(("-", False))
             elif tag != q("w", "rPr") and tag not in self.skip:
                 self.walk(child, st)
-        text, mapped, unmapped = map_word_text(self.fonts.resolve(direct, run_style, st.get("pstyle")), "".join(parts))
-        self.inv.symbol_font["converted"] += mapped
-        self.inv.symbol_font["unmapped"] += unmapped
+        pieces = []
+        for piece, convert in parts:
+            if convert:
+                piece, mapped, unmapped = map_word_text(slots, piece)
+                self.inv.symbol_font["converted"] += mapped
+                self.inv.symbol_font["unmapped"] += unmapped
+            pieces.append(piece)
+        text = "".join(pieces)
         if not text:
             return
         para = st.get("para")
