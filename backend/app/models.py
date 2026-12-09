@@ -24,6 +24,7 @@ class DocumentPage(BaseModel):
     total: int
     next_cursor: str | None = None
     facets: dict[str, dict[str, int]]
+    stamp: str | None = None  # 목록 변경 표식(GET /api/live/changes와 같은 값)
 
 
 # ----- 허용 폴더에서 가져오기(app/folder_import.py)

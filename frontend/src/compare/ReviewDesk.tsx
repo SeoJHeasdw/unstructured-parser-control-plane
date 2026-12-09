@@ -5,6 +5,7 @@ import { ResultReview, pageLabel, type ResultPane, type ReviewEvidence, type Rev
 import { columnName } from './worksheet';
 import { Highlighted, TextFind, type ResultPlace } from './TextFind';
 import { clearPaint, findRanges, isSearchable, type FindQuery } from './textSearch';
+import { OriginalFind } from './originalFind';
 import type { SourceFind } from '../api/live';
 import { lines } from './diff';
 import { inlineText, lineKinds } from '../markdown';
@@ -57,12 +58,10 @@ type Props = {
   checks?: (show: ShowAt, tools: ReactNode) => ReactNode;
   /** 텍스트 찾기의 원본 쪽: 원본 파일 전체에서 찾는다. 없으면 화면에 그린 원본에서만 찾는다. */
   findSource?: (text: string, ignoreSpaces: boolean, signal: AbortSignal) => Promise<SourceFind>;
-  /** 텍스트 찾기에서 원본 쪽 안을 칠하지 못할 때의 안내(PDF) */
-  findNote?: string;
   /** 처음 열 때 강조할 결과 줄(주소의 line) */
   initialLine?: number;
 };
-export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, original, summary, sourcePane, sourceControl, pairControls, sourceStatus, pairStatus, sourceKey, onEvidenceSide, onLocation, heading, fill = false, checks, initialLine, findSource, findNote }: Props) {
+export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, original, summary, sourcePane, sourceControl, pairControls, sourceStatus, pairStatus, sourceKey, onEvidenceSide, onLocation, heading, fill = false, checks, initialLine, findSource }: Props) {
   const [mobilePane, setMobilePane] = useState<'original' | 'output'>('output');
   const [page, setPage] = useState(0);
   const [highlight, setHighlight] = useState<{line: number; end?: number; text?: string}>();
@@ -79,6 +78,7 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
   const findToggle = useRef<HTMLButtonElement>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState<FindQuery>({ text: '', ignoreSpaces: false });
+  const [originalPlace, setOriginalPlace] = useState<{ page: number; occurrence: number } | null>(null);
   const view = canCompare ? mode : 'source';
   const output = useMemo(() => sourcePane?.text ? lines(sourcePane.text) : [], [sourcePane?.text]);
   const [textMode, setTextMode] = useResultMode();
@@ -116,6 +116,8 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
   }, [initialLine, sourcePane?.text]);
   const lit = (number: number) => !!highlight && highlight.text === sourcePane?.text && number >= highlight.line && number <= (highlight.end ?? highlight.line);
   const marking = findOpen && isSearchable(findQuery) ? findQuery : null;
+  const originalFind = useMemo(() => marking ? { query: marking, page: originalPlace?.page ?? null, occurrence: originalPlace?.occurrence ?? -1 } : null,
+    [marking, originalPlace]);
   const mark = (text: string) => marking ? <Highlighted text={text} query={marking} /> : text;
   // 찾은 범위는 보이는 글 전체에서 잡고 조각(굵게·기울임)마다 나눠 칠한다: 'Northwind **Bio**'에서도 'Northwind Bio'를 칠한다.
   const inline = (text: string) => {
@@ -210,13 +212,13 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
       {checks?.(show, findButton)}
       {findOpen && <TextFind lines={findLines} query={findQuery} onQuery={setFindQuery} onClose={closeFind} inputRef={findInput}
         fromLine={highlight?.text === sourcePane?.text && highlight ? highlight.line : shownPage * 120 + 1} placeOf={placeOf}
-        goResult={findResult} goOriginal={findOriginal} findSource={findSource} sourceRoot={source} originalNote={findNote} />}
+        goResult={findResult} goOriginal={findOriginal} findSource={findSource} sourceRoot={source} onOriginalPlace={setOriginalPlace} />}
       <div className="review-mobile-switch" role="group" aria-label="대조 자료">
         <button aria-pressed={mobilePane === 'original'} onClick={() => setMobilePane('original')}>원문</button>
         <button aria-pressed={mobilePane === 'output'} onClick={() => setMobilePane('output')}>추출 결과</button>
       </div>
       <div className="source-pair" data-pane={mobilePane} ref={pair} style={fill ? { ['--split' as string]: `${split}%` } : undefined}>
-        <div className="source-original" ref={source} tabIndex={-1}>{original}</div>
+        <div className="source-original" ref={source} tabIndex={-1}><OriginalFind.Provider value={originalFind}>{original}</OriginalFind.Provider></div>
         {fill && <div className="source-split" role="separator" aria-orientation="vertical" aria-label="원본과 추출 결과 폭"
           aria-valuemin={SPLIT_MIN} aria-valuemax={SPLIT_MAX} aria-valuenow={split} aria-valuetext={`원본 ${split}%`} tabIndex={0}
           data-tip="끌거나 ←·→로 폭을 바꿉니다. Enter·두 번 누르면 반반" onPointerDown={startResize} onKeyDown={keyResize}

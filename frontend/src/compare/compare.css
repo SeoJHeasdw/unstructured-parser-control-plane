@@ -235,6 +235,16 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 .compare-source-expanded iframe { flex: 1; height: auto; min-height: 0; }
 .compare-source-pages { display: flex; justify-content: center; align-items: center; gap: 9px; min-height: 36px; border-bottom: 1px solid var(--rule); background: var(--surface-2); color: var(--ink-2); font-size: 12px; font-weight: 680; font-variant-numeric: tabular-nums; }
 .compare-source-pages button { min-width: 30px; min-height: 28px; }
+.compare-source-pages .pdf-view-toggle { display: inline-flex; align-items: center; gap: 5px; margin-left: 6px; padding: 3px 9px; font-size: 12px; }
+.compare-source-pages .pdf-view-toggle[aria-pressed="true"] { background: #fde68a; color: #1f1300; }
+/* PDF 쪽 그림 위의 찾은 글자: 상자는 쪽 그림에 대한 비율이라 그림 폭이 바뀌어도 같은 자리를 덮는다 */
+.pdf-page-view { height: clamp(420px, 68dvh, 850px); overflow: auto; padding: 10px 12px 16px; background: #edf0f6; }
+.compare-source-expanded .pdf-page-view { flex: 1; height: auto; min-height: 0; }
+.pdf-page-status { margin: 0 0 8px; color: var(--ink-3); font-size: 12px; text-align: center; }
+.pdf-page-sheet { position: relative; width: fit-content; max-width: 100%; margin: 0 auto; background: #fff; box-shadow: 0 1px 4px rgb(15 23 42 / 18%); }
+.pdf-page-sheet img { display: block; max-width: 100%; height: auto; }
+.pdf-find-mark { position: absolute; border-radius: 2px; background: rgb(250 204 21 / 42%); mix-blend-mode: multiply; pointer-events: none; }
+.pdf-find-mark.is-current { background: rgb(245 158 11 / 55%); outline: 2px solid #b45309; outline-offset: 1px; }
 .compare-image-source { display: flex; align-items: flex-start; justify-content: center; max-height: 65dvh; overflow: auto; padding: 12px; background: #edf0f6; }
 .compare-image-source img { display: block; width: auto; max-width: 100%; height: auto; }
 .compare-source-expanded .compare-image-source { max-height: none; }
@@ -446,6 +456,7 @@ button.compare-line-no:hover { background: var(--pane-mark); }
   .review-desk.is-fill .compare-original > :not(header) { flex: 1; min-height: 0; overflow: auto; }
   .review-desk.is-fill .compare-original > .compare-pdf-source { display: flex; flex-direction: column; overflow: hidden; }
   .review-desk.is-fill .compare-pdf-source iframe { flex: 1; height: auto; min-height: 0; }
+  .review-desk.is-fill .compare-pdf-source .pdf-page-view { flex: 1; height: auto; min-height: 0; }
   .review-desk.is-fill .office-source:not(.is-expanded) { height: 100%; }
   .review-desk.is-fill :is(.compare-paper, .compare-image-source) { max-height: none; }
   .review-desk.is-fill .compare-sheet-preview { display: flex; flex-direction: column; overflow: hidden; }

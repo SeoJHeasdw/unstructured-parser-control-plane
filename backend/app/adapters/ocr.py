@@ -9,6 +9,7 @@ OCR 결과는 모델이 읽은 것이므로 항상 원본 대조가 필요하다
 """
 from __future__ import annotations
 
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from importlib.util import find_spec
@@ -209,6 +210,10 @@ class ModelOcr:
         self.served: set[str] = set()  # 게이트웨이가 응답에 적은 모델 이름
         self.described = 0             # 만든 그림 설명 수
         self.describe_failed = 0
+        # 쪽·그림·영역을 여러 스레드에서 읽어도 게이트웨이로 동시에 나가는 요청은 OCR_CONCURRENCY개까지다.
+        self.width = concurrency()
+        self._slots = threading.BoundedSemaphore(self.width)
+        self._count = threading.Lock()
 
     @property
     def configured(self) -> bool:
@@ -235,10 +240,13 @@ class ModelOcr:
         return notes
 
     def _call(self, image, prompt: str) -> OcrText:
-        self.calls += 1
-        reading = recognize(self.conn, _png(image), prompt)
-        if reading.model:
-            self.served.add(reading.model)
+        png = _png(image)
+        with self._slots:
+            reading = recognize(self.conn, png, prompt)
+        with self._count:
+            self.calls += 1
+            if reading.model:
+                self.served.add(reading.model)
         text, repeated = cut_repetition(normalize(reading.text))
         return OcrText(text, 1, repeated, reading.truncated)
 
@@ -247,11 +255,13 @@ class ModelOcr:
         try:
             text = self._call(_rgb(image), DESCRIBE_PROMPT).text.strip()
         except OcrError:
-            self.describe_failed += 1
+            with self._count:
+                self.describe_failed += 1
             return ""
         if not text or _DECORATIVE.match(text):
             return ""
-        self.described += 1
+        with self._count:
+            self.described += 1
         return text
 
     def read(self, image) -> OcrText:
@@ -268,12 +278,34 @@ class ModelOcr:
             for label, (left, top, right, bottom) in regions:
                 crop = image.crop((max(0, left - PAD), max(0, top - PAD), min(image.width, right + PAD), min(image.height, bottom + PAD)))
                 crops.append((crop, self.conn.table_prompt if label == "table" else self.conn.text_prompt))
-            with ThreadPoolExecutor(min(concurrency(), len(crops))) as pool:
+            with ThreadPoolExecutor(min(self.width, len(crops))) as pool:
                 results = list(pool.map(lambda job: self._call(*job), crops))
             parts = [result.text for result in results if result.text.strip()]
             return OcrText("\n\n".join(parts), len(crops), any(result.repeated for result in results), any(result.truncated for result in results))
         except OcrError as exc:
             raise ParserError(str(exc), code="parse_failed") from exc
+
+
+def ordered_map(fn, items, width: int):
+    """items를 호출한 스레드에서 차례로 꺼내(pdfium 렌더링은 스레드에 안전하지 않다) fn을 width개까지 동시에 돌리고,
+    넣은 순서대로 (항목, 결과)를 낸다. 앞선 항목의 예외는 그 자리에서 다시 던지고 아직 시작하지 않은 일은 취소한다."""
+    if width <= 1:
+        for item in items:
+            yield item, fn(item)
+        return
+    pool = ThreadPoolExecutor(width, thread_name_prefix="ocr")
+    pending: deque = deque()
+    try:
+        for item in items:
+            pending.append((item, pool.submit(fn, item)))
+            if len(pending) >= width * 2:  # 렌더링한 쪽 그림이 메모리에 쌓이지 않게 앞에서부터 받는다
+                first, future = pending.popleft()
+                yield first, future.result()
+        while pending:
+            first, future = pending.popleft()
+            yield first, future.result()
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def iter_frames(source, budget: ImageBudget, expected: str | None = None):

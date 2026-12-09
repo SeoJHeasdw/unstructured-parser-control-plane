@@ -32,7 +32,9 @@ export type SourcePreview =
      /** 창 안 수식 칸: [창 안 행, 창 안 열, '=수식', 저장된 계산값 없음]. 칸에는 Excel처럼 저장된 계산값을 보인다 */
      formulas?: [number, number, string, boolean][];
      /** Excel 한 칸 최대 글자 수(32,767자)를 넘어 앞부분만 보낸 칸: [창 안 행, 창 안 열, 원본 글자 수] */
-     cut?: [number, number, number][] };
+     cut?: [number, number, number][];
+     /** 원본 칸 맞춤: [창 안 행, 창 안 열, 가로, 세로]. 가로 'left'·세로 기본값이 아닌 칸만. 예전 서버면 없다 */
+     align?: [number, number, 'center' | 'right' | 'justify' | null, 'top' | 'middle' | 'bottom' | null][] };
 
 const DOCUMENTS_URL = '/api/live/documents';
 const documentUrl = (id:string) => `${DOCUMENTS_URL}/${encodeURIComponent(id)}`;
@@ -106,6 +108,16 @@ export async function getSourceImage(id: string, frame: number, signal: AbortSig
   const response = await fetch(`${documentUrl(id)}/source-image?frame=${frame}`, {signal});
   if (!response.ok) await readResponse(response);
   return { blob: await response.blob(), frames: Number(response.headers.get('X-Frame-Count') || 1) || 1 };
+}
+
+/** PDF 원본 한 쪽의 그림(찾은 글자를 그 위에 칠하는 보기). */
+export const liveSourcePageUrl = (id: string, page: number) => `${documentUrl(id)}/source-page?page=${page}`;
+/** PDF 원본 한 쪽에서 찾은 자리: 자리마다 [왼쪽, 위, 오른쪽, 아래](쪽 그림에 대한 0~1 비율) 상자들. 원본 찾기와 같은 기준이다. */
+export type PageFind = { page: number; pages: number; hits: number[][][]; more: boolean };
+export async function findOnSourcePage(id: string, page: number, text: string, ignoreSpaces: boolean, signal: AbortSignal): Promise<PageFind> {
+  const params = new URLSearchParams({ page: String(page), find: text });
+  if (ignoreSpaces) params.set('ignore_spaces', 'true');
+  return readResponse<PageFind>(await fetch(`${documentUrl(id)}/source-page-find?${params}`, {signal}));
 }
 
 /** 원본에서 찾은 줄(파서와 별개로 읽은 원본 글자). cell은 통합문서에서 처음 나온 셀. */
@@ -209,7 +221,13 @@ export async function processLiveDocument(id:string, options?: ProcessOptions):P
 export type DocSort = 'recent' | 'updated' | 'name';
 /** facets.formats의 키 ''는 확장자 없음 */
 export type DocPage = { documents: LiveDoc[]; total: number; next_cursor: string | null; facets: { formats: Record<string, number>; statuses: Record<string, number> };
- legacy?: boolean };
+ legacy?: boolean; stamp?: string | null };
+/** 문서 목록 변경 표식. 작업 에이전트·다른 창이 올리거나 처리한 문서를 문서함이 알아채는 데만 쓴다(목록보다 훨씬 가볍다). */
+export async function getDocumentStamp(signal?: AbortSignal): Promise<string> {
+ const body = await readResponse<{documents?: unknown}>(await fetch('/api/live/changes', signal ? {signal} : undefined));
+ if (typeof body.documents !== 'string') throw new Error('문서 변경 표식의 응답 형식을 확인할 수 없습니다.');
+ return body.documents;
+}
 export type DocQuery = { q?: string; status?: string; format?: string | null; sort?: DocSort; cursor?: string | null; limit?: number };
 export async function listDocumentPage(query: DocQuery, signal?: AbortSignal): Promise<DocPage> {
  const params = new URLSearchParams();

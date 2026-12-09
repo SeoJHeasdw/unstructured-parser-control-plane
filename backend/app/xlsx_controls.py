@@ -152,10 +152,15 @@ def cell_checkboxes(layouts: dict[str, SheetLayout]) -> dict[str, dict[tuple[int
             for title, layout in layouts.items() if layout.checkbox_cells}
 
 
-def read_text_boxes(path, layouts: dict[str, SheetLayout] | None = None) -> dict[str, dict[tuple[int, int], str]]:
+PICTURE_MARK = "[그림 {cell}]"
+PICTURE_MARKS = re.compile(r"\[그림 [A-Z]{1,3}\d+\]")
+
+
+def read_text_boxes(path, layouts: dict[str, SheetLayout] | None = None, pictures: bool = False) -> dict[str, dict[tuple[int, int], str]]:
     """{시트: {(행, 열): 글}}: 셀 위에 떠 있는 도형·글상자(DrawingML)의 글을 도형 왼쪽 위가 놓인 칸(병합이면 범위 첫 칸)에 모은다.
+    한 칸(병합 범위)에 놓인 것은 위→아래, 왼쪽→오른쪽 순서다. pictures면 그림 자리에 '[그림 A1]'(그림이 놓인 칸)을 같은 순서로 넣는다.
     그룹 도형과 호환 묶음(mc:AlternateContent) 안 도형도 읽는다. 글 읽기는 원본 점검(probe)과 같은 규칙이다."""
-    found: dict[str, dict[tuple[int, int], list[str]]] = {}
+    found: dict[str, dict[tuple[int, int], list[tuple[tuple[int, int, int], str]]]] = {}
     try:
         archive = zipfile.ZipFile(path)
     except (OSError, zipfile.BadZipFile):
@@ -176,34 +181,38 @@ def read_text_boxes(path, layouts: dict[str, SheetLayout] | None = None) -> dict
                 if not re.fullmatch(r"xl/drawings/[^/]+\.xml", target) or target not in names:
                     continue
                 root = _part(archive, target)
-                for anchor in (root if root is not None else []):
+                for order, anchor in enumerate(root if root is not None else []):
                     start = _marker(anchor, "from")
                     if not start:
                         continue
-                    texts = [text for text in _shape_texts(anchor, scratch) if text]
+                    mark = PICTURE_MARK.format(cell=f"{column_letters(start[0] + 1)}{start[1] + 1}") if pictures else None
+                    texts = [text for text in _shape_texts(anchor, scratch, mark) if text]
                     if not texts:
                         continue
                     if layouts is None:
                         layouts = read_layouts(path)
                     row, column = _merged_origin(layouts.get(title) or SheetLayout(), start[1] + 1, start[0] + 1)
-                    found.setdefault(title, {}).setdefault((row, column), []).extend(texts)
-    return {title: {cell: " ".join(texts) for cell, texts in cells.items()} for title, cells in found.items()}
+                    found.setdefault(title, {}).setdefault((row, column), []).extend(((start[1], start[0], order), text) for text in texts)
+    return {title: {cell: " ".join(text for _, text in sorted(items, key=lambda item: item[0])) for cell, items in cells.items()}
+            for title, cells in found.items()}
 
 
-def _shape_texts(element, scratch: Inventory):
+def _shape_texts(element, scratch: Inventory, picture: str | None = None):
     for child in element:
         tag = child.tag.rsplit("}", 1)[-1]
         if tag == "sp":
             body = child.find(q("xdr", "txBody"))
             lines = [_rich(scratch, paragraph, "a")[0] for paragraph in (body.findall(q("a", "p")) if body is not None else [])]
             yield " ".join(" ".join(line.split()) for line in lines if line.strip())
+        elif tag == "pic" and picture and child.find(f".//{q('a', 'blip')}") is not None:
+            yield picture
         elif tag == "grpSp":
-            yield from _shape_texts(child, scratch)
+            yield from _shape_texts(child, scratch, picture)
         elif tag == "AlternateContent":
             # 첫 선택지(Choice)만 읽는다. Fallback은 같은 도형의 대체 표현이다.
             choice = next(iter(child), None)
             if choice is not None:
-                yield from _shape_texts(choice, scratch)
+                yield from _shape_texts(choice, scratch, picture)
 
 
 def column_letters(column: int) -> str:

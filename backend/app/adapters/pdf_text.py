@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from app.adapters.base import ParsedDocument, ParserError
-from app.adapters.docling import MAX_PICTURES, PICTURE_LABEL, PICTURE_SHARE, RENDER_SCALE, _pdf_pages, _render
+from app.adapters.docling import MAX_PICTURES, PICTURE_LABEL, PICTURE_SHARE, RENDER_SCALE, _pdf_pages, ocr_pages, ocr_pictures
 from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING, ModelOcr,
                               description_block, wants_description)
 from app.config import Settings
@@ -98,50 +98,32 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
         pages[number] = f"{pages.get(number, '').rstrip()}\n\n{block}" if (pages.get(number) or "").strip() else block
     broken = [number for number, text in pages.items() if text and garbled(text)]
     empty = [number for number, text in pages.items() if not text.strip()]
-    read, repeated, truncated = {}, [], set()
-    if empty and ocr.configured:
-        for number, image in _render(path, empty):
-            result = ocr.read(image)
-            if result.repeated:
-                repeated.append(number)
-            if result.truncated:
-                truncated.add(number)
-            if result.text.strip():
-                read[number] = result.text.strip()
-        empty = [number for number in empty if number not in read]
     describe = wants_description(settings, options)
+    read, repeated, truncated = {}, [], set()
     described: dict[int, str] = {}  # 쪽 → 글자가 없는 쪽의 그림 설명(모델 생성)
-    if describe and empty and ocr.configured:
-        for number, image in _render(path, empty):
-            summary = ocr.describe(image)
-            if summary:
-                described[number] = description_block(summary)
+    if empty and ocr.configured:
+        read, found, repeated, truncated = ocr_pages(ocr, path, empty, describe)
+        empty = [number for number in empty if number not in read]
+        described = {number: description_block(summary) for number, summary in found.items()}
     # 글자가 있는 쪽의 큰 그림(현장 기록지·도장·도표 사진 등). 쪽 전체를 OCR한 쪽은 뺀다.
     pictures = {number: boxes for number, boxes in pictures.items() if number not in read and number not in empty}
     figures, skipped = {}, 0
     if pictures and ocr.configured:
-        budget = MAX_PICTURES
-        for number, image in _render(path, sorted(pictures)):
-            texts = []
-            for position, (left, top, right, bottom) in enumerate(pictures[number]):
-                if budget <= 0 or right <= left:
-                    skipped += 1
-                    continue
-                budget -= 1
-                crop = image.crop((int(left * RENDER_SCALE), int(top * RENDER_SCALE), int(right * RENDER_SCALE), int(bottom * RENDER_SCALE)))
-                result = ocr.read(crop)
-                if result.repeated:
-                    repeated.append(number)
-                if result.truncated:
-                    truncated.add(number)
-                if result.text.strip():
-                    texts.append(f"{PICTURE_LABEL}\n{result.text.strip()}")
-                    picture_ocr.setdefault(number, []).append({"bbox": [round(v, 1) for v in bounds[number][position]], "text": result.text.strip()[:2000]})
-                summary = ocr.describe(crop) if describe else ""
-                if summary:
-                    texts.append(description_block(summary))
-            if texts:
-                figures[number] = "\n\n".join(texts)
+        found, skipped = ocr_pictures(ocr, path, pictures, describe)
+        texts: dict[int, list[str]] = {}
+        for number, position, kind, value in found:
+            if kind == "describe":
+                if value:
+                    texts.setdefault(number, []).append(description_block(value))
+                continue
+            if value.repeated:
+                repeated.append(number)
+            if value.truncated:
+                truncated.add(number)
+            if value.text.strip():
+                texts.setdefault(number, []).append(f"{PICTURE_LABEL}\n{value.text.strip()}")
+                picture_ocr.setdefault(number, []).append({"bbox": [round(v, 1) for v in bounds[number][position]], "text": value.text.strip()[:2000]})
+        figures = {number: "\n\n".join(parts) for number, parts in texts.items()}
     if not any(text.strip() for text in pages.values()) and not read and not described:
         if truncated:
             raise ParserError(THINKING_ONLY, code="parse_failed")

@@ -222,6 +222,13 @@ class DocumentRepository:
             following = _encode_cursor([last[column] for column in columns])
         return {"documents": rows, "total": total, "next_cursor": following, "facets": {"formats": formats_count, "statuses": statuses}}
 
+    def stamp(self) -> str:
+        """문서 목록이 바뀌었는지 볼 표식(문서 수·마지막 번호·마지막 변경 시각). 화면이 목록을 다시 읽을지 정하는 데만 쓴다."""
+        with self.connect() as conn:
+            count, last, changed = conn.execute("SELECT COUNT(*), COALESCE(MAX(seq), 0), COALESCE(MAX(updated_at), '') FROM documents").fetchone()
+            checked = conn.execute("SELECT COALESCE(MAX(updated_at), '') FROM qc_runs").fetchone()[0]  # 자동 대조 배지
+        return f"{count}:{last}:{changed}:{checked}"
+
     def get_many(self, ids: list[str]) -> list[dict[str, Any]]:
         if not ids:
             return []

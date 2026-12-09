@@ -610,3 +610,29 @@ def test_activity_parse_time_of_a_folder_batch_comes_from_each_document(live):
                 if event["status"] in ("completed", "failed", "unsupported")]
         assert row["last_agent_at"] == ends[-1]["created_at"] and row["calls"] == 0, row
         assert row["last_action"] == {"completed": "parsed", "failed": "parse-failed", "unsupported": "unsupported"}[ends[-1]["status"]]
+
+
+def test_pump_waiting_on_processing_asks_only_for_those_documents(tmp_path):
+    """처리만 기다리는 동안 작업 도구는 전체 문서 목록이 아니라 기다리는 문서만 묻고, 2초 간격으로 묻는다."""
+    from app.agent.ops import WAIT_POLL_SECONDS
+
+    class Recording:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, path, **params):
+            self.calls.append((path, params))
+            ids = params.get("ids", "").split(",")
+            return {"documents": [{"id": doc_id, "status": "completed" if doc_id.startswith("a") else "processing"} for doc_id in ids if doc_id]}
+
+    api = Recording()
+    ops = Ops(tmp_path / "runtime", api=api, roots=[tmp_path], wait_seconds=0)
+    done, running = "a" * 32, "b" * 32
+    ops.store.save("batches", {"next": 2, "items": [{"n": 1, "target": "x", "reparse": False, "started": "", "finished": None,
+                                                      "roots": [str(tmp_path)], "skips": {}, "error": "",
+                                                      "items": [{"path": None, "doc": done, "state": "queued", "note": ""},
+                                                                {"path": None, "doc": running, "state": "queued", "note": ""}]}]})
+    assert ops._pump_once() == WAIT_POLL_SECONDS >= 2
+    assert api.calls == [("/api/live/documents", {"ids": f"{done},{running}"})]
+    states = [item["state"] for item in ops.store.load("batches", {})["items"][0]["items"]]
+    assert states == ["done", "queued"]

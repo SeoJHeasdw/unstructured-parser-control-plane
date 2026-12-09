@@ -79,6 +79,26 @@ class Inventory:
         self.item_chars += size
         self.items.append(item)
 
+    def add_picture(self, item: dict, key: bytes, location: str) -> None:
+        """OCR 모델에 맡긴 그림의 자리. 결과는 settle()에서 문서 순서대로 채운다(모델 호출은 그 사이 동시에 돈다)."""
+        self.items.append({**item, "pending": (key, location)})
+
+    def settle(self) -> None:
+        if not any("pending" in item for item in self.items):
+            return
+        queued, self.items = self.items, []
+        for item in queued:
+            if "pending" not in item:
+                self.items.append(item)
+                continue
+            key, location = item.pop("pending")
+            text = self.ocr.finish(key, location)
+            if text:
+                self.add_item({**item, "kind": "image_ocr", "text": text, "location": location})
+            summary = self.ocr.description(key) if self.ocr.describing else ""
+            if summary:
+                self.add_item({**item, "kind": "image_description", "text": summary, "location": location})
+
     def as_dict(self) -> dict:
         return {"format": self.format, "symbols": dict(sorted(self.symbols.items(), key=lambda kv: (-kv[1], kv[0]))),
                 "symbol_total": sum(self.symbols.values()), "symbol_font": self.symbol_font, "scripts": self.scripts,
@@ -193,14 +213,7 @@ def _ocr_item(inv, data, location, ctx):
     if data and ctx.get("crop"):
         data = _cropped(data, ctx["crop"])
     if inv.ocr and data:
-        text = inv.ocr.read(data, location)
-        item = {k: ctx[k] for k in ("sheet", "row", "column", "columns") if k in ctx}
-        if text:
-            inv.add_item({**item, "kind": "image_ocr", "text": text, "location": location})
-        if getattr(inv.ocr, "describing", False):
-            summary = inv.ocr.describe(data)
-            if summary:
-                inv.add_item({**item, "kind": "image_description", "text": summary, "location": location})
+        inv.add_picture({k: ctx[k] for k in ("sheet", "row", "column", "columns") if k in ctx}, inv.ocr.start(data), location)
 
 
 def _svg_elements(inv, root):
@@ -862,6 +875,10 @@ def probe(path, extension: str, ocr: PictureOcr | None = None, hidden: str = "ex
         elif extension in ("PPTX", "PPTM"):
             _probe_pptx(archive, inv)
     if ocr:
+        try:
+            inv.settle()
+        finally:
+            ocr.close()
         inv.notes.extend(ocr.errors)
     if inv.uncached_formulas:
         inv.notes.append(f"계산 결과가 저장되지 않은 수식 셀 {inv.uncached_formulas}개가 있습니다. 읽을 수 있는 수식 원문을 보충했습니다.")

@@ -10,7 +10,7 @@ import re
 import shutil
 import zipfile
 
-from app.textnorm import (SYMBOL_PLACEHOLDER, is_symbol_font, map_drawing_run, map_symbol_font_text, map_word_text, symbol_font_char,
+from app.textnorm import (PUA_SLOT, SYMBOL_PLACEHOLDER, is_symbol_font, map_drawing_run, map_symbol_font_text, map_word_text, symbol_font_char,
                           to_script)
 
 _FLAGS = re.DOTALL
@@ -62,6 +62,7 @@ _W_RFONTS = re.compile(r"<w:rFonts\b([^>]*?)/?>")
 _W_RSTYLE = re.compile(r"<w:rStyle\b([^>]*?)/?>")
 _W_STYLE = re.compile(r"<w:style\b([^>]*)>(.*?)</w:style>", _FLAGS)
 _W_DEFAULTS = re.compile(r"<w:rPrDefault\b[^>]*>(.*?)</w:rPrDefault>", _FLAGS)
+_W_FONT = re.compile(r"<w:font\b([^>]*?)/?>")
 _W_PARAGRAPH_TOKEN = re.compile(r"<w:p(?=[\s>/])[^>]*?(/?)>|</w:p>|<w:pStyle\b[^>]*?/?>|<w:r(?=[\s>])")
 _TAG_ATTR = re.compile(r'(?:[\w.-]+:)?([\w.-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')')
 _FONT_SLOTS = ("ascii", "hAnsi", "eastAsia", "cs")
@@ -89,11 +90,18 @@ def font_slots(attrs: dict[str, str]) -> dict[str, str]:
 class WordFonts:
     """Word 실행의 글꼴 칸. 직접 서식 → 문자 스타일 → 문단 스타일(없으면 기본 문단 스타일) → 문서 기본값 순으로 칸마다 물려받는다."""
 
-    def __init__(self, styles_xml: str | None = None):
+    def __init__(self, styles_xml: str | None = None, font_table_xml: str | None = None):
         self._styles: dict[str, tuple[str | None, dict]] = {}
         self._default_paragraph: str | None = None
         self._defaults: dict = {}
         self._chains: dict[str | None, dict] = {}
+        # 글꼴을 풀지 못한 사설 영역 기호 코드(F000~F0FF)를 읽을 기호 글꼴: 스타일(표 스타일·조건부 서식 포함)이 쓰는 기호 글꼴,
+        # 없으면 문서의 글꼴 표·글머리 기호 글꼴. 실행 서식에 기호 글꼴이 없는데 Word 화면에는 기호로 보이는 경우다.
+        def symbols(xml: str | None) -> str:
+            names = {tag_attrs(found.group(1)).get("name") for found in _W_FONT.finditer(xml or "")}
+            names |= {value for found in _W_RFONTS.finditer(xml or "") for value in font_slots(tag_attrs(found.group(1))).values()}
+            return "|".join(sorted({name for name in names if name and is_symbol_font(name)}, key=str.casefold))
+        self.document_symbols = symbols(styles_xml) or symbols(font_table_xml)
         if not styles_xml:
             return
         for found in _W_STYLE.finditer(styles_xml):
@@ -113,7 +121,9 @@ class WordFonts:
 
     @classmethod
     def of(cls, archive: zipfile.ZipFile, limit: int = 64 * 1024 * 1024) -> "WordFonts":
-        return cls(_read_part(archive, "word/styles.xml", limit, lambda text: text))
+        # 글꼴 표가 없는 문서(다른 도구가 만든 파일)도 있어 번호 매기기의 글머리 기호 글꼴도 본다.
+        fonts = "".join(_read_part(archive, name, limit, lambda text: text) or "" for name in ("word/fontTable.xml", "word/numbering.xml"))
+        return cls(_read_part(archive, "word/styles.xml", limit, lambda text: text), fonts)
 
     def _chain(self, style: str | None) -> dict:
         if style not in self._chains:
@@ -130,9 +140,17 @@ class WordFonts:
 
     def resolve(self, direct: dict, run_style: str | None = None, paragraph_style: str | None = None) -> dict:
         fonts = dict(direct)
-        for layer in (self._chain(run_style), self._chain(paragraph_style or self._default_paragraph), self._defaults):
+        named = paragraph_style if paragraph_style != self._default_paragraph else None
+        for layer in (self._chain(run_style), self._chain(named)):
             for slot, value in layer.items():
                 fonts.setdefault(slot, value)
+        # 실행·문자 스타일·(기본이 아닌) 문단 스타일이 글꼴을 정하지 않은 글자만: 그 사이의 표 스타일(조건부 서식 포함)은 풀지 않는다.
+        unset = not any(fonts.get(slot) for slot in ("ascii", "hAnsi", "eastAsia"))
+        for layer in (self._chain(paragraph_style or self._default_paragraph), self._defaults):
+            for slot, value in layer.items():
+                fonts.setdefault(slot, value)
+        if unset and self.document_symbols and not any(is_symbol_font(fonts.get(slot)) for slot in _FONT_SLOTS):
+            fonts[PUA_SLOT] = self.document_symbols
         return fonts
 
 
@@ -219,7 +237,7 @@ def _w_run(match: re.Match, stats: PrepareStats, fonts: WordFonts | None = None,
     slots = font_slots(tag_attrs(direct.group(1))) if direct else {}
     slots = (fonts or WordFonts()).resolve(slots, tag_attrs(style.group(1)).get("val") if style else None, paragraph_style)
 
-    if any(is_symbol_font(font) for font in slots.values()):
+    if any(is_symbol_font(slots.get(slot)) for slot in _FONT_SLOTS) or PUA_SLOT in slots:
         def pua(text: str) -> str:
             mapped, count, unmapped = map_word_text(slots, text)
             stats.symbol_font_converted += count

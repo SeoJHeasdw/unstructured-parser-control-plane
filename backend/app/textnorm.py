@@ -52,6 +52,7 @@ _FONT_TABLES = {"symbol": _SYMBOL_FONT, "symbol mt": _SYMBOL_FONT, "standardsymb
                 "wingdings": _WINGDINGS, "wingdings 2": _WINGDINGS_2, "wingdings 3": _WINGDINGS_3, "webdings": {0x20: " "}}
 _DIGITS = {ord(str(d)): str(d) for d in range(10)}
 SYMBOL_PLACEHOLDER = "[기호]"
+PUA_SLOT = "documentSymbols"  # 글꼴 칸에 기호 글꼴이 없을 때 문서가 쓰는 기호 글꼴들('|'로 이음)
 
 
 def _table(font: str | None) -> dict | None:
@@ -104,12 +105,24 @@ def map_word_text(fonts: dict, text: str, *, private_only: bool = False) -> tupl
     hinted = east_font if fonts.get("hint") == "eastAsia" else None
     private = next((font for font in (hinted, hansi_font, ascii_font, east_font) if is_symbol_font(font)), None)
     latin = hansi_font if hansi_font is not None else ascii_font
-    if not (private or is_symbol_font(ascii_font) or is_symbol_font(latin)):
+    candidates = [font for font in (fonts.get(PUA_SLOT) or "").split("|") if is_symbol_font(font)] if private is None else []
+    if not (private or candidates or is_symbol_font(ascii_font) or is_symbol_font(latin)):
         return text, 0, 0
     converted = unmapped = 0
     out = []
     for ch in text:
         code = ord(ch)
+        if candidates and 0xF000 <= code <= 0xF0FF:
+            # 글꼴 칸에 기호 글꼴이 없는 기호 코드: 문서가 쓰는 기호 글꼴 중 그릴 수 있는 기호가 하나로 정해질 때만 그 기호.
+            drawn = {glyph for glyph in (symbol_font_char(font, code) for font in candidates) if glyph is not None}
+            if len(drawn) == 1:
+                glyph = drawn.pop()
+                converted += glyph != ch
+                out.append(glyph)
+            else:
+                unmapped += 1
+                out.append(SYMBOL_PLACEHOLDER)
+            continue
         font = private if 0xF000 <= code <= 0xF0FF else None if private_only else ascii_font if code <= 0x7F else latin if code <= 0xFF else None
         if font is None or ch in "\t\r\n" or not is_symbol_font(font):
             out.append(ch)

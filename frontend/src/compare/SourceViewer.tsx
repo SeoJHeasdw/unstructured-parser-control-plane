@@ -1,8 +1,10 @@
-import { Component, useEffect, useRef, useState } from 'react';
+import { Component, useContext, useEffect, useRef, useState } from 'react';
 import type { ErrorInfo, FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
-import { ArrowDownToLine, ArrowLeft, ArrowRight, Eye, EyeOff, ExternalLink, FileText, Maximize2, MoveHorizontal, RotateCcw } from 'lucide-react';
+import { ArrowDownToLine, ArrowLeft, ArrowRight, Eye, EyeOff, ExternalLink, FileText, Highlighter, Maximize2, MoveHorizontal, RotateCcw } from 'lucide-react';
 import { getSourceImage, getSourceTextIndex, getSourceUnit } from '../api/live';
-import type { SourcePreview, SourceUnitLines } from '../api/live';
+import type { PageFind, SourcePreview, SourceUnitLines } from '../api/live';
+import { OriginalFind, type OriginalFindState } from './originalFind';
+import type { FindQuery } from './textSearch';
 import { Modal } from '../ui';
 import type { ReviewLocation } from './ResultReview';
 import { cellCoordinates, clampColumnWidth, COLUMN_MAX_PX, COLUMN_MIN_PX, columnName, fitColumnWidth } from './worksheet';
@@ -43,16 +45,80 @@ export function OriginalPane({ name, label, href, downloadName, preview, fallbac
   </section>;
 }
 
-export function PdfSource({ href, page, expanded, pages, onPage }: {
+export function PdfSource({ href, page, expanded, pages, onPage, pageImage, findOnPage }: {
   href: string; page: number; expanded: boolean; pages?: number; onPage?: (page: number) => void;
+  /** 쪽 그림 주소와 그 쪽 안 찾기: 둘 다 있으면 텍스트 찾기 중에 쪽 그림 위에 찾은 글자를 칠한다(브라우저 PDF 뷰어는 칠할 수 없다). */
+  pageImage?: (page: number) => string;
+  findOnPage?: (page: number, query: FindQuery, signal: AbortSignal) => Promise<PageFind>;
 }) {
+  const find = useContext(OriginalFind);
+  const [viewer, setViewer] = useState(false);
+  const [counted, setCounted] = useState<number>();
+  const canPaint = !!find && !!pageImage && !!findOnPage;
+  const paint = canPaint && !viewer;
+  const total = pages ?? counted;
+  const pager = (!expanded || paint) && total !== undefined && total > 1 && onPage;
   return <div className="compare-pdf-source">
-    {!expanded && pages !== undefined && pages > 1 && onPage && <div className="compare-source-pages" role="group" aria-label="원본 PDF 페이지">
-      <button type="button" className="plain-icon" aria-label="이전 원본 페이지" data-tip="이전 페이지" onClick={() => onPage(page - 1)} disabled={page <= 1}><ArrowLeft size={16} aria-hidden="true" /></button>
-      <span aria-live="polite">{page} / {pages}쪽</span>
-      <button type="button" className="plain-icon" aria-label="다음 원본 페이지" data-tip="다음 페이지" onClick={() => onPage(page + 1)} disabled={page >= pages}><ArrowRight size={16} aria-hidden="true" /></button>
+    {(pager || canPaint) && <div className="compare-source-pages" role="group" aria-label="원본 PDF 페이지">
+      {pager && <>
+        <button type="button" className="plain-icon" aria-label="이전 원본 페이지" data-tip="이전 페이지" onClick={() => onPage(page - 1)} disabled={page <= 1}><ArrowLeft size={16} aria-hidden="true" /></button>
+        <span aria-live="polite">{page} / {total}쪽</span>
+        <button type="button" className="plain-icon" aria-label="다음 원본 페이지" data-tip="다음 페이지" onClick={() => onPage(page + 1)} disabled={page >= total}><ArrowRight size={16} aria-hidden="true" /></button>
+      </>}
+      {canPaint && <button type="button" className="button-quiet pdf-view-toggle" aria-pressed={paint} onClick={() => setViewer(!viewer)}
+        data-tip={paint ? '브라우저 PDF 뷰어로 봅니다(확대·선택은 되지만 찾은 글자는 칠하지 않습니다)' : '쪽 그림 위에 찾은 글자를 칠해 봅니다'}>
+        <Highlighter size={14} aria-hidden="true" />찾은 글자 칠하기</button>}
     </div>}
-    <iframe key={`${href}#${page}`} title="PDF 원문" src={`${href}#page=${page}&view=FitH${expanded ? '' : '&toolbar=0'}`} />
+    {paint ? <PdfPageMarks key={page} src={pageImage(page)} page={page} find={find} load={findOnPage} onPages={setCounted} />
+      : <iframe key={`${href}#${page}`} title="PDF 원문" src={`${href}#page=${page}&view=FitH${expanded ? '' : '&toolbar=0'}`} />}
+  </div>;
+}
+
+/** PDF 한 쪽 그림 위에 찾은 글자 상자를 칠한다. 텍스트 찾기에서 고른 자리(같은 쪽의 몇 번째)는 진하게 칠하고 그 자리로 옮긴다. */
+function PdfPageMarks({ src, page, find, load, onPages }: {
+  src: string; page: number; find: OriginalFindState;
+  load: (page: number, query: FindQuery, signal: AbortSignal) => Promise<PageFind>; onPages: (pages: number) => void;
+}) {
+  const [state, setState] = useState<{ key: string; data?: PageFind; error?: string }>();
+  const [image, setImage] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const box = useRef<HTMLDivElement>(null);
+  const { query } = find;
+  const key = `${query.ignoreSpaces ? 1 : 0}:${query.text}`;
+  useEffect(() => {
+    const controller = new AbortController();
+    setState({ key });
+    load(page, query, controller.signal).then(data => {
+      if (controller.signal.aborted) return;
+      setState({ key, data });
+      onPages(data.pages);
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) setState({ key, error: reason instanceof Error ? reason.message : '이 쪽에서 찾지 못했습니다.' });
+    });
+    return () => controller.abort();
+  }, [key, page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loaded = state?.key === key ? state : undefined;
+  const hits = loaded?.data?.hits ?? [];
+  const current = find.page === page && find.occurrence < hits.length ? find.occurrence : -1;
+  useEffect(() => {
+    const scroller = box.current;
+    const target = scroller?.querySelector<HTMLElement>('.pdf-find-mark.is-current') ?? scroller?.querySelector<HTMLElement>('.pdf-find-mark');
+    if (!scroller || !target || image !== 'ready') return;
+    const outer = scroller.getBoundingClientRect(), inner = target.getBoundingClientRect();
+    scroller.scrollTop += inner.top - outer.top - outer.height / 3;
+  }, [hits, current, image]);
+  const status = image === 'failed' ? '쪽 그림을 불러오지 못했습니다. 위 단추로 PDF 뷰어로 보세요.'
+    : loaded?.error ? loaded.error
+    : !loaded?.data ? '이 쪽에서 찾는 중…'
+    : hits.length ? `이 쪽에서 ${hits.length.toLocaleString('ko-KR')}곳${loaded.data.more ? '+' : ''}을 칠했습니다.`
+    : '이 쪽의 글자 층에는 찾은 글자가 없습니다(스캔·그림 속 글자는 칠하지 못합니다).';
+  return <div className="pdf-page-view" ref={box}>
+    <p className="pdf-page-status" role="status">{status}</p>
+    <div className="pdf-page-sheet">
+      <img src={src} alt={`원본 ${page}쪽`} onLoad={() => setImage('ready')} onError={() => setImage('failed')} />
+      {hits.map((rects, index) => rects.map(([left, top, right, bottom], part) => <span key={`${index}:${part}`} aria-hidden="true"
+        className={`pdf-find-mark${index === current ? ' is-current' : ''}`}
+        style={{ left: `${left * 100}%`, top: `${top * 100}%`, width: `${(right - left) * 100}%`, height: `${(bottom - top) * 100}%` }} />))}
+    </div>
   </div>;
 }
 
@@ -125,6 +191,7 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
   const { origin: mergeOrigin, covered } = mergeMap(data);
   const selected = targetKey(data, covered);
   const formulas = new Map((data.formulas ?? []).map(([row, col, formula, uncached]) => [`${row}:${col}`, { formula, uncached }]));
+  const aligned = new Map((data.align ?? []).map(([row, col, textAlign, verticalAlign]) => [`${row}:${col}`, { textAlign: textAlign ?? undefined, verticalAlign: verticalAlign ?? undefined }]));
 
   function onGripKey(event: KeyboardEvent<HTMLElement>, index: number) {
     const step = event.shiftKey ? KEY_STEP_PX * 4 : KEY_STEP_PX;
@@ -196,7 +263,7 @@ export function WorksheetSource({ data, onLocation, scope = '' }: { data: Worksh
           const hide = rowFolded || folded(col);
           const tip = [span && (span[2] ? `병합 ${span[2]}` : `병합 ${span[0]}×${span[1]}칸`), formula && `수식 ${formula.formula}${formula.uncached ? ' · 저장된 계산값 없음(Excel에서 열면 계산됨)' : ''}`]
             .filter(Boolean).join(' · ');
-          return <td key={data.columns[col]} className={classes} rowSpan={span?.[0]} colSpan={span?.[1]}
+          return <td key={data.columns[col]} className={classes} rowSpan={span?.[0]} colSpan={span?.[1]} style={aligned.get(key)}
             data-tip={tip || undefined} aria-description={formula ? `수식 ${formula.formula}` : undefined}>{hide ? null : value}
             {!hide && total !== undefined && <span className="compare-sheet-cut">… 원본 칸 {total.toLocaleString()}자 중 앞 {value.length.toLocaleString()}자만 보입니다(Excel 한 칸 한도 초과)</span>}</td>;
         })}

@@ -220,9 +220,13 @@ def test_zip_namespace_and_slide_order(tmp_path):
     path = tmp_path/"reordered.pptx"
     slides.save(path)
     class RecordImages:
-        stats, errors = {}, []
-        def read(self, data, location):
+        stats, errors, describing = {}, [], False
+        def start(self, data):
+            return data
+        def finish(self, key, location):
             return "found"
+        def close(self):
+            pass
     assert [item["location"] for item in probe(path, "PPTX", RecordImages())["items"]] == ["슬라이드 1", "슬라이드 1", "슬라이드 2"]
 
 

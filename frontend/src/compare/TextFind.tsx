@@ -60,10 +60,11 @@ type Props = {
   /** 원본 칸(화면에 그린 원본 글자를 칠한다) */
   sourceRoot: RefObject<HTMLElement | null>;
   /** 원본 쪽 안에서는 칠하지 못하는 경우의 안내(PDF) */
-  originalNote?: string;
+  /** 고른 원본 자리: 쪽과 그 쪽 안에서 몇 번째(0부터). 쪽 그림 위에 칠하는 원본(PDF)이 지금 자리를 따로 칠한다. */
+  onOriginalPlace?: (place: { page: number; occurrence: number } | null) => void;
 };
 
-export function TextFind({ lines, query, onQuery, onClose, inputRef, fromLine, placeOf, goResult, goOriginal, findSource, sourceRoot, originalNote }: Props) {
+export function TextFind({ lines, query, onQuery, onClose, inputRef, fromLine, placeOf, goResult, goOriginal, findSource, sourceRoot, onOriginalPlace }: Props) {
   const [draft, setDraft] = useState(query.text);
   const [resultIndex, setResultIndex] = useState(-1);
   const [originalIndex, setOriginalIndex] = useState(-1);
@@ -206,6 +207,12 @@ export function TextFind({ lines, query, onQuery, onClose, inputRef, fromLine, p
   }
 
   const current = server ? hits[originalIndex] : undefined;
+  const currentPage = current?.page ?? null;
+  const occurrence = currentPage === null ? -1
+    : hits.slice(0, originalIndex).reduce((sum, hit) => sum + (hit.page === currentPage ? hit.count : 0), 0);
+  useEffect(() => {
+    onOriginalPlace?.(currentPage === null ? null : { page: currentPage, occurrence });
+  }, [onOriginalPlace, currentPage, occurrence]);
   let originalStatus;
   if (!searchable) originalStatus = '–';
   else if (server && !loaded?.data && !loaded?.error) originalStatus = <LoaderCircle size={13} className="ui-spin" aria-label="원본에서 찾는 중" />;
@@ -216,7 +223,6 @@ export function TextFind({ lines, query, onQuery, onClose, inputRef, fromLine, p
   if (loaded?.data?.no_text_units) notes.push(`글자 층이 없거나 깨진 ${count(loaded.data.no_text_units)}쪽(${loaded.data.no_text_labels.join(', ')}${loaded.data.no_text_units > loaded.data.no_text_labels.length ? ' …' : ''})은 원본 찾기에 들지 않습니다. 원본 화면에서 직접 보세요.`);
   if (loaded?.data && loaded.data.total > hits.length) notes.push(`원본은 앞 ${count(hits.length)}곳까지 옮겨 갑니다(모두 ${count(loaded.data.total)}${loaded.data.more && loaded.data.total >= 10000 ? '+' : ''}곳). 더 긴 글자로 좁혀 찾으세요.`);
   if (loaded?.data?.truncated) notes.push('원본이 커서 앞부분만 읽었습니다.');
-  if (current && originalNote && current.page) notes.push(originalNote);
 
   return <section className="text-find" role="search" aria-label="텍스트 찾기">
     <div className="tf-bar">

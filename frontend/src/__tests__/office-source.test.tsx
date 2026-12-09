@@ -187,6 +187,23 @@ describe('PPTX 부분 손상', () => {
   });
 });
 
+describe('PPTX 표 칸 맞춤', () => {
+  it('표 칸의 가운데 정렬(문단 algn)과 세로 가운데(tcPr anchor)를 원본 보기에 살린다', async () => {
+    const zip = await JSZip.loadAsync(await samplePptx());
+    const slide = (await zip.file('ppt/slides/slide1.xml')!.async('string'))
+      .replace(`<a:tc><a:txBody><a:bodyPr/>${para('온도')}</a:txBody></a:tc>`,
+        `<a:tc><a:txBody><a:bodyPr/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="ko-KR"/><a:t>온도</a:t></a:r></a:p></a:txBody><a:tcPr anchor="ctr"/></a:tc>`);
+    zip.file('ppt/slides/slide1.xml', slide);
+    const data = await zip.generateAsync({ type: 'arraybuffer' });
+    const table = named((await readPptx(data, fakeUrl)).slides[0].shapes, '표');
+    expect(table.kind === 'table' && table.rows[1].cells.map(cell => [cell.text.paras[0].align, cell.text.anchor])).toEqual([['center', 'middle'], ['left', 'top']]);
+    render(<OfficeSource kind="pptx" data={data} expanded={false} />);
+    const cell = (await screen.findByText('온도')).closest('td')!;
+    expect(cell.style.verticalAlign).toBe('middle');
+    expect((screen.getByText('온도').closest('p') as HTMLElement).style.textAlign).toBe('center');
+  });
+});
+
 describe('PPTX 숫자 속성 기본값', () => {
   it('글자 자동 맞춤에 비율이 없으면 100%로 본다', async () => {
     const zip = await JSZip.loadAsync(await samplePptx());

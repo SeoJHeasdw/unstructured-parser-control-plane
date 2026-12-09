@@ -176,32 +176,36 @@ def removed_warning(number: int, cut: dict) -> str:
     return f"PDF {number}쪽: 화면에 보이지 않는 " + " · ".join(parts) + "을(를) 결과에서 뺐습니다(초안·가림 처리일 수 있음). 원본에서 확인하세요."
 
 
-def visible_text(page, textpage, layers: PageLayers | None, *, keep_covered: bool = False, keep_outside: bool = False) -> tuple[str, dict]:
-    """화면에 보이는 글자 층: CropBox 밖 글자와 가린 글자 객체의 글자를 뺀다(파싱 설정 pdf_cropped·pdf_covered가 넣기면 남긴다).
-    (글, {'outside': 뺀 글자, 'covered': 뺀 글자})"""
+def hidden_chars(page, textpage, layers: PageLayers | None, *, keep_covered: bool = False,
+                 keep_outside: bool = False) -> dict[str, list[int]] | None:
+    """화면에 보이지 않는 글자 번호 {'outside': CropBox 밖, 'covered': 가린 글자 객체}. 뺄 글자가 있을 수 없는 쪽이면 None."""
     import pypdfium2.raw as raw
     crop, media = page.get_cropbox(), page.get_mediabox()
     cropped = not keep_outside and any(abs(a - b) > _CROP_SLACK for a, b in zip(crop, media))
     covered = set(layers.covered_objects) if layers and layers.measured and not keep_covered else set()
     if not cropped and not covered:
-        return textpage.get_text_range(), {}
-    count = textpage.count_chars()
-    keep: list[bool] = []
-    cut = {"outside": [], "covered": []}
-    for index in range(count):
+        return None
+    cut: dict[str, list[int]] = {"outside": [], "covered": []}
+    for index in range(textpage.count_chars()):
         left, bottom, right, top = textpage.get_charbox(index)
         if right <= left and top <= bottom:
-            keep.append(True)  # 줄바꿈처럼 만들어진 글자
-            continue
+            continue  # 줄바꿈처럼 만들어진 글자
         x, y = (left + right) / 2, (bottom + top) / 2
         if cropped and not (crop[0] <= x <= crop[2] and crop[1] <= y <= crop[3]):
-            keep.append(False)
             cut["outside"].append(index)
         elif covered and _handle(raw.FPDFText_GetTextObject(textpage.raw, index)) in covered:
-            keep.append(False)
             cut["covered"].append(index)
-        else:
-            keep.append(True)
+    return cut
+
+
+def visible_text(page, textpage, layers: PageLayers | None, *, keep_covered: bool = False, keep_outside: bool = False) -> tuple[str, dict]:
+    """화면에 보이는 글자 층: CropBox 밖 글자와 가린 글자 객체의 글자를 뺀다(파싱 설정 pdf_cropped·pdf_covered가 넣기면 남긴다).
+    (글, {'outside': 뺀 글자, 'covered': 뺀 글자})"""
+    cut = hidden_chars(page, textpage, layers, keep_covered=keep_covered, keep_outside=keep_outside)
+    if cut is None:
+        return textpage.get_text_range(), {}
+    dropped = {*cut["outside"], *cut["covered"]}
+    keep = [index not in dropped for index in range(textpage.count_chars())]
     pieces, start = [], None
     for index, kept in enumerate([*keep, False]):
         if kept and start is None:

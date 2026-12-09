@@ -45,6 +45,7 @@ READ_LIMIT = max(2000, min(60000, int(os.environ.get("DOCOPS_AGENT_READ_CHARS", 
 CALL_TEXT_LIMIT = 12000  # 호출 기록에 남기는 결과 글자 수(콘솔 '호출 기록'에서 펼쳐 본다)
 REF_LIMIT = 3
 LOCK_NAMES = {"thumbs.db", "desktop.ini", ".ds_store"}
+WAIT_POLL_SECONDS = 2.0  # 처리만 기다릴 때 상태를 묻는 간격(등록할 파일이 있으면 0.2초)
 _TABLE_SEP = re.compile(r"^\s*\|(\s*:?-+:?\s*\|)+\s*$")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _DOC_REF = re.compile(r"(?:#|d\s*-?\s*)?(\d{1,6})", re.IGNORECASE)
@@ -749,7 +750,11 @@ class Ops:
                 journal.unlink()
         if not active:
             return 1
-        docs = {doc["id"]: doc for doc in self.documents()}
+        items = [item for batch in active.values() for item in batch["items"]]
+        if any(item["state"] == "file" for item in items):
+            docs = {doc["id"]: doc for doc in self.documents()}  # 등록할 파일이 있으면 같은 이름·크기 문서를 찾아야 한다
+        else:  # 처리를 기다리기만 하면 그 문서들만 묻는다(문서가 많아도 전체 목록을 받지 않는다)
+            docs = self._documents_by_id([item["doc"] for item in items if item["state"] in ("queued", "pending") and item.get("doc")])
         uploads, full = 0, False
         with journal.open("a", encoding="utf-8") as handle:
             def record(number, index, item):
@@ -785,7 +790,16 @@ class Ops:
             batches["items"] = [active.get(b["n"], b) for b in batches["items"]]
             self.store.save("batches", batches)
             journal.unlink()
-        return 0.2 if uploads else 1.0
+        return 0.2 if uploads else WAIT_POLL_SECONDS
+
+    def _documents_by_id(self, ids: list[str]) -> dict[str, dict]:
+        found: dict[str, dict] = {}
+        ids = list(dict.fromkeys(ids))
+        for start in range(0, len(ids), 200):  # 서버가 한 번에 받는 ID 수
+            for doc in self.api.get("/api/live/documents", ids=",".join(ids[start:start + 200]))["documents"]:
+                if doc["id"] in ids:  # ids를 모르는 이전 서버는 전체 목록을 준다
+                    found[doc["id"]] = doc
+        return found
 
     def _mark_error(self, message: str) -> None:
         with self.store.locked():

@@ -200,7 +200,7 @@ function ShapeView({ shape, deck, widthPt }: { shape: Shape; deck: Deck; widthPt
       <table><colgroup>{shape.columns.map((w, i) => <col key={i} style={{ width: `${w / total * 100}%` }} />)}</colgroup>
         <tbody>{shape.rows.map((row, r) => <tr key={r} style={{ height: cqw(row.height / EMU_PER_PT, widthPt) }}>
           {row.cells.map((cell, c) => cell.hidden ? null : <td key={c} colSpan={cell.span > 1 ? cell.span : undefined} rowSpan={cell.rowSpan > 1 ? cell.rowSpan : undefined}
-            style={{ background: cell.fill && cell.fill !== 'none' ? cell.fill : undefined }}><Paragraphs body={cell.text} widthPt={widthPt} /></td>)}
+            style={{ background: cell.fill && cell.fill !== 'none' ? cell.fill : undefined, verticalAlign: cell.text.anchor }}><Paragraphs body={cell.text} widthPt={widthPt} /></td>)}
         </tr>)}</tbody></table>
     </div>;
   }

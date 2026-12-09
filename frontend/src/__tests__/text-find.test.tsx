@@ -63,6 +63,12 @@ function serve(kind: 'pdf' | 'text' = 'pdf') {
       return json({ id: doc.id, format: 'PDF', method: 'PDF 글자 층', find: params.get('find'), hits: found, total: found.length, more: false, truncated: false,
         no_text_units: text ? 0 : 1, no_text_labels: text ? [] : ['3쪽'] });
     }
+    if (path.startsWith(`/api/live/documents/${doc.id}/source-page-find?`)) {
+      const params = new URLSearchParams(path.split('?')[1]);
+      const page = Number(params.get('page'));
+      const found = params.get('find') === '보관 온도' ? [[[0.1, 0.1 * page, 0.3, 0.1 * page + 0.02]]] : [];
+      return json({ page, pages: 3, hits: found, more: false });
+    }
     if (path.startsWith(`/api/live/documents/${doc.id}/source-preview`)) return json({ kind: 'text', text: markdown, truncated: false });
     if (path.endsWith('/result')) return json({ id: doc.id, markdown: '줄 1', parser: 'pdf-text', parser_version: '5', is_stale: false, warnings: [] });
     return json({ detail: '없음' }, 404);
@@ -71,6 +77,9 @@ function serve(kind: 'pdf' | 'text' = 'pdf') {
   return fetchMock;
 }
 const iframePage = () => document.querySelector<HTMLIFrameElement>('iframe[title="PDF 원문"]')?.getAttribute('src')?.match(/#page=(\d+)/)?.[1];
+/** 찾는 동안 PDF 원본은 쪽 그림 위에 찾은 글자를 칠한다 */
+const paintedPage = () => document.querySelector<HTMLImageElement>('.pdf-page-sheet img')?.getAttribute('alt')?.match(/원본 (\d+)쪽/)?.[1];
+const marks = () => Array.from(document.querySelectorAll<HTMLElement>('.pdf-find-mark')).map(mark => `${mark.style.top}${mark.classList.contains('is-current') ? ' current' : ''}`);
 const litLines = () => Array.from(document.querySelectorAll('.source-line.is-evidence')).map(line => line.querySelector('small')?.textContent);
 
 beforeEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); });
@@ -101,7 +110,12 @@ describe('원문 대조 텍스트 찾기', () => {
     expect(new URLSearchParams(request!.split('?')[1]).get('find')).toBe('보관 온도');
     expect(litLines()).toEqual(['5']);
     expect(document.querySelector('.source-line.is-evidence mark.find-hit')?.textContent).toBe('보관 온도');
-    expect(iframePage()).toBe('1');
+    expect(iframePage()).toBeUndefined(); // 브라우저 PDF 뷰어는 쪽 안을 칠할 수 없어 쪽 그림으로 바꾼다
+    await waitFor(() => expect(marks()).toEqual(['10% current']));
+    expect(paintedPage()).toBe('1');
+    expect(document.querySelector('.pdf-page-sheet img')?.getAttribute('src')).toBe(`/api/live/documents/${pdfDoc.id}/source-page?page=1`);
+    const pageFind = fetchMock.mock.calls.map(([url]) => String(url)).find(url => url.includes('/source-page-find?'))!;
+    expect(Object.fromEntries(new URLSearchParams(pageFind.split('?')[1]))).toEqual({ page: '1', find: '보관 온도' });
     expect(within(finder).getByText('1쪽 5줄')).toBeTruthy();
     expect(within(finder).getByText(/글자 층이 없거나 깨진 1쪽\(3쪽\)/)).toBeTruthy();
 
@@ -109,20 +123,30 @@ describe('원문 대조 텍스트 찾기', () => {
     await waitFor(() => expect(litLines()).toEqual(['250']));
     expect(screen.getByText('3 / 3')).toBeTruthy(); // 결과 칸의 쪽 넘김
     expect(within(results).getByText('2 / 2줄')).toBeTruthy();
-    await waitFor(() => expect(iframePage()).toBe('2'));
+    await waitFor(() => expect(paintedPage()).toBe('2'));
+    await waitFor(() => expect(marks()).toEqual(['20% current']));
     expect(within(originals).getByText('2 / 2곳')).toBeTruthy();
+    expect(screen.getByText('2 / 3쪽')).toBeTruthy(); // 쪽 그림 보기에서도 쪽을 넘길 수 있다
 
     await user.click(within(originals).getByRole('button', { name: '원본에서 이전' }));
-    await waitFor(() => expect(iframePage()).toBe('1'));
+    await waitFor(() => expect(paintedPage()).toBe('1'));
     expect(litLines()).toEqual(['5']);
     await user.click(within(originals).getByRole('button', { name: /^목록/ }));
     await user.click(within(within(originals).getByRole('list', { name: '원본에서 찾은 곳 목록' })).getByText('2쪽 100줄'));
-    await waitFor(() => expect(iframePage()).toBe('2'));
+    await waitFor(() => expect(paintedPage()).toBe('2'));
+    const toggle = screen.getByRole('button', { name: '찾은 글자 칠하기' });
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    await user.click(toggle); // 확대·글자 선택이 필요하면 브라우저 PDF 뷰어로 돌아간다
+    expect(iframePage()).toBe('2');
+    expect(marks()).toEqual([]);
+    await user.click(toggle);
+    await waitFor(() => expect(marks()).toEqual(['20% current']));
 
     await user.click(within(finder).getByLabelText('찾을 글자'));
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('search', { name: '텍스트 찾기' })).toBeNull();
     expect(document.querySelector('mark.find-hit')).toBeNull();
+    expect(iframePage()).toBe('2'); // 찾기를 닫으면 다시 브라우저 PDF 뷰어
     await waitFor(() => expect(document.activeElement).toBe(within(bar).getByRole('button', { name: '텍스트 찾기' })));
   }, 30_000);
 

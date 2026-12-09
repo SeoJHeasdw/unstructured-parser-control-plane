@@ -386,7 +386,7 @@ class DocumentService:
                             warnings.append(DESCRIPTION_UNAVAILABLE)
                         try:
                             inventory = probe(path, extension, pictures, hidden=(parsed.evidence or {}).get("hidden") or "include")
-                            markdown, extra, notes, fidelity = assess(inventory, markdown, prepared)
+                            markdown, extra, notes, fidelity = assess(inventory, markdown, prepared, locations)
                             locations += extra
                             warnings += notes
                             if pictures:
@@ -519,6 +519,34 @@ class DocumentService:
             raise
         except Exception as exc:  # noqa: BLE001 — 손상·지원하지 않는 그림
             raise Conflict("그림 원본을 읽을 수 없습니다.") from exc
+
+    def _pdf_original(self, doc_id: str):
+        doc, path = self.original(doc_id)
+        if doc["format"] != "PDF":
+            raise Conflict("PDF 원본이 아닙니다.")
+        return path
+
+    def source_page(self, doc_id: str, page: int) -> tuple[bytes, int]:
+        """PDF 원본 한 쪽(1부터)을 PNG로. (PNG, 쪽 수)"""
+        from app.pdf_find import PageOutOfRange, render_page
+        path = self._pdf_original(doc_id)
+        try:
+            return render_page(path, page)
+        except PageOutOfRange as exc:
+            raise Conflict(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 — 암호·손상 PDF, pypdfium2 없음
+            raise Conflict("PDF 원본 쪽을 그릴 수 없습니다(암호·손상).") from exc
+
+    def source_page_find(self, doc_id: str, page: int, needle: str, ignore_spaces: bool = False) -> dict:
+        """PDF 원본 한 쪽에서 찾은 글자의 상자(그 쪽 그림에 대한 비율). 원본 글자 찾기와 같은 기준이다."""
+        from app.pdf_find import PageOutOfRange, find_on_page
+        path = self._pdf_original(doc_id)
+        try:
+            return find_on_page(path, page, needle, ignore_spaces)
+        except PageOutOfRange as exc:
+            raise Conflict(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 — 암호·손상 PDF, pypdfium2 없음
+            raise Conflict("PDF 원본 쪽의 글자 층을 읽을 수 없습니다(암호·손상).") from exc
 
     def source_preview(self, doc_id: str, sheet: str | None, cell: str) -> dict:
         doc, path = self.original(doc_id)
@@ -724,9 +752,10 @@ class DocumentService:
 
     def documents_page(self, *, query: str = "", status: str = "all", formats: list[str] | None = None, sort: str = "recent",
                        cursor: str | None = None, limit: int = 50) -> dict:
+        stamp = self.repo.stamp()  # 읽기 전에 잡는다: 읽는 사이에 바뀌면 화면이 다음 확인에서 다시 읽는다
         page = self.repo.list_page(query=query, status=status, formats=formats, sort=sort, cursor=cursor, limit=limit)
         self._attach_qc(page["documents"])
-        return page
+        return {**page, "stamp": stamp}
 
     def documents_by_id(self, ids: list[str]) -> list[dict]:
         docs = self.repo.get_many([doc_id for doc_id in ids if _ID.fullmatch(doc_id)])

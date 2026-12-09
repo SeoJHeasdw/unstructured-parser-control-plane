@@ -53,6 +53,28 @@ describe('실제 문서 로컬 작업 공간',()=>{
     history.back();
     expect(await screen.findByRole('link', {name:'이전 성공본 청킹'})).toBeTruthy();
   });
+  it('작업 에이전트가 올린 문서를 새로고침 없이 보인다: 변경 표식만 묻고 바뀌었을 때만 목록을 다시 읽는다', async () => {
+    let stamp = '0:0::', docs: MockDoc[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === '/api/live/changes') return jsonResponse({documents: stamp});
+      if (path.split('?')[0] === url) return jsonResponse({documents: docs, total: docs.length, next_cursor: null, facets: {formats: {}, statuses: {}}, stamp});
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<LiveWorkspace />);
+    await screen.findByText('업로드된 문서가 없습니다');
+    const count = (path: string) => fetchMock.mock.calls.filter(([input]) => String(input).split('?')[0] === path).length;
+    await waitFor(() => expect(count('/api/live/changes')).toBe(1));
+    const lists = count(url);
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(count('/api/live/changes')).toBe(2));
+    expect(count(url)).toBe(lists);  // 바뀌지 않았으면 목록을 다시 읽지 않는다
+    docs = [uploaded]; stamp = '1:1:2026-11-12T00:00:00Z:';
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(await screen.findByText(uploaded.name)).toBeTruthy();
+    expect(count(url)).toBe(lists + 1);
+  });
   it('앞서 시작한 목록 조회가 늦게 끝나도 방금 저장한 파일을 유지한다', async () => {
     let resolveList!: (response: Response) => void;
     const pendingList = new Promise<Response>(resolve => { resolveList = resolve; });

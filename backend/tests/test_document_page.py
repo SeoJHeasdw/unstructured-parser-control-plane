@@ -101,3 +101,18 @@ def test_filters_facets_sort_and_compatibility(tmp_path):
         assert {d["id"] for d in picked["documents"]} == set(ids)
         assert client.get("/api/live/documents", params={"status": "weird"}).status_code == 400
         assert client.get("/api/live/documents", params={"cursor": "garbage", "limit": 5}).json()["total"] == 70  # 읽을 수 없는 커서는 첫 쪽
+
+
+def test_change_stamp_moves_when_documents_are_added_or_change_and_matches_the_list(tmp_path):
+    """문서함은 변경 표식만 가볍게 묻고, 목록을 읽을 때 받은 표식과 다를 때만 목록을 다시 읽는다(작업 에이전트가 올린 문서)."""
+    with TestClient(create_app(Settings(runtime_dir=tmp_path / "runtime"))) as client:
+        repo = client.app.state.documents.repo
+        empty = client.get("/api/live/changes").json()["documents"]
+        page = client.get("/api/live/documents", params={"limit": 5}).json()
+        assert page["stamp"] == empty and page["documents"] == []
+        [doc_id] = _bulk(repo, 1)
+        added = client.get("/api/live/changes").json()["documents"]
+        assert added != empty and client.get("/api/live/documents", params={"limit": 5}).json()["stamp"] == added
+        with repo.connect() as conn:
+            conn.execute("UPDATE documents SET status='processing', updated_at='9999-01-01T00:00:00+00:00' WHERE id=?", (doc_id,))
+        assert client.get("/api/live/changes").json()["documents"] != added

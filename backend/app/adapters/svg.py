@@ -15,8 +15,13 @@ def parse_svg(path: Path, settings: Settings) -> ParsedDocument:
     ocr = ModelOcr(settings)
     pictures = PictureOcr(ocr) if ocr.configured else None
     inv = Inventory("SVG", pictures)
-    if not read_svg_picture(inv, None, "", path.read_bytes(), "SVG", {}):
-        raise ParserError("SVG 원본을 읽을 수 없습니다.", code="format_unrecognized")
+    try:
+        if not read_svg_picture(inv, None, "", path.read_bytes(), "SVG", {}):
+            raise ParserError("SVG 원본을 읽을 수 없습니다.", code="format_unrecognized")
+        inv.settle()
+    finally:
+        if pictures:
+            pictures.close()
     warnings = inv.notes.copy()
     if inv.omitted_items:
         warnings.append(f"보충 텍스트 한도로 SVG 요소 {inv.omitted_items}건을 생략했습니다.")

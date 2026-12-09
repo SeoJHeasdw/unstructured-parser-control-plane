@@ -72,6 +72,12 @@ def qc_summary(request: Request):
     return request.app.state.documents.qc_summary()
 
 
+@summary_router.get("/changes")
+def document_changes(request: Request):
+    """문서 목록 변경 표식. 작업 에이전트·허용 폴더 가져오기·다른 창이 올린 문서를 문서함이 알아채도록 가볍게 묻는다."""
+    return {"documents": request.app.state.documents.repo.stamp()}
+
+
 @summary_router.get("/structure-summary")
 def structure_summary(request: Request):
     return request.app.state.documents.structure_summary()
@@ -194,6 +200,29 @@ def get_source_image(doc_id: str, request: Request, frame: int = Query(1, ge=1, 
     except Conflict as exc:
         raise HTTPException(409, str(exc))
     return Response(content=data, media_type="image/png", headers={"X-Frame-Count": str(total), "Cache-Control": "no-store"})
+
+@router.get("/{doc_id}/source-page")
+def get_source_page(doc_id: str, request: Request, page: int = Query(1, ge=1, le=100_000)):
+    """PDF 원본 한 쪽을 PNG로(찾은 글자를 그 위에 칠하는 보기). 헤더 X-Page-Count에 전체 쪽 수."""
+    try:
+        data, total = request.app.state.documents.source_page(doc_id, page)
+    except MissingDocument:
+        raise HTTPException(404, "문서를 찾을 수 없습니다.")
+    except Conflict as exc:
+        raise HTTPException(409, str(exc))
+    return Response(content=data, media_type="image/png", headers={"X-Page-Count": str(total), "Cache-Control": "no-store"})
+
+
+@router.get("/{doc_id}/source-page-find")
+def find_on_source_page(doc_id: str, request: Request, page: int = Query(1, ge=1, le=100_000),
+                        find: str = Query(..., max_length=200), ignore_spaces: bool = Query(False)):
+    """PDF 원본 한 쪽에서 찾은 자리의 상자: hits는 찾은 자리마다 [왼쪽, 위, 오른쪽, 아래](source-page 그림에 대한 0~1 비율)의 목록."""
+    try:
+        return request.app.state.documents.source_page_find(doc_id, page, find, ignore_spaces)
+    except MissingDocument:
+        raise HTTPException(404, "문서를 찾을 수 없습니다.")
+    except Conflict as exc:
+        raise HTTPException(409, str(exc))
 
 @router.get("/{doc_id}/history", response_model=DocumentHistory)
 def get_history(doc_id: str, request: Request):

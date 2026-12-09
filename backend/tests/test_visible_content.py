@@ -152,6 +152,36 @@ def test_text_box_over_a_cell_goes_into_that_cell_even_inside_alternate_content(
         assert report["spots_total"] == 0, report["spots"]
 
 
+def test_picture_and_text_box_in_one_merged_cell_keep_both_in_reading_order(client, monkeypatch, tmp_path):
+    """A1:D1 병합 칸의 왼쪽(A1)에 로고 그림, 오른쪽(D1)에 글상자: 둘 다 그 병합 칸에 왼쪽→오른쪽 순서로 남는다.
+    그림 OCR이 없으면 '[그림 A1]' 자리 표시, 있으면 그 자리에 읽은 글. 같은 칸의 원본 값과 다르다고 짚지 않는다."""
+    data = files.xlsx({"E1": "Rev.3", "A2": "항목", "B2": "값", "C2": "단위", "D2": "비고", "E2": "담당",
+                       "A3": "온도", "B3": 5, "C3": "℃", "D3": "-", "E3": "김"}, sheet="1.General Info",
+                      merges=["A1:D1"], text_boxes=[("SAMSUNG CONFIDENTIAL", (3, 0, 4, 1))], picture_at=(0, 0))
+    path = tmp_path / "로고.xlsx"
+    path.write_bytes(data)
+    assert read_text_boxes(path) == {"1.General Info": {(1, 1): "SAMSUNG CONFIDENTIAL"}}  # 원본 글자: 그림은 글이 아니다
+    assert read_text_boxes(path, pictures=True) == {"1.General Info": {(1, 1): "[그림 A1] SAMSUNG CONFIDENTIAL"}}
+    from app.source_preview import worksheet_preview
+    assert worksheet_preview(path, "1.General Info", "A1")["rows"][0][0] == "[그림 A1] SAMSUNG CONFIDENTIAL"  # 원본 보기도 같은 자리
+    pytest.importorskip("docling.document_converter")
+    result, _, report = _parse(client, "로고.xlsx", data)
+    assert "| [그림 A1] SAMSUNG CONFIDENTIAL " in result["markdown"], result["markdown"]
+    assert [spot["kind"] for spot in report["spots"]] == ["image_unread"], report["spots"]
+    assert any("셀 위 그림 1개는 그림이 놓인 칸" in w for w in result["warnings"])
+
+    from tests.fake_ocr import FakeOcr
+    fake = FakeOcr(lambda prompt, png: "SAMSUNG | BIOLOGICS")
+    fake.env(monkeypatch)
+    try:
+        result, _, report = _parse(client, "로고 OCR.xlsx", data)
+    finally:
+        fake.close()
+    assert "| [그림 OCR] SAMSUNG \\| BIOLOGICS SAMSUNG CONFIDENTIAL " in result["markdown"], result["markdown"]
+    assert "보충 추출" not in result["markdown"]  # 끝에 따로 떼지 않고 그림이 놓인 칸에
+    assert [spot["kind"] for spot in report["spots"]] == ["image_ocr"], report["spots"]
+
+
 def test_in_cell_checkbox_values_become_marks(client):
     pytest.importorskip("docling.document_converter")
     data = files.xlsx({"A1": "항목", "B1": "확인", "A2": "로그 보관", "A3": "외부 반출"}, sheet="점검")
@@ -504,9 +534,15 @@ def test_pptx_cropped_pictures_reach_ocr_as_shown(tmp_path):
         def __init__(self):
             self.seen = []
 
-        def read(self, data, location):
+        def start(self, data):
             self.seen.append(Image.open(BytesIO(data)).convert("L").tobytes())
+            return data
+
+        def finish(self, key, location):
             return ""
+
+        def close(self):
+            pass
     recorder = Recorder()
     probe(path, "PPTX", recorder)
     assert len(recorder.seen) == 2 and recorder.seen[0] != recorder.seen[1]  # 왼쪽·오른쪽을 따로(원본 전체가 아니라)
@@ -547,6 +583,29 @@ def test_source_image_opens_every_frame_past_the_ocr_frame_budget(client):
     assert response.status_code == 200, response.text
     assert response.headers["x-frame-count"] == str(count)
     assert Image.open(io.BytesIO(response.content)).convert("L").getpixel((5, 5)) == 0  # 129번째(홀수 번째) 장은 검정
+
+
+def test_sheet_preview_keeps_cell_alignment_like_excel(tmp_path):
+    """원본 보기의 칸 맞춤: 정한 맞춤은 그대로, '일반'은 Excel처럼 숫자·날짜 오른쪽, 참·거짓 가운데. 병합 칸 세로 기본값은 아래."""
+    import datetime
+    import openpyxl
+    from openpyxl.styles import Alignment
+    from app.source_preview import worksheet_preview
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "양식"
+    sheet["A1"], sheet["B1"], sheet["C1"], sheet["D1"], sheet["E1"] = "제목", 12.5, True, "비고", datetime.date(2026, 1, 2)
+    sheet["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    sheet["D1"].alignment = Alignment(horizontal="centerContinuous")
+    sheet.merge_cells("A3:C4")
+    sheet["A3"] = "병합"
+    sheet["A5"] = "위"
+    sheet["A5"].alignment = Alignment(horizontal="left", vertical="top")
+    path = tmp_path / "맞춤.xlsx"
+    book.save(path)
+    preview = worksheet_preview(path, "양식", "A1")
+    assert preview["align"] == [[0, 0, "center", "middle"], [0, 1, "right", None], [0, 2, "center", None], [0, 3, "center", None],
+                                [0, 4, "right", None], [2, 0, None, "bottom"], [4, 0, None, "top"]]
 
 
 def test_sheet_preview_shows_cached_values_formulas_and_hidden_sheets(tmp_path):

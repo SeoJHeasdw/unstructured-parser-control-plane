@@ -8,6 +8,23 @@ _CELL = re.compile(r"[A-Z]{1,3}[1-9][0-9]{0,6}")
 # Excel이 한 칸에 담을 수 있는 최대 글자 수. 이보다 긴 값은 다른 프로그램이 만든 파일에서만 나온다.
 CELL_LIMIT = 32_767
 CELL_PICTURE = "[그림]"  # 칸 안 그림(Excel 365 '셀에 배치')을 둔 칸
+# Excel 가로 맞춤 → 화면 맞춤. 선택 영역의 가운데(centerContinuous)·균등 분할은 그 칸의 가운데로, 채우기는 왼쪽으로 그린다.
+_HORIZONTAL = {"left": "left", "center": "center", "centerContinuous": "center", "right": "right", "justify": "justify",
+               "distributed": "center", "fill": "left"}
+_VERTICAL = {"top": "top", "center": "middle", "bottom": "bottom", "justify": "middle", "distributed": "middle"}
+
+
+def cell_alignment(item) -> tuple[str | None, str | None]:
+    """칸의 (가로, 세로) 화면 맞춤. 가로 '일반'은 Excel처럼 숫자·날짜는 오른쪽, 참·거짓·오류는 가운데, 글은 왼쪽(None)."""
+    alignment = getattr(item, "alignment", None)
+    horizontal = _HORIZONTAL.get(getattr(alignment, "horizontal", None) or "")
+    if horizontal is None:
+        kind = getattr(item, "data_type", None)
+        if kind in ("b", "e"):
+            horizontal = "center"
+        elif kind in ("n", "d") and getattr(item, "value", None) is not None:
+            horizontal = "right"
+    return (None if horizontal == "left" else horizontal), _VERTICAL.get(getattr(alignment, "vertical", None) or "")
 
 
 def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
@@ -59,9 +76,12 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                 return (display(value, getattr(item, "number_format", None)) or str(value)) if value is not None else ""
 
             values = book[title].iter_rows(min_row=first_row, max_row=last_row, min_col=first_col, max_col=last_col)
-            rows, blank_results = [], set()
+            rows, blank_results, aligned = [], set(), {}
             for r, cells in enumerate(values):
                 rows.append([shown(item, first_row + r, first_col + c) for c, item in enumerate(cells)])
+                for c, item in enumerate(cells):
+                    if any(found := cell_alignment(item)):
+                        aligned[(r, c)] = found
                 # 빈 글을 낸 수식의 저장된 계산값(t="str", 빈 <v>)
                 blank_results.update((r, c) for c, item in enumerate(cells) if getattr(item, "data_type", None) == "str")
             rows.extend([[""] * (last_col - first_col + 1) for _ in range(last_row - first_row + 1 - len(rows))])
@@ -71,9 +91,13 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                     continue
                 inner_top, inner_left = max(top, first_row), max(left, first_col)
                 inner_bottom, inner_right = min(bottom, last_row), min(right, last_col)
+                place = (inner_top - first_row, inner_left - first_col)
                 if (top, left) != (inner_top, inner_left):  # 값이 있는 첫 칸이 창 밖: 창 안에 보이는 병합 부분에 그 값을 둔다
                     origin = next(book[title].iter_rows(min_row=top, max_row=top, min_col=left, max_col=left), ())
-                    rows[inner_top - first_row][inner_left - first_col] = shown(origin[0], top, left) if origin else ""
+                    rows[place[0]][place[1]] = shown(origin[0], top, left) if origin else ""
+                    aligned[place] = cell_alignment(origin[0]) if origin else (None, None)
+                horizontal, vertical = aligned.get(place, (None, None))
+                aligned[place] = (horizontal, vertical or "bottom")  # Excel 세로 맞춤 기본값은 아래(병합으로 높아진 칸에서 보인다)
                 if (inner_bottom - inner_top) or (inner_right - inner_left) or (top, left) != (inner_top, inner_left):
                     merges.append([inner_top - first_row, inner_left - first_col, inner_bottom - inner_top + 1, inner_right - inner_left + 1,
                                    f"{get_column_letter(left)}{top}:{get_column_letter(right)}{bottom}"])
@@ -89,7 +113,7 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
         from app.xlsx_controls import control_texts, read_controls, read_text_boxes
         try:
             controls, _ = read_controls(path, {title: layout})
-            boxes = read_text_boxes(path, {title: layout}).get(title, {})
+            boxes = read_text_boxes(path, {title: layout}, pictures=True).get(title, {})
         except Exception:  # noqa: BLE001 — 체크박스·글상자는 보조 글자다
             controls, boxes = {}, {}
         marks = control_texts(controls.get(title, []))
@@ -107,6 +131,7 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                 "hidden_rows": [row in layout.hidden_rows or row in layout.folded_rows or row in layout.filtered_rows
                                 for row in range(first_row, last_row + 1)] if known else None,
                 "merges": merges, "cut": cut,
+                "align": [[r, c, horizontal, vertical] for (r, c), (horizontal, vertical) in sorted(aligned.items()) if horizontal or vertical],
                 "formulas": [[r, c, formula, rows[r][c] == "" and (r, c) not in blank_results] for r, c, formula in formulas]}
     except ParserError:
         raise

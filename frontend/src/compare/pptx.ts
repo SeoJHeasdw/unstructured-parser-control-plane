@@ -403,7 +403,8 @@ async function walkOne(raw: Element, scope: Scope, transform: Transform) {
         const rows = kids(table, 'tr').map(tr => ({
           height: num(tr.getAttribute('h')),
           cells: kids(tr, 'tc').map(tc => ({
-            text: textBody(kid(tc, 'txBody'), [scope.defaultStyle], [], scope.ctx) ?? { paras: [], anchor: 'top' as const, inset: DEFAULT_INSET, vertical: false },
+            // 표 칸의 세로 맞춤은 a:tcPr의 anchor에 있다(글 상자의 bodyPr와 같은 값)
+            text: textBody(kid(tc, 'txBody'), [scope.defaultStyle], [kid(tc, 'tcPr')], scope.ctx) ?? { paras: [], anchor: 'top' as const, inset: DEFAULT_INSET, vertical: false },
             span: num(tc.getAttribute('gridSpan'), 1), rowSpan: num(tc.getAttribute('rowSpan'), 1),
             hidden: bool(tc.getAttribute('hMerge')) || bool(tc.getAttribute('vMerge')),
             fill: fill(kid(tc, 'tcPr'), scope.ctx.theme),

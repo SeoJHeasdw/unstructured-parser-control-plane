@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Scissors, Workflow, CheckCircle2, CircleAlert, Clock3, FilePlus2, FolderInput, FolderOpen, ListFilter, LoaderCircle, RefreshCw, Search, ArrowDownWideNarrow, FileType2 } from 'lucide-react';
-import { LiveRequestError, getDocumentsByIds, getLiveDocument, getLiveResult, listDocumentPage, processLiveDocument, uploadLiveDocument } from './api/live';
+import { LiveRequestError, getDocumentStamp, getDocumentsByIds, getLiveDocument, getLiveResult, listDocumentPage, processLiveDocument, uploadLiveDocument } from './api/live';
 import type { DocPage, DocSort, LiveDoc, LiveResult, ProcessOptions } from './api/live';
 import LiveDocumentView, { DocNumber, displayDate, displaySize, displayStatus, FileGlyph, isNoTextImage, matchesDocQuery, statusNote, StatusBadge } from './LiveDocumentView';
 import type { DisplayStatus } from './LiveDocumentView';
@@ -25,6 +25,8 @@ const outcome = (doc: LiveDoc) => isNoTextImage(doc) ? {notice:`${doc.name}: 이
   : doc.status === 'failed' || doc.status === 'unsupported' ? {error:`${doc.name}: ${doc.status === 'failed' ? '파싱에 실패했습니다.' : '지원하지 않는 형식입니다.'} 상세 상태를 확인해 주세요.`} : null;
 const POLL_INTERVAL_MS = 2000;
 const MAX_POLL_ATTEMPTS = 120;
+/** 이 화면 밖(작업 에이전트·허용 폴더 가져오기·다른 창)에서 바뀐 문서를 알아채려고 변경 표식만 묻는 간격 */
+const CHANGE_CHECK_MS = 3000;
 const PAGE = 50;
 const REFRESH_MAX = 500;
 const formatLabel = (format: string) => format || '확장자 없음';
@@ -116,6 +118,8 @@ export default function LiveWorkspace({ active = true, route, onRoute, onFamily,
  const loadedCount = useRef(0);
  loadedCount.current = documents.length;
  const queryVersion = useRef(0);
+ const seenStamp = useRef<string | null>(null);
+ const polling = useRef(false);
  useEffect(() => { const timer = window.setTimeout(() => setSearched(query), 250); return () => window.clearTimeout(timer); }, [query]);
  const detail = detailRead?.id === selectedId ? detailRead : undefined;
  const listed = documents.find(doc => doc.id === selectedId) ?? outside.find(doc => doc.id === selectedId);
@@ -219,6 +223,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onFamily,
    // keptTail은 setDocuments 갱신 함수가 먼저 돌며 채운다(documents 훅이 listMeta 훅보다 앞). 받은 행 수로도 한 번 더 본다.
    setListMeta(meta => ({total: body.total, next: !reset && (keptTail || loadedCount.current > limit) ? meta.next : body.next_cursor,
      facets: body.facets, legacy: !!body.legacy}));
+   seenStamp.current = body.stamp ?? null;
    setListError('');
    // 쪽 밖에서 처리 중인 접수 문서는 따로 묻는다: 완료 알림을 놓치지 않게.
    const inWindow = new Set(body.documents.map(doc => doc.id));
@@ -245,6 +250,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onFamily,
   finally { if (mounted.current) setLoadingMore(false); }
  }
  useEffect(()=>{
+  polling.current = (!!processingCount || !!watchedJobs.current.size) && !pollExhausted;
   if(!processingCount && !watchedJobs.current.size){pollCount.current=0;setPollExhausted(false);return}
   if(pollExhausted)return;
   let inFlight=false;
@@ -257,6 +263,34 @@ export default function LiveWorkspace({ active = true, route, onRoute, onFamily,
   },POLL_INTERVAL_MS);
   return()=>window.clearInterval(timer);
  },[processingCount,pollExhausted,refresh]);
+ // 처리 중 문서를 2초마다 다시 읽는 동안이 아니면, 변경 표식만 묻고 바뀌었을 때만 목록을 다시 읽는다.
+ // 화면에 돌아오거나 창이 다시 보일 때도 바로 묻는다: 에이전트가 올린 문서가 새로고침 없이 보인다.
+ useEffect(() => {
+  if (!active) return;
+  let stopped = false, inFlight = false;
+  const controller = new AbortController();
+  const check = async () => {
+   if (stopped || inFlight || polling.current || document.visibilityState === 'hidden') return;
+   inFlight = true;
+   try {
+    const stamp = await getDocumentStamp(controller.signal);
+    if (stopped) return;
+    if (seenStamp.current === null) seenStamp.current = stamp;
+    else if (stamp !== seenStamp.current) await refresh();
+   } catch { /* 표식을 못 읽으면 다음 확인에서 다시 묻는다 */ }
+   finally { inFlight = false; }
+  };
+  void check();
+  const timer = window.setInterval(() => void check(), CHANGE_CHECK_MS);
+  const onVisible = () => void check();
+  document.addEventListener('visibilitychange', onVisible);
+  window.addEventListener('focus', onVisible);
+  return () => {
+   stopped = true; controller.abort(); window.clearInterval(timer);
+   document.removeEventListener('visibilitychange', onVisible);
+   window.removeEventListener('focus', onVisible);
+  };
+ }, [active, refresh]);
  useEffect(()=>{
   let finished = false;
   for(const doc of [...documents, ...outside]){

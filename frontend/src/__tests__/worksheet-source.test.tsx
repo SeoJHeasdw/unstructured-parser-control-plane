@@ -28,6 +28,15 @@ describe('원문 대조의 XLSX 원본 칸', () => {
     expect(within(table).getByRole('columnheader', { name: 'D숨김' })).toBeTruthy();
   });
 
+  it('원본 칸의 가로·세로 맞춤(가운데 정렬, 숫자 오른쪽 등)을 그대로 그린다', () => {
+    render(<WorksheetSource data={sheet({ align: [[0, 1, 'center', 'middle'], [2, 2, 'right', null]] })} onLocation={vi.fn()} />);
+    const table = within(screen.getByRole('region', { name: '시트 원본 셀 값' })).getByRole('table');
+    const cells = [...table.querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')]);
+    expect([cells[0][1].style.textAlign, cells[0][1].style.verticalAlign]).toEqual(['center', 'middle']);
+    expect([cells[2][2].style.textAlign, cells[2][2].style.verticalAlign]).toEqual(['right', '']);
+    expect(cells[1][1].getAttribute('style')).toBeNull(); // 맞춤을 정하지 않은 칸은 기본(왼쪽)
+  });
+
   it('숨긴 열·행은 Excel처럼 접어 두고, 버튼으로 펼치면 빗금 위에 값을 보인다', async () => {
     const user = userEvent.setup();
     render(<WorksheetSource data={sheet({ hidden_rows: [false, false, true] })} onLocation={vi.fn()} />);

@@ -2,7 +2,8 @@ import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowRightLeft, FileSearch, TriangleAlert } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { findSourceText, getParseRun, getSourcePreview, listParseRuns, liveSourceUrl, liveSourceViewUrl } from '../api/live';
+import { findOnSourcePage, findSourceText, getParseRun, getSourcePreview, listParseRuns, liveSourcePageUrl, liveSourceUrl, liveSourceViewUrl } from '../api/live';
+import type { FindQuery } from './textSearch';
 import type { LiveDoc, ParseRun, StoredParseRun } from '../api/live';
 import { ReviewDesk } from './ReviewDesk';
 import { ReviewChecks } from './ReviewChecks';
@@ -113,7 +114,7 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
     heading={heading} fill={!!heading} initialLine={focus?.line && (!focus.run || focus.run === sourceId) ? focus.line : undefined}
     checks={(show, tools) => <ReviewChecks doc={doc} runId={sourceId} runs={runs} onRun={run => { setSourceRun(run); setLocation(undefined); }}
       focus={focus} show={show} pageUnit={doc.format === 'PPTX' ? 'slide' : 'page'} tools={tools} />}
-    findSource={findSource} findNote={doc.format === 'PDF' ? 'PDF 원본은 그 쪽으로만 옮기고 쪽 안의 글자는 칠하지 않습니다. 위 원본 줄로 자리를 확인하세요.' : undefined}
+    findSource={findSource}
     baseline={runPane(baseline?.data, doc)} candidate={runPane(candidate?.data, doc)}
     pairStatus={pairError ? errorPanel(pairError) : !baseline?.data || !candidate?.data ? pending : undefined}
     sourceStatus={sourceResult?.error ? errorPanel(sourceResult.error) : !sourceResult?.data ? pending : undefined}
@@ -181,6 +182,8 @@ function SourceOriginal({ doc, active, location, onLocation }: {
   const officeFile = useLoad(loadOffice, active && !!office, retry);
   const data = preview?.data;
   const page = location?.page ?? 1;
+  const pageImage = useCallback((number: number) => liveSourcePageUrl(id, number), [id]);
+  const findOnPage = useCallback((number: number, query: FindQuery, signal: AbortSignal) => findOnSourcePage(id, number, query.text, query.ignoreSpaces, signal), [id]);
 
   useEffect(() => {
     if (!image?.data) return;
@@ -190,7 +193,8 @@ function SourceOriginal({ doc, active, location, onLocation }: {
     return () => URL.revokeObjectURL(url);
   }, [image?.data]);
 
-  const renderPreview = pdf ? (expanded: boolean) => <PdfSource href={href} page={page} expanded={expanded} />
+  const renderPreview = pdf ? (expanded: boolean) => <PdfSource href={href} page={page} expanded={expanded}
+      onPage={next => onLocation({ page: next, sheet: null })} pageImage={pageImage} findOnPage={findOnPage} />
     : SERVER_IMAGE.has(format) ? () => <ImageFrames id={id} name={doc.name} />
     : TEXT_VIEW.has(format) ? () => <SourceTextView id={id} />
     : data?.kind === 'sheet' ? () => <WorksheetSource key={`${data.sheet}!${data.cell}`} scope={doc.id} data={data} onLocation={onLocation} />

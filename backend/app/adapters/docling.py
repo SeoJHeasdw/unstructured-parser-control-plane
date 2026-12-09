@@ -11,13 +11,13 @@ from app.adapters.base import ParsedDocument, ParserError
 from app.config import Settings
 from app.docling_models import missing_files
 from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MAX_FRAME_PIXELS, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING,
-                              ModelOcr, description_block, wants_description)
+                              ModelOcr, description_block, ordered_map, wants_description)
 from app.models import ResultLocation
 from app.ocr_model import THINKING_ONLY
 from app.adapters.docling_locations import markdown_locations, markdown_parts, sheet_of
 from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
 from app.adapters.table_spans import blank_column_spans, drop_hidden, leading_titles, place_cell_texts, replace_cell_texts
-from app.xlsx_controls import cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
+from app.xlsx_controls import PICTURE_MARKS, cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
 from app.xlsx_layout import DEFAULT_HIDDEN_POLICY, HIDDEN_POLICIES, describe_ranges, read_layouts
 from app.adapters.docx_comments import comment_lines, docx_comments
 from app.adapters.pptx_notes import MAX_SLIDES, note_lines, pptx_notes
@@ -37,6 +37,8 @@ WORKBOOKS = {"XLSX", "XLSM"}
 CONTROLS_NOTE = "체크박스·옵션 단추 {count}개의 선택 상태를 칸 글자로 넣었습니다(☑ 선택 · ☐ 선택 안 함, 옵션 단추는 ◉ · ○). 파서 결과에는 없던 글자입니다."
 CONTROLS_UNREAD = "읽지 못한 체크박스·옵션 단추 {count}개(ActiveX 등): 선택 상태는 원본에서 확인하세요."
 BOXES_NOTE = "셀 위 글상자·도형 {count}개의 글을 도형 왼쪽 위가 놓인 칸에 넣었습니다(표 밖이면 시트 끝에 칸 주소와 함께). 파서 결과에는 없던 글자입니다."
+PICTURES_NOTE = ("셀 위 그림 {count}개는 그림이 놓인 칸(병합이면 범위 첫 칸)에 '[그림 칸 주소]'로 표시했습니다(같은 칸의 글상자와 위→아래, 왼쪽→오른쪽 순서). "
+                 "그림 OCR을 적용하면 그 자리에 '[그림 OCR] 읽은 글'을 넣습니다.")
 CELL_CHECKS_NOTE = "칸 안 체크박스 {count}개의 TRUE/FALSE 값을 ☑ · ☐로 적었습니다."
 OFFICE = {"DOCX", "DOCM", "PPTX", *WORKBOOKS}
 LOCATED = {"PDF", "PPTX", *WORKBOOKS}  # 원문 위치를 남기는 형식: PDF 쪽, PPTX 슬라이드, 워크시트 행
@@ -86,11 +88,67 @@ def _pdf_pages(path: Path, scale: float) -> int:
 
 
 def _render(path: Path, pages: list[int]):
-    """쪽 번호(1부터) → PIL 그림. 쪽의 회전(/Rotate)은 pdfium이 적용한다."""
+    """쪽 번호(1부터) → PIL 그림. 쪽의 회전(/Rotate)은 pdfium이 적용한다.
+    pdfium 비트맵과 떨어진 사본을 낸다: 다른 스레드가 OCR하는 동안 다음 쪽을 렌더링하고 문서를 닫는다."""
     import pypdfium2 as pdfium
     with pdfium.PdfDocument(path) as pdf:
         for number in pages:
-            yield number, pdf[number - 1].render(scale=RENDER_SCALE).to_pil()
+            page = pdf[number - 1]
+            try:
+                bitmap = page.render(scale=RENDER_SCALE)
+                image = bitmap.to_pil().copy()
+                bitmap.close()
+            finally:
+                page.close()
+            yield number, image
+
+
+def ocr_pages(ocr: ModelOcr, path: Path, pages: list[int], describe: bool):
+    """글자가 없는 쪽을 OCR 모델로 읽는다. 쪽마다 한 번만 렌더링하고 모델 호출은 OCR_CONCURRENCY개까지 동시에 보낸다.
+    그림 설명은 OCR로도 글자를 찾지 못한 쪽에만 만든다. → (읽은 쪽 {번호: 글}, 설명 {번호: 설명}, 되풀이 쪽, 끊긴 쪽)"""
+    def job(item):
+        _, image = item
+        result = ocr.read(image)
+        return result, (ocr.describe(image) if describe and not result.text.strip() else "")
+
+    read, described, repeated, truncated = {}, {}, [], set()
+    for (number, _), (result, summary) in ordered_map(job, _render(path, pages), ocr.width):
+        if result.repeated:
+            repeated.append(number)
+        if result.truncated:
+            truncated.add(number)
+        if result.text.strip():
+            read[number] = result.text.strip()
+        if summary:
+            described[number] = summary
+    return read, described, repeated, truncated
+
+
+def ocr_pictures(ocr: ModelOcr, path: Path, boxes: dict[int, list], describe: bool, limit: int = MAX_PICTURES):
+    """쪽 속 큰 그림 상자(왼쪽 위 기준 PDF 포인트)를 잘라 OCR 모델로 읽는다(그림 설명을 켜면 설명도 따로 동시에 묻는다).
+    → (결과 목록 [(쪽, 상자 순번, 'read'|'describe', OcrText|설명)], 읽지 않은 그림 수). 순서는 쪽·상자 순서 그대로."""
+    skipped = 0
+
+    def crops():
+        nonlocal skipped
+        budget = limit
+        for number, image in _render(path, sorted(boxes)):
+            for position, (left, top, right, bottom) in enumerate(boxes[number]):
+                if budget <= 0 or right <= left:
+                    skipped += 1
+                    continue
+                budget -= 1
+                crop = image.crop((int(left * RENDER_SCALE), int(top * RENDER_SCALE), int(right * RENDER_SCALE), int(bottom * RENDER_SCALE)))
+                yield number, position, "read", crop
+                if describe:
+                    yield number, position, "describe", crop
+
+    def job(item):
+        _, _, kind, crop = item
+        return ocr.read(crop) if kind == "read" else ocr.describe(crop)
+
+    results = [(number, position, kind, value) for (number, position, kind, _), value in ordered_map(job, crops(), ocr.width)]
+    return results, skipped
 
 
 def _insert_pages(markdown: str, locations: list[ResultLocation], pages: dict[int, str]):
@@ -303,7 +361,8 @@ class DoclingAdapter:
             at = max(ends) + 1 if ends else line_count + 1
             inserts.append((at, [""] if ends else ([""] if markdown else []) + [f"## 시트: {sheet}", ""], None))
             for (row, column), (label, text) in sorted(cells.items()):
-                inserts.append((at, [f"{label} {column_letters(column)}{row}: {text}"], {"sheet": sheet, "row": row, "column": column, "columns": 1}))
+                line = text if not PICTURE_MARKS.sub("", text).strip() else f"{label} {column_letters(column)}{row}: {text}"
+                inserts.append((at, [line], {"sheet": sheet, "row": row, "column": column, "columns": 1}))
         if extension == "PPTX":
             try:
                 slides = pptx_notes(path)
@@ -358,7 +417,7 @@ class DoclingAdapter:
         """통합문서 칸 보정: 칸 안 체크박스, 셀 위 체크박스·글상자, 가로 병합, 숨긴 행·열. (표 밖 글, 행 대응표, 경고, 판정 근거)"""
         layouts = read_layouts(path)
         controls, unread = read_controls(path, layouts)
-        boxes = read_text_boxes(path, layouts)
+        boxes = read_text_boxes(path, layouts, pictures=True)
         checks = cell_checkboxes(layouts)
         notes = []
         blank_column_spans(document)
@@ -376,8 +435,12 @@ class DoclingAdapter:
             notes.append(CONTROLS_NOTE.format(count=sum(len(items) for items in controls.values())))
         if unread:
             notes.append(CONTROLS_UNREAD.format(count=unread))
-        if boxes:
-            notes.append(BOXES_NOTE.format(count=sum(len(cells) for cells in boxes.values())))
+        texts = sum(1 for cells in boxes.values() for text in cells.values() if PICTURE_MARKS.sub("", text).strip())
+        pictures = sum(len(PICTURE_MARKS.findall(text)) for cells in boxes.values() for text in cells.values())
+        if texts:
+            notes.append(BOXES_NOTE.format(count=texts))
+        if pictures:
+            notes.append(PICTURES_NOTE.format(count=pictures))
         excluded = {sheet: layout.excluded(policy, screened) for sheet, layout in layouts.items() if any(layout.excluded(policy, screened))}
         maps, dropped = {}, 0
         if excluded:
@@ -490,49 +553,30 @@ class DoclingAdapter:
                 warnings.extend(notes)
             if extension == "PDF":
                 empty = sorted(set(range(1, count + 1)) - _pages_with_content(result.document))
-                read, repeated, truncated = {}, [], set()
-                if empty and ocr.configured:
-                    for number, image in _render(path, empty):
-                        page_text = ocr.read(image)
-                        if page_text.repeated:
-                            repeated.append(number)
-                        if page_text.truncated:
-                            truncated.add(number)
-                        if page_text.text.strip():
-                            read[number] = page_text.text.strip()
-                    empty = [number for number in empty if number not in read]
                 describe = wants_description(self.settings, options)
-                described = {}  # 글자가 없는 쪽의 그림 설명(모델 생성)
-                if describe and empty and ocr.configured:
-                    for number, image in _render(path, empty):
-                        summary = ocr.describe(image)
-                        if summary:
-                            described[number] = f"_(이 쪽에서 글자를 찾지 못함)_\n\n{description_block(summary)}"
+                read, described, repeated, truncated = {}, {}, [], set()
+                if empty and ocr.configured:
+                    read, found, repeated, truncated = ocr_pages(ocr, path, empty, describe)
+                    empty = [number for number in empty if number not in read]
+                    # 글자가 없는 쪽의 그림 설명(모델 생성)
+                    described = {number: f"_(이 쪽에서 글자를 찾지 못함)_\n\n{description_block(summary)}" for number, summary in found.items()}
                 figures, skipped = {}, 0
                 if ocr.configured and markdown:
                     pictures = _big_pictures(result.document, set(read) | set(empty))
-                    budget = MAX_PICTURES
-                    for number, image in _render(path, sorted(pictures)):
-                        texts = []
-                        for left, top, right, bottom in pictures[number]:
-                            if budget <= 0:
-                                skipped += 1
-                                continue
-                            budget -= 1
-                            crop = image.crop((int(left * RENDER_SCALE), int(top * RENDER_SCALE),
-                                               int(right * RENDER_SCALE), int(bottom * RENDER_SCALE)))
-                            picture_text = ocr.read(crop)
-                            if picture_text.repeated:
-                                repeated.append(number)
-                            if picture_text.truncated:
-                                truncated.add(number)
-                            if picture_text.text.strip():
-                                texts.append(f"{PICTURE_LABEL}\n{picture_text.text.strip()}")
-                            summary = ocr.describe(crop) if describe else ""
-                            if summary:
-                                texts.append(description_block(summary))
-                        if texts:
-                            figures[number] = "\n\n".join(texts)
+                    found, skipped = ocr_pictures(ocr, path, pictures, describe)
+                    texts: dict[int, list[str]] = {}
+                    for number, _, kind, value in found:
+                        if kind == "describe":
+                            if value:
+                                texts.setdefault(number, []).append(description_block(value))
+                            continue
+                        if value.repeated:
+                            repeated.append(number)
+                        if value.truncated:
+                            truncated.add(number)
+                        if value.text.strip():
+                            texts.setdefault(number, []).append(f"{PICTURE_LABEL}\n{value.text.strip()}")
+                    figures = {number: "\n\n".join(parts) for number, parts in texts.items()}
                 if not markdown and not read and not described:
                     if truncated:
                         raise ParserError(THINKING_ONLY, code="parse_failed")

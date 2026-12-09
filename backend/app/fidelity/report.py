@@ -19,12 +19,48 @@ def _examples(counter: dict[str, int], limit: int = 6) -> str:
     return ", ".join(f"{ch}×{n}" for ch, n in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[:limit])
 
 
-def assess(inventory: dict, markdown: str, prepared: dict | None = None) -> tuple[str, list[ResultLocation], list[str], dict]:
-    """(보충한 결과, 보충 줄 위치, 경고, 보고서)"""
+_PICTURE_AT = re.compile(r"!([A-Z]{1,3}\d+)(?::[A-Z]{1,3}\d+)? 도형$")
+
+
+def place_picture_text(markdown: str, locations, items: list[dict]) -> tuple[str, set[int]]:
+    """통합문서 셀 위 그림의 OCR 글을 파서가 그 칸에 남긴 '[그림 A1]' 자리에 넣는다(같은 시트 줄에서 앞의 자리부터).
+    (바꾼 결과, 넣은 항목 번호). 자리가 없는 그림은 보충 추출로 간다."""
+    from app.xlsx_controls import PICTURE_MARK
+    sheets: dict[int, str] = {}
+    for location in locations or []:
+        sheet = location.get("sheet") if isinstance(location, dict) else location.sheet
+        start = location.get("start_line") if isinstance(location, dict) else location.start_line
+        end = location.get("end_line") if isinstance(location, dict) else location.end_line
+        for number in range(start, end + 1):
+            sheets.setdefault(number, sheet)
+    lines = markdown.split("\n")
+    placed: set[int] = set()
+    for index, item in enumerate(items):
+        found = _PICTURE_AT.search(item.get("location") or "")
+        if item["kind"] != "image_ocr" or not item.get("sheet") or not found:
+            continue
+        mark = PICTURE_MARK.format(cell=found.group(1))
+        number = next((n for n, line in enumerate(lines, start=1) if mark in line and sheets.get(n) == item["sheet"]), None)
+        if number is None:
+            continue
+        text = " / ".join(part.strip() for part in item["text"].splitlines() if part.strip())
+        if lines[number - 1].lstrip().startswith("|"):
+            text = text.replace("|", "\\|")
+        lines[number - 1] = lines[number - 1].replace(mark, f"[그림 OCR] {text}", 1)
+        placed.add(index)
+    return "\n".join(lines), placed
+
+
+def assess(inventory: dict, markdown: str, prepared: dict | None = None, result_locations=None) -> tuple[str, list[ResultLocation], list[str], dict]:
+    """(보충한 결과, 보충 줄 위치, 경고, 보고서). result_locations: 결과 줄의 원문 위치(통합문서 그림 OCR을 그 칸 자리에 넣는 데 쓴다)."""
+    items = inventory.get("items", [])
+    markdown, placed = place_picture_text(markdown, result_locations, items)
     compact_output = _compact(markdown)
     missing_items = []
     next_offset = {}
-    for item in inventory.get("items", []):
+    for index, item in enumerate(items):
+        if index in placed:
+            continue
         if item["kind"] in {"image_ocr", "image_description", "formula"}:
             missing_items.append(item)
             continue

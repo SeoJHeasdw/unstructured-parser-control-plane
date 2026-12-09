@@ -263,6 +263,39 @@ def test_symbol_font_glyphs_follow_word_font_slots_and_style_inheritance(tmp_pat
     assert lines[:6] == FONT_SLOT_LINES  # 자동 대조의 원본 글자도 파서 사본과 같은 규칙으로 읽는다
 
 
+def _with_parts(data: bytes, parts: dict[str, str]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(out, "w") as target:
+        for info in source.infolist():
+            target.writestr(info, source.read(info))
+        for name, text in parts.items():
+            target.writestr(name, text)
+    return out.getvalue()
+
+
+def test_table_bullet_codes_without_a_resolved_symbol_font_use_the_documents_symbol_font(tmp_path):
+    """표 칸의 글머리 기호(U+F09F·U+F0E0)가 실행 서식에 기호 글꼴 없이 들어 있다: Word 화면에서는 표 스타일 같은 다른 층의 기호 글꼴로 그린다.
+    스타일이 쓰는 기호 글꼴(없으면 글꼴 표)로 읽고, 기호가 하나로 정해지지 않으면 [기호]로 자리를 남긴다. 직접 정한 다른 글꼴이면 그대로."""
+    table_style = ('<w:style w:type="table" w:styleId="Check"><w:name w:val="Check"/><w:tblStylePr w:type="firstCol">'
+                   '<w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr></w:tblStylePr></w:style>')
+    rows = [[files.cell(files.para(files.run("\uf09f 첫 항목"))), files.cell("값")],
+            [files.cell(files.para(files.run("\uf0e0 화살표"))), files.cell("값")],
+            [files.cell(files.para(files.fonts_run("\uf0e0", 'w:ascii="Arial" w:hAnsi="Arial"'), files.run(" 직접 Arial"))), files.cell("값")]]
+    font_table = '<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:font w:name="Symbol"/><w:font w:name="Wingdings"/></w:fonts>'
+    styled = _with_parts(files.docx(files.table(rows, 2), styles=table_style), {"word/fontTable.xml": font_table})
+    plain = _with_parts(files.docx(files.table(rows[:2], 2)), {"word/fontTable.xml": font_table})
+    expected = {"styled": ["• 첫 항목", "→ 화살표", "\uf0e0 직접 Arial"], "plain": ["• 첫 항목", "[기호] 화살표"]}
+    for name, data in (("styled", styled), ("plain", plain)):
+        source = tmp_path / f"{name}.docx"
+        source.write_bytes(data)
+        prepare_copy(source, tmp_path / f"{name}-prepared.docx", "DOCX")
+        xml = _part((tmp_path / f"{name}-prepared.docx").read_bytes(), "word/document.xml")
+        cells = ["".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", cell)) for cell in re.findall(r"<w:tc>.*?</w:tc>", xml)][::2]
+        assert cells == expected[name]  # 스타일에 Wingdings만: →. 글꼴 표에 Symbol(◊)·Wingdings(→)가 함께면 정하지 않는다
+        lines = [line.text for line in read_source(source, "DOCX", Settings(runtime_dir=tmp_path)).units[0].lines]
+        assert all(cell in " ".join(lines) for cell in expected[name])  # 자동 대조의 원본 글자도 같은 규칙
+
+
 def test_display_copy_maps_only_symbol_glyphs_and_downloads_stay_original(client):
     data = _word_font_slots()
     doc = upload(client, "기호.docx", data).json()

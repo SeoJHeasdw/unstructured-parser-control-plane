@@ -114,6 +114,7 @@ _CHART_KIND = re.compile(r"^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|B
 MAX_IMAGE_SPOTS = 30
 PICTURE_LABEL = "[그림 속 글자]"
 SUPPLEMENT_OCR = "[그림 OCR"
+_PICTURE_PLACE = re.compile(r"\[그림 (?:OCR\]|[A-Z]{1,3}\d+\])")  # 통합문서 셀 위 그림 자리(xlsx_controls.PICTURE_MARK)·그 자리에 넣은 OCR 글
 DESCRIPTION_MARK = "[그림 설명"  # 모델이 만든 그림 설명: 원본 글자가 아니므로 숫자 대조에서 뺀다
 
 
@@ -1409,6 +1410,9 @@ class Verifier:
                     used.update(k for k, value in enumerate(result_cells) if value in choices)
                     if unit.sheet and target and located:
                         shifted.append((cell, None))
+                elif here and _PICTURE_PLACE.search(result_texts[position]) and any(choice and choice in here for choice in choices):
+                    matched += len(compact(cell["value"]))
+                    used.add(position)
                 elif here and not single and _appended(here, choices, row_values):
                     missing.append((cell, result_texts[position]))  # 제자리 칸에 원본 값 + 원본에 없는 글('온습도계' → '온습도계37.4', '1.25bar' → '1.25mbar')
                     used.add(position)
@@ -1471,7 +1475,7 @@ class Verifier:
             while column in skipped:
                 column += 1
             here, column = column, column + 1
-            if not value or k in used or grid.get((row, here)):
+            if not value or k in used or grid.get((row, here)) or _PICTURE_PLACE.match(result_texts[k]):
                 continue
             if any(value in choices for column_, choices in by_row.get(row, ())):
                 continue  # 같은 행 다른 칸의 값(열 밀림은 다른 지점이 짚는다)
