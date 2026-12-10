@@ -2,7 +2,7 @@
  * PPTX 원본을 브라우저에서 슬라이드로 다시 그리기 위한 모델. 원본 대조용 재현이며 PowerPoint와 똑같지는 않다.
  *
  * 읽는 것: 슬라이드 크기·순서·숨김, 도형 위치(그룹 좌표 변환 포함), 자리표시자의 위치·글자 크기 상속(레이아웃 → 마스터),
- * 글자(크기·굵게·기울임·밑줄·색·위첨자·글머리표·단계·정렬), 채우기·선 색(테마 색 포함), 그림, 표(병합), 차트·SmartArt 자리,
+ * 글자(크기·굵게·기울임·밑줄·색·위첨자·글머리표·단계·정렬·슬라이드 번호 필드), 채우기·선 색(테마 색 포함), 그림(SVG 포함), 표(병합), 차트·SmartArt 자리,
  * 배경, 레이아웃·마스터의 장식 도형, 발표자 메모.
  * 하지 않는 것: 매크로·하이퍼링크 실행, 애니메이션, 도형 효과(그림자·3D), 차트 그리기(제목과 저장된 계열 값만 글로), 자유형 도형의 정확한 윤곽.
  * 모든 글자는 React가 텍스트로 넣는다(HTML 주입 없음). 그림은 Blob URL로만 쓴다.
@@ -179,7 +179,8 @@ function fill(props: Element | null, theme: Theme): string | undefined {
 
 // ---------------------------------------------------------------- 글자 스타일 상속
 
-type Ctx = { pkg: Package; theme: Theme; part: string };
+/** slideNumber: 슬라이드 번호 필드(a:fld type="slidenum")에 넣을 번호(presentation.xml의 firstSlideNum부터) */
+type Ctx = { pkg: Package; theme: Theme; part: string; slideNumber: number };
 type Levels = (Element | null)[]; // 가까운 것부터: 도형 lstStyle → 레이아웃 → 마스터 자리표시자 → 마스터 txStyles → 기본
 
 const levelProps = (levels: Levels, level: number) => levels.map(list => kid(list, `lvl${level + 1}pPr`)).filter((el): el is Element => !!el);
@@ -222,8 +223,10 @@ function textBody(body: Element | null, levels: Levels, bodyPrs: (Element | null
       const props = [...(rPr ? [rPr] : []), ...defaults];
       const attr = (name: string) => pick(props, el => el.getAttribute(name) ?? undefined);
       const fillEl = pick(props, el => kid(el, 'solidFill') ?? undefined);
+      // 필드의 a:t는 저장할 때의 값이라 레이아웃·마스터에서는 '‹#›' 같은 자리 글자다
+      const slideNumber = child.localName === 'fld' && child.getAttribute('type') === 'slidenum';
       runs.push({
-        text: kid(child, 't')?.textContent ?? '',
+        text: slideNumber ? String(ctx.slideNumber) : kid(child, 't')?.textContent ?? '',
         size: num(attr('sz'), baseSize * 100) / 100 * scale,
         bold: bool(attr('b')) || undefined, italic: bool(attr('i')) || undefined,
         underline: (attr('u') && attr('u') !== 'none') || undefined, strike: (attr('strike') && attr('strike') !== 'noStrike') || undefined,
@@ -259,6 +262,18 @@ function textBody(body: Element | null, levels: Levels, bodyPrs: (Element | null
 }
 
 // ---------------------------------------------------------------- 도형
+
+/** SVG 그림(Office 2016 이후)은 a:blip 확장의 asvg:svgBlip에 있고, a:blip의 r:embed는 PNG 대체본이거나 비어 있다. */
+async function blipImage(ctx: Ctx, blip: Element | null): Promise<{ src?: string; unsupported?: string }> {
+  const svg = blip?.getElementsByTagNameNS('*', 'svgBlip')[0] ?? null;
+  let found: { src?: string; unsupported?: string } = { unsupported: '그림 연결 없음' };
+  for (const id of [relId(svg, 'embed'), relId(blip, 'embed')]) {
+    if (!id) continue;
+    found = await ctx.pkg.image(ctx.part, id);
+    if (found.src) return found;
+  }
+  return found;
+}
 
 type Transform = (box: Box) => Box;
 const identity: Transform = box => box;
@@ -374,7 +389,7 @@ async function walkOne(raw: Element, scope: Scope, transform: Transform) {
       scope.out.push({
         kind: 'shape', box: transform(box), name, geometry, connector: el.localName === 'cxnSp' || geometry.startsWith('line') || geometry.includes('Connector'),
         fill: fill(spPr, scope.ctx.theme) ?? refColor('fillRef'),
-        image: blip ? (await scope.ctx.pkg.image(scope.ctx.part, relId(blip, 'embed'))).src : undefined,
+        image: blip ? (await blipImage(scope.ctx, blip)).src : undefined,
         line: lineFill ?? refColor('lnRef'), lineWidth: num(ln?.getAttribute('w'), 12700),
         text: textBody(kid(el, 'txBody'), levels, found.map(t => path(t.sp, 'txBody', 'bodyPr')), scope.ctx, fontColor),
       });
@@ -389,7 +404,7 @@ async function walkOne(raw: Element, scope: Scope, transform: Transform) {
       const blipFill = kid(el, 'blipFill');
       const src = path(blipFill, 'srcRect');
       const crop = src ? (['l', 't', 'r', 'b'].map(side => num(src.getAttribute(side)) / 100000) as [number, number, number, number]) : undefined;
-      scope.out.push({ kind: 'picture', box: transform(box), name, ...(await scope.ctx.pkg.image(scope.ctx.part, relId(kid(blipFill, 'blip'), 'embed'))), crop });
+      scope.out.push({ kind: 'picture', box: transform(box), name, ...(await blipImage(scope.ctx, kid(blipFill, 'blip'))), crop });
       return;
     }
     if (el.localName === 'graphicFrame') {
@@ -458,7 +473,7 @@ async function background(doc: Document | null, ctx: Ctx): Promise<{ color?: str
   const bgPr = kid(bg, 'bgPr');
   if (bgPr) {
     const blip = path(bgPr, 'blipFill', 'blip');
-    if (blip) return { image: (await ctx.pkg.image(ctx.part, relId(blip, 'embed'))).src };
+    if (blip) return { image: (await blipImage(ctx, blip)).src };
     const value = fill(bgPr, ctx.theme);
     return value && value !== 'none' ? { color: value } : undefined;
   }
@@ -501,6 +516,7 @@ export async function readPptx(data: ArrayBuffer | Uint8Array, toUrl: (data: Uin
   const size = kid(root, 'sldSz');
   const width = num(size?.getAttribute('cx'), 12192000), height = num(size?.getAttribute('cy'), 6858000);
   const defaultStyle = kid(root, 'defaultTextStyle');
+  const firstNumber = num(root.getAttribute('firstSlideNum'), 1);
   const rels = await pkg.relsOf('ppt/presentation.xml');
   // 관계가 끊긴 슬라이드도 자리를 남긴다: 빼면 뒤 슬라이드 번호가 당겨져 파서·원본 글자의 슬라이드 번호와 어긋난다.
   const allParts = kids(kid(root, 'sldIdLst'), 'sldId').map(el => rels.get(relId(el, 'id') ?? '')?.target);
@@ -508,7 +524,7 @@ export async function readPptx(data: ArrayBuffer | Uint8Array, toUrl: (data: Uin
   const slides: Slide[] = [];
   for (const [index, part] of slideParts.entries()) {
     try {
-      const slide = part ? await drawSlide(pkg, part, index + 1, defaultStyle) : null;
+      const slide = part ? await drawSlide(pkg, part, index + 1, firstNumber + index, defaultStyle) : null;
       slides.push(slide ?? { number: index + 1, hidden: false, shapes: [], notes: '', layout: '', failed: true });
     } catch {
       // 슬라이드 하나를 그리지 못해도 나머지 슬라이드와 번호는 그대로 둔다.
@@ -518,7 +534,7 @@ export async function readPptx(data: ArrayBuffer | Uint8Array, toUrl: (data: Uin
   return { width, height, slides, urls: pkg.urls, total: allParts.length };
 }
 
-async function drawSlide(pkg: Package, part: string, number: number, defaultStyle: Element | null): Promise<Slide | null> {
+async function drawSlide(pkg: Package, part: string, number: number, slideNumber: number, defaultStyle: Element | null): Promise<Slide | null> {
   {
     const doc = await pkg.doc(part);
     if (!doc) return null;
@@ -539,17 +555,17 @@ async function drawSlide(pkg: Package, part: string, number: number, defaultStyl
     // 장식 도형(로고·띠): 마스터 → 레이아웃 → 슬라이드 순으로 쌓는다.
     if (showMaster(doc) && showMaster(layoutDoc) && masterDoc && masterPart) {
       const tree = path(masterDoc.documentElement, 'cSld', 'spTree');
-      if (tree) await walk(tree, { ...base, ctx: { pkg, theme, part: masterPart }, fromTemplate: true }, identity);
+      if (tree) await walk(tree, { ...base, ctx: { pkg, theme, part: masterPart, slideNumber }, fromTemplate: true }, identity);
     }
     if (showMaster(doc) && layoutDoc && layoutPart) {
       const tree = path(layoutDoc.documentElement, 'cSld', 'spTree');
-      if (tree) await walk(tree, { ...base, ctx: { pkg, theme, part: layoutPart }, fromTemplate: true }, identity);
+      if (tree) await walk(tree, { ...base, ctx: { pkg, theme, part: layoutPart, slideNumber }, fromTemplate: true }, identity);
     }
-    const ctx = { pkg, theme, part };
+    const ctx = { pkg, theme, part, slideNumber };
     const tree = path(doc.documentElement, 'cSld', 'spTree');
     if (tree) await walk(tree, { ...base, ctx, fromTemplate: false }, identity);
-    const bg = await background(doc, ctx) ?? (layoutPart ? await background(layoutDoc, { pkg, theme, part: layoutPart }) : undefined)
-      ?? (masterPart ? await background(masterDoc, { pkg, theme, part: masterPart }) : undefined);
+    const bg = await background(doc, ctx) ?? (layoutPart ? await background(layoutDoc, { ...ctx, part: layoutPart }) : undefined)
+      ?? (masterPart ? await background(masterDoc, { ...ctx, part: masterPart }) : undefined);
     return { number, hidden: doc.documentElement.getAttribute('show') === '0', background: bg?.color, backgroundImage: bg?.image,
       shapes: out, notes: await notesText(pkg, part), layout: path(layoutDoc?.documentElement, 'cSld')?.getAttribute('name') ?? '',
       skipped: skipped.count || undefined };

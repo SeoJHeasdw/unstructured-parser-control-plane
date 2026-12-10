@@ -187,6 +187,48 @@ describe('PPTX 부분 손상', () => {
   });
 });
 
+describe('PPTX 레이아웃의 쪽 번호와 SVG 그림', () => {
+  const ASVG = 'xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main"';
+  const svgPic = (name: string, embed: string) => `<p:pic><p:nvPicPr><p:cNvPr id="20" name="${name}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip${embed}><a:extLst>
+    <a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip ${ASVG} r:embed="rId3"/></a:ext></a:extLst></a:blip></p:blipFill><p:spPr>${xfrm(100000, 6300000, 800000, 300000)}</p:spPr></p:pic>`;
+
+  async function withFooter() {
+    const zip = await JSZip.loadAsync(await samplePptx());
+    zip.file('ppt/presentation.xml', (await zip.file('ppt/presentation.xml')!.async('string')).replace('<p:presentation ', '<p:presentation firstSlideNum="5" '));
+    // 자리표시자가 아닌 사용자 도형의 쪽 번호 필드와, PNG 대체본 없이 SVG만 든 로고(Office 2016 이후 저장본)
+    zip.file('ppt/slideLayouts/slideLayout1.xml', (await zip.file('ppt/slideLayouts/slideLayout1.xml')!.async('string')).replace('</p:spTree>',
+      `${sp('Rectangle 8', '<p:nvPr userDrawn="1"/>', xfrm(4300000, 6400000, 500000, 300000),
+        '<p:txBody><a:bodyPr/><a:p><a:pPr algn="ctr"/><a:fld id="{00000000-0000-0000-0000-000000000001}" type="slidenum"><a:rPr lang="ko-KR" sz="1000"/><a:t>‹#›</a:t></a:fld></a:p></p:txBody>')}
+      ${svgPic('SVG 로고', '')}${svgPic('SVG와 PNG', ' r:embed="rId2"')}</p:spTree>`));
+    zip.file('ppt/slideLayouts/_rels/slideLayout1.xml.rels', rels([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml'], ['rId2', 'image', '../media/logo.png'], ['rId3', 'image', '../media/logo.svg']]));
+    zip.file('ppt/media/logo.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 4"><path fill="#c00" d="M0 0h10v4H0z"/></svg>');
+    return zip.generateAsync({ type: 'arraybuffer' });
+  }
+
+  it('쪽 번호 필드는 저장된 자리 글자(‹#›) 대신 슬라이드 번호를 시작 번호부터 보인다', async () => {
+    const deck = await readPptx(await withFooter(), fakeUrl);
+    const numbers = deck.slides.map(slide => { const box = named(slide.shapes, 'Rectangle 8'); return box.kind === 'shape' ? box.text!.paras[0].runs.map(run => run.text).join('') : ''; });
+    expect(numbers).toEqual(['5', '6']);
+    expect(deck.slides.map(slide => slide.number)).toEqual([1, 2]); // 파서·원본 글자와 맞추는 순번은 그대로
+  });
+
+  it('SVG만 든 그림을 그리고, PNG 대체본이 함께 있으면 SVG를 쓴다', async () => {
+    const [slide] = (await readPptx(await withFooter(), fakeUrl)).slides;
+    const only = named(slide.shapes, 'SVG 로고'), both = named(slide.shapes, 'SVG와 PNG');
+    expect(only.kind === 'picture' && [only.src, only.unsupported]).toEqual(['blob:test/image/svg+xml', undefined]);
+    expect(both.kind === 'picture' && both.src).toBe('blob:test/image/svg+xml');
+  });
+
+  it('SVG 파일이 빠졌으면 PNG 대체본으로 그린다', async () => {
+    const zip = await JSZip.loadAsync(await withFooter());
+    zip.remove('ppt/media/logo.svg');
+    const [slide] = (await readPptx(await zip.generateAsync({ type: 'arraybuffer' }), fakeUrl)).slides;
+    const both = named(slide.shapes, 'SVG와 PNG'), only = named(slide.shapes, 'SVG 로고');
+    expect(both.kind === 'picture' && both.src).toBe('blob:test/image/png');
+    expect(only.kind === 'picture' && only.unsupported).toBe('그림 파일 없음');
+  });
+});
+
 describe('PPTX 표 칸 맞춤', () => {
   it('표 칸의 가운데 정렬(문단 algn)과 세로 가운데(tcPr anchor)를 원본 보기에 살린다', async () => {
     const zip = await JSZip.loadAsync(await samplePptx());
