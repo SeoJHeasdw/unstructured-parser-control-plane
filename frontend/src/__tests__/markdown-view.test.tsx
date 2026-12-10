@@ -216,4 +216,43 @@ describe('원문 대조 근거 버튼', () => {
     expect(screen.getAllByRole('button', { name: '슬라이드 4' })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: /원문 3쪽/ })).toBeNull();
   });
+
+  it('쪽·슬라이드는 묶음 위 머리줄에 달고(줄 글 뒤가 아니다), 셀 주소는 그 줄에 단다', async () => {
+    const user = userEvent.setup();
+    const seen: unknown[] = [];
+    const text = '설비 점검 계획\n\n본문\n\n| 항목 | 값 |\n|---|---|\n| 온도 | 1 |\n\n> 발표자 메모(슬라이드 1): 확인\n\n다음 슬라이드';
+    const locations = [{ start_line: 1, end_line: 3, page: 1 }, { start_line: 7, end_line: 7, page: null, sheet: 'Sheet1', row: 2, column: 2 },
+      { start_line: 9, end_line: 9, page: 1 }, { start_line: 11, end_line: 11, page: 2 }] as ResultLocation[];
+    render(<ReviewDesk mode="source" onMode={() => {}} canCompare={false} original={<p>원본</p>} summary={null}
+      sourcePane={{ text, locations, meta: null, pageUnit: 'slide' }} onLocation={location => seen.push(location)} />);
+    // 위치 없는 줄을 지나 같은 슬라이드가 이어지면(발표자 메모) 머리줄을 다시 달지 않는다
+    expect(Array.from(document.querySelectorAll('.source-place')).map(row => row.textContent)).toEqual(['슬라이드 1', '슬라이드 2']);
+    const place = document.querySelector('.source-place')!;
+    expect(place.nextElementSibling?.querySelector('small')?.textContent).toBe('1');
+    expect(within(place as HTMLElement).getByRole('button', { name: '슬라이드 1' })).toBeTruthy();
+    expect(document.querySelector('.source-line')?.querySelector('.evidence-link')).toBeNull();
+    expect(document.querySelectorAll('.source-line').length).toBe(text.split('\n').length); // 머리줄은 결과 줄이 아니다
+    expect(document.querySelectorAll('.source-line')[6].querySelector('.evidence-link')?.getAttribute('aria-label')).toBe('Sheet1!B2');
+    await user.click(screen.getByRole('button', { name: '슬라이드 1' }));
+    expect(seen).toEqual([{ page: 1, sheet: null }]);
+  });
+});
+
+describe('읽기 보기의 문자 참조', () => {
+  it('&gt;·&lt;·&amp;·숫자 참조를 글자로 보이고, 코드와 Markdown 원문은 저장된 글자 그대로다', async () => {
+    expect(parseInline('점검 계획  &gt;  3.1 설비 &amp;gt; &#x2265;5 &#169; &#0; &copy;').map(span => span.text).join(''))
+      .toBe('점검 계획  >  3.1 설비 &gt; ≥5 © &#0; &copy;');
+    expect(parseInline('`a &lt; b`')[0]).toEqual({ text: 'a &lt; b', code: true });
+    const user = userEvent.setup();
+    const text = '계획 &gt; 설비 &lt;초안&gt;\n\n| 구분 | R&amp;D |\n|---|---|\n| 값 | &lt;5 |';
+    render(<ReviewDesk mode="source" onMode={() => {}} canCompare={false} original={<p>원본</p>} summary={null}
+      sourcePane={{ text, locations: [], meta: null }} onLocation={() => {}} />);
+    const lineAt = (n: number) => document.querySelectorAll('.source-line')[n - 1];
+    expect(lineAt(1).textContent).toBe('1계획 > 설비 <초안>');
+    expect(Array.from(lineAt(3).querySelectorAll('.source-cells > span')).map(cell => cell.textContent)).toEqual(['구분', 'R&D']);
+    expect(Array.from(lineAt(5).querySelectorAll('.source-cells > span')).map(cell => cell.textContent)).toEqual(['값', '<5']);
+    expect(document.querySelector('script, b, img')).toBeNull(); // 글자로만 바꾼다
+    await user.click(screen.getByRole('radio', { name: 'Markdown 원문' }));
+    expect(lineAt(1).textContent).toBe('1계획 &gt; 설비 &lt;초안&gt;');
+  });
 });

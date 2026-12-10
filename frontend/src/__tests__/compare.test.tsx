@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CompareView } from '../CompareView';
 import { useState } from 'react';
 import type { LiveDoc } from '../api/live';
-import { DocumentRuns } from '../compare/LiveCompare';
+import { DocumentRuns, RunNotes } from '../compare/LiveCompare';
 import { alignResults, highlightParts } from '../compare/diff';
 import { ResultReview } from '../compare/ResultReview';
 import sample from '../../../mock-data/data.json';
@@ -152,5 +152,22 @@ describe('파싱 차이', () => {
     await user.click(screen.getByRole('button', { name: '원문 2쪽' }));
     expect(onLocation).toHaveBeenCalledWith({ location: { page: 2, sheet: null }, side: 'left', line: 1 });
     expect(screen.getByRole('button', { name: '원문 2쪽' })).toBeTruthy();
+  });
+});
+
+describe('실행의 경고·안내', () => {
+  it('한 줄(건수와 첫 경고)로 접고, 펼치면 전부 보인다. 없으면 아무것도 그리지 않는다', async () => {
+    const user = userEvent.setup();
+    const notes = ['발표자 메모 16개를 슬라이드 내용 끝에 붙였습니다.', '그림 3개 중 글자 없는 그림 2개', 'OCR 미적용'];
+    const { container, rerender } = render(<RunNotes notes={notes} />);
+    const details = container.querySelector('details')!;
+    expect(details.open).toBe(false);
+    expect(within(details.querySelector('summary')!).getByText(notes[0])).toBeTruthy();
+    expect(details.querySelector('summary')!.textContent).toBe(`경고·안내 3건${notes[0]}`);
+    await user.click(details.querySelector('summary')!);
+    expect(details.open).toBe(true);
+    expect(Array.from(details.querySelectorAll('li')).map(item => item.textContent)).toEqual(notes);
+    rerender(<RunNotes notes={[]} />);
+    expect(container.innerHTML).toBe('');
   });
 });

@@ -156,8 +156,21 @@ export type Span = { text: string; bold?: boolean; italic?: boolean; code?: bool
 
 const INLINE = /(`+)([\s\S]*?)\1|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~|\*([^*\s][^*]*?)\*|(?<![\w\\])_([^_\s][^_]*?)_(?!\w)|\[([^\]]+)\]\(([^)\s]+)\)/g;
 const ESCAPE = /\\([\\`*_{}[\]()#+\-.!|<>~])/g;
+// Docling은 본문의 <, >, &를 &lt; &gt; &amp;로 써서 Markdown 원문에 문자 참조가 남는다.
+const ENTITY = /&(#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|amp|lt|gt|quot|apos|nbsp);/g;
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
 
-/** 읽기 보기에 보이는 글: 굵게·기울임 표시와 이스케이프를 걷는다(찾기가 화면에 보이는 글로 찾는다). */
+/** HTML 문자 참조를 글자로 바꾼다(한 번만: '&amp;gt;'는 '&gt;'). 글로만 바꾸며 HTML로 해석하지 않는다. */
+export function decodeEntities(text: string) {
+  if (!text.includes('&')) return text;
+  return text.replace(ENTITY, (whole, name: string) => {
+    if (name[0] !== '#') return NAMED[name];
+    const code = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+    return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : whole;
+  });
+}
+
+/** 읽기 보기에 보이는 글: 굵게·기울임 표시와 이스케이프를 걷고 문자 참조를 글자로 바꾼다(찾기가 화면에 보이는 글로 찾는다). */
 export const inlineText = (text: string) => parseInline(text).map(span => span.text).join('');
 
 /** 굵게·기울임·코드·취소선·링크만 알아본다. 링크는 주소를 보여 줄 뿐 열지 않는다. */
@@ -165,7 +178,7 @@ export function parseInline(text: string, inherited: Omit<Span, 'text'> = {}): S
   const spans: Span[] = [];
   let last = 0;
   const push = (value: string, style: Omit<Span, 'text'> = {}) => {
-    if (value) spans.push({ text: style.code ? value : value.replace(ESCAPE, '$1'), ...inherited, ...style });
+    if (value) spans.push({ text: style.code ? value : decodeEntities(value.replace(ESCAPE, '$1')), ...inherited, ...style });
   };
   for (const match of text.matchAll(INLINE)) {
     const index = match.index ?? 0;

@@ -229,7 +229,7 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
           <div className="source-lines" ref={viewport} tabIndex={0} aria-label="추출 본문">
           {sourceStatus}
           {!sourceStatus && !output.length && <p>표시할 추출 텍스트가 없습니다.</p>}
-          {(() => { let previous = new Set<string>(); return output.slice(shownPage * 120, (shownPage + 1) * 120).map((value, i) => {
+          {(() => { let previous = new Set<string>(), lastPlace = ''; return output.slice(shownPage * 120, (shownPage + 1) * 120).map((value, i) => {
             const number = shownPage * 120 + i + 1;
             const locations = sourcePane?.locations?.filter(l => l.start_line <= number && l.end_line >= number) ?? [];
             const origins = new Map<string, ReviewLocation>();
@@ -240,10 +240,15 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
                 origins.set(l.sheet + '!' + cell, {page:null, sheet:l.sheet, cell});
               }
             }
-            // 같은 위치가 여러 줄에 걸치면(PPTX 슬라이드, PDF 쪽) 그 묶음의 첫 줄에만 근거 버튼을 단다.
-            const labels = new Set(origins.keys());
-            const shown = Array.from(origins).filter(([label]) => !previous.has(label));
-            previous = labels;
+            // 쪽·슬라이드는 바뀔 때만 묶음 위 머리줄로 단다(위치 없는 빈 줄을 지나도 같은 쪽이면 다시 달지 않는다).
+            // 셀 주소는 같은 주소가 이어지는 줄의 첫 줄에 단다.
+            const pages = Array.from(origins).filter(([, loc]) => loc.page);
+            const placeKey = pages.map(([label]) => label).join('\n');
+            const places = placeKey && placeKey !== lastPlace ? pages : [];
+            if (placeKey) lastPlace = placeKey;
+            const cells = Array.from(origins).filter(([, loc]) => !loc.page);
+            const shown = cells.filter(([label]) => !previous.has(label));
+            previous = new Set(cells.map(([label]) => label));
             const kind = kinds.get(number);
             const table = kind && (kind.role === 'head' || kind.role === 'rule' || kind.role === 'row') ? kind : undefined;
             const heading = kind?.role === 'heading' ? kind : null;
@@ -259,8 +264,10 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
               : quote ? <span className="source-quote">{inline(quote.text)}</span>
               : textMode === 'read' && /^\s*<!--\s*image\s*-->\s*$/.test(value) ? <span className="source-figure">그림 자리 · 그림 안 글자 없음</span>
               : value ? textMode === 'read' && kind?.role !== 'code' ? inline(value) : mark(value) : ' ';
-            return <div className={'source-line' + (table ? table.role === 'rule' ? ' is-table is-rule' : ' is-table' : '') + (!value.trim() && !table ? ' is-blank' : '') + (lit(number) ? ' is-evidence' : '')} key={number}><small aria-hidden="true">{number}</small><div>{body}
+            const line = <div className={'source-line' + (table ? table.role === 'rule' ? ' is-table is-rule' : ' is-table' : '') + (!value.trim() && !table ? ' is-blank' : '') + (lit(number) ? ' is-evidence' : '')} key={number}><small aria-hidden="true">{number}</small><div>{body}
               {!table && shown.map(([label, loc]) => <button className="evidence-link" key={label} onClick={() => reveal(loc, number)}><LocateFixed size={14}/>{label}</button>)}</div></div>;
+            return places.length ? [<div className="source-place" key={`place-${number}`}>{places.map(([label, loc]) =>
+              <button className="evidence-link" key={label} data-tip="원본에서 이 자리 보기" onClick={() => reveal(loc, number)}><LocateFixed size={13}/>{label}</button>)}</div>, line] : line;
           }); })()}</div>
           {!sourceStatus && !sourcePane?.locations?.length && <p className="reader-foot">원문 위치 미기록 · 원본에서 직접 확인하세요.</p>}
           {pageCount > 1 && <div className="compare-pages"><button disabled={!shownPage} onClick={() => setPage(shownPage - 1)}>이전</button><span>{shownPage+1} / {pageCount}</span><button disabled={shownPage >= pageCount-1} onClick={() => setPage(shownPage + 1)}>다음</button></div>}

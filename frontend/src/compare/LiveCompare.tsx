@@ -140,8 +140,17 @@ function runPane(run: StoredParseRun | undefined, doc: LiveDoc): ResultPane | un
   return { text: run.markdown, locations: run.locations, pageUnit: doc.format === 'PPTX' ? 'slide' : 'page', meta: <div className="compare-run-meta">
     <p>{desc}</p>
     {run.is_latest && doc.status !== 'completed' && <p className="compare-warning">이전 성공 결과 · 현재 작업 결과 아님</p>}
-    {run.warnings.map(warning => <p key={warning} className="compare-warning">{warning}</p>)}
+    <RunNotes notes={run.warnings} />
   </div> };
+}
+
+/** 실행의 경고·안내는 한 줄(건수와 첫 경고)로 접어 결과 칸 높이를 지키고, 펼치면 전부 보인다. */
+export function RunNotes({ notes }: { notes: string[] }) {
+  if (!notes.length) return null;
+  return <details className="compare-run-notes">
+    <summary>경고·안내 {notes.length}건<span>{notes[0]}</span></summary>
+    <ul>{notes.map((note, index) => <li key={index}>{note}</li>)}</ul>
+  </details>;
 }
 
 // 브라우저가 그리지 못하는 그림(TIFF)은 서버가 프레임을 PNG로 그린다(EXIF 방향 적용, 여러 쪽 넘김).
