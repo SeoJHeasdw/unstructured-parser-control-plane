@@ -1,5 +1,6 @@
 """Local storage and single-worker processing orchestration."""
 from collections import OrderedDict
+from dataclasses import dataclass
 import hashlib
 import io
 import json
@@ -89,6 +90,15 @@ def check_options(fmt: str, options: dict) -> None:
             raise Conflict(f"알 수 없는 파싱 옵션입니다: {key}")
 
 
+@dataclass(frozen=True)
+class RunPlan:
+    """접수할 때 한 번 정한 실행 조건. 대기하는 동안 파싱 설정을 바꿔도 이 실행은 접수한 때의 값으로 파싱한다.
+    explicit: 사용자가 이 문서에 고른 값(실행의 options), options: 파서에 넘길 값, policies: 이 실행이 쓰는 파싱 설정(evidence.policies)."""
+    explicit: dict | None
+    options: dict
+    policies: dict
+
+
 def source_dialect(fmt: str, evidence: dict | None) -> dict | None:
     """그 실행을 만든 조건(인코딩·구분자·숨긴 칸·파싱 설정)대로 원본 글자를 읽을 조건."""
     evidence = evidence or {}
@@ -118,8 +128,8 @@ class DocumentService:
         self._sources: OrderedDict[tuple, SourceText] = OrderedDict()
         # 자동 대조는 한 번에 하나: 같은 실행의 중복 계산과 PDF 네이티브 라이브러리 동시 호출을 막는다.
         self._qc_lock = threading.Lock()
-        # run_id → 사용자가 지정한 원천 계약
-        self._run_options: dict[str, dict] = {}
+        # run_id → 접수할 때 정한 실행 조건(RunPlan). process가 꺼내 쓰고, 처리하지 못한 실행은 지운다.
+        self._run_plans: dict[str, RunPlan] = {}
         self.policies = parse_policy.PolicyStore(settings.runtime_dir, {
             "xlsx_hidden": settings.xlsx_hidden, "image_description": "on" if settings.image_description else "off"})
         self._reverifier: threading.Thread | None = None
@@ -214,6 +224,7 @@ class DocumentService:
         state["state"] = "done"
 
     def _mark_interrupted(self, doc_id: str, run_id: str) -> None:
+        self._run_plans.pop(run_id, None)
         doc = self.repo.get(doc_id)
         if doc:
             self.repo.finish(doc_id, run_id, status="failed", parser=doc.get("parser"), parser_version=None, result_file=None, error="서버 종료로 대기 중인 처리가 중단되었습니다. 다시 실행해 주세요.", error_code="interrupted")
@@ -313,20 +324,29 @@ class DocumentService:
                 continue
         return None
 
-    def begin(self, doc_id: str) -> tuple[dict, str]:
+    def plan(self, fmt: str, options: dict | None = None) -> RunPlan:
+        """실행 조건을 지금 정한다: 문서별로 고른 값 > 파싱 설정 화면 저장값 > .env > 추천 기본값. 형식에 맞지 않는 옵션은 Conflict."""
+        explicit = {key: value for key, value in (options or {}).items() if value not in (None, "")}
+        check_options(fmt, explicit)
+        resolved, applied = self.policies.effective(fmt, explicit)
+        return RunPlan(explicit or None, resolved, applied)
+
+    def begin(self, doc_id: str, options: dict | None = None, *, plan: RunPlan | None = None) -> tuple[dict, str]:
+        """처리를 접수한다(문서를 processing으로). 실행 조건은 여기서 정해 process가 그대로 쓴다."""
         doc = self.get(doc_id)
+        plan = plan or self.plan(doc["format"], options)
         run_id = uuid4().hex
         if not self.repo.claim(doc_id, run_id, self.parsers.parser_name(doc["format"])):
             raise Conflict("이미 처리 중인 문서입니다.")
+        self._run_plans[run_id] = plan
         return self.get(doc_id), run_id
 
     def enqueue(self, doc_id: str, options: dict | None = None) -> dict:
-        """options: 사용자가 지정한 원천 계약(텍스트·CSV의 encoding, csv_delimiter)과 파싱 옵션
-        (통합문서의 xlsx_hidden: exclude·include, 그림이 있는 형식의 image_description: on·off)."""
+        """options: 사용자가 지정한 원천 계약(텍스트·CSV의 encoding, csv_delimiter)과 파싱 옵션(app/parse_policy.py 항목).
+        파싱 설정은 접수할 때 정해진다: 대기 중에 설정 화면에서 바꿔도 이미 접수한 처리는 바뀌지 않는다."""
         with self._admission_lock:
             doc = self.get(doc_id)
-            options = {key: value for key, value in (options or {}).items() if value not in (None, "")}
-            check_options(doc["format"], options)
+            plan = self.plan(doc["format"], options)
             if doc["status"] == "processing":
                 raise Conflict("이미 처리 중인 문서입니다.")
             if self._stopping.is_set() or not self._worker or not self._worker.is_alive():
@@ -335,12 +355,11 @@ class DocumentService:
             if self._jobs.full():
                 self.repo.record_event(doc_id, doc["status"], "처리 대기열이 가득 차 요청을 접수하지 못했습니다.")
                 raise QueueUnavailable("처리 대기열이 가득 찼습니다. 잠시 후 다시 시도해 주세요.")
-            processing_doc, run_id = self.begin(doc_id)
-            if options:
-                self._run_options[run_id] = options
+            processing_doc, run_id = self.begin(doc_id, plan=plan)
             try:
                 self._jobs.put_nowait((doc_id, run_id))
             except Full:
+                self._run_plans.pop(run_id, None)
                 self.repo.finish(doc_id, run_id, status="failed", parser=processing_doc.get("parser"), parser_version=None, result_file=None, error="처리 대기열이 가득 차 요청을 접수하지 못했습니다.", error_code="queue_full")
                 raise QueueUnavailable("처리 대기열이 가득 찼습니다. 잠시 후 다시 시도해 주세요.")
             return processing_doc
@@ -348,8 +367,8 @@ class DocumentService:
     def process(self, doc_id: str, run_id: str) -> None:
         result_path = None
         temp_path = None
-        explicit = self._run_options.pop(run_id, None)
-        options = explicit
+        plan = self._run_plans.pop(run_id, None)
+        explicit = plan.explicit if plan else None
         committed = False
         try:
             doc = self.get(doc_id)
@@ -358,7 +377,9 @@ class DocumentService:
                 raise ParserError("저장된 파일 경로를 확인할 수 없습니다.")
             path = self.settings.uploads / source_name
             extension = doc["format"]
-            options, applied = self.policies.effective(extension, explicit)
+            if plan is None:  # begin을 거치지 않은 실행 ID: 지금 값으로 정한다
+                plan = self.plan(extension)
+            options, applied = plan.options, plan.policies
             if self.parsers.parser_name(extension) is None:
                 from app.structure import FAMILY
                 if extension in FAMILY:
