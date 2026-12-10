@@ -281,14 +281,16 @@ stateDiagram-v2
 |---|---|
 | 원본 파일 | `runtime/uploads/{id}.{소문자 확장자}`. 확장자 없으면 `{id}`. 업로드 중에는 `{id}.part`를 사용 |
 | 문서·이벤트 | `runtime/documents.sqlite3`의 `documents`, `document_events` |
-| 성공 결과 | `runtime/results/{id}-{run_id}.md`. DB의 `result_file`은 마지막 성공 결과를 가리키고, `parse_runs`는 비교할 성공 실행의 메타데이터를 보관 |
+| 성공 결과 | `runtime/results/{id}-{run_id}.md`(실행마다 다른 이름). DB의 `latest_success_run_id`가 마지막 성공 실행을 가리키고(2026-12-10, 예전 코드와의 호환으로 `result_file`도 함께 씀), `parse_runs`는 성공 실행마다 메타데이터와 결과 저장 키 `result_key`를 보관 |
 | 서버 잠금 | `runtime/server.lock`. 같은 런타임 디렉터리를 쓰는 중복 서버를 막음 |
 | 파싱용 사본 | `runtime/work/docops-prep-*/prepared.{확장자}`. 처리 중에만 존재하고, 비정상 종료로 남은 것은 다음 시작 때 잠금을 얻은 뒤 지운다 |
 | 구조 분석·에이전트·청킹 평가 | `runtime/structure/{id}.json`, `runtime/agent/`(호출 기록·묶음·원본 경로 대응), `runtime/retrieval/`(평가 실행·질문·임베딩 캐시) |
 | 모델 연결 설정 | `runtime/settings/connections.json`(0600). `reset`이 지우지 않는다 |
 | 파싱 설정 | `runtime/settings/parsing.json`(2026-12-08, 화면에서 저장한 기본값). `reset`이 지우지 않는다 |
 
-`documents`에는 현재 상태·선택 파서 외에 마지막 성공 결과용 `result_file`, `result_parser`, `result_parser_version`, `result_warnings`와 실패 사유 `error_code`가 있다. `parse_runs`에는 실행별 `fidelity`(JSON)가 있다. 기존 DB에 없는 컬럼은 시작 시 추가·보완한다. 이미 예전 코드에서 포인터가 사라진 결과를 자동 발견해 복원하는 기능은 없다.
+`documents`에는 현재 상태·선택 파서 외에 마지막 성공 결과용 `latest_success_run_id`, `result_file`, `result_parser`, `result_parser_version`, `result_warnings`와 실패 사유 `error_code`가 있다. `run_id`는 처리 중인 시도이고 끝나면 비운다. `parse_runs`에는 실행별 `fidelity`(JSON)와 `result_key`가 있다. 기존 DB에 없는 컬럼은 시작 시 추가·보완한다.
+
+**최신 성공 실행 포인터**(2026-12-10): 성공은 실행 소유권을 확인하는 한 트랜잭션에서 `result_file`·실행 이력(`result_key` 포함)·`latest_success_run_id`·자동 대조 대기를 함께 쓴다. 처리 중·실패·재시작·늦게 끝난 이전 실행은 포인터를 바꾸지 못한다. 포인터는 SQLite 트리거로 그 문서의 성공 실행(`parse_runs` 행)만 가리킨다. 서버를 시작할 때 포인터가 없거나 `result_file`과 어긋난 문서만 `result_file`이 가리키는 실행·성공 이력·실제 결과 파일과 대조해 채운다(`repository.reconcile_latest`). 완료 시각으로 추측하지 않고, 이미 맞는 행은 다시 쓰지 않는다. 확인하지 못한 문서는 포인터를 비우고 사유별로 센다: 파일 없음 `missing_file`, 예전 이름 `legacy_name`, 다른 문서의 실행 `foreign_run`, 실행 이력 없음 `no_run`. 이런 문서는 전처럼 결과 파일 이름으로 읽는다. 읽기는 포인터가 먼저이고, 없으면 확인된 이름 규칙(`repository.LATEST_RUN`)을 쓴다. 그래서 문서함 판정·본문·실행 이력·자동 대조·검수 요청의 최신 실행 여부가 이관 전과 같다. 예전 실행 파일로 돌아가도 같은 DB를 쓸 수 있다(예전 코드는 포인터를 쓰지 않아 트리거에 걸리지 않는다). 다시 올라오면 그 사이 예전 코드가 기록한 성공을 포인터로 옮긴다. `result_file` 열과 이름 규칙 읽기를 없애는 일은 따로 한다.
 
 성공적인 재처리 후 이전 `.md` 파일이 디스크에 남을 수 있지만, 이전 버전 조회·복구 API나 보존 정책은 없다. 파일·DB·결과는 계속 남고 문서별 삭제 UI/API도 없다. 전체를 지우는 방법은 서버를 끈 상태에서 사용자가 실행하는 `reset`(`scripts/console.py`의 `RESET_ITEMS`)뿐이다. 지울 항목을 `runtime/.reset-*`로 먼저 옮기고, 하나라도 옮기지 못하면 모두 되돌린 뒤 멈춘다. 옮긴 뒤 다 지우지 못한 `.reset-*`는 다음 reset이 지운다. 서버는 이 폴더를 읽지 않는다. 직접 데이터를 지우거나 이동하면 DB 포인터가 가리키는 파일이 사라질 수 있다. 고객 문서와 결과는 민감할 수 있으므로 확인된 보관·삭제 정책이 마련되기 전까지 사용자가 선택한 로컬 프로토타입 데이터로 취급한다.
 

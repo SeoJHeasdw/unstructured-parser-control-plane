@@ -1,5 +1,6 @@
 """SQLite document records and atomic lifecycle transitions."""
 import base64
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 import json
@@ -12,6 +13,24 @@ from typing import Any
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+RESULT_NAME = re.compile(r"^[0-9a-f]{32}-[0-9a-f]{32}\.md$")
+
+
+def result_name(doc_id: str, run_id: str) -> str:
+    """성공 실행의 결과 Markdown 이름(results 폴더 안). 실행마다 다르다."""
+    return f"{doc_id}-{run_id}.md"
+
+
+# 결과 파일 이름이 가리키는 실행: '{문서 ID}-{실행 ID}.md'이고 실행 ID가 16진수일 때만.
+_NAMED_RUN = ("CASE WHEN length(d.result_file) = 68 AND d.result_file = d.id || '-' || substr(d.result_file, 34, 32) || '.md' "
+              "AND substr(d.result_file, 34, 32) NOT GLOB '*[^0-9a-f]*' THEN substr(d.result_file, 34, 32) END")
+# 문서의 최신 성공 실행. 포인터가 없으면(이관 전, 시작 때 결과를 확인하지 못한 문서) 결과 파일 이름으로 읽는다.
+LATEST_RUN = f"COALESCE(d.latest_success_run_id, {_NAMED_RUN})"
+# 실행의 결과 저장 키. 키가 없는 예전 실행은 이름 규칙으로 읽는다.
+_RUN_KEY = "COALESCE(r.result_key, r.document_id || '-' || r.run_id || '.md')"
+
 
 class DocumentRepository:
     def __init__(self, database: Path):
@@ -112,6 +131,18 @@ class DocumentRepository:
                 if column not in run_columns:
                     # evidence: 판정 근거(CSV 인코딩·구분자·열 수 등), options: 사용자가 지정한 원천 계약(구분자·인코딩)
                     conn.execute(f"ALTER TABLE parse_runs ADD COLUMN {column} TEXT")
+            if "result_key" not in run_columns:
+                conn.execute("ALTER TABLE parse_runs ADD COLUMN result_key TEXT")
+            if "latest_success_run_id" not in columns:
+                conn.execute("ALTER TABLE documents ADD COLUMN latest_success_run_id TEXT")
+            # 최신 성공 실행 포인터는 그 문서의 성공 실행(parse_runs 행)만 가리킨다.
+            conn.execute("""CREATE TRIGGER IF NOT EXISTS documents_latest_success_insert BEFORE INSERT ON documents
+                WHEN NEW.latest_success_run_id IS NOT NULL
+                BEGIN SELECT RAISE(ABORT, 'latest_success_run_id: 새 문서에는 성공 실행이 없습니다'); END""")
+            conn.execute("""CREATE TRIGGER IF NOT EXISTS documents_latest_success_update BEFORE UPDATE OF latest_success_run_id ON documents
+                WHEN NEW.latest_success_run_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM parse_runs WHERE document_id = NEW.id AND run_id = NEW.latest_success_run_id)
+                BEGIN SELECT RAISE(ABORT, 'latest_success_run_id: 이 문서의 성공 실행이 아닙니다'); END""")
             if "settled" not in {row[1] for row in conn.execute("PRAGMA table_info(qc_runs)")}:
                 conn.execute("ALTER TABLE qc_runs ADD COLUMN settled TEXT")
             review_columns = {row[1] for row in conn.execute("PRAGMA table_info(review_requests)")}
@@ -125,7 +156,7 @@ class DocumentRepository:
             conn.execute("UPDATE documents SET result_warnings=? WHERE result_file IS NOT NULL AND result_warnings IS NULL AND format='PDF'", (json.dumps(["OCR 미적용: 스캔·이미지 페이지 내용 누락 가능"], ensure_ascii=False),))
             conn.execute("UPDATE documents SET result_warnings='[]' WHERE result_file IS NOT NULL AND result_warnings IS NULL")
             # Legacy metadata identifies only the last successful artifact.
-            conn.execute("""
+            conn.execute(f"""
                 INSERT OR IGNORE INTO parse_runs (document_id, run_id, completed_at, parser, parser_version, ocr_enabled, warnings, locations)
                 SELECT d.id, substr(d.result_file, 34, 32),
                     COALESCE((SELECT e.created_at FROM document_events e
@@ -133,9 +164,7 @@ class DocumentRepository:
                         CASE WHEN d.status='completed' THEN d.updated_at END),
                     d.result_parser, d.result_parser_version, NULL, d.result_warnings, '[]'
                 FROM documents d
-                WHERE length(d.result_file)=68
-                    AND d.result_file=d.id || '-' || substr(d.result_file, 34, 32) || '.md'
-                    AND substr(d.result_file, 34, 32) NOT GLOB '*[^0-9a-f]*'
+                WHERE ({_NAMED_RUN}) IS NOT NULL
             """)
 
     @staticmethod
@@ -152,8 +181,9 @@ class DocumentRepository:
         return self.get(doc_id)  # type: ignore[return-value]
 
     def get(self, doc_id: str) -> dict[str, Any] | None:
+        """문서 행과 최신 성공 실행(latest_run, 없으면 None)."""
         with self.connect() as conn:
-            row = conn.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()
+            row = conn.execute(f"SELECT d.*, {LATEST_RUN} AS latest_run FROM documents d WHERE d.id=?", (doc_id,)).fetchone()
             return dict(row) if row else None
 
     def list_all(self) -> list[dict[str, Any]]:
@@ -253,11 +283,12 @@ class DocumentRepository:
                 warnings_json = json.dumps(warnings or [], ensure_ascii=False)
                 changed = conn.execute("UPDATE documents SET status=?, updated_at=?, parser=?, parser_version=?, result_file=?, result_parser=?, result_parser_version=?, result_warnings=?, error=NULL, error_code=NULL, run_id=NULL WHERE id=? AND status='processing' AND run_id=?", (status, timestamp, parser, parser_version, result_file, parser, parser_version, warnings_json, doc_id, run_id)).rowcount
                 if changed:
-                    conn.execute("INSERT INTO parse_runs (document_id, run_id, completed_at, parser, parser_version, ocr_enabled, warnings, locations, duration_ms, fidelity, evidence, options) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    conn.execute("INSERT INTO parse_runs (document_id, run_id, completed_at, parser, parser_version, ocr_enabled, warnings, locations, duration_ms, fidelity, evidence, options, result_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (doc_id, run_id, timestamp, parser, parser_version, ocr_enabled, warnings_json, json.dumps(locations or [], ensure_ascii=False), duration_ms,
                          json.dumps(fidelity, ensure_ascii=False) if fidelity is not None else None,
                          json.dumps(evidence, ensure_ascii=False) if evidence is not None else None,
-                         json.dumps(options, ensure_ascii=False) if options else None))
+                         json.dumps(options, ensure_ascii=False) if options else None, result_file))
+                    conn.execute("UPDATE documents SET latest_success_run_id=? WHERE id=?", (run_id, doc_id))
                     if qc_version:
                         # 성공 실행과 같은 트랜잭션에서 자동 대조 대기를 등록한다: 결과를 확정한 뒤 작업자가 죽어도 '미평가'가 남는다.
                         conn.execute("INSERT OR IGNORE INTO qc_runs (document_id, run_id, rule_version, state, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)",
@@ -271,19 +302,19 @@ class DocumentRepository:
 
     def parse_runs(self, doc_id: str) -> list[dict[str, Any]]:
         with self.connect() as conn:
-            return [dict(row) for row in conn.execute("""
+            return [dict(row) for row in conn.execute(f"""
                 SELECT r.run_id, r.completed_at, r.parser, r.parser_version, r.ocr_enabled, r.duration_ms,
-                    COALESCE(d.result_file=d.id || '-' || r.run_id || '.md', 0) AS is_latest
+                    COALESCE(r.run_id = {LATEST_RUN}, 0) AS is_latest
                 FROM parse_runs r JOIN documents d ON r.document_id=d.id
                 WHERE r.document_id=? ORDER BY r.completed_at DESC, r.rowid DESC
             """, (doc_id,))]
 
     def parse_run(self, doc_id: str, run_id: str) -> dict[str, Any] | None:
         with self.connect() as conn:
-            row = conn.execute("""
+            row = conn.execute(f"""
                 SELECT r.run_id, r.completed_at, r.parser, r.parser_version, r.ocr_enabled, r.duration_ms, r.warnings, r.locations, r.fidelity,
-                    r.evidence, r.options,
-                    COALESCE(d.result_file=d.id || '-' || r.run_id || '.md', 0) AS is_latest
+                    r.evidence, r.options, {_RUN_KEY} AS result_key,
+                    COALESCE(r.run_id = {LATEST_RUN}, 0) AS is_latest
                 FROM parse_runs r JOIN documents d ON r.document_id=d.id
                 WHERE r.document_id=? AND r.run_id=?
             """, (doc_id, run_id)).fetchone()
@@ -327,7 +358,7 @@ class DocumentRepository:
                        "finding_id", "rule_version")
     _REVIEW_SELECT = """
         SELECT r.*, d.seq AS document_seq, d.name AS document_name, d.format AS document_format, d.status AS document_status,
-            CASE WHEN r.run_id IS NULL THEN NULL ELSE COALESCE(d.result_file = d.id || '-' || r.run_id || '.md', 0) END AS is_latest_run
+            CASE WHEN r.run_id IS NULL THEN NULL ELSE COALESCE(r.run_id = """ + LATEST_RUN + """, 0) END AS is_latest_run
         FROM review_requests r JOIN documents d ON d.id = r.document_id"""
 
     def _review(self, conn: sqlite3.Connection, review_id: int) -> dict[str, Any] | None:
@@ -337,6 +368,52 @@ class DocumentRepository:
     def review(self, review_id: int) -> dict[str, Any] | None:
         with self.connect() as conn:
             return self._review(conn, review_id)
+
+    def reconcile_latest(self, results: Path) -> dict[str, int]:
+        """최신 성공 실행 포인터와 실행별 결과 키를 결과 파일 이름·성공 이력·실제 파일과 대조해 맞춘다(서버 시작 때).
+        기준은 결과 파일 이름이 가리키는 실행이다(완료 시각으로 추측하지 않음). 이미 맞는 행은 다시 쓰지 않고,
+        확인하지 못한 문서는 포인터를 비우고 사유별로 센다."""
+        counts: Counter[str] = Counter()
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for doc_id, run_id in conn.execute("SELECT document_id, run_id FROM parse_runs WHERE result_key IS NULL").fetchall():
+                name = result_name(doc_id, run_id)
+                if RESULT_NAME.fullmatch(name) and (results / name).is_file():
+                    conn.execute("UPDATE parse_runs SET result_key=? WHERE document_id=? AND run_id=?", (name, doc_id, run_id))
+                    counts["result_keys"] += 1
+            rows = conn.execute("""
+                SELECT d.id, d.status, d.result_file, d.latest_success_run_id,
+                    (SELECT COUNT(*) FROM parse_runs r WHERE r.document_id = d.id)
+                FROM documents d
+                WHERE (d.result_file IS NOT NULL OR d.latest_success_run_id IS NOT NULL)
+                    AND (d.latest_success_run_id IS NULL OR d.result_file IS NULL
+                         OR d.result_file != d.id || '-' || d.latest_success_run_id || '.md')""").fetchall()
+            for doc_id, status, name, pointer, successes in rows:
+                target, problem = self._named_success(conn, results, doc_id, name)
+                if problem:
+                    counts[problem] += 1
+                elif status != "completed" and successes > 1:
+                    counts["previous_success"] += 1   # 재처리 중·실패: 앞선 성공본을 계속 가리킨다
+                if target != pointer:
+                    conn.execute("UPDATE documents SET latest_success_run_id=? WHERE id=?", (target, doc_id))
+                    counts["filled" if pointer is None else "corrected" if target else "cleared"] += 1
+        return dict(counts)
+
+    @staticmethod
+    def _named_success(conn: sqlite3.Connection, results: Path, doc_id: str, name: str | None) -> tuple[str | None, str | None]:
+        """결과 파일 이름이 가리키는 이 문서의 성공 실행(확인되면)과, 확인하지 못한 사유."""
+        if name is None:
+            return None, "no_result_file"
+        if not RESULT_NAME.fullmatch(name):
+            return None, "legacy_name"
+        if not name.startswith(doc_id + "-"):
+            return None, "foreign_run"
+        run_id = name[33:65]
+        if not conn.execute("SELECT 1 FROM parse_runs WHERE document_id=? AND run_id=?", (doc_id, run_id)).fetchone():
+            return None, "no_run"
+        if not (results / name).is_file():
+            return None, "missing_file"
+        return run_id, None
 
     def create_review(self, document_id: str, fields: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         """(검수 요청, 새로 만들었는지). 같은 실행의 같은 자동 대조 지점(S번호)은 하나만 둔다."""
@@ -502,15 +579,15 @@ class DocumentRepository:
         """현재 규칙의 원장이 없는 '최신 성공 실행'(문서 번호 큰 것부터): [(문서 ID, 실행 ID, 다른 규칙의 원장이 있는지)].
         다른 규칙의 원장이 있으면 규칙이 바뀐 것(다시 대조), 없으면 아직 대조하지 않은 것(미평가)."""
         with self.connect() as conn:
-            rows = conn.execute("""
-                SELECT d.id, substr(d.result_file, 34, 32) AS run,
-                    EXISTS (SELECT 1 FROM qc_runs o WHERE o.document_id=d.id AND o.run_id=substr(d.result_file, 34, 32)
+            rows = conn.execute(f"""
+                SELECT l.id, l.run,
+                    EXISTS (SELECT 1 FROM qc_runs o WHERE o.document_id=l.id AND o.run_id=l.run
                             AND o.rule_version != ? AND o.state='done') AS stale
-                FROM documents d
-                WHERE d.result_file IS NOT NULL AND length(d.result_file)=68
-                    AND NOT EXISTS (SELECT 1 FROM qc_runs q WHERE q.document_id=d.id AND q.run_id=substr(d.result_file, 34, 32)
+                FROM (SELECT d.id, d.seq, {LATEST_RUN} AS run FROM documents d) l
+                WHERE l.run IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM qc_runs q WHERE q.document_id=l.id AND q.run_id=l.run
                                     AND q.rule_version=? AND q.state IN ('done', 'unavailable'))
-                ORDER BY d.seq DESC
+                ORDER BY l.seq DESC
             """, (rule_version, rule_version)).fetchall()
         return [(row[0], row[1], bool(row[2])) for row in rows]
 
@@ -552,14 +629,13 @@ class DocumentRepository:
         doc_scope = f" WHERE d.id IN ({marks})" if ids is not None else ""
         review_scope = f" AND r.document_id IN ({marks})" if ids is not None else ""
         docs = conn.execute(f"""
-            SELECT d.id, d.format, d.status, d.error_code, d.result_file,
+            SELECT l.id, l.format, l.status, l.error_code, l.result_file,
                 q.state AS qc_state, q.machine_state, q.settled, q.spots_total, q.blocking,
-                EXISTS (SELECT 1 FROM qc_runs o WHERE o.document_id=d.id AND d.result_file = d.id || '-' || o.run_id || '.md'
+                EXISTS (SELECT 1 FROM qc_runs o WHERE o.document_id=l.id AND o.run_id=l.latest
                         AND o.rule_version != ? AND o.state='done') AS stale
-            FROM documents d
-            LEFT JOIN qc_runs q ON q.document_id=d.id AND q.rule_version=? AND d.result_file IS NOT NULL
-                AND d.result_file = d.id || '-' || q.run_id || '.md'{doc_scope}
-        """, (rule_version, rule_version, *(ids or ()))).fetchall()
+            FROM (SELECT d.id, d.format, d.status, d.error_code, d.result_file, {LATEST_RUN} AS latest FROM documents d{doc_scope}) l
+            LEFT JOIN qc_runs q ON q.document_id=l.id AND q.run_id=l.latest AND q.rule_version=?
+        """, (rule_version, *(ids or ()), rule_version)).fetchall()
         reviews: dict[str, dict[str, int]] = {}
         resolved: dict[str, int] = {}
         # 해결로 세는 것: 지금 원장에 있는 의심점(finding ID)을 가리키는 '맞음'·'틀림'. 판정 상태(gate)와 같은 기준이다.
@@ -570,7 +646,7 @@ class DocumentRepository:
                     AND f.run_id=r.run_id AND f.rule_version=? AND f.finding_id=r.finding_id),
                 COUNT(*)
             FROM review_requests r JOIN documents d ON d.id=r.document_id
-            WHERE d.result_file = d.id || '-' || r.run_id || '.md'{review_scope} GROUP BY 1, 2, 3""", (rule_version, *(ids or ()))):
+            WHERE r.run_id = {LATEST_RUN}{review_scope} GROUP BY 1, 2, 3""", (rule_version, *(ids or ()))):
             reviews.setdefault(document_id, {})[status] = reviews.get(document_id, {}).get(status, 0) + count
             if linked and status in ("correct", "wrong"):
                 resolved[document_id] = resolved.get(document_id, 0) + count

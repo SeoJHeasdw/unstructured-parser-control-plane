@@ -26,7 +26,7 @@ from app.filelock import try_lock, unlock
 from app.format_readers.ooxml import check_archive
 from app.formats import IMAGE_FORMATS, extension_of
 from app.parsing import INTERNAL_ERROR, WORK_PREFIX, ParseEngine
-from app.repository import DocumentRepository, now
+from app.repository import DocumentRepository, now, result_name
 from app.source_preview import worksheet_preview
 from app.xlsx_view import MAX_MEDIA_BYTES, MEDIA_TYPES
 from app import qc, run_plan
@@ -37,7 +37,6 @@ from app.structure import Budget, inspect_file
 
 logger = logging.getLogger(__name__)
 _ID = re.compile(r"^[0-9a-f]{32}$")
-_RESULT_NAME = re.compile(r"^[0-9a-f]{32}-[0-9a-f]{32}\.md$")
 
 def _review_ref(review: dict) -> dict:
     return {"id": review["id"], "status": review["status"], "comment": review.get("comment"), "origin": review.get("origin"),
@@ -110,6 +109,9 @@ class DocumentService:
         try:
             self._clear_work()
             self.repo.initialize()
+            reconciled = self.repo.reconcile_latest(self.settings.results)
+            if reconciled:
+                logger.info("Latest success pointers reconciled: %s", reconciled)
             self.repo.recover_interrupted()
             self._stopping.clear()
             self._worker = threading.Thread(target=self._run_worker, name="document-parser", daemon=True)
@@ -774,7 +776,7 @@ class DocumentService:
         if run is None:
             raise MissingRun()
         try:
-            markdown = (self.settings.results / f"{doc_id}-{run_id}.md").read_text(encoding="utf-8")
+            markdown = (self.settings.results / run.pop("result_key")).read_text(encoding="utf-8")
             return {**run, "markdown": markdown, "warnings": json.loads(run["warnings"]), "locations": json.loads(run["locations"]),
                     "fidelity": json.loads(run["fidelity"]) if run.get("fidelity") else None,
                     "evidence": json.loads(run["evidence"]) if run.get("evidence") else None,
@@ -828,15 +830,16 @@ class DocumentService:
         doc = self.get(doc_id)
         if not doc["result_file"]:
             raise Conflict("완료된 파싱 결과가 없습니다.")
-        name = doc["result_file"]
-        if not _RESULT_NAME.fullmatch(name) or not name.startswith(doc_id + "-"):
+        run_id = doc["latest_run"]
+        if run_id is None:
             raise Conflict("저장된 결과를 확인할 수 없습니다.")
         parser = doc.get("result_parser")
         parser_version = doc.get("result_parser_version")
         if not parser or not parser_version:
             raise Conflict("저장된 결과 정보를 확인할 수 없습니다.")
+        run = self.repo.parse_run(doc_id, run_id)
         try:
-            markdown = (self.settings.results / name).read_text(encoding="utf-8")
+            markdown = (self.settings.results / (run["result_key"] if run else result_name(doc_id, run_id))).read_text(encoding="utf-8")
         except OSError as exc:
             raise Conflict("저장된 결과 파일을 찾을 수 없습니다.") from exc
         try:
@@ -846,11 +849,10 @@ class DocumentService:
         except (ValueError, TypeError):
             warnings = []
         fidelity = None
-        run = self.repo.parse_run(doc_id, name[33:65])
         if run and run.get("fidelity"):
             try:
                 fidelity = json.loads(run["fidelity"])
             except ValueError:
                 fidelity = None
         return {"id": doc_id, "markdown": markdown, "parser": parser, "parser_version": parser_version, "is_stale": doc["status"] != "completed", "warnings": warnings, "fidelity": fidelity,
-                "run_id": name[33:65], "locations": json.loads(run["locations"]) if run and run.get("locations") else []}
+                "run_id": run_id, "locations": json.loads(run["locations"]) if run and run.get("locations") else []}
