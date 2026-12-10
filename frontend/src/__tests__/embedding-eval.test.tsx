@@ -247,6 +247,30 @@ describe('임베딩 평가', () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/runs/current/cancel'))).toBe(false);
   });
 
+  it('준비 중인 평가는 실행 ID 없이 취소하고 시작 요청은 취소 사유로 끝난다', async () => {
+    const base = mockApi({ runs: [null] });
+    const answer = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body }) as Response;
+    let finishStart: (response: Response) => void = () => {};
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/runs') && init?.method === 'POST') return new Promise<Response>(resolve => { finishStart = resolve; });
+      if (url.endsWith('/runs/current/cancel') && init?.method === 'POST') {
+        finishStart(answer({ detail: '평가를 시작하기 전에 취소했습니다.' }, 409));
+        return answer({ cancelled: true });
+      }
+      return base(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    render(<EmbeddingEval active />);
+    await waitFor(() => expect((screen.getByRole('button', { name: /평가 실행/ }) as HTMLButtonElement).disabled).toBe(false));
+    await user.click(screen.getByRole('button', { name: /평가 실행/ }));
+    await user.click(await screen.findByRole('button', { name: /준비 취소/ }));
+    expect(await screen.findByText(/시작하기 전에 취소했습니다/)).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith('/runs/current/cancel') && init?.method === 'POST')).toBe(true);
+    expect(screen.getByRole('button', { name: /평가 실행/ })).toBeTruthy();
+  });
+
   it('Hit@1에서는 2위 이하도 놓친 질문으로 센다', async () => {
     mockApi();
     const user = userEvent.setup();

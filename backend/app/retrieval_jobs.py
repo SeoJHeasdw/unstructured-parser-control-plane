@@ -806,9 +806,10 @@ class RunManager:
         return None
 
     def cancel(self, run_id: str | None = None) -> bool:
-        """그 실행(없으면 지금 실행)을 취소한다. 준비 중인 예약이면 예약을 풀어 시작하지 않게 한다."""
+        """그 실행(없으면 지금 실행이나 준비 중인 평가)을 취소한다. 준비 중인 예약이면 예약을 풀어 시작하지 않게 한다.
+        화면은 시작 요청이 끝나야 실행 ID를 알기 때문에, 준비 중에는 ID 없이(current) 취소한다."""
         with self.lock:
-            if run_id is not None and self.reserved == run_id:
+            if self.reserved is not None and run_id in (None, self.reserved):
                 self.reserved = None
                 return True
             if self.run and self.run.status == "running" and (run_id is None or self.run.id == run_id):

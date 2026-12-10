@@ -40,6 +40,7 @@ export default function EmbeddingEval({ active }: { active: boolean }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [plan, setPlan] = useState<PlanState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [pick, setPick] = useState<Pick | null>(null);
@@ -124,14 +125,21 @@ export default function EmbeddingEval({ active }: { active: boolean }) {
     : caps && questionTotal > caps.max_questions ? `질문은 한 번에 ${fmtInt(caps.max_questions)}개까지입니다` : null;
   const start = async () => {
     if (!preset) return;
-    setBusy(true); setActionError(null); setPick(null);
+    setBusy(true); setStarting(true); setActionError(null); setPick(null);
     try { setRun(await startRun({ doc_ids: docIds, presets: [preset], candidates, top_k: Math.max(TOP_K, caps?.top_k_min ?? TOP_K) })); }
     catch (error) { setActionError(errorText(error)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setStarting(false); }
   };
   const cancel = async () => {
-    setBusy(true); setActionError(null);
+    setActionError(null);
+    if (starting) {
+      // 시작 요청이 끝나기 전(청킹·문장 임베딩 준비 중)에는 실행 ID가 없다: 서버의 준비 중 평가를 취소하면 시작 요청이 409로 끝난다.
+      try { await cancelRun('current'); }
+      catch (error) { setActionError(errorText(error)); }
+      return;
+    }
     if (!run) return;
+    setBusy(true);
     try { await cancelRun(run.id); setRun(await getRunById(run.id)); }
     catch (error) { setActionError(errorText(error)); }
     finally { setBusy(false); }
@@ -203,7 +211,9 @@ export default function EmbeddingEval({ active }: { active: boolean }) {
           {!running && <span className="ee-status-glyph">{status.tone === 'ok' ? <CheckCircle2 size={17} aria-hidden="true" /> : status.tone ? <AlertCircle size={17} aria-hidden="true" /> : <CircleHelp size={17} aria-hidden="true" />}</span>}
           {status.body}
         </span>
-        {running
+        {starting
+          ? <button type="button" className="ee-btn is-danger" onClick={cancel}><Square size={15} aria-hidden="true" />준비 취소</button>
+          : running
           ? <button type="button" className="ee-btn is-danger" onClick={cancel} disabled={busy}><Square size={15} aria-hidden="true" />평가 취소</button>
           : <button type="button" className="ee-btn is-primary" onClick={start} disabled={!config || !!reason || busy}><Play size={16} aria-hidden="true" />평가 실행</button>}
       </div>

@@ -123,6 +123,23 @@ def test_a_start_cancelled_while_planning_does_not_run_and_frees_the_slot(client
     assert client.post("/api/retrieval/runs", json=_body(doc)).status_code == 202
 
 
+def test_the_screen_can_cancel_a_start_while_planning_without_its_id(client, configured, held_plan):
+    """화면은 시작 요청이 끝나야 실행 ID를 안다. 준비 중에는 '지금 평가 취소'(current)가 그 예약을 푼다."""
+    entered, release, calls = held_plan
+    doc = add_document(client, "냉장.txt", DOC_A)
+    client.put("/api/retrieval/questions", json={"questions": [{"question": "냉장 온도", "doc_id": doc}]})
+    first: dict = {}
+    thread = threading.Thread(target=lambda: first.update(response=client.post("/api/retrieval/runs", json=_body(doc))))
+    thread.start()
+    assert entered.wait(10)
+    assert client.post("/api/retrieval/runs/current/cancel").json() == {"cancelled": True}
+    release.set()
+    thread.join(10)
+    assert first["response"].status_code == 409 and "취소" in first["response"].json()["detail"]
+    assert client.post("/api/retrieval/runs/current/cancel").json() == {"cancelled": False}   # 더 취소할 것이 없다
+    assert client.post("/api/retrieval/runs", json=_body(doc)).status_code == 202
+
+
 def test_bad_plans_and_crashes_do_not_block_the_next_start(client, configured, monkeypatch):
     doc = add_document(client, "냉장.txt", DOC_A)
     client.put("/api/retrieval/questions", json={"questions": [{"question": "냉장 온도", "doc_id": doc}]})
