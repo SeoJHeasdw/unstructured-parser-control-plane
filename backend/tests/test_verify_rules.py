@@ -8,6 +8,7 @@ from app.verify_rules.mail_alternative import check_alternative
 from app.verify_rules.normalize import compact
 from app.verify_rules.result import Coverage, ResultIndex, ResultView
 from app.verify_rules.result_only import check_result_only
+from app.verify_rules.text import TextRule
 
 
 def _view(markdown: str, units: list[SourceUnit], locations: list[dict], fmt: str = "PDF") -> ResultView:
@@ -107,3 +108,21 @@ def test_the_cell_rule_compares_sheet_cells_by_address_and_drops_a_hidden_sheet_
     assert not checked.hidden and checked.stats["spots"] == 2 and "id" not in checked.findings[0]
     dropped = rule.check(hidden, ResultIndex(list(view.plain), view.plain), False)
     assert dropped.hidden and dropped.findings == [] and dropped.stats["state"] == "hidden"   # 파서가 숨긴 시트를 넣지 않음
+
+
+def test_the_text_rule_flags_changed_and_missing_lines_and_leaves_its_coverage_for_the_result_only_rule():
+    body = SourceUnit(key="body", label="본문", lines=[SourceLine(text="압력 17 bar 적합", ref="문단 1"), SourceLine(text="담당 확인 완료", ref="문단 2"),
+                                                     SourceLine(text="비고 없음", ref="문단 3")])
+    draft = SourceUnit(key="notes", label="숨긴 슬라이드 메모", kind="hidden", lines=[SourceLine(text="초안 수치 99.5 확인 필요", ref="메모 1")])
+    view = _view("압력 71 bar 적합\n비고 없음\n덧붙은 문장", [body, draft], [], fmt="DOCX")
+    whole = ResultIndex(list(view.plain), view.plain)
+    coverage = Coverage(view)
+    rule = TextRule(view, coverage, view.source, "DOCX", "docling", {}, whole)
+    checked = rule.check(body, whole, False, rule.furniture())
+    assert [(f["kind"], f["line"], f["severity"], f["source_hit"], f["result_hit"]) for f in checked.findings] == [
+        ("changed", 1, "high", "17", "71"), ("missing", 1, "high", "담당 확인 완료", "")]   # 판정어('완료')가 빠지면 높음
+    assert "id" not in checked.findings[0] and not checked.hidden and checked.hidden_layer is None
+    assert coverage.checked == {1, 2, 3} and coverage.changed == {1}
+    assert [f["line"] for f in check_result_only(view, coverage, "DOCX", checked.findings)] == [3]   # '덧붙은 문장'은 역방향 규칙이 짚는다
+    hidden = rule.check(draft, whole, False, set())
+    assert hidden.hidden and hidden.findings == [] and hidden.stats["state"] == "hidden"   # 파서가 숨긴 단위를 넣지 않음

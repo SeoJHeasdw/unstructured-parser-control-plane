@@ -90,6 +90,14 @@ def source_plain(line: str) -> str:
     return BULLETS.sub("", line)
 
 
+def source_line(line, fmt: str) -> str:
+    """원본 줄(SourceLine)의 대조용 글. TXT·MD·LOG는 결과가 원본 글 그대로라 원본 줄도 결과 줄과 같은 기준으로 정리한다(링크·강조 표시, 표 행 포함).
+    다른 형식의 글 문서 표 행은 그대로 둔다: 칸 앞 기호('● 시료 보관')는 칸 값이고 결과 표 줄('| ● …')도 걷지 않는다."""
+    if fmt in ("TXT", "MD", "LOG"):
+        return result_plain(line.text)
+    return line.text if line.columns is not None else source_plain(line.text)
+
+
 def numbers(text: str) -> list[str]:
     out = []
     for match in _NUMBER.finditer(fold(text)):
