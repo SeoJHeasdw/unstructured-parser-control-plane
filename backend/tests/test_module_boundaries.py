@@ -39,10 +39,14 @@ def test_format_readers_do_not_import_upper_layers(name):
 
 @pytest.mark.parametrize("name", sorted(path.name for path in (APP / "verify_rules").glob("*.py")))
 def test_verify_rules_do_not_reach_back_into_the_verifier(name):
-    """자동 대조 규칙은 증거를 받아 후보를 내는 함수다: Verifier(app.verify)·원장·서비스를 가져오지 않는다."""
+    """자동 대조 규칙은 증거를 받아 후보를 내는 함수다: Verifier(app.verify)·서비스를 가져오지 않고, 원장 규칙(app.qc)에서는
+    판정 근거 한 줄(reason)만 쓴다. finding ID·우선순위·S번호·판정 상태는 확정 단계(qc.finalize·gate)가 정한다."""
+    tree = ast.parse((APP / "verify_rules" / name).read_text(encoding="utf-8"))
     upward = [module for module in _imports(APP / "verify_rules" / name)
-              if any(module == top or module.startswith(top + ".") for top in ("app.verify", "app.qc", "app.service", "app.repository", "app.routers"))]
-    assert not upward, f"{name} → {upward}"
+              if any(module == top or module.startswith(top + ".") for top in ("app.verify", "app.service", "app.repository", "app.routers", "app.agent"))]
+    from_ledger = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module == "app.qc" for alias in node.names}
+    plain_ledger = [alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names if alias.name == "app.qc"]
+    assert not upward and from_ledger <= {"reason"} and not plain_ledger, f"{name} → {upward} {from_ledger} {plain_ledger}"
 
 
 def _package(entries: dict[str, bytes], compress: int = zipfile.ZIP_DEFLATED) -> bytes:

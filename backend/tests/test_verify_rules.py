@@ -1,6 +1,7 @@
 """verify_rules로 옮긴 자동 대조 규칙: 모듈 머리에 적은 증거만 받아 확정 전 후보(ID·S번호 없음)를 낸다. 합성 원본 단위·결과만 쓴다."""
 from app.source_text import SourceLine, SourceText, SourceUnit
 from app.verify_rules import pictures
+from app.verify_rules.csv_grid import check_csv_grid
 from app.verify_rules.hidden_layer import check_hidden_layer
 from app.verify_rules.mail_alternative import check_alternative
 from app.verify_rules.normalize import compact
@@ -67,3 +68,19 @@ def test_the_hidden_layer_rule_pairs_each_hidden_block_with_the_same_picture_ocr
         ("hidden_conflict", 1, "71", "17", "pdf_hidden_layer"), ("hidden_layer", 3, "7", "7", "pdf_hidden_layer")]
     assert checked.agreed == 1 and checked.conflicts == 1 and checked.findings[0]["bbox"] == (0, 0, 100, 50)
     assert check_hidden_layer(SourceUnit(key="p2", label="2쪽", page=2), view, [1], evidence) is None
+
+
+def test_the_csv_grid_rule_compares_records_and_result_cells_by_address():
+    unit = SourceUnit(key="table", label="표")
+    source = SourceText(format="CSV", method="합성", units=[unit], records=[["LOT", "판정", "압력"], ["A1", "적합", "17"], ["A2", "부적합", "21"]])
+    markdown = "| LOT | 판정 | 압력 |\n| --- | --- | --- |\n| A1 | 부적합 | 17 |\n| A2 | 부적합 | 21 |"
+    evidence = {"kind": "csv", "delimiter": ",", "delimiter_certain": True, "encoding": "utf-8", "encoding_certain": True}
+    checked = check_csv_grid(unit, _view(markdown, [unit], [], fmt="CSV"), source, markdown, evidence)
+    assert [(f["kind"], f["cell"], f["line"], f["source_hit"], f["result_hit"]) for f in checked.findings] == [
+        ("cell_changed", "2행 2열", 3, "적합", "부적합")]
+    assert checked.stats["spots"] == 1 and checked.reasons == [] and checked.contract   # 구분자·인코딩이 확실하고 끝까지 대조
+    assert [c["id"] for c in checked.checks] == ["csv_grid"] and "id" not in checked.findings[0]
+    unsure = check_csv_grid(unit, _view(markdown, [unit], [], fmt="CSV"), source, markdown, {})
+    assert [r["code"] for r in unsure.reasons] == ["no_evidence"] and not unsure.contract
+    plain = check_csv_grid(unit, _view("LOT,판정", [unit], [], fmt="CSV"), source, "LOT,판정", evidence)
+    assert plain.stats is None and [r["code"] for r in plain.reasons] == ["grid_unavailable"]   # Verifier가 값 기준 칸 대조로 바꾼다

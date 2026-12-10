@@ -10,8 +10,8 @@
   # 3) 비교: 다른 실행 수와 앞의 몇 건(종료 코드 1)
   backend/.venv/bin/python scripts/qc-eval/same_ledger.py diff 기준.pickle 새.pickle
 
-말뭉치 문서는 깨끗한 결과와, 한 줄에 오류·뜻이 같은 변화를 심은 결과(measure.mutate, 결과의 깨진 글자, 표 행에 덧붙은 칸, 고정 시드)를
-모두 대조한다. 비교하는 것: verify 출력 전체(의심점 JSON·finding ID·S번호·순위·단위 통계·근거·점검·메모)와 판정 상태. 규칙 키(rule_version)는
+말뭉치 문서는 깨끗한 결과, 근거 없이 대조한 결과, 그림 자리를 35개 덧붙인 결과와, 한 줄에 오류·뜻이 같은 변화를 심은 결과
+(measure.mutate, 결과의 깨진 글자, 표 행에 덧붙은 칸, 고정 시드)를 모두 대조한다. 비교하는 것: verify 출력 전체(의심점 JSON·finding ID·S번호·순위·단위 통계·근거·점검·메모)와 판정 상태. 규칙 키(rule_version)는
 대조 코드가 바뀌면 바뀌어야 하므로 뺀다. 임시 저장소도 runtime/도 쓰지 않는다.
 """
 from __future__ import annotations
@@ -77,6 +77,9 @@ def run(args) -> int:
             rest = (case["locations"], case["parser"], case["format"], case["evidence"])
             base = case["markdown"]
             results[key] = ledger(case["source"], base, *rest)
+            # 근거가 없는 실행(예전 버전에서 파싱), 그림 자리가 상한(30)보다 많은 결과
+            results[f"{key}#no_evidence"] = ledger(case["source"], base, case["locations"], case["parser"], case["format"], {})
+            results[f"{key}#many_images"] = ledger(case["source"], base + "\n" + "\n\n".join(["<!-- image -->"] * 35), *rest)
             lines = base.split("\n")
             for kind in kinds:
                 order = content_lines(base)
