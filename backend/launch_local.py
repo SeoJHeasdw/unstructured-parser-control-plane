@@ -3,6 +3,8 @@
 import errno
 from http.client import HTTPConnection, HTTPException
 from importlib.util import find_spec
+import logging
+import os
 import socket
 import subprocess
 import sys
@@ -19,6 +21,23 @@ from app.docling_models import missing_files
 HOST = "127.0.0.1"
 RUNTIME_HEADER = "x-docops-runtime"
 PORT_COUNT = 20
+
+
+class QuietReads(logging.Filter):
+    """Drop access lines for successful reads (GET/HEAD below 400): the screen checks for changes every few seconds.
+    Requests that change data and every failure stay. DOCOPS_ACCESS_LOG=all shows everything."""
+
+    def filter(self, record):
+        # Uvicorn access records carry (client, method, path, http_version, status).
+        if isinstance(record.args, tuple) and len(record.args) == 5:
+            method, status = record.args[1], record.args[4]
+            return not (method in {"GET", "HEAD"} and isinstance(status, int) and status < 400)
+        return True
+
+
+def quiet_access_log(environ=os.environ):
+    if environ.get("DOCOPS_ACCESS_LOG", "").strip().lower() != "all":
+        logging.getLogger("uvicorn.access").addFilter(QuietReads())
 
 
 def legacy_port(lock_path):
@@ -114,7 +133,9 @@ def launch(requested_port, browser):
             print(f"[setup] {requested_port}번 포트가 사용 중이어서 {port}번 포트로 실행합니다.")
         print(f"\nUnstructured Data Console - {url}\nStop: Ctrl+C\n", flush=True)
         # 저장소 표식(x-docops-runtime)은 앱이 모든 응답에 붙인다(app.middleware.RuntimeHeader).
-        server = uvicorn.Server(uvicorn.Config("main:app", host=HOST, port=port))
+        config = uvicorn.Config("main:app", host=HOST, port=port)  # sets up Uvicorn's loggers, so filter after it
+        quiet_access_log()
+        server = uvicorn.Server(config)
         if browser:
             threading.Thread(target=open_when_ready, args=(server, url), daemon=True).start()
         # Give Uvicorn the same socket so another process cannot claim the selected port.

@@ -25,8 +25,10 @@ const outcome = (doc: LiveDoc) => isNoTextImage(doc) ? {notice:`${doc.name}: 이
   : doc.status === 'failed' || doc.status === 'unsupported' ? {error:`${doc.name}: ${doc.status === 'failed' ? '파싱에 실패했습니다.' : '지원하지 않는 형식입니다.'} 상세 상태를 확인해 주세요.`} : null;
 const POLL_INTERVAL_MS = 2000;
 const MAX_POLL_ATTEMPTS = 120;
-/** 이 화면 밖(작업 에이전트·허용 폴더 가져오기·다른 창)에서 바뀐 문서를 알아채려고 변경 표식만 묻는 간격 */
+/** 이 화면 밖(작업 에이전트·허용 폴더 가져오기·다른 창)에서 바뀐 문서를 알아채려고 변경 표식만 묻는 간격.
+ * 바뀐 것이 없으면 1.5배씩 MAX까지 늘리고, 바뀌었거나 창으로 돌아오면 처음 간격으로 돌아간다. */
 const CHANGE_CHECK_MS = 3000;
+const CHANGE_CHECK_MAX_MS = 15000;
 const PAGE = 50;
 const REFRESH_MAX = 500;
 const formatLabel = (format: string) => format || '확장자 없음';
@@ -267,26 +269,35 @@ export default function LiveWorkspace({ active = true, route, onRoute, onFamily,
  // 화면에 돌아오거나 창이 다시 보일 때도 바로 묻는다: 에이전트가 올린 문서가 새로고침 없이 보인다.
  useEffect(() => {
   if (!active) return;
-  let stopped = false, inFlight = false;
+  let stopped = false, inFlight = false, wait = CHANGE_CHECK_MS, timer = 0;
   const controller = new AbortController();
-  const check = async () => {
-   if (stopped || inFlight || polling.current || document.visibilityState === 'hidden') return;
+  const check = async (): Promise<'same' | 'changed' | 'skipped'> => {
+   if (stopped || inFlight || polling.current || document.visibilityState === 'hidden') return 'skipped';
    inFlight = true;
    try {
     const stamp = await getDocumentStamp(controller.signal);
-    if (stopped) return;
+    if (stopped) return 'skipped';
+    if (seenStamp.current !== null && stamp !== seenStamp.current) { await refresh(); return 'changed'; }
     if (seenStamp.current === null) seenStamp.current = stamp;
-    else if (stamp !== seenStamp.current) await refresh();
-   } catch { /* 표식을 못 읽으면 다음 확인에서 다시 묻는다 */ }
+    return 'same';
+   } catch { return 'skipped'; /* 표식을 못 읽으면 다음 확인에서 다시 묻는다 */ }
    finally { inFlight = false; }
   };
-  void check();
-  const timer = window.setInterval(() => void check(), CHANGE_CHECK_MS);
-  const onVisible = () => void check();
+  // 예약은 늘 하나만 둔다: 확인 중에 창으로 돌아와도 확인이 두 줄로 갈라지지 않는다.
+  const schedule = (delay: number) => { window.clearTimeout(timer); timer = window.setTimeout(run, delay); };
+  const run = async () => {
+   const result = await check();
+   if (stopped) return;
+   if (result === 'changed') wait = CHANGE_CHECK_MS;
+   schedule(wait);
+   if (result === 'same') wait = Math.min(CHANGE_CHECK_MAX_MS, Math.round(wait * 1.5));
+  };
+  const onVisible = () => { wait = CHANGE_CHECK_MS; schedule(0); };
+  schedule(0);
   document.addEventListener('visibilitychange', onVisible);
   window.addEventListener('focus', onVisible);
   return () => {
-   stopped = true; controller.abort(); window.clearInterval(timer);
+   stopped = true; controller.abort(); window.clearTimeout(timer);
    document.removeEventListener('visibilitychange', onVisible);
    window.removeEventListener('focus', onVisible);
   };

@@ -75,6 +75,46 @@ describe('실제 문서 로컬 작업 공간',()=>{
     expect(await screen.findByText(uploaded.name)).toBeTruthy();
     expect(count(url)).toBe(lists + 1);
   });
+  it('바뀐 것이 없으면 변경 표식을 묻는 간격을 15초까지 늘리고, 바뀌거나 창으로 돌아오면 3초로 돌아간다', async () => {
+    vi.useFakeTimers();
+    try {
+      let stamp = '0:0::';
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path === '/api/live/changes') return jsonResponse({documents: stamp});
+        if (path.split('?')[0] === url) return jsonResponse({documents: [], total: 0, next_cursor: null, facets: {formats: {}, statuses: {}}, stamp});
+        return jsonResponse({}, 404);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      render(<LiveWorkspace />);
+      const checks = () => fetchMock.mock.calls.filter(([input]) => String(input) === '/api/live/changes').length;
+      const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      await wait(0);
+      expect(checks()).toBe(1);
+      await wait(3000);   // 3초 → 4.5초 → 6.75초 → … 15초
+      expect(checks()).toBe(2);
+      await wait(4499);
+      expect(checks()).toBe(2);
+      await wait(1);
+      expect(checks()).toBe(3);
+      await wait(60_000);
+      const idle = checks();
+      await wait(60_000);
+      expect(checks() - idle).toBe(4);  // 한가할 때는 1분에 4번
+      await act(async () => { window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(0); });
+      expect(checks()).toBe(idle + 5);
+      await wait(3000);
+      expect(checks()).toBe(idle + 6);
+      stamp = '1:1:2026-12-10T00:00:00Z:';
+      await wait(4500);
+      const lists = fetchMock.mock.calls.filter(([input]) => String(input).split('?')[0] === url).length;
+      await wait(3000);   // 바뀐 뒤에는 다시 3초
+      expect(checks()).toBe(idle + 8);
+      expect(fetchMock.mock.calls.filter(([input]) => String(input).split('?')[0] === url).length).toBe(lists);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('앞서 시작한 목록 조회가 늦게 끝나도 방금 저장한 파일을 유지한다', async () => {
     let resolveList!: (response: Response) => void;
     const pendingList = new Promise<Response>(resolve => { resolveList = resolve; });
