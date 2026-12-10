@@ -1,6 +1,7 @@
 """verify_rules로 옮긴 자동 대조 규칙: 모듈 머리에 적은 증거만 받아 확정 전 후보(ID·S번호 없음)를 낸다. 합성 원본 단위·결과만 쓴다."""
 from app.source_text import SourceLine, SourceText, SourceUnit
 from app.verify_rules import pictures
+from app.verify_rules.hidden_layer import check_hidden_layer
 from app.verify_rules.mail_alternative import check_alternative
 from app.verify_rules.normalize import compact
 from app.verify_rules.result import Coverage, ResultIndex, ResultView
@@ -50,3 +51,19 @@ def test_the_result_only_rule_reads_the_coverage_left_by_the_text_rule():
     assert [(f["kind"], f["line"], f["severity"], f["result_hit"]) for f in found] == [("added", 1, "high", "부적합"), ("added", 4, "high", "온도 5 C")]
     assert "(원본 글에 덧붙음)" in found[0]["message"] and "id" not in found[0]
     assert check_result_only(view, coverage, "XLSX", []) == []   # 칸 대조 형식은 칸 규칙이 본다
+
+
+def test_the_hidden_layer_rule_pairs_each_hidden_block_with_the_same_picture_ocr():
+    page = SourceUnit(key="p1", label="1쪽", page=1, regions=[
+        {"text": "PRESSURE 71 bar", "chars": 15, "bbox": (0, 0, 100, 50)},
+        {"text": "TEMP 5 C", "chars": 8, "bbox": (0, 100, 100, 150)},
+        {"text": "LOT 7", "chars": 5, "bbox": (0, 200, 100, 250)}])
+    view = _view("PRESSURE 71 bar\nTEMP 5 C\nLOT 7", [page], [{"page": 1, "start_line": 1, "end_line": 3}])
+    evidence = {"kind": "pdf", "picture_ocr": {"1": [{"bbox": (0, 0, 100, 50), "text": "PRESSURE 17 bar"},
+                                                     {"bbox": (0, 100, 100, 150), "text": "TEMP 5 C"}]}}
+    checked = check_hidden_layer(page, view, [1, 2, 3], evidence)
+    # 값이 다른 그림, 같은 그림(발견 없음), OCR 짝이 없는 그림
+    assert [(f["kind"], f["line"], f["source_hit"], f["result_hit"], f["source_layer"]) for f in checked.findings] == [
+        ("hidden_conflict", 1, "71", "17", "pdf_hidden_layer"), ("hidden_layer", 3, "7", "7", "pdf_hidden_layer")]
+    assert checked.agreed == 1 and checked.conflicts == 1 and checked.findings[0]["bbox"] == (0, 0, 100, 50)
+    assert check_hidden_layer(SourceUnit(key="p2", label="2쪽", page=2), view, [1], evidence) is None

@@ -11,11 +11,12 @@ from app.qc import assign_ids, finalize, priority, reason, rule_key
 from app.source_text import SourceLine, SourceText, SourceUnit
 from app.verify_rules import finding, pictures
 from app.verify_rules.chart import check_chart, same_value, value_text
+from app.verify_rules.hidden_layer import check_hidden_layer
 from app.verify_rules.mail_alternative import check_alternative
 from app.verify_rules.normalize import (CHART_KIND as _CHART_KIND, CONSOLE_LABEL as _CONSOLE_LABEL, DESCRIPTION_MARK, DIGIT as _DIGIT,
                                         GARBLED as _GARBLED, HEADING as _HEADING, LIST_MARKER as _LIST_MARKER,
                                         PICTURE_LABEL, PICTURE_PLACE as _PICTURE_PLACE,
-                                        SEPARATOR as _SEPARATOR, SUPPLEMENT_OCR, THOUSANDS as _THOUSANDS,
+                                        SEPARATOR as _SEPARATOR, SUPPLEMENT_OCR,
                                         cell_texts as _cell_texts, cells as _cells, clip as _clip, compact,
                                         fold, numbers, result_plain, source_plain, specials, tokens as _tokens,
                                         value_key)
@@ -529,65 +530,15 @@ class Verifier:
                 broken += 1
                 self.spot(unit, "high", "garbled", f"결과에 깨진 글자(U+{ord(found):04X})가 있습니다. 원본의 해당 글자를 확인하세요.",
                           line=line_no, result=self.result_text(line_no, found), result_hit=found)
-        self._hidden_layer(unit, unit_lines or index.numbers)
+        hidden_layer = check_hidden_layer(unit, self.view, unit_lines or index.numbers, self.evidence)
+        if hidden_layer is not None:
+            self.hidden_pages.append(unit.label)
+            self.hidden_agreed += hidden_layer.agreed
+            self.hidden_conflicts += hidden_layer.conflicts
+            self.spots.extend(hidden_layer.findings)
         stats["hidden_regions"] = len(unit.regions)
         stats["spots"] = len(self.spots) - before
         return stats
-
-    def _hidden_layer(self, unit: SourceUnit, lines: list[int]) -> None:
-        if not unit.regions:
-            return
-        self.hidden_pages.append(unit.label)
-        blocks: list[str] = []          # 결과 줄의 '[그림 속 글자]' 묶음
-        current: list[str] | None = None
-        for n in lines:
-            raw = self.raw[n - 1]
-            if PICTURE_LABEL in raw:
-                current = []
-                blocks.append("")
-                continue
-            if current is not None and not raw.strip():
-                current = None
-            elif current is not None:
-                blocks[-1] = (blocks[-1] + "\n" + self.plain[n]).strip()
-        by_box = ((self.evidence.get("picture_ocr") or {}).get(str(unit.page)) or []) if self.evidence.get("kind") == "pdf" else []
-        for region in unit.regions:
-            text = region.get("text") or ""
-            hidden = numbers(text)
-            if not hidden and (region.get("chars") or 0) < 4:
-                continue
-            target = next((n for n in lines if hidden and PICTURE_LABEL not in self.raw[n - 1]
-                           and any(value in numbers(self.plain[n]) for value in hidden)), lines[0] if lines else None)
-            ocr_text, pairing = _same_picture(region, by_box, blocks, len(unit.regions))
-            verdict, details = measure_match(text, ocr_text) if ocr_text is not None else ("unpaired", [])
-            hit = hidden[0] if hidden else _clip(text, 0, 40)
-            if verdict == "agree":
-                self.hidden_agreed += 1
-                continue
-            if verdict == "conflict":
-                self.hidden_conflicts += 1
-                first = details[0]
-                described = "; ".join(f"항목 {d['label'] or '(이름 없음)'} — 숨은 층 {d['hidden']}, 그림 OCR {d['ocr']}" for d in details[:6])
-                entry = self.spot(unit, "high", "hidden_conflict",
-                                  f"{unit.label} 그림: 보이지 않는 글자 층과 같은 그림의 OCR이 항목·값·단위에서 다릅니다({described}). "
-                                  "원본 그림에서 실제로 보이는 값을 확인하세요.",
-                                  ref=f"{unit.label} 그림", line=target, source=_clip(text), source_hit=first["hidden_value"],
-                                  result=self.result_text(target, first["hidden_value"]), result_hit=first["ocr_value"])
-                entry["conflicts"] = details[:20]
-            else:
-                why = {"unpaired": "같은 그림의 OCR 결과가 없어" if pairing == "none" else "이 묶음이 어느 그림 OCR과 짝인지 정할 수 없어",
-                       "unaligned": "같은 그림의 OCR과 항목·값·단위의 대응을 정할 수 없어",
-                       "no_values": "값을 찾지 못해"}.get(verdict, "")
-                entry = self.spot(unit, "high" if hidden else "medium", "hidden_layer",
-                                  f"{unit.label} 그림 위의 보이지 않는 글자 층에서 읽은 '{_clip(text, 0, 60)}'"
-                                  + (f"의 값 {', '.join(hidden[:6])}" if hidden else "")
-                                  + f"은(는) 화면에 보이는 값으로 확인되지 않았습니다({why} 파서와 대조가 같은 숨은 층만 읽음). 원본 그림과 대조하세요.",
-                                  ref=f"{unit.label} 그림", line=target, source=_clip(text), source_hit=hit,
-                                  result=self.result_text(target, hit if hidden else ""), result_hit=hit if hidden else "")
-                if ocr_text:
-                    entry["ocr_text"] = _clip(ocr_text, 0, 200)
-            entry["source_layer"] = "pdf_hidden_layer"
-            entry["bbox"] = region.get("bbox")
 
     def _diff_line(self, unit, index: _Index, line, plain: str, c: str, source_compact: str, anchor: int | None) -> dict:
         tokens = _tokens(plain)
@@ -1261,71 +1212,6 @@ class Verifier:
 def verify(source: SourceText, markdown: str, locations: list[dict], parser: str | None, fmt: str,
            evidence: dict | None = None) -> dict:
     return Verifier(source, markdown, locations, parser, fmt, evidence).run()
-
-
-_MEASURE = re.compile(r"[-+−]?\d+(?:[.,]\d+)*")
-_UNIT = re.compile(r"\s*([A-Za-zµμ°℃%‰Ω][A-Za-z0-9µμ°℃%‰Ω/·²³⁻]{0,7})")
-_LABEL_WORD = re.compile(r"[^\W\d_][\w\-]*")
-
-
-def measurements(text: str) -> list[dict]:
-    folded = fold(text)
-    out, cursor = [], 0
-    for match in _MEASURE.finditer(folded):
-        if match.start() < cursor:
-            continue
-        label = " ".join(_LABEL_WORD.findall(folded[cursor:match.start()])[-3:]).casefold()
-        unit_match = _UNIT.match(folded, match.end())
-        unit = unit_match.group(1) if unit_match else ""
-        cursor = unit_match.end() if unit_match else match.end()
-        raw = match.group(0).replace("−", "-")
-        value = raw.replace(",", "") if _THOUSANDS.fullmatch(raw.lstrip("+-")) else raw.replace(",", ".")
-        out.append({"label": label, "value": value, "unit": unit.casefold().replace("°c", "℃").replace("μ", "µ"), "text": (raw + (" " + unit if unit else "")).strip()})
-    return out
-
-
-def _same_number(a: str, b: str) -> bool:
-    try:
-        return math.isclose(float(a), float(b), rel_tol=1e-9, abs_tol=1e-12)
-    except ValueError:
-        return a == b
-
-
-def measure_match(hidden_text: str, ocr_text: str) -> tuple[str, list[dict]]:
-    """돌려주는 값: agree · conflict(차이 목록) · unaligned · no_values."""
-    left, right = measurements(hidden_text), measurements(ocr_text)
-    if not left:
-        return "no_values", []
-    labels_l, labels_r = [m["label"] for m in left], [m["label"] for m in right]
-    unique = all(labels_l) and len(set(labels_l)) == len(labels_l) and all(labels_r) and len(set(labels_r)) == len(labels_r)
-    if unique and set(labels_l) == set(labels_r):
-        pairs = [(m, next(o for o in right if o["label"] == m["label"])) for m in left]
-    elif labels_l == labels_r and len(left) == len(right):
-        pairs = list(zip(left, right))
-    else:
-        return "unaligned", []
-    details = [{"label": a["label"], "hidden": a["text"], "ocr": b["text"], "hidden_value": a["value"], "ocr_value": b["value"]}
-               for a, b in pairs if not (_same_number(a["value"], b["value"]) and a["unit"] == b["unit"])]
-    return ("conflict", details) if details else ("agree", [])
-
-
-def _overlap_share(a, b) -> float:
-    inter = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
-    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
-    return inter / union if union > 0 else 0.0
-
-
-def _same_picture(region: dict, by_box: list[dict], blocks: list[str], regions: int) -> tuple[str | None, str]:
-    """돌려주는 값: (같은 그림의 OCR 글 또는 None, 짝지은 방법)."""
-    box = region.get("bbox")
-    if by_box and box:
-        best = max(by_box, key=lambda item: _overlap_share(box, item.get("bbox") or (0, 0, 0, 0)))
-        if _overlap_share(box, best.get("bbox") or (0, 0, 0, 0)) >= 0.5:
-            return best.get("text") or "", "box"
-        return None, "none"
-    if regions == 1 and len(blocks) == 1:
-        return blocks[0], "only"
-    return None, "ambiguous" if blocks else "none"
 
 
 def _newlines(value: str) -> str:
