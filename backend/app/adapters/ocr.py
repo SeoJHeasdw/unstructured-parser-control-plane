@@ -1,6 +1,6 @@
 """이미지 파일과 문서 속 그림의 글자를 문서 OCR 모델로 읽는다.
 
-2026-11-24 결정: OCR은 문서 OCR 모델만 쓴다. 라이브러리 OCR(EasyOCR 등)은 쓰지 않는다.
+OCR은 문서 OCR 모델만 쓴다. 라이브러리 OCR은 설치하지도 부르지도 않는다(tests/test_no_library_ocr.py).
 - 모델 연결: app.ocr_model(OpenAI 호환 비전 API, 고객사 게이트웨이). 연결이 없으면 parser_unavailable.
 - region 방식: 이미 설치된 Docling 레이아웃 모델로 영역(문단·제목·표·그림)을 나눠 영역마다 호출한다.
   Docling이나 레이아웃 모델이 없으면 그림 전체를 한 번 호출한다.

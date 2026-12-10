@@ -28,7 +28,7 @@
 |---|---|
 | 결정 | OCR은 문서 OCR 모델만 쓴다. EasyOCR·Tesseract 같은 라이브러리 OCR은 사용·벤치마크 모두 하지 않는다. |
 | 근거 | 사용자 경험상 라이브러리 OCR 품질이 매우 낮다. 실측: EasyOCR 스캔 COA 숫자+단위 26개 중 11개 적중인데 결과는 `ok`. |
-| 영향 | EasyOCR 경로를 껐다. OCR 모델은 고객사 게이트웨이에 서빙을 요청할 예정이라 OpenAI 호환 비전 API로 연결한다. 후보: GLM-OCR, PaddleOCR-VL-1.6, Schift schift-ocr-1-beta(한국어 특화) 등. |
+| 영향 | EasyOCR 경로를 껐다. OCR 모델은 고객사 게이트웨이에 서빙을 요청할 예정이라 OpenAI 호환 비전 API로 연결한다. 후보: GLM-OCR, PaddleOCR-VL-1.6, Schift schift-ocr-1-beta(한국어 특화) 등. 2026-12-10에 설치 목록에서도 뺐다(`easyocr`와 그것만 쓰던 패키지 6개). Docling 자체 의존성인 RapidOCR은 설치되지만 Docling 내장 OCR을 켜지 않아(`do_ocr=False`) 불리지 않는다. 설치 목록·가져오기·`do_ocr`는 `tests/test_no_library_ocr.py`가 지킨다. |
 | 남은 위험 | 게이트웨이에 OCR 모델이 언제 올라갈지 미정. 그 전까지 스캔·이미지 글자는 추출되지 않는다. 후보 모델의 한국어·표·숫자 품질은 이 Mac 시험과 고객 문서로 확인해야 한다. |
 
 ### 범용 비전 모델을 OCR 자리에 임시로 시험 (2026-12-02, 사용자 결정 → 구현 선택)

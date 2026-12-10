@@ -1,6 +1,6 @@
 """문서 OCR 모델 연결(OpenAI 호환 비전 API). 표준 라이브러리만 쓴다.
 
-2026-11-24 결정: OCR은 문서 OCR 모델만 쓴다. 라이브러리 OCR(EasyOCR 등)은 쓰지 않는다.
+OCR은 문서 OCR 모델만 쓴다. 라이브러리 OCR은 설치하지도 부르지도 않는다(tests/test_no_library_ocr.py).
 고객사에는 게이트웨이(vLLM 등)에 OCR 모델을 올려 달라고 요청한다. 이 Mac에서는 llama.cpp·Ollama로 시험한다.
 
 설정(.env 또는 화면 '모델 연결' 저장값):

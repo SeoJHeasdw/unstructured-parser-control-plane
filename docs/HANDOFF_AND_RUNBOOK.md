@@ -69,7 +69,6 @@
   - ① 인접 배포 코드를 소비자 계약(`consumer.convert`·`recipe`)으로 옮겨 다시 묶기(E6·E7). 저장소 밖이라 사용자 확인 뒤 한다.
   - ② 자동 대조 규칙을 하나씩 `app/verify_rules/`로 옮기기. 문서·셀·CSV·역방향·그림 규칙이 남았고, 옮길 때마다 표본 원장 전체가 같은지 비교한다.
   - ③ 고객 runtime에 포인터가 다 찬 뒤 `result_file`·이름 규칙 읽기를 없애는 변경(따로).
-  - ④ `requirements-docling`의 `easyocr`는 쓰지 않는다(Docling 의존성도 아님). 설치 크기를 줄이려면 지우고 lock을 다시 만든다.
 
 0. 정답셋 늘리기와 남은 누락(측정으로 확인, 고친 뒤 `measure.py`·`gold.py`로 다시 잰다): ① ChatGPT로 다음 묶음(B2)을 받아(`samples/qc-gold/GPT_EDGE_CASE_PROMPT.md`) `samples/qc-gold/<묶음>/`에 두고 잰다. '틀림'은 정답부터 확인한다(B1은 다섯 개를 콘솔 정책에 맞춰 고쳤다). ② 같은 글자 층을 읽는 PDF(`pdf-text`)의 표 구조(쪽을 넘는 행 `V-010`·B1 `B-014`)와 2단 읽는 순서(B1 07: 오른쪽 단을 먼저 그린 PDF는 결과도 그 순서)는 자동 대조로 드러나지 않는다(`shared_layer` 판정 불가로만 알림). 고객사 PC는 레이아웃 모델이 없어 `pdf-text`가 주 경로이므로, 실제 PDF에서 단 순서가 틀리는지 보고 글자 위치로 단을 나눌지 정한다. ③-1 Docling HTML은 두 줄 머리글을 한 줄로 합치며 아래 칸의 위 머리글을 잃는다(B1 10: `보관 허용 범위 - 설비 | 표시값`): 자동 대조가 칸 차이로 짚는다(중간). ③ 고객사 PC는 OCR 모델이 아직 없어 그림마다 `image_unread`가 생긴다: 로고·사진이 많은 실제 문서에서 검수 목록 길이를 보고, 필요하면 Office 그림 크기(쪽·슬라이드 대비)로 거른다. ④ 결과에만 있는 글 검사의 콘솔 이름표 목록(`verify._CONSOLE_LABEL`)은 파서가 새 이름표를 넣을 때 함께 고친다.
 0-0. 파싱 설정 항목 후보(필요해지면 `parse_policy.POLICIES`에 더한다): 글머리 기호 모양 남기기, MSG 대체 본문 선택, Word 메모를 붙은 글 옆에 두기(지금은 본문 뒤 한곳).
@@ -90,6 +89,7 @@
 
 - Docker Desktop과 Milvus 컨테이너(`infra/milvus-dev`, 끄려면 `docker compose stop`).
 - Ollama 시험용 변형 모델 `docops-qwen36-35b-a3b-32k`. 필요 없으면 `ollama rm docops-qwen36-35b-a3b-32k`.
+- Docling 모델 캐시의 EasyOCR 가중치 `~/.cache/docling/models/EasyOcr`(약 109MB, 2026-12-10 확인)와 `backend/.venv`에 깔린 `easyocr`는 아무 코드도 쓰지 않는다. 모델 캐시라 에이전트가 지우지 않았다. 필요 없으면 사용자가 지운다. 같은 캐시의 레이아웃·표 모델은 PDF 파싱에 쓴다.
 
 ## 1. 새 세션에서 먼저 할 일
 
