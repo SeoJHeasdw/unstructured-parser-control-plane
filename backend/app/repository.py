@@ -1,6 +1,6 @@
 """SQLite document records and atomic lifecycle transitions."""
 import base64
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 import json
 import re
@@ -529,33 +529,51 @@ class DocumentRepository:
                 "SELECT finding_id, severity FROM qc_findings WHERE document_id=? AND run_id=? AND rule_version=?",
                 (document_id, run_id, rule_version))]
 
-    def qc_overview(self, rule_version: str, ids: list[str] | None = None) -> list[dict[str, Any]]:
-        """문서마다 최신 성공 실행의 원장 상태(없으면 None)와 그 실행의 검수 요청 상태별 수. 처리 깔때기·목록 표시용."""
-        only = f" WHERE d.id IN ({', '.join('?' * len(ids))})" if ids else ""
+    _IDS_PER_QUERY = 500   # SQLite 3.32 전의 바인딩 변수 상한(999) 아래
+
+    def qc_overview_all(self, rule_version: str) -> list[dict[str, Any]]:
+        """모든 문서의 원장 상태와 검수 요청 수: 처리 깔때기용 전체 조회."""
         with self.connect() as conn:
-            docs = conn.execute(f"""
-                SELECT d.id, d.format, d.status, d.error_code, d.result_file,
-                    q.state AS qc_state, q.machine_state, q.settled, q.spots_total, q.blocking,
-                    EXISTS (SELECT 1 FROM qc_runs o WHERE o.document_id=d.id AND d.result_file = d.id || '-' || o.run_id || '.md'
-                            AND o.rule_version != ? AND o.state='done') AS stale
-                FROM documents d
-                LEFT JOIN qc_runs q ON q.document_id=d.id AND q.rule_version=? AND d.result_file IS NOT NULL
-                    AND d.result_file = d.id || '-' || q.run_id || '.md'{only}
-            """, (rule_version, rule_version, *(ids or []))).fetchall()
-            reviews: dict[str, dict[str, int]] = {}
-            resolved: dict[str, int] = {}
-            # 해결로 세는 것: 지금 원장에 있는 의심점(finding ID)을 가리키는 '맞음'·'틀림'. 판정 상태(gate)와 같은 기준이다.
-            # 검수 요청을 만든 때의 규칙 키로 거르면, 코드가 바뀌어 규칙 키가 달라진 뒤 같은 의심점의 판정이 해결로 안 세어진다.
-            for document_id, status, linked, count in conn.execute("""
-                SELECT r.document_id, r.status,
-                    r.finding_id IS NOT NULL AND EXISTS (SELECT 1 FROM qc_findings f WHERE f.document_id=r.document_id
-                        AND f.run_id=r.run_id AND f.rule_version=? AND f.finding_id=r.finding_id),
-                    COUNT(*)
-                FROM review_requests r JOIN documents d ON d.id=r.document_id
-                WHERE d.result_file = d.id || '-' || r.run_id || '.md' GROUP BY 1, 2, 3""", (rule_version,)):
-                reviews.setdefault(document_id, {})[status] = reviews.get(document_id, {}).get(status, 0) + count
-                if linked and status in ("correct", "wrong"):
-                    resolved[document_id] = resolved.get(document_id, 0) + count
+            return self._qc_overview(conn, rule_version, None)
+
+    def qc_overview_for(self, rule_version: str, ids: Iterable[str]) -> list[dict[str, Any]]:
+        """주어진 문서만(문서함 한 쪽·ID 조회). 빈 목록은 0건이고, 두 집계 모두 이 문서들의 행만 읽는다."""
+        wanted = list(dict.fromkeys(ids))
+        rows: list[dict[str, Any]] = []
+        with self.connect() as conn:
+            for start in range(0, len(wanted), self._IDS_PER_QUERY):
+                rows += self._qc_overview(conn, rule_version, wanted[start:start + self._IDS_PER_QUERY])
+        return rows
+
+    @staticmethod
+    def _qc_overview(conn: sqlite3.Connection, rule_version: str, ids: list[str] | None) -> list[dict[str, Any]]:
+        """문서마다 최신 성공 실행의 원장 상태(없으면 None)와 그 실행의 검수 요청 상태별 수. ids=None이면 전체 문서."""
+        marks = ", ".join("?" * len(ids)) if ids is not None else ""
+        doc_scope = f" WHERE d.id IN ({marks})" if ids is not None else ""
+        review_scope = f" AND r.document_id IN ({marks})" if ids is not None else ""
+        docs = conn.execute(f"""
+            SELECT d.id, d.format, d.status, d.error_code, d.result_file,
+                q.state AS qc_state, q.machine_state, q.settled, q.spots_total, q.blocking,
+                EXISTS (SELECT 1 FROM qc_runs o WHERE o.document_id=d.id AND d.result_file = d.id || '-' || o.run_id || '.md'
+                        AND o.rule_version != ? AND o.state='done') AS stale
+            FROM documents d
+            LEFT JOIN qc_runs q ON q.document_id=d.id AND q.rule_version=? AND d.result_file IS NOT NULL
+                AND d.result_file = d.id || '-' || q.run_id || '.md'{doc_scope}
+        """, (rule_version, rule_version, *(ids or ()))).fetchall()
+        reviews: dict[str, dict[str, int]] = {}
+        resolved: dict[str, int] = {}
+        # 해결로 세는 것: 지금 원장에 있는 의심점(finding ID)을 가리키는 '맞음'·'틀림'. 판정 상태(gate)와 같은 기준이다.
+        # 검수 요청을 만든 때의 규칙 키로 거르면, 코드가 바뀌어 규칙 키가 달라진 뒤 같은 의심점의 판정이 해결로 안 세어진다.
+        for document_id, status, linked, count in conn.execute(f"""
+            SELECT r.document_id, r.status,
+                r.finding_id IS NOT NULL AND EXISTS (SELECT 1 FROM qc_findings f WHERE f.document_id=r.document_id
+                    AND f.run_id=r.run_id AND f.rule_version=? AND f.finding_id=r.finding_id),
+                COUNT(*)
+            FROM review_requests r JOIN documents d ON d.id=r.document_id
+            WHERE d.result_file = d.id || '-' || r.run_id || '.md'{review_scope} GROUP BY 1, 2, 3""", (rule_version, *(ids or ()))):
+            reviews.setdefault(document_id, {})[status] = reviews.get(document_id, {}).get(status, 0) + count
+            if linked and status in ("correct", "wrong"):
+                resolved[document_id] = resolved.get(document_id, 0) + count
         return [{**dict(row), "reviews": reviews.get(row["id"], {}), "resolved": resolved.get(row["id"], 0)} for row in docs]
 
 
