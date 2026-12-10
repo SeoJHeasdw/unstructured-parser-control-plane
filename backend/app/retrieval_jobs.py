@@ -3,7 +3,7 @@
 질문은 실행 폴더의 retrieval/questions.json, 벡터 캐시는 retrieval/embeddings.sqlite3,
 마지막 평가 요약은 retrieval/last_run.json 에 둔다. 질문별 상위 청크 본문은 서버 메모리에만 있다.
 """
-from collections import Counter
+from collections import Counter, deque
 import csv
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -446,8 +446,8 @@ class Usage:
 
 
 class EvalRun:
-    def __init__(self, plan: Plan, cache: VectorCache, root: Path):
-        self.id = uuid4().hex[:12]
+    def __init__(self, plan: Plan, cache: VectorCache, root: Path, run_id: str | None = None):
+        self.id = run_id or uuid4().hex[:12]
         self.plan = plan
         self.cache = cache
         self.root = root
@@ -725,44 +725,104 @@ class Busy(Exception):
     pass
 
 
+class Released(Exception):
+    """계획을 만드는 동안 예약이 취소됐다."""
+
+
+class Expired(Exception):
+    """다른 평가로 교체돼(또는 서버를 다시 켜) 더 줄 수 없는 평가 상세."""
+
+
 class RunManager:
-    """한 번에 평가 하나. 마지막 평가 요약은 서버를 다시 켜도 볼 수 있다."""
+    """한 번에 평가 하나. 접수할 때 실행 ID를 먼저 예약해 비싼 준비(청킹·의미 기반 문장 임베딩)는 한 요청만 한다.
+    조회·취소·상세는 실행 ID로 받아 다른 평가를 읽거나 취소하지 않는다. 마지막 평가 요약은 서버를 다시 켜도 볼 수 있고,
+    질문별 상세는 지금 평가만 메모리에 있다(교체된 평가의 상세는 Expired)."""
 
     def __init__(self, root: Path):
         self.root = root
         self.lock = threading.Lock()
         self.run: EvalRun | None = None
+        self.reserved: str | None = None              # 계획을 만드는 중인 접수(실행 ID)
+        self.replaced: deque[str] = deque(maxlen=64)   # 이 프로세스에서 새 평가로 교체된 실행 ID
 
     def cache(self) -> VectorCache:
         return VectorCache(self.root / "embeddings.sqlite3")
 
-    def start(self, plan: Plan) -> EvalRun:
+    def _busy(self) -> bool:
+        return bool(self.reserved) or bool(self.run and self.run.status == "running")
+
+    def reserve(self) -> str:
+        """새 평가의 실행 ID를 예약한다. 다른 평가가 실행·준비 중이면 Busy(계획을 만들기 전에 거절)."""
         with self.lock:
-            if self.run and self.run.status == "running":
+            if self._busy():
                 raise Busy()
-            run = EvalRun(plan, self.cache(), self.root)
-            self.run = run
+            self.reserved = uuid4().hex[:12]
+            return self.reserved
+
+    def release(self, run_id: str) -> None:
+        """계획을 만들지 못한 예약을 푼다(다른 예약·실행은 건드리지 않는다)."""
+        with self.lock:
+            if self.reserved == run_id:
+                self.reserved = None
+
+    def start(self, plan: Plan, run_id: str | None = None) -> EvalRun:
+        """run_id: reserve가 준 ID. 그 예약이 풀렸으면(준비 중 취소) Released. 없으면 지금 비어 있어야 한다."""
+        with self.lock:
+            if run_id is None:
+                if self._busy():
+                    raise Busy()
+            elif self.reserved != run_id:
+                raise Released()
+            run = EvalRun(plan, self.cache(), self.root, run_id)
+            if self.run is not None:
+                self.replaced.append(self.run.id)
+            self.run, self.reserved = run, None
             threading.Thread(target=run.execute, name="embedding-eval", daemon=True).start()
             return run
 
-    def current(self) -> dict | None:
-        with self.lock:
-            run = self.run
-        if run:
-            return run.snapshot()
+    def _last(self) -> dict | None:
         try:
             return json.loads((self.root / "last_run.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
 
-    def cancel(self) -> bool:
+    def current(self) -> dict | None:
+        """지금(또는 마지막) 평가. 첫 화면이 평가를 찾을 때만 쓴다."""
         with self.lock:
-            if self.run and self.run.status == "running":
+            run = self.run
+        return run.snapshot() if run else self._last()
+
+    def get(self, run_id: str) -> dict | None:
+        """그 실행의 상태·결과. 교체된 평가는 Expired, 모르는 ID는 None."""
+        with self.lock:
+            run, replaced = self.run, run_id in self.replaced
+        if run is not None and run.id == run_id:
+            return run.snapshot()
+        last = self._last()
+        if last and last.get("id") == run_id:
+            return last
+        if replaced:
+            raise Expired()
+        return None
+
+    def cancel(self, run_id: str | None = None) -> bool:
+        """그 실행(없으면 지금 실행)을 취소한다. 준비 중인 예약이면 예약을 풀어 시작하지 않게 한다."""
+        with self.lock:
+            if run_id is not None and self.reserved == run_id:
+                self.reserved = None
+                return True
+            if self.run and self.run.status == "running" and (run_id is None or self.run.id == run_id):
                 self.run.cancel_event.set()
                 return True
         return False
 
-    def drilldown(self, combo_key: str, index: int) -> dict | None:
+    def drilldown(self, combo_key: str, index: int, run_id: str | None = None) -> dict | None:
+        """그 실행의 질문 상세. 다른 평가로 교체됐거나 서버를 다시 켜 상세가 없으면 Expired, 모르는 실행·질문은 None."""
         with self.lock:
-            run = self.run
+            run, replaced = self.run, run_id in self.replaced
+        if run_id is not None and (run is None or run.id != run_id):
+            last = self._last()
+            if replaced or (last and last.get("id") == run_id):
+                raise Expired()
+            return None
         return run.drilldown(combo_key, index) if run else None

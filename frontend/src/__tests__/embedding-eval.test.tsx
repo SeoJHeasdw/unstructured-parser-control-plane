@@ -72,8 +72,9 @@ const DRILL = {
   ],
 };
 
-type Api = { configured?: boolean; runs?: (Run | null)[]; planDelay?: number };
-function mockApi({ configured = true, runs = [run()], planDelay = 0 }: Api = {}) {
+type Api = { configured?: boolean; runs?: (Run | null)[]; planDelay?: number; expired?: boolean };
+const EXPIRED = '이 평가는 다른 평가로 바뀌었거나 서버를 다시 켜 질문별 상세가 남아 있지 않습니다. 지금 평가를 보려면 화면을 새로 고치세요.';
+function mockApi({ configured = true, runs = [run()], planDelay = 0, expired = false }: Api = {}) {
   let runCall = 0;
   const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body }) as Response;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -85,8 +86,9 @@ function mockApi({ configured = true, runs = [run()], planDelay = 0 }: Api = {})
     if (url.endsWith('/questions')) return reply({ questions: QUESTIONS, updated_at: null });
     if (url.endsWith('/questions/example')) return reply({ questions: QUESTIONS.map(({ id: _id, ...q }) => q) });
     if (url.endsWith('/plan')) { if (planDelay) await new Promise(resolve => setTimeout(resolve, planDelay)); return reply(PLAN); }
-    if (url.endsWith('/runs/current')) { const r = runs[Math.min(runCall, runs.length - 1)]; runCall++; return reply({ run: r }); }
-    if (url.includes('/runs/current/questions/')) return reply(DRILL);
+    if (url.endsWith('/runs/r1/cancel') && init?.method === 'POST') return reply({ cancelled: true });
+    if (/\/runs\/(current|r1)$/.test(url)) { const r = runs[Math.min(runCall, runs.length - 1)]; runCall++; return reply({ run: r }); }
+    if (url.includes('/runs/r1/questions/')) return expired ? reply({ detail: EXPIRED }, 410) : reply(DRILL);
     return reply({ detail: '없음' }, 404);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -219,10 +221,30 @@ describe('임베딩 평가', () => {
     expect(within(dialog).getByText('2~8도')).toBeTruthy();
     expect(within(hits).getAllByText('정답 구절')).toHaveLength(1);
     expect(within(hits).getAllByText('정답 문서')).toHaveLength(1);
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/runs/current/questions/1?combo=c2%3A%3Ap-el'))).toBe(true);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/runs/r1/questions/1?combo=c2%3A%3Ap-el'))).toBe(true); // 보고 있는 평가의 ID로 묻는다
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.activeElement).toBe(cell);
+  });
+
+  it('다른 평가로 바뀐 평가의 질문 상세는 서버 사유를 보이고 다른 평가의 결과로 바꾸지 않는다', async () => {
+    const fetchMock = mockApi({ expired: true });
+    const user = userEvent.setup();
+    render(<EmbeddingEval active />);
+    await user.click(await screen.findByRole('button', { name: 'Qwen3-Embedding 0.6B · 표 · Hit@5 50%' }));
+    const dialog = screen.getByRole('dialog', { name: 'Qwen3-Embedding 0.6B · 표 질문' });
+    expect(await within(dialog).findByText(EXPIRED)).toBeTruthy();
+    expect(within(dialog).queryByRole('list', { name: '검색된 청크' })).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/runs/current/questions/'))).toBe(false);
+  });
+
+  it('취소는 보고 있는 평가의 ID로 보낸다', async () => {
+    const fetchMock = mockApi({ runs: [run('running', []), run('cancelled', [])] });
+    const user = userEvent.setup();
+    render(<EmbeddingEval active />);
+    await user.click(await screen.findByRole('button', { name: /취소/ }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith('/runs/r1/cancel') && init?.method === 'POST')).toBe(true));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/runs/current/cancel'))).toBe(false);
   });
 
   it('Hit@1에서는 2위 이하도 놓친 질문으로 센다', async () => {
@@ -347,7 +369,7 @@ describe('임베딩 평가', () => {
     expect(screen.getByRole('button', { name: /취소/ })).toBeTruthy();
     await advancePoll();
     expect(screen.getByRole('button', { name: /Harrier-OSS-v1 0\.6B · 표 · Hit@5/ })).toBeTruthy();
-    const count = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/runs/current')).length;
+    const count = () => fetchMock.mock.calls.filter(([url]) => /\/runs\/(current|r1)$/.test(String(url))).length;
     const polls = count();
     await advancePoll();
     expect(count()).toBe(polls);
@@ -360,7 +382,7 @@ describe('임베딩 평가', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(screen.getByText(/BGE-M3 청크 임베딩/)).toBeTruthy();
     rerender(<EmbeddingEval active={false} />);
-    const count = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/runs/current')).length;
+    const count = () => fetchMock.mock.calls.filter(([url]) => /\/runs\/(current|r1)$/.test(String(url))).length;
     const polls = count();
     await advancePoll();
     expect(count()).toBe(polls);

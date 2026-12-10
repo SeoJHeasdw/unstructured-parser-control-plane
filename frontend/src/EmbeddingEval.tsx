@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AlertCircle, ArrowDownWideNarrow, CheckCircle2, ChevronRight, CircleHelp, Pin, SlidersHorizontal, Play, Square } from 'lucide-react';
-import { cancelRun, getConfig, getQuestions, getRun, getSamples, listDocuments, planRun, sampleDocId, startRun } from './api/retrieval';
+import { cancelRun, getConfig, getQuestions, getRun, getRunById, getSamples, listDocuments, planRun, sampleDocId, startRun } from './api/retrieval';
 import type { Candidate, Combo, PlanResult, Preset, Question, QuestionKind, RetrievalConfig, RetrievalDoc, Run, Sample } from './api/retrieval';
 import { Modal, Segmented } from './ui';
 import { QUESTION_KIND_META, QUESTION_KINDS } from './retrieval/elements';
@@ -59,14 +59,15 @@ export default function EmbeddingEval({ active }: { active: boolean }) {
   useEffect(() => { if (active) setPresets(loadPresets()); }, [active]);
 
   const running = run?.status === 'running';
+  const runId = run?.id ?? null;
   useEffect(() => {
-    if (!active || !running) return;
+    if (!active || !running || !runId) return;
     let stopped = false;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
       try {
-        const next = await getRun(controller.signal);
+        const next = await getRunById(runId, controller.signal);
         if (stopped) return;
         setRun(next);
         if (next?.status === 'running') timer = setTimeout(tick, POLL_MS);
@@ -76,7 +77,7 @@ export default function EmbeddingEval({ active }: { active: boolean }) {
     };
     timer = setTimeout(tick, POLL_MS);
     return () => { stopped = true; clearTimeout(timer); controller.abort(); };
-  }, [active, running]);
+  }, [active, running, runId]);
 
   const caps = config?.caps ?? run?.caps ?? null;
   const candidates = useMemo<Candidate[]>(() => Array.isArray(setup.candidates) ? setup.candidates.filter(isCandidate).map(normalizeCandidate) : defaultCandidates(config), [setup.candidates, config]);
@@ -130,7 +131,8 @@ export default function EmbeddingEval({ active }: { active: boolean }) {
   };
   const cancel = async () => {
     setBusy(true); setActionError(null);
-    try { await cancelRun(); setRun(await getRun()); }
+    if (!run) return;
+    try { await cancelRun(run.id); setRun(await getRunById(run.id)); }
     catch (error) { setActionError(errorText(error)); }
     finally { setBusy(false); }
   };

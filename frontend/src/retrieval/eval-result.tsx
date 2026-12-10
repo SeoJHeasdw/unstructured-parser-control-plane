@@ -50,9 +50,9 @@ function QuestionDetail({ run, combo, item }: { run: Run; combo: Combo; item: It
   useEffect(() => {
     if (!run.drilldown) return;
     const controller = new AbortController();
-    getDrilldown(combo.key, q.index, controller.signal).then(data => setState({ data }), error => { if (!controller.signal.aborted) setState({ error: errorText(error) }); });
+    getDrilldown(run.id, combo.key, q.index, controller.signal).then(data => setState({ data }), error => { if (!controller.signal.aborted) setState({ error: errorText(error) }); });
     return () => controller.abort();
-  }, [run.drilldown, combo.key, q.index]);
+  }, [run.drilldown, run.id, combo.key, q.index]);
   const docName = run.request.documents.find(d => d.id === q.doc_id)?.name ?? '목록에 없는 문서';
   const doc = outcomeOf(combo.per_question[q.index], 'doc', q);
   const span = outcomeOf(combo.per_question[q.index], 'span', q);

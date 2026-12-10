@@ -138,8 +138,11 @@ export async function planRun(body: { doc_ids: string[]; preset: Preset; models:
 export async function startRun(body: { doc_ids: string[]; presets: Preset[]; candidates: Candidate[]; top_k: number }): Promise<Run> {
   return read(await fetch(`${BASE}/runs`, json('POST', body)));
 }
+/** 지금(또는 마지막) 평가: 화면을 처음 열 때 평가를 찾는 데만 쓴다. 그 뒤 조회·취소·상세는 실행 ID로 한다(다른 탭이 시작한 평가와 섞이지 않게). */
 export const getRun = async (signal?: AbortSignal): Promise<Run | null> => (await read<{ run: Run | null }>(await fetch(`${BASE}/runs/current`, { signal }))).run;
-export const cancelRun = async (): Promise<boolean> => (await read<{ cancelled: boolean }>(await fetch(`${BASE}/runs/current/cancel`, { method: 'POST' }))).cancelled;
-export async function getDrilldown(combo: string, index: number, signal?: AbortSignal): Promise<Drilldown> {
-  return read(await fetch(`${BASE}/runs/current/questions/${index}?combo=${encodeURIComponent(combo)}`, { signal }));
+/** 그 평가의 상태. 다른 평가로 바뀌어 더 볼 수 없으면 서버가 410과 사유를 준다. */
+export const getRunById = async (id: string, signal?: AbortSignal): Promise<Run> => (await read<{ run: Run }>(await fetch(`${BASE}/runs/${encodeURIComponent(id)}`, { signal }))).run;
+export const cancelRun = async (id: string): Promise<boolean> => (await read<{ cancelled: boolean }>(await fetch(`${BASE}/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }))).cancelled;
+export async function getDrilldown(runId: string, combo: string, index: number, signal?: AbortSignal): Promise<Drilldown> {
+  return read(await fetch(`${BASE}/runs/${encodeURIComponent(runId)}/questions/${index}?combo=${encodeURIComponent(combo)}`, { signal }));
 }

@@ -9,7 +9,7 @@ from app.chunking import (EXAMPLE_QUESTIONS, MAX_CHUNKS, MAX_SOURCE_CHARS, SAMPL
                           STRATEGY_LABELS, ChunkingError, NeedsEmbedding, Source, describe_source, estimate_tokens, line_pages,
                           normalize_strategy, run_strategy, sample_list, sample_source)
 from app.embedding import MODEL_SPECS, EmbedError, embed_batch, embed_connections, find_connection, semantic_embedder
-from app.retrieval_jobs import (CAPS, Busy, PlanError, QuestionError, QuestionStore, RunManager, build_plan, export_rows, parse_import,
+from app.retrieval_jobs import (CAPS, Busy, Expired, PlanError, QuestionError, QuestionStore, Released, RunManager, build_plan, export_rows, parse_import,
                                 preview_plan)
 from app.chunk_qc import MAX_FINDINGS as MAX_QC_FINDINGS, annotate, text_hash
 from app.service import Conflict, MissingDocument, MissingRun
@@ -327,33 +327,60 @@ def plan_run(request: Request, body: dict = Body(...)):
         raise HTTPException(400, str(exc)) from None
 
 
+BUSY = "다른 평가가 실행 중입니다. 끝나거나 취소한 뒤 다시 시작하세요."
+EXPIRED = "이 평가는 다른 평가로 바뀌었거나 서버를 다시 켜 질문별 상세가 남아 있지 않습니다. 지금 평가를 보려면 화면을 새로 고치세요."
+
+
 @router.post("/runs", status_code=202)
 def start_run(request: Request, body: dict = Body(...)):
+    """실행 ID를 먼저 예약하고(다른 평가가 실행·준비 중이면 409, 이때 청킹·외부 호출 없음) 계획을 만든 뒤 시작한다."""
     runs = _runs(request)
+    try:
+        run_id = runs.reserve()
+    except Busy:
+        raise HTTPException(409, BUSY) from None
     try:
         questions = _questions(request).load()["questions"]
         plan = build_plan(body, request.app.state.documents, questions, embed_connections(), _embedder_for(request, allow_calls=True))
+        return runs.start(plan, run_id).snapshot()
     except (PlanError, QuestionError) as exc:
         raise HTTPException(400, str(exc)) from None
-    try:
-        return runs.start(plan).snapshot()
-    except Busy:
-        raise HTTPException(409, "다른 평가가 실행 중입니다. 끝나거나 취소한 뒤 다시 시작하세요.") from None
+    except Released:
+        raise HTTPException(409, "평가를 시작하기 전에 취소했습니다.") from None
+    finally:
+        runs.release(run_id)
 
 
 @router.get("/runs/current")
 def current_run(request: Request):
+    """지금(또는 마지막) 평가. 화면이 처음 평가를 찾을 때 쓴다. 조회·취소·상세는 실행 ID 경로로."""
     return {"run": _runs(request).current()}
 
 
-@router.post("/runs/current/cancel")
-def cancel_run(request: Request):
-    return {"cancelled": _runs(request).cancel()}
+@router.get("/runs/{run_id}")
+def get_run(run_id: str, request: Request):
+    try:
+        run = _runs(request).get(run_id)
+    except Expired:
+        raise HTTPException(410, EXPIRED) from None
+    if run is None:
+        raise HTTPException(404, "평가를 찾을 수 없습니다.")
+    return {"run": run}
 
 
-@router.get("/runs/current/questions/{index}")
-def drilldown(index: int, combo: str, request: Request):
-    detail = _runs(request).drilldown(combo, index)
+@router.post("/runs/{run_id}/cancel")
+def cancel_run(run_id: str, request: Request):
+    """그 실행만 취소한다(다른 평가를 취소하지 않는다). current는 예전 화면용으로 지금 실행을 취소한다."""
+    return {"cancelled": _runs(request).cancel(None if run_id == "current" else run_id)}
+
+
+@router.get("/runs/{run_id}/questions/{index}")
+def drilldown(run_id: str, index: int, combo: str, request: Request):
+    """그 실행의 질문 상세. 교체된 평가는 410(다른 평가의 질문을 대신 주지 않는다), 모르는 평가·질문은 404."""
+    try:
+        detail = _runs(request).drilldown(combo, index, None if run_id == "current" else run_id)
+    except Expired:
+        raise HTTPException(410, EXPIRED) from None
     if detail is None:
         raise HTTPException(404, "이 질문의 상세 결과가 없습니다. 서버를 다시 시작했다면 평가를 다시 실행하세요.")
     return detail
