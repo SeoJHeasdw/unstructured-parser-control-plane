@@ -441,7 +441,7 @@ Docling 실행 시 `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`을 설정하며 
 
 ### 파싱 설정 (2026-12-08, 사용자 결정)
 
-문서마다 답이 갈릴 수 있는 처리를 한 목록(`app/parse_policy.py` `POLICIES`)에 모았다. 화면 **설정 › 파싱 설정**에서 기본값을 고르고, 문서 상세 자동 대조 칸의 '파싱 옵션'에서 한 문서만 다르게 고른다. 값 순서: 문서별 옵션 > 화면 저장값(`settings/parsing.json`) > `.env`(`DOCOPS_<항목 대문자>`, 예 `DOCOPS_PPTX_NOTES=exclude`) > 추천 기본값. 값은 **처리를 접수할 때** 한 번 정해 그 실행에 묶는다(2026-12-10, `service.RunPlan`): 대기하는 동안 설정 화면에서 바꿔도 이미 접수한 처리는 접수한 때의 값으로 파싱한다. 실행마다 쓴 값을 `evidence.policies`에 남기고, 자동 대조는 그 값으로 원본 글자를 읽는다(`service.source_dialect`). 항목이 생기기 전 실행은 `legacy` 값으로 읽는다.
+문서마다 답이 갈릴 수 있는 처리를 한 목록(`app/parse_policy.py` `POLICIES`)에 모았다. 화면 **설정 › 파싱 설정**에서 기본값을 고르고, 문서 상세 자동 대조 칸의 '파싱 옵션'에서 한 문서만 다르게 고른다. 값 순서: 문서별 옵션 > 화면 저장값(`settings/parsing.json`) > `.env`(`DOCOPS_<항목 대문자>`, 예 `DOCOPS_PPTX_NOTES=exclude`) > 추천 기본값. 값은 **처리를 접수할 때** 한 번 정해 그 실행에 묶는다(2026-12-10, `app/run_plan.py`의 `RunPlan`): 대기하는 동안 설정 화면에서 바꿔도 이미 접수한 처리는 접수한 때의 값으로 파싱한다. 실행마다 쓴 값을 `evidence.policies`에 남기고, 자동 대조는 그 값으로 원본 글자를 읽는다(`run_plan.source_dialect`). 항목이 생기기 전 실행은 `legacy` 값으로 읽는다.
 
 | 항목 | 형식 | 값 (추천 기본값 굵게) | 원본 글자도 따름 | 그 전 실행(legacy) |
 |---|---|---|---|---|
@@ -486,3 +486,44 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 | 목록·집계의 해결 수 | 해결 = 지금 원장에 있는 의심점(finding ID)을 가리키는 '맞음'·'틀림'(gate와 같은 기준, 검수 요청을 만든 때의 규칙 키와 무관). 목록 `qc.wrong`: 그 실행의 '틀림' 검수 요청 수. `verify?unreviewed=true`는 판정한 지점을 하위 질의로 뺀다. |
 | 재처리 실패 | 지금 처리 중·실패지만 이전 성공본이 있는 문서는 목록 `qc.previous: true`, `qc.label` '이전 성공본 · …'(당시 판정은 그대로). `qc-summary`의 `parsed`·`qc_done`·`states`에 넣지 않고 `previous_results:{상태: 수}`로 따로 세며, 실패는 `not_parsed`에 오류 코드로 센다. |
 | EML 그림 | 대표 본문은 하나만 내보내되 그림·첨부·첨부 메일은 모든 MIME 부분에서 센다. 결과에 `## 본문 그림 N개 (읽지 않음)` 표(위치·형식·크기·연결 cid·속한 본문: 표시한 본문 / 표시하지 않은 대체 본문), 경고에 위치. 첨부·그림 표에서 `#` 번호 열은 뺐다(원본에 없는 숫자). |
+
+
+## 12. 콘솔 밖 소비자 계약 (`docops-consumer/1`, 2026-12-10)
+
+배포 라이브러리(wheel)·파이프라인 일꾼처럼 콘솔 밖에서 파서를 부르는 쪽은 `app/consumer.py`를 쓴다. 원본 파일 하나를 콘솔과 **같은 조건**(접수 때처럼 정한 파싱 설정, 같은 파서 엔진, 결과를 저장했다가 읽는 방식, 같은 대조 규칙)으로 변환하고 자동 대조한다. SQLite·웹 계층은 쓰지 않고 `settings.work`에 임시 사본만 두었다가 지운다. 아래는 `tests/test_consumer_contract.py`가 고정한다.
+
+**`convert(path, settings, options=None, *, name=None, verify=True)`** → dict
+
+| 필드 | 뜻 |
+|---|---|
+| `contract` | `"docops-consumer/1"` |
+| `status`·`error_code`·`error` | `completed`·`failed`·`unsupported`와 §4-1 코드. 콘솔 작업자와 같이 나눈다(예상하지 못한 오류는 `internal_error`, 문서 내용·예외 문구는 내보내지 않음). 크기 제한을 넘으면 `failed`·`limit_exceeded`. 읽을 수 없는 `path`는 결과가 아니라 `OSError`, 형식에 맞지 않거나 모르는 옵션은 `OptionError`(콘솔 처리 요청이 409로 거절하는 것과 같은 검증) |
+| `format`·`parser`·`parser_version`·`markdown`·`locations`·`warnings`·`evidence`·`fidelity`·`ocr` | 콘솔 실행 원장에 저장했다가 읽은 값과 같다(결과 Markdown은 텍스트 모드로 읽어 줄바꿈이 `\n`으로 바뀐 것까지 같다). `name`을 주면 그 이름의 확장자로 형식을 정한다 |
+| `options`·`policies` | 문서에 고른 옵션(없으면 `null`)과 이 실행이 쓴 파싱 설정(`evidence.policies`와 같은 값) |
+| `recipe` | 파싱 조건 지문 `{key, inputs}`(아래) |
+| `qc` | 공개 QC(아래) |
+
+**공개 QC** `qc = {state, spots, rule_version, reasons, detail}`. `spots`가 `null`이면 '의심점 0곳'이 아니라 대조하지 못한 것이다.
+
+| `state` | `spots` | 뜻 |
+|---|---|---|
+| `needs_review`·`undetermined`·`no_findings`·`pass_candidate` | 0 이상의 정수 | 대조를 마침. 콘솔 판정 상태와 같다(§11). `reasons`는 막는 이유 코드 |
+| `unavailable` | `null` | 원본을 대조 기준으로 읽을 수 없음(`detail`에 사유) |
+| `not_run` | `null` | 대조하지 않음: 파싱 실패·미지원, 또는 `verify=False` |
+| `failed` | `null` | 대조 중 오류, 또는 대조 결과에 계약 필드(`spots_total`·`reasons`·`rule_version`)가 없음. 성공한 QC로 내보내지 않는다 |
+
+콘솔 `verify` 응답을 받은 쪽은 `public_qc(응답)`로 같은 변환을 한다(`gate.state`·`spots_total`, 필드가 없으면 `ContractError`). 응답에는 `total`·`state` 같은 최상위 필드가 없다.
+
+**파싱 조건 지문.** `recipe(settings, 파일 이름, options=None)`은 파싱하지 않고 지문만 낸다. `inputs = {contract, format, parser, options, settings, ocr, models, libraries, code, generation}`, `key = sha256(inputs)`.
+
+| 입력 | 내용 |
+|---|---|
+| `parser` | 실제로 갈 경로(PDF 모델이 없으면 `pdf-text`) |
+| `options` | 파서에 넘긴 실효 값: 문서별 > 화면 저장값 > `.env`(`DOCOPS_<항목>`) > 추천 기본값, 인코딩·구분자 |
+| `settings` | 크기·행 한도, 기호·첨자 사본 보정, DRM 서명(지문) |
+| `ocr` | OCR 모델을 부를 수 있는 형식(PDF·Office·SVG·이미지)만: 모델 ID·종류·방식(영역·쪽)·지시문 지문. 주소·API 키는 넣지 않는다 |
+| `models` | PDF와 영역 방식 OCR: PDF·레이아웃 모델 파일의 내용 지문(크기 + 앞뒤 1 MiB). 경로는 넣지 않는다 |
+| `libraries`·`code` | 파서 라이브러리 버전·Python, 파싱 경로 모듈(`parsing`·`run_plan`이 가져오는 것과 `consumer`)의 AST 지문(주석·docstring 무관). 자동 대조 규칙 모듈은 넣지 않는다 |
+| `generation` | 게이트웨이 모델처럼 revision을 알 수 없는 연결을 무효화할 값. 기본 `DOCOPS_RECIPE_GENERATION` |
+
+**재사용 규칙.** 원본 → 파싱은 원본 바이트 SHA-256과 `recipe.key`가 모두 같을 때만 다시 쓴다. 대조 규칙이 바뀌면(`qc.rule_version`) 다시 대조한다. 파싱 → 청크·임베딩은 쓰는 파싱 결과의 내용(Markdown·위치) 지문이 같을 때만 다시 쓴다: 원본 해시·코드 버전만 비교하면 설정이 바뀐 새 파싱 결과에 이전 결과의 청크·벡터가 붙는다. 여러 형식에 한 벌의 옵션을 줄 때는 `run_plan.options_for(형식, 옵션)`으로 그 형식에 쓰는 것만 남긴다(모르는 항목·값은 `OptionError`).

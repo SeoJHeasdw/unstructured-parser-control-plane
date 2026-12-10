@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 PDF_OCR_WARNING = "OCR 미적용: 스캔·이미지 페이지 내용 누락 가능"
 FIDELITY_FAILED_WARNING = "원문 충실도 점검을 하지 못했습니다. 파싱 결과는 그대로 저장했습니다."
 PREPARE_FALLBACK_WARNING = "기호·첨자 보정 사본을 파싱하지 못해 원본으로 파싱했습니다. 기호 글꼴·첨자가 빠지거나 붙을 수 있습니다."
+INTERNAL_ERROR = "파일 처리 중 오류가 발생했습니다. 파일 상태와 서버 설정을 확인해 주세요."  # 예상하지 못한 오류(문서 내용·예외 문구는 보이지 않는다)
 WORK_PREFIX = "docops-prep-"          # 엔진이 작업 폴더에 만드는 임시 사본 폴더(서버 시작 때 남은 것을 지운다)
 STREAM_BYTES = 1024 * 1024            # 이 크기 이상인 텍스트·CSV는 결과를 메모리에 모으지 않고 바로 쓴다
 

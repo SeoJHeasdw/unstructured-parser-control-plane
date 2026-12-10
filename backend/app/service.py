@@ -1,6 +1,5 @@
 """Local storage and single-worker processing orchestration."""
 from collections import OrderedDict
-from dataclasses import dataclass
 import hashlib
 import io
 import json
@@ -25,20 +24,19 @@ from app.config import Settings
 from app.fidelity import OOXML_FORMATS, prepare_copy, prepared_copy_path
 from app.filelock import try_lock, unlock
 from app.format_readers.ooxml import check_archive
-from app.formats import IMAGE_FORMATS
-from app.parsing import WORK_PREFIX, ParseEngine
+from app.formats import IMAGE_FORMATS, extension_of
+from app.parsing import INTERNAL_ERROR, WORK_PREFIX, ParseEngine
 from app.repository import DocumentRepository, now
 from app.source_preview import worksheet_preview
 from app.xlsx_view import MAX_MEDIA_BYTES, MEDIA_TYPES
-from app import parse_policy, qc
+from app import qc, run_plan
+from app.run_plan import RunPlan, source_dialect
 from app.source_text import SourceText, SourceUnavailable, read_source
 from app.verify import MAX_SPOTS, image_only, verify as verify_result
 from app.structure import Budget, inspect_file
-from app.textnorm import display_name
 
 logger = logging.getLogger(__name__)
 _ID = re.compile(r"^[0-9a-f]{32}$")
-_EXT = re.compile(r"^[A-Za-z0-9]{1,20}$")
 _RESULT_NAME = re.compile(r"^[0-9a-f]{32}-[0-9a-f]{32}\.md$")
 
 def _review_ref(review: dict) -> dict:
@@ -57,52 +55,20 @@ class InvalidName(Exception): pass
 def clean_name(filename: str | None) -> tuple[str, str]:
     if not filename:
         raise InvalidName("파일명이 필요합니다.")
-    name = filename.replace("\\", "/").split("/")[-1]
-    name = display_name("".join(c for c in name if ord(c) >= 32 and ord(c) != 127)).strip()
+    name = run_plan.file_name(filename)
     if not name or name in {".", ".."}:
         raise InvalidName("유효한 파일명이 필요합니다.")
     suffix = Path(name).suffix[1:]
-    extension = suffix.upper() if _EXT.fullmatch(suffix) else ""
+    extension = extension_of(name)
     if len(name) > 220:
         name = name[:200] + ("." + suffix if extension else "")
     return name, extension
 
 def check_options(fmt: str, options: dict) -> None:
-    """형식에 맞지 않거나 모르는 파싱 옵션은 접수하지 않는다(조용히 무시하면 사용자가 바꾼 줄 안다)."""
-    for key, value in options.items():
-        if key in ("encoding", "csv_delimiter"):
-            if fmt not in TEXT_FORMATS:
-                raise Conflict("구분자·인코딩 지정은 텍스트·CSV 문서에만 쓸 수 있습니다.")
-            if key == "csv_delimiter" and fmt != "CSV":
-                raise Conflict("구분자 지정은 CSV 문서에만 쓸 수 있습니다.")
-        elif key in parse_policy.BY_KEY:
-            problem = parse_policy.check(fmt, key, value)
-            if problem:
-                raise Conflict(problem)
-        else:
-            raise Conflict(f"알 수 없는 파싱 옵션입니다: {key}")
-
-
-@dataclass(frozen=True)
-class RunPlan:
-    """접수할 때 한 번 정한 실행 조건. 대기하는 동안 파싱 설정을 바꿔도 이 실행은 접수한 때의 값으로 파싱한다.
-    explicit: 사용자가 이 문서에 고른 값(실행의 options), options: 파서에 넘길 값, policies: 이 실행이 쓰는 파싱 설정(evidence.policies)."""
-    explicit: dict | None
-    options: dict
-    policies: dict
-
-
-def source_dialect(fmt: str, evidence: dict | None) -> dict | None:
-    """그 실행을 만든 조건(인코딩·구분자·숨긴 칸·파싱 설정)대로 원본 글자를 읽을 조건."""
-    evidence = evidence or {}
-    dialect: dict = {"encoding": evidence.get("encoding"), "delimiter": evidence.get("delimiter")} if evidence.get("encoding") else {}
-    if fmt in WORKBOOKS:
-        # 숨긴 행·열 정책이 생기기 전 실행은 숨긴 칸까지 결과에 넣었다(include).
-        dialect = {"hidden": evidence.get("hidden") or "include"}
-    policies = parse_policy.source_dialect(fmt, evidence)
-    if policies:
-        dialect["policies"] = policies
-    return dialect or None
+    try:
+        run_plan.check_options(fmt, options)
+    except run_plan.OptionError as exc:
+        raise Conflict(str(exc)) from None
 
 
 class DocumentService:
@@ -124,8 +90,7 @@ class DocumentService:
         self._qc_lock = threading.Lock()
         # run_id → 접수할 때 정한 실행 조건(RunPlan). process가 꺼내 쓰고, 처리하지 못한 실행은 지운다.
         self._run_plans: dict[str, RunPlan] = {}
-        self.policies = parse_policy.PolicyStore(settings.runtime_dir, {
-            "xlsx_hidden": settings.xlsx_hidden, "image_description": "on" if settings.image_description else "off"})
+        self.policies = run_plan.policy_store(settings)
         self._reverifier: threading.Thread | None = None
         self.reverify_state = {"state": "idle", "total": 0, "stale": 0, "done": 0, "failed": 0, "rule_version": qc.rule_key()}
 
@@ -319,11 +284,11 @@ class DocumentService:
         return None
 
     def plan(self, fmt: str, options: dict | None = None) -> RunPlan:
-        """실행 조건을 지금 정한다: 문서별로 고른 값 > 파싱 설정 화면 저장값 > .env > 추천 기본값. 형식에 맞지 않는 옵션은 Conflict."""
-        explicit = {key: value for key, value in (options or {}).items() if value not in (None, "")}
-        check_options(fmt, explicit)
-        resolved, applied = self.policies.effective(fmt, explicit)
-        return RunPlan(explicit or None, resolved, applied)
+        """실행 조건을 지금 정한다(app/run_plan.py). 형식에 맞지 않는 옵션은 Conflict."""
+        try:
+            return run_plan.resolve(fmt, options, self.policies)
+        except run_plan.OptionError as exc:
+            raise Conflict(str(exc)) from None
 
     def begin(self, doc_id: str, options: dict | None = None, *, plan: RunPlan | None = None) -> tuple[dict, str]:
         """처리를 접수한다(문서를 processing으로). 실행 조건은 여기서 정해 process가 그대로 쓴다."""
@@ -400,7 +365,7 @@ class DocumentService:
             # Avoid logging raw document contents, file names, or exception text.
             logger.error("Document processing failed (%s)", type(exc).__name__)
             doc = self.repo.get(doc_id)
-            self.repo.finish(doc_id, run_id, status="failed", parser=doc.get("parser") if doc else None, parser_version=None, result_file=None, error="파일 처리 중 오류가 발생했습니다. 파일 상태와 서버 설정을 확인해 주세요.", error_code="internal_error")
+            self.repo.finish(doc_id, run_id, status="failed", parser=doc.get("parser") if doc else None, parser_version=None, result_file=None, error=INTERNAL_ERROR, error_code="internal_error")
         finally:
             if temp_path:
                 temp_path.unlink(missing_ok=True)

@@ -1,4 +1,7 @@
 """Extensions with native text and raster parsing routes."""
+from pathlib import PurePosixPath
+import re
+
 TEXT_FORMATS = {"TXT", "CSV", "MD", "LOG"}
 IMAGE_FORMATS = {"PNG": "PNG", "JPG": "JPEG", "JPEG": "JPEG", "BMP": "BMP", "TIFF": "TIFF",
                  "TIF": "TIFF", "WEBP": "WEBP", "GIF": "GIF"}
@@ -17,3 +20,12 @@ def raster_format(head: bytes) -> str | None:
     if head.startswith(b"BM") and len(head) >= 18 and int.from_bytes(head[14:18], "little") in (12, 40, 52, 56, 64, 108, 124):
         return "BMP"
     return None
+
+
+_EXTENSION = re.compile(r"^[A-Za-z0-9]{1,20}$")
+
+
+def extension_of(name: str) -> str:
+    """파일 이름의 형식(확장자 대문자). 확장자가 없거나 쓸 수 없는 글자면 ''."""
+    suffix = PurePosixPath(name).suffix[1:]
+    return suffix.upper() if _EXTENSION.fullmatch(suffix) else ""
