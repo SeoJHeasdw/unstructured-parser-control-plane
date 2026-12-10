@@ -57,6 +57,7 @@ class ResultView:
                 if current:
                     titled[n] = current
         regions: dict[str, list[int]] = defaultdict(list)
+        rank = {unit.key: index for index, unit in enumerate(self.source.units)}
         previous: set[str] = set()
         following: dict[int, set[str]] = {}
         upcoming: set[str] = set()
@@ -74,12 +75,12 @@ class ResultView:
                 keys = {titled[n]}
             else:
                 keys = previous | following.get(n, set())
-            for key in keys:
+            for key in sorted(keys, key=lambda key: (rank.get(key, len(rank)), key)):  # 집합 순서는 문자열 해시라 프로세스마다 다르다
                 regions[key].append(n)
         return regions, rows, True
 
     def owner(self, n: int) -> str | None:
-        """결과 줄 n이 속한 원본 단위 키. 두 단위 영역에 걸친 줄은 영역을 먼저 가진 단위."""
+        """결과 줄 n이 속한 원본 단위 키. 여러 단위 영역에 걸친 줄은 영역이 먼저 시작한 단위(같은 줄에서 시작하면 문서 앞 단위)."""
         if self._owner is None:
             self._owner = {}
             for key, lines in self.regions.items():

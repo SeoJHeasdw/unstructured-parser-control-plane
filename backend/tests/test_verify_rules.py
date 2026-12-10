@@ -1,4 +1,10 @@
 """verify_rules로 옮긴 자동 대조 규칙: 모듈 머리에 적은 증거만 받아 확정 전 후보(ID·S번호 없음)를 낸다. 합성 원본 단위·결과만 쓴다."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import textwrap
+
 from app.source_text import SourceLine, SourceText, SourceUnit
 from app.verify_rules import pictures
 from app.verify_rules.cells import CellRule
@@ -126,3 +132,20 @@ def test_the_text_rule_flags_changed_and_missing_lines_and_leaves_its_coverage_f
     assert [f["line"] for f in check_result_only(view, coverage, "DOCX", checked.findings)] == [3]   # '덧붙은 문장'은 역방향 규칙이 짚는다
     hidden = rule.check(draft, whole, False, set())
     assert hidden.hidden and hidden.findings == [] and hidden.stats["state"] == "hidden"   # 파서가 숨긴 단위를 넣지 않음
+
+
+def test_a_result_line_shared_by_pages_belongs_to_the_earliest_page_in_every_process():
+    """여러 쪽이 같은 결과 줄을 가리키면(쪽을 넘는 표) 그 줄은 앞 쪽 단위다. 집합 순서는 문자열 해시를 따라 프로세스마다 달라,
+    정하지 않으면 다시 대조한 서버에서 그 줄의 의심점 단위와 finding ID가 바뀌어 사람 판정이 떨어진다."""
+    code = textwrap.dedent("""
+        from app.source_text import SourceLine, SourceText, SourceUnit
+        from app.verify_rules.result import ResultView
+        units = [SourceUnit(key=f"p{n}", label=f"{n}쪽", page=n, lines=[SourceLine(text="x", ref="1줄")]) for n in (1, 2, 3)]
+        located = [{"page": n, "start_line": 1, "end_line": 3} for n in (3, 1, 2)]
+        view = ResultView(SourceText(format="PDF", method="합성", units=units), "a\\nb\\nc", located, "PDF")
+        print(view.owner(1), view.unit_of_line(2).key, list(view.regions))
+    """)
+    backend = Path(__file__).resolve().parents[1]
+    seen = {subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONHASHSEED": str(seed)}, cwd=backend,
+                           capture_output=True, text=True, check=True).stdout.strip() for seed in range(8)}
+    assert seen == {"p1 p1 ['p1', 'p2', 'p3']"}
