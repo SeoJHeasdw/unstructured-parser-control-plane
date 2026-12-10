@@ -426,9 +426,9 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 .reader-select { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .reader-select select,.pair-pickers select { min-height: 36px; max-width: 100%; }
 .source-lines { max-height: 65dvh; overflow: auto; }
-.source-line { display: grid; grid-template-columns: 30px minmax(0,1fr); gap: 10px; padding: 2px 12px; font-size: 14px; line-height: 1.6; }
+.source-line { display: grid; grid-template-columns: 30px minmax(0,1fr); gap: 10px; padding: 1px 12px; font-size: 14px; line-height: 1.55; }
 .source-line.is-evidence { background: var(--evidence-surface); box-shadow: inset 3px 0 var(--evidence-ink); }
-.source-line > small { padding-top: 1px; text-align: right; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.source-line > small { padding-top: 2px; text-align: right; font-size: 12px; color: var(--ink-4); font-variant-numeric: tabular-nums; }
 .source-line > div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .evidence-link { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; margin-inline-start: 8px; border: 0; border-radius: 5px; padding-inline: 7px; color: var(--evidence-ink); background: var(--evidence-surface); text-decoration: underline; text-underline-offset: 3px; }
 .reader-foot { padding: 12px 16px; border-top: 1px solid var(--rule); }
@@ -471,7 +471,11 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 .source-line.is-rule > small { padding-top: 0; }
 .source-line.is-rule .source-cells-rule { height: 100%; border-inline: 1px solid var(--rule); }
 .source-line > div { font-variant-ligatures: none; }
-.source-figure { display: inline-block; padding: 0 8px; border: 1px dashed var(--rule-strong); border-radius: var(--r-1); color: var(--ink-3); font-size: 13px; }
+/* Markdown 원문: 고정폭(표시 기호 색은 markdownView.css) */
+.source-lines.is-raw .source-line > div { font: 13px/1.55 ui-monospace, SFMono-Regular, Consolas, "D2Coding", monospace; }
+.source-lines.is-raw .source-line > small { padding-top: 1px; }
+
+.source-figure { color: var(--ink-4); font-size: 12px; }
 .source-item { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; padding-left: calc(var(--depth, 0) * 1.5em); }
 .source-marker { min-width: 1em; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .source-quote { display: block; padding-left: 10px; border-left: 3px solid var(--rule-strong); color: var(--ink-2); }
@@ -615,9 +619,9 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 @container (max-width: 640px) { .rc-nav { position: relative; flex-basis: 100%; margin-left: 0; } .rc-list-anchor { position: static; } .rc-list { left: 0; right: 0; width: auto; } .rc-list button { grid-template-columns: max-content minmax(0, 1fr); } .rc-list .rc-where, .rc-list .rc-state { display: none; } }
 
 /* 추출 결과 칸: 빈 줄은 얇게(줄 번호는 숨김), 채우기 화면에서는 머리를 한 줄로 */
-.source-line.is-blank { padding-block: 0; height: 5px; line-height: 5px; overflow: hidden; }
+.source-line.is-blank { padding-block: 0; height: 3px; line-height: 3px; overflow: hidden; }
 .source-line.is-blank > small { visibility: hidden; }
-.source-line.is-blank.is-evidence { height: auto; padding-block: 2px; line-height: 1.6; }
+.source-line.is-blank.is-evidence { height: auto; padding-block: 1px; line-height: 1.55; }
 .source-line.is-blank.is-evidence > small { visibility: visible; }
 @media (min-width: 801px) and (min-height: 561px) {
   .review-desk.is-fill .source-output > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }

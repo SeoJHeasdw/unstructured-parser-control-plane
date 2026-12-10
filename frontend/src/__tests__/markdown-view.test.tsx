@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { displayWidth, isNumeric, parseInline, parseMarkdown, splitRow, tableLines } from '../markdown';
+import { displayWidth, isNumeric, parseInline, parseMarkdown, rawParts, splitRow, tableLines } from '../markdown';
 import { ReviewDesk } from '../compare/ReviewDesk';
 import type { ResultLocation } from '../api/live';
-import { MarkdownView } from '../MarkdownView';
+import { MarkdownView, RawMarkdown } from '../MarkdownView';
 import { ResultBody } from '../LiveDocumentView';
 
 /* Docling 2.150.0이 합성 DOCX에서 실제로 낸 결과(번호 목록 바로 뒤에 표가 빈 줄 없이 붙는다). */
@@ -254,5 +254,63 @@ describe('읽기 보기의 문자 참조', () => {
     expect(document.querySelector('script, b, img')).toBeNull(); // 글자로만 바꾼다
     await user.click(screen.getByRole('radio', { name: 'Markdown 원문' }));
     expect(lineAt(1).textContent).toBe('1계획 &gt; 설비 &lt;초안&gt;');
+  });
+});
+
+describe('Markdown 원문의 표시 기호', () => {
+  it('조각을 이으면 원래 줄이고, 표시 기호·주석·문자 참조만 따로 칠한다', () => {
+    const cases: [string, [string, string?][]][] = [
+      ['## 제목', [['## ', 'syntax'], ['제목']]],
+      ['   - 하위 &gt; 값', [['   - ', 'syntax'], ['하위 '], ['&gt;', 'entity'], [' 값']]],
+      ['| a | b\\|c |', [['|', 'syntax'], [' a '], ['|', 'syntax'], [' b'], ['\\', 'syntax'], ['|c '], ['|', 'syntax']]],  // 이스케이프한 세로선은 칸 글자
+      ['|---|:---:|', [['|---|:---:|', 'syntax']]],
+      ['<!-- image -->', [['<!-- image -->', 'comment']]],
+      ['> 메모 **굵게**', [['> ', 'syntax'], ['메모 '], ['**', 'syntax'], ['굵게'], ['**', 'syntax']]],
+      ['-70℃ 이하', [['-70℃ 이하']]],          // 음수는 목록 표지가 아니다
+      ['3.1.3 설비', [['3.1.3 설비']]],
+      ['A | B 글', [['A | B 글']]],             // 표 줄이 아니면 세로선도 글자
+    ];
+    for (const [line, expected] of cases) {
+      const parts = rawParts(line);
+      expect(parts.map(part => part.text).join('')).toBe(line);
+      expect(parts.map(part => part.mark ? [part.text, part.mark] : [part.text])).toEqual(expected);
+    }
+    expect(rawParts('')).toEqual([]);
+  });
+
+  it('원문 대조의 Markdown 원문은 고정폭으로 기호를 흐리게 칠하고, 찾은 글자는 조각을 넘어 칠한다', async () => {
+    const user = userEvent.setup();
+    render(<ReviewDesk mode="source" onMode={() => {}} canCompare={false} original={<p>원본</p>} summary={null}
+      sourcePane={{ text: '계획 &gt; 설비\n\n<!-- image -->', locations: [], meta: null }} onLocation={() => {}} />);
+    await user.click(screen.getByRole('radio', { name: 'Markdown 원문' }));
+    expect(document.querySelector('.source-lines')?.classList.contains('is-raw')).toBe(true);
+    const lines = document.querySelectorAll('.source-line');
+    expect([lines[0].textContent, lines[2].textContent]).toEqual(['1계획 &gt; 설비', '3<!-- image -->']);
+    expect(lines[0].querySelector('.raw-entity')?.textContent).toBe('&gt;');
+    expect(lines[2].querySelector('.raw-comment')?.textContent).toBe('<!-- image -->');
+    await user.click(screen.getByRole('button', { name: /텍스트 찾기/ }));
+    await user.type(screen.getByRole('textbox', { name: '찾을 글자' }), '획 &gt{Enter}');
+    await waitFor(() => expect(Array.from(lines[0].querySelectorAll('mark.find-hit')).map(hit => hit.textContent).join('')).toBe('획 &gt'));
+  });
+
+  it('문서 상세의 원문은 저장된 글자 그대로이고, 빈 줄은 낮게 그린다. 아주 긴 결과는 칠하지 않는다', () => {
+    const text = '# 제목\n\n- 항목 &amp; 값\n\n\n<!-- image -->\r\n끝';
+    const { container, rerender } = render(<RawMarkdown markdown={text} />);
+    const pre = container.querySelector('pre')!;
+    expect(pre.textContent).toBe(text);
+    expect(pre.classList.contains('is-lines')).toBe(true);
+    expect(pre.querySelectorAll('.raw-line')).toHaveLength(4);  // 빈 줄은 줄 높이를 가진 span이 없다
+    expect(pre.querySelector('.raw-comment')?.textContent).toBe('<!-- image -->'); // CRLF의 \r은 줄 끝 글자로 남는다
+    const long = Array.from({ length: 20_001 }, (_, i) => `- 줄 ${i}`).join('\n');
+    rerender(<RawMarkdown markdown={long} />);
+    expect(container.querySelector('pre')!.textContent).toBe(long);
+    expect(container.querySelector('pre')!.classList.contains('is-lines')).toBe(false);
+    expect(container.querySelector('pre span')).toBeNull();
+  });
+
+  it('읽기 보기는 글 없는 그림 자리가 잇따르면 한 줄로 묶는다(설명이 있는 그림은 따로)', () => {
+    render(<MarkdownView markdown={'앞 글\n\n<!-- image -->\n\n<!-- image -->\n\n<!-- image -->\n\n가운데\n\n<!-- image -->\n\n끝'} />);
+    expect(Array.from(document.querySelectorAll('.md-figure')).map(figure => figure.textContent)).toEqual([
+      '그림 자리 3곳그림 안 글자는 이 자리에 없습니다', '그림 자리그림 안 글자는 이 자리에 없습니다']);
   });
 });

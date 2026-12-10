@@ -195,6 +195,37 @@ export function parseInline(text: string, inherited: Omit<Span, 'text'> = {}): S
   return spans;
 }
 
+/** Markdown 원문 한 줄의 조각: 글자는 그대로 두고 표시 기호(제목·목록·인용 표지, 표 세로선·구분선, 굵게 표시, 이스케이프)·주석·문자 참조만 따로 칠한다. 조각을 이으면 원래 줄이다. */
+export type RawPart = { text: string; mark?: 'syntax' | 'comment' | 'entity' };
+const RAW_RULE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+const RAW_LEAD = /^\s*(?:>\s?)*\s*(?:#{1,6}\s+|(?:[-*+]|\d{1,9}[.)])\s+)?/;
+const RAW_TOKEN = /<!--[\s\S]*?(?:-->|$)|&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|amp|lt|gt|quot|apos|nbsp);|\\[!-/:-@[-`{-~]|\*\*|__|~~|\|/g;
+
+export function rawParts(line: string): RawPart[] {
+  if (!line) return [];
+  if (RAW_RULE.test(line) && line.includes('-')) return [{ text: line, mark: 'syntax' }];
+  const parts: RawPart[] = [];
+  const push = (text: string, mark?: RawPart['mark']) => {
+    if (!text) return;
+    const last = parts[parts.length - 1];
+    if (last && last.mark === mark) last.text += text; else parts.push(mark ? { text, mark } : { text });
+  };
+  const lead = RAW_LEAD.exec(line)?.[0] ?? '';
+  push(lead, lead.trim() ? 'syntax' : undefined);
+  const table = line.trimStart().startsWith('|');
+  let at = lead.length;
+  for (const match of line.slice(lead.length).matchAll(RAW_TOKEN)) {
+    const start = lead.length + (match.index ?? 0), token = match[0];
+    if (token === '|' && !table) continue; // 표 줄이 아니면 세로선도 글자다
+    push(line.slice(at, start));
+    if (token[0] === '\\') { push('\\', 'syntax'); push(token.slice(1)); } // 이스케이프한 글자는 글자다
+    else push(token, token.startsWith('<!--') ? 'comment' : token.startsWith('&') ? 'entity' : 'syntax');
+    at = start + token.length;
+  }
+  push(line.slice(at));
+  return parts;
+}
+
 /** 숫자(단위 포함)만 든 칸. 오른쪽 정렬해 자릿수를 맞춘다. */
 export const isNumeric = (cell: string) => /^[-−+±≤≥<>~]?\s*\d[\d,]*(\.\d+)?\s*(%|‰|℃|°C|[a-zA-Zµμ²³/·]{1,8})?$/.test(cell.trim());
 

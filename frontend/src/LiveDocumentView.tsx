@@ -7,7 +7,7 @@ import { WorkspaceLink } from './WorkspaceLink';
 import type { DetailTab, WorkspaceRoute } from './navigation';
 import { Tabs } from './ui';
 import { StructurePanel } from './StructurePanel';
-import { MarkdownView, ResultModeSwitch, useResultMode } from './MarkdownView';
+import { MarkdownView, RawMarkdown, ResultModeSwitch, useResultMode } from './MarkdownView';
 
 export type DisplayStatus = LiveStatus | 'no_text';
 export const statusLabels: Record<DisplayStatus, string> = {
@@ -117,7 +117,7 @@ export function ResultBody({ markdown }: { markdown: string }) {
       <small>{tooLarge ? '결과가 커서 원문으로만 보입니다.' : current === 'read' ? '표·제목·목록을 그려 보입니다. 저장된 글자는 Markdown 원문 그대로입니다.' : '파서가 저장한 글자 그대로입니다. 청킹·검색은 이 글자를 씁니다.'}</small>
     </div>
     {!markdown ? <p className="md-empty">텍스트 결과가 비어 있습니다.</p>
-      : current === 'read' ? <MarkdownView markdown={markdown} /> : <pre className="live-result-content is-raw">{markdown}</pre>}
+      : current === 'read' ? <MarkdownView markdown={markdown} /> : <RawMarkdown markdown={markdown} />}
   </>;
 }
 

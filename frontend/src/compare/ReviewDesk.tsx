@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { BookOpen, GitCompareArrows, LocateFixed, Search } from 'lucide-react';
 import { ResultReview, pageLabel, type ResultPane, type ReviewEvidence, type ReviewLocation } from './ResultReview';
@@ -8,7 +8,7 @@ import { clearPaint, findRanges, isSearchable, type FindQuery } from './textSear
 import { OriginalFind } from './originalFind';
 import type { SourceFind } from '../api/live';
 import { lines } from './diff';
-import { inlineText, lineKinds } from '../markdown';
+import { inlineText, lineKinds, rawParts } from '../markdown';
 import type { LineKind } from '../markdown';
 import { Inline, ResultModeSwitch, useResultMode } from '../MarkdownView';
 import type { ReviewMode } from '../navigation';
@@ -124,6 +124,16 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
     const ranges = marking ? findRanges(inlineText(text), marking, 200) : [];
     return <Inline text={text} mark={ranges.length ? (part, offset) => paint(part, offset, ranges) : undefined} />;
   };
+  // Markdown 원문: 글자는 저장된 그대로, 표시 기호·주석·문자 참조만 흐리게 칠한다. 찾은 범위는 줄 전체에서 잡아 조각마다 칠한다.
+  const raw = (text: string) => {
+    const ranges = marking ? findRanges(text, marking, 200) : [];
+    let offset = 0;
+    return rawParts(text).map((part, index) => {
+      const body = ranges.length ? paint(part.text, offset, ranges) : part.text;
+      offset += part.text.length;
+      return part.mark ? <span key={index} className={`raw-${part.mark}`}>{body}</span> : <Fragment key={index}>{body}</Fragment>;
+    });
+  };
   const openFind = useCallback(() => {
     setFindOpen(true);
     // 새로 열면 TextFind가 그리는 즉시 칸에 둔다. 다음 프레임에 고르면 그 사이 입력한 글자가 골라져 다음 글자에 덮인다.
@@ -226,7 +236,7 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
           data-tip="끌거나 ←·→로 폭을 바꿉니다. Enter·두 번 누르면 반반" onPointerDown={startResize} onKeyDown={keyResize}
           onDoubleClick={() => { setSplit(50); saveSplit(50); }}><span aria-hidden="true" /></div>}
         <section className="source-output" aria-label="추출 결과"><header><h2>추출 결과</h2>{!checks && findButton}{sourceControl}<ResultModeSwitch value={textMode} onChange={setTextMode} />{sourcePane?.meta}</header>
-          <div className="source-lines" ref={viewport} tabIndex={0} aria-label="추출 본문">
+          <div className={'source-lines' + (textMode === 'raw' ? ' is-raw' : '')} ref={viewport} tabIndex={0} aria-label="추출 본문">
           {sourceStatus}
           {!sourceStatus && !output.length && <p>표시할 추출 텍스트가 없습니다.</p>}
           {(() => { let previous = new Set<string>(), lastPlace = ''; return output.slice(shownPage * 120, (shownPage + 1) * 120).map((value, i) => {
@@ -263,7 +273,7 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
                 <span className="source-marker" aria-hidden={item.ordered || item.original ? undefined : true}>{item.ordered || item.original ? item.marker : BULLETS[item.depth % BULLETS.length]}</span>{inline(item.text)}</span>
               : quote ? <span className="source-quote">{inline(quote.text)}</span>
               : textMode === 'read' && /^\s*<!--\s*image\s*-->\s*$/.test(value) ? <span className="source-figure">그림 자리 · 그림 안 글자 없음</span>
-              : value ? textMode === 'read' && kind?.role !== 'code' ? inline(value) : mark(value) : ' ';
+              : value ? textMode === 'raw' ? raw(value) : kind?.role === 'code' ? mark(value) : inline(value) : ' ';
             const line = <div className={'source-line' + (table ? table.role === 'rule' ? ' is-table is-rule' : ' is-table' : '') + (!value.trim() && !table ? ' is-blank' : '') + (lit(number) ? ' is-evidence' : '')} key={number}><small aria-hidden="true">{number}</small><div>{body}
               {!table && shown.map(([label, loc]) => <button className="evidence-link" key={label} onClick={() => reveal(loc, number)}><LocateFixed size={14}/>{label}</button>)}</div></div>;
             return places.length ? [<div className="source-place" key={`place-${number}`}>{places.map(([label, loc]) =>

@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ImageOff } from 'lucide-react';
 import { Segmented } from './ui';
-import { isNumeric, parseInline, parseMarkdown } from './markdown';
+import { isNumeric, parseInline, parseMarkdown, rawParts } from './markdown';
 import type { Block, ListItem } from './markdown';
 import './markdownView.css';
 
@@ -96,13 +96,39 @@ function render(block: Block, key: number): ReactNode {
   }
 }
 
+/** 글 없는 그림 자리가 잇따르면(슬라이드의 아이콘·장식 그림) 한 줄로 묶는다. */
+function renderBlocks(blocks: Block[]): ReactNode[] {
+  const bare = (block: Block | undefined) => block?.kind === 'figure' && !block.text;
+  const out: ReactNode[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    let last = i;
+    while (bare(blocks[i]) && bare(blocks[last + 1])) last++;
+    out.push(last > i ? <p key={i} className="md-figure"><ImageOff size={15} aria-hidden="true" />그림 자리 {last - i + 1}곳<small>그림 안 글자는 이 자리에 없습니다</small></p>
+      : render(blocks[i], i));
+    i = last;
+  }
+  return out;
+}
+
+const RAW_TINT_LINES = 20_000; // 이보다 줄이 많으면 표시 기호를 칠하지 않는다(그리는 부담)
+
+/** Markdown 원문: 저장된 글자 그대로(복사·찾기 같음), 표시 기호·주석·문자 참조만 흐리게 칠하고 빈 줄은 낮게 그린다.
+ * 글이 있는 줄만 인라인 span(.raw-line)이 줄 높이를 가지므로 줄바꿈 글자는 그대로 남는다. */
+export function RawMarkdown({ markdown }: { markdown: string }) {
+  const lines = useMemo(() => markdown.split('\n'), [markdown]);
+  const body = useMemo(() => lines.length > RAW_TINT_LINES ? markdown : lines.map((line, index) => <Fragment key={index}>
+    {line && <span className="raw-line">{rawParts(line).map((part, k) => part.mark ? <span key={k} className={`raw-${part.mark}`}>{part.text}</span> : <Fragment key={k}>{part.text}</Fragment>)}</span>}
+    {index < lines.length - 1 ? '\n' : ''}</Fragment>), [lines, markdown]);
+  return <pre className={'live-result-content is-raw' + (lines.length > RAW_TINT_LINES ? '' : ' is-lines')}>{body}</pre>;
+}
+
 export function MarkdownView({ markdown }: { markdown: string }) {
   const blocks = useMemo(() => parseMarkdown(markdown), [markdown]);
   const [shown, setShown] = useState(PAGE);
   if (!blocks.length) return <p className="md-empty">텍스트 결과가 비어 있습니다.</p>;
   const tables = blocks.filter(block => block.kind === 'table').length;
   return <div className="md-view">
-    {blocks.slice(0, shown).map(render)}
+    {renderBlocks(blocks.slice(0, shown))}
     {shown < blocks.length && <button type="button" className="lw-btn md-more" onClick={() => setShown(n => n + PAGE)}>
       다음 {Math.min(PAGE, blocks.length - shown)}개 블록 더 보기 <small>남은 {blocks.length - shown}개{tables ? ` · 표 포함` : ''}</small></button>}
   </div>;
