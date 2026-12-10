@@ -12,7 +12,7 @@ from app.adapters.pdf_text import FALLBACK_WARNING, clean, garbled, parse_pdf_te
 from app.config import Settings
 from app.fidelity import assess, probe
 from app.models import ResultLocation
-from app.service import PDF_OCR_WARNING
+from app.parsing import PDF_OCR_WARNING
 from main import create_app
 from tests import edge_case_files as files
 from tests.fake_ocr import FakeOcr

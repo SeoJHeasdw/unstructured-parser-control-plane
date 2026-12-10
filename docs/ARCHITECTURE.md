@@ -132,7 +132,8 @@ Mock 모델과 로컬 API 상태명은 프로토타입 계약이다. 운영 계�
 |---|---|---|
 | `backend/main.py` | FastAPI 앱 조립, 초기화, Mock 응답과 라이브 라우터 연결 | 앱 설정·생명주기와 API 계약 관리 |
 | `backend/app/routers/live.py`, `models.py` | 로컬 문서 API와 응답 모델 | 인증·인가, 페이징, 버전·오류 계약은 운영 요구에 맞춰 확장 |
-| `backend/app/service.py`, `repository.py`, `config.py` | 업로드·단일 워커와 대기열·종료/복구, SQLite 상태·이력, 런타임 설정 | 서비스·저장소 경계를 유지하고 내구성 있는 작업 실행은 별도 설계 |
+| `backend/app/parsing.py` (2026-12-10) | 파서 엔진 `ParseEngine.convert(원본, 형식, 실효 옵션, 파싱 설정 값, 출력)`: 형식 확인, 파서 고르기, 숨긴 내용을 드러낸 사본·기호 보정 사본과 재시도, Office 원문 대조·보충 추출, 매크로 경고, 빈 결과 판정, 큰 텍스트·CSV 스트리밍. FastAPI·SQLite·`app.state`를 모른다(`tests/test_module_boundaries.py`) | OCR 연결은 아직 설정에서 읽는다(연결 주입은 별도). 배포 라이브러리·파이프라인 일꾼은 아직 서비스(`begin → process`)를 거친다 |
+| `backend/app/service.py`, `repository.py`, `config.py` | 업로드·접수(파싱 설정을 접수 때 정함)·단일 워커와 대기열·종료/복구, 결과 파일 게시, SQLite 상태·이력, 런타임 설정. 변환은 `parsing.py` | 서비스·저장소 경계를 유지하고 내구성 있는 작업 실행은 별도 설계 |
 | `backend/app/structure.py`, `cfb.py` | 실제 파일 구조 분석: 시그니처 기반 형식 판별, 압축·메일·OLE/Office/HWP 내장 개체·PDF 첨부 펼치기, 링크·문서번호 후보, 암호화·DRM 의심·불일치·매크로 표시. `cfb.py`는 표준 라이브러리만 쓰는 OLE 복합 문서 읽기 | 링크 대상 해석(업로드 문서와 매칭)·순환 탐지, 형식 판별 결과를 파서 선택에 연결 |
 | `backend/app/llm.py`, `connection_store.py`, `routers/models.py`, `filelock.py` | `.env`와 화면에서 저장한 모델 연결(저장값 우선), 연결 확인, OS 독립 실행 잠금 | 용도별 모델 어댑터, 비밀 관리 |
 | `backend/app/lineage.py`, `routers/lineage.py` | 업로드 목록과 저장된 구조 분석으로 문서군·판·최신 판단·참조 연결 상태 계산 | 링크 대상 확인을 실제 원천·버전 체계와 연결 |

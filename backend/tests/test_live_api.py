@@ -6,7 +6,7 @@ import threading
 import time
 
 from app.adapters.base import ParsedDocument, ParserError
-from app.service import PDF_OCR_WARNING
+from app.parsing import PDF_OCR_WARNING
 import pytest
 from fastapi.testclient import TestClient
 

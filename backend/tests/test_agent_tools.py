@@ -19,7 +19,7 @@ from app.agent.client import Api, ApiError, ServerDown
 from app.agent.mcp import TOOLS, serve
 from app.agent.ops import TOOL_ARGS, Ops
 from app.config import Settings
-from app.service import FIDELITY_FAILED_WARNING, PDF_OCR_WARNING, PREPARE_FALLBACK_WARNING
+from app.parsing import FIDELITY_FAILED_WARNING, PDF_OCR_WARNING, PREPARE_FALLBACK_WARNING
 from main import create_app
 
 DOCS = Path(__file__).resolve().parents[2] / "docs"

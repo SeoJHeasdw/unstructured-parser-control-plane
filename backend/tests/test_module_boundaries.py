@@ -90,3 +90,50 @@ def test_an_unsafe_office_package_fails_with_the_same_code_through_the_api(tmp_p
                 break
             time.sleep(0.05)
     assert state["status"] == "failed" and state["error_code"] == "unsafe_archive", state
+
+
+# ---------------------------------------------------------------- 파서 엔진: 콘솔 저장소·웹 계층 없이 변환을 끝낸다
+
+def test_the_parse_engine_does_not_need_the_console_store_or_web_layer():
+    upward = [module for module in _imports(APP / "parsing.py")
+              if module.split(".")[0] in ("fastapi", "starlette", "sqlite3") or module.startswith(("app.service", "app.repository", "app.routers", "app.agent"))]
+    assert not upward, upward
+
+
+def _same_as_the_console(client, tmp_path, name: str, data: bytes, options: dict | None = None):
+    """같은 파일을 콘솔(접수 → 작업자 → 실행 원장)과 엔진 단독(임시 폴더, SQLite 없음)으로 변환해 비교한다."""
+    from app.parsing import ParseEngine
+    from tests.test_parse_policy import _parse
+    stored, _ = _parse(client, name, data, options)
+    service = client.app.state.documents
+    plan = service.plan(name.rsplit(".", 1)[-1].upper(), options)
+    path = tmp_path / name
+    path.write_bytes(data)
+    alone = Settings(runtime_dir=tmp_path / "engine-only")
+    alone.work.mkdir(parents=True, exist_ok=True)
+    output = io.StringIO()
+    done = ParseEngine(alone).convert(path, name.rsplit(".", 1)[-1].upper(), plan.options, plan.policies, output)
+    assert output.getvalue() == stored["markdown"]
+    assert [location.model_dump() for location in done.locations] == stored["locations"]
+    assert done.warnings == stored["warnings"] and done.evidence == stored["evidence"] and done.fidelity == stored["fidelity"]
+    assert done.parser == stored["parser"] and not (tmp_path / "engine-only" / "documents.sqlite3").exists()
+
+
+@pytest.fixture
+def client(tmp_path):
+    with TestClient(create_app(Settings(runtime_dir=tmp_path / "rt"))) as test_client:
+        yield test_client
+
+
+def test_the_engine_alone_matches_the_console_for_mail_text_and_csv(client, tmp_path):
+    from tests.test_parse_policy import _mail
+    _same_as_the_console(client, tmp_path, "정정.eml", _mail(), {"mail_body": "html"})
+    _same_as_the_console(client, tmp_path, "메모.txt", "시험 메모 LOT-77\n두 번째 줄".encode("utf-8"))
+    _same_as_the_console(client, tmp_path, "표.csv", "항목;값\n온도;-70\n".encode("cp949"), {"csv_delimiter": ";", "encoding": "cp949"})
+
+
+def test_the_engine_alone_matches_the_console_for_office_with_policies(client, tmp_path):
+    pytest.importorskip("docling.document_converter")
+    from tests.test_parse_policy import _hidden_sheet_with_text_box, _policy_book
+    _same_as_the_console(client, tmp_path, "필터.xlsx", _policy_book("filtered", "=700+37"), {"xlsx_screened": "exclude"})
+    _same_as_the_console(client, tmp_path, "숨긴 시트.xlsx", _hidden_sheet_with_text_box(), {"xlsx_hidden_sheets": "include"})

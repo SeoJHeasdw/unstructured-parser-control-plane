@@ -20,16 +20,13 @@ import zipfile
 from fastapi import UploadFile
 from app.adapters.base import ParserError, UnsupportedFormat
 from app.adapters.docling import WORKBOOKS
-from app.adapters.registry import ParserRegistry, TEXT_FORMATS
+from app.adapters.registry import TEXT_FORMATS
 from app.config import Settings
-from app.adapters.ocr import DESCRIPTION_UNAVAILABLE, ModelOcr, wants_description
-from app.fidelity.pictures import PictureOcr
-from app.fidelity import OOXML_FORMATS, assess, prepare_copy, prepared_copy_path, probe
-from app.fidelity.reveal import reveal_copy
+from app.fidelity import OOXML_FORMATS, prepare_copy, prepared_copy_path
 from app.filelock import try_lock, unlock
-from app.format_gate import check as check_format
 from app.format_readers.ooxml import check_archive
 from app.formats import IMAGE_FORMATS
+from app.parsing import WORK_PREFIX, ParseEngine
 from app.repository import DocumentRepository, now
 from app.source_preview import worksheet_preview
 from app.xlsx_view import MAX_MEDIA_BYTES, MEDIA_TYPES
@@ -38,16 +35,11 @@ from app.source_text import SourceText, SourceUnavailable, read_source
 from app.verify import MAX_SPOTS, image_only, verify as verify_result
 from app.structure import Budget, inspect_file
 from app.textnorm import display_name
-from app.vba import parse_notes as macro_notes
 
 logger = logging.getLogger(__name__)
 _ID = re.compile(r"^[0-9a-f]{32}$")
 _EXT = re.compile(r"^[A-Za-z0-9]{1,20}$")
 _RESULT_NAME = re.compile(r"^[0-9a-f]{32}-[0-9a-f]{32}\.md$")
-PDF_OCR_WARNING = "OCR 미적용: 스캔·이미지 페이지 내용 누락 가능"
-FIDELITY_FAILED_WARNING = "원문 충실도 점검을 하지 못했습니다. 파싱 결과는 그대로 저장했습니다."
-PREPARE_FALLBACK_WARNING = "기호·첨자 보정 사본을 파싱하지 못해 원본으로 파싱했습니다. 기호 글꼴·첨자가 빠지거나 붙을 수 있습니다."
-_WORK_PREFIX = "docops-prep-"
 
 def _review_ref(review: dict) -> dict:
     return {"id": review["id"], "status": review["status"], "comment": review.get("comment"), "origin": review.get("origin"),
@@ -117,7 +109,8 @@ class DocumentService:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.repo = DocumentRepository(settings.database)
-        self.parsers = ParserRegistry(settings)
+        self.engine = ParseEngine(settings)
+        self.parsers = self.engine.parsers
         self.lock_file = None
         self._lock_guard = threading.Lock()
         self._admission_lock = threading.Lock()
@@ -165,7 +158,7 @@ class DocumentService:
 
     def _clear_work(self) -> None:
         # 이 서비스가 만든 이름(_WORK_PREFIX)만, 잠금을 얻은 뒤 지운다.
-        for leftover in self.settings.work.glob(_WORK_PREFIX + "*"):
+        for leftover in self.settings.work.glob(WORK_PREFIX + "*"):
             shutil.rmtree(leftover, ignore_errors=True)
 
     def _release_lock(self) -> None:
@@ -380,65 +373,21 @@ class DocumentService:
             extension = doc["format"]
             if plan is None:  # begin을 거치지 않은 실행 ID: 지금 값으로 정한다
                 plan = self.plan(extension)
-            options, applied = plan.options, plan.policies
-            if self.parsers.parser_name(extension) is None:
-                from app.structure import FAMILY
-                if extension in FAMILY:
-                    raise UnsupportedFormat("이 형식은 본문 파서가 없습니다. 하위 문서·링크는 문서 상세의 '구조·참조'에서 구조 분석으로 볼 수 있습니다"
-                                            "(암호·보호 여부는 확인하지 않았습니다).")
-                raise UnsupportedFormat("이 파일 형식은 아직 처리 경로가 없습니다.")
-            gate = check_format(path, extension, self.settings.drm_signatures, self.settings.max_upload_bytes)
-            if not gate.passed:
-                raise ParserError(gate.message or "파일 형식을 확인할 수 없습니다.", code=gate.code)
             started = time.perf_counter()
             result_name = f"{doc_id}-{run_id}.md"
             result_path = self.settings.results / result_name
             temp_path = self.settings.results / f"{doc_id}-{run_id}.tmp"
             fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as output:
-                if extension in TEXT_FORMATS and path.stat().st_size >= 1024 * 1024:
-                    parsed = self.parsers.text.write_to(path, extension, output, options)
-                    warnings, locations, fidelity, ocr_enabled = [], [], None, None
-                else:
-                    parsed, prepared, warnings = self._parse(path, extension, options)
-                    markdown, locations, fidelity = parsed.markdown, list(parsed.locations), None
-                    warnings.extend(parsed.warnings)
-                    ocr_enabled = parsed.ocr_enabled
-                    if extension in OOXML_FORMATS:
-                        ocr = ModelOcr(self.settings)
-                        describe = wants_description(self.settings, options)
-                        pictures = PictureOcr(ocr, describe=describe) if ocr.configured else None
-                        if describe and not ocr.configured:
-                            warnings.append(DESCRIPTION_UNAVAILABLE)
-                        try:
-                            inventory = probe(path, extension, pictures, policies=options)
-                            markdown, extra, notes, fidelity = assess(inventory, markdown, prepared, locations)
-                            locations += extra
-                            warnings += notes
-                            if pictures:
-                                warnings += pictures.notes()
-                            if inventory["images"]["total"]:
-                                ocr_enabled = bool(pictures and pictures.applied)
-                        except Exception as exc:
-                            logger.warning("Fidelity check skipped (%s)", type(exc).__name__)
-                            warnings.append(FIDELITY_FAILED_WARNING)
-                        if extension in WORKBOOKS or extension in ("DOCX", "DOCM"):
-                            # 이름만 .xlsx·.docx로 바꾼 매크로 문서도 같은 경고를 받는다.
-                            warnings.extend(macro_notes(path, workbook=extension in WORKBOOKS))
-                        if not markdown.strip():
-                            raise ParserError("Office 본문·그림에서 글자를 추출하지 못했습니다. " + " ".join(warnings[:2]), code="no_text")
-                    output.write(markdown)
+                done = self.engine.convert(path, extension, plan.options, plan.policies, output)
             duration_ms = round((time.perf_counter() - started) * 1000)
             os.replace(temp_path, result_path)
-            if extension == "PDF" and not ocr_enabled:
-                warnings.insert(0, PDF_OCR_WARNING)
             try:
-                committed = self.repo.finish(doc_id, run_id, status="completed", parser=parsed.parser,
-                                             parser_version=parsed.parser_version, result_file=result_name, error=None,
-                                             warnings=warnings, ocr_enabled=ocr_enabled, duration_ms=duration_ms,
-                                             locations=[location.model_dump() for location in locations], fidelity=fidelity,
-                                             evidence={**(parsed.evidence or {}), "policies": applied} if applied else parsed.evidence,
-                                             options=explicit, qc_version=qc.rule_key())
+                committed = self.repo.finish(doc_id, run_id, status="completed", parser=done.parser,
+                                             parser_version=done.parser_version, result_file=result_name, error=None,
+                                             warnings=done.warnings, ocr_enabled=done.ocr_enabled, duration_ms=duration_ms,
+                                             locations=[location.model_dump() for location in done.locations], fidelity=done.fidelity,
+                                             evidence=done.evidence, options=explicit, qc_version=qc.rule_key())
             finally:
                 if not committed:
                     result_path.unlink(missing_ok=True)
@@ -461,36 +410,6 @@ class DocumentService:
             except Exception as exc:  # noqa: BLE001 — 원장은 '미평가'로 남고 조회할 때 다시 계산한다
                 logger.info("QC after parse skipped (%s)", type(exc).__name__)
 
-    def _run_parser(self, path: Path, extension: str, options: dict | None):
-        return self.parsers.parse(path, extension, options) if options else self.parsers.parse(path, extension)
-
-    def _parse(self, path: Path, extension: str, options: dict | None = None):
-        """(파싱 결과, 사본 보정 통계 | None, 경고). 파싱 설정이 숨긴 내용을 넣으라면 그 표시를 지운 사본을 먼저 만든다."""
-        if extension not in OOXML_FORMATS:
-            return self._run_parser(path, extension, options), None, []
-        check_archive(path)
-        with tempfile.TemporaryDirectory(prefix=_WORK_PREFIX, dir=self.settings.work, ignore_cleanup_errors=True) as workdir:
-            revealed = Path(workdir) / ("revealed" + path.suffix.lower())
-            notes = reveal_copy(path, revealed, extension, options or {})
-            base = revealed if notes else path
-            if not self.settings.ooxml_prepare:
-                return self._run_parser(base, extension, options), None, notes
-            target = prepared_copy_path(Path(workdir), extension)
-            try:
-                stats = prepare_copy(base, target, extension, only_if_changed=True)
-            except Exception as exc:
-                logger.warning("OOXML preparation skipped (%s)", type(exc).__name__)
-                return self._run_parser(base, extension, options), None, [*notes, PREPARE_FALLBACK_WARNING]
-            if not stats.changed:
-                return self._run_parser(base, extension, options), stats.as_dict(), notes
-            try:
-                return self._run_parser(target, extension, options), stats.as_dict(), notes
-            except ParserError as exc:
-                if exc.code == "parser_unavailable":
-                    raise
-                logger.warning("Prepared copy failed to parse; retrying the original (%s)", exc.code)
-            return self._run_parser(base, extension, options), None, [*notes, PREPARE_FALLBACK_WARNING]
-
     def _source_path(self, doc: dict) -> Path:
         source_name = doc["source_file"]
         if source_name != Path(source_name).name or not source_name.startswith(doc["id"]):
@@ -510,7 +429,7 @@ class DocumentService:
         doc, path = self.original(doc_id)
         if doc["format"] not in ("DOCX", "DOCM"):
             return doc, path, None
-        workdir = Path(tempfile.mkdtemp(prefix=_WORK_PREFIX, dir=self.settings.work))
+        workdir = Path(tempfile.mkdtemp(prefix=WORK_PREFIX, dir=self.settings.work))
         target = prepared_copy_path(workdir, doc["format"])
         try:
             changed = prepare_copy(path, target, doc["format"], only_if_changed=True, symbols_only=True).changed
