@@ -13,6 +13,7 @@ from app.source_text import SourceLine, SourceText, SourceUnit
 from app.textnorm import is_special
 from app.verify_rules import finding
 from app.verify_rules.chart import check_chart, same_value, value_text
+from app.verify_rules.mail_alternative import check_alternative
 from app.verify_rules.normalize import (CHART_KIND as _CHART_KIND, CONSOLE_LABEL as _CONSOLE_LABEL, DESCRIPTION_MARK, DIGIT as _DIGIT,
                                         GARBLED as _GARBLED, HEADING as _HEADING, IMAGE_MARK, LIST_MARKER as _LIST_MARKER,
                                         MAIL_STRUCTURE as _MAIL_STRUCTURE, PICTURE_LABEL, PICTURE_PLACE as _PICTURE_PLACE,
@@ -310,7 +311,9 @@ class Verifier:
                 self.units.append(checked.stats)
                 continue
             if unit.kind == "alternative":
-                self.units.append(self._check_alternative(unit))
+                checked = check_alternative(unit, self.whole.text)
+                self.spots.extend(checked.findings)
+                self.units.append(checked.stats)
                 continue
             if self.fmt == "CSV" and self.source.records is not None:
                 stats = self._check_csv_grid(unit)
@@ -1074,24 +1077,6 @@ class Verifier:
                       "그림에 글자·숫자·표가 있으면 원본을 보고 확인하세요.", line=n, result=self.result_text(n) if n else "")
         if len(places) > MAX_IMAGE_SPOTS:
             self.notes.append(f"그림 OCR을 적용하지 않은 그림 {len(places):,}개 중 앞 {MAX_IMAGE_SPOTS}개만 의심점으로 남겼습니다.")
-
-    def _check_alternative(self, unit: SourceUnit) -> dict:
-        """메일의 표시하지 않은 HTML 본문에만 있는 글: 결과(텍스트 본문)에 없으면 사람이 HTML 본문을 봐야 한다."""
-        stats = {"key": unit.key, "label": unit.label, "page": None, "sheet": None, "kind": unit.kind, "note": unit.note,
-                 "source_chars": 0, "matched_chars": 0, "coverage": None, "numbers_missing": 0, "numbers_extra": 0, "spots": 0,
-                 "state": "checked", "result_lines": []}
-        missing = [line for line in unit.lines if compact(line.text) not in self.whole.text]
-        total = sum(len(compact(line.text)) for line in unit.lines)
-        stats.update(source_chars=total, matched_chars=total - sum(len(compact(line.text)) for line in missing))
-        stats["coverage"] = round(stats["matched_chars"] / total, 4) if total else None
-        if missing:
-            sample = " / ".join(_clip(line.text, 0, 40) for line in missing[:4])
-            self.spot(unit, "high" if any(_sensitive(line.text) for line in missing) else "medium", "alternative_only",
-                      f"메일의 HTML 본문에만 있는 글 {len(missing)}줄이 결과에 없습니다(결과는 같은 메일의 텍스트 본문을 냈고, 메일 프로그램은 "
-                      f"보통 HTML 본문을 보여 줍니다): {sample}" + (" …" if len(missing) > 4 else ""),
-                      ref=missing[0].ref, source=_clip(missing[0].text), source_hit=missing[0].text.strip())
-            stats["spots"] = 1
-        return stats
 
     def _hidden_share(self, lines: list[tuple], verbatim: set[int]) -> float:
         """숨긴 단위가 결과에 들어갔는지: 보이는 단위에 없는 줄 중 결과에 그대로 있는 비율. 초안 슬라이드처럼 보이는 쪽과 거의 같은
