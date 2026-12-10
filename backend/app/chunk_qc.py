@@ -27,8 +27,20 @@ def _span(starts: list[int], length: int, first: int, last: int) -> tuple[int, i
     return starts[first - 1], max(end, starts[first - 1] + 1)
 
 
+def _ranges(chunk: dict) -> tuple[list[tuple[int, int]], bool]:
+    """청크 글을 만든 결과 구간(source_spans)과 정밀 여부. 구간이 없는 예전 결과는 [start, end)로 어림한다."""
+    spans = chunk.get("source_spans")
+    if isinstance(spans, list) and spans and all(isinstance(span, dict) and isinstance(span.get("start"), int)
+                                                 and isinstance(span.get("end"), int) for span in spans):
+        return [(span["start"], span["end"]) for span in spans], True
+    start, end = chunk.get("start"), chunk.get("end")
+    return ([(start, end)] if isinstance(start, int) and isinstance(end, int) else []), False
+
+
 def annotate(results: list[dict], text: str, findings: list[dict], locations: list[dict] | None) -> None:
-    """results(전략별 결과)의 청크마다 regions(쪽·시트)와 qc(겹치는 검수 항목과 사람 판정)를 붙인다."""
+    """results(전략별 결과)의 청크마다 regions(쪽·시트)와 qc(검수 항목과 사람 판정)를 붙인다.
+    청크 글에 들어간 구간(source_spans)과 겹치는 것만 붙이고, 한 청크에서 같은 항목은 한 번 센다(구간 여러 개에 걸쳐도).
+    구간이 없는 예전 결과는 start·end로 어림하고 qc_approx를 단다."""
     starts = _line_starts(text)
     spans = []
     for spot in findings[:MAX_FINDINGS]:
@@ -50,10 +62,18 @@ def annotate(results: list[dict], text: str, findings: list[dict], locations: li
     region_starts = [s for s, _, _ in regions]
     for result in results:
         for chunk in result.get("chunks") or []:
-            start, end = chunk.get("start"), chunk.get("end")
-            if not isinstance(start, int) or not isinstance(end, int):
+            ranges, precise = _ranges(chunk)
+            if not ranges:
                 continue
-            hits = [spot for s, e, spot in spans if s < end and e > start]
+            if not precise:
+                chunk["qc_approx"] = True
+            hits: list[dict] = []
+            seen: set = set()
+            for s, e, spot in spans:
+                key = spot.get("id") or spot.get("key") or id(spot)
+                if key not in seen and any(s < end and e > start for start, end in ranges):
+                    seen.add(key)
+                    hits.append(spot)
             if hits:
                 chunk["qc"] = hits[:MAX_PER_CHUNK]
                 chunk["qc_total"] = len(hits)
@@ -67,8 +87,8 @@ def annotate(results: list[dict], text: str, findings: list[dict], locations: li
                     flags.add("unverified")
                 chunk["flags"] = sorted(flags)
             covered: list[dict] = []
-            for s, e, label in regions[:bisect_right(region_starts, end)]:
-                if s < end and e > start and label not in covered:
+            for s, e, label in regions[:bisect_right(region_starts, max(end for _, end in ranges))]:
+                if label not in covered and any(s < end and e > start for start, end in ranges):
                     covered.append(label)
             if covered:
                 chunk["regions"] = covered[:20]

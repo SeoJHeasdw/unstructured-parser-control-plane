@@ -37,7 +37,11 @@ export type Chunk = {
   parent: number | null;
   qc?: ChunkFinding[]; qc_total?: number;
   qc_counts?: { wrong: number; unclear: number; open: number };
+  /** 청크 출처 구간이 없는 예전 결과라 검수 항목을 start~end로 어림해 붙였다 */
+  qc_approx?: boolean;
   regions?: ({ page: number } | { sheet: string })[];
+  /** 청크 글을 만든 결과 Markdown 구간(source.text 기준, 반열린). role: body·header(복사한 머리행)·caption·image·derived(바꿔 쓴 글) */
+  source_spans?: { start: number; end: number; role: 'body' | 'header' | 'caption' | 'image' | 'derived' }[];
 };
 export type ChunkReview = { id: number; status: 'open' | 'wrong' | 'unclear'; comment?: string | null; origin?: string | null;
   page?: number | null; sheet?: string | null; cell?: string | null; line?: number | null; decided_at?: string | null };
@@ -113,7 +117,7 @@ export const getConfig = async (): Promise<RetrievalConfig> => read(await fetch(
 export const listDocuments = async (): Promise<RetrievalDoc[]> => (await read<{ documents: RetrievalDoc[] }>(await fetch(`${BASE}/documents`))).documents;
 export const getSamples = async (): Promise<Sample[]> => (await read<{ samples: Sample[] }>(await fetch(`${BASE}/samples`))).samples;
 export const sampleDocId = (id: string) => `sample:${id}`;
-export async function chunkSource(source: { doc_id?: string; sample?: string; text?: string; name?: string }, strategies: Preset[], limitTokens: number | null, signal?: AbortSignal, parallelism = 1, embed = false): Promise<ChunkResponse> {
+export async function chunkSource(source: { doc_id?: string; run_id?: string; sample?: string; text?: string; name?: string }, strategies: Preset[], limitTokens: number | null, signal?: AbortSignal, parallelism = 1, embed = false): Promise<ChunkResponse> {
   return read(await fetch(`${BASE}/chunk`, json('POST', { source, strategies, limit_tokens: limitTokens, parallelism, ...(embed ? { embed: true } : {}) }, signal)));
 }
 export async function measureTokens(connection: string, model: string, texts: string[]): Promise<TokenMeasure> {

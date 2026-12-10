@@ -109,7 +109,7 @@ function ChunkPane({ source, column, chunk, number, byEl }: { source: ChunkSourc
     {!!chunk.qc?.length && source.doc_id && <section className={`cb-qc${chunk.qc_counts?.wrong ? ' has-wrong' : ''}`} aria-label="검수할 곳">
       <h4 className="cb-h4">검수할 곳 {fmtInt(chunk.qc_total ?? chunk.qc.length)}
         {chunk.qc_counts && <small>{[chunk.qc_counts.wrong ? `틀림 확인 ${chunk.qc_counts.wrong}` : '', chunk.qc_counts.unclear ? `보류 ${chunk.qc_counts.unclear}` : '',
-          chunk.qc_counts.open ? `확인 전 ${chunk.qc_counts.open}` : ''].filter(Boolean).join(' · ')}</small>}</h4>
+          chunk.qc_counts.open ? `확인 전 ${chunk.qc_counts.open}` : '', chunk.qc_approx ? '근사(청크 범위로 붙임)' : ''].filter(Boolean).join(' · ')}</small>}</h4>
       <ul>{chunk.qc.map(spot => {
         const verdict = spot.review ? VERDICT[spot.review.status] ?? VERDICT.open : null;
         // 판정이 있으면 그 검수 요청(V번호)을, 없으면 자동 대조 지점을 원문 위치와 함께 연다.

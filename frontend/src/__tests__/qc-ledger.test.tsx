@@ -199,6 +199,20 @@ describe('청크의 검수 판정', () => {
     expect(links[0]).toContain('check=V3'); expect(links[1]).toContain('check=V4');
     expect(links[1]).toContain('page=1'); expect(links[1]).toContain(`run=${RUN}`); expect(links[1]).toContain('line=1');
     expect(screen.getAllByText('틀림 확인').length).toBeGreaterThan(0);  // 목록·표시 설명에도 '틀림 확인'
+    expect(within(block).queryByText(/근사/)).toBeNull();
+  });
+
+  it('출처 구간이 없는 예전 청크 결과는 검수 항목을 어림해 붙였다고 보인다', async () => {
+    const { StrategyModal } = await import('../retrieval/chunk-detail');
+    const text = 'PRESSURE 71 bar';
+    const chunk = { index: 0, text, start: 0, end: text.length, heading_path: [], kind: 'text', chars: text.length, est_tokens: 6, elements: [], element_kinds: [],
+      page: 1, parent: null, flags: ['unverified'], qc_total: 1, qc_counts: { wrong: 0, unclear: 0, open: 1 }, qc_approx: true,
+      qc: [{ key: 'S1', id: 'F0123456789ab', severity: 'medium', kind: 'changed', message: '값 확인', page: 1, sheet: null, cell: null, line: 1, line_end: 1 }] };
+    const source = { doc_id: 'doc-p', sample: null, name: '압력.pdf', is_stale: false, chars: text.length, est_tokens: 6, tables: 0, headings: 0, sections: 1, text,
+      elements: [], pages: 1, composition: {}, run_id: RUN, text_sha256: 'a'.repeat(64), qc: null };
+    const column = { id: 'fixed', name: '고정 길이', kind: 'fixed', params: { size: 64 }, result: { id: 'fixed', chunks: [chunk], stats: null, outcomes: {}, by_kind: {} } };
+    render(<StrategyModal source={source as never} column={column as never} tab="chunks" index={0} onTab={() => {}} onIndex={() => {}} onClose={() => {}} onEdit={() => {}} measure={null} />);
+    expect(within(screen.getByRole('region', { name: '검수할 곳' })).getByText(/근사\(청크 범위로 붙임\)/)).toBeTruthy();
   });
 });
 

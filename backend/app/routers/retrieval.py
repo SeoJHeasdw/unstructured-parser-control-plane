@@ -12,7 +12,7 @@ from app.embedding import MODEL_SPECS, EmbedError, embed_batch, embed_connection
 from app.retrieval_jobs import (CAPS, Busy, PlanError, QuestionError, QuestionStore, RunManager, build_plan, export_rows, parse_import,
                                 preview_plan)
 from app.chunk_qc import MAX_FINDINGS as MAX_QC_FINDINGS, annotate, text_hash
-from app.service import Conflict, MissingDocument
+from app.service import Conflict, MissingDocument, MissingRun
 
 
 def _local_only(request: Request) -> None:
@@ -100,11 +100,18 @@ def _load_source(source, request: Request) -> tuple[Source, dict]:
         return src, {"doc_id": None, "sample": str(sample_id), "name": SAMPLES[str(sample_id)]["name"], "is_stale": False}
     if doc_id:
         service = request.app.state.documents
+        run_id = source.get("run_id")
         try:
             doc = service.get(doc_id)
-            result = service.result(doc["id"])
+            if run_id:  # 고른 실행(과거 실행 비교). 없으면 문서가 지금 가리키는 결과
+                stored = service.parse_run(doc["id"], str(run_id))
+                result = {**stored, "is_stale": not stored.get("is_latest") or doc["status"] != "completed"}
+            else:
+                result = service.result(doc["id"])
         except MissingDocument:
             raise HTTPException(404, "문서를 찾을 수 없습니다.") from None
+        except MissingRun:
+            raise HTTPException(404, "파싱 실행 결과를 찾을 수 없습니다.") from None
         except Conflict as exc:
             raise HTTPException(409, str(exc)) from None
         text, pages = result["markdown"], line_pages(result.get("locations"), result["markdown"])

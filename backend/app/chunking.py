@@ -598,12 +598,14 @@ def sentence_bounds(text: str, s: int, e: int) -> list[int]:
 
 
 class _Piece:
-    __slots__ = ("s", "e", "flags", "text", "path", "whole", "content", "last_path", "roles", "page", "parent", "kind")
+    __slots__ = ("s", "e", "flags", "text", "path", "whole", "content", "last_path", "roles", "page", "parent", "kind", "spans")
 
-    def __init__(self, s: int, e: int, flags=None, text: str | None = None):
+    def __init__(self, s: int, e: int, flags=None, text: str | None = None, spans: list | None = None):
         self.s, self.e = s, e
         self.flags = set(flags or ())
         self.text = text
+        # 청크 글에 들어간 결과 Markdown 구간 (시작, 끝, 역할). None이면 [s, e) 그대로(본문).
+        self.spans = spans
         self.path = None
         self.whole = False
         self.content: list = []
@@ -618,6 +620,8 @@ def _join(pieces: list[_Piece]) -> _Piece:
     joined = _Piece(pieces[0].s, pieces[-1].e)
     for p in pieces:
         joined.flags |= p.flags
+    if any(p.spans is not None for p in pieces):
+        joined.spans = [span for p in pieces for span in (p.spans if p.spans is not None else [(p.s, p.e, "body")])]
     return joined
 
 
@@ -954,7 +958,8 @@ def _table_pieces(src: Source, table: Block, unit: str, size: float, first_limit
         if first or not header:
             out.append(_Piece(start, rows[j][1]))
         else:
-            out.append(_Piece(rows[i][0], rows[j][1], text=header + "\n" + src.text[rows[i][0]:rows[j][1]]))
+            out.append(_Piece(rows[i][0], rows[j][1], text=header + "\n" + src.text[rows[i][0]:rows[j][1]],
+                              spans=[(table.start, table.header_end, "header"), (rows[i][0], rows[j][1], "body")]))
         i, first = j + 1, False
         _cap(out)
     if len(out) > 1:
@@ -1046,15 +1051,16 @@ _ROLE_RANK = {"full": 4, "img": 3, "part-h": 2, "part": 1, "placeholder": 0}
 
 class _Unit:
     """청크를 이루는 최소 단위. kind: heading · prose(표·그림 밖의 요소 하나) · table(행 묶음 하나) · image(그림 하나)."""
-    __slots__ = ("kind", "s", "e", "text", "roles", "el", "r0", "r1", "cap", "flags", "m", "page")
+    __slots__ = ("kind", "s", "e", "text", "roles", "el", "r0", "r1", "cap", "flags", "m", "page", "spans")
 
     def __init__(self, kind: str, s: int, e: int, text: str, roles: dict, unit: str, el: Element, r0: int = 0, r1: int = 0,
-                 cap: Element | None = None, flags=()):
+                 cap: Element | None = None, flags=(), spans: list | None = None):
         self.kind, self.s, self.e, self.text, self.roles = kind, s, e, text, roles
         self.el, self.r0, self.r1, self.cap = el, r0, r1, cap
         self.flags = set(flags)
         self.m = _measure_text(text, unit)
         self.page = el.page
+        self.spans = spans if spans is not None else [(s, e, "body")]
 
 
 def _measure_text(text: str, unit: str) -> float:
@@ -1109,7 +1115,15 @@ def _table_unit(src: Source, el: Element, r0: int, r1: int, cap: Element | None,
     flags = set() if whole else {"table-split"}
     if mode == "text":
         flags.add("table-row-text")
-    return _Unit("table", s, e, "\n".join(parts), roles, unit, el, r0, r1, cap, flags)
+    # 출처: 캡션, 머리행(행 글로 바꾸면 칸 이름으로 쓴다), 행. 행 글('열: 값')은 행에서 만든 글이다.
+    spans = [(cap.start, cap.end, "caption")] if cap is not None else []
+    if b.header_end > b.start:
+        spans.append((b.start, b.header_end, "derived" if mode == "text" else "header"))
+    if r1 > r0:
+        spans.append((b.rows[r0][0], b.rows[r1 - 1][1], "derived" if mode == "text" else "body"))  # type: ignore[union-attr]
+    elif b.header_end <= b.start:
+        spans.append((b.start, b.end, "body"))
+    return _Unit("table", s, e, "\n".join(parts), roles, unit, el, r0, r1, cap, flags, spans)
 
 
 def _table_groups(src: Source, el: Element, policy: str, table_rows: int, unit: str, size: float, cap: Element | None,
@@ -1142,10 +1156,12 @@ def _image_unit(src: Source, el: Element, cap: Element | None, unit: str) -> _Un
     desc = ([src.text[cap.start:cap.end].strip()] if cap is not None else []) + ([el.alt] if el.alt else [])
     roles = {el.id: "img"}
     s, e = el.start, el.end
+    spans = [(el.start, el.end, "image")]
     if cap is not None:
         roles[cap.id] = "full"
         s, e = min(s, cap.start), max(e, cap.end)
-    return _Unit("image", s, e, "[그림] " + "\n".join(desc), roles, unit, el, cap=cap)
+        spans.append((cap.start, cap.end, "caption"))
+    return _Unit("image", s, e, "[그림] " + "\n".join(desc), roles, unit, el, cap=cap, spans=spans)
 
 
 def _element_units(src: Source, p: dict, size: float) -> tuple[list[_Unit], int]:
@@ -1247,7 +1263,8 @@ def _pack(units: list[_Unit], unit: str, size: float, overlap: float, by_kind: b
 
 
 def _group_piece(src: Source, group: list[_Unit], page_mode: bool = False, parent: int | None = None) -> _Piece:
-    piece = _Piece(min(u.s for u in group), max(u.e for u in group), text="\n\n".join(u.text.strip() for u in group))
+    piece = _Piece(min(u.s for u in group), max(u.e for u in group), text="\n\n".join(u.text.strip() for u in group),
+                   spans=sorted({span for u in group for span in u.spans}))
     roles: dict[str, str] = {}
     for u in group:
         piece.flags |= u.flags
@@ -1458,6 +1475,17 @@ def _kind(src: Source, s: int, e: int) -> str:
     return "table" if body - table <= max(2, body * 0.05) else "mixed"
 
 
+def _source_spans(text: str, p: _Piece, s: int, e: int) -> list[dict]:
+    """청크 글을 만든 결과 Markdown 구간: 반열린 [start, end), 역할 body(그대로)·header(복사한 표 머리행)·caption·image(그림 줄)·
+    derived(행 글처럼 바꿔 쓴 글). 이어 붙인 줄바꿈·'[그림] ' 같은 글은 구간이 없다. 앞뒤 공백은 뺀다."""
+    out: list[dict] = []
+    for a, b, role in sorted(p.spans) if p.spans is not None else [(s, e, "body")]:
+        a, b = _strip_span(text, a, b)
+        if a < b and not (out and out[-1]["start"] == a and out[-1]["end"] == b):
+            out.append({"start": a, "end": b, "role": role})
+    return out
+
+
 def _build(src: Source, pieces: list[_Piece], limit_tokens: int | None = None) -> tuple[list[dict], list[dict]]:
     """돌려주는 값: 청크 목록, 청크마다 덮는 요소의 역할."""
     chunks: list[dict] = []
@@ -1503,7 +1531,7 @@ def _build(src: Source, pieces: list[_Piece], limit_tokens: int | None = None) -
         chunks.append({"index": len(chunks), "text": body, "start": s, "end": e, "heading_path": list(path),
                        "kind": kind, "chars": len(body), "est_tokens": est, "flags": sorted(flags),
                        "elements": ids, "element_kinds": list(dict.fromkeys(src.by_id[eid].kind for eid in ids)),
-                       "page": page, "parent": p.parent})
+                       "page": page, "parent": p.parent, "source_spans": _source_spans(text, p, s, e)})
         roles_by_chunk.append(roles)
     return chunks, roles_by_chunk
 
