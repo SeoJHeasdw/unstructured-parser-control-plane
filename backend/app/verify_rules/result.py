@@ -1,11 +1,12 @@
-"""결과 쪽 증거: 결과 Markdown을 대조할 형태로 읽은 것(ResultView)과 결과 줄 묶음의 대조 색인(ResultIndex)."""
+"""결과 쪽 증거: 결과 Markdown을 대조할 형태로 읽은 것(ResultView), 결과 줄 묶음의 대조 색인(ResultIndex),
+결과 글자 중 원본 글로 설명된 것의 기록(Coverage)."""
 from __future__ import annotations
 
 from collections import Counter, defaultdict
 
 from app.fidelity.report import SUPPLEMENT_MARK
 from app.source_text import SourceUnit
-from app.verify_rules.normalize import SHEET_HEADING, clip, compact, result_plain, tokens as split_tokens
+from app.verify_rules.normalize import SHEET_HEADING, clip, compact, compact_map, result_plain, tokens as split_tokens
 
 
 class ResultView:
@@ -139,3 +140,93 @@ class ResultIndex:
 
     def line_at(self, offset: int) -> int | None:
         return self.owner[offset] if 0 <= offset < len(self.owner) else (self.owner[-1] if self.owner else None)
+
+
+class Coverage:
+    """결과 줄마다 원본 글로 설명된 글자(compact 기준 위치마다 1). 본문 글 규칙이 원본 줄을 결과에서 찾을 때 표시하고,
+    결과에만 있는 글 규칙이 표시되지 않은 글자를 찾는다. checked: 글 단위로 대조한 결과 줄, changed: '다름'으로 짚은 결과 줄."""
+
+    def __init__(self, view: ResultView):
+        self.plain, self.supplement = view.plain, view.supplement
+        self.lines: dict[int, bytearray] = {}
+        self.checked: set[int] = set()
+        self.changed: set[int] = set()
+
+    def line(self, n: int) -> bytearray:
+        cov = self.lines.get(n)
+        if cov is None:
+            cov = self.lines[n] = bytearray(len(compact(self.plain[n])))
+        return cov
+
+    def full(self, n: int) -> bool:
+        """결과 줄 n이 이미 다른 원본 글로 모두 설명됐는지."""
+        cov = self.lines.get(n)
+        return bool(cov) and all(cov)
+
+    def cover(self, index: ResultIndex, start: int, end: int) -> None:
+        """index.text의 [start, end)를 원본으로 설명된 글로 표시한다."""
+        position = max(0, start)
+        end = min(end, len(index.text))
+        while position < end:
+            n = index.owner[position]
+            base = index.start[n]
+            cov = self.line(n)
+            stop = min(end, base + len(cov))
+            cov[position - base:stop - base] = b"\x01" * (stop - position)
+            position = stop
+
+    def covered_range(self, index: ResultIndex, start: int, end: int) -> bool:
+        position = start
+        while position < end:
+            n = index.owner[position]
+            base = index.start[n]
+            cov = self.lines.get(n)
+            stop = min(end, base + len(compact(self.plain[n])))
+            if cov is None or not all(cov[position - base:stop - base]):
+                return False
+            position = stop
+        return True
+
+    def claim(self, index: ResultIndex, c: str, prefer: int) -> int:
+        """c가 나오는 곳 중 아직 설명되지 않은 곳(prefer 이후 먼저)을 원본으로 설명된 글로 표시한다. 찾은 위치(없으면 -1)."""
+        first = -1
+        for begin in ((prefer, 0) if prefer > 0 else (0,)):
+            at = index.text.find(c, begin)
+            while at >= 0:
+                if first < 0:
+                    first = at
+                if not self.covered_range(index, at, at + len(c)):
+                    self.cover(index, at, at + len(c))
+                    return at
+                at = index.text.find(c, at + 1)
+        return first
+
+    def cover_tokens(self, tokens: list) -> None:
+        """결과 낱말 (낱말, 결과 줄)들을 원본으로 설명된 글로 표시한다."""
+        maps: dict[int, list[int]] = {}
+        for token, n in tokens:
+            mapping = maps.get(n)
+            if mapping is None:
+                mapping = maps[n] = compact_map(self.plain[n])
+            cov = self.line(n)
+            a, b = mapping[token.start], mapping[token.end]
+            cov[a:b] = b"\x01" * (b - a)
+
+    def claim_elsewhere(self, index: ResultIndex, text: str, token: bool) -> None:
+        """다른 줄에서 찾은 원본 글(순서·줄바꿈 차이)을 그 자리의 결과 글로 설명된 것으로 표시한다. 낱말은 낱말 경계로만."""
+        if not token:
+            self.claim(index, text, -1)
+            return
+        for n in sorted(index.tokens.get(text) or ()):
+            if n in self.supplement:
+                continue
+            mapping = None
+            cov = self.line(n)
+            for candidate in split_tokens(self.plain[n]):
+                if candidate.norm != text:
+                    continue
+                mapping = mapping or compact_map(self.plain[n])
+                a, b = mapping[candidate.start], mapping[candidate.end]
+                if a < b and not all(cov[a:b]):
+                    cov[a:b] = b"\x01" * (b - a)
+                    return

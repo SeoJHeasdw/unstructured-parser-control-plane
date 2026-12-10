@@ -3,7 +3,8 @@ from app.source_text import SourceLine, SourceText, SourceUnit
 from app.verify_rules import pictures
 from app.verify_rules.mail_alternative import check_alternative
 from app.verify_rules.normalize import compact
-from app.verify_rules.result import ResultView
+from app.verify_rules.result import Coverage, ResultIndex, ResultView
+from app.verify_rules.result_only import check_result_only
 
 
 def _view(markdown: str, units: list[SourceUnit], locations: list[dict], fmt: str = "PDF") -> ResultView:
@@ -34,3 +35,18 @@ def test_the_picture_rules_read_result_lines_and_picture_counts():
     ocr = _view("압력 17 bar\n[그림 속 글자]\nTEMP 5 C", [page], [{"page": 1, "start_line": 1, "end_line": 3}])
     assert pictures.unread(ocr, {"kind": "pdf"}) == ([], [])
     assert [(f["kind"], f["line"], f["unit"]) for f in pictures.ocr_lines(ocr)] == [("image_ocr", 2, "p1")]
+
+
+def test_the_result_only_rule_reads_the_coverage_left_by_the_text_rule():
+    unit = SourceUnit(key="body", label="본문", lines=[SourceLine(text="판정 적합", ref="문단 1"), SourceLine(text="개요", ref="문단 2")])
+    view = _view("판정 부적합\n1. 개요\n압력 17 bar\n온도 5 C", [unit], [], fmt="DOCX")
+    coverage = Coverage(view)
+    coverage.checked.update({1, 2, 3, 4})
+    index = ResultIndex([1, 2, 3, 4], view.plain)
+    for text in ("판정", "적합", "개요"):   # 본문 글 규칙이 원본 글로 설명한 결과 글자
+        coverage.claim(index, compact(text), -1)
+    found = check_result_only(view, coverage, "DOCX", [{"kind": "extra_number", "line": 3}])
+    # 원본 '적합'에 덧붙은 '부'(판정어라 높음), 목록 번호는 설명된 글, 다른 발견이 있는 줄은 보지 않음
+    assert [(f["kind"], f["line"], f["severity"], f["result_hit"]) for f in found] == [("added", 1, "high", "부적합"), ("added", 4, "high", "온도 5 C")]
+    assert "(원본 글에 덧붙음)" in found[0]["message"] and "id" not in found[0]
+    assert check_result_only(view, coverage, "XLSX", []) == []   # 칸 대조 형식은 칸 규칙이 본다
