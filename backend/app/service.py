@@ -389,7 +389,7 @@ class DocumentService:
                         if describe and not ocr.configured:
                             warnings.append(DESCRIPTION_UNAVAILABLE)
                         try:
-                            inventory = probe(path, extension, pictures, hidden=(parsed.evidence or {}).get("hidden") or "include")
+                            inventory = probe(path, extension, pictures, policies=options)
                             markdown, extra, notes, fidelity = assess(inventory, markdown, prepared, locations)
                             locations += extra
                             warnings += notes

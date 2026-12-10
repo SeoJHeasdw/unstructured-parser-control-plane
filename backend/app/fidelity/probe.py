@@ -14,6 +14,7 @@ from urllib.parse import unquote_to_bytes
 from app.fidelity.pictures import PictureOcr
 from app.fidelity.prepare import WordFonts, font_slots
 from app.format_gate import main_part
+from app.parse_policy import chosen
 from app.textnorm import (LOW_CONTRAST, SYMBOL_PLACEHOLDER, contrast_ratio, is_symbol_font, map_drawing_run, map_symbol_font_text,
                           map_word_text, parse_hex_color, special_counts, symbol_field, symbol_field_text, symbol_font_char, to_script)
 
@@ -677,10 +678,13 @@ def _styles(archive: zipfile.ZipFile, inv: Inventory, part: str) -> list[tuple[s
     return result
 
 
-def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, hidden: str = "exclude") -> None:
-    """hidden: 실행의 숨긴 행·열 정책. exclude면 직접 숨긴 행·열의 칸은 기대 글자에서 뺀다(파서 결과와 같은 기준)."""
+def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, policies: dict | None = None) -> None:
+    """policies: 그 실행의 통합문서 파싱 설정(xlsx_hidden·xlsx_screened·xlsx_hidden_sheets, 없으면 추천 기본값).
+    결과에서 뺀 행·열·시트의 칸·수식·도형·그림은 기대 글자와 보충 후보에서도 뺀다(파서 결과와 같은 기준)."""
     from app.fidelity.prepare import workbook_symbol_styles
-    from app.xlsx_layout import read_layouts
+    from app.xlsx_layout import CONCEALED_STATES, read_layouts
+    hidden, screened = chosen(policies, "xlsx_hidden"), chosen(policies, "xlsx_screened")
+    keep_concealed = chosen(policies, "xlsx_hidden_sheets") == "include"
     names = set(archive.namelist())
     layouts = read_layouts(archive.filename) if archive.filename else {}
     try:
@@ -700,8 +704,10 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, hidden: str = "exclude
     styles = _styles(archive, inv, next((target for target in wb_rels.values() if posixpath.basename(target).lower() == "styles.xml"), "xl/styles.xml"))
     for sheet in workbook.iter(q("x", "sheet")):
         name = sheet.get("name", "?")
-        if sheet.get("state") in ("hidden", "veryHidden"):
-            inv.hidden_sheets.append(name)
+        if sheet.get("state") in CONCEALED_STATES:
+            inv.hidden_sheets.append(name)  # 이름은 판정 근거(진단)로 남긴다
+            if not keep_concealed:
+                continue
         path = wb_rels.get(sheet.get(q("r", "id")) or "")
         root = _part(archive, path, inv) if path else None
         if root is None:
@@ -709,7 +715,7 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, hidden: str = "exclude
         values: dict[str, str] = {}
         shared_formulas = {}
         layout = layouts.get(name)
-        skip_rows, skip_cols = layout.excluded(hidden) if layout else (set(), set())
+        skip_rows, skip_cols = layout.excluded(hidden, screened) if layout else (set(), set())
         for c in root.iter(q("x", "c")):
             ref, kind = c.get("r", ""), c.get("t")
             if skip_rows or skip_cols:
@@ -717,7 +723,7 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, hidden: str = "exclude
                 if anchor and (int(anchor[2]) in skip_rows or _col_index(anchor[1]) + 1 in skip_cols):
                     continue
             formula = c.find(q("x", "f"))
-            if formula is not None and sheet.get("state") not in {"hidden", "veryHidden"}:
+            if formula is not None:
                 expression = formula.text or ""
                 shared_id = formula.get("si") if formula.get("t") == "shared" else None
                 if shared_id is not None and expression:
@@ -914,13 +920,14 @@ def _probe_pptx(archive: zipfile.ZipFile, inv: Inventory) -> None:
         visit(root, False)
 
 
-def probe(path, extension: str, ocr: PictureOcr | None = None, hidden: str = "exclude") -> dict:
+def probe(path, extension: str, ocr: PictureOcr | None = None, policies: dict | None = None) -> dict:
+    """policies: 그 실행이 쓴 파싱 설정(app/parse_policy.py). 원본은 파서에 넘긴 사본이 아니라 저장된 원본 파일이다."""
     inv = Inventory(extension, ocr)
     with zipfile.ZipFile(path) as archive:
         if extension in ("DOCX", "DOCM"):
             _probe_docx(archive, inv)
         elif extension in ("XLSX", "XLSM"):
-            _probe_xlsx(archive, inv, hidden)
+            _probe_xlsx(archive, inv, policies)
         elif extension in ("PPTX", "PPTM"):
             _probe_pptx(archive, inv)
     if ocr:

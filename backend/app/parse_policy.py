@@ -99,6 +99,13 @@ def policies_for(fmt: str) -> list[Policy]:
     return [policy for policy in POLICIES if fmt.upper() in policy.formats]
 
 
+def chosen(values: dict | None, key: str) -> str:
+    """values(실행에 넘긴 옵션)의 그 항목 값. 없거나 고를 수 없는 값이면 추천 기본값."""
+    policy = BY_KEY[key]
+    value = (values or {}).get(key)
+    return value if value in policy.values else policy.default
+
+
 def check(fmt: str, key: str, value: str) -> str | None:
     """형식·값이 맞지 않으면 사용자에게 보일 문구."""
     policy = BY_KEY[key]

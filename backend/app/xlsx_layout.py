@@ -154,6 +154,22 @@ def sheet_parts(archive: zipfile.ZipFile) -> list[tuple[str, str]]:
     return [(sheet.get("name") or "", rels.get(sheet.get(q("r", "id")) or "", "")) for sheet in workbook.iter(q("x", "sheet"))]
 
 
+CONCEALED_STATES = frozenset({"hidden", "veryHidden"})
+
+
+def concealed_sheets(path) -> set[str]:
+    """시트 탭에 나오지 않는 시트(숨김·매우 숨김)의 이름. 통합문서가 아니거나 읽을 수 없으면 빈 집합."""
+    try:
+        archive = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile):
+        return set()
+    with archive:
+        workbook = _part(archive, "xl/workbook.xml")
+        if workbook is None:
+            return set()
+        return {sheet.get("name") or "" for sheet in workbook.iter(q("x", "sheet")) if sheet.get("state") in CONCEALED_STATES}
+
+
 def _table_filters(archive: zipfile.ZipFile, part: str, names: set[str]) -> list[tuple[int, int, int, int]]:
     ranges = []
     for target in _rels(archive, part).values():

@@ -18,7 +18,7 @@ from app.adapters.docling_locations import markdown_locations, markdown_parts, s
 from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
 from app.adapters.table_spans import blank_column_spans, drop_hidden, leading_titles, place_cell_texts, replace_cell_texts
 from app.xlsx_controls import PICTURE_MARKS, cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
-from app.xlsx_layout import DEFAULT_HIDDEN_POLICY, HIDDEN_POLICIES, describe_ranges, read_layouts
+from app.xlsx_layout import DEFAULT_HIDDEN_POLICY, HIDDEN_POLICIES, concealed_sheets, describe_ranges, read_layouts
 from app.adapters.docx_comments import comment_lines, docx_comments
 from app.adapters.pptx_notes import MAX_SLIDES, note_lines, pptx_notes
 from app.pdf_layers import _overlap, covered_runs, removed_warning
@@ -419,6 +419,12 @@ class DoclingAdapter:
         controls, unread = read_controls(path, layouts)
         boxes = read_text_boxes(path, layouts, pictures=True)
         checks = cell_checkboxes(layouts)
+        # Docling은 파서 입력에서 숨긴 시트를 내지 않는다('넣기'면 사본에서 이미 숨김을 풀었다). 그 시트 위 개체도 내지 않는다.
+        concealed = concealed_sheets(path)
+        if concealed:
+            controls = {sheet: items for sheet, items in controls.items() if sheet not in concealed}
+            boxes = {sheet: cells for sheet, cells in boxes.items() if sheet not in concealed}
+            checks = {sheet: cells for sheet, cells in checks.items() if sheet not in concealed}
         notes = []
         blank_column_spans(document)
         if checks and replace_cell_texts(document, checks):

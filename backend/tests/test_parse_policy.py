@@ -251,6 +251,146 @@ def test_filtered_folded_rows_and_hidden_sheets_follow_the_option(client, option
     assert report["spots"] == [], report["spots"]
 
 
+# ---------------------------------------------------------------- Excel: 보충 추출(수식 원문·글상자)과 청크도 같은 정책
+
+def _policy_book(kind: str, formula: str, state: str = "hidden") -> bytes:
+    """kind=filtered: 자동 필터 범위의 숨긴 3행에 수식. kind=sheet: 숨긴 시트(state)의 B2에 수식(보이는 시트 B2와 같은 주소)."""
+    openpyxl = pytest.importorskip("openpyxl")
+    book = openpyxl.Workbook()
+    visible = book.active
+    visible.title = "visible"
+    visible.append(["Item", "Value"])
+    visible.append(["Keep", "OK-11"])
+    if kind == "filtered":
+        visible.append(["TARGET-ROW", formula])
+        visible.append(["End", "DONE-44"])
+        visible.auto_filter.ref = "A1:B4"
+        visible.row_dimensions[3].hidden = True
+    else:
+        hidden = book.create_sheet("hidden_tab")
+        hidden.append(["Item", "Value"])
+        hidden.append(["TARGET-ROW", formula])
+        hidden.sheet_state = state
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def _uncached(data: bytes, sheet: str, cell: str) -> bool:
+    """openpyxl로 저장한 수식은 계산 결과(캐시)가 없다: 값만 읽으면 None."""
+    from openpyxl import load_workbook
+    return load_workbook(io.BytesIO(data), data_only=True)[sheet][cell].value is None
+
+
+def _chunks_text(client, doc_id: str) -> str:
+    response = client.post("/api/retrieval/chunk", json={"source": {"doc_id": doc_id},
+                                                         "strategies": [{"kind": "element", "params": {"table": "rows"}}]})
+    assert response.status_code == 200, response.text
+    return "\n".join(chunk["text"] for chunk in response.json()["results"][0]["chunks"])
+
+
+@pytest.mark.parametrize("kind, policy_key, formula, state", [
+    ("filtered", "xlsx_screened", "=700+37", None),
+    ("sheet", "xlsx_hidden_sheets", "=900+31", "hidden"),
+    ("sheet", "xlsx_hidden_sheets", "=900+31", "veryHidden")])
+@pytest.mark.parametrize("mode", ["include", "exclude"])
+def test_formula_text_follows_the_policy_in_the_stored_result_and_its_chunks(client, kind, policy_key, formula, state, mode):
+    """보충 추출이 뺀 행·시트의 수식 원문을 되살리거나(필터 빼기), 넣은 숨긴 시트의 수식을 잃으면(숨긴 시트 넣기) 안 된다."""
+    pytest.importorskip("docling.document_converter")
+    data = _policy_book(kind, formula, state or "hidden")
+    assert _uncached(data, "visible" if kind == "filtered" else "hidden_tab", "B3" if kind == "filtered" else "B2")
+    stored, report = _parse(client, "policy.xlsx", data, {policy_key: mode})
+    assert stored["evidence"]["policies"][policy_key] == mode
+    included = mode == "include"
+    for text in (stored["markdown"], _chunks_text(client, report["id"])):
+        assert "OK-11" in text, text  # 같은 주소(B2)의 보이는 시트 칸은 정책과 관계없이 남는다
+        if kind == "filtered":
+            assert "DONE-44" in text, text
+        assert ("TARGET-ROW" in text) is included, text
+        assert (formula in text) is included, text  # 계산한 값이 아니라 저장된 수식 원문
+    assert "737" not in stored["markdown"] and "931" not in stored["markdown"]
+    assert report["spots"] == [], report["spots"]
+
+
+def _mixed_hidden_book() -> bytes:
+    """한 시트에 필터로 가린 행(3행), 직접 숨긴 행(6행, 필터 범위 밖), 직접 숨긴 열(D). 가린 곳마다 캐시 없는 수식."""
+    openpyxl = pytest.importorskip("openpyxl")
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "대장"
+    for row in (("항목", "값", "비고"), ("보임", "SHOWN-1", "N1"), ("필터 가림", "FILTER-2", "=10+2"), ("보임2", "SHOWN-4", "N4"),
+                ("보임3", "SHOWN-5", "N5"), ("직접 숨김", "DIRECT-6", "=60+6")):
+        sheet.append(row)
+    sheet["D2"], sheet["D4"] = "COL-D-SECRET", "=40+4"
+    sheet.auto_filter.ref = "A1:C4"
+    sheet.row_dimensions[3].hidden = True
+    sheet.row_dimensions[6].hidden = True
+    sheet.column_dimensions["D"].hidden = True
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("hidden, screened", [("exclude", "include"), ("include", "exclude"), ("exclude", "exclude"), ("include", "include")])
+def test_direct_hiding_and_filter_folding_are_separate_options_for_cells_and_formulas(client, hidden, screened):
+    pytest.importorskip("docling.document_converter")
+    data = _mixed_hidden_book()
+    assert _uncached(data, "대장", "C3") and _uncached(data, "대장", "D4")
+    stored, report = _parse(client, "가림 둘.xlsx", data, {"xlsx_hidden": hidden, "xlsx_screened": screened})
+    for text in (stored["markdown"], _chunks_text(client, report["id"])):
+        assert all(value in text for value in ("SHOWN-1", "SHOWN-4", "SHOWN-5")), text
+        assert ("FILTER-2" in text) is (screened == "include") and ("=10+2" in text) is (screened == "include"), text
+        for value in ("DIRECT-6", "=60+6", "COL-D-SECRET", "=40+4"):
+            assert (value in text) is (hidden == "include"), (value, text)
+    assert report["spots"] == [], report["spots"]
+
+
+def _hidden_sheet_with_text_box(state: str = "hidden") -> bytes:
+    """숨긴 시트 위에 떠 있는 글상자(그 시트 칸이 아니라 도형)."""
+    from tests import edge_case_files as files
+    from tests.test_visible_content import _patch
+    openpyxl = pytest.importorskip("openpyxl")
+    book = openpyxl.Workbook()
+    book.active.title = "보임"
+    book.active.append(["항목", "값"])
+    book.active.append(["확정", "SHOWN-BOX-1"])
+    hidden = book.create_sheet("숨김")
+    hidden.append(["옛 기준", "OLD-CELL-2"])
+    hidden.sheet_state = state
+    buffer = io.BytesIO()
+    book.save(buffer)
+    drawing = files._drawing([("HIDDEN-BOX-55 초안 메모", (3, 4, 5, 6))], None)
+    rels = files._rels([("rIdD", files.R + "/drawing", "../drawings/drawing1.xml")])
+    return _patch(buffer.getvalue(), {
+        "xl/worksheets/sheet2.xml": ("</worksheet>", f'<drawing xmlns:r="{files.R}" r:id="rIdD"/></worksheet>'),
+        "xl/worksheets/_rels/sheet2.xml.rels": rels,
+        "xl/drawings/drawing1.xml": drawing,
+        "[Content_Types].xml": ("</Types>", '<Override PartName="/xl/drawings/drawing1.xml" '
+                                'ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>')})
+
+
+@pytest.mark.parametrize("state", ["hidden", "veryHidden"])
+@pytest.mark.parametrize("mode", ["include", "exclude"])
+def test_text_box_on_a_hidden_sheet_follows_the_hidden_sheet_option(client, state, mode):
+    """빼기면 숨긴 시트 위 글상자도 결과(문서 끝 '어느 표에도 들지 않은 칸'·보충 추출)와 청크에 없다. 넣기면 그 시트 칸에 들어간다."""
+    pytest.importorskip("docling.document_converter")
+    data = _hidden_sheet_with_text_box(state)
+    stored, report = _parse(client, "숨긴 시트 글상자.xlsx", data, {"xlsx_hidden_sheets": mode})
+    included = mode == "include"
+    for text in (stored["markdown"], _chunks_text(client, report["id"])):
+        assert "SHOWN-BOX-1" in text, text
+        assert ("OLD-CELL-2" in text) is included and ("HIDDEN-BOX-55" in text) is included, text
+    assert "보충 추출" not in stored["markdown"], stored["markdown"]
+    assert report["spots"] == [], report["spots"]
+
+
+def test_parsing_with_policies_keeps_the_original_download_identical(client):
+    pytest.importorskip("docling.document_converter")
+    data = _hidden_sheet_with_text_box()
+    stored, report = _parse(client, "원본 보존.xlsx", data, {"xlsx_hidden_sheets": "include", "xlsx_screened": "exclude"})
+    assert client.get(f"/api/live/documents/{report['id']}/source").content == data
+
+
 def _word_with_hidden_changes_and_comment() -> bytes:
     from tests import edge_case_files as files
     from tests.test_visible_content import MOVE, _patch
