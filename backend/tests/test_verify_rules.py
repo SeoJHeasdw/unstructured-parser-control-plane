@@ -1,6 +1,7 @@
 """verify_rules로 옮긴 자동 대조 규칙: 모듈 머리에 적은 증거만 받아 확정 전 후보(ID·S번호 없음)를 낸다. 합성 원본 단위·결과만 쓴다."""
 from app.source_text import SourceLine, SourceText, SourceUnit
 from app.verify_rules import pictures
+from app.verify_rules.cells import CellRule
 from app.verify_rules.csv_grid import check_csv_grid
 from app.verify_rules.hidden_layer import check_hidden_layer
 from app.verify_rules.mail_alternative import check_alternative
@@ -84,3 +85,25 @@ def test_the_csv_grid_rule_compares_records_and_result_cells_by_address():
     assert [r["code"] for r in unsure.reasons] == ["no_evidence"] and not unsure.contract
     plain = check_csv_grid(unit, _view("LOT,판정", [unit], [], fmt="CSV"), source, "LOT,판정", evidence)
     assert plain.stats is None and [r["code"] for r in plain.reasons] == ["grid_unavailable"]   # Verifier가 값 기준 칸 대조로 바꾼다
+
+
+def _row(row: int, *cells: tuple[str, str]) -> SourceLine:
+    return SourceLine(text=" · ".join(f"{cell} {value}" for cell, value in cells), ref=f"{row}행", row=row,
+                      cells=[{"cell": cell, "value": value, "alts": []} for cell, value in cells])
+
+
+def test_the_cell_rule_compares_sheet_cells_by_address_and_drops_a_hidden_sheet_missing_from_the_result():
+    sheet = SourceUnit(key="sheet:점검", label="시트 '점검'", sheet="점검", lines=[_row(1, ("A1", "LOT"), ("B1", "판정")), _row(2, ("A2", "A031"), ("B2", "적합"))])
+    hidden = SourceUnit(key="sheet:초안", label="시트 '초안'", sheet="초안", kind="hidden", lines=[_row(1, ("A1", "초안 값 99.1"))])
+    markdown = "## 시트: 점검\n\n| LOT | 판정 | |\n|---|---|---|\n| A031 | 부적합 | 17 |"
+    located = [{"sheet": "점검", "row": 1, "start_line": 3, "end_line": 3, "column": 1, "columns": 3},
+               {"sheet": "점검", "row": 2, "start_line": 5, "end_line": 5, "column": 1, "columns": 3}]
+    view = _view(markdown, [sheet, hidden], located, fmt="XLSX")
+    rule = CellRule(view, view.source, "XLSX")
+    checked = rule.check(sheet, ResultIndex(view.regions["sheet:점검"], view.plain), True)
+    # 원본에서 빈 C2에 생긴 값(숫자라 높음)과 B2 값에 덧붙은 글. 콘솔이 넣은 시트 제목 줄은 결과에만 있는 줄로 세지 않는다
+    assert [(f["kind"], f["cell"], f["line"], f["severity"]) for f in checked.findings] == [
+        ("cell_added", "C2", 5, "high"), ("cell_changed", "B2", 5, "medium")]
+    assert not checked.hidden and checked.stats["spots"] == 2 and "id" not in checked.findings[0]
+    dropped = rule.check(hidden, ResultIndex(list(view.plain), view.plain), False)
+    assert dropped.hidden and dropped.findings == [] and dropped.stats["state"] == "hidden"   # 파서가 숨긴 시트를 넣지 않음

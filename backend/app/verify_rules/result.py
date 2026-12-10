@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 
 from app.fidelity.report import SUPPLEMENT_MARK
 from app.source_text import SourceUnit
-from app.verify_rules.normalize import SHEET_HEADING, clip, compact, compact_map, result_plain, tokens as split_tokens
+from app.verify_rules.normalize import SHEET_HEADING, cells, clip, compact, compact_map, result_plain, tokens as split_tokens, value_key
 
 
 class ResultView:
@@ -19,8 +19,10 @@ class ResultView:
         self.plain = {n: result_plain(line) for n, line in enumerate(self.raw, start=1)}
         mark = next((n for n, line in enumerate(self.raw, start=1) if line.strip() == SUPPLEMENT_MARK), None)
         self.supplement: set[int] = set(range(mark, len(self.raw) + 1)) if mark else set()
+        self.supplement_text = "".join(compact(self.plain[n]) for n in sorted(self.supplement))
         self.regions, self.rows, self.located = self._map_regions(locations)
         self._owner: dict[int, str] | None = None
+        self._table_rows: dict[int, tuple[str, list[str]]] = {}
 
     def _map_regions(self, locations: list[dict]):
         owner: dict[int, set[str]] = defaultdict(set)
@@ -93,6 +95,14 @@ class ResultView:
             if unit is not None:
                 return unit
         return next((u for u in self.source.units if u.kind not in ("chart", "alternative") and u.lines), None) or SourceUnit(key="result", label="결과")
+
+    def table_row(self, n: int) -> tuple[str, list[str]]:
+        """결과 표 줄 n의 (칸 경계를 뺀 대조 글, 칸 값). 위치 없는 표 대조가 같은 줄을 여러 번 보므로 한 번만 계산한다."""
+        row = self._table_rows.get(n)
+        if row is None:
+            raw = self.raw[n - 1]
+            row = self._table_rows[n] = (value_key(raw.replace("\\|", "")), cells(raw))
+        return row
 
     def text_at(self, line: int | None, center_text: str = "") -> str:
         """의심점에 보이는 결과 문맥: 결과 줄 원문을 center_text 가까이에서 자른다."""
