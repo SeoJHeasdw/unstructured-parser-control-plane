@@ -499,7 +499,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 배포 라이브러리(wheel)·파이프라인 일꾼처럼 콘솔 밖에서 파서를 부르는 쪽은 `app/consumer.py`를 쓴다. 원본 파일 하나를 콘솔과 **같은 조건**(접수 때처럼 정한 파싱 설정, 같은 파서 엔진, 결과를 저장했다가 읽는 방식, 같은 대조 규칙)으로 변환하고 자동 대조한다. SQLite·웹 계층은 쓰지 않고 `settings.work`에 임시 사본만 두었다가 지운다. 아래는 `tests/test_consumer_contract.py`가 고정한다.
 
-**`convert(path, settings, options=None, *, name=None, verify=True)`** → dict
+**`convert(path, settings, options=None, *, name=None, verify=True, engine=None, generation=None)`** → dict. `engine`은 부르는 쪽이 프로세스에 하나 두는 `ParseEngine`이다(파서·모델을 문서마다 다시 올리지 않는다. 배포 라이브러리와 파이프라인 일꾼이 이렇게 쓴다). `generation`은 아래 지문의 세대값이다.
 
 | 필드 | 뜻 |
 |---|---|
