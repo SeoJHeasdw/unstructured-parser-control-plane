@@ -592,7 +592,8 @@ def test_source_image_opens_every_frame_past_the_ocr_frame_budget(client):
 
 
 def test_sheet_preview_keeps_cell_alignment_like_excel(tmp_path):
-    """원본 보기의 칸 맞춤: 정한 맞춤은 그대로, '일반'은 Excel처럼 숫자·날짜 오른쪽, 참·거짓 가운데. 병합 칸 세로 기본값은 아래."""
+    """원본 보기의 칸 맞춤: 정한 맞춤은 그대로(선택 영역의 가운데는 화면이 이웃 빈 칸까지 펴서 그린다),
+    '일반'은 Excel처럼 숫자·날짜 오른쪽, 참·거짓 가운데. 병합 칸 세로 기본값은 아래."""
     import datetime
     import openpyxl
     from openpyxl.styles import Alignment
@@ -610,7 +611,7 @@ def test_sheet_preview_keeps_cell_alignment_like_excel(tmp_path):
     path = tmp_path / "맞춤.xlsx"
     book.save(path)
     preview = worksheet_preview(path, "양식", "A1")
-    assert preview["align"] == [[0, 0, "center", "middle"], [0, 1, "right", None], [0, 2, "center", None], [0, 3, "center", None],
+    assert preview["align"] == [[0, 0, "center", "middle"], [0, 1, "right", None], [0, 2, "center", None], [0, 3, "centerContinuous", None],
                                 [0, 4, "right", None], [2, 0, None, "bottom"], [4, 0, None, "top"]]
 
 
@@ -657,10 +658,11 @@ def test_only_formulas_without_a_saved_result_are_supplemented(client):
     assert any("수식 셀 1개" in warning for warning in result["warnings"]), result["warnings"]
 
 
-def test_sheet_preview_inside_a_wide_merge_keeps_its_value_and_range(tmp_path):
-    """A1:Z1 병합 안의 W1로 옮기면 창은 S열부터다: 창 밖 첫 칸(A1)의 값을 창 안 병합 부분에 두고 원래 범위를 알린다.
-    앞쪽 칸이면 Excel을 연 화면처럼 A1부터 보이고, 창은 내용(병합)이 끝나는 곳 조금 뒤에서 자른다."""
+def test_sheet_preview_inside_a_wide_merge_keeps_its_value_and_range(tmp_path, monkeypatch):
+    """시트는 통째로 보인다(내용이 끝난 곳 조금 뒤까지). 열이 아주 많은 시트만 고른 칸 둘레 열을 그리는데,
+    A1:Z1 병합 안의 W1로 옮기면 창이 S열부터다: 창 밖 첫 칸(A1)의 값을 창 안 병합 부분에 두고 원래 범위를 알린다."""
     import openpyxl
+    from app import source_preview
     from app.source_preview import worksheet_preview
     book = openpyxl.Workbook()
     sheet = book.active
@@ -670,8 +672,9 @@ def test_sheet_preview_inside_a_wide_merge_keeps_its_value_and_range(tmp_path):
     path = tmp_path / "병합.xlsx"
     book.save(path)
     near = worksheet_preview(path, "출하", "H1")
-    assert near["columns"][0] == "A" and near["columns"][-1] == "X" and near["first_row"] == 1 and len(near["rows"]) == 12  # 창은 24열까지
-    assert near["rows"][0][0] == "RELEASE LIMIT 17" and near["merges"] == [[0, 0, 1, 24, "A1:Z1"]]
+    assert near["columns"][0] == "A" and near["columns"][-1] == "AA" and near["first_row"] == 1 and len(near["rows"]) == 12
+    assert near["rows"][0][0] == "RELEASE LIMIT 17" and near["merges"] == [[0, 0, 1, 26, "A1:Z1"]]
+    monkeypatch.setattr(source_preview, "WIDE_COLS", 8)
     inside = worksheet_preview(path, "출하", "W1")
     assert inside["columns"][0] == "S" and inside["rows"][0][0] == "RELEASE LIMIT 17" and inside["rows"][1][4] == "기준"
     assert inside["merges"] == [[0, 0, 1, 8, "A1:Z1"]]

@@ -203,9 +203,13 @@ def cell_style(item, palette: Palette, base: dict) -> dict:
         color = palette.cell(font.color)
         if color and color != "#000000":
             style["color"] = color
-    fill = _fill(getattr(item, "fill", None), palette)
+    raw_fill = getattr(item, "fill", None)
+    fill = _fill(raw_fill, palette)
     if fill:
         style["fill"] = fill
+    gradient = _gradient(raw_fill, palette)
+    if gradient:
+        style["gradient"] = gradient
     border = getattr(item, "border", None)
     for side in ("top", "right", "bottom", "left"):
         edge = getattr(border, side, None) if border is not None else None
@@ -213,6 +217,10 @@ def cell_style(item, palette: Palette, base: dict) -> dict:
         if kind and kind != "none":
             width, line = _BORDER.get(kind, (1, "solid"))
             style.setdefault("border", {})[side] = [width, line, palette.cell(edge.color) or "#000000"]
+    diagonal = getattr(border, "diagonal", None) if border is not None else None
+    if diagonal is not None and getattr(diagonal, "style", None) not in (None, "none") and (border.diagonalUp or border.diagonalDown):
+        width, line = _BORDER.get(diagonal.style, (1, "solid"))
+        style["diagonal"] = [width, line, palette.cell(diagonal.color) or "#000000", bool(border.diagonalUp), bool(border.diagonalDown)]
     alignment = getattr(item, "alignment", None)
     if alignment is not None:
         if alignment.wrap_text:
@@ -226,6 +234,63 @@ def cell_style(item, palette: Palette, base: dict) -> dict:
         if rotation:
             style["rotate"] = rotation  # 1~90 위로, 91~180 아래로(90 넘는 값 − 90), 255 세로 쓰기
     return style
+
+
+def _gradient(fill, palette: Palette) -> dict | None:
+    """그라데이션 채우기: 선형(각도, 0 = 왼쪽→오른쪽, 시계 방향)이나 경로형(가운데에서 퍼짐)과 색 멈춤점."""
+    if fill is None or getattr(fill, "tagname", "") != "gradientFill":
+        return None
+    stops = [[round(_float(getattr(stop, "position", 0)), 4), palette.cell(stop.color) or "#FFFFFF"] for stop in (getattr(fill, "stop", None) or [])]
+    if len(stops) < 2:
+        return None
+    if getattr(fill, "type", "linear") == "path":
+        return {"type": "path", "stops": stops, "center": [round(_float(fill.left), 3), round(_float(fill.top), 3)]}
+    return {"type": "linear", "degree": round(_float(getattr(fill, "degree", 0)), 2), "stops": stops}
+
+
+def read_dxfs(archive: zipfile.ZipFile, palette: Palette) -> list[dict]:
+    """차등 서식(styles.xml의 dxfs): 조건부 서식·표 스타일이 칸 서식 위에 덧씌우는 글꼴·채우기·테두리·표시 형식."""
+    root = read_part(archive, typed_target(archive, "xl/workbook.xml", "styles") or "xl/styles.xml")
+    block = root.find(q("x", "dxfs")) if root is not None else None
+    return [dxf_look(node, palette) for node in (block if block is not None else [])]
+
+
+def dxf_look(node: ET.Element, palette: Palette) -> dict:
+    look: dict = {}
+    font = node.find(q("x", "font"))
+    if font is not None:
+        for key, tag in (("bold", "b"), ("italic", "i"), ("strike", "strike")):
+            flag = font.find(q("x", tag))
+            if flag is not None:
+                look[key] = flag.get("val", "1") not in ("0", "false")
+        underline = font.find(q("x", "u"))
+        if underline is not None:
+            look["underline"] = None if underline.get("val") == "none" else _UNDERLINE.get(underline.get("val", "single"), "single")
+        color = palette.attrs(font.find(q("x", "color")))
+        if color:
+            look["color"] = color
+    pattern = node.find(f"{q('x', 'fill')}/{q('x', 'patternFill')}")
+    if pattern is not None:
+        kind = pattern.get("patternType")
+        front, back = palette.attrs(pattern.find(q("x", "fgColor"))), palette.attrs(pattern.find(q("x", "bgColor")))
+        if kind == "none":
+            look["fill"] = None
+        elif kind in (None, "solid"):
+            # 차등 서식의 단색 채우기는 bgColor가 칸 색이다(Excel).
+            if back or front:
+                look["fill"] = back or front
+        elif front:
+            look["fill"] = _blend(front, back or "#FFFFFF", _PATTERN.get(kind, .5))
+    border = node.find(q("x", "border"))
+    for edge in border if border is not None else []:
+        side, kind = edge.tag.rsplit("}", 1)[-1], edge.get("style")
+        if side in ("top", "right", "bottom", "left", "horizontal", "vertical") and kind and kind != "none":
+            width, line = _BORDER.get(kind, (1, "solid"))
+            look.setdefault("border", {})[side] = [width, line, palette.attrs(edge.find(q("x", "color"))) or "#000000"]
+    number = node.find(q("x", "numFmt"))
+    if number is not None and number.get("formatCode"):
+        look["format"] = number.get("formatCode")
+    return look
 
 
 def _fill(fill, palette: Palette) -> str | None:
@@ -367,14 +432,77 @@ def note_cells(archive: zipfile.ZipFile, part: str) -> dict[tuple[int, int], str
     return notes
 
 
-def shows_gridlines(archive: zipfile.ZipFile, part: str) -> bool:
+@dataclass
+class SheetScan:
+    """시트 XML을 한 번 훑어 얻는 보기 정보: 내용이 끝나는 칸, 보기 설정, 조건부 서식·확장(스파크라인 등), 배경 그림."""
+    last_value: tuple[int, int] = (0, 0)     # 값·수식이 있는 마지막 (행, 열)의 각 최댓값
+    last_styled: tuple[int, int] = (0, 0)    # 서식만 있는 칸까지 포함한 최댓값
+    gridlines: bool = True
+    zeros: bool = True                       # sheetView showZeros
+    zoom: int = 100
+    right_to_left: bool = False
+    conditional: list[ET.Element] = field(default_factory=list)
+    ext: ET.Element | None = None            # 워크시트 바로 아래 extLst(x14 조건부 서식·스파크라인)
+    background: str | None = None            # 시트 배경 그림 관계 id
+    auto_filter: ET.Element | None = None    # 시트 자동 필터(표가 아닌 범위)
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def scan_sheet(archive: zipfile.ZipFile, part: str) -> SheetScan:
+    scan = SheetScan()
     try:
-        with archive.open(part) as stream:
-            head = stream.read(65_536)
+        info = archive.getinfo(part)
     except KeyError:
-        return True
-    view = re.search(rb"<(?:\w+:)?sheetView\b[^>]*>", head)
-    return not (view and re.search(rb'\bshowGridLines="(?:0|false)"', view.group(0)))
+        return scan
+    if info.file_size > MAX_PART:
+        return scan
+    data = archive.read(info)
+    if b"<!DOCTYPE" in data[:4096] or b"<!ENTITY" in data:
+        return scan
+    depth, row, col = 0, 0, 0
+    value_row = value_col = styled_row = styled_col = 0
+    try:
+        for event, element in ET.iterparse(io.BytesIO(data), events=("start", "end")):
+            tag = _local(element.tag)
+            if event == "start":
+                depth += 1
+                if tag == "row":
+                    row = _int(element.get("r")) or row + 1
+                    col = 0
+                continue
+            depth -= 1
+            if tag == "c":
+                ref = cell_ref(element.get("r", "")) if element.get("r") else None
+                r, c = ref if ref else (row, col + 1)
+                col = c
+                if any(_local(child.tag) in ("v", "is", "f") for child in element):
+                    value_row, value_col = max(value_row, r), max(value_col, c)
+                elif element.get("s", "0") not in ("0", ""):
+                    styled_row, styled_col = max(styled_row, r), max(styled_col, c)
+                element.clear()
+            elif tag == "row":
+                element.clear()
+            elif tag == "sheetView" and depth == 2:
+                scan.gridlines = element.get("showGridLines") not in ("0", "false")
+                scan.zeros = element.get("showZeros") not in ("0", "false")
+                scan.zoom = max(10, min(400, _int(element.get("zoomScale")) or 100))
+                scan.right_to_left = element.get("rightToLeft") in ("1", "true")
+            elif tag == "conditionalFormatting" and depth == 1:
+                scan.conditional.append(element)
+            elif tag == "extLst" and depth == 1:
+                scan.ext = element
+            elif tag == "picture" and depth == 1:
+                scan.background = element.get(q("r", "id"))
+            elif tag == "autoFilter" and depth == 1:
+                scan.auto_filter = element
+    except ET.ParseError:
+        pass
+    scan.last_value = (value_row, value_col)
+    scan.last_styled = (max(value_row, styled_row), max(value_col, styled_col))
+    return scan
 
 
 # ---------------------------------------------------------------- 셀 위 도형
@@ -576,8 +704,8 @@ def _common(item: dict, transform: dict) -> dict:
 
 
 class _Drawing:
-    def __init__(self, archive: zipfile.ZipFile, part: str, palette: Palette, names: set[str]):
-        self.archive, self.part, self.palette, self.names = archive, part, palette, names
+    def __init__(self, archive: zipfile.ZipFile, part: str, palette: Palette, names: set[str], read=None):
+        self.archive, self.part, self.palette, self.names, self.values = archive, part, palette, names, read
         self.rels = read_rels(archive, part)
 
     def read(self, node: ET.Element) -> dict | None:
@@ -668,7 +796,15 @@ class _Drawing:
             text = " ".join(" ".join(node.text or "" for node in title.iter(_C + "v")).split())
         series = [" ".join("".join(node.text or "" for node in name.iter(_C + "v")).split())
                   for name in root.iter(_C + "tx") if name.find(f"{_C}strRef") is not None or name.find(f"{_C}v") is not None]
-        return {"label": f"{kinds[0]} 차트" if kinds else "차트", "title": text or None, "series": [name for name in series if name][:8]}
+        found = {"label": f"{kinds[0]} 차트" if kinds else "차트", "title": text or None, "series": [name for name in series if name][:8]}
+        try:
+            from app.xlsx_chart_view import read_chart
+            chart = read_chart(root, self.palette, self.values)
+        except Exception:  # noqa: BLE001 — 모양을 못 읽으면 자리·제목만 보인다
+            chart = None
+        if chart:
+            found["chart"] = chart
+        return found
 
 
 def _anchor_marker(anchor: ET.Element, tag: str) -> tuple[int, int, float, float] | None:
@@ -694,15 +830,16 @@ def _locate(sizes, position: float, limit: int) -> tuple[int, float]:
     return index, position - edge
 
 
-def read_drawings(archive: zipfile.ZipFile, part: str, layout: SheetLayout, palette: Palette) -> list[dict]:
-    """시트 위 도형·그림·선·차트 자리(문서 순서 = 쌓인 순서). 위치는 절대 칸: from (행, 열, 행 안 px, 열 안 px), to 또는 ext(px)."""
+def read_drawings(archive: zipfile.ZipFile, part: str, layout: SheetLayout, palette: Palette, read=None) -> list[dict]:
+    """시트 위 도형·그림·선·차트(문서 순서 = 쌓인 순서). 위치는 절대 칸: from (행, 열, 행 안 px, 열 안 px), to 또는 ext(px).
+    read: (시트, 칸) → 저장된 값. 차트에 저장된 표시값이 없을 때 참조 칸을 읽는다."""
     names = set(archive.namelist())
     found: list[dict] = []
     for target in read_rels(archive, part).values():
         if not re.fullmatch(r"xl/drawings/[^/]+\.xml", target) or target not in names:
             continue
         root = read_part(archive, target)
-        reader = _Drawing(archive, target, palette, names)
+        reader = _Drawing(archive, target, palette, names, read)
         for anchor in root if root is not None else []:
             kind = anchor.tag.rsplit("}", 1)[-1]
             node = next((child for child in anchor if child.tag.rsplit("}", 1)[-1] in _OBJECTS), None)

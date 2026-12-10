@@ -320,6 +320,25 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 .xl-spill.is-bottom { bottom: 1px; } .xl-spill.is-top { top: 1px; } .xl-spill.is-middle { top: 50%; transform: translateY(-50%); }
 .xl-spill.is-center { left: 50%; transform: translateX(-50%); } .xl-spill.is-center.is-middle { transform: translate(-50%, -50%); }
 .xl-cell-picture { display: block; max-width: 100%; max-height: 100%; margin: auto; object-fit: contain; }
+.xl-spill.is-across { text-align: center; }
+.compare-sheet-preview.is-excel tbody td.has-mark { position: relative; }
+.compare-sheet-preview.is-excel tbody td { background-size: 100% 100%; background-repeat: no-repeat; }
+.compare-sheet-preview.is-excel tbody td.has-icon { padding-left: 19px; }
+.compare-sheet-preview.is-excel tbody td.has-filter { padding-right: 19px; }
+.xl-over { position: relative; z-index: 1; }
+.xl-bar { position: absolute; top: 2px; bottom: 2px; box-sizing: border-box; margin-left: 1px; pointer-events: none; }
+.xl-bar-axis { position: absolute; top: 0; bottom: 0; border-left: 1px dashed #000; pointer-events: none; }
+.xl-icon { position: absolute; left: 2px; bottom: 50%; transform: translateY(50%); width: 15px; height: 15px; pointer-events: none; }
+.xl-filter { position: absolute; right: 1px; bottom: 1px; display: flex; align-items: center; justify-content: center; width: 16px; height: 16px;
+  box-sizing: border-box; border: 1px solid #ababab; border-radius: 2px; background: #f3f3f3; pointer-events: none; }
+.xl-filter svg { width: 10px; height: 10px; }
+.xl-fill { display: flex; width: 100%; white-space: pre; }
+.xl-fill-run { flex: 1; min-width: 0; overflow: hidden; }
+.xl-dist { display: flex; justify-content: space-between; width: 100%; box-sizing: border-box; white-space: pre; }
+.xl-dist.is-single { justify-content: center; }
+.compare-sheet-window { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 8px; padding: 6px 10px; border-radius: 5px;
+  background: var(--surface-2, #f4f4f2); color: var(--ink-2); font-size: 12px; }
+.compare-sheet-window span { flex: 1 1 280px; }
 .xl-drawings { position: absolute; z-index: 2; overflow: hidden; pointer-events: none; }
 .xl-drawing { position: absolute; pointer-events: auto; transform-origin: center; }
 .xl-drawing.is-linked { outline: 2px solid #217346; outline-offset: 1px; }
@@ -335,6 +354,9 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 .xl-picture.is-missing, .xl-frame { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 3px; padding: 6px 8px; text-align: left;
   background: repeating-linear-gradient(135deg, #f7f7f7 0 8px, #efefef 8px 16px); border: 1px dashed #9a9a9a; color: #555; font: 11.5px/1.35 Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; }
 .xl-frame { position: absolute; inset: 0; }
+.xl-chart { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.xl-chartsheet { padding: 12px; background: #fff; }
+.xl-chartsheet-frame { position: relative; width: 100%; max-width: 1100px; margin: 0 auto; }
 .xl-frame strong { color: #222; font-size: 12.5px; }
 .xl-frame small { color: #777; }
 .xl-control { position: absolute; left: 2px; top: 50%; transform: translateY(-50%); white-space: nowrap; font: 11px/1.2 Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; color: #000; }

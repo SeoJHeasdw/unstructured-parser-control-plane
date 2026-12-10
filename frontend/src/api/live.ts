@@ -34,7 +34,7 @@ export type SourcePreview =
      /** Excel 한 칸 최대 글자 수(32,767자)를 넘어 앞부분만 보낸 칸: [창 안 행, 창 안 열, 원본 글자 수] */
      cut?: [number, number, number][];
      /** 원본 칸 맞춤: [창 안 행, 창 안 열, 가로, 세로]. 가로 'left'·세로 기본값이 아닌 칸만. 예전 서버면 없다 */
-     align?: [number, number, 'center' | 'right' | 'justify' | null, 'top' | 'middle' | 'bottom' | null][];
+     align?: [number, number, SheetAlign | null, 'top' | 'middle' | 'bottom' | null][];
      /** 아래는 Excel 화면 재현용(예전 서버면 없다). 창 안 행의 원본 높이(px, 숨긴 행은 펼쳤을 때 높이) */
      heights?: number[] | null;
      /** 통합문서 기본 글꼴(pt)과 눈금선 표시 */
@@ -48,13 +48,57 @@ export type SourcePreview =
      /** 칸 메모: [창 안 행, 창 안 열, 글] */
      notes?: [number, number, string][];
      /** 셀 위 도형·그림·선·차트 자리·양식 컨트롤(쌓인 순서) */
-     drawings?: SheetDrawing[] };
+     drawings?: SheetDrawing[];
+     /** 시트 내용이 끝나는 [행, 열]. 창(첫 행 first_row, 첫 열 first_col)이 이보다 작으면 큰 시트를 나눠 그린 것이다 */
+     extent?: [number, number]; first_col?: number;
+     /** 행마다 열 한 자씩: 'n' 숫자·날짜(옆 칸으로 넘치지 않고 좁으면 ####), 'g' 일반 서식 숫자(좁으면 자릿수를 줄인다), 그 밖은 빈칸 */
+     kinds?: string[];
+     /** 표시 형식의 채우기(*x): [창 안 행, 창 안 열, 앞 글, 채울 글자, 뒤 글] */
+     fills?: [number, number, string, string, string][];
+     /** 조건부 서식 데이터 막대·아이콘(아이콘 집합 이름, 0 = 가장 낮은 값), 자동 필터 단추가 있는 칸 */
+     bars?: [number, number, DataBar][]; icons?: [number, number, string, number][]; buttons?: [number, number][];
+     /** 차트 시트 이름(시트 목록 sheets에 함께 있다)과, 고른 시트가 차트 시트면 그 차트(px 크기) */
+     chart_sheets?: string[]; chartsheet?: { chart: ChartSpec | null; width: number; height: number } };
+
+export type ChartText = { text: string; size: number | null; bold: boolean | null; color: string | null; overlay: boolean };
+export type ChartLabels = { value: boolean; percent: boolean; category: boolean; series: boolean; position: string | null; format: string | null; size: number | null };
+export type ChartSeries = {
+  name: string; order: number; categories: (string | null)[]; values: (number | null)[]; x?: (number | null)[]; sizes?: (number | null)[];
+  format: string | null; fill: string | null; line: (Partial<DrawingLine> & { none?: boolean }) | null; no_fill: boolean; smooth: boolean;
+  labels: ChartLabels | null; invert: boolean; auto: string; marker?: { symbol: string | null; size: number; fill: string | null; line: string | null };
+  points?: Record<string, { fill: string | null; line: unknown }>;
+};
+export type ChartGroup = {
+  type: 'bar' | 'line' | 'area' | 'pie' | 'doughnut' | 'scatter' | 'radar' | 'bubble'; series: ChartSeries[]; axes: string[];
+  direction: 'col' | 'bar'; grouping: string; gap: number; overlap: number; vary: boolean; hole: number; first_angle: number;
+  scatter_style: string | null; radar_style: string | null; markers: boolean; labels: ChartLabels | null;
+};
+export type ChartAxis = {
+  id: string; kind: 'category' | 'value' | 'date' | 'series'; position: string; deleted: boolean; reverse: boolean;
+  min: number | null; max: number | null; major: number | null; format: string | null; linked: boolean; gridlines: boolean;
+  grid_color: string | null; title: ChartText | null; labels: string; line: string | null; between: string | null;
+};
+/** 차트 XML에서 읽은 그릴 모양: 저장된 표시값, 계열 색(없으면 테마 강조색 auto), 축·범례·제목 */
+export type ChartSpec = {
+  title: ChartText | null; legend: { position: string; overlay: boolean; size: number | null; deleted: number[] } | null;
+  groups: ChartGroup[]; axes: ChartAxis[]; rounded: boolean; fill: string | null; border: string | null; plot_fill: string | null;
+  size: number | null; accents: string[]; modern: boolean;
+};
+
+/** 데이터 막대: 칸 폭에 대한 비율 [start, end], 음수 축 자리(axis), 그라데이션·테두리, 오른쪽에서 왼쪽으로(rtl) */
+export type DataBar = { start: number; end: number; color: string; gradient: boolean; border: string | null; rtl: boolean; axis?: number; axis_color?: string };
+
+/** 칸 가로 맞춤(왼쪽·기본값은 null) */
+export type SheetAlign = 'center' | 'right' | 'justify' | 'centerContinuous' | 'distributed' | 'fill';
 
 export type BorderEdge = [number, 'solid' | 'dashed' | 'dotted' | 'double', string];
 export type CellLook = {
   bold?: boolean; italic?: boolean; underline?: 'single' | 'double'; strike?: boolean; size?: number; font?: string; color?: string;
   fill?: string; border?: Partial<Record<'top' | 'right' | 'bottom' | 'left', BorderEdge>>;
   wrap?: boolean; shrink?: boolean; indent?: number; rotate?: number;
+  /** 그라데이션 채우기(선형 각도: 0 = 왼쪽→오른쪽, 시계 방향)와 대각선 테두리 [px, 선, 색, 왼쪽 아래→오른쪽 위, 왼쪽 위→오른쪽 아래] */
+  gradient?: { type: 'linear'; degree: number; stops: [number, string][] } | { type: 'path'; center: [number, number]; stops: [number, string][] };
+  diagonal?: [number, BorderEdge[1], string, boolean, boolean];
 };
 export type TextRun = {
   text: string; bold?: boolean; italic?: boolean; underline?: 'single' | 'double'; strike?: boolean; size?: number;
@@ -73,7 +117,7 @@ export type DrawingBody = DrawingBase & (
   | { kind: 'line'; geom: string; line: DrawingLine }
   | { kind: 'picture'; src: string | null; format: string | null; drawable: boolean; crop?: [number, number, number, number]; line: DrawingLine | null }
   | { kind: 'group'; children: (DrawingBody & { rel: [number, number, number, number] })[] }
-  | { kind: 'frame'; label: string; title: string | null; series?: string[] }
+  | { kind: 'frame'; label: string; title: string | null; series?: string[]; chart?: ChartSpec }
   | { kind: 'control'; control: 'checkbox' | 'radio'; state: string; text: string });
 /** at: 파서가 이 도형의 글을 넣는 칸(도형 왼쪽 위가 놓인 칸, 병합이면 범위 첫 칸). to(두 칸 고정) 또는 ext(크기 고정 px) */
 export type SheetDrawing = DrawingBody & { at: string; from: SheetPoint; to?: SheetPoint; ext?: [number, number] };

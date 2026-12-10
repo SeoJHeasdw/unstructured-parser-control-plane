@@ -1,8 +1,8 @@
 import { Component, useContext, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ErrorInfo, FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
-import { ArrowDownToLine, ArrowLeft, ArrowRight, Eye, EyeOff, ExternalLink, FileText, Highlighter, Maximize2, MoveHorizontal, RotateCcw, Shapes } from 'lucide-react';
+import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, Eye, EyeOff, ExternalLink, FileText, Highlighter, Maximize2, MoveHorizontal, RotateCcw, Shapes } from 'lucide-react';
 import { getSourceImage, getSourceTextIndex, getSourceUnit } from '../api/live';
-import type { CellLook, PageFind, SourceBasis, SourcePreview, SourceUnitLines, TextRun } from '../api/live';
+import type { CellLook, PageFind, SheetAlign, SourceBasis, SourcePreview, SourceUnitLines, TextRun } from '../api/live';
 import { sourceBasisNote } from './sourceBasis';
 import { OriginalFind, type OriginalFindState } from './originalFind';
 import type { FindQuery } from './textSearch';
@@ -10,6 +10,9 @@ import { Modal } from '../ui';
 import type { ReviewLocation } from './ResultReview';
 import { cellCoordinates, clampColumnWidth, COLUMN_MAX_PX, COLUMN_MIN_PX, columnName, fitColumnWidth } from './worksheet';
 import { cellBorders, fontStack, PT_PX, Runs, SheetDrawings, spillRoom, textLook, useGridGeometry } from './sheetLook';
+import { canvasFont, DistributedText, FillText, fitNumber, repeatToFill, shrunkSize } from './cellText';
+import { cellBackground, DataBarMark, FilterButton, IconMark } from './sheetMarks';
+import { ChartView } from './chartView';
 
 type OriginalProps = {
   name: string;
@@ -159,11 +162,15 @@ const adjustedWidths = new Map<string, number>();
 const widthKey = (scope: string, sheet: string, column: string) => `${scope}\u0000${sheet}\u0000${column}`;
 
 const VERTICAL: Record<string, string> = { top: 'top', middle: 'middle', bottom: 'bottom' };
+/** Excel 가로 맞춤 → CSS. 선택 영역의 가운데·균등 분할·채우기는 칸 글을 따로 그린다 */
+const CSS_ALIGN: Record<SheetAlign, 'center' | 'right' | 'justify' | 'left'> = { center: 'center', right: 'right', justify: 'justify', centerContinuous: 'center', distributed: 'center', fill: 'left' };
+/** 칸 안 글이 쓸 수 있는 폭: 열 폭 − 좌우 여백(3px씩) − 오른쪽 테두리 */
+const CELL_INSET_PX = 7;
 
 /** Excel 칸 하나의 화면 서식: 글꼴·채우기·테두리·들여쓰기·줄 바꿈. 맞춤은 align이 따로 준다. */
 function excelCell(look: CellLook | undefined, align: { textAlign?: string; verticalAlign?: string } | undefined): CSSProperties {
   const style: CSSProperties = { ...textLook(look) };
-  if (look?.fill) style.background = look.fill;
+  Object.assign(style, cellBackground(look));
   if (look?.indent) style[align?.textAlign === 'right' ? 'paddingRight' : 'paddingLeft'] = 3 + look.indent * 9;
   return style;
 }
@@ -219,7 +226,12 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
   const { origin: mergeOrigin, covered } = mergeMap(data);
   const selected = targetKey(data, covered);
   const formulas = new Map((data.formulas ?? []).map(([row, col, formula, uncached]) => [`${row}:${col}`, { formula, uncached }]));
-  const aligned = new Map((data.align ?? []).map(([row, col, textAlign, verticalAlign]) => [`${row}:${col}`, { textAlign: textAlign ?? undefined, verticalAlign: verticalAlign ?? undefined }]));
+  const aligned = new Map((data.align ?? []).map(([row, col, textAlign, verticalAlign]) => [`${row}:${col}`, { textAlign: textAlign ? CSS_ALIGN[textAlign] : undefined, verticalAlign: verticalAlign ?? undefined }]));
+  const horizontals = new Map((data.align ?? []).filter(entry => entry[2]).map(([row, col, textAlign]) => [`${row}:${col}`, textAlign as SheetAlign]));
+  const barMap = new Map((data.bars ?? []).map(([row, col, bar]) => [`${row}:${col}`, bar]));
+  const iconMap = new Map((data.icons ?? []).map(([row, col, set, index]) => [`${row}:${col}`, { set, index }]));
+  const buttonSet = new Set((data.buttons ?? []).map(([row, col]) => `${row}:${col}`));
+  const fillParts = new Map((data.fills ?? []).map(([row, col, left, char, right]) => [`${row}:${col}`, { left, char, right }]));
   const looks = new Map((data.cell_styles ?? []).map(([row, col, index]) => [`${row}:${col}`, data.styles?.[index]]));
   const lookAt = (row: number, col: number) => { const key = `${row}:${col}`; return looks.get(covered.get(key) ?? key); };
   const rich = new Map<string, TextRun[]>((data.rich ?? []).map(([row, col, runs]) => [`${row}:${col}`, runs]));
@@ -263,32 +275,76 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
     ? { fontFamily: fontStack(data.font.name), fontSize: `${Math.round(data.font.size * PT_PX * 100) / 100}px` } : undefined;
   const tableWidth = shown ? ROW_HEADER_PX + shown.reduce((sum, width) => sum + width, 0) : undefined;
 
+  const baseFont = { family: sheetFont?.fontFamily ?? fontStack('Calibri'), size: (sheetFont?.fontSize as string | undefined) ?? '14.67px' };
+  /** 칸(병합이면 범위) 안 글이 쓸 수 있는 폭 */
+  const roomOf = (col: number, cols: number) => shown ? shown.slice(col, col + cols).reduce((sum, width) => sum + width, 0) - CELL_INSET_PX : null;
+
   function excelContent(value: string, row: string[], index: number, col: number, look: CellLook | undefined,
-    align: { textAlign?: string; verticalAlign?: string } | undefined, wrap: boolean, merged: boolean): [ReactNode, boolean] {
+    align: { textAlign?: string; verticalAlign?: string } | undefined, wrap: boolean, span: [number, number] | undefined): [ReactNode, boolean] {
     const key = `${index}:${col}`;
+    const merged = !!span;
     const picture = cellPictures.get(key);
     if (picture) {
       return [picture.drawable && media ? <img className="xl-cell-picture" src={media(picture.part)} alt="칸 안 그림" draggable={false} /> : value, false];
     }
     const runs = rich.get(key);
-    const inner = runs ? <Runs runs={runs} /> : value;
+    const kind = data.kinds?.[index]?.[col];
+    const numeric = kind === 'n' || kind === 'g';
+    const horizontal = horizontals.get(key);
+    const room = roomOf(col, span?.[1] ?? 1);
+    const style = { ...sheetFont, ...textLook(look) };
+    const font = canvasFont(style, baseFont);
     const turn = rotated(look);
-    const room = !wrap && !turn && !merged && value && shown ? spillRoom(row, col, shown, blocked(index), align?.textAlign) : null;
-    if (room) {
-      const horizontal = align?.textAlign === 'right' ? 'right' : align?.textAlign === 'center' ? 'center' : 'left';
+    let text = value;
+    if (numeric && room !== null && !turn) text = fitNumber(value, kind, room - (look?.indent ?? 0) * 9, font);
+    else if (horizontal === 'fill' && room !== null) text = repeatToFill(value, room, font);
+    const fill = fillParts.get(key);
+    let inner: ReactNode = runs ? <Runs runs={runs} /> : fill && text === value ? <FillText {...fill} /> : text;
+    if (horizontal === 'distributed' && !runs && !wrap && value) inner = <DistributedText text={value} indent={(look?.indent ?? 0) * 9} />;
+    if (look?.shrink && !wrap && room !== null && value) {
+      const size = Number.parseFloat(String(style.fontSize ?? baseFont.size));
+      const smaller = Number.isFinite(size) ? shrunkSize(value, room, font, size) : null;
+      if (smaller) inner = <span style={{ fontSize: smaller }}>{inner}</span>;
+    }
+    if (horizontal === 'centerContinuous' && value && !merged && shown) {
+      // 선택 영역의 가운데: 같은 맞춤인 이웃 빈 칸까지 펴서 가운데에 둔다
+      let before = 0, after = 0;
+      for (let next = col - 1; next >= 0 && !row[next] && horizontals.get(`${index}:${next}`) === 'centerContinuous' && !blocked(index)(next); next -= 1) before += shown[next];
+      for (let next = col + 1; next < row.length && !row[next] && horizontals.get(`${index}:${next}`) === 'centerContinuous' && !blocked(index)(next); next += 1) after += shown[next];
+      if (before || after) {
+        const vertical = align?.verticalAlign === 'top' ? 'top' : align?.verticalAlign === 'middle' ? 'middle' : 'bottom';
+        const { textDecorationLine, textDecorationStyle } = textLook(look);
+        return [<span className={`xl-spill is-across is-${vertical}`} style={{ left: -before, width: before + shown[col] + after, textDecorationLine, textDecorationStyle }}>{inner}</span>, true];
+      }
+    }
+    const spill = !wrap && !turn && !merged && value && shown && !numeric && !fill && !horizontal?.match(/^(distributed|fill|justify)$/)
+      ? spillRoom(row, col, shown, blocked(index), align?.textAlign) : null;
+    if (spill) {
+      const side = align?.textAlign === 'right' ? 'right' : align?.textAlign === 'center' ? 'center' : 'left';
       const vertical = align?.verticalAlign === 'top' ? 'top' : align?.verticalAlign === 'middle' ? 'middle' : 'bottom';
-      const inset = horizontal === 'left' ? { left: 3 + (look?.indent ?? 0) * 9 } : horizontal === 'right' ? { right: 3 + (look?.indent ?? 0) * 9 } : {};
+      const inset = side === 'left' ? { left: 3 + (look?.indent ?? 0) * 9 } : side === 'right' ? { right: 3 + (look?.indent ?? 0) * 9 } : {};
       // 글자 장식(밑줄·취소선)은 칸 밖으로 뺀(절대 위치) 글에 이어지지 않는다.
       const { textDecorationLine, textDecorationStyle } = textLook(look);
-      return [<span className={`xl-spill is-${horizontal} is-${vertical}`} style={{ maxWidth: room.total - 4, ...inset, textDecorationLine, textDecorationStyle }}>{inner}</span>, true];
+      return [<span className={`xl-spill is-${side} is-${vertical}`} style={{ maxWidth: spill.total - 4, ...inset, textDecorationLine, textDecorationStyle }}>{inner}</span>, true];
     }
     return [turn ? <span style={turn}>{inner}</span> : inner, false];
   }
 
+  const lastRow = data.first_row + data.rows.length - 1;
+  const firstCol = data.first_col ?? 1;
+  const lastCol = firstCol + data.columns.length - 1;
+  const extent = data.extent;
+  const moreAbove = !!extent && data.first_row > 1;
+  const moreBelow = !!extent && lastRow < extent[0];
+  const moreLeft = !!extent && firstCol > 1;
+  const moreRight = !!extent && lastCol < extent[1];
+  const step = Math.max(1, data.rows.length);
+  const go = (row: number, col: number) => onLocation({ page: null, sheet: data.sheet, cell: `${columnName(col)}${row}` });
+
   return <div className={`compare-sheet-preview${excel ? ' is-excel' : ''}`}>
     <div className="compare-sheet-selector">
       <label className="compare-sheet-select">시트 <select value={data.sheet} onChange={event => onLocation({ page: null, sheet: event.target.value, cell: 'A1' })}>
-        {data.sheets.map(name => <option key={name} value={name}>{name}{data.hidden_sheets?.[name] ? (data.hidden_sheets[name] === 'veryHidden' ? ' (매우 숨김 시트)' : ' (숨긴 시트)') : ''}</option>)}
+        {data.sheets.map(name => <option key={name} value={name}>{name}{data.chart_sheets?.includes(name) ? ' (차트 시트)' : ''}{data.hidden_sheets?.[name] ? (data.hidden_sheets[name] === 'veryHidden' ? ' (매우 숨김 시트)' : ' (숨긴 시트)') : ''}</option>)}
       </select></label>
       <div className="compare-sheet-widths" role="group" aria-label="열 너비">
         <button type="button" className="button-quiet" onClick={fitAll} data-tip="보이는 열마다 내용 길이에 맞춥니다. 헤더 오른쪽 끝을 끌거나 방향키로 한 열씩 조절할 수도 있어요.">
@@ -309,6 +365,23 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
       </form>
     </div>
     {data.hidden_sheets?.[data.sheet] && <p className="compare-sheet-hidden-note" role="note">이 시트는 Excel에서 {data.hidden_sheets[data.sheet] === 'veryHidden' ? '매우 숨김(시트 목록에도 안 보임)' : '숨긴'} 시트입니다. 파싱 결과에는 들어가지 않습니다.</p>}
+    {data.chartsheet ? <div className="compare-sheet-scroll xl-chartsheet" role="region" aria-label="차트 시트">
+      {data.chartsheet.chart ? <div className="xl-chartsheet-frame" style={{ aspectRatio: `${data.chartsheet.width} / ${data.chartsheet.height}` }}>
+        <ChartView chart={data.chartsheet.chart} width={data.chartsheet.width} height={data.chartsheet.height} label={`${data.sheet} 차트`} /></div>
+        : <p className="office-status">이 차트 시트의 차트를 읽지 못했습니다. 원본 파일에서 확인하세요.</p>}
+    </div> : <>
+    {(moreAbove || moreBelow || moreLeft || moreRight) && extent && <div className="compare-sheet-window" role="note">
+      <span>시트가 커서 {data.first_row.toLocaleString('ko-KR')}~{lastRow.toLocaleString('ko-KR')}행{moreLeft || moreRight ? ` · ${data.columns[0]}~${data.columns.at(-1)}열` : ''}을 그렸습니다.
+        내용은 {extent[0].toLocaleString('ko-KR')}행 · {columnName(extent[1])}열까지 있습니다.</span>
+      {moreAbove && <button type="button" className="button-quiet" onClick={() => go(Math.max(1, data.first_row - step + Math.floor(step / 3)), firstCol)}>
+        <ArrowUp size={14} aria-hidden="true" />위 행 보기</button>}
+      {moreBelow && <button type="button" className="button-quiet" onClick={() => go(lastRow + 1 + Math.floor(step / 3), firstCol)}>
+        <ArrowDown size={14} aria-hidden="true" />아래 행 보기</button>}
+      {moreLeft && <button type="button" className="button-quiet" onClick={() => go(data.first_row, Math.max(1, firstCol - data.columns.length + Math.floor(data.columns.length / 4)))}>
+        <ArrowLeft size={14} aria-hidden="true" />왼쪽 열 보기</button>}
+      {moreRight && <button type="button" className="button-quiet" onClick={() => go(data.first_row, lastCol + 1 + Math.floor(data.columns.length / 4))}>
+        <ArrowRight size={14} aria-hidden="true" />오른쪽 열 보기</button>}
+    </div>}
     <div className="compare-sheet-scroll" role="region" aria-label="시트 원본 셀 값" tabIndex={0} ref={scrollRef}>
       <div className="xl-canvas" style={tableWidth ? { width: tableWidth } : undefined}>
       <table ref={tableRef} className={shown ? 'is-sized' : undefined} style={shown || sheetFont ? { width: tableWidth, ...sheetFont } : undefined}>
@@ -342,17 +415,23 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
           const hide = rowFolded || folded(col);
           const align = aligned.get(key);
           const look = excel ? looks.get(key) : undefined;
-          const wrap = !!look?.wrap || total !== undefined;
-          const [content, spill] = excel && !hide ? excelContent(value, row, index, col, look, align, wrap, !!span) : [hide ? null : value, false];
+          const wrap = !!look?.wrap || total !== undefined || horizontals.get(key) === 'justify';
+          const [content, spill] = excel && !hide ? excelContent(value, row, index, col, look, align, wrap, span ? [span[0], span[1]] : undefined) : [hide ? null : value, false];
+          const bar = excel && !hide ? barMap.get(key) : undefined;
+          const icon = excel && !hide ? iconMap.get(key) : undefined;
+          const button = excel && !hide && buttonSet.has(key);
           const classes = [key === selected ? 'is-cell' : '', span ? 'is-merged' : '',
             hiddenCols[col] || hiddenRows[index] ? 'is-hidden-cell' : '', formula ? 'has-formula' : '',
-            excel && wrap ? 'is-wrap' : '', spill ? 'is-spill' : '', note ? 'has-note' : ''].filter(Boolean).join(' ');
+            excel && wrap ? 'is-wrap' : '', spill ? 'is-spill' : '', note ? 'has-note' : '',
+            bar || icon || button ? 'has-mark' : '', icon ? 'has-icon' : '', button ? 'has-filter' : ''].filter(Boolean).join(' ');
           const style = excel ? { verticalAlign: 'bottom', ...align, ...excelCell(look, align),
             ...cellBorders(index, col, [span?.[0] ?? 1, span?.[1] ?? 1], lookAt, size, gridlines) } as CSSProperties : align;
           const tip = [span && (span[2] ? `병합 ${span[2]}` : `병합 ${span[0]}×${span[1]}칸`), formula && `수식 ${formula.formula}${formula.uncached ? ' · 저장된 계산값 없음(Excel에서 열면 계산됨)' : ''}`,
             note && `메모: ${note}`].filter(Boolean).join(' · ');
           return <td key={data.columns[col]} className={classes || undefined} rowSpan={span?.[0]} colSpan={span?.[1]} style={style}
-            data-tip={tip || undefined} aria-description={formula ? `수식 ${formula.formula}` : note ? `메모 ${note}` : undefined}>{content}
+            data-tip={tip || undefined} aria-description={formula ? `수식 ${formula.formula}` : note ? `메모 ${note}` : undefined}>
+            {bar && <DataBarMark bar={bar} />}{icon && <IconMark set={icon.set} index={icon.index} />}
+            {bar || icon || button ? <span className="xl-over">{content}</span> : content}{button && <FilterButton />}
             {!hide && total !== undefined && <span className="compare-sheet-cut">… 원본 칸 {total.toLocaleString()}자 중 앞 {value.length.toLocaleString()}자만 보입니다(Excel 한 칸 한도 초과)</span>}</td>;
         })}
       </tr>; })}</tbody>
@@ -361,7 +440,7 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
         widths={data.columns.map((_, index) => excelWidths[index] ?? geometry.cols[index]?.[1] ?? 0)}
         heights={data.rows.map((_, index) => excelHeights[index] ?? geometry.rows[index]?.[1] ?? 0)}
         linked={at => at === selectedAddress} />}
-      </div></div>
+      </div></div></>}
   </div>;
 }
 

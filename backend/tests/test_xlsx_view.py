@@ -170,14 +170,30 @@ def test_drawings_keep_their_place_style_text_and_stacking(styled):
     assert stamp["at"] == "B1" and stamp["from"] == [0, 1, 25.0, 6.0] and stamp["ext"] == [30.0, 10.0] and stamp["geom"] == "roundRect"
 
 
-def test_drawings_outside_the_window_are_left_out_and_ones_reaching_in_are_measured_from_its_edge(tmp_path):
+def test_small_sheets_are_drawn_whole(tmp_path):
     from app.source_preview import worksheet_preview
+    data = files.xlsx({"A1": "머리", "AF300": "끝"}, sheet="넓은 시트", text_boxes=[("아래 상자", (0, 310, 2, 315))])
+    path = tmp_path / "넓은 시트.xlsx"
+    path.write_bytes(data)
+    preview = worksheet_preview(path, "넓은 시트", "C5")
+    assert preview["first_row"] == 1 and preview["first_col"] == 1 and preview["columns"][-1] == "AG"  # 내용 끝 + 1열
+    assert len(preview["rows"]) == 318 and preview["rows"][299][31] == "끝"  # 도형 끝(316행) + 2행
+    assert preview["extent"] == [316, 32]
+
+
+def test_drawings_outside_the_window_are_left_out_and_ones_reaching_in_are_measured_from_its_edge(tmp_path, monkeypatch):
+    """칸 수가 예산을 넘는 큰 시트만 고른 칸 둘레를 나눠 그린다(여기서는 예산을 15행으로 줄여 본다)."""
+    from app import source_preview
+    from app.source_preview import worksheet_preview
+    monkeypatch.setattr(source_preview, "CELL_BUDGET", 0)
+    monkeypatch.setattr(source_preview, "WINDOW_ROWS", 15)
     data = files.xlsx({"A1": "머리", "A60": "끝"}, sheet="긴 시트",
                       text_boxes=[("위쪽 상자", (0, 1, 2, 3)), ("걸친 상자", (1, 33, 3, 42)), ("먼 상자", (30, 0, 32, 2))])
     path = tmp_path / "긴 시트.xlsx"
     path.write_bytes(data)
-    preview = worksheet_preview(path, "긴 시트", "A45")
-    assert preview["first_row"] == 35 and preview["columns"][0] == "A"
+    preview = worksheet_preview(path, "긴 시트", "A40")
+    assert preview["first_row"] == 35 and preview["columns"][0] == "A" and len(preview["rows"]) == 15
+    assert preview["extent"][0] == 60  # 창 밖에도 내용이 있다
     texts = [item["text"]["paragraphs"][0]["runs"][0]["text"] for item in preview["drawings"]]
     assert texts == ["걸친 상자"]
     reaching = preview["drawings"][0]

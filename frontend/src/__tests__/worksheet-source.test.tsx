@@ -192,7 +192,7 @@ describe('XLSX 원본 보기의 Excel 화면 재현', () => {
     expect(first[0].style.fontWeight).toBe('700');
     expect(first[0].style.color).toBe('rgb(31, 56, 100)');
     expect(first[0].style.borderRight).toBe('3px solid rgb(255, 0, 0)');
-    expect(second[1].style.background).toContain('rgb(221, 235, 247)');
+    expect(second[1].style.backgroundColor).toBe('rgb(221, 235, 247)');
     // 오른쪽 이웃 칸의 왼쪽 테두리는 이 칸의 오른쪽 선으로 한 번만 그린다(두 겹이 되지 않게)
     expect(second[1].style.borderRight).toBe('2px solid rgb(0, 0, 0)');
     expect(second[2].style.borderLeft).toBe('');
@@ -240,5 +240,90 @@ describe('XLSX 원본 보기의 Excel 화면 재현', () => {
   it('눈금선을 끈 시트는 빈 칸에 선을 긋지 않는다', () => {
     render(<WorksheetSource data={excel({ gridlines: false })} onLocation={vi.fn()} media={media} />);
     expect(cells()[2][3].style.borderRight).toBe('1px solid transparent');
+  });
+});
+
+describe('XLSX 원본 보기: 표시 형식·조건부 서식·표·차트', () => {
+  const sheet = (over: Partial<Worksheet> = {}): Worksheet => ({
+    kind: 'sheet', sheets: ['값', '차트 시트'], chart_sheets: ['차트 시트'], sheet: '값', first_row: 1, first_col: 1, cell: 'A1',
+    columns: ['A', 'B', 'C', 'D'], rows: [['성명', '12345', '-5', ''], ['가운데', '', '', ''], ['', '', '', '']],
+    widths: [120, 90, 64, 64], hidden: [false, false, false, false], hidden_rows: [false, false, false], heights: [20, 20, 20],
+    font: { name: '맑은 고딕', size: 11 }, gridlines: true, merges: [], cut: [], styles: [], cell_styles: [], extent: [3, 4],
+    align: [[0, 0, 'distributed', null], [1, 0, 'centerContinuous', null], [1, 1, 'centerContinuous', null], [0, 1, 'right', null], [0, 2, 'right', null]],
+    kinds: [' nn'], fills: [[0, 1, ' ₩', ' ', '12,345 ']], ...over,
+  });
+  const cells = () => [...document.querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')]);
+
+  it('균등 분할은 글자를 고르게 벌리고, 선택 영역의 가운데는 같은 맞춤인 빈 이웃 칸까지 펴서 가운데에 둔다', () => {
+    render(<WorksheetSource data={sheet()} onLocation={vi.fn()} />);
+    const spread = cells()[0][0].querySelector('.xl-dist')!;
+    expect([...spread.children].map(item => item.textContent)).toEqual(['성', '명']);
+    const across = cells()[1][0].querySelector<HTMLElement>('.xl-spill.is-across')!;
+    expect(across.style.width).toBe('210px');
+    expect(across.textContent).toBe('가운데');
+  });
+
+  it('회계 서식은 통화 기호를 왼쪽, 숫자를 오른쪽에 두고, 숫자는 빈 이웃 칸으로 넘치지 않는다', () => {
+    render(<WorksheetSource data={sheet()} onLocation={vi.fn()} />);
+    const fill = cells()[0][1].querySelector('.xl-fill')!;
+    expect([...fill.children].map(item => item.textContent)).toEqual([' ₩', '', '12,345 ']);
+    expect(cells()[0][2].querySelector('.xl-spill')).toBeNull();
+    expect(cells()[0][2].textContent).toBe('-5');
+  });
+
+  it('조건부 서식의 데이터 막대·아이콘과 자동 필터 단추를 칸 안에 그린다', () => {
+    render(<WorksheetSource data={sheet({
+      bars: [[0, 2, { start: 0, end: 0.5, color: '#638EC6', gradient: true, border: null, rtl: false }]],
+      icons: [[0, 1, '3Arrows', 2]], buttons: [[0, 0]],
+    })} onLocation={vi.fn()} />);
+    const bar = cells()[0][2].querySelector<HTMLElement>('.xl-bar')!;
+    expect(bar.style.width).toContain('50%');
+    expect(bar.style.background).toContain('linear-gradient');
+    expect(cells()[0][1].className).toContain('has-icon');
+    expect(cells()[0][1].querySelector('svg.xl-icon path')!.getAttribute('fill')).toBe('#00A651'); // 가장 높은 값: 초록 위 화살표
+    expect(cells()[0][0].querySelector('.xl-filter')).not.toBeNull();
+  });
+
+  it('그라데이션 채우기와 대각선 테두리를 칸 배경으로 그린다', () => {
+    render(<WorksheetSource data={sheet({
+      styles: [{ fill: '#FFFFFF', gradient: { type: 'linear', degree: 90, stops: [[0, '#FFFFFF'], [1, '#4472C4']] }, diagonal: [1, 'solid', '#FF0000', false, true] }],
+      cell_styles: [[2, 1, 0]],
+    })} onLocation={vi.fn()} />);
+    const image = cells()[2][1].style.backgroundImage;
+    expect(image).toContain(encodeURIComponent("x1='0' y1='0' x2='100' y2='100'")); // 왼쪽 위 → 오른쪽 아래
+    expect(image).toContain('linear-gradient(180deg');
+  });
+
+  it('큰 시트를 나눠 그렸으면 그린 범위와 내용이 끝나는 곳을 밝히고 다음 행으로 옮긴다', async () => {
+    const user = userEvent.setup();
+    const onLocation = vi.fn();
+    render(<WorksheetSource data={sheet({ first_row: 101, extent: [5000, 4] })} onLocation={onLocation} />);
+    expect(screen.getByRole('note').textContent).toContain('101~103행');
+    await user.click(screen.getByRole('button', { name: '아래 행 보기' }));
+    expect(onLocation).toHaveBeenCalledWith({ page: null, sheet: '값', cell: 'A105' });
+    await user.click(screen.getByRole('button', { name: '위 행 보기' }));
+    expect(onLocation).toHaveBeenLastCalledWith({ page: null, sheet: '값', cell: 'A99' });
+  });
+
+  const chart = {
+    title: { text: '월별', size: null, bold: null, color: null, overlay: false }, legend: { position: 'r', overlay: false, size: null, deleted: [] },
+    groups: [{ type: 'bar', series: [
+      { name: '실측', order: 0, categories: ['1월', '2월'], values: [12, 15], format: 'General', fill: null, line: null, no_fill: false, smooth: false, labels: null, invert: false, auto: '#4F81BD' },
+      { name: '기준', order: 1, categories: ['1월', '2월'], values: [10, 12], format: 'General', fill: '#C0504D', line: null, no_fill: false, smooth: false, labels: null, invert: false, auto: '#C0504D' },
+    ], axes: ['1', '2'], direction: 'col', grouping: 'clustered', gap: 150, overlap: 0, vary: false, hole: 50, first_angle: 0, scatter_style: null, radar_style: null, markers: true, labels: null }],
+    axes: [
+      { id: '1', kind: 'category', position: 'b', deleted: false, reverse: false, min: null, max: null, major: null, format: null, linked: true, gridlines: false, grid_color: null, title: null, labels: 'nextTo', line: null, between: null },
+      { id: '2', kind: 'value', position: 'l', deleted: false, reverse: false, min: null, max: null, major: null, format: 'General', linked: true, gridlines: true, grid_color: null, title: null, labels: 'nextTo', line: null, between: 'between' },
+    ],
+    rounded: true, fill: '#FFFFFF', border: '#868686', plot_fill: null, size: null, accents: ['#4F81BD', '#C0504D', '#9BBB59', '#8064A2', '#4BACC6', '#F79646'], modern: false,
+  } as const;
+
+  it('차트 시트는 시트 목록에 차트 시트로 보이고, 저장된 값으로 막대·범례·축을 그린다', () => {
+    render(<WorksheetSource data={sheet({ sheet: '차트 시트', rows: [], columns: [], chartsheet: { chart: chart as never, width: 600, height: 400 } })} onLocation={vi.fn()} />);
+    expect(screen.getByRole('option', { name: '차트 시트 (차트 시트)' })).toBeTruthy();
+    const svg = screen.getByRole('img', { name: '차트 시트 차트' });
+    const bars = [...svg.querySelectorAll('rect[fill="#4F81BD"], rect[fill="#C0504D"]')].filter(node => Number(node.getAttribute('height')) > 20);
+    expect(bars).toHaveLength(4);
+    expect([...svg.querySelectorAll('text')].map(node => node.textContent)).toEqual(expect.arrayContaining(['월별', '실측', '기준', '1월', '2월', '0', '16']));
   });
 });

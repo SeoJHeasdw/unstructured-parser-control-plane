@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useState } from 'react';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { BarChart3, ImageOff } from 'lucide-react';
 import type { BorderEdge, CellLook, DrawingBody, DrawingLine, DrawingText, SheetDrawing, SheetPoint, TextRun } from '../api/live';
+import { ChartView } from './chartView';
 
 /** pt → px(96dpi) */
 export const PT_PX = 96 / 72;
@@ -194,7 +195,8 @@ function Body({ body, width, height, media }: { body: DrawingBody; width: number
     case 'shape': return <><ShapeGeometry body={body} />{body.text && <ShapeText text={body.text} />}</>;
     case 'line': return <LineShape body={body} width={width} height={height} />;
     case 'picture': return <Picture body={body} media={media} />;
-    case 'frame': return <div className="xl-frame"><BarChart3 size={16} aria-hidden="true" />
+    case 'frame': return body.chart ? <ChartView chart={body.chart} width={width} height={height} label={[body.label, body.title].filter(Boolean).join(' · ')} />
+      : <div className="xl-frame"><BarChart3 size={16} aria-hidden="true" />
       <strong>{body.label}{body.title ? ` · ${body.title}` : ''}</strong>
       {!!body.series?.length && <span>계열 {body.series.join(', ')}</span>}
       <small>모양은 원본 파일에서 확인하세요</small></div>;
