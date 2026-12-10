@@ -25,6 +25,7 @@ from app.fidelity import OOXML_FORMATS, prepare_copy, prepared_copy_path
 from app.filelock import try_lock, unlock
 from app.format_readers.ooxml import check_archive
 from app.formats import IMAGE_FORMATS, extension_of
+from app.notices import codes_of
 from app.parsing import INTERNAL_ERROR, WORK_PREFIX, ParseEngine
 from app.repository import DocumentRepository, now, result_name
 from app.source_preview import worksheet_preview
@@ -352,7 +353,7 @@ class DocumentService:
             try:
                 committed = self.repo.finish(doc_id, run_id, status="completed", parser=done.parser,
                                              parser_version=done.parser_version, result_file=result_name, error=None,
-                                             warnings=done.warnings, ocr_enabled=done.ocr_enabled, duration_ms=duration_ms,
+                                             warnings=done.warnings, warning_codes=codes_of(done.warnings), ocr_enabled=done.ocr_enabled, duration_ms=duration_ms,
                                              locations=[location.model_dump() for location in done.locations], fidelity=done.fidelity,
                                              evidence=done.evidence, options=explicit, qc_version=qc.rule_key())
             finally:
@@ -780,7 +781,8 @@ class DocumentService:
             return {**run, "markdown": markdown, "warnings": json.loads(run["warnings"]), "locations": json.loads(run["locations"]),
                     "fidelity": json.loads(run["fidelity"]) if run.get("fidelity") else None,
                     "evidence": json.loads(run["evidence"]) if run.get("evidence") else None,
-                    "options": json.loads(run["options"]) if run.get("options") else None}
+                    "options": json.loads(run["options"]) if run.get("options") else None,
+                    "warning_codes": json.loads(run["warning_codes"]) if run.get("warning_codes") else None}
         except (OSError, ValueError) as exc:
             raise Conflict("저장된 실행 결과를 읽을 수 없습니다.") from exc
 
@@ -854,5 +856,10 @@ class DocumentService:
                 fidelity = json.loads(run["fidelity"])
             except ValueError:
                 fidelity = None
+        try:
+            codes = json.loads(run["warning_codes"]) if run and run.get("warning_codes") else None
+        except ValueError:
+            codes = None
         return {"id": doc_id, "markdown": markdown, "parser": parser, "parser_version": parser_version, "is_stale": doc["status"] != "completed", "warnings": warnings, "fidelity": fidelity,
+                "warning_codes": codes if codes is not None and len(codes) == len(warnings) else None,
                 "run_id": run_id, "locations": json.loads(run["locations"]) if run and run.get("locations") else []}

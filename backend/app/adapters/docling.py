@@ -13,6 +13,7 @@ from app.docling_models import missing_files
 from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MAX_FRAME_PIXELS, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING,
                               ModelOcr, description_block, ordered_map, wants_description)
 from app.models import ResultLocation
+from app.notices import notice
 from app.ocr_model import THINKING_ONLY
 from app.adapters.docling_locations import markdown_locations, markdown_parts, sheet_of
 from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
@@ -350,13 +351,13 @@ class DoclingAdapter:
                     hidden = [number for number, _, flag in slide_parts(archive) if flag]
             except Exception as exc:
                 logger.warning("Speaker notes could not be read (%s)", type(exc).__name__)
-                slides, hidden, notes = {}, [], ["발표자 메모를 읽지 못했습니다. 메모는 원본에서 확인해 주세요."]
+                slides, hidden, notes = {}, [], [notice("notes-unread", "발표자 메모를 읽지 못했습니다. 메모는 원본에서 확인해 주세요.")]
             if hidden:
                 # 숨긴 슬라이드는 파서가 본문을 빼므로 메모도 뺀다(본문 없이 메모만 남으면 다른 값으로 보인다).
                 slides = {number: text for number, text in slides.items() if number not in hidden}
-                notes.append("숨긴 슬라이드 " + ", ".join(map(str, hidden)) + "의 본문과 발표자 메모는 결과에 넣지 않았습니다(발표 화면에 나오지 않음).")
+                notes.append(notice("other", "숨긴 슬라이드 " + ", ".join(map(str, hidden)) + "의 본문과 발표자 메모는 결과에 넣지 않았습니다(발표 화면에 나오지 않음)."))
             if slides and notes_policy == "exclude":
-                notes.append(f"발표자 메모 {len(slides)}개는 파싱 설정(발표자 메모: 빼기)에 따라 넣지 않았습니다.")
+                notes.append(notice("notes-dropped", f"발표자 메모 {len(slides)}개는 파싱 설정(발표자 메모: 빼기)에 따라 넣지 않았습니다."))
                 slides = {}
             line_count = markdown.count("\n") + 1
             for number, text in sorted(slides.items()):
@@ -370,27 +371,27 @@ class DoclingAdapter:
                 else:
                     inserts.append((line_count + 1, ["", *note_lines(number, text)], {"page": number}))
             if slides:
-                notes.append(f"발표자 메모 {len(slides)}개를 슬라이드 내용 끝에 '> 발표자 메모(슬라이드 N)'으로 붙였습니다(파서 결과에는 없던 글자).")
+                notes.append(notice("notes-added", f"발표자 메모 {len(slides)}개를 슬라이드 내용 끝에 '> 발표자 메모(슬라이드 N)'으로 붙였습니다(파서 결과에는 없던 글자)."))
         if extension in ("DOCX", "DOCM"):
             try:
                 comments = docx_comments(path)
             except Exception as exc:
                 logger.warning("Word comments could not be read (%s)", type(exc).__name__)
-                comments, notes = [], [*notes, "Word 메모(댓글)를 읽지 못했습니다. 메모는 원본에서 확인해 주세요."]
+                comments, notes = [], [*notes, notice("other", "Word 메모(댓글)를 읽지 못했습니다. 메모는 원본에서 확인해 주세요.")]
             if comments and comments_policy == "exclude":
-                notes.append(f"Word 메모 {len(comments)}개는 파싱 설정(Word 메모: 빼기)에 따라 넣지 않았습니다.")
+                notes.append(notice("other", f"Word 메모 {len(comments)}개는 파싱 설정(Word 메모: 빼기)에 따라 넣지 않았습니다."))
             elif comments:
                 block = ["", f"## Word 메모 {len(comments)}개", ""]
                 for number, (author, text) in enumerate(comments, start=1):
                     block += comment_lines(number, author, text)
                 inserts.append((markdown.count("\n") + 2, block, None))
-                notes.append(f"Word 메모 {len(comments)}개를 본문 뒤 '> 메모 N(작성자)'로 붙였습니다(붙은 글의 위치는 원본에서 확인).")
+                notes.append(notice("other", f"Word 메모 {len(comments)}개를 본문 뒤 '> 메모 N(작성자)'로 붙였습니다(붙은 글의 위치는 원본에서 확인)."))
         inserts += table_gaps(markdown)
         if inserts:
             markdown, locations = insert_lines(markdown, locations, inserts)
         markdown, locations, lifted = lift_title_rows(markdown, locations, leading_titles(document))
         if lifted:
-            notes.append(f"표 맨 위의 전체 너비 병합 행 {lifted}개(제목·안내 문구)를 표 위 문단으로 옮겼습니다(칸마다 반복하지 않음).")
+            notes.append(notice("title-row", f"표 맨 위의 전체 너비 병합 행 {lifted}개(제목·안내 문구)를 표 위 문단으로 옮겼습니다(칸마다 반복하지 않음)."))
         return markdown, locations, notes
 
     def _workbook(self, path: Path, document, policy: str, screened: str = "include"):
@@ -408,7 +409,7 @@ class DoclingAdapter:
         notes = []
         blank_column_spans(document)
         if checks and replace_cell_texts(document, checks):
-            notes.append(CELL_CHECKS_NOTE.format(count=sum(len(cells) for cells in checks.values())))
+            notes.append(notice("other", CELL_CHECKS_NOTE.format(count=sum(len(cells) for cells in checks.values()))))
         loose: dict[str, dict[tuple[int, int], tuple[str, str]]] = {}
         for label, texts in (("체크박스", {sheet: control_texts(items) for sheet, items in controls.items()}), ("글상자", boxes)):
             if not texts:
@@ -418,15 +419,15 @@ class DoclingAdapter:
                     old = loose.setdefault(sheet, {}).get(cell)
                     loose[sheet][cell] = (old[0], f"{old[1]} {text}") if old else (label, text)
         if controls:
-            notes.append(CONTROLS_NOTE.format(count=sum(len(items) for items in controls.values())))
+            notes.append(notice("checkbox", CONTROLS_NOTE.format(count=sum(len(items) for items in controls.values()))))
         if unread:
-            notes.append(CONTROLS_UNREAD.format(count=unread))
+            notes.append(notice("checkbox-skip", CONTROLS_UNREAD.format(count=unread)))
         texts = sum(1 for cells in boxes.values() for text in cells.values() if PICTURE_MARKS.sub("", text).strip())
         pictures = sum(len(PICTURE_MARKS.findall(text)) for cells in boxes.values() for text in cells.values())
         if texts:
-            notes.append(BOXES_NOTE.format(count=texts))
+            notes.append(notice("other", BOXES_NOTE.format(count=texts)))
         if pictures:
-            notes.append(PICTURES_NOTE.format(count=pictures))
+            notes.append(notice("other", PICTURES_NOTE.format(count=pictures)))
         excluded = {sheet: layout.excluded(policy, screened) for sheet, layout in layouts.items() if any(layout.excluded(policy, screened))}
         maps, dropped = {}, 0
         if excluded:
@@ -447,16 +448,16 @@ class DoclingAdapter:
         if hidden_summary:
             places = "; ".join(f"'{sheet}' {where}" for sheet, where in list(hidden_summary.items())[:5]) + (" 외" if len(hidden_summary) > 5 else "")
             if policy == "exclude":
-                notes.append(f"숨긴 행·열을 결과에서 뺐습니다({places}, 값이 있던 칸 {dropped}개). 원문 대조의 원본 보기에서 볼 수 있고, "
-                             "파싱 옵션 '숨긴 행·열: 포함'으로 다시 파싱하면 결과에 넣습니다.")
+                notes.append(notice("other", f"숨긴 행·열을 결과에서 뺐습니다({places}, 값이 있던 칸 {dropped}개). 원문 대조의 원본 보기에서 볼 수 있고, "
+                             "파싱 옵션 '숨긴 행·열: 포함'으로 다시 파싱하면 결과에 넣습니다."))
             else:
-                notes.append(f"숨긴 행·열이 결과에 들어 있습니다({places}). 결과 표에는 숨김 표시가 없습니다.")
+                notes.append(notice("other", f"숨긴 행·열이 결과에 들어 있습니다({places}). 결과 표에는 숨김 표시가 없습니다."))
         folded = {sheet: len(layout.filtered_rows | layout.folded_rows) + len(layout.folded_cols)
                     for sheet, layout in layouts.items() if layout.filtered_rows or layout.folded_rows or layout.folded_cols}
         if folded and screened == "exclude":
-            notes.append(f"필터·그룹 접기로 가려진 행·열 {sum(folded.values())}개는 파싱 설정(가려진 행·열: 빼기)에 따라 결과에서 뺐습니다.")
+            notes.append(notice("other", f"필터·그룹 접기로 가려진 행·열 {sum(folded.values())}개는 파싱 설정(가려진 행·열: 빼기)에 따라 결과에서 뺐습니다."))
         elif folded:
-            notes.append(f"필터·그룹 접기로 가려진 행·열 {sum(folded.values())}개는 저장할 때의 화면 상태라 데이터로 보고 결과에 넣었습니다.")
+            notes.append(notice("other", f"필터·그룹 접기로 가려진 행·열 {sum(folded.values())}개는 저장할 때의 화면 상태라 데이터로 보고 결과에 넣었습니다."))
         evidence = {"kind": "xlsx", "hidden": policy, "hidden_sheets": hidden_summary, "hidden_dropped_cells": dropped}
         return loose, maps, notes, evidence
 
@@ -510,9 +511,9 @@ class DoclingAdapter:
             if extension == "PPTX" and (options or {}).get("pptx_covered") != "include":
                 removed = _drop_covered(result.document, covered_by_slide(path))
                 if removed:
-                    warnings.append("뒤에 그린 도형·그림에 가려 화면에 보이지 않는 글자를 결과에서 뺐습니다: " + "; ".join(
+                    warnings.append(notice("other", "뒤에 그린 도형·그림에 가려 화면에 보이지 않는 글자를 결과에서 뺐습니다: " + "; ".join(
                         f"슬라이드 {number} '{text[:60]}'" for number, text in removed[:5]) + (" 외" if len(removed) > 5 else "")
-                        + ". 예전 값·초안일 수 있으니 원본에서 확인하세요.")
+                        + ". 예전 값·초안일 수 있으니 원본에서 확인하세요."))
                     evidence = {"kind": "pptx", "covered": [{"slide": number, "text": text} for number, text in removed]}
             if extension == "PDF" and (options or {}).get("pdf_covered") != "include":
                 dropped = _drop_pdf_covered(result.document, covered_runs(path))
@@ -576,28 +577,28 @@ class DoclingAdapter:
                     block = "\n".join(lines_)
                     extra[number] = f"{extra[number]}\n\n{block}" if number in extra else block
                 if forms:
-                    warnings.append("PDF 양식 입력값(글 상자 값·체크 상태)을 쪽 끝 '[양식 입력값]'에 넣었습니다: "
-                                    + ", ".join(map(str, sorted(forms))) + "쪽. 이름표는 위젯 옆 글자로 잡았으니 원본과 대조해 주세요.")
+                    warnings.append(notice("other", "PDF 양식 입력값(글 상자 값·체크 상태)을 쪽 끝 '[양식 입력값]'에 넣었습니다: "
+                                    + ", ".join(map(str, sorted(forms))) + "쪽. 이름표는 위젯 옆 글자로 잡았으니 원본과 대조해 주세요."))
                 if extra:
                     markdown, locations = _insert_pages(markdown, locations, extra)
                 warnings += ocr.notes()
                 if describe and not ocr.configured:
                     warnings.append(DESCRIPTION_UNAVAILABLE)
                 if read:
-                    warnings.append("OCR 모델로 읽은 PDF 쪽: " + ", ".join(map(str, sorted(read))) + f" ({ocr.name}). "
-                                    + OCR_READ_WARNING.split(". ", 1)[1])
+                    warnings.append(notice("ocr-read", "OCR 모델로 읽은 PDF 쪽: " + ", ".join(map(str, sorted(read))) + f" ({ocr.name}). "
+                                    + OCR_READ_WARNING.split(". ", 1)[1]))
                 if figures:
                     count = sum(text.count(PICTURE_LABEL) for text in figures.values())
-                    warnings.append("OCR 모델로 읽은 PDF 그림이 있는 쪽: " + ", ".join(map(str, sorted(figures)))
-                                    + f" (그림 {count}개, {ocr.name}). 쪽 끝에 '{PICTURE_LABEL}'로 덧붙였고 원본과 대조가 필요합니다.")
+                    warnings.append(notice("ocr-read", "OCR 모델로 읽은 PDF 그림이 있는 쪽: " + ", ".join(map(str, sorted(figures)))
+                                    + f" (그림 {count}개, {ocr.name}). 쪽 끝에 '{PICTURE_LABEL}'로 덧붙였고 원본과 대조가 필요합니다."))
                 if truncated:
-                    warnings.append(TRUNCATED_WARNING + "PDF 쪽 " + ", ".join(map(str, sorted(truncated))))
+                    warnings.append(notice("ocr-cut", TRUNCATED_WARNING + "PDF 쪽 " + ", ".join(map(str, sorted(truncated)))))
                 if skipped:
-                    warnings.append(f"큰 그림 {skipped}개는 OCR 한도({MAX_PICTURES}개)를 넘어 읽지 않았습니다.")
+                    warnings.append(notice("ocr-limit", f"큰 그림 {skipped}개는 OCR 한도({MAX_PICTURES}개)를 넘어 읽지 않았습니다."))
                 if repeated:
                     warnings.append(REPEAT_WARNING)  # 같은 쪽이 여러 번 들어가도 경고는 한 번
                 if empty:
-                    warnings.append("본문 글자나 표가 추출되지 않은 PDF 페이지: " + ", ".join(map(str, empty)))
+                    warnings.append(notice("empty-pg", "본문 글자나 표가 추출되지 않은 PDF 페이지: " + ", ".join(map(str, empty))))
             return ParsedDocument(markdown=markdown, parser="docling", parser_version=version,
                                   ocr_enabled=ocr.configured if extension == "PDF" else None,
                                   locations=locations, warnings=warnings, evidence=evidence)

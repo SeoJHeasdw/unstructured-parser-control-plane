@@ -16,6 +16,7 @@ import re
 from app.adapters.base import ParsedDocument, ParserError
 from app.adapters.table_spans import blank_column_spans
 from app.config import Settings
+from app.notices import notice
 from app.textnorm import to_script
 
 HTML_FORMATS = {"HTM", "HTML"}
@@ -185,18 +186,18 @@ def parse_html(path: Path, extension: str, settings: Settings, options: dict | N
     warnings = []
     images = max(len(_IMG.findall(markup)), evidence.get("image_parts", 0))
     if images:
-        warnings.append(IMAGE_WARNING.format(count=images))
+        warnings.append(notice("img-skip", IMAGE_WARNING.format(count=images)))
     merged = len(_SPAN.findall(markup))
     if merged:
-        warnings.append(MERGED_WARNING.format(count=merged))
+        warnings.append(notice("merged", MERGED_WARNING.format(count=merged)))
     if folded:
-        warnings.append(f"닫힌 상세 영역(<details>) {folded}곳의 본문은 파싱 설정(접힌 상세 영역: 빼기)에 따라 넣지 않았습니다(요약 줄만).")
+        warnings.append(notice("other", f"닫힌 상세 영역(<details>) {folded}곳의 본문은 파싱 설정(접힌 상세 영역: 빼기)에 따라 넣지 않았습니다(요약 줄만)."))
     if kept:
-        warnings.append(f"유니코드로 바꿀 수 없는 위·아래첨자 {kept}건은 앞 글자에 붙어 나왔습니다(예: 각주 a → 문장a).")
+        warnings.append(notice("sub-bad", f"유니코드로 바꿀 수 없는 위·아래첨자 {kept}건은 앞 글자에 붙어 나왔습니다(예: 각주 a → 문장a)."))
     if evidence.get("encoding_basis") == "guess":
-        warnings.append(GUESS_WARNING.format(codec=evidence["encoding"].upper()))
+        warnings.append(notice("enc-guess", GUESS_WARNING.format(codec=evidence["encoding"].upper())))
     if evidence.get("declared_encoding"):
-        warnings.append(f"선언한 인코딩({evidence['declared_encoding']})으로 읽히지 않아 {evidence['encoding']}(으)로 읽었습니다.")
+        warnings.append(notice("enc-mis", f"선언한 인코딩({evidence['declared_encoding']})으로 읽히지 않아 {evidence['encoding']}(으)로 읽었습니다."))
     try:
         version = importlib.metadata.version("docling")
     except importlib.metadata.PackageNotFoundError:

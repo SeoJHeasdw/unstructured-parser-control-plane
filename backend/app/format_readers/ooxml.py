@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from app.adapters.base import ParserError
+from app.notices import notice
 from app.textnorm import map_drawing_run, map_symbol_font_text, to_script
 
 NS = {
@@ -71,11 +72,11 @@ def read_part(archive: zipfile.ZipFile, name: str, notes: list[str] | None = Non
         return None
     if info.file_size > MAX_PART:
         if notes is not None:
-            notes.append(f"{name}: 크기 제한으로 점검 생략")
+            notes.append(notice("other", f"{name}: 크기 제한으로 점검 생략"))
         return None
     root = read_xml(archive.read(info))
     if root is None and notes is not None:
-        notes.append(f"{name}: XML을 읽을 수 없어 점검 생략")
+        notes.append(notice("other", f"{name}: XML을 읽을 수 없어 점검 생략"))
     return root
 
 

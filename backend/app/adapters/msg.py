@@ -14,11 +14,12 @@ from app.adapters.eml import ATTACHMENT_WARNING, _cell, _human, html_text
 from app.adapters.pdf_text import clean
 from app.config import Settings
 from app.msg import ATT_EMBEDDED_MSG, MAX_DEPTH, MsgError, MsgMessage, MsgReader
+from app.notices import notice
 
 PARSER = "python-msg"
 VERSION = f"cfb-msg-{platform.python_version()}"
 RTF_WARNING = "본문이 압축 RTF로만 저장된 메일이 있어 그 본문은 읽지 않았습니다(RTF 본문은 아직 지원하지 않음). 위치: "
-CODEPAGE_WARNING = "인코딩 선언이 없는 메일 문자열을 CP949로 추정해 읽었습니다. 글자가 깨졌으면 원본을 Outlook에서 확인하세요."
+CODEPAGE_WARNING = notice("enc-guess", "인코딩 선언이 없는 메일 문자열을 CP949로 추정해 읽었습니다. 글자가 깨졌으면 원본을 Outlook에서 확인하세요.")
 
 
 class _Mail:
@@ -95,20 +96,20 @@ def parse_msg(path: Path, settings: Settings) -> ParsedDocument:
     mail.message(message, 0)
     warnings = []
     if mail.attachments:
-        warnings.append(f"첨부 {mail.attachments}개: {ATTACHMENT_WARNING}")
+        warnings.append(notice("attach-list", f"첨부 {mail.attachments}개: {ATTACHMENT_WARNING}"))
     if mail.inline_images:
         places = ", ".join(mail.image_places[:6]) + (f" 외 {len(mail.image_places) - 6}개" if len(mail.image_places) > 6 else "")
-        warnings.append(f"본문 안 그림 {mail.inline_images}개는 읽지 않았습니다(그림 속 글자 없음). 위치: {places}.")
+        warnings.append(notice("img-skip", f"본문 안 그림 {mail.inline_images}개는 읽지 않았습니다(그림 속 글자 없음). 위치: {places}."))
     if mail.rtf_only:
-        warnings.append(RTF_WARNING + ", ".join(mail.rtf_only) + ".")
+        warnings.append(notice("rtf-skip", RTF_WARNING + ", ".join(mail.rtf_only) + "."))
     if mail.too_deep:
-        warnings.append(f"첨부 메일이 {MAX_DEPTH}단계보다 깊어 위치 {', '.join(mail.too_deep)} 아래는 펼치지 않았습니다.")
+        warnings.append(notice("mail-deep", f"첨부 메일이 {MAX_DEPTH}단계보다 깊어 위치 {', '.join(mail.too_deep)} 아래는 펼치지 않았습니다."))
     if kind.startswith("ipm.note.smime"):
-        warnings.append("서명된 메일(S/MIME)입니다. 서명은 확인하지 않았고, 본문이 서명 첨부(smime.p7m) 안에만 있으면 결과에 없습니다.")
+        warnings.append(notice("signed", "서명된 메일(S/MIME)입니다. 서명은 확인하지 않았고, 본문이 서명 첨부(smime.p7m) 안에만 있으면 결과에 없습니다."))
     if mail.guessed:
         warnings.append(CODEPAGE_WARNING)
     if not mail.bodies and not mail.rtf_only:
-        warnings.append("본문이 없는 메일입니다(첨부만 있음). 실패가 아닙니다.")
+        warnings.append(notice("no-body", "본문이 없는 메일입니다(첨부만 있음). 실패가 아닙니다."))
     markdown = re.sub(r"\n{3,}", "\n\n", "\n".join(mail.lines).strip())
     evidence = {"kind": "msg", "message_class": message.message_class, "bodies": mail.bodies, "attachments": mail.attachments,
                 "nested": mail.nested, "inline_images": mail.inline_images, "rtf_only": len(mail.rtf_only),

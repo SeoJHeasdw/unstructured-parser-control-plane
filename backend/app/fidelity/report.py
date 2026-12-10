@@ -3,6 +3,7 @@ import re
 import unicodedata
 
 from app.models import ResultLocation
+from app.notices import fidelity_notice
 from app.textnorm import compatibility_form, special_counts
 
 SUPPLEMENT_MARK = "<!-- docops:supplement -->"
@@ -111,7 +112,7 @@ def assess(inventory: dict, markdown: str, prepared: dict | None = None, result_
     def finding(code: str, severity: str, count: int, message: str, **detail) -> None:
         findings.append({"code": code, "severity": severity, "count": count, "message": message, **detail})
         if severity == "warning":
-            warnings.append(message)
+            warnings.append(fidelity_notice(code, message))
 
     total = inventory.get("symbol_total", 0)
     if lost:

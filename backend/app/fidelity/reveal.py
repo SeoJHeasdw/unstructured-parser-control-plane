@@ -11,6 +11,8 @@ import re
 import shutil
 import zipfile
 
+from app.notices import notice
+
 MAX_PART = 64 * 1024 * 1024
 
 _SHEET_STATE = re.compile(r'(<(?:\w+:)?sheet\b[^>]*?)\s+state\s*=\s*"(?:hidden|veryHidden)"')
@@ -77,11 +79,11 @@ def reveal_copy(source: Path, target: Path, extension: str, options: dict) -> li
                         shutil.copyfileobj(original_part, destination, length=256 * 1024)
     notes = []
     if counts["sheets"]:
-        notes.append(f"숨긴 시트 {counts['sheets']}개를 파싱 설정(숨긴 시트: 넣기)에 따라 결과에 넣었습니다.")
+        notes.append(notice("other", f"숨긴 시트 {counts['sheets']}개를 파싱 설정(숨긴 시트: 넣기)에 따라 결과에 넣었습니다."))
     if counts["slides"]:
-        notes.append(f"숨긴 슬라이드 {counts['slides']}장을 파싱 설정(숨긴 슬라이드: 넣기)에 따라 결과에 넣었습니다(발표 화면에는 나오지 않음).")
+        notes.append(notice("other", f"숨긴 슬라이드 {counts['slides']}장을 파싱 설정(숨긴 슬라이드: 넣기)에 따라 결과에 넣었습니다(발표 화면에는 나오지 않음)."))
     if counts["hidden"]:
-        notes.append(f"Word 숨김 서식 글자 {counts['hidden']}곳을 파싱 설정(숨김 글자: 넣기)에 따라 결과에 넣었습니다(인쇄본에는 없음).")
+        notes.append(notice("other", f"Word 숨김 서식 글자 {counts['hidden']}곳을 파싱 설정(숨김 글자: 넣기)에 따라 결과에 넣었습니다(인쇄본에는 없음)."))
     if counts["changes"]:
-        notes.append(f"Word 변경 추적 {counts['changes']}곳을 파싱 설정(변경 추적: 원본)에 따라 변경 전 글로 읽었습니다(최종본과 다름).")
+        notes.append(notice("other", f"Word 변경 추적 {counts['changes']}곳을 파싱 설정(변경 추적: 원본)에 따라 변경 전 글로 읽었습니다(최종본과 다름)."))
     return notes

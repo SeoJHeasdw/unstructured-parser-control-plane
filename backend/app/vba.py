@@ -9,6 +9,7 @@ import struct
 import zipfile
 
 from app.cfb import CfbError, CompoundFile
+from app.notices import notice
 
 MAX_PROJECT = 32 * 1024 * 1024   # vbaProject.bin 크기 상한
 MAX_SOURCE = 4 * 1024 * 1024     # 모듈 하나의 풀린 소스 상한
@@ -215,7 +216,7 @@ def parse_notes(path, workbook: bool = True) -> list[str]:
     try:
         project = from_package(path)
     except (VbaError, zipfile.BadZipFile, OSError, KeyError, ValueError):
-        return ["매크로(VBA) 프로젝트가 있지만 읽지 못했습니다. 매크로는 실행하지 않았고, " + saved]
+        return [notice("macro", "매크로(VBA) 프로젝트가 있지만 읽지 못했습니다. 매크로는 실행하지 않았고, " + saved)]
     if project is None:
         return []
     stripped = sum(1 for module in project.modules if module.missing_source)
@@ -225,7 +226,7 @@ def parse_notes(path, workbook: bool = True) -> list[str]:
             + saved)
     if project.auto_run:
         note += f" 열거나 닫을 때 자동 실행되는 프로시저({', '.join(project.auto_run)})가 있어, 매크로가 채우는 값은 저장 시점 이후와 다를 수 있습니다."
-    notes = [note]
+    notes = [notice("macro", note)]
     if stripped:
-        notes.append(f"소스 코드가 없는 VBA 모듈 {stripped}개가 있습니다(실행 코드만 남았거나 손상). 매크로 내용은 확인하지 못했습니다.")
+        notes.append(notice("macro", f"소스 코드가 없는 VBA 모듈 {stripped}개가 있습니다(실행 코드만 남았거나 손상). 매크로 내용은 확인하지 못했습니다."))
     return notes

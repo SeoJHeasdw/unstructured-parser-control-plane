@@ -87,6 +87,7 @@ class ParseResult(BaseModel):
     parser_version: str
     is_stale: bool
     warnings: list[str]
+    warning_codes: list[str | None] | None = None   # 경고와 같은 순서의 안정 코드(코드 없이 저장한 예전 실행은 None)
     fidelity: dict | None = None
     run_id: str | None = None
 
@@ -116,6 +117,7 @@ class ParseRunList(BaseModel):
 class StoredParseRun(ParseRun):
     markdown: str
     warnings: list[str]
+    warning_codes: list[str | None] | None = None
     locations: list[ResultLocation]
     fidelity: dict | None = None
     evidence: dict | None = None

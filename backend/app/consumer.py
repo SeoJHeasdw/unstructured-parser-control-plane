@@ -23,11 +23,12 @@ from app.adapters.base import ParserError, UnsupportedFormat
 from app.adapters.ocr import layout_ready
 from app.adapters.registry import ParserRegistry
 from app.config import Settings
+from app.connection_store import stored_environ
 from app.docling_models import PDF_FILES
 from app.fidelity import OOXML_FORMATS
 from app.format_readers.ooxml import check_archive
 from app.formats import IMAGE_FORMATS, extension_of
-from app.connection_store import stored_environ
+from app.notices import codes_of
 from app.ocr_model import choose_method, load_ocr
 from app.parsing import INTERNAL_ERROR, WORK_PREFIX, ParseEngine
 from app.run_plan import OptionError, RunPlan, source_dialect
@@ -261,7 +262,7 @@ def convert(path: str | os.PathLike, settings: Settings, options: dict | None = 
     plan = run_plan.resolve(fmt, options, run_plan.policy_store(settings))
     engine = engine or ParseEngine(settings)
     out = {"contract": CONTRACT, "status": "failed", "error_code": None, "error": None, "format": fmt, "parser": None, "parser_version": None,
-           "markdown": None, "locations": [], "warnings": [], "evidence": None, "fidelity": None, "ocr": None,
+           "markdown": None, "locations": [], "warnings": [], "warning_codes": [], "evidence": None, "fidelity": None, "ocr": None,
            "options": plan.explicit, "policies": plan.policies, "recipe": parse_recipe(settings, fmt, plan, engine.parsers, generation=generation),
            "qc": qc_not_done("not_run", "파싱 결과가 없어 대조하지 않았습니다.")}
     settings.work.mkdir(parents=True, exist_ok=True)
@@ -290,7 +291,7 @@ def convert(path: str | os.PathLike, settings: Settings, options: dict | None = 
         locations = _json([location.model_dump() for location in done.locations])
         evidence = _json(done.evidence) if done.evidence is not None else None
         out.update(status="completed", parser=done.parser, parser_version=done.parser_version, markdown=markdown, locations=locations,
-                   warnings=_json(done.warnings or []), evidence=evidence, fidelity=_json(done.fidelity) if done.fidelity is not None else None,
+                   warnings=_json(done.warnings or []), warning_codes=codes_of(done.warnings or []), evidence=evidence, fidelity=_json(done.fidelity) if done.fidelity is not None else None,
                    ocr=done.ocr_enabled)
         out["qc"] = (_verify(stored, fmt, settings, markdown, locations, done.parser, evidence) if verify
                      else qc_not_done("not_run", "자동 대조를 요청하지 않았습니다."))

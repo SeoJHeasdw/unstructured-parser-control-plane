@@ -16,6 +16,7 @@ from urllib.parse import unquote_to_bytes
 
 from app.fidelity.prepare import WordFonts, font_slots
 from app.format_readers.ooxml import MAX_PART, anchor_cell, main_part, q, read_part, read_rels, read_xml, rich_text, typed_target
+from app.notices import notice
 from app.parse_policy import chosen
 from app.textnorm import (LOW_CONTRAST, SYMBOL_PLACEHOLDER, contrast_ratio, is_symbol_font, map_symbol_font_text,
                           map_word_text, parse_hex_color, special_counts, symbol_field, symbol_field_text, symbol_font_char, to_script)
@@ -175,18 +176,18 @@ def _svg_elements(inv, root):
         yield el
         stack.extend((child, refs) for child in reversed(el))
     if stack:
-        inv.notes.append("SVG 도형 수 한도로 일부 요소의 점검을 생략했습니다.")
+        inv.notes.append(notice("svg", "SVG 도형 수 한도로 일부 요소의 점검을 생략했습니다."))
 
 
 def read_svg_picture(inv, archive, name, data, location, ctx, depth=0):
     if depth > 4 or not data or len(data) > 10 * 1024**2 or inv.media_visits >= 512:
         if "일부 SVG 그림은 크기·중첩 한도 또는 원본 참조를 확인해야 합니다." not in inv.notes:
-            inv.notes.append("일부 SVG 그림은 크기·중첩 한도 또는 원본 참조를 확인해야 합니다.")
+            inv.notes.append(notice("svg", "일부 SVG 그림은 크기·중첩 한도 또는 원본 참조를 확인해야 합니다."))
         return
     inv.media_visits += 1
     root = read_xml(re.sub(rb"<!DOCTYPE[^>\[]*>", b"", data))
     if root is None or root.tag.rsplit("}", 1)[-1] != "svg":
-        inv.notes.append(f"{location}: SVG를 읽을 수 없습니다.")
+        inv.notes.append(notice("svg", f"{location}: SVG를 읽을 수 없습니다."))
         return
     has_text = False
     for el in _svg_elements(inv, root):
@@ -774,7 +775,7 @@ def _probe_pptx(archive: zipfile.ZipFile, inv: Inventory) -> None:
                         key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)))
     for number, slide in enumerate(slides, start=1):
         if not slide:
-            inv.notes.append(f"슬라이드 {number}의 원본 참조를 찾을 수 없습니다.")
+            inv.notes.append(notice("other", f"슬라이드 {number}의 원본 참조를 찾을 수 없습니다."))
             continue
         root = read_part(archive, slide, inv.notes)
         crops = _crops(root)
@@ -818,9 +819,9 @@ def probe(path, extension: str, ocr: PictureOcr | None = None, policies: dict | 
             inv.settle()
         finally:
             ocr.close()
-        inv.notes.extend(ocr.errors)
+        inv.notes.extend(notice("other", text) for text in ocr.errors)
     if inv.uncached_formulas:
-        inv.notes.append(f"계산 결과가 저장되지 않은 수식 셀 {inv.uncached_formulas}개가 있습니다. 읽을 수 있는 수식 원문을 보충했습니다.")
+        inv.notes.append(notice("other", f"계산 결과가 저장되지 않은 수식 셀 {inv.uncached_formulas}개가 있습니다. 읽을 수 있는 수식 원문을 보충했습니다."))
     if inv.omitted_items:
-        inv.notes.append(f"보충 텍스트 한도로 원본 요소 {inv.omitted_items}건을 결과에 넣지 못했습니다.")
+        inv.notes.append(notice("other", f"보충 텍스트 한도로 원본 요소 {inv.omitted_items}건을 결과에 넣지 못했습니다."))
     return inv.as_dict()

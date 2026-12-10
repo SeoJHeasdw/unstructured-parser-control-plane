@@ -145,6 +145,7 @@ Content-Type: text/plain
   "parser_version": "stdlib-3.13.12",
   "is_stale": false,
   "warnings": [],
+  "warning_codes": [],
   "fidelity": null
 }
 ```
@@ -161,6 +162,7 @@ Content-Type: text/plain
 - `parser`, `parser_version`은 이 **성공 결과를 만든 파서와 버전**이다. 현재/최신 시도의 파서값인 `LiveDocument.parser`와 별도로 취급한다.
 - `is_stale: false`는 문서의 현재 상태가 `completed`임을 뜻한다. `true`는 현재 상태가 완료가 아닌데도 **과거 성공 결과**가 있어서 반환했다는 뜻이다. 예를 들어 재처리 대기·실행 중이나 재처리 실패 후 이전 결과를 보여준다. `is_stale`은 결과 품질 평가나 원천 최신성 검증이 아니다.
 - OCR 모델의 답이 출력 한도에서 끊기면(`finish_reason=length`) `OCR 모델의 답이 출력 한도에서 끊겨 …: PDF 쪽 N`(프레임·그림 위치) 경고를 남긴다. 끊긴 데다 글자가 하나도 없으면 빈 그림(`no_text`)이 아니라 `parse_failed`다. 범용 비전 모델로 읽은 결과에는 그 사실을 경고로 남긴다. 게이트웨이가 설정한 ID와 다른 모델 이름으로 답하면 PDF 경고와 이미지 결과의 `parser_version`에 `설정 ID → 응답 모델`로 남긴다.
+- `warning_codes`(2026-12-10)는 `warnings`와 같은 순서의 안정 코드다(`ocr-off`, `empty-pg`, `attach-list` 등, 표는 [작업 도구 안내](AGENT_TOOLS.md)의 경고 코드). 경고를 내는 곳이 문구와 함께 정하므로(`app/notices.py`) 문구를 고쳐도 같다. 실행 상세(`…/runs/{run_id}`)에도 있다. 코드를 저장하기 전 실행은 `null`이고, 작업 도구는 그때만 문장 앞부분으로 코드를 정한다.
 - `warnings`는 결과 관련 문자열 배열이다. OCR 없이 처리한 PDF는 미적용 경고를 유지한다. 본문·표가 추출되지 않은 PDF 페이지 번호를 별도로 기록한다. `ocr_enabled`는 PDF 변환 설정, 이미지·Office 그림은 OCR 적용 여부다.
 - DOCX·XLSX·XLSM·PPTX 결과의 `warnings`에는 원문 대조 경고가 붙는다: 특수기호 손실(`특수기호 N건이 결과에서 빠짐(원문 M건): ≥×2…`), 바꿀 수 없는 첨자·기호 글꼴, 흰색에 가까운 글자 포함, 숨김 글자 포함, 병합 셀 값 반복 가능, 보충 추출, OCR 없이 읽지 않은 래스터 그림 수. 사본 보정이나 점검이 실패하면 그 사실도 경고로 남는다.
 - 매크로(VBA 프로젝트 `vbaProject.bin`)가 든 통합문서 결과(2026-11-25, XLSM과 이름만 `.xlsx`로 바꾼 매크로 통합문서. 2026-11-28부터 DOCM·DOCX도 같고 끝 문장만 `본문은 파일에 마지막으로 저장된 내용입니다.`)의 `warnings`: 코드가 든 모듈이 있으면 `매크로 포함: VBA 모듈 N개(코드 M줄)는 실행하지 않았고 결과 본문에 넣지 않았습니다. 셀 값은 파일에 마지막으로 저장된 값입니다.`로 시작하는 한 줄. 열거나 닫을 때 자동 실행되는 프로시저(`Auto_Open`, `Workbook_Open`, `Document_Open` 등 이름 기준)가 있으면 같은 줄에 이름을 덧붙인다. 소스가 없는 모듈(실행 코드만 남았거나 손상)은 따로 한 줄, 프로젝트를 읽지 못하면 `매크로(VBA) 프로젝트가 있지만 읽지 못했습니다…` 한 줄. 빈 시트·통합문서 모듈만 있으면 경고가 없다. 매크로 코드는 `markdown`에 넣지 않는다.
@@ -288,7 +290,7 @@ stateDiagram-v2
 | 모델 연결 설정 | `runtime/settings/connections.json`(0600). `reset`이 지우지 않는다. 그 runtime을 쓰는 앱만 읽는다(2026-12-10): 요청은 `app.state.connection_store`로, 파싱 작업의 OCR 세션과 소비자 계약의 조건 지문은 `connection_store.stored_environ(runtime)`으로 읽는다. 한 프로세스에 앱이 둘이어도 서로의 연결이 섞이지 않는다. 앱 없이 부르는 라이브러리(배포 묶음)는 그 runtime에 파일이 없으면 환경변수만 쓴다 |
 | 파싱 설정 | `runtime/settings/parsing.json`(2026-12-08, 화면에서 저장한 기본값). `reset`이 지우지 않는다 |
 
-`documents`에는 현재 상태·선택 파서 외에 마지막 성공 결과용 `latest_success_run_id`, `result_file`, `result_parser`, `result_parser_version`, `result_warnings`와 실패 사유 `error_code`가 있다. `run_id`는 처리 중인 시도이고 끝나면 비운다. `parse_runs`에는 실행별 `fidelity`(JSON)와 `result_key`가 있다. 기존 DB에 없는 컬럼은 시작 시 추가·보완한다.
+`documents`에는 현재 상태·선택 파서 외에 마지막 성공 결과용 `latest_success_run_id`, `result_file`, `result_parser`, `result_parser_version`, `result_warnings`와 실패 사유 `error_code`가 있다. `run_id`는 처리 중인 시도이고 끝나면 비운다. `parse_runs`에는 실행별 `fidelity`(JSON)와 `result_key`, 경고 코드 `warning_codes`(JSON, 경고와 같은 순서)가 있다. 기존 DB에 없는 컬럼은 시작 시 추가·보완한다.
 
 **최신 성공 실행 포인터**(2026-12-10): 성공은 실행 소유권을 확인하는 한 트랜잭션에서 `result_file`·실행 이력(`result_key` 포함)·`latest_success_run_id`·자동 대조 대기를 함께 쓴다. 처리 중·실패·재시작·늦게 끝난 이전 실행은 포인터를 바꾸지 못한다. 포인터는 SQLite 트리거로 그 문서의 성공 실행(`parse_runs` 행)만 가리킨다. 서버를 시작할 때 포인터가 없거나 `result_file`과 어긋난 문서만 `result_file`이 가리키는 실행·성공 이력·실제 결과 파일과 대조해 채운다(`repository.reconcile_latest`). 완료 시각으로 추측하지 않고, 이미 맞는 행은 다시 쓰지 않는다. 확인하지 못한 문서는 포인터를 비우고 사유별로 센다: 파일 없음 `missing_file`, 예전 이름 `legacy_name`, 다른 문서의 실행 `foreign_run`, 실행 이력 없음 `no_run`. 이런 문서는 전처럼 결과 파일 이름으로 읽는다. 읽기는 포인터가 먼저이고, 없으면 확인된 이름 규칙(`repository.LATEST_RUN`)을 쓴다. 그래서 문서함 판정·본문·실행 이력·자동 대조·검수 요청의 최신 실행 여부가 이관 전과 같다. 예전 실행 파일로 돌아가도 같은 DB를 쓸 수 있다(예전 코드는 포인터를 쓰지 않아 트리거에 걸리지 않는다). 다시 올라오면 그 사이 예전 코드가 기록한 성공을 포인터로 옮긴다. `result_file` 열과 이름 규칙 읽기를 없애는 일은 따로 한다.
 
@@ -503,7 +505,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 |---|---|
 | `contract` | `"docops-consumer/1"` |
 | `status`·`error_code`·`error` | `completed`·`failed`·`unsupported`와 §4-1 코드. 콘솔 작업자와 같이 나눈다(예상하지 못한 오류는 `internal_error`, 문서 내용·예외 문구는 내보내지 않음). 크기 제한을 넘으면 `failed`·`limit_exceeded`. 읽을 수 없는 `path`는 결과가 아니라 `OSError`, 형식에 맞지 않거나 모르는 옵션은 `OptionError`(콘솔 처리 요청이 409로 거절하는 것과 같은 검증) |
-| `format`·`parser`·`parser_version`·`markdown`·`locations`·`warnings`·`evidence`·`fidelity`·`ocr` | 콘솔 실행 원장에 저장했다가 읽은 값과 같다(결과 Markdown은 텍스트 모드로 읽어 줄바꿈이 `\n`으로 바뀐 것까지 같다). `name`을 주면 그 이름의 확장자로 형식을 정한다 |
+| `format`·`parser`·`parser_version`·`markdown`·`locations`·`warnings`·`warning_codes`·`evidence`·`fidelity`·`ocr` | 콘솔 실행 원장에 저장했다가 읽은 값과 같다(결과 Markdown은 텍스트 모드로 읽어 줄바꿈이 `\n`으로 바뀐 것까지 같다). `name`을 주면 그 이름의 확장자로 형식을 정한다 |
 | `options`·`policies` | 문서에 고른 옵션(없으면 `null`)과 이 실행이 쓴 파싱 설정(`evidence.policies`와 같은 값) |
 | `recipe` | 파싱 조건 지문 `{key, inputs}`(아래) |
 | `qc` | 공개 QC(아래) |

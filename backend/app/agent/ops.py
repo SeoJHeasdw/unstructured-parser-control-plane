@@ -391,7 +391,7 @@ class Ops:
             "broken": markdown.count("\ufffd"),
             "pages": max((loc.get("page") or 0 for loc in detail.get("locations", [])), default=0) or None,
             "sha": hashlib.sha256(markdown.encode("utf-8")).hexdigest()[:16],
-            "warn": codes.warning_codes(detail.get("warnings", []), detail.get("fidelity")),
+            "warn": codes.warning_codes(detail.get("warnings", []), detail.get("fidelity"), detail.get("warning_codes")),
         }
         with self.store.locked():
             cache = self.store.load("runs", {})
@@ -1156,7 +1156,7 @@ class Ops:
                          + (f" 쪽 {metrics['pages']}" if metrics["pages"] else "") + (f" 깨진 글자 {metrics['broken']}" if metrics["broken"] else ""))
         if view["warn"] or (metrics and doc["status"] != "completed" and metrics["warn"]):
             detail = self.run_detail(doc["id"], latest["run_id"])
-            for (code, extra), text in zip(codes.warning_codes(detail["warnings"], detail.get("fidelity")), detail["warnings"]):
+            for (code, extra), text in zip(codes.warning_codes(detail["warnings"], detail.get("fidelity"), detail.get("warning_codes")), detail["warnings"]):
                 lines.append(f"경고 {code}{(' ' + extra) if extra else ''}: {_clip(text, 160)}")
         history = self.api.get(f"/api/live/documents/{doc['id']}/history")["history"][-3:]
         for entry in history:

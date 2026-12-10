@@ -320,7 +320,7 @@ def test_rule_key_covers_every_module_the_source_text_and_comparison_call():
     새 import는 규칙 모듈에 넣거나 아래 예외(파서·OCR 호출, 타입·설정)에 이유와 함께 둔다."""
     import ast
     from pathlib import Path
-    exempt = {"adapters/base.py", "config.py", "models.py",  # 오류·결과 타입, 설정
+    exempt = {"adapters/base.py", "config.py", "models.py", "notices.py",  # 오류·결과·경고 코드 타입, 설정
               "adapters/pdf_text.py", "adapters/docling.py", "adapters/ocr.py", "ocr_model.py", "fidelity/pictures.py",  # 파서·OCR 호출
               "structure.py", "vba.py"}  # 형식 판별 보조(대조는 저장된 형식으로 읽는다)
     root = Path(qc.__file__).parent

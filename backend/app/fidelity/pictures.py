@@ -9,6 +9,7 @@ from io import BytesIO
 
 from app.adapters.base import ParserError
 from app.adapters.ocr import TRUNCATED_WARNING, ImageBudget, ModelOcr, iter_frames
+from app.notices import notice
 from app.ocr_model import THINKING_ONLY
 
 
@@ -120,5 +121,5 @@ class PictureOcr:
     def notes(self) -> list[str]:
         notes = self.ocr.notes()
         if self.truncated:
-            notes.append(TRUNCATED_WARNING + ", ".join(self.truncated))
+            notes.append(notice("ocr-cut", TRUNCATED_WARNING + ", ".join(self.truncated)))
         return notes

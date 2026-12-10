@@ -10,6 +10,7 @@ from app.formats import IMAGE_FORMATS, TEXT_FORMATS
 from app.adapters.text import TextAdapter
 from app.config import Settings
 from app.docling_models import missing_files
+from app.notices import notice
 
 DOCLING_FORMATS = {"PDF", "DOCX", "DOCM", "PPTX", "XLSX", "XLSM"}  # DOCM·XLSM: 매크로 사용 문서. 본문만 읽고 매크로는 실행하지 않는다.
 WEB_FORMATS = {"HTM", "HTML", "MHT", "MHTML"}  # HTML은 Docling HTML 처리기, MHT는 대표 HTML 부분을 풀어 같은 경로
@@ -77,7 +78,7 @@ class ParserRegistry:
                         raise
                 # Docling 레이아웃이 작은 글자 층(번호 한 줄 등)을 놓칠 수 있다: 글자 층 파서로 다시 읽는다.
                 parsed = parse_pdf_text(path, self.settings, options)
-                return replace(parsed, warnings=["Docling PDF 경로가 글자를 찾지 못해 글자 층 파서로 다시 읽었습니다.", *parsed.warnings])
+                return replace(parsed, warnings=[notice("other", "Docling PDF 경로가 글자를 찾지 못해 글자 층 파서로 다시 읽었습니다."), *parsed.warnings])
         if extension in DOCLING_FORMATS:
             return self.docling.parse(path, extension, options)
         raise UnsupportedFormat("이 파일 형식은 아직 처리 경로가 없습니다.")

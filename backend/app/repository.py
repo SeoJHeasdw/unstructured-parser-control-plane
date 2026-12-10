@@ -133,6 +133,8 @@ class DocumentRepository:
                     conn.execute(f"ALTER TABLE parse_runs ADD COLUMN {column} TEXT")
             if "result_key" not in run_columns:
                 conn.execute("ALTER TABLE parse_runs ADD COLUMN result_key TEXT")
+            if "warning_codes" not in run_columns:
+                conn.execute("ALTER TABLE parse_runs ADD COLUMN warning_codes TEXT")
             if "latest_success_run_id" not in columns:
                 conn.execute("ALTER TABLE documents ADD COLUMN latest_success_run_id TEXT")
             # 최신 성공 실행 포인터는 그 문서의 성공 실행(parse_runs 행)만 가리킨다.
@@ -275,7 +277,7 @@ class DocumentRepository:
                 self._event(conn, doc_id, "processing", "로컬 처리 요청을 접수했습니다.")
             return bool(changed)
 
-    def finish(self, doc_id: str, run_id: str, *, status: str, parser: str | None, parser_version: str | None, result_file: str | None, error: str | None, warnings: list[str] | None = None, ocr_enabled: bool | None = None, locations: list[dict] | None = None, duration_ms: int | None = None, error_code: str | None = None, fidelity: dict | None = None, evidence: dict | None = None, options: dict | None = None, qc_version: str | None = None) -> bool:
+    def finish(self, doc_id: str, run_id: str, *, status: str, parser: str | None, parser_version: str | None, result_file: str | None, error: str | None, warnings: list[str] | None = None, ocr_enabled: bool | None = None, locations: list[dict] | None = None, duration_ms: int | None = None, error_code: str | None = None, fidelity: dict | None = None, evidence: dict | None = None, options: dict | None = None, qc_version: str | None = None, warning_codes: list[str | None] | None = None) -> bool:
         assert status in {"completed", "failed", "unsupported"}
         with self.connect() as conn:
             if status == "completed":
@@ -283,11 +285,12 @@ class DocumentRepository:
                 warnings_json = json.dumps(warnings or [], ensure_ascii=False)
                 changed = conn.execute("UPDATE documents SET status=?, updated_at=?, parser=?, parser_version=?, result_file=?, result_parser=?, result_parser_version=?, result_warnings=?, error=NULL, error_code=NULL, run_id=NULL WHERE id=? AND status='processing' AND run_id=?", (status, timestamp, parser, parser_version, result_file, parser, parser_version, warnings_json, doc_id, run_id)).rowcount
                 if changed:
-                    conn.execute("INSERT INTO parse_runs (document_id, run_id, completed_at, parser, parser_version, ocr_enabled, warnings, locations, duration_ms, fidelity, evidence, options, result_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    conn.execute("INSERT INTO parse_runs (document_id, run_id, completed_at, parser, parser_version, ocr_enabled, warnings, locations, duration_ms, fidelity, evidence, options, result_key, warning_codes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (doc_id, run_id, timestamp, parser, parser_version, ocr_enabled, warnings_json, json.dumps(locations or [], ensure_ascii=False), duration_ms,
                          json.dumps(fidelity, ensure_ascii=False) if fidelity is not None else None,
                          json.dumps(evidence, ensure_ascii=False) if evidence is not None else None,
-                         json.dumps(options, ensure_ascii=False) if options else None, result_file))
+                         json.dumps(options, ensure_ascii=False) if options else None, result_file,
+                         json.dumps(warning_codes) if warning_codes is not None else None))
                     conn.execute("UPDATE documents SET latest_success_run_id=? WHERE id=?", (run_id, doc_id))
                     if qc_version:
                         # 성공 실행과 같은 트랜잭션에서 자동 대조 대기를 등록한다: 결과를 확정한 뒤 작업자가 죽어도 '미평가'가 남는다.
@@ -313,7 +316,7 @@ class DocumentRepository:
         with self.connect() as conn:
             row = conn.execute(f"""
                 SELECT r.run_id, r.completed_at, r.parser, r.parser_version, r.ocr_enabled, r.duration_ms, r.warnings, r.locations, r.fidelity,
-                    r.evidence, r.options, {_RUN_KEY} AS result_key,
+                    r.evidence, r.options, r.warning_codes, {_RUN_KEY} AS result_key,
                     COALESCE(r.run_id = {LATEST_RUN}, 0) AS is_latest
                 FROM parse_runs r JOIN documents d ON r.document_id=d.id
                 WHERE r.document_id=? AND r.run_id=?

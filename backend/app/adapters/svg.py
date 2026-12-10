@@ -7,6 +7,7 @@ from app.adapters.ocr import MODEL_HELP, ModelOcr
 from app.config import Settings
 from app.fidelity.pictures import PictureOcr
 from app.fidelity.probe import Inventory, read_svg_picture
+from app.notices import notice
 
 
 def parse_svg(path: Path, settings: Settings) -> ParsedDocument:
@@ -24,18 +25,18 @@ def parse_svg(path: Path, settings: Settings) -> ParsedDocument:
             pictures.close()
     warnings = inv.notes.copy()
     if inv.omitted_items:
-        warnings.append(f"보충 텍스트 한도로 SVG 요소 {inv.omitted_items}건을 생략했습니다.")
+        warnings.append(notice("svg", f"보충 텍스트 한도로 SVG 요소 {inv.omitted_items}건을 생략했습니다."))
     used = bool(pictures and pictures.applied)
     if inv.images["raster_in_svg"]:
         attempted = pictures.stats["attempted"] if pictures else 0
         skipped = inv.images["raster_in_svg"] - attempted
         if skipped:
-            warnings.append(f"SVG 내부 그림 {skipped}개를 읽지 못했습니다. 외부 참조와 OCR 모델 연결 상태를 확인해 주세요.")
+            warnings.append(notice("svg", f"SVG 내부 그림 {skipped}개를 읽지 못했습니다. 외부 참조와 OCR 모델 연결 상태를 확인해 주세요."))
         if pictures:
-            warnings.extend(pictures.errors)
+            warnings.extend(notice("svg", text) for text in pictures.errors)
             warnings.extend(pictures.notes())
             if pictures.stats["empty"] or pictures.stats["low_confidence"]:
-                warnings.append("SVG 내부 그림 일부에서 글자를 찾지 못했습니다.")
+                warnings.append(notice("svg", "SVG 내부 그림 일부에서 글자를 찾지 못했습니다."))
     if not inv.items:
         if not pictures and inv.images["raster_in_svg"]:
             raise ParserError(MODEL_HELP, code="parser_unavailable")

@@ -24,16 +24,17 @@ from app.connection_store import stored_environ
 from app.docling_models import LAYOUT_FILES, missing_files
 from app.formats import IMAGE_FORMATS
 from app.models import ResultLocation
+from app.notices import notice
 from app.ocr_model import THINKING_ONLY, OcrConnection, OcrError, choose_method, cut_repetition, load_ocr, normalize, recognize
 
 logger = logging.getLogger(__name__)
 
 MODEL_HELP = ("OCR 모델이 연결되지 않았습니다. 라이브러리 OCR(EasyOCR 등)은 쓰지 않으며, 콘솔 '모델 연결'이나 "
               ".env의 OCR_BASE_URL·OCR_MODEL로 문서 OCR 모델을 연결하면 스캔·그림 글자를 읽습니다.")
-OCR_READ_WARNING = "OCR 모델로 읽은 결과입니다. 모델이 읽은 글자는 원본과 대조가 필요합니다."
-REPEAT_WARNING = "OCR 결과에서 같은 구절이 되풀이되는 부분을 잘라냈습니다. 원본과 대조가 필요합니다."
+OCR_READ_WARNING = notice("ocr-read", "OCR 모델로 읽은 결과입니다. 모델이 읽은 글자는 원본과 대조가 필요합니다.")
+REPEAT_WARNING = notice("ocr-repeat", "OCR 결과에서 같은 구절이 되풀이되는 부분을 잘라냈습니다. 원본과 대조가 필요합니다.")
 TRUNCATED_WARNING = "OCR 모델의 답이 출력 한도에서 끊겨 뒷부분이 빠졌을 수 있습니다: "
-GENERAL_WARNING = "문서 OCR 전용이 아닌 범용 비전 모델로 읽었습니다. 그럴듯한 값을 지어낼 수 있어 숫자·단위를 원본과 대조해야 합니다."
+GENERAL_WARNING = notice("ocr-general", "문서 OCR 전용이 아닌 범용 비전 모델로 읽었습니다. 그럴듯한 값을 지어낼 수 있어 숫자·단위를 원본과 대조해야 합니다.")
 # 그림 설명(파싱 옵션 image_description): 모델이 만든 글이라 원본 글자와 섞지 않고 표시를 붙인다.
 DESCRIPTION_LABEL = "[그림 설명 · 모델 생성]"
 DESCRIBE_PROMPT = ("이 그림을 문서 검색에 쓸 수 있게 짧게 설명하세요. 보이는 것만 쓰고 추측·판단·평가(정상, 양호 등)는 쓰지 마세요. "
@@ -42,7 +43,7 @@ DESCRIBE_PROMPT = ("이 그림을 문서 검색에 쓸 수 있게 짧게 설명�
                    "차트면 종류, 축 이름, 계열 이름. 로고·아이콘·장식뿐이면 '장식'이라고만 쓰세요.")
 DESCRIPTION_NOTE = ("그림 설명 {count}개는 모델이 만든 글입니다(원본 글자가 아님). '" + DESCRIPTION_LABEL
                     + "'로 표시했고 자동 대조의 숫자 검사에서 뺍니다. 검색에 쓰기 전에 원본 그림과 대조해 주세요.")
-DESCRIPTION_UNAVAILABLE = "그림 설명을 켰지만 OCR 모델이 연결되지 않아 만들지 않았습니다."
+DESCRIPTION_UNAVAILABLE = notice("other", "그림 설명을 켰지만 OCR 모델이 연결되지 않아 만들지 않았습니다.")
 _DECORATIVE = re.compile(r"^[\s'\"“”‘’(]*장식[\s.。'\"“”‘’)]*$")
 
 
@@ -235,9 +236,9 @@ class ModelOcr:
         """이 세션으로 실제로 읽은 결과에 붙일 모델 관련 경고."""
         notes = [GENERAL_WARNING] if self.conn.kind == "general" and self.calls else []
         if self.described:
-            notes.append(DESCRIPTION_NOTE.format(count=self.described))
+            notes.append(notice("other", DESCRIPTION_NOTE.format(count=self.described)))
         if self.describe_failed:
-            notes.append(f"그림 설명 {self.describe_failed}개는 모델 호출이 실패해 만들지 못했습니다.")
+            notes.append(notice("other", f"그림 설명 {self.describe_failed}개는 모델 호출이 실패해 만들지 못했습니다."))
         return notes
 
     def _call(self, image, prompt: str) -> OcrText:
@@ -368,9 +369,9 @@ def parse_image(path, extension: str, settings: Settings, options: dict | None =
         raise ParserError("이미지에서 글자를 찾지 못했습니다.", code="no_text")
     warnings = [OCR_READ_WARNING, *ocr.notes()]
     if truncated:
-        warnings.append(TRUNCATED_WARNING + "프레임 " + ", ".join(map(str, truncated)))
+        warnings.append(notice("ocr-cut", TRUNCATED_WARNING + "프레임 " + ", ".join(map(str, truncated))))
     if empty:
-        warnings.append("글자를 인식하지 못한 프레임: " + ", ".join(map(str, empty)))
+        warnings.append(notice("ocr-empty", "글자를 인식하지 못한 프레임: " + ", ".join(map(str, empty))))
     if repeated:
         warnings.append(REPEAT_WARNING)
     evidence = {"kind": "image", "image_description": "on" if describe else "off"}

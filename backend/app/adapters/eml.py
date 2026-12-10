@@ -24,6 +24,7 @@ import re
 from app.adapters.base import ParsedDocument, ParserError
 from app.adapters.pdf_text import clean
 from app.config import Settings
+from app.notices import notice
 
 PARSER = "python-eml"
 VERSION = f"stdlib-email-{platform.python_version()}"
@@ -238,7 +239,7 @@ class _Mail:
         for inner, where, note in nested:
             self.nested += 1
             if depth + 1 >= MAX_DEPTH:
-                self.warnings.append(f"첨부 메일이 {MAX_DEPTH}단계보다 깊어 위치 {where} 아래는 펼치지 않았습니다.")
+                self.warnings.append(notice("mail-deep", f"첨부 메일이 {MAX_DEPTH}단계보다 깊어 위치 {where} 아래는 펼치지 않았습니다."))
                 subject = " ".join(str(inner.get("subject") or "").split()) or "(제목 없음)"
                 self.lines += ["", f"{'#' * min(2 + depth, 6)} 첨부 메일 (위치 {where}): {subject}", "",
                                f"_(깊이 한도 {MAX_DEPTH}단계: 이 메일의 본문·첨부는 펼치지 않음. 원본 메일에서 확인하세요.)_", ""]
@@ -306,12 +307,12 @@ def parse_eml(path: Path, settings: Settings, options: dict | None = None) -> Pa
     mail.message(message, "1", 0)
     warnings = list(mail.warnings)
     if mail.attachments:
-        warnings.insert(0, f"첨부 {mail.attachments}개: {ATTACHMENT_WARNING}")
+        warnings.insert(0, notice("attach-list", f"첨부 {mail.attachments}개: {ATTACHMENT_WARNING}"))
     if mail.inline_images:
         places = ", ".join(mail.image_places[:6]) + (f" 외 {len(mail.image_places) - 6}개" if len(mail.image_places) > 6 else "")
-        warnings.append(f"본문 안 그림 {mail.inline_images}개는 읽지 않았습니다(그림 속 글자 없음). 위치: {places}.")
+        warnings.append(notice("img-skip", f"본문 안 그림 {mail.inline_images}개는 읽지 않았습니다(그림 속 글자 없음). 위치: {places}."))
     if not mail.bodies:
-        warnings.append("본문이 없는 메일입니다(첨부만 있음). 실패가 아닙니다.")
+        warnings.append(notice("no-body", "본문이 없는 메일입니다(첨부만 있음). 실패가 아닙니다."))
     markdown = "\n".join(mail.lines).strip()
     markdown = re.sub(r"\n{3,}", "\n\n", markdown)
     evidence = {"kind": "eml", "bodies": mail.bodies, "attachments": mail.attachments, "nested": mail.nested, "inline_images": mail.inline_images}

@@ -7,6 +7,7 @@
 import re
 
 from app.formats import IMAGE_FORMATS
+from app.notices import FIDELITY_CODES
 
 # LiveDocument.error_code → 짧은 코드
 ERROR_CODES = {
@@ -27,21 +28,7 @@ ERROR_CODES = {
     "internal_error": "internal",
 }
 
-# 충실도 점검(fidelity findings, severity=warning) 코드 → 짧은 코드
-FIDELITY_CODES = {
-    "symbol_lost": "sym-lost",
-    "symbol_font_unmapped": "sym-font",
-    "script_flattened": "sub-flat",
-    "script_unconvertible": "sub-bad",
-    "low_contrast_text": "low-contrast",
-    "hidden_text_included": "hidden-in",
-    "merged_cells": "merged",
-    "supplemented": "supplement",
-    "image_ocr_review": "img-ocr",
-    "images_not_read": "img-skip",
-}
-
-# 경고 문장의 앞부분 → 짧은 코드. 문장은 백엔드 상수와 어댑터에서 온다(테스트가 실제 상수로 대조).
+# 경고 코드를 저장하기 전 실행(warning_codes 없음)의 경고 문장 앞부분 → 짧은 코드. 지금 경고는 내는 곳에서 코드를 붙인다(app/notices.py).
 _WARNING_PREFIXES = (
     ("OCR 모델로 읽은", "ocr-read"),
     ("OCR 결과에서 같은 구절이", "ocr-repeat"),
@@ -101,20 +88,24 @@ def error_code(code: str | None) -> str:
     return ERROR_CODES.get(code or "", code.replace("_", "-") if code else "unknown")
 
 
-def warning_codes(warnings: list[str], fidelity: dict | None) -> list[tuple[str, str]]:
-    """[(짧은 코드, 세부)]. 세부는 쪽 번호처럼 옮겨 적을 가치가 있는 것만(예: 'p4 p9')."""
+def legacy_code(text: str, by_message: dict[str, str]) -> str:
+    """경고 코드를 저장하기 전 실행의 경고: 충실도 점검 문구, 문장 앞부분 순으로 맞춘다."""
+    code = by_message.get(text) or next((short for prefix, short in _WARNING_PREFIXES if text.startswith(prefix)), None)
+    return code or ("svg" if "SVG" in text else "other")
+
+
+def warning_codes(warnings: list[str], fidelity: dict | None, emitted: list[str | None] | None = None) -> list[tuple[str, str]]:
+    """[(짧은 코드, 세부)]. 실행에 저장한 코드(emitted, 경고와 같은 순서)가 있으면 그대로 쓰고 문구로 추측하지 않는다.
+    세부는 쪽 번호처럼 옮겨 적을 가치가 있는 것만(예: 'p4 p9')."""
     by_message = {}
     for finding in (fidelity or {}).get("findings", []):
         if finding.get("severity") == "warning" and finding.get("message"):
             by_message[finding["message"]] = FIDELITY_CODES.get(finding.get("code", ""), "fid-" + str(finding.get("code", "")).replace("_", "-"))
+    known = emitted if emitted is not None and len(emitted) == len(warnings) else [None] * len(warnings)
     result = []
-    for text in warnings:
-        code = by_message.get(text)
+    for text, saved in zip(warnings, known):
+        code = saved or legacy_code(text, by_message)
         detail = ""
-        if code is None:
-            code = next((short for prefix, short in _WARNING_PREFIXES if text.startswith(prefix)), None)
-        if code is None:
-            code = "svg" if "SVG" in text else "other"
         if code in ("empty-pg", "hidden-layer") or (code == "ocr-read" and ":" in text):
             # 쪽 번호만 옮긴다('…쪽: 1, 3 (모델 이름)'에서 괄호·마침표 앞까지).
             pages = _PAGES.findall(text.split(":", 1)[-1].split("(", 1)[0].split(".", 1)[0])
@@ -165,6 +156,8 @@ MEANINGS = {
     "text-broken": "PDF 글자 층이 깨진 쪽이 있음(글꼴 대응표 없음). 결과 글자를 믿을 수 없어 원본 대조가 필요함",
     "hidden-layer": "그림 위의 보이지 않는 글자 층(스캔 + OCR 층)에서 글자를 읽은 쪽이 있음. 화면에 보이는 값과 같은지 확인되지 않아 숫자·단위는 원본 그림과 대조가 필요함",
     "notes-added": "PPTX 발표자 메모를 슬라이드 내용 끝에 덧붙임(파서가 넣지 않던 글자)",
+    "notes-dropped": "PPTX 발표자 메모를 파싱 설정(발표자 메모: 빼기)에 따라 결과에 넣지 않음",
+    "notes-unread": "PPTX 발표자 메모를 읽지 못함. 메모는 원본에서 확인해야 함",
     "title-row": "XLSX 표 맨 위의 병합 제목 행을 표 위 문단으로 옮김(칸마다 반복하지 않게)",
     "ocr-fallback": "OCR을 포함한 변환이 실패해 PDF 텍스트 층만 읽음",
     "ocr-empty": "그림에서 글자를 찾지 못한 프레임이 있음",

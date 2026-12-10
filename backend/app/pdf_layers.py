@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 import re
 import threading
 
+from app.notices import notice
+
 # pypdfium2는 여러 스레드에서 동시에 부르면 안 된다(공식 안내). PDF 네이티브 호출은 이 잠금 안에서 한다.
 PDFIUM = threading.RLock()
 _NUMBER = re.compile(r"[-−+]?\d+(?:[.,]\d+)*")
@@ -173,7 +175,7 @@ def removed_warning(number: int, cut: dict) -> str:
         parts.append(f"뒤에 그린 도형·그림에 가린 글자 '{cut['covered'][:80]}'")
     if cut.get("outside"):
         parts.append(f"쪽의 보이는 범위(CropBox) 밖 글자 '{cut['outside'][:80]}'")
-    return f"PDF {number}쪽: 화면에 보이지 않는 " + " · ".join(parts) + "을(를) 결과에서 뺐습니다(초안·가림 처리일 수 있음). 원본에서 확인하세요."
+    return notice("other", f"PDF {number}쪽: 화면에 보이지 않는 " + " · ".join(parts) + "을(를) 결과에서 뺐습니다(초안·가림 처리일 수 있음). 원본에서 확인하세요.")
 
 
 def hidden_chars(page, textpage, layers: PageLayers | None, *, keep_covered: bool = False,

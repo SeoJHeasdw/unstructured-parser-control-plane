@@ -15,11 +15,12 @@ from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARN
                               description_block, wants_description)
 from app.config import Settings
 from app.models import ResultLocation
+from app.notices import notice
 from app.ocr_model import THINKING_ONLY
 
 PARSER = "pdf-text"
-FALLBACK_WARNING = ("PDF 레이아웃·표 모델 없이 글자 층만 읽었습니다(pdf-text). 표는 칸 구조 없이 줄 글자로 나오고, "
-                    "여러 단·글상자가 있는 쪽은 읽는 순서가 섞일 수 있습니다. 표·순서가 중요한 문서는 원본과 대조해 주세요.")
+FALLBACK_WARNING = notice("text-only", "PDF 레이아웃·표 모델 없이 글자 층만 읽었습니다(pdf-text). 표는 칸 구조 없이 줄 글자로 나오고, "
+                                        "여러 단·글상자가 있는 쪽은 읽는 순서가 섞일 수 있습니다. 표·순서가 중요한 문서는 원본과 대조해 주세요.")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f￾￿]")
 _GARBLED = re.compile(r"[-�]")
 _MARK = re.compile(r"^(\s*)([#>|])")  # 줄 머리의 Markdown 기호는 글자로 남긴다(제목·인용·표로 오해하지 않게)
@@ -147,35 +148,35 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     warnings = [FALLBACK_WARNING]
     warnings += ocr.notes()
     if read:
-        warnings.append("OCR 모델로 읽은 PDF 쪽: " + ", ".join(map(str, sorted(read))) + f" ({ocr.name}). "
-                        + OCR_READ_WARNING.split(". ", 1)[1])
+        warnings.append(notice("ocr-read", "OCR 모델로 읽은 PDF 쪽: " + ", ".join(map(str, sorted(read))) + f" ({ocr.name}). "
+                        + OCR_READ_WARNING.split(". ", 1)[1]))
     if describe and not ocr.configured:
         warnings.append(DESCRIPTION_UNAVAILABLE)
     if figures and any(PICTURE_LABEL in text for text in figures.values()):
         found = sum(text.count(PICTURE_LABEL) for text in figures.values())
-        warnings.append("OCR 모델로 읽은 PDF 그림이 있는 쪽: " + ", ".join(map(str, sorted(figures)))
-                        + f" (그림 {found}개, {ocr.name}). 쪽 끝에 '{PICTURE_LABEL}'로 덧붙였고 원본과 대조가 필요합니다.")
+        warnings.append(notice("ocr-read", "OCR 모델로 읽은 PDF 그림이 있는 쪽: " + ", ".join(map(str, sorted(figures)))
+                        + f" (그림 {found}개, {ocr.name}). 쪽 끝에 '{PICTURE_LABEL}'로 덧붙였고 원본과 대조가 필요합니다."))
     if truncated:
-        warnings.append(TRUNCATED_WARNING + "PDF 쪽 " + ", ".join(map(str, sorted(truncated))))
+        warnings.append(notice("ocr-cut", TRUNCATED_WARNING + "PDF 쪽 " + ", ".join(map(str, sorted(truncated)))))
     if skipped:
-        warnings.append(f"큰 그림 {skipped}개는 OCR 한도({MAX_PICTURES}개)를 넘었거나 회전한 쪽에 있어 읽지 않았습니다.")
+        warnings.append(notice("ocr-limit", f"큰 그림 {skipped}개는 OCR 한도({MAX_PICTURES}개)를 넘었거나 회전한 쪽에 있어 읽지 않았습니다."))
     if pictures and not ocr.configured:
         total = sum(len(boxes) for boxes in pictures.values())
-        warnings.append("큰 그림이 있는 PDF 쪽: " + ", ".join(map(str, sorted(pictures)))
-                        + f" (그림 {total}개). 그림 속 글자는 읽지 않았습니다(OCR 모델 미연결).")
+        warnings.append(notice("pic-skip", "큰 그림이 있는 PDF 쪽: " + ", ".join(map(str, sorted(pictures)))
+                        + f" (그림 {total}개). 그림 속 글자는 읽지 않았습니다(OCR 모델 미연결)."))
     if repeated:
         warnings.append(REPEAT_WARNING)
     if hidden:
-        warnings.append(HIDDEN_LAYER_WARNING + ", ".join(map(str, sorted(hidden)))
-                        + ". 이 글자는 화면에 그려지지 않는 층(스캔 + OCR 층으로 보임)에서 읽어, 보이는 값과 같은지 확인되지 않았습니다. 숫자·단위는 원본 그림과 대조해 주세요.")
+        warnings.append(notice("hidden-layer", HIDDEN_LAYER_WARNING + ", ".join(map(str, sorted(hidden)))
+                        + ". 이 글자는 화면에 그려지지 않는 층(스캔 + OCR 층으로 보임)에서 읽어, 보이는 값과 같은지 확인되지 않았습니다. 숫자·단위는 원본 그림과 대조해 주세요."))
     if broken:
-        warnings.append("글자 층이 깨져 보이는 PDF 쪽: " + ", ".join(map(str, broken))
-                        + " (글꼴에 글자 대응표가 없음). 원본과 대조하고, 필요하면 OCR 모델로 다시 읽어야 합니다.")
+        warnings.append(notice("text-broken", "글자 층이 깨져 보이는 PDF 쪽: " + ", ".join(map(str, broken))
+                        + " (글꼴에 글자 대응표가 없음). 원본과 대조하고, 필요하면 OCR 모델로 다시 읽어야 합니다."))
     if empty:
-        warnings.append("본문 글자가 추출되지 않은 PDF 페이지: " + ", ".join(map(str, empty)))
+        warnings.append(notice("empty-pg", "본문 글자가 추출되지 않은 PDF 페이지: " + ", ".join(map(str, empty))))
     if forms:
-        warnings.append("PDF 양식 입력값(글 상자 값·체크 상태)을 쪽 끝 '[양식 입력값]'에 넣었습니다: " + ", ".join(map(str, sorted(forms)))
-                        + "쪽. 글자 층에는 이름표만 있고 값은 양식 위젯에만 있습니다. 이름표는 위젯 옆 글자로 잡았으니 원본과 대조해 주세요.")
+        warnings.append(notice("other", "PDF 양식 입력값(글 상자 값·체크 상태)을 쪽 끝 '[양식 입력값]'에 넣었습니다: " + ", ".join(map(str, sorted(forms)))
+                        + "쪽. 글자 층에는 이름표만 있고 값은 양식 위젯에만 있습니다. 이름표는 위젯 옆 글자로 잡았으니 원본과 대조해 주세요."))
     warnings += [removed_warning(number, cut) for number, cut in sorted(removed.items())]
     evidence = {"kind": "pdf", "pages": count, "hidden_layer_pages": sorted(hidden),
                 "removed": {str(page): cut for page, cut in removed.items()}, "form_pages": sorted(forms),

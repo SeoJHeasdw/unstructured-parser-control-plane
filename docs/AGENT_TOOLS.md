@@ -168,6 +168,8 @@ flowchart LR
 
 ### 경고 코드
 
+경고를 내는 곳이 문구와 코드를 함께 만들고(`app/notices.py`), 성공 실행마다 경고와 같은 순서로 저장한다(`warning_codes`, 2026-12-10). 결과·실행 API와 이 도구는 저장된 코드를 그대로 쓰므로 경고 문구를 고쳐도 코드가 바뀌지 않는다. 코드를 저장하기 전 실행만 문장 앞부분으로 코드를 정한다(`codes._WARNING_PREFIXES`).
+
 | 짧은 코드 | 뜻 | 출처 |
 |---|---|---|
 | `ocr-read` | OCR 모델로 읽은 쪽·그림이 있음(PDF는 `doc`에서 쪽 번호). 모델이 읽은 글자라 원본 대조 필요 | `adapters/ocr.OCR_READ_WARNING`, PDF 어댑터 |
@@ -175,19 +177,21 @@ flowchart LR
 | `ocr-cut` | OCR 모델의 답이 출력 한도에서 끊김(그 쪽·그림의 뒷부분이 빠졌을 수 있음) | `adapters/ocr.TRUNCATED_WARNING` |
 | `ocr-general` | 문서 OCR 전용이 아닌 범용 비전 모델로 읽음(값을 지어낼 수 있음) | `adapters/ocr.GENERAL_WARNING` |
 | `ocr-limit` | PDF 큰 그림이 OCR 한도(문서당 40개)를 넘어 일부는 읽지 않음 | PDF 어댑터 |
-| `ocr-off` | OCR 모델이 연결되지 않아 스캔·그림 쪽 글자를 읽지 않음 | `service.PDF_OCR_WARNING` |
+| `ocr-off` | OCR 모델이 연결되지 않아 스캔·그림 쪽 글자를 읽지 않음 | `parsing.PDF_OCR_WARNING` |
 | `empty-pg` | 글자·표가 없는 PDF 쪽(`doc`에서 쪽 번호) | Docling·pdf-text 어댑터 |
 | `pic-skip` | PDF 쪽의 큰 그림 속 글자를 OCR 모델 미연결로 읽지 않음 | pdf-text 어댑터 |
 | `text-only` | PDF 모델 없이 글자 층만 읽음(표 칸 구조 없음, 여러 단 순서 섞임 가능) | `adapters/pdf_text.FALLBACK_WARNING` |
 | `text-broken` | PDF 글자 층이 깨진 쪽(글꼴 대응표 없음) | pdf-text 어댑터 |
 | `hidden-layer` | 그림 위의 보이지 않는 글자 층(스캔 + OCR 층)에서 읽은 쪽(`doc`에서 쪽 번호). 화면에 보이는 값과 같은지 확인되지 않음 | `adapters/pdf_text.HIDDEN_LAYER_WARNING` |
 | `notes-added` | PPTX 발표자 메모를 슬라이드 끝에 덧붙임 | Docling 어댑터(PPTX) |
+| `notes-dropped` | PPTX 발표자 메모를 파싱 설정(발표자 메모: 빼기)에 따라 넣지 않음(2026-12-10 전 실행은 `notes-added`로 표시됨) | Docling 어댑터(PPTX) |
+| `notes-unread` | PPTX 발표자 메모를 읽지 못함. 원본에서 확인(2026-12-10 전 실행은 `notes-added`로 표시됨) | Docling 어댑터(PPTX) |
 | `title-row` | XLSX 표 맨 위 병합 제목 행을 표 위 문단으로 옮김 | Docling 어댑터(XLSX) |
 | `ocr-fallback` | (이전 기록) OCR 포함 변환 실패 → 텍스트 층으로 재처리 | 2026-11-24 이전 Docling 어댑터 |
 | `ocr-empty` | 이미지에서 글자를 못 찾은 프레임 | OCR 어댑터 |
 | `ocr-low` | (이전 기록) EasyOCR 신뢰도 낮은 영역. 모델 OCR에는 믿을 만한 신뢰도가 없어 더 나오지 않음 | 2026-11-24 이전 OCR 어댑터 |
-| `fid-skip` | 원문 충실도 점검 실패 | `service.FIDELITY_FAILED_WARNING` |
-| `prep-fallback` | 기호·첨자 보정 사본 파싱 실패 → 원본으로 파싱 | `service.PREPARE_FALLBACK_WARNING` |
+| `fid-skip` | 원문 충실도 점검 실패 | `parsing.FIDELITY_FAILED_WARNING` |
+| `prep-fallback` | 기호·첨자 보정 사본 파싱 실패 → 원본으로 파싱 | `parsing.PREPARE_FALLBACK_WARNING` |
 | `sym-lost` | 특수기호 손실 | 충실도 `symbol_lost` |
 | `sym-font` | 유니코드로 못 바꾼 기호 글꼴 | 충실도 `symbol_font_unmapped` |
 | `sub-flat` | 첨자가 일반 글자로 붙음 | 충실도 `script_flattened` |
