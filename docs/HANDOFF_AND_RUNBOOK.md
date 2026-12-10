@@ -66,8 +66,8 @@
 추천일 뿐 사용자가 확정한 지시가 아니다.
 
 0-r. 리팩토링 뒤에 남은 것(2026-12-10):
-  - ① 자동 대조 규칙을 하나씩 `app/verify_rules/`로 옮기기. 문서·셀·CSV·역방향·그림 규칙이 남았고, 옮길 때마다 표본 원장 전체가 같은지 비교한다.
-  - ② 고객 runtime에 포인터가 다 찬 뒤 `result_file`·이름 규칙 읽기를 없애는 변경(따로).
+  - ① 자동 대조 규칙을 하나씩 `app/verify_rules/`로 옮기기. 남은 규칙은 `verify.py` 약 1,000줄이다(그림 대체 글 `_check_alternative` 27줄, 역방향 `_reverse_check` 70줄, CSV `_check_csv_grid`·`_csv_contract` 약 220줄, 칸 `_check_cells` 약 236줄, 본문 `_check_text` 약 480줄). 작은 것부터 규칙 하나에 커밋 하나로 하고, 옮길 때마다 표본 원장 전체가 같은지 비교한다. 옮길 때마다 규칙 키가 바뀌어 고객사 PC가 기존 문서를 모두 다시 대조한다. 그래서 다음 고객사 업데이트 전에 한꺼번에 끝내면 재대조가 한 번으로 묶인다.
+  - ② `result_file`·이름 규칙 읽기 없애기(조회 fallback `_NAMED_RUN`과 시작 때 이관을 함께, 33곳). 조건은 고객사 PC가 포인터 버전으로 한 번 켜진 것이다. 그 전에 지우면 고객사의 기존 결과가 최신 실행과 이어지지 않는다. 포인터 맞추기 로그는 INFO라 실행 창에 보이지 않는다. 그래서 그 PC의 프로젝트 폴더에서 다음 명령으로 센다. `backend\.venv\Scripts\python -c "import sqlite3;c=sqlite3.connect('file:runtime/documents.sqlite3?mode=ro',uri=True);print(c.execute('SELECT COUNT(*) FROM documents WHERE result_file IS NOT NULL AND latest_success_run_id IS NULL').fetchone()[0])"`. 0이면 지워도 된다. 0보다 크면 그 문서들(이름 규칙이 다르거나 결과 파일이 없음)을 어떻게 보일지 먼저 정한다. 개발 runtime은 2026-12-10에 0이었다(문서 5건).
 
 0. 정답셋 늘리기와 남은 누락(측정으로 확인, 고친 뒤 `measure.py`·`gold.py`로 다시 잰다): ① ChatGPT로 다음 묶음(B2)을 받아(`samples/qc-gold/GPT_EDGE_CASE_PROMPT.md`) `samples/qc-gold/<묶음>/`에 두고 잰다. '틀림'은 정답부터 확인한다(B1은 다섯 개를 콘솔 정책에 맞춰 고쳤다). ② 같은 글자 층을 읽는 PDF(`pdf-text`)의 표 구조(쪽을 넘는 행 `V-010`·B1 `B-014`)와 2단 읽는 순서(B1 07: 오른쪽 단을 먼저 그린 PDF는 결과도 그 순서)는 자동 대조로 드러나지 않는다(`shared_layer` 판정 불가로만 알림). 고객사 PC는 레이아웃 모델이 없어 `pdf-text`가 주 경로이므로, 실제 PDF에서 단 순서가 틀리는지 보고 글자 위치로 단을 나눌지 정한다. ③-1 Docling HTML은 두 줄 머리글을 한 줄로 합치며 아래 칸의 위 머리글을 잃는다(B1 10: `보관 허용 범위 - 설비 | 표시값`): 자동 대조가 칸 차이로 짚는다(중간). ③ 고객사 PC는 OCR 모델이 아직 없어 그림마다 `image_unread`가 생긴다: 로고·사진이 많은 실제 문서에서 검수 목록 길이를 보고, 필요하면 Office 그림 크기(쪽·슬라이드 대비)로 거른다. ④ 결과에만 있는 글 검사의 콘솔 이름표 목록(`verify._CONSOLE_LABEL`)은 파서가 새 이름표를 넣을 때 함께 고친다.
 0-0. 파싱 설정 항목 후보(필요해지면 `parse_policy.POLICIES`에 더한다): 글머리 기호 모양 남기기, MSG 대체 본문 선택, Word 메모를 붙은 글 옆에 두기(지금은 본문 뒤 한곳).
