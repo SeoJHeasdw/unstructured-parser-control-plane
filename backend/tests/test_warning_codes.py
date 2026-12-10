@@ -108,3 +108,23 @@ def test_the_consumer_contract_carries_the_codes(tmp_path, monkeypatch):
     source.write_bytes(SAMPLES["스캔 쪽.pdf"]())
     out = consumer.convert(source, Settings(runtime_dir=tmp_path / "rt"))
     assert out["status"] == "completed" and len(out["warning_codes"]) == len(out["warnings"]) and "ocr-off" in out["warning_codes"]
+
+
+def test_rereading_a_pdf_after_docling_found_no_text_has_its_own_code(tmp_path, monkeypatch):
+    from app.adapters.registry import ParserRegistry
+    from app.adapters.base import ParserError
+    from tests.pdf_fixtures import text_pdf
+
+    registry = ParserRegistry(Settings(runtime_dir=tmp_path / "rt"))
+    monkeypatch.setattr(registry, "pdf_models_ready", lambda: True)
+
+    def no_text(*args, **kwargs):
+        raise ParserError("글자 없음", code="no_text")
+
+    monkeypatch.setattr(registry.docling, "parse", no_text)
+    source = tmp_path / "번호만.pdf"
+    source.write_bytes(text_pdf(["LOT-2026A031"]))
+    parsed = registry.parse(source, "PDF", {})
+    first = parsed.warnings[0]
+    assert first.startswith("Docling PDF 경로가") and code_of(first) == "docling-fallback" and "LOT-2026A031" in parsed.markdown
+    assert codes.warning_codes([str(first)], None) == [("docling-fallback", "")]   # 코드를 저장하기 전 실행도 같은 코드

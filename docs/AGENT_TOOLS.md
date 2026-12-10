@@ -181,6 +181,7 @@ flowchart LR
 | `empty-pg` | 글자·표가 없는 PDF 쪽(`doc`에서 쪽 번호) | Docling·pdf-text 어댑터 |
 | `pic-skip` | PDF 쪽의 큰 그림 속 글자를 OCR 모델 미연결로 읽지 않음 | pdf-text 어댑터 |
 | `text-only` | PDF 모델 없이 글자 층만 읽음(표 칸 구조 없음, 여러 단 순서 섞임 가능) | `adapters/pdf_text.FALLBACK_WARNING` |
+| `docling-fallback` | PDF 모델(Docling) 경로가 글자를 못 찾아 글자 층 파서로 다시 읽음(표·순서는 글자 층 기준) | `adapters/registry.ParserRegistry.parse` |
 | `text-broken` | PDF 글자 층이 깨진 쪽(글꼴 대응표 없음) | pdf-text 어댑터 |
 | `hidden-layer` | 그림 위의 보이지 않는 글자 층(스캔 + OCR 층)에서 읽은 쪽(`doc`에서 쪽 번호). 화면에 보이는 값과 같은지 확인되지 않음 | `adapters/pdf_text.HIDDEN_LAYER_WARNING` |
 | `notes-added` | PPTX 발표자 메모를 슬라이드 끝에 덧붙임 | Docling 어댑터(PPTX) |

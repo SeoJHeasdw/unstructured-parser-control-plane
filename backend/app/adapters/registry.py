@@ -78,7 +78,7 @@ class ParserRegistry:
                         raise
                 # Docling 레이아웃이 작은 글자 층(번호 한 줄 등)을 놓칠 수 있다: 글자 층 파서로 다시 읽는다.
                 parsed = parse_pdf_text(path, self.settings, options)
-                return replace(parsed, warnings=[notice("other", "Docling PDF 경로가 글자를 찾지 못해 글자 층 파서로 다시 읽었습니다."), *parsed.warnings])
+                return replace(parsed, warnings=[notice("docling-fallback", "Docling PDF 경로가 글자를 찾지 못해 글자 층 파서로 다시 읽었습니다."), *parsed.warnings])
         if extension in DOCLING_FORMATS:
             return self.docling.parse(path, extension, options)
         raise UnsupportedFormat("이 파일 형식은 아직 처리 경로가 없습니다.")
