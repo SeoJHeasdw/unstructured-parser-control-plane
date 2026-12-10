@@ -198,17 +198,6 @@ class ConnectionStore:
         return out
 
 
-_ACTIVE: ConnectionStore | None = None
-
-
-def activate(store: ConnectionStore | None) -> None:
-    global _ACTIVE
-    _ACTIVE = store
-
-
-def active() -> ConnectionStore | None:
-    return _ACTIVE
-
-
-def effective_environ() -> dict:
-    return _ACTIVE.environ() if _ACTIVE else dict(os.environ)
+def stored_environ(runtime_dir: Path) -> dict:
+    """그 runtime에 저장한 연결을 환경변수 위에 얹은 값. 앱마다 runtime이 달라 다른 앱의 연결이 섞이지 않는다."""
+    return ConnectionStore(runtime_dir).environ()

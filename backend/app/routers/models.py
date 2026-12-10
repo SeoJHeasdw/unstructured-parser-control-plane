@@ -28,7 +28,7 @@ def _find(request: Request, key: str) -> ModelConnection:
 
 
 def _embed(request: Request, model: str | None = None) -> ModelConnection:
-    conn = find_connection("embed")
+    conn = find_connection("embed", _store(request).environ())
     if not conn or not conn.configured:
         raise HTTPException(409, "임베딩 게이트웨이 주소가 설정되지 않았습니다.")
     chosen = (model or "").strip() or (conn.models[0] if conn.models else "")
@@ -40,9 +40,10 @@ def _embed(request: Request, model: str | None = None) -> ModelConnection:
 def _listing(request: Request) -> dict:
     store = _store(request)
     chat = [{**conn.public(), "saved": store.saved(conn.key) is not None} for conn in _chat(request)]
-    embed = find_connection("embed")
+    environ = store.environ()
+    embed = find_connection("embed", environ)
     embedding = {**embed.public(), "saved": store.saved("embed") is not None} if embed else None
-    conn = load_ocr(store.environ())
+    conn = load_ocr(environ)
     method = choose_method(conn, layout_ready(request.app.state.settings))
     ocr = {**conn.public(), "method": {"mode": method.mode, "reason": method.reason}, "saved": store.saved("ocr") is not None, "defaults": OCR_DEFAULTS, "general_defaults": GENERAL_DEFAULTS}
     return {"connections": chat, "embedding": embedding, "ocr": ocr}
@@ -64,7 +65,7 @@ def _draft(request: Request, body: dict) -> tuple[str, ModelConnection]:
         if kind == "embed":
             models = clean_models(body.get("models"))
             model = str(body.get("model") or (models[0] if models else "")).strip()
-            stored = find_connection("embed")
+            stored = find_connection("embed", _store(request).environ())
         elif kind == "chat" and body.get("key") in CHAT_KEYS:
             model = clean_patch({"model_id": body.get("model_id")}, embed=False)["model_id"]
             stored = next((c for c in _chat(request) if c.key == body["key"]), None)

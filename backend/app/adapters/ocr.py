@@ -20,6 +20,7 @@ import threading
 
 from app.adapters.base import ParsedDocument, ParserError
 from app.config import Settings
+from app.connection_store import stored_environ
 from app.docling_models import LAYOUT_FILES, missing_files
 from app.formats import IMAGE_FORMATS
 from app.models import ResultLocation
@@ -204,7 +205,7 @@ class ModelOcr:
 
     def __init__(self, settings: Settings, conn: OcrConnection | None = None):
         self.settings = settings
-        self.conn = conn or load_ocr()
+        self.conn = conn or load_ocr(stored_environ(settings.runtime_dir))
         self.method = choose_method(self.conn, layout_ready(settings))
         self.calls = 0
         self.served: set[str] = set()  # 게이트웨이가 응답에 적은 모델 이름

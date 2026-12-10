@@ -50,7 +50,7 @@ def save_parse_settings(request: Request, body: dict = Body(...)):
 @summary_router.get("/parsers")
 def parser_catalog(request: Request):
     settings = request.app.state.settings
-    ocr = load_ocr()
+    ocr = load_ocr(request.app.state.connection_store.environ())
     missing = missing_files(settings.docling_artifacts)
     return {
         "routes": request.app.state.documents.parsers.routes(),

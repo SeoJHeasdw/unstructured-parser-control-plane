@@ -139,9 +139,7 @@ def prompt_defaults(kind: str) -> dict:
 
 
 def load_ocr(environ=None) -> OcrConnection:
-    if environ is None:
-        from app.connection_store import effective_environ
-        environ = effective_environ()
+    environ = os.environ if environ is None else environ
     mode = environ.get("OCR_MODE", "").strip().lower()
     kind = environ.get("OCR_KIND", "").strip().lower()
     kind = kind if kind in KINDS else "document"
@@ -161,9 +159,7 @@ def load_ocr(environ=None) -> OcrConnection:
 
 
 def concurrency(environ=None) -> int:
-    if environ is None:
-        from app.connection_store import effective_environ
-        environ = effective_environ()
+    environ = os.environ if environ is None else environ
     try:
         return max(1, min(CONCURRENCY_MAX, int(str(environ.get("OCR_CONCURRENCY", "")).strip() or CONCURRENCY_DEFAULT)))
     except ValueError:

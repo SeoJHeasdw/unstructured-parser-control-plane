@@ -59,9 +59,14 @@ def _completed(request: Request) -> list[dict]:
              "is_stale": d["status"] != "completed"} for d in docs if d.get("result_file")]
 
 
+def _environ(request: Request) -> dict:
+    """이 앱의 runtime에 저장한 연결을 얹은 환경."""
+    return request.app.state.connection_store.environ()
+
+
 @router.get("/config")
 def config(request: Request):
-    connections = embed_connections()
+    connections = embed_connections(_environ(request))
     try:
         cache = _runs(request).cache().stats()
     except OSError:
@@ -129,10 +134,10 @@ def _load_source(source, request: Request) -> tuple[Source, dict]:
         raise HTTPException(413, str(exc)) from None
 
 
-def _semantic_target(params: dict) -> tuple:
+def _semantic_target(params: dict, environ: dict) -> tuple:
     """의미 기반 전략의 (연결, 모델 ID, 문제)."""
     params = params if isinstance(params, dict) else {}
-    conn = find_connection(str(params.get("connection") or "embed"))
+    conn = find_connection(str(params.get("connection") or "embed"), environ)
     if not conn or not conn.configured:
         return None, "", "임베딩 연결이 없습니다. 설정 › 임베딩 모델에서 게이트웨이를 연결하세요."
     model = str(params.get("model") or "").strip() or (conn.models[0] if conn.models else "")
@@ -142,8 +147,10 @@ def _semantic_target(params: dict) -> tuple:
 
 
 def _embedder_for(request: Request, allow_calls: bool):
+    environ = _environ(request)
+
     def build(preset: dict):
-        conn, model, problem = _semantic_target(preset.get("params"))
+        conn, model, problem = _semantic_target(preset.get("params"), environ)
         if problem:
             raise ChunkingError(problem)
         return semantic_embedder(conn.for_model(model), _runs(request).cache(), allow_calls)
@@ -163,6 +170,7 @@ def chunk(request: Request, body: dict = Body(...)):
     limit = int(limit) if isinstance(limit, (int, float)) and not isinstance(limit, bool) and limit > 0 else None
 
     allow_calls = body.get("embed") is True
+    environ = _environ(request)   # 전략은 공유 풀 스레드에서 돈다
 
     def evaluate(index):
         spec = strategies[index]
@@ -171,7 +179,7 @@ def chunk(request: Request, body: dict = Body(...)):
         try:
             embed, model = None, ""
             if isinstance(spec, dict) and spec.get("kind") == "semantic":
-                conn, model, problem = _semantic_target(spec.get("params"))
+                conn, model, problem = _semantic_target(spec.get("params"), environ)
                 if problem:
                     return {**normalize_strategy(spec), "error": problem, **empty}
                 embed = semantic_embedder(conn.for_model(model), _runs(request).cache(), allow_calls)
@@ -216,7 +224,7 @@ def _annotate_qc(request: Request, meta: dict, text: str, locations, results: li
 @router.post("/tokens")
 def measure_tokens(request: Request, body: dict = Body(...)):
     """표본 청크를 하나씩 보내 게이트웨이가 돌려주는 usage.prompt_tokens로 실제 토큰 수를 잰다."""
-    conn = find_connection(str(body.get("connection") or ""))
+    conn = find_connection(str(body.get("connection") or ""), _environ(request))
     if not conn or not conn.configured:
         raise HTTPException(409, "임베딩 연결이 설정되지 않았습니다.")
     model = str(body.get("model") or "").strip()
@@ -341,7 +349,7 @@ def start_run(request: Request, body: dict = Body(...)):
         raise HTTPException(409, BUSY) from None
     try:
         questions = _questions(request).load()["questions"]
-        plan = build_plan(body, request.app.state.documents, questions, embed_connections(), _embedder_for(request, allow_calls=True))
+        plan = build_plan(body, request.app.state.documents, questions, embed_connections(_environ(request)), _embedder_for(request, allow_calls=True))
         return runs.start(plan, run_id).snapshot()
     except (PlanError, QuestionError) as exc:
         raise HTTPException(400, str(exc)) from None

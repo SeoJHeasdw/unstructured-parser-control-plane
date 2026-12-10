@@ -7,7 +7,6 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from app.config import Settings
-from app import connection_store
 from app.connection_store import ConnectionStore
 from app.middleware import LocalRequestGuard, RuntimeHeader
 from app.routers.agent import router as agent_router
@@ -26,20 +25,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     service = DocumentService(settings)
     store = ConnectionStore(settings.runtime_dir)
-    connection_store.activate(store)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         service.start()
         app.state.documents = service
-        connection_store.activate(store)
         try:
             with ThreadPoolExecutor(max_workers=MAX_PARALLEL_STRATEGIES, thread_name_prefix="chunk-bench") as pool:
                 app.state.chunk_pool = pool
                 yield
         finally:
             service.stop()
-            if connection_store.active() is store:
-                connection_store.activate(None)
     app = FastAPI(title="Unstructured Data Console Local API", version="0.4.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.connection_store = store

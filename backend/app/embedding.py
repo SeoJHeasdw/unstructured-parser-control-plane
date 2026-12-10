@@ -15,6 +15,7 @@ import heapq
 import json
 import math
 import operator
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -22,7 +23,6 @@ import time
 import unicodedata
 from urllib import error, request
 
-from app.connection_store import effective_environ
 from app.llm import ModelConnection, _context, _scrub, _timeout, load_connections
 
 MAX_RESPONSE_BYTES = 256 * 1024 * 1024
@@ -79,7 +79,7 @@ class EmbedConnection:
 
 def embed_connections(environ=None) -> list[EmbedConnection]:
     """EMBED_* 연결(설정 여부와 상관없이 항상 첫 항목)과 주소가 있는 MODEL_*/MODEL2_* 연결."""
-    env = effective_environ() if environ is None else environ
+    env = os.environ if environ is None else environ
     models = tuple(dict.fromkeys(m.strip() for m in env.get("EMBED_MODELS", "").split(",") if m.strip()))
     out = [EmbedConnection("embed", env.get("EMBED_LABEL", "").strip() or "임베딩 게이트웨이", env.get("EMBED_BASE_URL", "").strip().rstrip("/"),
                            env.get("EMBED_API_KEY", "").strip(), models, "embed")]

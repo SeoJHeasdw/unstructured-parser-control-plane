@@ -27,6 +27,7 @@ from app.docling_models import PDF_FILES
 from app.fidelity import OOXML_FORMATS
 from app.format_readers.ooxml import check_archive
 from app.formats import IMAGE_FORMATS, extension_of
+from app.connection_store import stored_environ
 from app.ocr_model import choose_method, load_ocr
 from app.parsing import INTERNAL_ERROR, WORK_PREFIX, ParseEngine
 from app.run_plan import OptionError, RunPlan, source_dialect
@@ -199,7 +200,7 @@ def _models(settings: Settings) -> dict | None:
 
 def _ocr(settings: Settings) -> dict | None:
     """OCR 모델 연결의 식별값. 주소·API 키는 넣지 않는다(같은 모델을 다른 주소로 서빙해도 결과는 같다고 본다)."""
-    conn = load_ocr()
+    conn = load_ocr(stored_environ(settings.runtime_dir))
     if not conn.configured:
         return None
     method = choose_method(conn, layout_ready(settings))

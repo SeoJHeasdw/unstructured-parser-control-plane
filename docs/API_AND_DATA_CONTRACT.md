@@ -285,7 +285,7 @@ stateDiagram-v2
 | 서버 잠금 | `runtime/server.lock`. 같은 런타임 디렉터리를 쓰는 중복 서버를 막음 |
 | 파싱용 사본 | `runtime/work/docops-prep-*/prepared.{확장자}`. 처리 중에만 존재하고, 비정상 종료로 남은 것은 다음 시작 때 잠금을 얻은 뒤 지운다 |
 | 구조 분석·에이전트·청킹 평가 | `runtime/structure/{id}.json`, `runtime/agent/`(호출 기록·묶음·원본 경로 대응), `runtime/retrieval/`(평가 실행·질문·임베딩 캐시) |
-| 모델 연결 설정 | `runtime/settings/connections.json`(0600). `reset`이 지우지 않는다 |
+| 모델 연결 설정 | `runtime/settings/connections.json`(0600). `reset`이 지우지 않는다. 그 runtime을 쓰는 앱만 읽는다(2026-12-10): 요청은 `app.state.connection_store`로, 파싱 작업의 OCR 세션과 소비자 계약의 조건 지문은 `connection_store.stored_environ(runtime)`으로 읽는다. 한 프로세스에 앱이 둘이어도 서로의 연결이 섞이지 않는다. 앱 없이 부르는 라이브러리(배포 묶음)는 그 runtime에 파일이 없으면 환경변수만 쓴다 |
 | 파싱 설정 | `runtime/settings/parsing.json`(2026-12-08, 화면에서 저장한 기본값). `reset`이 지우지 않는다 |
 
 `documents`에는 현재 상태·선택 파서 외에 마지막 성공 결과용 `latest_success_run_id`, `result_file`, `result_parser`, `result_parser_version`, `result_warnings`와 실패 사유 `error_code`가 있다. `run_id`는 처리 중인 시도이고 끝나면 비운다. `parse_runs`에는 실행별 `fidelity`(JSON)와 `result_key`가 있다. 기존 DB에 없는 컬럼은 시작 시 추가·보완한다.
