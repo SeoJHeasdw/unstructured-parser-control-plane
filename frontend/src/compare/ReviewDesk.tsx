@@ -126,7 +126,9 @@ export function ReviewDesk({ mode, onMode, canCompare, baseline, candidate, orig
   };
   const openFind = useCallback(() => {
     setFindOpen(true);
-    requestAnimationFrame(() => { findInput.current?.focus(); findInput.current?.select(); });
+    // 새로 열면 TextFind가 그리는 즉시 칸에 둔다. 다음 프레임에 고르면 그 사이 입력한 글자가 골라져 다음 글자에 덮인다.
+    const input = findInput.current;
+    if (input) { input.focus(); input.select(); }
   }, []);
   const closeFind = useCallback(() => {
     setFindOpen(false); clearPaint();

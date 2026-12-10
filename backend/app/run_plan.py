@@ -87,3 +87,17 @@ def source_dialect(fmt: str, evidence: dict | None) -> dict | None:
     if policies:
         dialect["policies"] = policies
     return dialect or None
+
+
+def basis(fmt: str, run_id: str | None, evidence: dict | None) -> dict:
+    """원본 글자를 어떤 조건으로 읽었는지(화면·작업 도구가 보인다). run_id가 없으면 문서 기본 보기(추천 기본값).
+    legacy: 그 실행에 기록이 없어 그 항목이 생기기 전 동작으로 읽은 파싱 설정."""
+    if run_id is None:
+        return {"run_id": None, "policies": {policy.key: policy.default for policy in parse_policy.policies_for(fmt) if policy.source}, "legacy": []}
+    dialect = source_dialect(fmt, evidence) or {}
+    recorded = (evidence or {}).get("policies") or {}
+    policies = dialect.get("policies") or {}
+    out = {"run_id": run_id, "policies": policies,
+           "legacy": sorted(key for key in policies if recorded.get(key) not in parse_policy.BY_KEY[key].values)}
+    out.update({key: dialect[key] for key in ("encoding", "delimiter", "hidden") if dialect.get(key)})
+    return out

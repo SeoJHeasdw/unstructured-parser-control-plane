@@ -533,6 +533,22 @@ class DocumentService:
                 self._sources.popitem(last=False)
         return doc, source
 
+    def source_text_for(self, doc_id: str, run_id: str | None = None) -> tuple[dict, SourceText, dict]:
+        """원본 글자와 읽은 조건(basis). run_id가 있으면 그 실행을 만든 조건(파싱 설정·인코딩·구분자·숨긴 칸)으로 읽고,
+        없으면 문서 기본 보기(추천 기본값)다. 이 문서의 성공 실행이 아니면 MissingRun."""
+        if run_id is None:
+            doc, source = self.source_text(doc_id)
+            return doc, source, run_plan.basis(doc["format"], None, None)
+        doc = self.get(doc_id)
+        run = self._run_for(doc_id, run_id)
+        stored = self.repo.parse_run(doc_id, run["run_id"]) or {}
+        try:
+            evidence = json.loads(stored["evidence"]) if stored.get("evidence") else None
+        except ValueError as exc:
+            raise Conflict("저장된 실행 근거를 읽을 수 없습니다.") from exc
+        _, source = self.source_text(doc_id, source_dialect(doc["format"], evidence))
+        return doc, source, run_plan.basis(doc["format"], run["run_id"], evidence)
+
     def _run_for(self, doc_id: str, run_id: str | None) -> dict:
         runs = self.repo.parse_runs(doc_id)
         if not runs:

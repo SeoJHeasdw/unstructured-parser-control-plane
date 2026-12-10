@@ -74,7 +74,8 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
   const candidate = useLoad(loadRight, active && !!right && (needsPair || sourceId === right), retry);
 
   const loadOther = useCallback((signal: AbortSignal) => getParseRun(id, sourceId, signal), [id, sourceId]);
-  const findSource = useCallback((text: string, ignoreSpaces: boolean, signal: AbortSignal) => findSourceText(id, text, ignoreSpaces, signal), [id]);
+  // 원본 찾기는 대조하는 실행(sourceId)을 만든 파싱 설정으로 읽은 원본에서 한다(실행을 바꾸면 다시 찾는다).
+  const findSource = useCallback((text: string, ignoreSpaces: boolean, signal: AbortSignal) => findSourceText(id, text, ignoreSpaces, signal, 200, sourceId || undefined), [id, sourceId]);
   const other = useLoad(loadOther, active && !!sourceId && sourceId !== left && sourceId !== right, retry);
   const sourceResult = sourceId === right ? candidate : sourceId === left ? baseline : other;
 
@@ -120,7 +121,7 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
     sourceStatus={sourceResult?.error ? errorPanel(sourceResult.error) : !sourceResult?.data ? pending : undefined}
     sourceKey={sourceId} onEvidenceSide={side => setSourceRun(side === 'left' ? left : right)}
     sourcePane={runPane(sourceResult?.data, doc)} onLocation={setLocation}
-    original={<SourceOriginal doc={doc} active={active && (mode === 'source' || runs.length < 2)} location={location} onLocation={setLocation}/>}
+    original={<SourceOriginal doc={doc} runId={sourceId} active={active && (mode === 'source' || runs.length < 2)} location={location} onLocation={setLocation}/>}
     sourceControl={<label className="reader-select">성공 실행<select value={sourceId} onChange={e => { setSourceRun(e.target.value); setLocation(undefined); }}>
       {runs.map(r => <option key={r.run_id} value={r.run_id}>{runLabel(r)}</option>)}</select></label>}
     pairControls={<div className="pair-pickers"><div>이전 실행{picker('left')}</div><div>현재 실행{picker('right')}</div></div>}
@@ -153,8 +154,9 @@ const IMAGE_MIME: Readonly<Record<string, string>> = Object.freeze({
   SVG: 'image/svg+xml',
 });
 
-function SourceOriginal({ doc, active, location, onLocation }: {
-  doc: LiveDoc; active: boolean; location?: ReviewLocation; onLocation: (location: ReviewLocation) => void;
+function SourceOriginal({ doc, runId, active, location, onLocation }: {
+  /** 원본 글자 보기(메일·HTML)를 읽을 실행. 없으면 문서 기본 보기 */
+  doc: LiveDoc; runId?: string; active: boolean; location?: ReviewLocation; onLocation: (location: ReviewLocation) => void;
 }) {
   const { id, format } = doc;
   const href = liveSourceUrl(id);
@@ -197,7 +199,7 @@ function SourceOriginal({ doc, active, location, onLocation }: {
   const renderPreview = pdf ? (expanded: boolean) => <PdfSource href={href} page={page} expanded={expanded}
       onPage={next => onLocation({ page: next, sheet: null })} pageImage={pageImage} findOnPage={findOnPage} />
     : SERVER_IMAGE.has(format) ? () => <ImageFrames id={id} name={doc.name} />
-    : TEXT_VIEW.has(format) ? () => <SourceTextView id={id} />
+    : TEXT_VIEW.has(format) ? () => <SourceTextView id={id} run={runId || undefined} />
     : data?.kind === 'sheet' ? () => <WorksheetSource key={`${data.sheet}!${data.cell}`} scope={doc.id} data={data} onLocation={onLocation} media={media} />
     : data?.kind === 'text' ? () => <TextSource {...data} />
     : imageUrl && !imageFailed ? () => <div className="compare-image-source"><img src={imageUrl} alt={doc.name} onError={() => setImageFailed(true)} /></div>

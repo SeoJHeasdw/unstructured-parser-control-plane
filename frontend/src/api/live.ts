@@ -138,13 +138,22 @@ export async function getSourcePreview(id: string, signal: AbortSignal, sheet?: 
 
 /** 파서와 별개로 읽은 원본 글자의 단위(쪽·슬라이드·시트·메일 본문 등)와 줄. 화면에 그리지 못하는 형식의 원본 보기로 쓴다. */
 export type SourceUnitInfo = { key: string; label: string; page: number | null; sheet: string | null; kind: string; note: string; chars: number };
-export type SourceTextIndex = { format: string; method: string; notes: string[]; truncated: boolean; units: SourceUnitInfo[] };
+/** 원본 글자를 읽은 조건: run_id가 있으면 그 실행을 만든 파싱 설정(legacy: 기록이 없어 그 항목이 생기기 전 동작으로 읽은 항목), 없으면 문서 기본 보기. */
+export type SourceBasis = { run_id: string | null; policies: Record<string, string>; legacy: string[]; encoding?: string; delimiter?: string; hidden?: string };
+export type SourceTextIndex = { format: string; method: string; notes: string[]; truncated: boolean; units: SourceUnitInfo[]; basis?: SourceBasis };
 export type SourceUnitLines = SourceUnitInfo & { lines: { text: string; ref: string }[] };
-export async function getSourceTextIndex(id: string, signal: AbortSignal): Promise<SourceTextIndex> {
-  return readResponse<SourceTextIndex>(await fetch(`${documentUrl(id)}/source-text`, {signal}));
+/** 원본 글자 요청의 공통 인자: 실행을 고르면 그 실행의 조건으로 읽는다. */
+function sourceTextUrl(id: string, params: Record<string, string>, run?: string) {
+  const query = new URLSearchParams(params);
+  if (run) query.set('run', run);
+  const text = query.toString();
+  return `${documentUrl(id)}/source-text${text ? `?${text}` : ''}`;
 }
-export async function getSourceUnit(id: string, unit: string, signal: AbortSignal): Promise<SourceUnitLines> {
-  const body = await readResponse<{ unit: SourceUnitLines }>(await fetch(`${documentUrl(id)}/source-text?${new URLSearchParams({ unit })}`, {signal}));
+export async function getSourceTextIndex(id: string, signal: AbortSignal, run?: string): Promise<SourceTextIndex> {
+  return readResponse<SourceTextIndex>(await fetch(sourceTextUrl(id, {}, run), {signal}));
+}
+export async function getSourceUnit(id: string, unit: string, signal: AbortSignal, run?: string): Promise<SourceUnitLines> {
+  const body = await readResponse<{ unit: SourceUnitLines }>(await fetch(sourceTextUrl(id, { unit }, run), {signal}));
   return body.unit;
 }
 /** 그림 원본 한 프레임(PNG, 서버가 EXIF 방향 적용). TIFF처럼 브라우저가 못 그리는 형식과 여러 쪽 그림 */
@@ -166,11 +175,11 @@ export async function findOnSourcePage(id: string, page: number, text: string, i
 
 /** 원본에서 찾은 줄(파서와 별개로 읽은 원본 글자). cell은 통합문서에서 처음 나온 셀. */
 export type SourceHit = { unit: string; label: string; page: number | null; sheet: string | null; ref: string; row: number | null; text: string; count: number; cell?: string };
-export type SourceFind = { hits: SourceHit[]; total: number; more: boolean; truncated: boolean; no_text_units: number; no_text_labels: string[]; method: string };
-export async function findSourceText(id: string, text: string, ignoreSpaces: boolean, signal: AbortSignal, limit = 200): Promise<SourceFind> {
-  const params = new URLSearchParams({ find: text, limit: String(limit) });
-  if (ignoreSpaces) params.set('ignore_spaces', 'true');
-  return readResponse<SourceFind>(await fetch(`${documentUrl(id)}/source-text?${params}`, {signal}));
+export type SourceFind = { hits: SourceHit[]; total: number; more: boolean; truncated: boolean; no_text_units: number; no_text_labels: string[]; method: string; basis?: SourceBasis };
+export async function findSourceText(id: string, text: string, ignoreSpaces: boolean, signal: AbortSignal, limit = 200, run?: string): Promise<SourceFind> {
+  const params: Record<string, string> = { find: text, limit: String(limit) };
+  if (ignoreSpaces) params.ignore_spaces = 'true';
+  return readResponse<SourceFind>(await fetch(sourceTextUrl(id, params, run), {signal}));
 }
 
 export type VerifySpot = {

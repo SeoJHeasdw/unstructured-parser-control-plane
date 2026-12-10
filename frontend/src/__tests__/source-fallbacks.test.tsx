@@ -34,6 +34,25 @@ describe('원문 보기 안전장치', () => {
     expect(screen.getByRole('region', { name: '메일 헤더' }).textContent).toContain('입고 메일');
   });
 
+  it('원본 글자는 대조하는 실행의 파싱 설정으로 읽고, 실행을 바꾸면 그 실행의 원본으로 다시 읽는다', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const run = new URLSearchParams(url.split('?')[1] ?? '').get('run');
+      const basis = { run_id: run, policies: { mail_body: run === 'b'.repeat(32) ? 'html' : 'plain' }, legacy: run === 'a'.repeat(32) ? ['mail_body'] : [] };
+      return url.includes('unit=')
+        ? json({ unit: { key: 'body', label: '본문', kind: 'text', note: '', lines: [{ text: run === 'b'.repeat(32) ? 'HTML 본문 글' : '텍스트 본문 글', ref: '본문 1줄' }] }, basis })
+        : json({ format: 'EML', method: '메일 원본', notes: [], truncated: false, units: [{ key: 'body', label: '본문' }], basis });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { rerender } = render(<SourceTextView id="mail" run={'a'.repeat(32)} />);
+    expect(await screen.findByText('텍스트 본문 글')).toBeTruthy();
+    expect(screen.getByLabelText('원본 글자').textContent).toContain('실행 aaaaaa의 파싱 설정으로 읽음 · 기록이 없는 mail_body는 그 항목이 생기기 전 동작으로 읽음');
+    expect(fetchMock.mock.calls.every(([url]) => new URLSearchParams(String(url).split('?')[1]).get('run') === 'a'.repeat(32))).toBe(true);
+    rerender(<SourceTextView id="mail" run={'b'.repeat(32)} />);
+    expect(await screen.findByText('HTML 본문 글')).toBeTruthy();
+    expect(screen.queryByText('텍스트 본문 글')).toBeNull(); // 다른 실행의 원본 글자가 남지 않는다
+    expect(screen.getByLabelText('원본 글자').textContent).toContain('실행 bbbbbb의 파싱 설정으로 읽음');
+  });
+
   it('텍스트 본문을 결과로 낸 메일의 HTML 본문에만 있는 글은 따로 표시한다', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('unit=')
       ? json({ unit: { key: 'alternative', label: '표시하지 않은 HTML 본문', kind: 'alternative', note: 'HTML 본문에만 있는 글', lines: [{ text: 'EQ-PUMP-P2', ref: 'HTML 본문 1.2 3줄' }] } })

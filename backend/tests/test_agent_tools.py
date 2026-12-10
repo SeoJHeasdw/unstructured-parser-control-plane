@@ -556,6 +556,26 @@ def test_source_errors_point_to_human_review(live):
     assert call(ops, "source", id="D2", page="p1", sheet="x").startswith("결과: 실패 (bad-arg)")
 
 
+
+def test_source_reads_the_run_that_read_shows(live):
+    """원본 글자는 read 가 읽는 실행(마지막 성공본)을 만든 파싱 설정으로 읽는다: 변경 전 글로 파싱한 결과를 최종본 원본과 대조하지 않는다."""
+    pytest.importorskip("docling.document_converter")
+    from tests.test_parse_policy import _word_with_hidden_changes_and_comment
+    ops = live["ops"]
+    (live["docs"] / "검토본.docx").write_bytes(_word_with_hidden_changes_and_comment())
+    call(ops, "parse", target="검토본.docx")
+    assert "'OLD-DEL-8'" in call(ops, "source", id="D1", find="OLD-DEL-8") and "없습니다" in call(ops, "source", id="D1", find="OLD-DEL-8")
+    doc_id = ops.find_doc("D1")["id"]
+    ops.api.post(f"/api/live/documents/{doc_id}/process", {"docx_changes": "original"})
+    for _ in range(300):
+        if ops.api.get(f"/api/live/documents/{doc_id}")["status"] != "processing":
+            break
+        time.sleep(0.05)
+    assert "OLD-DEL-8" in call(ops, "read", id="D1", find="OLD-DEL-8")
+    found = call(ops, "source", id="D1", find="OLD-DEL-8")
+    assert "원본에서 'OLD-DEL-8' 1곳" in found and "파싱 설정으로 읽음" in found, found
+    assert "없습니다" in call(ops, "source", id="D1", find="NEW-INS-9")
+
 def test_activity_dates_each_document_by_its_own_work(tmp_path):
     """폴더 묶음: 문서마다 서버가 그 문서를 끝낸 시각이고, 묶음 요약(parse·wait)이 전체 문서에 같은 시각을 찍지 않는다."""
     import sqlite3

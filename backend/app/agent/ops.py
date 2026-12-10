@@ -262,6 +262,16 @@ class Store:
         return result
 
 
+
+def _basis_note(basis: dict | None) -> str:
+    """원본 글자를 읽은 조건 한 줄: 어느 실행의 파싱 설정인지, 기록이 없어 그 전 동작으로 읽은 항목."""
+    if not basis or not basis.get("run_id"):
+        return " · 문서 기본 보기(추천 파싱 설정)"
+    note = f" · 실행 {basis['run_id'][:6]}의 파싱 설정으로 읽음"
+    if basis.get("legacy"):
+        note += f"(기록 없는 {', '.join(basis['legacy'])}는 그 항목이 생기기 전 동작)"
+    return note
+
 class Ops:
     def __init__(self, runtime_dir: Path, runtime_id: str | None = None, roots: list[Path] | None = None,
                  wait_seconds: float | None = None, confirm_over: int | None = None, api: Api | None = None):
@@ -285,7 +295,7 @@ class Ops:
         # 이 연결(MCP 프로세스·CLI 실행)의 표식. 호출 기록을 연결별로 묶어 본다.
         self.session = secrets.token_hex(4)
         self._touched: list[str] = []          # 이번 호출이 다룬 문서 ID(호출 기록에 남긴다)
-        self._sources: dict[str, dict] = {}   # 원본 글자(문서 ID → 단위 목록·불러온 단위). 원본은 바뀌지 않는다.
+        self._sources: dict[tuple, dict] = {}   # 원본 글자((문서 ID, 실행 ID) → 단위 목록·불러온 단위). 실행마다 읽은 조건이 다르다.
         self._spots: dict[str, tuple[str, list[dict]]] = {}  # 자동 대조 결과(문서 ID → (실행 ID, 의심 지점))
 
     # ------------------------------------------------------------------ 기반
@@ -1234,16 +1244,20 @@ class Ops:
                           *body, *tail])
 
     def _source_index(self, doc: dict) -> dict:
-        cached = self._sources.get(doc["id"])
+        """read 가 읽는 실행(마지막 성공본)을 만든 파싱 설정으로 읽은 원본 글자. 성공 실행이 없으면 문서 기본 보기."""
+        runs = self.runs(doc["id"])
+        latest = next((run for run in runs if run.get("is_latest")), runs[0] if runs else None)
+        run = latest["run_id"] if latest else None
+        cached = self._sources.get((doc["id"], run))
         if cached is None:
             try:
-                index = self.api.get(f"/api/live/documents/{doc['id']}/source-text")
+                index = self.api.get(f"/api/live/documents/{doc['id']}/source-text", run=run)
             except ApiError as exc:
                 if exc.status == 409:
                     raise ToolError("no-source", exc.detail, f"원본 글자를 직접 읽을 수 없으면 flag(id=\"D{doc['n']}\", note=\"…\")로 사람에게 원문 대조를 요청하세요.") from None
                 raise
-            cached = {"index": index, "units": {}}
-            self._sources[doc["id"]] = cached
+            cached = {"index": index, "units": {}, "run": run}
+            self._sources[(doc["id"], run)] = cached
             while len(self._sources) > 4:
                 self._sources.pop(next(iter(self._sources)))
         return cached
@@ -1251,7 +1265,7 @@ class Ops:
     def _source_unit(self, doc: dict, key: str) -> dict:
         cached = self._source_index(doc)
         if key not in cached["units"]:
-            cached["units"][key] = self.api.get(f"/api/live/documents/{doc['id']}/source-text", unit=key)["unit"]
+            cached["units"][key] = self.api.get(f"/api/live/documents/{doc['id']}/source-text", unit=key, run=cached["run"])["unit"]
         return cached["units"][key]
 
     def source(self, id: str, page=None, sheet: str = "", line=None, find: str = "") -> str:  # noqa: A002
@@ -1259,11 +1273,12 @@ class Ops:
         page, sheet, find, start = as_int(page), as_text(sheet), as_text(find), as_int(line)
         if sum(bool(key) for key in (page, sheet, find)) > 1:
             raise ToolError("bad-arg", "page, sheet, find 중 하나만 선택하세요.")
-        index = self._source_index(doc)["index"]
+        cached = self._source_index(doc)
+        index = cached["index"]
         units = index["units"]
-        method = index.get("method", "원본")
+        method = index.get("method", "원본") + _basis_note(index.get("basis"))
         if find:
-            hits = self.api.get(f"/api/live/documents/{doc['id']}/source-text", find=find)["hits"]
+            hits = self.api.get(f"/api/live/documents/{doc['id']}/source-text", find=find, run=cached["run"])["hits"]
             if not hits:
                 return f"결과: D{doc['n']} 원본에 '{find}'가 없습니다 — {method}\n다음: 결과에만 있다면 파서가 만든 글(OCR·보충 등)인지 read 로 확인하세요."
             out = [f"결과: D{doc['n']} 원본에서 '{find}' {len(hits)}곳" + (" (앞 50곳)" if len(hits) >= 50 else "") + f" — {method}",

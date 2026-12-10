@@ -2,7 +2,8 @@ import { Component, useContext, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ErrorInfo, FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { ArrowDownToLine, ArrowLeft, ArrowRight, Eye, EyeOff, ExternalLink, FileText, Highlighter, Maximize2, MoveHorizontal, RotateCcw, Shapes } from 'lucide-react';
 import { getSourceImage, getSourceTextIndex, getSourceUnit } from '../api/live';
-import type { CellLook, PageFind, SourcePreview, SourceUnitLines, TextRun } from '../api/live';
+import type { CellLook, PageFind, SourceBasis, SourcePreview, SourceUnitLines, TextRun } from '../api/live';
+import { sourceBasisNote } from './sourceBasis';
 import { OriginalFind, type OriginalFindState } from './originalFind';
 import type { FindQuery } from './textSearch';
 import { Modal } from '../ui';
@@ -386,31 +387,34 @@ export class SourceErrorBoundary extends Component<{ children: ReactNode }, { fa
 const UNIT_KIND: Record<string, string> = { hidden: '숨김', scan: '글자 층 없음', garbled: '글자 깨짐', empty: '빈 단위', hidden_text: '숨은 글자 층', chart: '차트', alternative: '결과에 없는 HTML 본문' };
 const TEXT_VIEW_LINES = 3000;
 
-/** 화면에 그리지 못하는 형식(메일·HTML 등)의 원본 보기: 서버가 파서와 별개로 읽은 원본 글자를 단위별로 보인다. */
-export function SourceTextView({ id }: { id: string }) {
-  const [state, setState] = useState<{ units: SourceUnitLines[]; method: string; notes: string[]; cut: boolean; error?: string; done: boolean }>(
+/** 화면에 그리지 못하는 형식(메일·HTML 등)의 원본 보기: 서버가 파서와 별개로 읽은 원본 글자를 단위별로 보인다.
+ * run: 대조하는 실행. 그 실행을 만든 파싱 설정(예: 메일 본문 텍스트·HTML)으로 읽는다. */
+export function SourceTextView({ id, run }: { id: string; run?: string }) {
+  const [state, setState] = useState<{ units: SourceUnitLines[]; method: string; notes: string[]; cut: boolean; basis?: SourceBasis; error?: string; done: boolean }>(
     { units: [], method: '', notes: [], cut: false, done: false });
   useEffect(() => {
     const controller = new AbortController();
+    setState({ units: [], method: '', notes: [], cut: false, done: false });
     (async () => {
-      const index = await getSourceTextIndex(id, controller.signal);
+      const index = await getSourceTextIndex(id, controller.signal, run);
       const units: SourceUnitLines[] = [];
       let lines = 0;
       for (const info of index.units) {
         if (lines >= TEXT_VIEW_LINES) break;
-        const unit = await getSourceUnit(id, info.key, controller.signal);
+        const unit = await getSourceUnit(id, info.key, controller.signal, run);
         units.push({ ...unit, lines: unit.lines.slice(0, TEXT_VIEW_LINES - lines) });
         lines += unit.lines.length;
-        if (!controller.signal.aborted) setState({ units: [...units], method: index.method, notes: index.notes, cut: index.truncated, done: false });
+        if (!controller.signal.aborted) setState({ units: [...units], method: index.method, notes: index.notes, cut: index.truncated, basis: index.basis, done: false });
       }
-      if (!controller.signal.aborted) setState({ units, method: index.method, notes: index.notes, cut: index.truncated || lines > TEXT_VIEW_LINES, done: true });
+      if (!controller.signal.aborted) setState({ units, method: index.method, notes: index.notes, cut: index.truncated || lines > TEXT_VIEW_LINES, basis: index.basis, done: true });
     })().catch(reason => {
       if (!controller.signal.aborted) setState(previous => ({ ...previous, done: true, error: reason instanceof Error ? reason.message : '원본 글자를 읽지 못했어요.' }));
     });
     return () => controller.abort();
-  }, [id]);
+  }, [id, run]);
+  const basis = sourceBasisNote(state.basis);
   return <div className="compare-paper source-text-view" aria-label="원본 글자">
-    <p className="source-text-note">원본 글자 · {state.method || '파서와 별개로 읽음'} · 서식·배치는 보이지 않습니다. 정확한 모양은 원본 다운로드로 확인하세요.</p>
+    <p className="source-text-note">원본 글자 · {state.method || '파서와 별개로 읽음'}{basis && ` · ${basis}`} · 서식·배치는 보이지 않습니다. 정확한 모양은 원본 다운로드로 확인하세요.</p>
     {state.error && <p role="alert">{state.error}</p>}
     {!state.done && !state.units.length && !state.error && <p role="status">원본 글자를 읽는 중…</p>}
     {state.units.map(unit => <section key={unit.key} className={`source-text-unit is-${unit.kind}`} aria-label={unit.label}>

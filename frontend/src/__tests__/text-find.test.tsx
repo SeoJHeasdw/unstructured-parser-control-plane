@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
 import { alignHits, domMatches, findLines, findRanges } from '../compare/textSearch';
@@ -108,6 +108,7 @@ describe('원문 대조 텍스트 찾기', () => {
     await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy(), { timeout: 10_000 });
     const request = fetchMock.mock.calls.map(([url]) => String(url)).find(url => url.includes('/source-text?'));
     expect(new URLSearchParams(request!.split('?')[1]).get('find')).toBe('보관 온도');
+    expect(new URLSearchParams(request!.split('?')[1]).get('run')).toBe(RUN); // 대조하는 실행의 파싱 설정으로 읽은 원본에서 찾는다
     expect(litLines()).toEqual(['5']);
     expect(document.querySelector('.source-line.is-evidence mark.find-hit')?.textContent).toBe('보관 온도');
     expect(iframePage()).toBeUndefined(); // 브라우저 PDF 뷰어는 쪽 안을 칠할 수 없어 쪽 그림으로 바꾼다
@@ -190,6 +191,26 @@ describe('원문 대조 텍스트 찾기: 원문 위치가 없는 형식', () =>
     await waitFor(() => expect(within(originals).getByText('1 / 2곳')).toBeTruthy(), { timeout: 10_000 });
     expect(litLines()).toEqual(['5']);
   }, 30_000);
+});
+
+describe('찾기 칸 입력', () => {
+  it('찾기를 연 직후 친 글자가 다음 프레임에 골라져 덮이지 않는다', async () => {
+    const user = userEvent.setup();
+    serve('text');
+    history.replaceState(null, '', `/?view=live&doc=${pdfDoc.id}&review=source`);
+    render(<App />);
+    await screen.findByRole('region', { name: '확인할 곳' });
+    await screen.findAllByText('줄 1');
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    fireEvent.keyDown(document, { key: 'f', ctrlKey: true });
+    const input = within(await screen.findByRole('search', { name: '텍스트 찾기' })).getByLabelText<HTMLInputElement>('찾을 글자');
+    expect(document.activeElement).toBe(input); // 그리자마자 칸에 있다
+    await user.type(input, '보관 ', { skipClick: true });
+    act(() => { frames.splice(0).forEach(callback => callback(0)); }); // 느린 화면: 입력 중에 다음 프레임이 온다
+    await user.type(input, '온도', { skipClick: true });
+    expect(input.value).toBe('보관 온도');
+  });
 });
 
 describe('상단 경로', () => {
