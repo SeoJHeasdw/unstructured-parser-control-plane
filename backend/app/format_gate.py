@@ -1,24 +1,22 @@
 """파싱 전 형식 확인: 확장자가 아니라 파일 내용으로 DRM·암호·형식 불일치를 먼저 가려낸다.
 
-DRM 제품 서명은 공개 자료로 확정할 수 없어 내장하지 않는다. 실제 머리말을 DOCOPS_DRM_SIGNATURES로 등록한다.
+내용 서명·DRM 머리말 판독은 app/format_readers/signature.py, OOXML 본문 부분은 app/format_readers/ooxml.py가 한다.
 """
 from collections import Counter
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
-import re
 import zipfile
-import xml.etree.ElementTree as ET
 
 from app.formats import IMAGE_FORMATS, TEXT_FORMATS, raster_format
 from app.text_encoding import text_sample
 
-from app.cfb import SIGNATURE as CFB_SIGNATURE, CfbError, CompoundFile
-from app.structure import sniff
+from app.cfb import CfbError, CompoundFile
+from app.format_readers.ooxml import main_part
+from app.format_readers.signature import DrmSignature, match_signature, sniff
 
 OOXML_KIND = {"DOCX": "docx", "DOCM": "docx", "XLSX": "xlsx", "XLSM": "xlsx", "PPTX": "pptx", "PPTM": "pptx"}
 _FOLDER_KIND = {"word": "docx", "xl": "xlsx", "ppt": "pptx"}
-_FALLBACK_MAIN = {"word/document.xml": "docx", "xl/workbook.xml": "xlsx", "ppt/presentation.xml": "pptx"}
 LABEL = {
     "zip": "일반 ZIP 압축", "cfb": "OLE 복합 문서", "pdf": "PDF", "image": "이미지", "text": "텍스트", "html": "HTML",
     "xml": "XML", "mime": "메일·웹 보관 파일(MIME, EML·MHT)", "docx": "Word(DOCX)", "xlsx": "Excel(XLSX)", "pptx": "PowerPoint(PPTX)",
@@ -27,48 +25,6 @@ LABEL = {
 }
 ENTROPY_SUSPECT = 7.5  # bits/byte. 압축·암호문은 8에 가깝고 일반 문서 이진은 대개 이보다 낮다.
 _SAMPLE = 64 * 1024
-
-
-@dataclass(frozen=True)
-class DrmSignature:
-    label: str
-    kind: str  # "hex" | "ascii"
-    pattern: bytes
-
-
-def parse_signatures(raw: str | None) -> tuple[DrmSignature, ...]:
-    """'이름=hex:…; 이름=ascii:…' 형식."""
-    result = []
-    for item in (raw or "").split(";"):
-        item = item.strip()
-        if not item:
-            continue
-        label, sep, spec = item.partition("=")
-        kind, sep2, value = spec.strip().partition(":")
-        label, kind = label.strip(), kind.strip().lower()
-        if not sep or not sep2 or not label or not value:
-            raise ValueError(f"DRM 서명 항목 형식이 잘못되었습니다: {item!r} (예: 제품=hex:0A0B 또는 제품=ascii:TAG)")
-        if kind == "hex":
-            cleaned = re.sub(r"[\s:-]", "", value)
-            if not re.fullmatch(r"(?:[0-9A-Fa-f]{2}){2,64}", cleaned):
-                raise ValueError(f"DRM 서명 hex 값은 2~64바이트여야 합니다: {item!r}")
-            result.append(DrmSignature(label, "hex", bytes.fromhex(cleaned)))
-        elif kind == "ascii":
-            if len(value) < 3:
-                raise ValueError(f"DRM 서명 ascii 값은 3글자 이상이어야 합니다: {item!r}")
-            result.append(DrmSignature(label, "ascii", value.encode("utf-8")))
-        else:
-            raise ValueError(f"DRM 서명 종류는 hex 또는 ascii입니다: {item!r}")
-    return tuple(result)
-
-
-def match_signature(head: bytes, signatures: tuple[DrmSignature, ...]) -> str | None:
-    for signature in signatures:
-        if signature.kind == "hex" and head.startswith(signature.pattern):
-            return signature.label
-        if signature.kind == "ascii" and signature.pattern in head[:4096]:
-            return signature.label
-    return None
 
 
 def entropy(data: bytes) -> float:
@@ -89,23 +45,6 @@ class GateResult:
     @property
     def passed(self) -> bool:
         return self.code is None
-
-
-def main_part(archive: zipfile.ZipFile, names: set[str]) -> str | None:
-    """패키지 관계(_rels/.rels)가 가리키는 본문 부분. 이름이 word/document.xml이 아닐 수 있다."""
-    if "_rels/.rels" in names:
-        info = archive.getinfo("_rels/.rels")
-        if not info.flag_bits & 1 and info.file_size <= 1024 * 1024:
-            try:
-                root = ET.fromstring(archive.read(info))
-            except ET.ParseError:
-                root = ()
-            for rel in root:
-                if rel.get("Type", "").endswith("/officeDocument") and rel.get("TargetMode") != "External":
-                    part = rel.get("Target", "").lstrip("/")
-                    if part in names:
-                        return part
-    return next((part for part in _FALLBACK_MAIN if part in names), None)
 
 
 def _header_evidence(head: bytes) -> dict:

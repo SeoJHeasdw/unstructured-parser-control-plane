@@ -2,7 +2,7 @@
 import zipfile
 
 from app.adapters.pptx_notes import _rels, _xml
-from app.format_gate import main_part
+from app.format_readers.ooxml import main_part
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 MAX_COMMENTS = 2000

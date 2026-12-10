@@ -3,44 +3,29 @@
 한계(현재): 스타일에서 상속한 글자색·테마 색은 보지 않는다(직접 서식만). 머리말·꼬리말·각주의 그림은 세지 않는다.
 PPTX는 배경색을 알 수 없어 저대비 판정을 하지 않는다.
 """
+from __future__ import annotations
+
 import base64
 import binascii
 import posixpath
 import re
+from typing import TYPE_CHECKING
 import xml.etree.ElementTree as ET
 import zipfile
 from urllib.parse import unquote_to_bytes
 
-from app.fidelity.pictures import PictureOcr
 from app.fidelity.prepare import WordFonts, font_slots
-from app.format_gate import main_part
+from app.format_readers.ooxml import MAX_PART, anchor_cell, main_part, q, read_part, read_rels, read_xml, rich_text, typed_target
 from app.parse_policy import chosen
-from app.textnorm import (LOW_CONTRAST, SYMBOL_PLACEHOLDER, contrast_ratio, is_symbol_font, map_drawing_run, map_symbol_font_text,
+from app.textnorm import (LOW_CONTRAST, SYMBOL_PLACEHOLDER, contrast_ratio, is_symbol_font, map_symbol_font_text,
                           map_word_text, parse_hex_color, special_counts, symbol_field, symbol_field_text, symbol_font_char, to_script)
 
-NS = {
-    "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
-    "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
-    "mc": "http://schemas.openxmlformats.org/markup-compatibility/2006",
-    "v": "urn:schemas-microsoft-com:vml",
-    "wpg": "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
-    "asvg": "http://schemas.microsoft.com/office/drawing/2016/SVG/main",
-    "x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
-    "xdr": "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing",
-    "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
-    "pr": "http://schemas.openxmlformats.org/package/2006/relationships",
-}
-
-
-def q(prefix: str, local: str) -> str:
-    return f"{{{NS[prefix]}}}{local}"
-
+if TYPE_CHECKING:
+    from app.fidelity.pictures import PictureOcr
 
 EXAMPLES = 50
 RASTER = {"png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "jfif", "webp"}
 METAFILE = {"emf", "wmf", "emz", "wmz"}
-MAX_PART = 64 * 1024 * 1024
 
 
 class Inventory:
@@ -109,56 +94,6 @@ class Inventory:
 
 
 # ---------------------------------------------------------------- 공통
-
-def _xml(data: bytes) -> ET.Element | None:
-    # OOXML 부분에는 DTD가 없다. DTD·엔터티 선언이 있으면 읽지 않는다(엔터티 확장 공격 방지).
-    if b"<!DOCTYPE" in data[:4096] or b"<!ENTITY" in data:
-        return None
-    try:
-        return ET.fromstring(data)
-    except ET.ParseError:
-        return None
-
-
-def _part(archive: zipfile.ZipFile, name: str, inv: Inventory | None = None) -> ET.Element | None:
-    try:
-        info = archive.getinfo(name)
-    except KeyError:
-        return None
-    if info.file_size > MAX_PART:
-        if inv is not None:
-            inv.notes.append(f"{name}: 크기 제한으로 점검 생략")
-        return None
-    root = _xml(archive.read(info))
-    if root is None and inv is not None:
-        inv.notes.append(f"{name}: XML을 읽을 수 없어 점검 생략")
-    return root
-
-
-def _rels(archive: zipfile.ZipFile, part: str) -> dict[str, str]:
-    folder, base = posixpath.split(part)
-    root = _part(archive, posixpath.join(folder, "_rels", base + ".rels"))
-    result = {}
-    if root is None:
-        return result
-    for rel in root.iter(q("pr", "Relationship")):
-        target = rel.get("Target", "")
-        if rel.get("TargetMode") == "External":
-            continue
-        result[rel.get("Id", "")] = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
-    return result
-
-
-def _typed_target(archive: zipfile.ZipFile, part: str, kind: str) -> str | None:
-    """관계 종류(…/footnotes 등)로 찾은 내부 부분 경로."""
-    folder, base = posixpath.split(part)
-    root = _part(archive, posixpath.join(folder, "_rels", base + ".rels"))
-    for rel in root.iter(q("pr", "Relationship")) if root is not None else ():
-        if rel.get("Type", "").rsplit("/", 1)[-1] == kind and rel.get("TargetMode") != "External":
-            target = rel.get("Target", "")
-            return target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
-    return None
-
 
 def _picture_bytes(inv, archive, name, limit):
     if archive is None:
@@ -249,7 +184,7 @@ def read_svg_picture(inv, archive, name, data, location, ctx, depth=0):
             inv.notes.append("일부 SVG 그림은 크기·중첩 한도 또는 원본 참조를 확인해야 합니다.")
         return
     inv.media_visits += 1
-    root = _xml(re.sub(rb"<!DOCTYPE[^>\[]*>", b"", data))
+    root = read_xml(re.sub(rb"<!DOCTYPE[^>\[]*>", b"", data))
     if root is None or root.tag.rsplit("}", 1)[-1] != "svg":
         inv.notes.append(f"{location}: SVG를 읽을 수 없습니다.")
         return
@@ -343,7 +278,7 @@ def _shd(props: ET.Element | None) -> str | None:
 class _Docx:
     def __init__(self, archive: zipfile.ZipFile, inv: Inventory, part: str):
         self.archive, self.inv = archive, inv
-        self.rels = _rels(archive, part)
+        self.rels = read_rels(archive, part)
         self.fonts = WordFonts.of(archive, MAX_PART)
         self.paragraphs = self.tables = 0
         self.crops: dict | None = None
@@ -571,7 +506,7 @@ class _Docx:
 
 def _probe_docx(archive: zipfile.ZipFile, inv: Inventory) -> None:
     part = main_part(archive, set(archive.namelist())) or "word/document.xml"
-    root = _part(archive, part, inv)
+    root = read_part(archive, part, inv.notes)
     if root is None:
         return
     body = root.find(q("w", "body"))
@@ -585,7 +520,7 @@ def _probe_docx(archive: zipfile.ZipFile, inv: Inventory) -> None:
                 if not target or target in visited:
                     continue
                 visited.add(target)
-                section = _part(archive, target, inv)
+                section = read_part(archive, target, inv.notes)
                 if section is not None:
                     prefix = f"{label} {posixpath.basename(target)} "
                     _Docx(archive, inv, target).walk(section, {"prefix": prefix, "section": label})
@@ -594,8 +529,8 @@ def _probe_docx(archive: zipfile.ZipFile, inv: Inventory) -> None:
             numbers: dict[str, int] = {}
             for ref in body.iter(q("w", f"{kind}Reference")):
                 numbers.setdefault(ref.get(q("w", "id")) or "", len(numbers) + 1)
-            target = _typed_target(archive, part, f"{kind}s")
-            notes = _part(archive, target, inv) if numbers and target else None
+            target = typed_target(archive, part, f"{kind}s")
+            notes = read_part(archive, target, inv.notes) if numbers and target else None
             for note in notes.findall(q("w", kind)) if notes is not None else ():
                 number = numbers.get(note.get(q("w", "id")) or "")
                 if number is None or note.get(q("w", "type")) in ("separator", "continuationSeparator", "continuationNotice"):
@@ -615,49 +550,8 @@ def _col_letters(index: int) -> str:
     return letters
 
 
-def _rich(inv: Inventory, node: ET.Element, ns: str) -> tuple[str, list[dict]]:
-    """서식 문자열(<si>, <is>, <a:p>)을 의도된 표기로 읽는다. (글자, 첨자 평탄화 예시)"""
-    run_tag, text_tag = (q("x", "r"), q("x", "t")) if ns == "x" else (q("a", "r"), q("a", "t"))
-    runs = node.findall(run_tag)
-    if not runs:
-        return "".join(t.text or "" for t in node.findall(text_tag)), []
-    out, flattened = [], []
-    for run in runs:
-        text = "".join(t.text or "" for t in run.findall(text_tag))
-        script, font, latin_font = None, None, None
-        if ns == "x":
-            props = run.find(q("x", "rPr"))
-            if props is not None:
-                align = props.find(q("x", "vertAlign"))
-                if align is not None and align.get("val") in ("superscript", "subscript"):
-                    script = "sup" if align.get("val") == "superscript" else "sub"
-                font_el = props.find(q("x", "rFont"))
-                font = font_el.get("val") if font_el is not None else None
-        else:
-            props = run.find(q("a", "rPr"))
-            if props is not None:
-                baseline = props.get("baseline", "0")
-                if baseline.lstrip("-").isdigit() and int(baseline):
-                    script = "sup" if int(baseline) > 0 else "sub"
-                latin, sym = props.find(q("a", "latin")), props.find(q("a", "sym"))
-                latin_font = latin.get("typeface") if latin is not None else None
-                font = sym.get("typeface") if sym is not None else None
-        text, mapped, unmapped = (map_drawing_run(latin_font, font, text) if ns != "x" else map_symbol_font_text(font, text))
-        inv.symbol_font["converted"] += mapped
-        inv.symbol_font["unmapped"] += unmapped
-        if script and text.strip():
-            converted = to_script(text, script)
-            if converted is not None:
-                inv.scripts["converted"] += 1
-                text = converted
-            else:
-                flattened.append({"kind": script, "text": text, "context": "".join(t[-12:] for t in out[-12:])[-12:]})
-        out.append(text)
-    return "".join(out), flattened
-
-
 def _styles(archive: zipfile.ZipFile, inv: Inventory, part: str) -> list[tuple[str | None, str | None]]:
-    root = _part(archive, part, inv)
+    root = read_part(archive, part, inv.notes)
     if root is None:
         return []
     fonts = []
@@ -692,15 +586,15 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, policies: dict | None 
     except UnicodeDecodeError:
         symbol_styles = {}
     book = main_part(archive, names) or "xl/workbook.xml"
-    workbook = _part(archive, book, inv)
+    workbook = read_part(archive, book, inv.notes)
     if workbook is None:
         return
-    wb_rels = _rels(archive, book)
+    wb_rels = read_rels(archive, book)
     shared_part = next((target for target in wb_rels.values() if posixpath.basename(target).lower().startswith("sharedstrings")), "xl/sharedStrings.xml")
     shared: list[tuple[str, list[dict]]] = []
-    sst = _part(archive, shared_part, inv)
+    sst = read_part(archive, shared_part, inv.notes)
     if sst is not None:
-        shared = [_rich(inv, si, "x") for si in sst.findall(q("x", "si"))]
+        shared = [rich_text(si, "x", inv.symbol_font, inv.scripts) for si in sst.findall(q("x", "si"))]
     styles = _styles(archive, inv, next((target for target in wb_rels.values() if posixpath.basename(target).lower() == "styles.xml"), "xl/styles.xml"))
     for sheet in workbook.iter(q("x", "sheet")):
         name = sheet.get("name", "?")
@@ -709,7 +603,7 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, policies: dict | None 
             if not keep_concealed:
                 continue
         path = wb_rels.get(sheet.get(q("r", "id")) or "")
-        root = _part(archive, path, inv) if path else None
+        root = read_part(archive, path, inv.notes) if path else None
         if root is None:
             continue
         values: dict[str, str] = {}
@@ -754,7 +648,7 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, policies: dict | None 
             elif kind == "inlineStr":
                 node = c.find(q("x", "is"))
                 if node is not None:
-                    text, flattened = _rich(inv, node, "x")
+                    text, flattened = rich_text(node, "x", inv.symbol_font, inv.scripts)
             elif kind == "str":
                 v = c.find(q("x", "v"))
                 text = (v.text or "") if v is not None else ""
@@ -798,7 +692,7 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, policies: dict | None 
                 cols = _col_index(match.group(3)) - _col_index(match.group(1)) + 1
                 rows = int(match.group(4)) - int(match.group(2)) + 1
                 inv.merged.append({"location": f"{name}!{ref}", "rows": rows, "cols": cols, "value": values.get(first, "")[:120]})
-        sheet_rels = _rels(archive, path)
+        sheet_rels = read_rels(archive, path)
         drawing = root.find(q("x", "drawing"))
         if drawing is not None and sheet_rels.get(drawing.get(q("r", "id")) or ""):
             _probe_drawing(archive, inv, sheet_rels[drawing.get(q("r", "id"))], name, (skip_rows, skip_cols))
@@ -811,29 +705,18 @@ def _col_index(letters: str) -> int:
     return value - 1
 
 
-def _marker(anchor: ET.Element, tag: str) -> tuple[int, int] | None:
-    node = anchor.find(q("xdr", tag))
-    if node is None:
-        return None
-    try:
-        col, row = int(node.findtext(q("xdr", "col"), "0")), int(node.findtext(q("xdr", "row"), "0"))
-        return (col, row) if 0 <= col < 16384 and 0 <= row < 1048576 else None
-    except ValueError:
-        return None
-
-
 def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: str,
                    skip: tuple[set[int], set[int]] = (set(), set())) -> None:
-    root = _part(archive, part, inv)
+    root = read_part(archive, part, inv.notes)
     if root is None:
         return
-    rels = _rels(archive, part)
+    rels = read_rels(archive, part)
     crops = _crops(root)
     for anchor in root:
-        start = _marker(anchor, "from")
+        start = anchor_cell(anchor, "from")
         if start and (start[1] + 1 in skip[0] or start[0] + 1 in skip[1]):
             continue  # 결과에서 뺀 숨긴 행·열에 놓인 도형
-        end = _marker(anchor, "to") or start
+        end = anchor_cell(anchor, "to") or start
         if start:
             area = f"{_col_letters(start[0])}{start[1] + 1}" + (f":{_col_letters(end[0])}{end[1] + 1}" if end != start else "")
         else:
@@ -852,7 +735,7 @@ def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: s
                     body = child.find(q("xdr", "txBody"))
                     lines = []
                     for paragraph in (body.findall(q("a", "p")) if body is not None else []):
-                        text, flattened = _rich(inv, paragraph, "a")
+                        text, flattened = rich_text(paragraph, "a", inv.symbol_font, inv.scripts)
                         for entry in flattened:
                             inv.scripts["flattened"] += 1
                             inv.example(inv.scripts, {**entry, "location": location})
@@ -881,8 +764,8 @@ def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: s
 
 def _probe_pptx(archive: zipfile.ZipFile, inv: Inventory) -> None:
     main = main_part(archive, set(archive.namelist())) or "ppt/presentation.xml"
-    presentation = _part(archive, main, inv)
-    rels = _rels(archive, main)
+    presentation = read_part(archive, main, inv.notes)
+    rels = read_rels(archive, main)
     ordered = presentation.find(q("p", "sldIdLst")) if presentation is not None else None
     if ordered is not None:
         slides = [rels.get(slide.get(q("r", "id"))) for slide in ordered.findall(q("p", "sldId"))]
@@ -893,14 +776,14 @@ def _probe_pptx(archive: zipfile.ZipFile, inv: Inventory) -> None:
         if not slide:
             inv.notes.append(f"슬라이드 {number}의 원본 참조를 찾을 수 없습니다.")
             continue
-        root = _part(archive, slide, inv)
+        root = read_part(archive, slide, inv.notes)
         crops = _crops(root)
         if root is None:
             continue
         location = f"슬라이드 {number}"
-        rels = _rels(archive, slide)
+        rels = read_rels(archive, slide)
         for paragraph in root.iter(q("a", "p")):
-            text, flattened = _rich(inv, paragraph, "a")
+            text, flattened = rich_text(paragraph, "a", inv.symbol_font, inv.scripts)
             for entry in flattened:
                 inv.scripts["flattened"] += 1
                 inv.example(inv.scripts, {**entry, "location": location})

@@ -4,7 +4,7 @@ import logging
 import math
 import os
 import re
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path
 import zipfile
 
 from app.adapters.base import ParsedDocument, ParserError
@@ -17,6 +17,7 @@ from app.ocr_model import THINKING_ONLY
 from app.adapters.docling_locations import markdown_locations, markdown_parts, sheet_of
 from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
 from app.adapters.table_spans import blank_column_spans, drop_hidden, leading_titles, place_cell_texts, replace_cell_texts
+from app.format_readers.ooxml import MAX_ENTRIES, check_archive
 from app.xlsx_controls import PICTURE_MARKS, cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
 from app.xlsx_layout import DEFAULT_HIDDEN_POLICY, HIDDEN_POLICIES, concealed_sheets, describe_ranges, read_layouts
 from app.adapters.docx_comments import comment_lines, docx_comments
@@ -31,7 +32,6 @@ RENDER_SCALE = 200 / 72  # 글자 층이 없는 쪽을 OCR 모델에 보낼 때�
 PICTURE_SHARE = 0.10  # 디지털 쪽에서 이 비율 이상을 차지하는 그림만 OCR한다(로고·아이콘 제외)
 MAX_PICTURES = 40     # 문서 하나에서 OCR할 그림 수 상한(처리 시간)
 PICTURE_LABEL = "[그림 속 글자]"
-MAX_OFFICE_ENTRIES = 10_000
 # 워크시트 형식. XLSM(매크로 사용 통합문서)도 본문은 XLSX와 같은 SpreadsheetML이라 같은 Docling 경로로 읽는다.
 WORKBOOKS = {"XLSX", "XLSM"}
 CONTROLS_NOTE = "체크박스·옵션 단추 {count}개의 선택 상태를 칸 글자로 넣었습니다(☑ 선택 · ☐ 선택 안 함, 옵션 단추는 ◉ · ○). 파서 결과에는 없던 글자입니다."
@@ -293,29 +293,9 @@ class DoclingAdapter:
         self._pdf_converter = None
         self._pdf_models = None
 
-    def check_office_archive(self, path: Path) -> None:
-        # Modern Office documents are ZIP containers. Avoid feeding obviously unsafe
-        # or oversized archives to a parser. This is not an antivirus scanner.
-        try:
-            with zipfile.ZipFile(path) as archive:
-                entries = archive.infolist()
-                if len(entries) > MAX_OFFICE_ENTRIES or sum(e.file_size for e in entries) > 250 * 1024 * 1024:
-                    raise ParserError("문서 내부 항목 또는 압축 해제 크기가 제한을 초과했습니다.", code="limit_exceeded")
-                seen = set()
-                for entry in entries:
-                    name = entry.filename.replace("\\", "/")
-                    parts = PurePosixPath(name)
-                    if parts in seen or PureWindowsPath(name).drive or parts.is_absolute() or ".." in parts.parts or entry.flag_bits & 1:
-                        raise ParserError("암호화되었거나 안전하지 않은 내부 경로가 있어 처리할 수 없습니다.", code="unsafe_archive")
-                    seen.add(parts)
-                    if entry.file_size > 5_000_000 and entry.file_size > max(1, entry.compress_size) * 1000:
-                        raise ParserError("문서 내부 압축 비율이 제한을 초과했습니다.", code="limit_exceeded")
-        except (zipfile.BadZipFile, OSError) as exc:
-            raise ParserError("Office 문서 형식을 확인할 수 없거나 파일이 손상되었습니다.", code="format_unrecognized") from exc
-
     def _convert(self, converter, path, extension):
         # Docling counts each Excel sheet and each slide as a page. Each is already an Office ZIP part.
-        page_limit = MAX_OFFICE_ENTRIES if extension in WORKBOOKS else MAX_SLIDES if extension == "PPTX" else MAX_PDF_PAGES
+        page_limit = MAX_ENTRIES if extension in WORKBOOKS else MAX_SLIDES if extension == "PPTX" else MAX_PDF_PAGES
         if extension == "PPTX":
             with zipfile.ZipFile(path) as archive:
                 count = len(slide_parts(archive))
@@ -495,7 +475,7 @@ class DoclingAdapter:
         except importlib.metadata.PackageNotFoundError:
             version = "unknown"
         if extension in OFFICE:
-            self.check_office_archive(path)
+            check_archive(path)
         if extension == "PDF":
             if not self.settings.docling_artifacts or not self.settings.docling_artifacts.is_dir():
                 raise ParserError("오프라인 Docling 모델 경로가 없습니다. 미리 준비된 모델 경로를 설정해 주세요.", code="parser_unavailable")

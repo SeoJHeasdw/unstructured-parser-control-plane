@@ -8,7 +8,7 @@ import posixpath
 import re
 import zipfile
 
-from app.fidelity.probe import _part, _rels, q
+from app.format_readers.ooxml import q, read_part, read_rels
 
 C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -101,19 +101,19 @@ def _title(root) -> str:
 
 def _hosts(archive: zipfile.ZipFile) -> dict[str, str]:
     """차트 부분 → 그 차트가 놓인 시트(차트 시트 포함) 이름."""
-    workbook = _part(archive, "xl/workbook.xml")
+    workbook = read_part(archive, "xl/workbook.xml")
     if workbook is None:
         return {}
-    rels = _rels(archive, "xl/workbook.xml")
+    rels = read_rels(archive, "xl/workbook.xml")
     hosts: dict[str, str] = {}
     for sheet in workbook.iter(q("x", "sheet")):
         part = rels.get(sheet.get(q("r", "id")) or "")
         if not part:
             continue
-        for target in _rels(archive, part).values():
+        for target in read_rels(archive, part).values():
             if "/drawings/" not in f"/{target}":
                 continue
-            for chart in _rels(archive, target).values():
+            for chart in read_rels(archive, target).values():
                 if "/charts/" in f"/{chart}":
                     hosts.setdefault(chart, sheet.get("name") or "")
     return hosts
@@ -127,7 +127,7 @@ def read_charts(path) -> list[dict]:
                        key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)))[:MAX_CHARTS]
         hosts = _hosts(archive) if names else {}
         for name in names:
-            root = _part(archive, name)
+            root = read_part(archive, name)
             if root is None:
                 continue
             series = []

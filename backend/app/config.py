@@ -4,7 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 
-from app.format_gate import DrmSignature, parse_signatures
+from app.format_readers.signature import DrmSignature, parse_signatures
 from app.llm import ModelConnection, load_connections
 from app.netenv import normalize_no_proxy
 

@@ -7,7 +7,7 @@ import posixpath
 import zipfile
 import xml.etree.ElementTree as ET
 
-from app.format_gate import main_part
+from app.format_readers.ooxml import main_part
 
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"

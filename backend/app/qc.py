@@ -15,7 +15,8 @@ RULE_VERSION = "verify-2026.11.28"
 _RULE_MODULES = ("qc.py", "verify.py", "source_text.py", "pdf_layers.py", "pdf_forms.py", "pptx_layers.py", "xlsx_charts.py", "xlsx_controls.py",
                  "xlsx_layout.py", "xlsx_format.py", "textnorm.py", "text_encoding.py", "formats.py", "msg.py", "cfb.py", "parse_policy.py",
                  "adapters/text.py", "adapters/eml.py", "adapters/html.py", "adapters/table_spans.py",
-                 "fidelity/probe.py", "fidelity/prepare.py", "fidelity/report.py", "format_gate.py")
+                 "fidelity/probe.py", "fidelity/prepare.py", "fidelity/report.py", "format_gate.py",
+                 "format_readers/ooxml.py", "format_readers/signature.py")
 _RULE_PACKAGES = ("pypdfium2", "openpyxl", "docling")
 _rule_key: str | None = None
 

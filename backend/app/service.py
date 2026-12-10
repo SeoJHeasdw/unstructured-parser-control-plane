@@ -28,6 +28,7 @@ from app.fidelity import OOXML_FORMATS, assess, prepare_copy, prepared_copy_path
 from app.fidelity.reveal import reveal_copy
 from app.filelock import try_lock, unlock
 from app.format_gate import check as check_format
+from app.format_readers.ooxml import check_archive
 from app.formats import IMAGE_FORMATS
 from app.repository import DocumentRepository, now
 from app.source_preview import worksheet_preview
@@ -467,7 +468,7 @@ class DocumentService:
         """(파싱 결과, 사본 보정 통계 | None, 경고). 파싱 설정이 숨긴 내용을 넣으라면 그 표시를 지운 사본을 먼저 만든다."""
         if extension not in OOXML_FORMATS:
             return self._run_parser(path, extension, options), None, []
-        self.parsers.docling.check_office_archive(path)
+        check_archive(path)
         with tempfile.TemporaryDirectory(prefix=_WORK_PREFIX, dir=self.settings.work, ignore_cleanup_errors=True) as workdir:
             revealed = Path(workdir) / ("revealed" + path.suffix.lower())
             notes = reveal_copy(path, revealed, extension, options or {})
@@ -582,7 +583,7 @@ class DocumentService:
         if kind is None or not part.startswith("xl/") or ".." in part.split("/"):
             raise Conflict("화면에 그릴 수 있는 그림 형식이 아닙니다.")
         try:
-            self.parsers.docling.check_office_archive(path)
+            check_archive(path)
             with zipfile.ZipFile(path) as archive:
                 info = archive.getinfo(part)
                 if info.file_size > MAX_MEDIA_BYTES:
@@ -610,7 +611,7 @@ class DocumentService:
         doc, path = self.original(doc_id)
         try:
             if doc["format"] in WORKBOOKS:
-                self.parsers.docling.check_office_archive(path)
+                check_archive(path)
                 return worksheet_preview(path, sheet, cell)
             if doc["format"] in TEXT_FORMATS:
                 text = self.parsers.text.read_source(path, limit=60_001)
@@ -634,7 +635,7 @@ class DocumentService:
                 return doc, cached
         try:
             if doc["format"] in OOXML_FORMATS:
-                self.parsers.docling.check_office_archive(path)  # 압축 폭탄·위험 경로
+                check_archive(path)  # 압축 폭탄·위험 경로
             source = read_source(path, doc["format"], self.settings, dialect)
         except SourceUnavailable as exc:
             raise Conflict(str(exc)) from exc

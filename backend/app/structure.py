@@ -18,8 +18,7 @@ import zlib
 
 from app.cfb import SIGNATURE as CFB_SIGNATURE, CompoundFile, CfbError
 
-from app.formats import raster_format
-from app.text_encoding import text_sample
+from app.format_readers.signature import match_signature, printable_text, sniff
 from app.vba import VbaError, from_package
 
 # ---------------------------------------------------------------- limits
@@ -33,7 +32,7 @@ class Budget:
     max_entry: int = 100 * 1024 * 1024
     max_links: int = 3000
     max_scan: int = 8 * 1024 * 1024
-    signatures: tuple = ()  # format_gate.DrmSignature
+    signatures: tuple = ()  # format_readers.signature.DrmSignature
     nodes: int = 0
     bytes: int = 0
     links: int = 0
@@ -50,38 +49,6 @@ FAMILY = {
     "TXT": "text", "LOG": "text", "CSV": "text", "MD": "text", "XML": "xml", "JSON": "text",
 }
 OFFICE_LIKE = {"docx", "xlsx", "pptx", "doc", "xls", "ppt", "hwp", "hwpx", "pdf"}
-
-
-def sniff(data: bytes) -> str:
-    head = data[:2048]
-    if head.startswith((b"PK\x03\x04", b"PK\x05\x06")):
-        return "zip"
-    if head.startswith(CFB_SIGNATURE):
-        return "cfb"
-    if raster_format(head) or head[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1"):
-        return "image"
-    if b"%PDF-" in head[:1024]:
-        return "pdf"
-    lower = head.lower()
-    text = _decode(head)
-    if text is None:
-        return "unknown"
-    if re.match(r"\s*(from|received|return-path|mime-version|content-type|message-id|date|subject|x-[\w-]+)\s*:", text, re.I) and "\n" in text:
-        return "mime"
-    if b"<html" in lower or b"<!doctype html" in lower:
-        return "html"
-    if lower.lstrip().startswith(b"<?xml"):
-        return "xml"
-    return "text"
-
-
-def _decode(data: bytes) -> str | None:
-    text = text_sample(data)
-    if text is not None:
-        sample = text[:4000]
-        if not sample or sum(ch.isprintable() or ch in "\r\n\t" for ch in sample) / len(sample) > 0.9:
-            return text
-    return None
 
 
 # ---------------------------------------------------------------- link candidates
@@ -209,7 +176,6 @@ def _inspect(data: bytes, name: str, kind: str, location: str, depth: int, budge
 def _drm_vendor(data: bytes, signatures: tuple) -> str | None:
     if not signatures:
         return None
-    from app.format_gate import match_signature  # format_gate가 이 모듈의 sniff를 쓰므로 늦게 가져온다
     return match_signature(data[:4096], signatures)
 
 
@@ -798,7 +764,7 @@ def _html_links(node: dict, markup: str, location: str, budget: Budget) -> None:
 
 
 def _html(node: dict, data: bytes, depth: int, budget: Budget) -> None:
-    markup = _decode(data[: budget.max_scan]) or data[: budget.max_scan].decode("utf-8", "replace")
+    markup = printable_text(data[: budget.max_scan]) or data[: budget.max_scan].decode("utf-8", "replace")
     _html_links(node, markup, "HTML", budget)
     _scan(node, budget, [("HTML 본문", re.sub(r"<[^>]+>", " ", markup))])
 
@@ -806,7 +772,7 @@ def _html(node: dict, data: bytes, depth: int, budget: Budget) -> None:
 def _text(node: dict, data: bytes, depth: int, budget: Budget) -> None:
     if len(data) > budget.max_scan:
         _flag(node, "truncated")
-    text = _decode(data[: budget.max_scan]) or ""
+    text = printable_text(data[: budget.max_scan]) or ""
     node["stats"]["lines"] = text.count("\n") + (1 if text else 0)
     _scan(node, budget, ((f"{index}행", line) for index, line in enumerate(text.splitlines(), start=1)))
 

@@ -10,8 +10,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 
-from app.fidelity.probe import _part, _rels, q
-from app.format_gate import main_part
+from app.format_readers.ooxml import main_part, q, read_part, read_rels
 
 COVERED = 0.8  # 글자 상자의 이 비율 이상이 뒤에 그린 불투명 도형·그림에 덮이면 가린 글자
 _C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
@@ -21,8 +20,8 @@ def slide_parts(archive: zipfile.ZipFile) -> list[tuple[int, str, bool]]:
     """[(표시 번호, 슬라이드 부분, 숨김)]: sldIdLst 순서. 목록이 없으면 파일 번호 순서."""
     names = set(archive.namelist())
     main = main_part(archive, names) or "ppt/presentation.xml"
-    presentation = _part(archive, main)
-    rels = _rels(archive, main)
+    presentation = read_part(archive, main)
+    rels = read_rels(archive, main)
     ordered = presentation.find(q("p", "sldIdLst")) if presentation is not None else None
     if ordered is not None:
         parts = [rels.get(slide.get(q("r", "id")) or "") for slide in ordered.findall(q("p", "sldId"))]
@@ -66,13 +65,13 @@ def chart_lines(archive: zipfile.ZipFile, slide: str) -> list[tuple[str, list[st
     """슬라이드의 차트마다 (줄, 칸): 제목, 계열 이름 한 줄과 점마다 '범주 값' 한 줄(파서의 차트 표 행과 같은 단위, 칸은 [범주, 값])."""
     from app.xlsx_charts import _title
     lines = []
-    rels = _rels(archive, slide)
-    root = _part(archive, slide)
+    rels = read_rels(archive, slide)
+    root = read_part(archive, slide)
     if root is None:
         return lines
     for chart_ref in root.iter(f"{{{_C}}}chart"):
         target = rels.get(chart_ref.get(q("r", "id")) or "")
-        chart = _part(archive, target) if target else None
+        chart = read_part(archive, target) if target else None
         if chart is None:
             continue
         title = _title(chart)
@@ -233,7 +232,7 @@ def _pictures(archive: zipfile.ZipFile | None, part: str | None):
     """슬라이드 관계 번호 → 그림의 알파 채널(없으면 None)."""
     if archive is None or not part:
         return None
-    rels = _rels(archive, part)
+    rels = read_rels(archive, part)
     cache: dict = {}
 
     def load(rid):
@@ -274,7 +273,7 @@ def covered_by_slide(path) -> dict[int, list[dict]]:
     found = {}
     with zipfile.ZipFile(path) as archive:
         for number, part, _ in slide_parts(archive):
-            root = _part(archive, part) if part else None
+            root = read_part(archive, part) if part else None
             shapes = covered_shapes(root, archive, part)
             if shapes:
                 found[number] = shapes

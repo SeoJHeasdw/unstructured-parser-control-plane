@@ -23,8 +23,8 @@ import io
 import re
 import zipfile
 
-from app.fidelity.probe import Inventory, _Docx, _part, _rels, _typed_target, q
-from app.format_gate import main_part
+from app.fidelity.probe import Inventory, _Docx
+from app.format_readers.ooxml import main_part, q, read_part, read_rels, typed_target
 from app.formats import IMAGE_FORMATS, TEXT_FORMATS
 from app.textnorm import map_drawing_run, to_script
 from app.xlsx_layout import DEFAULT_HIDDEN_POLICY
@@ -304,7 +304,7 @@ def _docx(path, budget: _Budget, policies: dict | None = None) -> SourceText:
     units: list[SourceUnit] = []
     with zipfile.ZipFile(path) as archive:
         part = main_part(archive, set(archive.namelist())) or "word/document.xml"
-        root = _part(archive, part)
+        root = read_part(archive, part)
         body = root.find(q("w", "body")) if root is not None else None
         if body is None:
             raise SourceUnavailable("DOCX 본문(word/document.xml)을 읽을 수 없습니다.")
@@ -320,7 +320,7 @@ def _docx(path, budget: _Budget, policies: dict | None = None) -> SourceText:
                 if not target or target in seen:
                     continue
                 seen.add(target)
-                section = _part(archive, target)
+                section = read_part(archive, target)
                 if section is not None:
                     _DocxLines(archive, target, sections.lines, budget, prefix=f"{label} ", policies=policies).walk(section, {})
         # 머리말은 쪽마다 같은 글이 여럿(첫 쪽·짝수 쪽) 있을 수 있다. 같은 글은 한 번만.
@@ -335,8 +335,8 @@ def _docx(path, budget: _Budget, policies: dict | None = None) -> SourceText:
             numbers: dict[str, int] = {}
             for ref in body.iter(q("w", f"{kind}Reference")):
                 numbers.setdefault(ref.get(q("w", "id")) or "", len(numbers) + 1)
-            target = _typed_target(archive, part, f"{kind}s")
-            holder = _part(archive, target) if numbers and target else None
+            target = typed_target(archive, part, f"{kind}s")
+            holder = read_part(archive, target) if numbers and target else None
             for note in holder.findall(q("w", kind)) if holder is not None else ():
                 number = numbers.get(note.get(q("w", "id")) or "")
                 if number is None or note.get(q("w", "type")) in ("separator", "continuationSeparator", "continuationNotice"):
@@ -345,8 +345,8 @@ def _docx(path, budget: _Budget, policies: dict | None = None) -> SourceText:
         if notes.lines:
             units.append(notes)
         comments = SourceUnit(key="comments", label="Word 메모")
-        target = _typed_target(archive, part, "comments")
-        holder = _part(archive, target) if target and policies.get("docx_comments", "include") == "include" else None
+        target = typed_target(archive, part, "comments")
+        holder = read_part(archive, target) if target and policies.get("docx_comments", "include") == "include" else None
         for number, comment in enumerate(holder.findall(q("w", "comment")) if holder is not None else (), 1):
             _DocxLines(archive, target, comments.lines, budget, prefix=f"메모 {number} ", policies=policies).walk(comment, {})
         if comments.lines:
@@ -439,8 +439,8 @@ def _pptx(path, budget: _Budget, policies: dict | None = None) -> SourceText:
     with zipfile.ZipFile(path) as archive:
         names = set(archive.namelist())
         main = main_part(archive, names) or "ppt/presentation.xml"
-        presentation = _part(archive, main)
-        rels = _rels(archive, main)
+        presentation = read_part(archive, main)
+        rels = read_rels(archive, main)
         ordered = presentation.find(q("p", "sldIdLst")) if presentation is not None else None
         if ordered is not None:
             slides = [rels.get(slide.get(q("r", "id"))) for slide in ordered.findall(q("p", "sldId"))]
@@ -453,7 +453,7 @@ def _pptx(path, budget: _Budget, policies: dict | None = None) -> SourceText:
         for number, slide in enumerate(slides, start=1):
             unit = SourceUnit(key=f"p{number}", label=f"슬라이드 {number}", page=number)
             units.append(unit)
-            root = _part(archive, slide) if slide else None
+            root = read_part(archive, slide) if slide else None
             if root is None:
                 unit.kind, unit.note = "empty", "슬라이드 원본을 읽을 수 없습니다."
                 continue
@@ -469,9 +469,9 @@ def _pptx(path, budget: _Budget, policies: dict | None = None) -> SourceText:
             for line, columns in chart_lines(archive, slide):  # 차트 숫자는 차트 부분의 캐시에 있다(파서도 차트 표로 읽는다)
                 if budget.take(line):
                     unit.lines.append(SourceLine(text=line, ref=f"슬라이드 {number} · 차트", columns=columns))
-            slide_rels = _rels(archive, slide)
+            slide_rels = read_rels(archive, slide)
             notes_part = next((target for target in slide_rels.values() if "notesSlide" in target), None)
-            notes = _part(archive, notes_part) if notes_part else None
+            notes = read_part(archive, notes_part) if notes_part else None
             for shape in notes.iter(q("p", "sp")) if notes is not None and with_notes else ():
                 placeholder = shape.find(f"{q('p', 'nvSpPr')}/{q('p', 'nvPr')}/{q('p', 'ph')}")
                 if placeholder is None or placeholder.get("type") != "body":

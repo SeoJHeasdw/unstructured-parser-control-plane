@@ -10,7 +10,7 @@ import html
 import re
 import zipfile
 
-from app.fidelity.probe import Inventory, _marker, _part, _rels, _rich, q
+from app.format_readers.ooxml import anchor_cell, q, read_part, read_rels, rich_text
 from app.xlsx_layout import SheetLayout, read_layouts
 
 MARKS = {("checkbox", "checked"): "☑", ("checkbox", "unchecked"): "☐", ("checkbox", "mixed"): "▣",
@@ -99,16 +99,16 @@ def read_controls(path, layouts: dict[str, SheetLayout] | None = None) -> tuple[
         unread += sum(1 for name in names if name.startswith("xl/activeX/") and name.endswith(".xml")
                       and _ACTIVEX.search(archive.read(name)))
         props = sum(1 for name in names if name.startswith("xl/ctrlProps/") and _CTRL_PROP.search(archive.read(name)))
-        workbook = _part(archive, "xl/workbook.xml")
+        workbook = read_part(archive, "xl/workbook.xml")
         if workbook is None:
             return {}, unread
-        book_rels = _rels(archive, "xl/workbook.xml")
+        book_rels = read_rels(archive, "xl/workbook.xml")
         read = 0
         for sheet in workbook.iter(q("x", "sheet")):
             part = book_rels.get(sheet.get(q("r", "id")) or "")
             if not part or part not in names:
                 continue
-            drawings = [target for target in _rels(archive, part).values()
+            drawings = [target for target in read_rels(archive, part).values()
                         if target.lower().endswith(".vml") and target in names and archive.getinfo(target).file_size <= _MAX_VML]
             if not drawings:
                 continue
@@ -167,26 +167,25 @@ def read_text_boxes(path, layouts: dict[str, SheetLayout] | None = None, picture
         return {}
     with archive:
         names = set(archive.namelist())
-        workbook = _part(archive, "xl/workbook.xml")
+        workbook = read_part(archive, "xl/workbook.xml")
         if workbook is None:
             return {}
-        book_rels = _rels(archive, "xl/workbook.xml")
-        scratch = Inventory("XLSX")
+        book_rels = read_rels(archive, "xl/workbook.xml")
         for sheet in workbook.iter(q("x", "sheet")):
             title = sheet.get("name") or ""
             part = book_rels.get(sheet.get(q("r", "id")) or "")
             if not part or part not in names:
                 continue
-            for target in _rels(archive, part).values():
+            for target in read_rels(archive, part).values():
                 if not re.fullmatch(r"xl/drawings/[^/]+\.xml", target) or target not in names:
                     continue
-                root = _part(archive, target)
+                root = read_part(archive, target)
                 for order, anchor in enumerate(root if root is not None else []):
-                    start = _marker(anchor, "from")
+                    start = anchor_cell(anchor, "from")
                     if not start:
                         continue
                     mark = PICTURE_MARK.format(cell=f"{column_letters(start[0] + 1)}{start[1] + 1}") if pictures else None
-                    texts = [text for text in _shape_texts(anchor, scratch, mark) if text]
+                    texts = [text for text in _shape_texts(anchor, mark) if text]
                     if not texts:
                         continue
                     if layouts is None:
@@ -197,22 +196,22 @@ def read_text_boxes(path, layouts: dict[str, SheetLayout] | None = None, picture
             for title, cells in found.items()}
 
 
-def _shape_texts(element, scratch: Inventory, picture: str | None = None):
+def _shape_texts(element, picture: str | None = None):
     for child in element:
         tag = child.tag.rsplit("}", 1)[-1]
         if tag == "sp":
             body = child.find(q("xdr", "txBody"))
-            lines = [_rich(scratch, paragraph, "a")[0] for paragraph in (body.findall(q("a", "p")) if body is not None else [])]
+            lines = [rich_text(paragraph, "a")[0] for paragraph in (body.findall(q("a", "p")) if body is not None else [])]
             yield " ".join(" ".join(line.split()) for line in lines if line.strip())
         elif tag == "pic" and picture and child.find(f".//{q('a', 'blip')}") is not None:
             yield picture
         elif tag == "grpSp":
-            yield from _shape_texts(child, scratch, picture)
+            yield from _shape_texts(child, picture)
         elif tag == "AlternateContent":
             # 첫 선택지(Choice)만 읽는다. Fallback은 같은 도형의 대체 표현이다.
             choice = next(iter(child), None)
             if choice is not None:
-                yield from _shape_texts(choice, scratch, picture)
+                yield from _shape_texts(choice, picture)
 
 
 def column_letters(column: int) -> str:

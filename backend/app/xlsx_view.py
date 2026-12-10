@@ -13,7 +13,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 
-from app.fidelity.probe import MAX_PART, _part, _rels, _typed_target, q
+from app.format_readers.ooxml import MAX_PART, q, read_part, read_rels, typed_target
 from app.textnorm import map_drawing_run, map_symbol_font_text
 from app.xlsx_controls import _ANCHOR, _CHECKED, _KINDS, _MAX_VML, _OBJECT, _SHAPE, MARKS, _label, _merged_origin
 from app.xlsx_layout import SheetLayout, cell_ref, col_letters
@@ -142,8 +142,8 @@ def _blend(front: str, back: str, share: float) -> str:
 
 def read_palette(archive: zipfile.ZipFile, indexed: list[str] | None = None) -> Palette:
     palette = Palette(indexed=list(indexed or []))
-    theme = _typed_target(archive, "xl/workbook.xml", "theme") or "xl/theme/theme1.xml"
-    root = _part(archive, theme)
+    theme = typed_target(archive, "xl/workbook.xml", "theme") or "xl/theme/theme1.xml"
+    root = read_part(archive, theme)
     if root is None:
         return palette
     scheme = root.find(f".//{q('a', 'clrScheme')}")
@@ -281,7 +281,7 @@ def rich_cells(archive: zipfile.ZipFile, part: str, window: tuple[int, int, int,
                 element.clear()
     except ET.ParseError:
         return found
-    shared = _typed_target(archive, "xl/workbook.xml", "sharedStrings")
+    shared = typed_target(archive, "xl/workbook.xml", "sharedStrings")
     if not wanted or not shared:
         return found
     try:
@@ -356,8 +356,8 @@ def _runs(node: ET.Element, palette: Palette) -> list[dict] | None:
 
 def note_cells(archive: zipfile.ZipFile, part: str) -> dict[tuple[int, int], str]:
     """{(행, 열): 메모 글}: 칸에 단 메모(스레드 메모는 호환용 메모로 함께 저장된다)."""
-    target = _typed_target(archive, part, "comments")
-    root = _part(archive, target) if target else None
+    target = typed_target(archive, part, "comments")
+    root = read_part(archive, target) if target else None
     notes: dict[tuple[int, int], str] = {}
     for comment in root.iter(q("x", "comment")) if root is not None else ():
         ref = cell_ref(comment.get("ref", ""))
@@ -578,7 +578,7 @@ def _common(item: dict, transform: dict) -> dict:
 class _Drawing:
     def __init__(self, archive: zipfile.ZipFile, part: str, palette: Palette, names: set[str]):
         self.archive, self.part, self.palette, self.names = archive, part, palette, names
-        self.rels = _rels(archive, part)
+        self.rels = read_rels(archive, part)
 
     def read(self, node: ET.Element) -> dict | None:
         """도형 한 개(그룹이면 안의 도형까지). 숨긴 도형·읽을 수 없는 개체는 None."""
@@ -657,7 +657,7 @@ class _Drawing:
         return None
 
     def _chart(self, target: str | None) -> dict:
-        root = _part(self.archive, target) if target and target in self.names else None
+        root = read_part(self.archive, target) if target and target in self.names else None
         if root is None:
             return {"label": "차트"}
         plot = root.find(f".//{_C}plotArea")
@@ -698,10 +698,10 @@ def read_drawings(archive: zipfile.ZipFile, part: str, layout: SheetLayout, pale
     """시트 위 도형·그림·선·차트 자리(문서 순서 = 쌓인 순서). 위치는 절대 칸: from (행, 열, 행 안 px, 열 안 px), to 또는 ext(px)."""
     names = set(archive.namelist())
     found: list[dict] = []
-    for target in _rels(archive, part).values():
+    for target in read_rels(archive, part).values():
         if not re.fullmatch(r"xl/drawings/[^/]+\.xml", target) or target not in names:
             continue
-        root = _part(archive, target)
+        root = read_part(archive, target)
         reader = _Drawing(archive, target, palette, names)
         for anchor in root if root is not None else []:
             kind = anchor.tag.rsplit("}", 1)[-1]
@@ -743,7 +743,7 @@ def read_form_controls(archive: zipfile.ZipFile, part: str) -> list[dict]:
     """양식 컨트롤(체크박스·옵션 단추)의 자리와 표시 글. VML 위치는 (열, 열 안 px, 행, 행 안 px, 끝 열, px, 끝 행, px; 0부터)."""
     names = set(archive.namelist())
     found = []
-    for target in _rels(archive, part).values():
+    for target in read_rels(archive, part).values():
         if not target.lower().endswith(".vml") or target not in names or archive.getinfo(target).file_size > _MAX_VML:
             continue
         vml = archive.read(target).decode("utf-8", "replace")

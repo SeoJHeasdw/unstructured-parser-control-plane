@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 from app.adapters.base import ParsedDocument
 from app.config import Settings
 from app.fidelity import assess, prepare_copy, probe
-from app.format_gate import check, parse_signatures
+from app.format_gate import check
+from app.format_readers.signature import parse_signatures
 from app.lineage import parse_name
 from app.source_text import read_source
 from app.textnorm import contrast_ratio, display_name, map_symbol_font_text, name_key, symbol_font_char, to_script
@@ -525,7 +526,7 @@ def test_gate_never_rejects_text_that_the_text_parser_can_read(client, tmp_path)
         path.write_bytes(data)
         assert check(path, name.rsplit(".", 1)[1].upper(), SIGNATURES).passed, name
         assert processed(client, name, data)["status"] == "completed", name
-    from app.structure import sniff
+    from app.format_readers.signature import sniff
     assert sniff("BMR-2026-0842".encode()) == "text"
     real_bmp = b"BM" + (70).to_bytes(4, "little") + b"\0" * 4 + (54).to_bytes(4, "little") + (40).to_bytes(4, "little") + b"\0" * 40
     assert sniff(real_bmp) == "image"

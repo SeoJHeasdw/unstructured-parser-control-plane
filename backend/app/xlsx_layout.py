@@ -10,7 +10,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 
-from app.fidelity.probe import MAX_PART, _part, _rels, _typed_target, q
+from app.format_readers.ooxml import MAX_PART, q, read_part, read_rels, typed_target
 
 HIDDEN_POLICIES = ("exclude", "include")
 DEFAULT_HIDDEN_POLICY = "exclude"
@@ -86,7 +86,7 @@ def _checkbox_styles(archive: zipfile.ZipFile, names: set[str]) -> set[int]:
     bag = next((name for name in names if name.lower().startswith("xl/featurepropertybag/") and name.lower().endswith(".xml")), None)
     if not bag or b'type="Checkbox"' not in archive.read(bag):
         return set()
-    root = _part(archive, "xl/styles.xml")
+    root = read_part(archive, "xl/styles.xml")
     xfs = root.find(q("x", "cellXfs")) if root is not None else None
     found = set()
     for index, xf in enumerate(xfs if xfs is not None else []):
@@ -107,10 +107,10 @@ def cell_pictures(archive: zipfile.ZipFile) -> dict[int, str]:
     """칸 안 그림(Excel 365 '셀에 배치'): {칸의 vm 번호(1부터): 그림 부분 경로}. 칸 값은 옛 프로그램용 #VALUE!로 저장된다.
     칸 vm → valueMetadata → futureMetadata XLRICHVALUE → rdrichvalue rv → 구조 '_localImage' → richValueRel → 그림."""
     book = "xl/workbook.xml"
-    parts = [_typed_target(archive, book, kind) for kind in ("sheetMetadata", "rdRichValue", "rdRichValueStructure", "richValueRel")]
+    parts = [typed_target(archive, book, kind) for kind in ("sheetMetadata", "rdRichValue", "rdRichValueStructure", "richValueRel")]
     if not all(parts):
         return {}
-    metadata, values, structures, relations = (_part(archive, part) for part in parts)
+    metadata, values, structures, relations = (read_part(archive, part) for part in parts)
     if metadata is None or values is None or structures is None or relations is None:
         return {}
     kinds = [node.get("name") for node in metadata.iter(q("x", "metadataType"))]
@@ -121,7 +121,7 @@ def cell_pictures(archive: zipfile.ZipFile) -> dict[int, str]:
     blocks = [next((node.get("i") for node in block.iter(_RICH + "rvb")), None) for block in future.findall(q("x", "bk"))] \
         if future is not None else []
     shapes = [(node.get("t"), [key.get("n") for key in node.findall(_RICH + "k")]) for node in structures.findall(_RICH + "s")]
-    targets = _rels(archive, parts[3])
+    targets = read_rels(archive, parts[3])
     linked = [targets.get(node.get(q("r", "id")) or "") for node in relations]
     images: dict[int, str] = {}
     rich_values = values.findall(_RICH + "rv")
@@ -147,10 +147,10 @@ def cell_pictures(archive: zipfile.ZipFile) -> dict[int, str]:
 
 
 def sheet_parts(archive: zipfile.ZipFile) -> list[tuple[str, str]]:
-    workbook = _part(archive, "xl/workbook.xml")
+    workbook = read_part(archive, "xl/workbook.xml")
     if workbook is None:
         return []
-    rels = _rels(archive, "xl/workbook.xml")
+    rels = read_rels(archive, "xl/workbook.xml")
     return [(sheet.get("name") or "", rels.get(sheet.get(q("r", "id")) or "", "")) for sheet in workbook.iter(q("x", "sheet"))]
 
 
@@ -164,7 +164,7 @@ def concealed_sheets(path) -> set[str]:
     except (OSError, zipfile.BadZipFile):
         return set()
     with archive:
-        workbook = _part(archive, "xl/workbook.xml")
+        workbook = read_part(archive, "xl/workbook.xml")
         if workbook is None:
             return set()
         return {sheet.get("name") or "" for sheet in workbook.iter(q("x", "sheet")) if sheet.get("state") in CONCEALED_STATES}
@@ -172,10 +172,10 @@ def concealed_sheets(path) -> set[str]:
 
 def _table_filters(archive: zipfile.ZipFile, part: str, names: set[str]) -> list[tuple[int, int, int, int]]:
     ranges = []
-    for target in _rels(archive, part).values():
+    for target in read_rels(archive, part).values():
         if not re.fullmatch(r"xl/tables/[^/]+\.xml", target) or target not in names:
             continue
-        root = _part(archive, target)
+        root = read_part(archive, target)
         if root is not None and root.find(q("x", "autoFilter")) is not None:
             found = range_ref(root.get("ref", ""))
             if found:
