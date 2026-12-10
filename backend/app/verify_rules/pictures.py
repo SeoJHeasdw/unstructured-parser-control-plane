@@ -1,0 +1,60 @@
+"""자동 대조 규칙: 그림 속 글자.
+
+- 읽는 증거: 결과 줄(그림 자리 `<!-- image -->`, OCR 모델이 읽어 넣은 줄의 `[그림 속 글자]`·`[그림 OCR`, 결과 끝 보충 추출 줄),
+  결과 줄이 속한 원본 단위(위치 기록), 원본 글자의 쪽별 큰 그림 수(`SourceUnit.pictures`), 메일 첨부 단위의 본문 그림 줄,
+  PDF 실행 근거의 그림 OCR(`evidence.picture_ocr`).
+- 만드는 발견: `image_ocr`(중간) — OCR 모델이 읽어 넣은 결과 줄마다. `image_unread`(중간) — OCR 없이 넘어간 그림마다(앞 30곳).
+  결과에 OCR로 읽은 글이 하나라도 있으면 `image_unread`를 내지 않는다. 차트 그림(뒤 두 줄 안에 차트 종류 이름)은 차트 표로 대조하므로 뺀다.
+- 덮어쓰거나 억제하는 발견: 없다. 다른 규칙의 발견을 읽지 않는다.
+- 판정 근거로 넘기는 것: 30곳을 넘긴 그림 수(메모)."""
+from __future__ import annotations
+
+from app.source_text import SourceUnit
+from app.verify_rules import finding
+from app.verify_rules.normalize import CHART_KIND, IMAGE_MARK, PICTURE_LABEL, SUPPLEMENT_OCR, clip
+
+MAX_IMAGE_SPOTS = 30
+
+
+def ocr_lines(view) -> list[dict]:
+    """OCR 모델이 읽어 넣은 결과 줄: 원본 글자 층에 없는 글이라 사람이 원본 그림과 본다."""
+    out = []
+    pseudo = SourceUnit(key="ocr", label="그림 속 글자")
+    for n, raw in enumerate(view.raw, start=1):
+        if SUPPLEMENT_OCR in raw or PICTURE_LABEL in raw:
+            owner = view.owner(n)
+            unit = next((u for u in view.source.units if u.key == owner), pseudo)
+            out.append(finding(unit, "medium", "image_ocr", "그림 속 글자를 OCR 모델로 읽어 넣은 줄입니다. 원본 그림의 글자와 같은지 사람이 확인하세요.",
+                               line=n, result=clip(raw)))
+    return out
+
+
+def unread(view, evidence: dict) -> tuple[list[dict], list[str]]:
+    """OCR을 적용하지 않은 그림: 그림 속 글자·표는 결과에도 원본 글자 층에도 없어 기계 대조로는 드러나지 않는다. (후보, 메모)."""
+    if any(PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw for raw in view.raw):
+        return [], []  # 그림 OCR을 적용한 결과: 읽은 글은 image_ocr 지점으로 사람이 본다
+    places: list[tuple[SourceUnit, int | None, str]] = []
+    for n, raw in enumerate(view.raw, start=1):
+        if IMAGE_MARK in raw and n not in view.supplement:
+            following = [view.plain[k].strip() for k in range(n + 1, min(n + 7, len(view.raw) + 1)) if view.plain[k].strip()][:2]
+            if any(CHART_KIND.match(line) for line in following):
+                continue  # 차트 그림: 숫자는 차트 데이터 표로 냈고 원본 차트와 대조한다
+            places.append((view.unit_of_line(n), n, "이 그림"))
+    picture_ocr = evidence.get("picture_ocr") or {} if evidence.get("kind") == "pdf" else {}
+    for unit in view.source.units:
+        if unit.pictures and unit.kind == "text" and str(unit.page) not in picture_ocr and not any(
+                p[0].key == unit.key for p in places):
+            lines = view.regions.get(unit.key) or []
+            places.append((unit, lines[0] if lines else None, f"{unit.label}의 큰 그림 {unit.pictures}개"))
+        if unit.key == "attachments":  # 메일 본문 그림: 텍스트 본문을 냈어도 메일 프로그램은 HTML과 그 그림을 보여 준다
+            for line in unit.lines:
+                if line.ref.startswith("본문 그림") and line.columns:
+                    row = f"| {line.columns[0]} |"
+                    n = next((k for k, raw in enumerate(view.raw, start=1) if raw.lstrip().startswith(row)), None)
+                    places.append((unit, n, f"메일 본문 그림(위치 {line.columns[0]})"))
+    out = [finding(unit, "medium", "image_unread",
+                   f"{where} 속 글자는 읽지 않았습니다(그림 OCR 미적용). 원본 글자 층에도 없어 자동 대조로는 확인할 수 없습니다. "
+                   "그림에 글자·숫자·표가 있으면 원본을 보고 확인하세요.", line=n, result=view.text_at(n) if n else "")
+           for unit, n, where in places[:MAX_IMAGE_SPOTS]]
+    notes = [f"그림 OCR을 적용하지 않은 그림 {len(places):,}개 중 앞 {MAX_IMAGE_SPOTS}개만 의심점으로 남겼습니다."] if len(places) > MAX_IMAGE_SPOTS else []
+    return out, notes

@@ -13,7 +13,8 @@ import unicodedata
 RULE_VERSION = "verify-2026.11.28"
 # 원장 결과에 영향을 주는 모듈. 파서 모듈은 넣지 않는다(파싱 결과는 실행마다 저장돼 있다).
 _RULE_MODULES = ("qc.py", "verify.py", "verify_rules/__init__.py", "verify_rules/normalize.py", "verify_rules/severity.py",
-                 "verify_rules/result.py", "verify_rules/chart.py", "verify_rules/mail_alternative.py", "source_text.py", "pdf_layers.py", "pdf_forms.py", "pptx_layers.py", "xlsx_charts.py", "xlsx_controls.py",
+                 "verify_rules/result.py", "verify_rules/chart.py", "verify_rules/mail_alternative.py",
+                 "verify_rules/pictures.py", "source_text.py", "pdf_layers.py", "pdf_forms.py", "pptx_layers.py", "xlsx_charts.py", "xlsx_controls.py",
                  "xlsx_layout.py", "xlsx_format.py", "textnorm.py", "text_encoding.py", "formats.py", "msg.py", "cfb.py", "parse_policy.py",
                  "adapters/text.py", "adapters/eml.py", "adapters/html.py", "adapters/table_spans.py",
                  "fidelity/probe.py", "fidelity/prepare.py", "fidelity/report.py", "format_gate.py",

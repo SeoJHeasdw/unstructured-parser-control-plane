@@ -232,11 +232,12 @@ class Result:
     """한 문서의 파싱 결과와 자동 대조. 정답 확인과 의심점 짝짓기에 쓴다."""
 
     def __init__(self, case: dict):
-        from app.verify import Verifier, verify
+        from app.verify import verify
         from app.verify_rules.normalize import result_plain
+        from app.verify_rules.result import ResultView
         self.case = case
         self.raw = case["markdown"].split("\n")
-        self.verifier = Verifier(case["source"], case["markdown"], case["locations"], case["parser"], case["format"], case["evidence"])
+        self.view = ResultView(case["source"], case["markdown"], case["locations"], case["format"].upper())
         self.report = verify(case["source"], case["markdown"], case["locations"], case["parser"], case["format"], case["evidence"])
         self.spots = self.report["spots"]
         self.lines = {n: norm(result_plain(line)) for n, line in enumerate(self.raw, start=1)}
@@ -244,7 +245,7 @@ class Result:
 
     def scope(self, fact: dict) -> list[int]:
         """사실의 범위(쪽·시트)에 해당하는 결과 줄. 결과에 위치가 있는데 그 쪽·시트가 없으면 빈 범위다(문서 전체에서 찾아 맞다고 하지 않는다)."""
-        regions = self.verifier._regions
+        regions = self.view.regions
         if fact.get("anywhere"):
             return list(self.lines)
         for key, kind in ((f"p{fact.get('page')}", _PAGE_KEY), (f"sheet:{fact.get('sheet')}", _SHEET_KEY)):
@@ -305,7 +306,7 @@ class Result:
             column = 0
             for ch in match.group(1):
                 column = column * 26 + ord(ch) - 64
-            rows = self.verifier._rows.get((fact["sheet"], int(match.group(2))))
+            rows = self.view.rows.get((fact["sheet"], int(match.group(2))))
             if not rows:
                 return False, [], "결과에 그 행의 위치가 없음"
             target, start, _ = rows[0]

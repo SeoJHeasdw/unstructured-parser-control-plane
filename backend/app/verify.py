@@ -7,21 +7,20 @@ import math
 import re
 
 from app.adapters.text import DELIMITERS, decode_table
-from app.fidelity.report import SUPPLEMENT_MARK
 from app.qc import assign_ids, finalize, priority, reason, rule_key
 from app.source_text import SourceLine, SourceText, SourceUnit
 from app.textnorm import is_special
-from app.verify_rules import finding
+from app.verify_rules import finding, pictures
 from app.verify_rules.chart import check_chart, same_value, value_text
 from app.verify_rules.mail_alternative import check_alternative
 from app.verify_rules.normalize import (CHART_KIND as _CHART_KIND, CONSOLE_LABEL as _CONSOLE_LABEL, DESCRIPTION_MARK, DIGIT as _DIGIT,
-                                        GARBLED as _GARBLED, HEADING as _HEADING, IMAGE_MARK, LIST_MARKER as _LIST_MARKER,
+                                        GARBLED as _GARBLED, HEADING as _HEADING, LIST_MARKER as _LIST_MARKER,
                                         MAIL_STRUCTURE as _MAIL_STRUCTURE, PICTURE_LABEL, PICTURE_PLACE as _PICTURE_PLACE,
-                                        SEPARATOR as _SEPARATOR, SHEET_HEADING as _SHEET_HEADING, SUPPLEMENT_OCR, THOUSANDS as _THOUSANDS,
+                                        SEPARATOR as _SEPARATOR, SUPPLEMENT_OCR, THOUSANDS as _THOUSANDS,
                                         Token as _Token, cell_texts as _cell_texts, cells as _cells, clip as _clip, compact,
                                         compact_map as _compact_map, fold, numbers, result_plain, source_plain, specials, tokens as _tokens,
                                         value_key)
-from app.verify_rules.result import ResultIndex as _Index
+from app.verify_rules.result import ResultIndex as _Index, ResultView
 from app.verify_rules.severity import (MEANINGFUL as _MEANINGFUL, critical as _critical, numeric as _numeric, sensitive as _sensitive,
                                        verdict as _verdict)
 from app.xlsx_controls import column_letters
@@ -31,7 +30,6 @@ MAX_SPOTS = 400
 MAX_FINDINGS = 20_000
 _GRID_DIFF_ROWS = 20_000
 
-MAX_IMAGE_SPOTS = 30
 _COLUMN = re.compile(r"([A-Z]{1,3})\d+")
 _CSV_COLUMN = re.compile(r"(\d+)열")
 
@@ -79,12 +77,12 @@ class Verifier:
         self.chart_partial: list[str] = []
         # TXT·MD·LOG는 결과가 원본 글 그대로라 원본 줄도 결과와 같은 기준으로 본다.
         self.source_plain = result_plain if self.fmt in ("TXT", "MD", "LOG") else source_plain
-        self.raw = markdown.split("\n")
-        self.plain = {n: result_plain(line) for n, line in enumerate(self.raw, start=1)}
+        self.view = ResultView(source, markdown, locations, self.fmt)
+        self.raw, self.plain, self._supplement = self.view.raw, self.view.plain, self.view.supplement
+        self._regions, self._rows, self.located = self.view.regions, self.view.rows, self.view.located
         self.notes: list[str] = []
         self.spots: list[dict] = []
         self.units: list[dict] = []
-        self._regions, self._rows, self.located = self._map_regions(locations)
         self.whole = _Index(list(self.plain), self.plain)
         self.supplement_text = "".join(compact(self.plain[n]) for n in sorted(self._supplement))
         self.source_all = compact("".join(self._source_text(line) for unit in source.units for line in unit.lines))
@@ -103,7 +101,6 @@ class Verifier:
         self._changed_lines: set[int] = set()   # 정방향에서 이미 '다름'으로 짚은 결과 줄
         self._unit_counts: Counter = Counter()  # 지금 대조하는 원본 단위의 낱말 수
         self._sheet_lines: dict[str, set[int]] | None = None
-        self._line_owner: dict[int, str] | None = None
         self._sheet_names: set[str] = set()
         self._charts: dict[str, list[dict]] = {}
         self._grid_index: dict[int, dict] = {}
@@ -116,62 +113,6 @@ class Verifier:
             if cut is not None:
                 self.unread_result_lines = sum(1 for n in self.plain if n > cut and compact(self.plain[n]))
                 self.whole = _Index([n for n in self.plain if n <= cut], self.plain)
-
-    def _map_regions(self, locations: list[dict]):
-        mark = next((n for n, line in enumerate(self.raw, start=1) if line.strip() == SUPPLEMENT_MARK), None)
-        self._supplement = set(range(mark, len(self.raw) + 1)) if mark else set()
-        owner: dict[int, set[str]] = defaultdict(set)
-        rows: dict[tuple[str, int], list[tuple[int, int, int]]] = defaultdict(list)  # (시트, 행) → [(결과 줄, 시작 열, 열 수)]
-        paged = self.fmt in ("PDF", "PPTX", "PPTM")
-        sheets = self.fmt in ("XLSX", "XLSM")
-        for loc in locations or []:
-            start, end = loc.get("start_line") or 0, loc.get("end_line") or 0
-            key = None
-            if paged and loc.get("page"):
-                key = f"p{loc['page']}"
-            elif sheets and loc.get("sheet"):
-                key = f"sheet:{loc['sheet']}"
-            if key is None:
-                continue
-            for n in range(max(1, start), min(len(self.raw), end) + 1):
-                owner[n].add(key)
-                if sheets and loc.get("row") and start == end:
-                    rows[(loc["sheet"], loc["row"])].append((n, loc.get("column") or 1, loc.get("columns") or 0))
-        if not owner:
-            return {}, rows, False
-        titled: dict[int, str] = {}
-        if sheets:
-            known = {key for keys in owner.values() for key in keys} | {unit.key for unit in self.source.units if unit.sheet}
-            current = None
-            for n, line in enumerate(self.raw, start=1):
-                if n in self._supplement:
-                    break
-                heading = _SHEET_HEADING.match(line)
-                if heading:
-                    current = f"sheet:{heading.group(1)}" if f"sheet:{heading.group(1)}" in known else None
-                if current:
-                    titled[n] = current
-        regions: dict[str, list[int]] = defaultdict(list)
-        previous: set[str] = set()
-        following: dict[int, set[str]] = {}
-        upcoming: set[str] = set()
-        for n in range(len(self.raw), 0, -1):
-            if n in owner:
-                upcoming = owner[n]
-            following[n] = upcoming
-        for n in range(1, len(self.raw) + 1):
-            if n in self._supplement:
-                continue
-            keys = owner.get(n)
-            if keys:
-                previous = keys
-            elif n in titled:
-                keys = {titled[n]}
-            else:
-                keys = previous | following.get(n, set())
-            for key in keys:
-                regions[key].append(n)
-        return regions, rows, True
 
     def _read_cut(self) -> int | None:
         """원본에서 읽은 마지막 줄들이 끝나는 결과 줄. 찾지 못하면 None(결과 전체와 대조)."""
@@ -294,11 +235,7 @@ class Verifier:
             self.spots = [entry for entry in self.spots if id(entry) not in drop]
 
     def result_text(self, line: int | None, center_text: str = "") -> str:
-        if not line:
-            return ""
-        raw = self.raw[line - 1]
-        position = raw.find(center_text) if center_text else 0
-        return _clip(raw, max(position, 0))
+        return self.view.text_at(line, center_text)
 
     def run(self) -> dict:
         furniture = self._furniture()
@@ -325,8 +262,10 @@ class Verifier:
                 stats = self._check_text(unit, furniture)
             self.units.append(stats)
         self._reverse_check()
-        self._image_ocr_lines()
-        self._image_unread()
+        self.spots.extend(pictures.ocr_lines(self.view))
+        unread, notes = pictures.unread(self.view, self.evidence)
+        self.spots.extend(unread)
+        self.notes.extend(notes)
         if self.fmt == "PDF" and self.parser == "pdf-text":
             self.notes.append("이 결과는 원본과 같은 PDF 글자 층으로 파싱했습니다(pdf-text). 글자 누락은 거의 드러나지 않으니 "
                               "표 구조·읽는 순서는 원문 대조로 사람이 확인하세요.")
@@ -1023,17 +962,7 @@ class Verifier:
                       line=n, result=self.result_text(n, shown[0][0]), result_hit=shown[0][0])
 
     def _unit_of_line(self, n: int) -> SourceUnit:
-        if self._line_owner is None:
-            self._line_owner = {}
-            for key, lines in self._regions.items():
-                for line in lines:
-                    self._line_owner.setdefault(line, key)
-        owner = self._line_owner.get(n)
-        if owner:
-            unit = self.source.unit(owner)
-            if unit is not None:
-                return unit
-        return next((u for u in self.source.units if u.kind not in ("chart", "alternative") and u.lines), None) or SourceUnit(key="result", label="결과")
+        return self.view.unit_of_line(n)
 
     def _ocr_block_lines(self) -> set[int]:
         """'[그림 속 글자]' 표시 아래 빈 줄까지(OCR 모델이 읽은 글)."""
@@ -1047,36 +976,6 @@ class Verifier:
             elif inside:
                 lines.add(n)
         return lines
-
-    def _image_unread(self) -> None:
-        """OCR을 적용하지 않은 그림: 그림 속 글자·표는 결과에도 원본 글자 층에도 없어 기계 대조로는 드러나지 않는다."""
-        if any(PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw for raw in self.raw):
-            return  # 그림 OCR을 적용한 결과: 읽은 글은 image_ocr 지점으로 사람이 본다
-        places: list[tuple[SourceUnit, int | None, str]] = []
-        for n, raw in enumerate(self.raw, start=1):
-            if IMAGE_MARK in raw and n not in self._supplement:
-                following = [self.plain[k].strip() for k in range(n + 1, min(n + 7, len(self.raw) + 1)) if self.plain[k].strip()][:2]
-                if any(_CHART_KIND.match(line) for line in following):
-                    continue  # 차트 그림: 숫자는 차트 데이터 표로 냈고 원본 차트와 대조한다
-                places.append((self._unit_of_line(n), n, "이 그림"))
-        picture_ocr = self.evidence.get("picture_ocr") or {} if self.evidence.get("kind") == "pdf" else {}
-        for unit in self.source.units:
-            if unit.pictures and unit.kind == "text" and str(unit.page) not in picture_ocr and not any(
-                    p[0].key == unit.key for p in places):
-                lines = self._regions.get(unit.key) or []
-                places.append((unit, lines[0] if lines else None, f"{unit.label}의 큰 그림 {unit.pictures}개"))
-            if unit.key == "attachments":  # 메일 본문 그림: 텍스트 본문을 냈어도 메일 프로그램은 HTML과 그 그림을 보여 준다
-                for line in unit.lines:
-                    if line.ref.startswith("본문 그림") and line.columns:
-                        row = f"| {line.columns[0]} |"
-                        n = next((k for k, raw in enumerate(self.raw, start=1) if raw.lstrip().startswith(row)), None)
-                        places.append((unit, n, f"메일 본문 그림(위치 {line.columns[0]})"))
-        for unit, n, where in places[:MAX_IMAGE_SPOTS]:
-            self.spot(unit, "medium", "image_unread",
-                      f"{where} 속 글자는 읽지 않았습니다(그림 OCR 미적용). 원본 글자 층에도 없어 자동 대조로는 확인할 수 없습니다. "
-                      "그림에 글자·숫자·표가 있으면 원본을 보고 확인하세요.", line=n, result=self.result_text(n) if n else "")
-        if len(places) > MAX_IMAGE_SPOTS:
-            self.notes.append(f"그림 OCR을 적용하지 않은 그림 {len(places):,}개 중 앞 {MAX_IMAGE_SPOTS}개만 의심점으로 남겼습니다.")
 
     def _hidden_share(self, lines: list[tuple], verbatim: set[int]) -> float:
         """숨긴 단위가 결과에 들어갔는지: 보이는 단위에 없는 줄 중 결과에 그대로 있는 비율. 초안 슬라이드처럼 보이는 쪽과 거의 같은
@@ -1523,17 +1422,6 @@ class Verifier:
             if hits > score:
                 best, score = n, hits
         return best
-
-    def _image_ocr_lines(self) -> None:
-        count = 0
-        pseudo = SourceUnit(key="ocr", label="그림 속 글자")
-        for n, raw in enumerate(self.raw, start=1):
-            if SUPPLEMENT_OCR in raw or PICTURE_LABEL in raw:
-                count += 1
-                owner = next((key for key, lines in self._regions.items() if n in lines), None)
-                unit = next((u for u in self.source.units if u.key == owner), pseudo)
-                self.spot(unit, "medium", "image_ocr", "그림 속 글자를 OCR 모델로 읽어 넣은 줄입니다. 원본 그림의 글자와 같은지 사람이 확인하세요.",
-                          line=n, result=_clip(raw))
 
 
 def verify(source: SourceText, markdown: str, locations: list[dict], parser: str | None, fmt: str,
