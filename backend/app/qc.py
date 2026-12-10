@@ -12,7 +12,7 @@ import unicodedata
 # 사람이 읽는 규칙 이름. 원장의 실제 키는 rule_key()다.
 RULE_VERSION = "verify-2026.11.28"
 # 원장 결과에 영향을 주는 모듈. 파서 모듈은 넣지 않는다(파싱 결과는 실행마다 저장돼 있다).
-_RULE_MODULES = ("qc.py", "verify.py", "source_text.py", "pdf_layers.py", "pdf_forms.py", "pptx_layers.py", "xlsx_charts.py", "xlsx_controls.py",
+_RULE_MODULES = ("qc.py", "verify.py", "verify_rules/__init__.py", "verify_rules/chart.py", "source_text.py", "pdf_layers.py", "pdf_forms.py", "pptx_layers.py", "xlsx_charts.py", "xlsx_controls.py",
                  "xlsx_layout.py", "xlsx_format.py", "textnorm.py", "text_encoding.py", "formats.py", "msg.py", "cfb.py", "parse_policy.py",
                  "adapters/text.py", "adapters/eml.py", "adapters/html.py", "adapters/table_spans.py",
                  "fidelity/probe.py", "fidelity/prepare.py", "fidelity/report.py", "format_gate.py",
@@ -101,6 +101,22 @@ def priority(spots: list[dict], unit_order: dict[str, int]) -> list[dict]:
     for rank, (_, spot) in enumerate(ordered):
         spot["rank"] = rank
     return [spot for _, spot in ordered]
+
+
+def finalize(candidates: list[dict], unit_order: dict[str, int], limit: int) -> tuple[list[dict], int]:
+    """규칙들이 낸 의심점 후보를 한 단계에서 확정한다: 문서 순서(단위 → 결과 줄 → 규칙이 낸 순서)로 세워 finding ID를 붙이고,
+    우선순위를 매기고, 상한을 넘으면 우선순위가 낮은 것의 상세를 덜어 낸 뒤 S번호를 매긴다. (확정한 의심점, 덜어 낸 수)."""
+    ordered = [entry for _, entry in sorted(enumerate(candidates), key=lambda pair: (unit_order.get(pair[1]["unit"], len(unit_order)),
+                                                                                    pair[1]["line"] or 0, pair[0]))]
+    assign_ids(ordered)
+    ranked = priority(ordered, unit_order)
+    dropped = max(0, len(ordered) - limit)
+    if dropped:
+        keep = {id(entry) for entry in ranked[:limit]}
+        ordered = [entry for entry in ordered if id(entry) in keep]
+    for number, entry in enumerate(ordered, start=1):
+        entry["key"] = f"S{number}"
+    return ordered, dropped
 
 
 def reason(code: str, message: str, blocking: bool = True, **extra) -> dict:

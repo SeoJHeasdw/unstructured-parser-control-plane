@@ -11,9 +11,11 @@ import unicodedata
 
 from app.adapters.text import DELIMITERS, decode_table
 from app.fidelity.report import SUPPLEMENT_MARK
-from app.qc import assign_ids, priority, reason, rule_key
+from app.qc import assign_ids, finalize, priority, reason, rule_key
 from app.source_text import SourceLine, SourceText, SourceUnit
 from app.textnorm import LIST_NUMERAL, is_special
+from app.verify_rules import finding
+from app.verify_rules.chart import check_chart, same_value, value_text
 from app.xlsx_controls import column_letters
 
 SEVERITY = ("high", "medium", "low")
@@ -517,10 +519,7 @@ class Verifier:
     def spot(self, unit: SourceUnit, severity: str, kind: str, message: str, ref: str = "", line: int | None = None,
              line_end: int | None = None, source: str = "", source_hit: str = "", result: str = "", result_hit: str = "",
              cell: str | None = None, result_role: str = "same") -> dict:
-        entry = {"severity": severity, "kind": kind, "message": message, "unit": unit.key, "label": unit.label,
-                 "page": unit.page, "sheet": unit.sheet, "cell": cell, "ref": ref or unit.label, "line": line,
-                 "line_end": line_end or line, "source": source, "source_hit": source_hit, "result": result,
-                 "result_hit": result_hit, "result_role": result_role}
+        entry = finding(unit, severity, kind, message, ref, line, line_end, source, source_hit, result, result_hit, cell, result_role)
         self.spots.append(entry)
         return entry
 
@@ -542,7 +541,11 @@ class Verifier:
         furniture = self._furniture()
         for unit in self.source.units:
             if unit.kind == "chart":
-                self.units.append(self._check_chart(unit))
+                checked = check_chart(unit)
+                self.spots.extend(checked.findings)
+                self.chart_tally.update(checked.tally)
+                self.chart_partial.extend(checked.partial)
+                self.units.append(checked.stats)
                 continue
             if unit.kind == "alternative":
                 self.units.append(self._check_alternative(unit))
@@ -583,19 +586,10 @@ class Verifier:
         unit_rank = {unit.key: index for index, unit in enumerate(self.source.units)}
         for spot in self.spots:
             spot.setdefault("source_layer", self._layer_of(spot))
-        ordered = sorted(enumerate(self.spots), key=lambda pair: (unit_rank.get(pair[1]["unit"], len(unit_rank)), pair[1]["line"] or 0, pair[0]))
-        spots = [entry for _, entry in ordered]
-        assign_ids(spots)
-        ranked = priority(spots, unit_rank)
-        dropped = 0
-        if len(spots) > MAX_FINDINGS:
-            keep = {id(entry) for entry in ranked[:MAX_FINDINGS]}
-            dropped = len(spots) - MAX_FINDINGS
-            spots = [entry for entry in spots if id(entry) in keep]
+        spots, dropped = finalize(self.spots, unit_rank, MAX_FINDINGS)
+        if dropped:
             self.reasons.append(reason("findings_capped", f"의심점이 {len(spots) + dropped:,}곳이라 우선순위가 높은 {MAX_FINDINGS:,}곳만 상세를 남겼습니다. "
                                        f"상세가 없는 {dropped:,}곳은 미해결로 셉니다(앞의 지점을 모두 확인해도 통과 후보가 되지 않습니다).", omitted=dropped))
-        for number, entry in enumerate(spots, start=1):
-            entry["key"] = f"S{number}"
         counts = Counter(entry["severity"] for entry in spots)
         source_chars = sum(u["source_chars"] for u in self.units)
         matched = sum(u["matched_chars"] for u in self.units)
@@ -1525,8 +1519,8 @@ class Verifier:
                     list(series.get("categories") or series.get("category_cells") or [])
                 cache = series.get("cache") or {}
                 for i, value in enumerate(series.get("values") or []):
-                    category = value_key(_value_text(cats[i])) if i < len(cats) and cats[i] not in (None, "") else str(i + 1)
-                    shown = [_value_text(value)] + ([str(cache.get(str(i), cache.get(i)))] if cache else [])
+                    category = value_key(value_text(cats[i])) if i < len(cats) and cats[i] not in (None, "") else str(i + 1)
+                    shown = [value_text(value)] + ([str(cache.get(str(i), cache.get(i)))] if cache else [])
                     expected.setdefault(category, []).append(shown)
         source_text = None
         sheets = self._sheet_names
@@ -1559,9 +1553,9 @@ class Verifier:
                 if category in expected and charts:
                     shown = list(zip(cells[1:], texts[1:]))
                     wrong = [(value, text, options) for (value, text), options in zip(shown, zip(*expected[category])) if value and not any(
-                        _same_value(value, option) for option in options)] if len(expected[category]) == 1 else [
+                        same_value(value, option) for option in options)] if len(expected[category]) == 1 else [
                         (value, text, options) for (value, text), options in zip(shown, expected[category]) if value and not any(
-                            _same_value(value, option) for option in options)]
+                            same_value(value, option) for option in options)]
                     if wrong:
                         _, text, options = wrong[0]
                         self.spot(unit, "high", "chart_table",
@@ -1581,77 +1575,6 @@ class Verifier:
             self.spot(unit, "high" if _sensitive(plain) else "medium", "added",
                       f"{unit.label} 결과 줄 '{_clip(plain, 0, 60)}'은(는) 원본 셀·차트 제목으로 설명되지 않습니다.",
                       line=n, result=self.result_text(n), result_hit=plain)
-
-    def _check_chart(self, unit: SourceUnit) -> dict:
-        stats = {"key": unit.key, "label": unit.label, "page": None, "sheet": unit.sheet, "kind": "chart", "note": unit.note,
-                 "source_chars": 0, "matched_chars": 0, "coverage": None, "numbers_missing": 0, "numbers_extra": 0, "spots": 0,
-                 "state": "checked", "result_lines": [], "series": []}
-        before = len(self.spots)
-        chart = unit.chart or {}
-        title = chart.get("title") or unit.label
-
-        def conflict(series, name, message, cell=None, source="", source_hit="", result="", result_hit=""):
-            sheet = series.get("sheet")
-            self.spot(unit, "high", "chart_conflict", f"차트 '{title}' 계열 '{name}' " + message + " 어느 값이 보고서·화면에 쓰였는지 원본에서 확인하세요.",
-                      ref=f"{sheet}!{cell}" if cell else f"차트 '{title}'", source=source, source_hit=source_hit, result=result,
-                      result_hit=result_hit, cell=cell)
-            self.spots[-1]["sheet"] = sheet
-            self.spots[-1]["source_layer"] = "xlsx_chart_cache"
-
-        for series in chart.get("series", []):
-            name = series.get("name") or series.get("formula") or "계열"
-            cache = {int(k): v for k, v in (series.get("cache") or {}).items()} if series.get("cache") is not None else None
-            cat_cache = {int(k): v for k, v in (series.get("category_cache") or {}).items()}
-            cells, values = series.get("cells") or [], series.get("values") or []
-            cat_cells = series.get("category_cells") or []
-            total = int(series.get("points_total") or len(cells))
-            checked = len(cells)
-            if series.get("literal") and not cells:
-                state = "literal"
-            elif not series.get("resolved"):
-                state = "unresolved"
-            elif cache is None:
-                state = "no_cache"
-            else:
-                state = "match"
-                cached_count = series.get("cache_count")
-                extra = sorted(index for index in cache if index >= total)
-                if (cached_count is not None and cached_count != total) or extra:
-                    state = "conflict"
-                    shown = ", ".join(f"{index + 1}번째 {cache[index]}" for index in extra[:5])
-                    conflict(series, name, f"점 개수가 다릅니다: 참조 셀 {total:,}개, 차트에 저장된 점 {cached_count if cached_count is not None else len(cache):,}개"
-                             + (f"(캐시에만 있는 점: {shown})." if extra else "."),
-                             source=f"참조 {series.get('formula') or ''} = 셀 {total:,}개", source_hit=f"{total:,}",
-                             result=f"차트 캐시 점 {cached_count if cached_count is not None else len(cache):,}개" + (f" · {shown}" if extra else ""),
-                             result_hit=str(cache[extra[0]]) if extra else str(cached_count))
-                for index, (cell, value) in enumerate(zip(cells, values)):
-                    cached = cache.get(index)
-                    cat_cell = cat_cells[index] if index < len(cat_cells) else None
-                    cat_shown = cat_cache.get(index)
-                    value_ok = _same_value(value, cached)
-                    category_ok = not cat_cells or not cat_cache or _same_category(cat_cell, cat_shown)
-                    if value_ok and category_ok:
-                        continue
-                    state = "conflict"
-                    cell_pair = f"({_value_text(cat_cell) if cat_cell not in (None, '') else '범주 없음'}, {'빈 칸' if value in (None, '') else _value_text(value)})"
-                    cache_pair = f"({cat_shown if cat_shown not in (None, '') else '범주 없음'}, {'없음' if cached in (None, '') else cached})"
-                    what = "범주와 값" if not value_ok and not category_ok else "값" if not value_ok else "범주"
-                    conflict(series, name, f"{index + 1}번째 점의 {what}이(가) 다릅니다: 원본 셀 {series['sheet']}!{cell} {cell_pair} ↔ 차트에 저장된 표시 {cache_pair}.",
-                             cell=cell, source=f"셀 {series['sheet']}!{cell} (범주, 값) = {cell_pair}",
-                             source_hit=_value_text(value) if not value_ok else _value_text(cat_cell),
-                             result=f"차트 '{title}' 저장된 표시 (범주, 값) = {cache_pair}",
-                             result_hit=str(cached) if not value_ok else str(cat_shown))
-                if state == "match" and checked < total:
-                    state = "partial"
-            if state in ("partial", "conflict") and checked < total:
-                self.chart_partial.append(f"'{title}'·'{name}' {checked:,}/{total:,}")
-            self.chart_tally[state] += 1
-            stats["series"].append({"name": name, "state": state, "sheet": series.get("sheet"), "points": total, "checked": checked})
-        states = {item["state"] for item in stats["series"]}
-        stats["state"] = ("conflict" if "conflict" in states else "unverified" if states & {"no_cache", "unresolved"}
-                          else "partial" if "partial" in states else "checked") if states else "empty"
-        stats["spots"] = len(self.spots) - before
-        return stats
 
     def _check_csv_grid(self, unit: SourceUnit) -> dict | None:
         grid = decode_table(self.markdown)
@@ -1934,38 +1857,6 @@ def _same_picture(region: dict, by_box: list[dict], blocks: list[str], regions: 
     if regions == 1 and len(blocks) == 1:
         return blocks[0], "only"
     return None, "ambiguous" if blocks else "none"
-
-
-def _value_text(value) -> str:
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value)
-
-
-def _same_category(cell, cached) -> bool:
-    """날짜 범주는 차트 캐시에 Excel 날짜 일련번호(1900 체계)로 저장될 수 있다."""
-    if cached in (None, "") or cell in (None, ""):
-        return (cached in (None, "")) == (cell in (None, ""))
-    if isinstance(cell, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+)?", cell):
-        try:
-            from datetime import date, timedelta
-            serial = float(cached)
-            return (date(1899, 12, 30) + timedelta(days=int(serial))).isoformat() == cell[:10]
-        except (TypeError, ValueError, OverflowError):
-            return str(cached).strip()[:10] == cell[:10]
-    return _same_value(cell, cached)
-
-
-def _same_value(cell, cached) -> bool:
-    """차트 캐시는 보통 전체 자릿수로 저장된다."""
-    if cached in (None, ""):
-        return cell in (None, "")
-    if cell in (None, ""):
-        return False
-    try:
-        return math.isclose(float(cell), float(cached), rel_tol=1e-9, abs_tol=1e-12)
-    except (TypeError, ValueError):
-        return str(cell).strip() == str(cached).strip()
 
 
 def _newlines(value: str) -> str:
