@@ -42,7 +42,7 @@ _SHEET_KEY = re.compile(r"^sheet:")
 
 def norm(text: str) -> tuple[str, list[bool]]:
     """대조 기준 글(compact)과 글자마다 '앞에 띄어쓰기·표 꾸밈이 있었는지'. 천 단위 쉼표는 뺀다."""
-    from app.verify import compact, fold
+    from app.verify_rules.normalize import compact, fold
     folded = _GROUPING.sub("", fold(text))
     out, gaps, gap = [], [], True
     for ch in folded:
@@ -232,7 +232,8 @@ class Result:
     """한 문서의 파싱 결과와 자동 대조. 정답 확인과 의심점 짝짓기에 쓴다."""
 
     def __init__(self, case: dict):
-        from app.verify import Verifier, result_plain, verify
+        from app.verify import Verifier, verify
+        from app.verify_rules.normalize import result_plain
         self.case = case
         self.raw = case["markdown"].split("\n")
         self.verifier = Verifier(case["source"], case["markdown"], case["locations"], case["parser"], case["format"], case["evidence"])
@@ -264,7 +265,7 @@ class Result:
 
     def check(self, fact: dict) -> tuple[bool, list[int], str]:
         """(맞음, 관련 결과 줄, 설명)."""
-        from app.verify import cell_plain, result_plain
+        from app.verify_rules.normalize import cell_plain, result_plain
         lines = self.scope(fact)
         check = fact["check"]
         if check in ("has", "lacks", "count"):
@@ -342,7 +343,7 @@ class Result:
 
     def nearest(self, lines: list[int], texts: list[str]) -> list[int]:
         """정답 글자가 가장 많이 겹치는 결과 줄(틀린 자리를 짐작)."""
-        from app.verify import _tokens
+        from app.verify_rules.normalize import tokens as _tokens
         wanted = {token.norm for text in texts for token in _tokens(str(text)) if len(token.norm) >= 2 or token.norm.isdigit()}
         if not wanted:
             return []
@@ -357,7 +358,7 @@ class Result:
     def spots_for(self, fact: dict, where: list[int], ok: bool = False) -> list[dict]:
         """그 사실을 짚은 의심점: 관련 결과 줄 근처이면서 글이 겹치거나, 원본 쪽 글이 정답을 담거나, 단위 전체를 사람에게 돌린 것.
         맞는 사실(ok)에는 그 글을 직접 짚은 것만 센다(쪽 전체를 사람에게 돌린 그림·스캔 지점은 오탐이 아니다)."""
-        from app.verify import compact
+        from app.verify_rules.normalize import compact
         texts = [compact(str(t)) for t in ([fact.get("text")] if fact.get("text") else []) + list(fact.get("texts") or []) if str(t).strip()]
         out = []
         unit = f"p{fact['page']}" if fact.get("page") else f"sheet:{fact['sheet']}" if fact.get("sheet") else None
@@ -377,7 +378,7 @@ class Result:
 
 
 def _cells(raw: str) -> list[str]:
-    from app.verify import cell_plain
+    from app.verify_rules.normalize import cell_plain
     parts = re.split(r"(?<!\\)\|", raw.strip())
     if parts and not parts[0].strip():
         parts = parts[1:]
@@ -388,7 +389,7 @@ def _cells(raw: str) -> list[str]:
 
 def in_hidden(source, fact: dict) -> bool:
     """정답이 숨긴 시트·슬라이드에만 있는지."""
-    from app.verify import compact
+    from app.verify_rules.normalize import compact
     if fact.get("sheet"):
         return any(u.sheet == fact["sheet"] and u.kind == "hidden" for u in source.units)
     texts = [compact(str(t)) for t in ([fact.get("text")] if fact.get("text") else []) + list(fact.get("texts") or []) if str(t).strip()]

@@ -2,20 +2,27 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
 from difflib import SequenceMatcher
-import html
 import math
 import re
-import unicodedata
 
 from app.adapters.text import DELIMITERS, decode_table
 from app.fidelity.report import SUPPLEMENT_MARK
 from app.qc import assign_ids, finalize, priority, reason, rule_key
 from app.source_text import SourceLine, SourceText, SourceUnit
-from app.textnorm import LIST_NUMERAL, is_special
+from app.textnorm import is_special
 from app.verify_rules import finding
 from app.verify_rules.chart import check_chart, same_value, value_text
+from app.verify_rules.normalize import (CHART_KIND as _CHART_KIND, CONSOLE_LABEL as _CONSOLE_LABEL, DESCRIPTION_MARK, DIGIT as _DIGIT,
+                                        GARBLED as _GARBLED, HEADING as _HEADING, IMAGE_MARK, LIST_MARKER as _LIST_MARKER,
+                                        MAIL_STRUCTURE as _MAIL_STRUCTURE, PICTURE_LABEL, PICTURE_PLACE as _PICTURE_PLACE,
+                                        SEPARATOR as _SEPARATOR, SHEET_HEADING as _SHEET_HEADING, SUPPLEMENT_OCR, THOUSANDS as _THOUSANDS,
+                                        Token as _Token, cell_texts as _cell_texts, cells as _cells, clip as _clip, compact,
+                                        compact_map as _compact_map, fold, numbers, result_plain, source_plain, specials, tokens as _tokens,
+                                        value_key)
+from app.verify_rules.result import ResultIndex as _Index
+from app.verify_rules.severity import (MEANINGFUL as _MEANINGFUL, critical as _critical, numeric as _numeric, sensitive as _sensitive,
+                                       verdict as _verdict)
 from app.xlsx_controls import column_letters
 
 SEVERITY = ("high", "medium", "low")
@@ -23,51 +30,9 @@ MAX_SPOTS = 400
 MAX_FINDINGS = 20_000
 _GRID_DIFF_ROWS = 20_000
 
-_HTML_COMMENT = re.compile(r"<!--.*?-->")
-_BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
-_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
-# 줄 앞 글머리 기호(여러 개·기울임 표시 안쪽 포함). Docling이 목록 표시로 바꾸는 기호를 담고, 뜻이 있는 ✓·✗·※는 뺀다.
-_BULLETS = re.compile(r"^(?:[^\S\n]*[*_]?[-*+•·▪●○■□◦‣⁃–∙▫►▶▸➤➢⁌⁍][^\S\n]+)+", re.MULTILINE)
-# 파서가 번호 매기기 서식으로 만든 목록 표시(원본 XML에는 글자로 없음): 1. · (1) · 1.2. · 제1조 · ① · ⑴ · I. · a) · (가) · ㄱ. · 십일. · 스물하나. · 가.1. · →1.
-_LIST_MARKER = re.compile(r"^\s*(?:[-*+]\s+)?(?P<marker>(?:[^\w\s()]{1,2}\s?)?\(?(?:제\s?(?:" + LIST_NUMERAL + r")\s?[조항장절관편]"
-                          r"|(?:" + LIST_NUMERAL + r")(?:\.(?:" + LIST_NUMERAL + r"))*[.)．、]|[①-⑳㉑-㉟㊱-㊿⑴-⒇⒈-⒛㉠-㉻㈀-㈜])\)?)\s")
-_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
-_SHEET_HEADING = re.compile(r"^## 시트: (.+)$")  # Docling 어댑터가 시트 내용 앞에 넣는 제목
-_QUOTE = re.compile(r"^\s*>\s?")
-_LINK = re.compile(r"!?\[([^\]]*)\]\([^)\s]*\)")
-_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
-_EMPHASIS = re.compile(r"\*\*|__|~~")
-_TOKEN = re.compile(r"\d+(?:[.,:/]\d+)*|[^\W\d_]+|[^\w\s]")
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
-_THOUSANDS = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
-_GARBLED = re.compile("[\ue000-\uf8ff\ufffd]")
-_DIGIT = re.compile(r"\d")
-_MEANINGFUL = set("%‰°<>=≤≥±~")  # 숫자와 함께 뜻이 바뀌는 ASCII·기호
-
-
-def _sensitive(text: str) -> bool:
-    return any(ch.isdigit() or ch in _MEANINGFUL or is_special(ch) for ch in text)
-
-
-# 판정·비교를 뜻하는 낱말: 한 글자만 바뀌어도(적합 → 부적합) 결론이 뒤집힌다. 한 글자 낱말(예·유·무)은 낱말 전체가 같을 때만.
-_VERDICT_WORDS = frozenset(w.casefold() for w in (
-    "적합", "부적합", "합격", "불합격", "승인", "불승인", "미승인", "반려", "통과", "불통과", "양호", "불량", "정상", "비정상", "이상",
-    "일치", "불일치", "충족", "미충족", "만족", "불만족", "완료", "미완료", "유효", "무효", "보류", "폐기", "해당", "비해당", "있음", "없음",
-    "예", "아니오", "아니요", "가능", "불가", "이하", "미만", "초과", "이내",
-    "pass", "passed", "fail", "failed", "ok", "ng", "yes", "no", "approved", "rejected", "accept", "accepted", "reject", "conforms",
-    "complies", "conform", "release", "released", "hold", "valid", "invalid", "true", "false", "positive", "negative", "detected", "nd"))
-_VERDICT_STEMS = tuple(w for w in _VERDICT_WORDS if len(w) >= 2 and "가" <= w[0] <= "힣")
-
-
-_LATIN_HEAD = re.compile(r"[A-Za-z]+")
-
-
-def _verdict(word: str) -> bool:
-    w = word.casefold()
-    if w in _VERDICT_WORDS or (len(w) >= 2 and "가" <= w[0] <= "힣" and w.startswith(_VERDICT_STEMS)):
-        return True
-    head = _LATIN_HEAD.match(w)  # 'PASS로'처럼 로마자 낱말에 조사가 붙은 낱말
-    return bool(head) and head.end() < len(w) and head.group(0) in _VERDICT_WORDS
+MAX_IMAGE_SPOTS = 30
+_COLUMN = re.compile(r"([A-Z]{1,3})\d+")
+_CSV_COLUMN = re.compile(r"(\d+)열")
 
 
 def _appended(cell: str, choices: list[str], row_values: str) -> bool:
@@ -80,128 +45,6 @@ def _appended(cell: str, choices: list[str], row_values: str) -> bool:
         others = row_values.replace(choices[0], "", 1)
         return bool(rest) and rest not in others
     return False
-
-
-def _numeric(norm: str) -> bool:
-    return bool(norm) and norm[0].isdigit()
-
-
-def _critical(tokens: list, i1: int, i2: int) -> bool:
-    """tokens[i1:i2]가 바뀌면 뜻이 뒤집히는 자리인지: 판정어, 숫자 바로 뒤의 단위, 숫자 앞 부호·부등호."""
-    for i in range(i1, min(i2, len(tokens))):
-        norm = tokens[i].norm
-        if _verdict(norm) or _sensitive(norm):
-            return True
-        if i > 0 and (_numeric(tokens[i - 1].norm) or tokens[i - 1].norm in ("°", "%")) and norm[:1].isalpha():
-            return True  # 숫자 뒤 단위(°C → °F, bar → mbar)
-        if norm in ("-", "+", "~", "/") and i + 1 < len(tokens) and _numeric(tokens[i + 1].norm):
-            return True
-    return False
-
-
-
-_IGNORED = set("|*_`\\\u200b\u200c\u200d\u2060\ufeff\u00ad")
-_FOLD = str.maketrans({
-    "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-", "\u2015": "-", "\u2212": "-", "\ufe63": "-", "\uff0d": "-",
-    "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2026": "...",
-    "\u30fb": "·", "\u2219": "·", "\u22c5": "·", "\uff5e": "~", "\u00a0": " ", "\u3000": " ", "\u2007": " ", "\u202f": " ",
-    "\ufb01": "fi", "\ufb02": "fl",
-})
-IMAGE_MARK = "<!-- image -->"  # Docling이 그림 자리에 남기는 표시
-# 콘솔이 결과에 넣는 이름표(원본 글이 아니다): 역방향 검사에서 원본으로 설명된 것으로 본다.
-_CONSOLE_LABEL = re.compile(r"\[양식\s*입력값\]|^\s*(?:체크박스|글상자)\s+[A-Z]{1,3}\d+\s*:|발표자\s*메모\(\s*슬라이드\s*\d+\s*\)\s*:|^\s*메모\s*\d+\s*(?:\([^)]*\))?\s*:|^Word\s*메모\s*\d+\s*개$|^\s*시트\s*:|^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)"
-                            r"(?: chart)?$|^_\(.*\)_$|^\(본문 없음\)$", re.IGNORECASE)
-_MAIL_STRUCTURE = re.compile(r"^\s*(?:\||#|_\()")  # 메일 결과의 헤더·첨부 표, 제목, 콘솔 안내
-_CHART_KIND = re.compile(r"^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)(?: chart)?$", re.IGNORECASE)
-MAX_IMAGE_SPOTS = 30
-PICTURE_LABEL = "[그림 속 글자]"
-SUPPLEMENT_OCR = "[그림 OCR"
-_PICTURE_PLACE = re.compile(r"\[그림 (?:OCR\]|[A-Z]{1,3}\d+\])")  # 통합문서 셀 위 그림 자리(xlsx_controls.PICTURE_MARK)·그 자리에 넣은 OCR 글
-DESCRIPTION_MARK = "[그림 설명"  # 모델이 만든 그림 설명: 원본 글자가 아니므로 숫자 대조에서 뺀다
-
-
-def fold(text: str) -> str:
-    return unicodedata.normalize("NFC", text).translate(_FOLD)
-
-
-# str.isspace()가 참인 글자 전부(Python 3.12·3.13 유니코드 표 기준, 테스트가 전체 범위와 대조).
-_WHITESPACE = "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
-_COMPACT = {**_FOLD, **{ord(ch): None for ch in _WHITESPACE}, **{ord(ch): None for ch in _IGNORED}}
-
-
-def compact(text: str) -> str:
-    """fold 뒤 공백·표 꾸밈 글자를 뺀 글(대조의 기준 형태)."""
-    return unicodedata.normalize("NFC", text).translate(_COMPACT)
-
-
-def result_plain(line: str) -> str:
-    if _SEPARATOR.match(line):
-        return ""
-    text = _HTML_COMMENT.sub(" ", line)
-    text = _BR.sub(" ", text)
-    text = _HEADING.sub("", text)
-    text = _QUOTE.sub("", text)
-    text = _LINK.sub(r"\1", text)
-    text = _EMPHASIS.sub("", text)
-    text = _ESCAPE.sub(r"\1", text)
-    return _BULLETS.sub("", html.unescape(text))  # 목록 표시('- ')와 굵게 쓴 기호('**●** ')를 걷은 뒤 기호
-
-
-def cell_plain(text: str) -> str:
-    """표 칸 하나의 글. 줄 앞 Markdown 표시(목록 기호·제목·인용·구분선)는 칸 안에서 글자 그대로다('■ 2구간', '-', '# 1')."""
-    text = _HTML_COMMENT.sub(" ", text)
-    text = _BR.sub(" ", text)
-    text = _LINK.sub(r"\1", text)
-    text = _EMPHASIS.sub("", text)
-    text = _ESCAPE.sub(r"\1", text)
-    return html.unescape(text)
-
-
-def source_plain(line: str) -> str:
-    return _BULLETS.sub("", line)
-
-
-def numbers(text: str) -> list[str]:
-    out = []
-    for match in _NUMBER.finditer(fold(text)):
-        value = match.group(0)
-        if _THOUSANDS.fullmatch(value):
-            value = value.replace(",", "")
-        out.append(value)
-    return out
-
-
-_CELL_SPLIT = re.compile(r"(?<!\\)\|")
-_COLUMN = re.compile(r"([A-Z]{1,3})\d+")
-_CSV_COLUMN = re.compile(r"(\d+)열")
-
-
-_GROUPING = re.compile(r"(?<![\d.,])(\d{1,3})((?:,\d{3})+)(?![\d,])")
-
-
-def value_key(text: str) -> str:
-    """칸 값 비교 기준: compact에서 천 단위 쉼표만 뺀다(1,234 = 1234)."""
-    c = compact(text)
-    return _GROUPING.sub(lambda m: m.group(1) + m.group(2).replace(",", ""), c) if "," in c else c
-
-
-def _row_parts(raw: str) -> list[str]:
-    parts = _CELL_SPLIT.split(raw.strip())
-    if parts and not parts[0].strip():
-        parts = parts[1:]
-    if parts and not parts[-1].strip():
-        parts = parts[:-1]
-    return parts
-
-
-def _cells(raw: str) -> list[str]:
-    """표 행의 칸 값(대조 기준 형태)."""
-    return [value_key(cell_plain(part)) for part in _row_parts(raw)]
-
-
-def _cell_texts(raw: str) -> list[str]:
-    """표 행의 칸 글(사람에게 보이는 형태). _cells와 같은 순서·길이."""
-    return [" ".join(cell_plain(part).split()) for part in _row_parts(raw)]
 
 
 def _column_index(cell: str) -> int:
@@ -217,87 +60,6 @@ def _column_index(cell: str) -> int:
 def _csv_column(cell: str) -> int:
     match = _CSV_COLUMN.search(cell)
     return int(match.group(1)) if match else 0
-
-
-def specials(text: str) -> Counter:
-    return Counter(ch for ch in fold(text) if is_special(ch))
-
-
-@dataclass
-class _Token:
-    norm: str
-    start: int
-    end: int
-
-
-def _tokens(text: str) -> list[_Token]:
-    """천 단위 쉼표는 같은 숫자로 본다(1234 = 1,234)."""
-    folded = fold(text)
-    out = []
-    for m in _TOKEN.finditer(folded):
-        norm = m.group(0)
-        if norm[0].isdigit() and "," in norm and _THOUSANDS.fullmatch(norm):
-            norm = norm.replace(",", "")
-        out.append(_Token(norm, m.start(), m.end()))
-    return out
-
-
-def _compact_map(text: str) -> list[int]:
-    """fold(text)의 글자 위치 → compact(text)의 위치(마지막 원소는 compact 길이). compact는 fold에서 공백·꾸밈 글자만 뺀 글이다."""
-    out, kept = [], 0
-    for ch in fold(text):
-        out.append(kept)
-        if ch not in _WHITESPACE and ch not in _IGNORED:
-            kept += 1
-    out.append(kept)
-    return out
-
-
-def _clip(text: str, center: int = 0, width: int = 160) -> str:
-    text = " ".join(text.split())
-    if len(text) <= width:
-        return text
-    start = max(0, min(center - width // 3, len(text) - width))
-    return ("…" if start else "") + text[start:start + width] + ("…" if start + width < len(text) else "")
-
-
-class _Index:
-    def __init__(self, numbers_: list[int], plain: dict[int, str]):
-        self.numbers = numbers_
-        self.plain = plain
-        chunks, owner = [], []
-        self.start: dict[int, int] = {}
-        offset = 0
-        for n in numbers_:
-            c = compact(plain[n])
-            chunks.append(c)
-            owner.extend([n] * len(c))
-            self.start[n] = offset
-            offset += len(c)
-        self.text = "".join(chunks)
-        self.owner = owner
-        self.position = {n: i for i, n in enumerate(numbers_)}
-        self._tokens: dict[str, set[int]] | None = None
-        self._counts: Counter | None = None
-
-    @property
-    def tokens(self) -> dict[str, set[int]]:
-        if self._tokens is None:
-            index: dict[str, set[int]] = defaultdict(set)
-            for n in self.numbers:
-                for token in _tokens(self.plain[n]):
-                    index[token.norm].add(n)
-            self._tokens = index
-        return self._tokens
-
-    @property
-    def counts(self) -> Counter:
-        if self._counts is None:
-            self._counts = Counter(t.norm for n in self.numbers for t in _tokens(self.plain[n]))
-        return self._counts
-
-    def line_at(self, offset: int) -> int | None:
-        return self.owner[offset] if 0 <= offset < len(self.owner) else (self.owner[-1] if self.owner else None)
 
 
 class Verifier:

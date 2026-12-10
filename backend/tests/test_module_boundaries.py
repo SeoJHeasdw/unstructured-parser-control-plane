@@ -37,6 +37,14 @@ def test_format_readers_do_not_import_upper_layers(name):
     assert not upward, f"{name} → {upward}"
 
 
+@pytest.mark.parametrize("name", sorted(path.name for path in (APP / "verify_rules").glob("*.py")))
+def test_verify_rules_do_not_reach_back_into_the_verifier(name):
+    """자동 대조 규칙은 증거를 받아 후보를 내는 함수다: Verifier(app.verify)·원장·서비스를 가져오지 않는다."""
+    upward = [module for module in _imports(APP / "verify_rules" / name)
+              if any(module == top or module.startswith(top + ".") for top in ("app.verify", "app.qc", "app.service", "app.repository", "app.routers"))]
+    assert not upward, f"{name} → {upward}"
+
+
 def _package(entries: dict[str, bytes], compress: int = zipfile.ZIP_DEFLATED) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compress) as archive:

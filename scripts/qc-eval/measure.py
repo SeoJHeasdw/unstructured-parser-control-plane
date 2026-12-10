@@ -169,7 +169,7 @@ BENIGN = ("benign_spaces", "benign_thousands", "benign_bold", "benign_padding", 
 
 def touches(spot: dict, number: int, before: str, after: str) -> bool:
     """새 의심 지점이 바꾼 줄을 가리키는지: 그 줄 근처(빠진 글은 '있어야 할 자리 앞 줄'에 붙는다)이거나, 가리킨 글이 바꾼 글과 겹친다."""
-    from app.verify import compact
+    from app.verify_rules.normalize import compact
     line, end = spot.get("line"), spot.get("line_end") or spot.get("line")
     if line is None or line - 3 <= number <= (end or line) + 3:
         return True

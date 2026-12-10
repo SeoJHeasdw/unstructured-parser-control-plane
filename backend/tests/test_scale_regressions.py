@@ -6,11 +6,12 @@ from collections import Counter
 
 import pytest
 
-from app import source_text, verify as verify_module
+from app import source_text
 from app.adapters.registry import ParserRegistry
 from app.config import Settings
 from app.source_text import read_source
 from app.verify import verify
+from app.verify_rules import normalize
 
 
 @pytest.fixture
@@ -93,12 +94,12 @@ def test_every_table_on_a_sheet_keeps_worksheet_rows(tmp_path):
 
 
 def test_compact_matches_the_character_by_character_definition():
-    assert set(verify_module._WHITESPACE) == {chr(i) for i in range(0x110000) if chr(i).isspace()}
+    assert set(normalize.WHITESPACE) == {chr(i) for i in range(0x110000) if chr(i).isspace()}
 
     def reference(text):
-        return "".join(ch for ch in verify_module.fold(text) if not ch.isspace() and ch not in verify_module._IGNORED)
-    pool = list(verify_module._WHITESPACE) + list(verify_module._IGNORED) + [chr(k) for k in verify_module._FOLD] + list("가나 ab 0.5 ℃≤±é") + ["é"]
+        return "".join(ch for ch in normalize.fold(text) if not ch.isspace() and ch not in normalize.IGNORED)
+    pool = list(normalize.WHITESPACE) + list(normalize.IGNORED) + [chr(k) for k in normalize.FOLD] + list("가나 ab 0.5 ℃≤±é") + ["é"]
     rng = random.Random(7)
     for _ in range(5000):
         text = "".join(rng.choice(pool) for _ in range(rng.randint(0, 30)))
-        assert verify_module.compact(text) == reference(text), repr(text)
+        assert normalize.compact(text) == reference(text), repr(text)
