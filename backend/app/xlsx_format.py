@@ -184,22 +184,3 @@ def display(value, number_format: str | None) -> str | None:
         sign = ""  # 반올림해 0이 된 음수는 부호를 붙이지 않는다
     return sign + rendered
 
-
-_installed = False
-
-
-def install_docling_display() -> None:
-    """Docling 셀 표기에 이 서식 처리를 먼저 적용한다(다루지 못하는 서식은 Docling 처리 그대로)."""
-    global _installed
-    if _installed:
-        return
-    from docling.backend import msexcel_backend as backend
-    original = backend._format_excel_value
-
-    def formatted(value, number_format):
-        shown = display(value, number_format)
-        return shown if shown is not None else original(value, number_format)
-
-    formatted.__wrapped__ = original
-    backend._format_excel_value = formatted
-    _installed = True

@@ -492,10 +492,10 @@ class DoclingAdapter:
             if fmt == InputFormat.DOCX:
                 from app.adapters.word_numbering import word_format_option
                 format_options[fmt] = word_format_option()
+            elif fmt == InputFormat.XLSX:
+                from app.adapters.excel_display import excel_format_option
+                format_options[fmt] = excel_format_option()
             converter = DocumentConverter(allowed_formats=[fmt], format_options=format_options)
-            if extension in WORKBOOKS:
-                from app.xlsx_format import install_docling_display
-                install_docling_display()
         policy = (options or {}).get("xlsx_hidden") or self.settings.xlsx_hidden
         policy = policy if policy in HIDDEN_POLICIES else DEFAULT_HIDDEN_POLICY
         warnings = []
