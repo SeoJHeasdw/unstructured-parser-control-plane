@@ -53,6 +53,8 @@ export type SourcePreview =
      extent?: [number, number]; first_col?: number;
      /** 행마다 열 한 자씩: 'n' 숫자·날짜(옆 칸으로 넘치지 않고 좁으면 ####), 'g' 일반 서식 숫자(좁으면 자릿수를 줄인다), 그 밖은 빈칸 */
      kinds?: string[];
+     /** 높이를 고정한 행(창 안 번호): Excel이 열 때 내용에 맞추지 않아 넘치는 글이 잘린다. line: 줄 바꿈 글의 줄 간격(글꼴 크기 배수) */
+     fixed_rows?: number[]; line?: number;
      /** 표시 형식의 채우기(*x): [창 안 행, 창 안 열, 앞 글, 채울 글자, 뒤 글] */
      fills?: [number, number, string, string, string][];
      /** 조건부 서식 데이터 막대·아이콘(아이콘 집합 이름, 0 = 가장 낮은 값), 자동 필터 단추가 있는 칸 */

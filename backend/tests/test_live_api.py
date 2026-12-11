@@ -348,10 +348,11 @@ def test_worksheet_preview_keeps_long_cells_line_breaks_and_column_widths(client
     book.save(data)
     doc_id = upload(client, "합성 점검표.xlsx", data.getvalue()).json()["id"]
     preview = client.get(f"/api/live/documents/{doc_id}/source-preview", params={"sheet": "점검 기록", "cell": "B2"}).json()
-    assert preview["columns"] == ["A", "B", "C", "D", "E", "F"]
+    assert preview["columns"][:6] == ["A", "B", "C", "D", "E", "F"]
+    assert len(preview["columns"]) > 6  # 줄 바꿈 없는 C2의 긴 글은 Excel처럼 빈 오른쪽 칸 위로 넘쳐 보이므로 열을 더 그린다
     assert preview["rows"][1][1] == long and len(long) > 500
     assert preview["rows"][2][1] == "첫째 줄\n둘째 줄"
-    assert preview["widths"] == [19, 420, 98, 64, 91, 64] and preview["hidden"] == [False, False, False, False, True, False]
+    assert preview["widths"][:6] == [19, 420, 98, 64, 91, 64] and preview["hidden"][:6] == [False, False, False, False, True, False]
     assert preview["cut"] == [[1, 2, 1010]] and len(preview["rows"][1][2]) == 1000
 
 

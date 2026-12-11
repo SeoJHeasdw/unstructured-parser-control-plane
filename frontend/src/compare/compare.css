@@ -310,7 +310,14 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 .compare-sheet-preview.is-excel tbody td {
   padding: 0 3px; min-width: 0; max-width: none; background-color: #fff; vertical-align: bottom; white-space: pre; word-break: normal;
   overflow-wrap: normal; overflow: hidden; line-height: 1.2; }
-.compare-sheet-preview.is-excel tbody td.is-wrap { white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.compare-sheet-preview.is-excel tbody td.is-wrap { white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; line-height: var(--xl-line, 1.2); }
+.xl-clip { display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+.xl-clip.is-top { justify-content: flex-start; } .xl-clip.is-middle { justify-content: center; }
+.xl-clip.is-wrap { justify-content: safe flex-end; } .xl-clip.is-wrap.is-middle { justify-content: safe center; } .xl-clip.is-wrap.is-top { justify-content: flex-start; }
+.xl-clip[data-clipped] { position: relative; }
+.xl-clip[data-clipped]::after { content: ""; position: absolute; right: 0; bottom: 0; border: 3px solid transparent; border-right-color: #9aa0a6; border-bottom-color: #9aa0a6; }
+.xl-spill.is-boxed { display: flex; flex-direction: column; justify-content: flex-end; }
+.xl-spill.is-boxed.is-top { justify-content: flex-start; } .xl-spill.is-boxed.is-middle { justify-content: center; }
 .compare-sheet-preview.is-excel tbody td.is-spill { position: relative; overflow: visible; }
 .compare-sheet-preview.is-excel td.is-merged { box-shadow: none; }
 .compare-sheet-preview.is-excel .is-cell, .compare-sheet-preview.is-excel td.is-merged.is-cell { box-shadow: inset 0 0 0 2px #217346; }

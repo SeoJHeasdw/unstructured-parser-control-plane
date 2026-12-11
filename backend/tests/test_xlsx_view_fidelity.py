@@ -86,6 +86,37 @@ def test_sheet_shows_excel_text_korean_builtin_dates_hidden_zeros_and_number_kin
     assert preview["fills"] == [[0, 4, " ", " ", "1,234,567 "]]
 
 
+def test_only_rows_with_a_fixed_height_are_clipped(tmp_path):
+    """Excel은 파일을 열 때 customHeight가 없는 행을 내용에 맞춰 다시 잰다(저장된 ht가 있어도). 고정한 행만 넘치는 글을 자른다."""
+    book = openpyxl.Workbook()
+    sheet = book.active
+    for row in (1, 2, 3):
+        sheet.cell(row, 1, "글")
+    sheet.row_dimensions[1].height = 15
+    sheet.row_dimensions[2].height = 15
+    data = _patch(_save(book), {"xl/worksheets/sheet1.xml": lambda text: text.replace('<row r="2" ht="15" customHeight="1"', '<row r="2" ht="15"')})
+    path = tmp_path / "행.xlsx"
+    path.write_bytes(data)
+    preview = worksheet_preview(path, sheet.title, "A1")
+    assert preview["fixed_rows"] == [0]
+    assert preview["line"] == round(15 / 11, 3)  # openpyxl 기본 행 높이 15pt, 글꼴 11pt
+    # 시트 기본 높이를 고정(sheetFormatPr customHeight)하면 높이를 적지 않은 행도 잘린다
+    fixed = _patch(data, {"xl/worksheets/sheet1.xml": lambda text: text.replace("<sheetFormatPr ", '<sheetFormatPr customHeight="1" ')})
+    path.write_bytes(fixed)
+    assert worksheet_preview(path, sheet.title, "A1")["fixed_rows"][:3] == [0, 2, 3]
+
+
+def test_text_spilling_past_the_last_column_is_drawn_whole(tmp_path):
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet["A1"], sheet["C1"] = "값", "빈 이웃 칸 위로 넘쳐 보이는 긴 설명 글입니다"
+    path = tmp_path / "넘침.xlsx"
+    book.save(path)
+    preview = worksheet_preview(path, sheet.title, "A1")
+    room = sum(preview["widths"][2:])
+    assert len(preview["columns"]) > 6 and room >= 21 * 11 * 96 / 72  # 한글 21자가 C열부터 들어갈 폭까지 그린다
+
+
 def _table_book() -> bytes:
     from openpyxl.worksheet.table import Table, TableStyleInfo
     book = openpyxl.Workbook()

@@ -1,4 +1,4 @@
-import { Component, useContext, useEffect, useRef, useState } from 'react';
+import { Component, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, ErrorInfo, FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, Eye, EyeOff, ExternalLink, FileText, Highlighter, Maximize2, MoveHorizontal, RotateCcw, Shapes } from 'lucide-react';
 import { getSourceImage, getSourceTextIndex, getSourceUnit } from '../api/live';
@@ -166,6 +166,8 @@ const VERTICAL: Record<string, string> = { top: 'top', middle: 'middle', bottom:
 const CSS_ALIGN: Record<SheetAlign, 'center' | 'right' | 'justify' | 'left'> = { center: 'center', right: 'right', justify: 'justify', centerContinuous: 'center', distributed: 'center', fill: 'left' };
 /** 칸 안 글이 쓸 수 있는 폭: 열 폭 − 좌우 여백(3px씩) − 오른쪽 테두리 */
 const CELL_INSET_PX = 7;
+/** 넘쳐 그리는(절대 위치) 글 대신 행 높이를 글꼴 크기만큼 잡는다: Excel은 고정하지 않은 행을 큰 글꼴에 맞춰 늘린다 */
+const STRUT = <span aria-hidden="true">{'\u200b'}</span>;
 
 /** Excel 칸 하나의 화면 서식: 글꼴·채우기·테두리·들여쓰기·줄 바꿈. 맞춤은 align이 따로 준다. */
 function excelCell(look: CellLook | undefined, align: { textAlign?: string; verticalAlign?: string } | undefined): CSSProperties {
@@ -196,6 +198,15 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
   const excel = Array.isArray(data.styles);
   const drawings = data.drawings ?? [];
   const geometry = useGridGeometry(tableRef, excel && showDrawings && drawings.length > 0);
+  useLayoutEffect(() => {
+    for (const clip of tableRef.current?.querySelectorAll<HTMLElement>('.xl-clip') ?? []) {
+      const cut = clip.scrollHeight > clip.clientHeight + 1;
+      clip.toggleAttribute('data-clipped', cut);
+      const cell = clip.closest<HTMLElement>('td')?.dataset.tip;
+      if (cut) clip.dataset.tip = ['행 높이가 고정되어 Excel에서도 이 칸의 글이 일부만 보입니다', cell].filter(Boolean).join(' · ');
+      else delete clip.dataset.tip;
+    }
+  });
   function goToCell(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = event.currentTarget.elements.namedItem('cell') as HTMLInputElement;
@@ -242,6 +253,19 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
   const excelWidths = data.columns.map((_, index) => hiddenCols[index] ? 0 : data.widths?.[index] ?? NaN).map(width => Number.isNaN(width) ? undefined : width);
   const excelHeights = data.rows.map((_, index) => hiddenRows[index] ? 0 : data.heights?.[index] ?? NaN).map(height => Number.isNaN(height) ? undefined : height);
   const blocked = (row: number) => (col: number) => covered.has(`${row}:${col}`) || mergeOrigin.has(`${row}:${col}`) || cellPictures.has(`${row}:${col}`);
+  const fixedRows = new Set(data.fixed_rows ?? []);
+  /** 글을 자를 칸 높이(px): 높이를 고정한 행의 칸, 병합 칸(Excel은 병합 칸 글에 맞춰 행 높이를 재지 않는다) */
+  const clipBox = (index: number, rows: number | undefined) => {
+    if (rows === undefined && !fixedRows.has(index)) return undefined;
+    let total = 0;
+    for (let r = index; r < index + (rows ?? 1); r += 1) {
+      if (hiddenRows[r] && !showHidden) continue;
+      const height = data.heights?.[r];
+      if (height === undefined) return undefined;
+      total += height;
+    }
+    return total > 1 ? total : undefined;
+  };
 
   useEffect(() => {
     const scroller = scrollRef.current, cell = scroller?.querySelector<HTMLElement>('td.is-cell');
@@ -280,12 +304,13 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
   const roomOf = (col: number, cols: number) => shown ? shown.slice(col, col + cols).reduce((sum, width) => sum + width, 0) - CELL_INSET_PX : null;
 
   function excelContent(value: string, row: string[], index: number, col: number, look: CellLook | undefined,
-    align: { textAlign?: string; verticalAlign?: string } | undefined, wrap: boolean, span: [number, number] | undefined): [ReactNode, boolean] {
+    align: { textAlign?: string; verticalAlign?: string } | undefined, wrap: boolean, span: [number, number] | undefined, box?: number): [ReactNode, boolean] {
     const key = `${index}:${col}`;
     const merged = !!span;
     const picture = cellPictures.get(key);
     if (picture) {
-      return [picture.drawable && media ? <img className="xl-cell-picture" src={media(picture.part)} alt="칸 안 그림" draggable={false} /> : value, false];
+      const shown = picture.drawable && media ? <img className="xl-cell-picture" src={media(picture.part)} alt="칸 안 그림" draggable={false} /> : value;
+      return [box ? <div className="xl-clip is-middle" style={{ height: box - 1 }}>{shown}</div> : shown, false];
     }
     const runs = rich.get(key);
     const kind = data.kinds?.[index]?.[col];
@@ -295,6 +320,8 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
     const style = { ...sheetFont, ...textLook(look) };
     const font = canvasFont(style, baseFont);
     const turn = rotated(look);
+    const vertical = align?.verticalAlign === 'top' ? 'top' : align?.verticalAlign === 'middle' ? 'middle' : 'bottom';
+    const boxed = box ? { height: box - 1 } : undefined;
     let text = value;
     if (numeric && room !== null && !turn) text = fitNumber(value, kind, room - (look?.indent ?? 0) * 9, font);
     else if (horizontal === 'fill' && room !== null) text = repeatToFill(value, room, font);
@@ -312,22 +339,24 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
       for (let next = col - 1; next >= 0 && !row[next] && horizontals.get(`${index}:${next}`) === 'centerContinuous' && !blocked(index)(next); next -= 1) before += shown[next];
       for (let next = col + 1; next < row.length && !row[next] && horizontals.get(`${index}:${next}`) === 'centerContinuous' && !blocked(index)(next); next += 1) after += shown[next];
       if (before || after) {
-        const vertical = align?.verticalAlign === 'top' ? 'top' : align?.verticalAlign === 'middle' ? 'middle' : 'bottom';
         const { textDecorationLine, textDecorationStyle } = textLook(look);
-        return [<span className={`xl-spill is-across is-${vertical}`} style={{ left: -before, width: before + shown[col] + after, textDecorationLine, textDecorationStyle }}>{inner}</span>, true];
+        return [<>{!box && STRUT}<span className={`xl-spill is-across is-${vertical}${box ? ' is-boxed' : ''}`}
+          style={{ left: -before, width: before + shown[col] + after, textDecorationLine, textDecorationStyle, ...boxed }}>{inner}</span></>, true];
       }
     }
     const spill = !wrap && !turn && !merged && value && shown && !numeric && !fill && !horizontal?.match(/^(distributed|fill|justify)$/)
       ? spillRoom(row, col, shown, blocked(index), align?.textAlign) : null;
     if (spill) {
       const side = align?.textAlign === 'right' ? 'right' : align?.textAlign === 'center' ? 'center' : 'left';
-      const vertical = align?.verticalAlign === 'top' ? 'top' : align?.verticalAlign === 'middle' ? 'middle' : 'bottom';
       const inset = side === 'left' ? { left: 3 + (look?.indent ?? 0) * 9 } : side === 'right' ? { right: 3 + (look?.indent ?? 0) * 9 } : {};
       // 글자 장식(밑줄·취소선)은 칸 밖으로 뺀(절대 위치) 글에 이어지지 않는다.
       const { textDecorationLine, textDecorationStyle } = textLook(look);
-      return [<span className={`xl-spill is-${side} is-${vertical}`} style={{ maxWidth: spill.total - 4, ...inset, textDecorationLine, textDecorationStyle }}>{inner}</span>, true];
+      return [<>{!box && STRUT}<span className={`xl-spill is-${side} is-${vertical}${box ? ' is-boxed' : ''}`}
+        style={{ maxWidth: spill.total - 4, ...inset, textDecorationLine, textDecorationStyle, ...boxed }}>{inner}</span></>, true];
     }
-    return [turn ? <span style={turn}>{inner}</span> : inner, false];
+    const body = turn ? <span style={turn}>{inner}</span> : inner;
+    // Excel은 높이가 고정된 칸 밖으로 나간 글을 자르고, 넘치는 줄 바꿈 글은 첫 줄부터 보인다.
+    return [box ? <div className={`xl-clip is-${vertical}${wrap ? ' is-wrap' : ''}`} style={boxed}>{body}</div> : body, false];
   }
 
   const lastRow = data.first_row + data.rows.length - 1;
@@ -384,7 +413,8 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
     </div>}
     <div className="compare-sheet-scroll" role="region" aria-label="시트 원본 셀 값" tabIndex={0} ref={scrollRef}>
       <div className="xl-canvas" style={tableWidth ? { width: tableWidth } : undefined}>
-      <table ref={tableRef} className={shown ? 'is-sized' : undefined} style={shown || sheetFont ? { width: tableWidth, ...sheetFont } : undefined}>
+      <table ref={tableRef} className={shown ? 'is-sized' : undefined}
+        style={shown || sheetFont ? { width: tableWidth, ...sheetFont, ...(excel && data.line ? { '--xl-line': data.line } : {}) } as CSSProperties : undefined}>
       {shown && <colgroup><col style={{ width: ROW_HEADER_PX }} />{shown.map((width, index) => <col key={data.columns[index]} style={{ width }} />)}</colgroup>}
       <thead><tr><td />{data.columns.map((column, index) => <th key={column} scope="col"
         className={hiddenCols[index] ? (folded(index) ? 'is-hidden is-folded' : 'is-hidden') : undefined}
@@ -416,7 +446,8 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
           const align = aligned.get(key);
           const look = excel ? looks.get(key) : undefined;
           const wrap = !!look?.wrap || total !== undefined || horizontals.get(key) === 'justify';
-          const [content, spill] = excel && !hide ? excelContent(value, row, index, col, look, align, wrap, span ? [span[0], span[1]] : undefined) : [hide ? null : value, false];
+          const box = excel && !hide ? clipBox(index, span?.[0]) : undefined;
+          const [content, spill] = excel && !hide ? excelContent(value, row, index, col, look, align, wrap, span ? [span[0], span[1]] : undefined, box) : [hide ? null : value, false];
           const bar = excel && !hide ? barMap.get(key) : undefined;
           const icon = excel && !hide ? iconMap.get(key) : undefined;
           const button = excel && !hide && buttonSet.has(key);

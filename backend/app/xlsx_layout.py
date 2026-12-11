@@ -50,6 +50,8 @@ class SheetLayout:
     default_width: float = _DEFAULT_WIDTH
     heights: dict[int, float] = field(default_factory=dict)    # 행(1부터) → 높이(pt)
     default_height: float = _DEFAULT_HEIGHT
+    custom_rows: set[int] = field(default_factory=set)        # 높이를 고정한 행(customHeight): Excel이 열 때 내용에 맞추지 않는다
+    default_custom: bool = False                               # 높이를 적지 않은 행도 기본 높이로 고정(sheetFormatPr customHeight)
     hidden_cols: set[int] = field(default_factory=set)        # 직접 숨긴 열
     hidden_rows: set[int] = field(default_factory=set)        # 직접 숨긴 행
     folded_cols: set[int] = field(default_factory=set)        # 그룹 접기로 가려진 열
@@ -58,6 +60,10 @@ class SheetLayout:
     merges: list[tuple[int, int, int, int]] = field(default_factory=list)  # (위, 왼, 아래, 오른), 1부터
     checkbox_cells: dict[tuple[int, int], bool] = field(default_factory=dict)  # 칸 안 체크박스(TRUE/FALSE 값)
     pictures: dict[tuple[int, int], str] = field(default_factory=dict)        # 칸 안 그림 → 그림 부분 경로
+
+    def fixed_height(self, row: int) -> bool:
+        """Excel이 파일을 열 때 내용에 맞춰 다시 재지 않는 행(넘치는 글은 잘린다)."""
+        return row in self.custom_rows or (self.default_custom and row not in self.heights)
 
     def col_px(self, column: int) -> int:
         width = self.widths.get(column, self.default_width)
@@ -198,6 +204,7 @@ def _read_sheet(data: bytes, checkbox_styles: set[int], filters: list[tuple[int,
                     base_width = float(element.get("baseColWidth"))
                 if element.get("defaultRowHeight"):
                     layout.default_height = float(element.get("defaultRowHeight"))
+                layout.default_custom = element.get("customHeight") in ("1", "true")
             except ValueError:
                 pass
         elif tag == "col":
@@ -226,6 +233,9 @@ def _read_sheet(data: bytes, checkbox_styles: set[int], filters: list[tuple[int,
                         layout.heights[number] = float(element.get("ht"))
                     except ValueError:
                         pass
+                    else:
+                        if element.get("customHeight") in ("1", "true"):
+                            layout.custom_rows.add(number)
                 if element.get("hidden") in ("1", "true"):
                     hidden_candidates[number] = int(element.get("outlineLevel", "0") or 0)
             element.clear()

@@ -37,6 +37,50 @@ WIDE_COLS = 256          # 열이 이보다 많으면 고른 칸 둘레 열만
 MIN_ROWS, MIN_COLS = 12, 6
 
 
+_KOREAN_FONTS = ("맑은 고딕", "malgun", "굴림", "gulim", "돋움", "dotum", "바탕", "batang", "궁서", "gungsuh", "나눔", "nanum")
+
+
+def _line_ratio(layout, font: dict | None) -> float:
+    """줄 바꿈 글의 줄 간격(글꼴 크기 배수). Excel은 한 줄을 기본 글꼴의 기본 행 높이 간격으로 쌓는다(11pt 맑은 고딕 16.5pt, Calibri 15pt)."""
+    size = (font or {}).get("size") or 11
+    if size <= 0:
+        return 1.2
+    if not layout.default_custom and 1.1 <= layout.default_height / size <= 1.8:
+        return round(layout.default_height / size, 3)
+    name = ((font or {}).get("name") or "").lower()
+    return 1.5 if any(korean in name for korean in _KOREAN_FONTS) else 1.364
+
+
+def _text_px(text: str, size_pt: float) -> float:
+    """줄 바꿈 없는 글의 대략 폭(px): 전각 글자는 글꼴 크기, 그 밖은 그 0.55배."""
+    import unicodedata
+    em = size_pt * 96 / 72
+    return max((sum(em if unicodedata.east_asian_width(ch) in "WF" else em * 0.55 for ch in line) for line in text.split("\n")), default=0)
+
+
+def _spill_reach(rows, first_col: int, last_col: int, layout, looks, aligned, kinds, base_size: float) -> int:
+    """행 끝 글이 빈 이웃 칸 위로 넘쳐 보이는 데까지 열을 늘린다(Excel 화면에 보이는 글이 그린 범위 끝에서 잘리지 않게)."""
+    reach = last_col
+    for r, texts in enumerate(rows):
+        index = next((c for c in range(min(len(texts), last_col - first_col + 1) - 1, -1, -1) if texts[c]), None)
+        if index is None or (r, index) in kinds or looks.get((r, index), {}).get("wrap"):
+            continue
+        horizontal = aligned.get((r, index), (None, None))[0]
+        if horizontal not in (None, "left", "center", "general"):
+            continue
+        need = _text_px(texts[index], looks.get((r, index), {}).get("size") or base_size) + 7
+        if horizontal == "center":
+            need = need / 2 + layout.shown_col_px(first_col + index) / 2
+        room, column = 0, first_col + index
+        while column <= min(16_384, last_col + 40):
+            room += layout.shown_col_px(column)
+            if room >= need:
+                break
+            column += 1
+        reach = max(reach, min(column, 16_384, last_col + 40))
+    return reach
+
+
 def _window(row: int, column: int, extent: tuple[int, int]) -> tuple[int, int, int, int]:
     """(첫 행, 첫 열, 마지막 행, 마지막 열): 시트 전체, 크면 고른 칸이 위쪽 1/3에 오는 창."""
     last_row, last_col = max(extent[0], row), max(extent[1], column)
@@ -173,6 +217,8 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                 content_row, content_col = max(content_row, found_row), max(content_col, found_col)
             last_row = min(read_row, max(row + 2, content_row + 2, first_row + MIN_ROWS - 1)) if at_bottom else cap_row
             last_col = min(read_col, max(column + 1, content_col + 1, first_col + MIN_COLS - 1)) if at_right else cap_col
+            if at_right:
+                last_col = _spill_reach(rows, first_col, last_col, layout, looks, aligned, kinds, (look.font or {}).get("size") or 11)
             width = last_col - first_col + 1
             rows = [texts[:width] + [""] * (width - len(texts[:width])) for texts in rows[:last_row - first_row + 1]]
             rows.extend([[""] * width for _ in range(last_row - first_row + 1 - len(rows))])
@@ -230,6 +276,8 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                                 for row in range(first_row, last_row + 1)] if known else None,
                 "heights": [round(layout.heights.get(number, layout.default_height) * 96 / 72, 1) for number in range(first_row, last_row + 1)]
                 if known else None,
+                "fixed_rows": [index for index, number in enumerate(range(first_row, last_row + 1)) if layout.fixed_height(number)] if known else [],
+                "line": _line_ratio(layout, look.font),
                 "merges": merges, "cut": cut,
                 "align": [[r, c, horizontal, vertical] for (r, c), (horizontal, vertical) in sorted(aligned.items()) if horizontal or vertical],
                 "formulas": [[r, c, formula, rows[r][c] == "" and (r, c) not in blank_results] for r, c, formula in formulas],

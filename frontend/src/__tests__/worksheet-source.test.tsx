@@ -318,6 +318,21 @@ describe('XLSX 원본 보기: 표시 형식·조건부 서식·표·차트', () 
     rounded: true, fill: '#FFFFFF', border: '#868686', plot_fill: null, size: null, accents: ['#4F81BD', '#C0504D', '#9BBB59', '#8064A2', '#4BACC6', '#F79646'], modern: false,
   } as const;
 
+  it('높이를 고정한 행과 병합 칸은 Excel처럼 칸 높이에서 자르고, 줄 바꿈 글은 Excel의 줄 간격으로 쌓는다', () => {
+    render(<WorksheetSource data={sheet({
+      rows: [['첫줄 둘째줄 셋째줄', '', '', ''], ['큰 글자', '', '', ''], ['보통 행', '', '', '']],
+      fixed_rows: [0, 1], line: 1.545, merges: [[2, 1, 1, 2, 'B3:C3']],
+      styles: [{ wrap: true }], cell_styles: [[0, 0, 0]], align: [[1, 0, null, 'top']], kinds: [],
+    })} onLocation={vi.fn()} />);
+    const wrapped = cells()[0][0].querySelector<HTMLElement>('.xl-clip')!;
+    expect(wrapped.style.height).toBe('19px');
+    expect(wrapped.className).toContain('is-wrap'); // 넘치면 첫 줄부터(safe 맞춤)
+    expect(cells()[1][0].querySelector<HTMLElement>('.xl-spill.is-boxed.is-top')!.style.height).toBe('19px'); // 빈 이웃 칸으로 넘치는 글도 행 높이에서 자른다
+    expect(cells()[2][0].querySelector('.xl-clip')).toBeNull(); // 고정하지 않은 행: 내용에 맞춰 늘어난다
+    expect(cells()[2][1].querySelector('.xl-clip')).not.toBeNull(); // 병합 칸은 행 높이를 늘리지 않는다
+    expect(document.querySelector('table')!.style.getPropertyValue('--xl-line')).toBe('1.545');
+  });
+
   it('차트 시트는 시트 목록에 차트 시트로 보이고, 저장된 값으로 막대·범례·축을 그린다', () => {
     render(<WorksheetSource data={sheet({ sheet: '차트 시트', rows: [], columns: [], chartsheet: { chart: chart as never, width: 600, height: 400 } })} onLocation={vi.fn()} />);
     expect(screen.getByRole('option', { name: '차트 시트 (차트 시트)' })).toBeTruthy();
