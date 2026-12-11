@@ -561,6 +561,7 @@ def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY, 
     from app.xlsx_controls import cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
     from app.fidelity.prepare import symbol_view, workbook_run_cells
     from app.xlsx_format import display as _shown
+    from app.xlsx_numfmt import format_id
     from app.xlsx_layout import describe_ranges, read_layouts
     layouts = read_layouts(path)
     try:
@@ -578,6 +579,7 @@ def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY, 
         book = load_workbook(path, read_only=True, data_only=True, keep_links=False)
     except Exception as exc:  # noqa: BLE001 — 손상·암호 통합문서
         raise SourceUnavailable("통합문서 원본을 열 수 없습니다(암호·손상).") from exc
+    epoch_1904 = getattr(getattr(book, "epoch", None), "year", 1900) == 1904
     try:
         for sheet in book.worksheets:
             title = sheet.title
@@ -629,7 +631,7 @@ def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY, 
                         seen = symbol_view(value, font, run_texts.get(title, {}).get((cell.row, cell.column)))
                         if seen != value:
                             texts = [seen, *texts]  # 화면 글자(기호 글꼴·첨자)를 먼저, 저장된 글자는 후보로
-                    shown = _shown(value, getattr(cell, "number_format", None))
+                    shown = _shown(value, getattr(cell, "number_format", None), number_id=format_id(cell), epoch_1904=epoch_1904)
                     if shown is not None:
                         texts = [shown, *(text for text in texts if text != shown)]  # 화면 표기(00047·0.00 bar)를 먼저
                     mark = boxed.get((cell.row, cell.column)) if isinstance(value, bool) else None

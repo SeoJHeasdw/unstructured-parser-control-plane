@@ -72,6 +72,8 @@ def test_sheet_shows_excel_text_korean_builtin_dates_hidden_zeros_and_number_kin
     sheet["B1"].number_format = "[Blue]0;[Red]-0"
     sheet["E1"] = 1234567
     sheet["E1"].number_format = '_-* #,##0_-;-* #,##0_-'
+    sheet["F1"] = D
+    sheet["F1"].number_format = "m/d/yy h:mm"  # 기본 서식 22번: 한국어 Excel은 지역 형식(간단한 날짜)으로 보인다
     sheet.sheet_view.showZeros = False
     # 한국어 Excel은 'yyyy"년" m"월" d"일"'을 정의 없이 기본 서식 31번으로 저장한다(openpyxl은 '일반'으로 읽는다)
     data = _patch(_save(book), {"xl/styles.xml": lambda text: text.replace('numFmtId="14"', 'numFmtId="31"')})
@@ -79,10 +81,10 @@ def test_sheet_shows_excel_text_korean_builtin_dates_hidden_zeros_and_number_kin
     path.write_bytes(data)
     preview = worksheet_preview(path, "값", "A1")
     row = preview["rows"][0]
-    assert row[0] == "2026년 12월 11일" and row[1] == "-5" and row[2] == "" and row[3] == "글"
+    assert row[0] == "2026년 12월 11일" and row[1] == "-5" and row[2] == "" and row[3] == "글" and row[5] == "2026-12-11 0:00"
     looks = {(r, c): preview["styles"][index] for r, c, index in preview["cell_styles"]}
     assert looks[(0, 1)]["color"] == "#FF0000"  # 표시 형식의 색이 글꼴 색보다 앞선다
-    assert preview["kinds"][0] == "nn  n"  # 숫자·날짜는 옆 칸으로 넘치지 않는다(0을 감춘 칸과 글 칸은 아님)
+    assert preview["kinds"][0] == "nn  nn"  # 숫자·날짜는 옆 칸으로 넘치지 않는다(0을 감춘 칸과 글 칸은 아님)
     assert preview["fills"] == [[0, 4, " ", " ", "1,234,567 "]]
 
 

@@ -1,8 +1,9 @@
-"""Excel 숫자 표시 형식: 셀에 저장된 값이 화면에 보이는 글자(00047, 0.00 bar, 10,203.45 ppm).
+"""Excel 표시 형식: 셀에 저장된 값이 한국어 Excel 화면에 보이는 글자(00047, 0.00 bar, 10,203.45 ppm, 2026년 12월 11일).
 
 Docling 2.150의 셀 표기(_format_excel_value)는 통화·백분율만 서식을 적용하고 나머지 사용자 지정 서식은 str(value)로 둔다.
-그래서 앞자리 0(00000), 단위 글자("bar"), 천 단위 구분(#,##0)이 결과에서 사라진다. 다루지 못하는 서식(조건, 분수, 지수,
-날짜·시간)은 None을 돌려 원래 처리에 맡긴다.
+그래서 앞자리 0(00000), 단위 글자("bar"), 천 단위 구분(#,##0), 요일·분수·한자 숫자가 결과에서 사라진다. 이 모듈이 숫자 서식을
+풀고, 날짜·시간·분수·지수·조건·한자 숫자처럼 여기서 풀지 않는 서식은 원본 보기와 같은 해석기(app/xlsx_numfmt)로 푼다.
+일반 서식 숫자는 칸 폭과 상관없이 유효 숫자 15자리까지 쓴다(화면의 11자 줄임은 칸 폭에 따른 표시라 결과에 넣지 않는다).
 """
 from __future__ import annotations
 
@@ -145,10 +146,32 @@ def _render(value: Decimal, tokens: list[tuple[str, str]]) -> str:
     return "".join(out)
 
 
-def display(value, number_format: str | None) -> str | None:
-    """숫자 칸의 화면 표기. 서식을 해석할 수 없으면 None(호출한 쪽의 기본 표기를 쓴다)."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+def display(value, number_format: str | None, *, number_id: int | None = None, epoch_1904: bool = False) -> str | None:
+    """숫자·날짜·시간 칸의 화면 표기. number_id: 칸의 서식 번호(지역 형식·동아시아 기본 서식을 푼다).
+    해석할 수 없으면 None(호출한 쪽의 기본 표기를 쓴다)."""
+    from datetime import date, time, timedelta
+    from app.xlsx_numfmt import plain, render, screen_format
+
+    if isinstance(value, bool) or isinstance(value, str) or value is None:
         return None
+    number_format = screen_format(number_format, number_id)
+    if isinstance(value, (date, time, timedelta)):
+        try:
+            return plain(render(value, number_format, epoch_1904=epoch_1904)) or None
+        except Exception:  # noqa: BLE001 — 해석하지 못한 날짜 서식은 원래 처리에 맡긴다
+            return None
+    if not isinstance(value, (int, float)):
+        return None
+    shown = _number_display(value, number_format)
+    if shown is None or "dbnum" in (number_format or "").lower():
+        try:
+            shown = plain(render(value, number_format, epoch_1904=epoch_1904)) or shown
+        except Exception:  # noqa: BLE001
+            pass
+    return shown
+
+
+def _number_display(value, number_format: str | None) -> str | None:
     fmt = (number_format or "").strip()
     if fmt.lower() in _GENERAL:
         if isinstance(value, float):

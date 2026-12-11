@@ -38,6 +38,24 @@ KOREAN_BUILTIN = {
     58: "mm-dd",
 }
 
+# 지역 형식을 따르는 기본 서식: 파일에는 번호만 있고 Excel이 시스템의 간단한 날짜로 보인다(openpyxl은 'mm-dd-yy'로 읽는다).
+LOCALE_BUILTIN = {14: "yyyy-mm-dd", 22: "yyyy-mm-dd h:mm"}
+
+
+def format_id(cell) -> int | None:
+    """openpyxl 칸의 서식 번호(numFmtId). 읽기 전용 칸은 style_array, 일반 칸은 _style."""
+    style = getattr(cell, "style_array", None) or getattr(cell, "_style", None)
+    return getattr(style, "numFmtId", None)
+
+
+def screen_format(number_format: str | None, number_id: int | None) -> str | None:
+    """한국어 Excel 화면이 쓰는 서식: 지역 형식 기본 서식과, 파일에 정의 없이 번호만 있는 동아시아 기본 서식을 푼다."""
+    if number_id in LOCALE_BUILTIN:
+        return LOCALE_BUILTIN[number_id]
+    if (number_format or "General") == "General" and number_id in KOREAN_BUILTIN:
+        return KOREAN_BUILTIN[number_id]
+    return number_format
+
 
 @dataclass
 class Shown:
@@ -676,6 +694,8 @@ def render(value, number_format: str | None, *, indexed: list[str] | None = None
     try:
         sections = _parse(fmt, indexed)
         section, signed = _choose(sections, number)
+        if section.is_text:
+            return Shown(general(number), number=True, general=float(number))  # 글자 서식 칸의 숫자는 일반 서식으로 보인다
         if section.is_date:
             if number < 0:
                 return Shown("#" * 8, number=True)
@@ -690,3 +710,13 @@ def render(value, number_format: str | None, *, indexed: list[str] | None = None
         return Shown(general(number), number=True, general=float(number))
     general_value = float(number) if section.is_general and not section.dbnum and text.strip() == general(number) else None
     return Shown(text, color=section.color, fill=fill, number=True, general=general_value)
+
+
+def plain(shown: Shown | None) -> str | None:
+    """화면 표기에서 칸 폭에 따른 채우기·여백을 뺀 글(파싱 결과·원본 글자에 쓴다)."""
+    if shown is None:
+        return None
+    if shown.fill:
+        left, _, right = shown.fill
+        return (left.strip() + right.strip()).strip()
+    return shown.text.strip()

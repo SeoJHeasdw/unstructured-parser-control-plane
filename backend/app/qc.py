@@ -17,7 +17,7 @@ _RULE_MODULES = ("qc.py", "verify.py", "verify_rules/__init__.py", "verify_rules
                  "verify_rules/pictures.py", "verify_rules/result_only.py",
                  "verify_rules/hidden_layer.py", "verify_rules/csv_grid.py",
                  "verify_rules/cells.py", "verify_rules/text.py", "source_text.py", "pdf_layers.py", "pdf_forms.py", "pptx_layers.py", "xlsx_charts.py", "xlsx_controls.py",
-                 "xlsx_layout.py", "xlsx_format.py", "textnorm.py", "text_encoding.py", "formats.py", "msg.py", "cfb.py", "parse_policy.py",
+                 "xlsx_layout.py", "xlsx_format.py", "xlsx_numfmt.py", "textnorm.py", "text_encoding.py", "formats.py", "msg.py", "cfb.py", "parse_policy.py",
                  "adapters/text.py", "adapters/eml.py", "adapters/html.py", "adapters/table_spans.py",
                  "fidelity/probe.py", "fidelity/prepare.py", "fidelity/report.py", "format_gate.py",
                  "format_readers/ooxml.py", "format_readers/signature.py")

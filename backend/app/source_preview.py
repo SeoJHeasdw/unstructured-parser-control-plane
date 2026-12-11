@@ -124,7 +124,7 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
             title = sheet or sheets[0]
             from app.fidelity.prepare import symbol_view, workbook_run_cells
             from app.xlsx_layout import SheetLayout, read_layouts
-            from app.xlsx_numfmt import KOREAN_BUILTIN, render as render_value
+            from app.xlsx_numfmt import format_id, render as render_value, screen_format
             try:
                 known = read_layouts(path, {title}).get(title)
             except Exception:  # noqa: BLE001 — 열 너비·숨김을 못 읽어도 칸 값은 보인다
@@ -159,12 +159,7 @@ def worksheet_preview(path: Path, sheet: str | None, cell: str) -> dict:
                     return "", None
                 if isinstance(value, bool) and (row_number, column_number) in layout.checkbox_cells:
                     return ("☑" if value else "☐"), None  # 칸 안 체크박스
-                fmt = getattr(item, "number_format", None)
-                if fmt == "General":
-                    try:
-                        fmt = KOREAN_BUILTIN.get(item.style_array.numFmtId, fmt)  # 파일에 정의가 없는 동아시아 기본 서식
-                    except AttributeError:
-                        pass
+                fmt = screen_format(getattr(item, "number_format", None), format_id(item))
                 if isinstance(value, str):
                     try:
                         font = item.font.name

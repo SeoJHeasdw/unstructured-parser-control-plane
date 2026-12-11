@@ -82,6 +82,9 @@ def test_checkbox_in_a_wide_column_stays_in_that_column(tmp_path):
     assert control_texts(controls["실사"]) == {(2, 2): "☑ Yes ☐ No"}
 
 
+DAY = __import__("datetime").datetime(2026, 12, 11)
+
+
 def test_number_formats_show_what_excel_shows():
     assert display(47, "00000") == "00047" and display(0, '0.00" bar"') == "0.00 bar"
     assert display(10203.45, '#,##0.00" ppm"') == "10,203.45 ppm" and display(0.00037, "0.00%") == "0.04%"
@@ -90,8 +93,12 @@ def test_number_formats_show_what_excel_shows():
     # 마지막 숫자 자리 뒤·소수점 바로 앞의 쉼표도 1,000으로 나눈다(Microsoft 문서의 백만 단위 '0.0,,"M"').
     assert display(2_500_000, '0.0,,"M"') == "2.5M" and display(2_500_000, '#,##0.0,,"M"') == "2.5M"
     assert display(1234, "0,.0") == "1.2" and display(1_234_567, "#,##0.00,") == "1,234.57" and display(-2_500_000, '0.0,,"M";(0.0,,"M")') == "(2.5M)"
-    for unsupported in ("# ?/?", "0.00E+00", "yyyy-mm-dd", "[>100]0;0"):
-        assert display(12, unsupported) is None  # 해석하지 못한 서식은 원래 처리에 맡긴다
+    # 분수·지수·날짜·조건·한자 숫자·요일은 원본 보기와 같은 해석기로 푼다
+    assert display(1.25, "# ?/?") == "1 1/4" and display(12, "0.00E+00") == "1.20E+01" and display(150, '[>100]"큼";0') == "큼"
+    assert display(123, "[DBNum1][$-412]General") == "一百二十三" and display(DAY, "yyyy-mm-dd aaaa") == "2026-12-11 금요일"
+    # 지역 형식 기본 서식(14·22번)은 한국어 간단한 날짜, 정의 없이 번호만 있는 동아시아 기본 서식(31번 등)은 그 뜻으로
+    assert display(DAY, "mm-dd-yy", number_id=14) == "2026-12-11" and display(DAY, "m/d/yy h:mm", number_id=22) == "2026-12-11 0:00"
+    assert display(46367.0, "General", number_id=31) == "2026년 12월 11일" and display(46367.0, "General") == "46367"
     assert display(True, "0") is None and display("00047", "@") is None
 
 
