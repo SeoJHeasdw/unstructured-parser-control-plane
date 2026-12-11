@@ -234,4 +234,5 @@ flowchart LR
 - 확인(2026-11-26, Linux 개발 환경): 임시 저장소 서버를 띄우고 합성 문서 5건(DOCX·PPTX·XLSX·PDF 2)으로 CLI `status → parse → verify → source → read → flag → verdicts`를 돌렸다. 스캔 쪽이 있는 PDF는 4쪽이 의심 지점으로 나오고, 결과 파일을 일부러 바꾼 DOCX는 빠진 문단과 깨진 글자를 짚었다. 같은 S번호를 두 번 올리면 기존 V번호를 돌려주는 것, 사람이 화면 API로 '틀림'을 누르면 `verdicts`가 메모와 함께 보이는 것을 확인했다. 회귀 테스트: `backend/tests/test_agent_tools.py`, `backend/tests/test_verify.py`.
 - 하지 않음: 고객사 Windows PC와 사내 모델로 새 도구(`source`·`verify`·`flag`·`verdicts`) 호출, 실제 고객 문서의 자동 대조 품질, Docling PDF 모델 경로(이 환경은 PDF 모델이 없어 `pdf-text`), OCR 모델을 붙인 스캔 쪽 대조.
 - 이전 기록(2026-11-24, macOS): OpenCode 1.18.31 + Ollama `qwen3.6:35b-a3b`(Q4, 컨텍스트 32K)로 당시 도구 10개를 실제 문장 6개로 시켜 도구 호출 15회·잘못된 인자 0·반복 0을 확인했다. 그때의 타이핑용 블록·`report`는 이번에 없앴다. 시험 하한은 35B-A3B로 둔다(고객사 메인은 몇백B급).
+- 개발 PC에서 OpenCode + Ollama로 시험할 때: 작업 폴더 `opencode.json`에 `provider.ollama`(OpenAI 호환, 모델은 `name`만)를 둔다. 모델 설정에 `limit`·`tool_call` 키를 넣으면 OpenCode가 시작 단계에서 멈췄다. Ollama 접속 기록은 요청이 끝날 때 찍히므로, 느린 응답을 멈춤으로 오판하지 않는다.
 - 이전 시험에서 드러난 **파서 쪽 문제**: ① 스캔 PDF(`COA_…_스캔.pdf`)의 OCR 오인(`FBX-1O1`, `mglmL`, `≤`→`드`) — 이제 글자 층 없는 쪽은 `verify`가 항상 `scan_ocr`(높음)로 올린다. ② 글자 없는 사진 JPG는 `empty`로 따로 센다.
