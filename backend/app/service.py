@@ -30,7 +30,7 @@ from app.parsing import INTERNAL_ERROR, WORK_PREFIX, ParseEngine
 from app.repository import DocumentRepository, now, result_name
 from app.source_preview import worksheet_preview
 from app.xlsx_view import MAX_MEDIA_BYTES, MEDIA_TYPES
-from app import chunk_index, qc, run_plan
+from app import chunk_index, qc, run_plan, search
 from app.chunk_qc import MAX_FINDINGS as MAX_CHUNK_FINDINGS, annotate as annotate_chunks
 from app.chunking import ChunkingError
 from app.run_plan import RunPlan, source_dialect
@@ -237,6 +237,8 @@ class DocumentService:
             doc = self.get(doc_id)
             if not doc.get("latest_run"):
                 raise Conflict("완료된 파싱 결과가 없습니다.")
+            if not doc.get("source_sha256"):
+                self._fill_source_hash(doc)
             try:
                 result = self.result(doc_id)
             except Conflict as exc:
@@ -247,8 +249,39 @@ class DocumentService:
                 except ChunkingError as exc:
                     self.repo.save_chunks(doc_id, result["run_id"], key, strategy, chunks=[], error=str(exc))
                 else:
-                    self.repo.save_chunks(doc_id, result["run_id"], key, strategy, chunks=chunks, text_sha256=chunk_index.text_hash(result["markdown"]))
+                    self.repo.save_chunks(doc_id, result["run_id"], key, strategy, chunks=chunks, text_sha256=chunk_index.text_hash(result["markdown"]),
+                                          terms=[search.index_text(chunk) for chunk in chunks])
         return self.chunk_view(doc_id)
+
+    def _fill_source_hash(self, doc: dict) -> None:
+        """원본 파일의 SHA-256(같은 원본 파일을 알아볼 때 쓴다). 원본을 읽을 수 없으면 비워 둔다."""
+        try:
+            with self._source_path(doc).open("rb") as handle:
+                self.repo.set_source_sha256(doc["id"], hashlib.file_digest(handle, "sha256").hexdigest())
+        except (Conflict, OSError):
+            pass
+
+    def search(self, query: str, limit: int = 10) -> dict:
+        """저장 청크의 키워드 검색. 결과마다 걸린 검수 지점을 지금 원장과 사람 판정으로 붙인다."""
+        results = search.present(search.rank(self.repo, query), limit)
+        by_doc: dict[str, list[dict]] = {}
+        for item in results:
+            by_doc.setdefault(item["doc_id"], []).append(item["chunk"])
+        for doc_id, chunks in by_doc.items():
+            try:
+                run_id = next(item["run_id"] for item in results if item["doc_id"] == doc_id)
+                markdown = self.parse_run(doc_id, run_id)["markdown"]
+                entries, _ = self.chunk_findings(doc_id, run_id, MAX_CHUNK_FINDINGS)
+            except Exception:  # noqa: BLE001 — 원장을 못 읽어도 결과는 보인다
+                continue
+            annotate_chunks([{"chunks": chunks}], markdown, entries, None)
+        return {"query": query, "marks": search.marks(query), "terms": [term for term, _ in search.query_terms(query)],
+                "engine": "fts5" if self.repo.fts else "scan", "results": results}
+
+    def search_status(self) -> dict:
+        key = chunk_index.strategy_key(self.chunk_settings.current()[0])
+        return {**self.repo.search_stats(), "pending": len(self.repo.chunks_needed(key)), "engine": "fts5" if self.repo.fts else "scan",
+                "indexing": dict(self.chunk_state)}
 
     def chunk_view(self, doc_id: str) -> dict:
         """문서의 저장 청크와 상태(none·pending·failed·ready). 의심점은 지금 원장과 사람 판정으로 붙인다."""

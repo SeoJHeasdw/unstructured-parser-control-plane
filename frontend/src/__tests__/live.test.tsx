@@ -153,7 +153,7 @@ describe('실제 문서 로컬 작업 공간',()=>{
     await screen.findByText('업로드된 문서가 없습니다');
     await user.upload(screen.getByLabelText('로컬에 업로드할 파일 선택'), [new File(['첫 파일'], uploaded.name), new File(['둘째 파일'], second.name)]);
     const nav = within(screen.getByRole('navigation', {name:'업무 메뉴'}));
-    await user.click(nav.getByRole('link', { name: '검색 평가' }));
+    await user.click(nav.getByRole('link', { name: '검색' }));
     expect(screen.getByRole('link', { name: '파일 저장 중' })).toBeTruthy();
     await act(async () => { resolveUpload(jsonResponse(uploaded, 201)); });
     await user.click(nav.getByRole('link', { name: '문서함' }));

@@ -14,12 +14,13 @@ import threading
 from app.chunk_qc import annotate, text_hash
 from app.chunking import STRATEGY_LABELS, ChunkingError, Source, line_pages, normalize_strategy, run_strategy
 from app.qc import code_fingerprint
+from app.search import text_key
 
 # 배포 파이프라인 일꾼(sbl_chunk_embed)의 기본 전략과 같다.
 DEFAULT_STRATEGY = {"kind": "element", "params": {"unit": "tokens", "size": 400}}
 KEEP = ("index", "text", "start", "end", "heading_path", "kind", "chars", "est_tokens", "flags", "page", "parent",
         "source_spans", "regions", "element_kinds")
-_CODE = ("chunking.py", "chunk_index.py")
+_CODE = ("chunking.py", "chunk_index.py", "search.py")
 _code_key: str | None = None
 
 
@@ -52,7 +53,7 @@ def _code() -> str:
 
 
 def strategy_key(strategy: dict) -> str:
-    """전략 값과 청킹 코드(실행 구조)의 지문. 둘 중 하나가 바뀌면 문서를 다시 나눈다."""
+    """전략 값과 청킹·검색 색인 코드(실행 구조)의 지문. 둘 중 하나가 바뀌면 문서를 다시 나누고 색인한다."""
     body = json.dumps({"kind": strategy["kind"], "params": strategy["params"]}, sort_keys=True, ensure_ascii=False)
     return f"{hashlib.sha256(body.encode()).hexdigest()[:10]}+{_code()}"
 
@@ -71,6 +72,7 @@ def build(markdown: str, locations: list | None, strategy: dict) -> list[dict]:
         last = max((span["end"] for span in spans), default=chunk["end"])
         item["line"] = bisect_right(starts, first)
         item["line_end"] = bisect_right(starts, max(first, last - 1))
+        item["text_key"] = text_key(item["text"])
         out.append(item)
     return out
 

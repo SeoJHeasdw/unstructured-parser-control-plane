@@ -33,6 +33,9 @@
 | `GET /api/live/documents/{id}/chunks` (2026-12-11) | 저장 청크(§13). `{state: none\|pending\|failed\|ready, strategy, strategy_label, run_id, is_stale, chunks:[...], error, created_at, qc}`. 청크마다 글·결과 구간(`source_spans`)·결과 줄(`line`·`line_end`)·쪽/시트(`regions`)·제목 경로·종류·추정 토큰·표시(`flags`), 걸린 검수 지점(`qc`·`qc_total`·`qc_counts`, 읽을 때 원장과 사람 판정으로 붙임) | `200` | `404` 문서 없음 |
 | `POST /api/live/documents/{id}/chunks` (2026-12-11) | 최신 성공 실행을 지금 전략으로 다시 나눈다(파싱은 다시 하지 않는다). 나누지 못하면 `state: failed`와 이유 | `200`, 위와 같은 모양 | `404` 문서 없음, `409` 성공한 파싱 없음 |
 | `GET /api/live/chunk-settings`, `PUT /api/live/chunk-settings` (2026-12-11) | 저장 청크 전략 `{strategy:{kind, name, params}, label, origin: saved\|default, key, default, default_label, indexing:{state, total, done, failed}}`. `PUT` 바디 `{strategy: {kind, params} \| null}`(null은 기본 전략). 바꾸면 모든 문서를 새 전략으로 다시 나눈다 | `200` | `422` 쓸 수 없는 전략(의미 기반 등)·`strategy` 없음 |
+| `GET /api/search?q=&limit=` (2026-12-11) | 저장 청크의 키워드 검색(§14). `{query, marks, terms, engine: fts5\|scan, results:[{doc_id, name, seq, format, index, line, regions, run_id, is_stale, chunk, score, exact, exact_total, matched, same:[{doc_id, name, seq, format, index, line, regions, run_id, same_file}]}]}`. `chunk`은 저장 청크 모양에 걸린 검수 지점(`qc`·`flags`)을 읽을 때 붙인 것. `limit` 1~50(기본 10) | `200` | `400` 빈 질문, `422` `limit` 범위 밖 |
+| `GET /api/search/status` (2026-12-11) | 색인 상태 `{documents, failed, chunks, pending, engine, indexing:{state, total, done, failed}}`. `documents`는 청크 묶음이 있는 문서, `pending`은 지금 전략으로 아직 나누지 않은 최신 성공 실행 | `200` | — |
+| `POST /api/search/evaluate` (2026-12-11) | 임베딩 평가의 평가 질문(`runtime/retrieval/questions.json`)으로 키워드 검색을 잰다. 외부 호출 없음. `{total, questions:[{id, question, doc_id, answer, kind, doc, span, phrase_found, top}], skipped:{no_document, not_indexed}, span_questions, phrase_missing, doc, span, by_kind}`. `doc`·`span`은 임베딩 평가와 같은 지표(Hit@1·3·5·10, MRR@10, nDCG@10, 질문별은 `rank` 포함) | `200` | `409` 저장된 질문을 읽을 수 없음 |
 | `GET /api/live/documents/{id}/runs` | 같은 원본의 성공 실행 이력. 실행마다 파서·버전·OCR 여부와 처리 시간 `duration_ms`(2026-11-17부터 기록, 이전 실행은 `null`) | `200`, `{ "runs": [...] }` | `404` 문서 없음 |
 | `GET /api/live/documents/{id}/runs/{run_id}` | 선택한 성공 실행의 Markdown·경고·위치, 판정 근거 `evidence`와 사용자가 지정한 원천 계약 `options`(2026-11-27, 예전 실행은 `null`) | `200`, `StoredParseRun` | `404` 문서 또는 실행 없음, `409` 결과 읽기 오류 |
 | `GET /api/live/documents/{id}/source` | 저장된 원본. `?view=display`(2026-12-08)는 원문 보기용: DOCX·DOCM이면 기호 글꼴(Symbol·Wingdings 등) 글자와 번호 매기기 글머리 기호만 결과와 같은 유니코드로 바꾼 사본(첨자·변경 추적은 원본 그대로, 바꿀 글자가 없으면 원본), 다른 형식은 원본. 내려받기는 `view` 없이 늘 원본 | `200`, PDF는 인라인, 나머지는 첨부 다운로드 | `404` 문서 없음, `409` 원본 오류, `422` 다른 `view` 값 |
@@ -292,6 +295,7 @@ stateDiagram-v2
 | 모델 연결 설정 | `runtime/settings/connections.json`(0600). `reset`이 지우지 않는다. 그 runtime을 쓰는 앱만 읽는다(2026-12-10): 요청은 `app.state.connection_store`로, 파싱 작업의 OCR 세션과 소비자 계약의 조건 지문은 `connection_store.stored_environ(runtime)`으로 읽는다. 한 프로세스에 앱이 둘이어도 서로의 연결이 섞이지 않는다. 앱 없이 부르는 라이브러리(배포 묶음)는 그 runtime에 파일이 없으면 환경변수만 쓴다 |
 | 파싱 설정 | `runtime/settings/parsing.json`(2026-12-08, 화면에서 저장한 기본값). `reset`이 지우지 않는다 |
 | 저장 청크 | `runtime/documents.sqlite3`의 `chunk_sets`·`chunks`(2026-12-11, §13). 전략은 `runtime/settings/chunking.json`(`reset`이 지우지 않는다) |
+| 검색 색인 | 같은 DB의 FTS5 가상 표 `chunk_fts`(행 번호 = `chunks` 행 번호, §14)와 `documents.source_sha256`(원본 파일 SHA-256, 청크를 만들 때 채움). SQLite에 FTS5가 없으면 표를 만들지 않고 전체를 훑는다 |
 
 `documents`에는 현재 상태·선택 파서 외에 마지막 성공 결과용 `latest_success_run_id`, `result_file`, `result_parser`, `result_parser_version`, `result_warnings`와 실패 사유 `error_code`가 있다. `run_id`는 처리 중인 시도이고 끝나면 비운다. `parse_runs`에는 실행별 `fidelity`(JSON)와 `result_key`, 경고 코드 `warning_codes`(JSON, 경고와 같은 순서)가 있다. 기존 DB에 없는 컬럼은 시작 시 추가·보완한다.
 
@@ -547,8 +551,19 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 문서마다 최신 성공 실행의 결과 Markdown을 저장 청크 전략으로 나눠 `documents.sqlite3`에 둔다(`app/chunk_index.py`). 청킹 비교(전략을 바꿔 보는 실험)와 따로, 검색 시험의 입력이다.
 
 - **언제:** 백그라운드 작업 하나가 지금 전략의 묶음이 없는 최신 성공 실행을 나눈다. 파싱이 끝날 때, 서버가 시작할 때(기존 문서도 다시 파싱하지 않고 채움), 전략을 바꿀 때 깨어나고, 사용자가 요청한 파싱이 대기·진행 중이면 기다린다. 외부 호출이 없다. `DOCOPS_CHUNK_INDEX=0`이면 끄고, 문서마다 `POST …/chunks`로만 만든다.
-- **전략:** 기본은 배포 파이프라인 일꾼과 같은 `{"kind": "element", "params": {"unit": "tokens", "size": 400}}`. 임베딩을 부르는 의미 기반 전략은 쓸 수 없다(`422`). 전략 키(`strategy_key`)는 전략 값과 청킹 코드(`chunking.py`·`chunk_index.py`의 실행 구조) 지문이라, 둘 중 하나가 바뀌면 다시 나눈다.
+- **전략:** 기본은 배포 파이프라인 일꾼과 같은 `{"kind": "element", "params": {"unit": "tokens", "size": 400}}`. 임베딩을 부르는 의미 기반 전략은 쓸 수 없다(`422`). 전략 키(`strategy_key`)는 전략 값과 청킹·색인 코드(`chunking.py`·`chunk_index.py`·`search.py`의 실행 구조) 지문이라, 둘 중 하나가 바뀌면 다시 나누고 다시 색인한다.
 - **한 문서 한 묶음:** 새 묶음을 저장하면 같은 문서의 다른 실행·전략 묶음은 지운다. 상태는 `pending`(최신 실행·지금 전략의 묶음이 없음) → `ready` 또는 `failed`(원문 40만 자 초과·청크 1만 개 초과·결과 파일을 읽을 수 없음 등, 이유를 `error`에 남기고 다시 시도하지 않음). 파싱 상태와 따로 간다.
 - **검수 지점:** 저장하지 않는다. 읽을 때 자동 대조 원장과 검수 요청을 청크 글의 결과 구간(`source_spans`)과 겹치는 것만 붙이고, '맞음'으로 판정한 곳은 빼며 '틀림'이면 `confirmed-wrong`, 확인 전·보류면 `unverified` 표시를 단다(청킹 비교와 같은 `chunk_qc.annotate`).
 - **원문으로:** `line`은 청크 첫 결과 구간이 시작하는 결과 줄, `line_end`는 마지막 구간이 끝나는 줄이다. 화면은 `review=source&line=&page=|sheet=&run=`으로 원문 대조를 연다.
-- **아직 없는 것:** 키워드·의미 검색, 같은 원본·반복 청크 접기, 배포판 청크와의 대조. [결정](DECISIONS.md) §2.6과 인수인계 §0 다음 후보 0번.
+- **아직 없는 것:** 의미 검색(임베딩), 저장 전략을 고르는 화면, 배포판 청크와의 대조. [결정](DECISIONS.md) §2.6과 인수인계 §0 다음 후보 0번.
+
+## 14. 키워드 검색 (2026-12-11)
+
+저장 청크(§13)를 외부 호출 없이 찾는다(`app/search.py`). 임베딩 연결이 없어도 돈다. 화면은 검색 › 검색 시험.
+
+- **색인 조각:** 글을 NFKC·소문자로 맞춘 뒤, 한글·한자·가나 묶음은 두 글자 조각(색인에는 한 글자도 넣어 한 글자 질문도 맞는다), 영문·숫자는 낱말로 나눈다. `SOP-QC-0040`·`0.19`처럼 `.-_/`로 이은 것은 조각마다 넣고 이어 붙인 `c_sopqc0040`·`c_0p19`도 넣는다. 수치+단위(`0.19 bar`, `-70 ℃`, `40%`, 정해 둔 단위 목록만)는 `u_0p19bar`·`u_70degc`·`u_40pct`를 넣는다. 청크마다 제목 경로와 본문의 조각을 `chunk_fts`에 둔다(청크를 저장할 때 함께 바꾼다). 검색 코드가 바뀌면 전략 키가 바뀌어 모든 문서를 다시 나누고 색인한다.
+- **순위:** 질문 조각 중 하나라도 있는 청크 300개를 FTS5 `bm25()`로 고른 뒤, '그대로 맞아야 하는 조각'(`c_`·`u_`와 숫자가 든 낱말) 중 청크에 있는 수가 많은 것을 먼저, 같으면 BM25 순으로 놓는다. `0.19 bar`를 물으면 `10.19 bar` 청크보다 `0.19 bar` 청크가 먼저 온다. 결과의 `exact`/`exact_total`이 그 수다.
+- **같은 글 접기:** 순위를 매길 때 글이 같은 청크(NFKC·대소문자·연속 공백을 맞춘 글의 SHA-256, 청크의 `text_key`)는 가장 앞선 것 하나로 접고 나머지를 `same`에 둔다. 그래서 접은 뒤에도 서로 다른 근거가 상위를 채운다. `same_file`은 그 자리의 원본 파일이 대표 결과와 바이트까지 같은지(`source_sha256`)다. 문서·청크 기록은 접지 않고 남는다.
+- **검수 지점과 이전 성공본:** 결과마다 걸린 검수 지점을 읽을 때 붙인다(§13과 같다). 문서가 다시 파싱 중이거나 마지막 파싱이 실패했으면 `is_stale: true`(이전 성공 실행으로 찾은 것).
+- **FTS5가 없을 때:** `engine: scan`. 저장 청크를 모두 읽어 같은 조각과 BM25(k1 1.2, b 0.75)로 줄 세운다. 순서 규칙은 같고 문서가 많으면 느리다.
+- **평가(`POST /api/search/evaluate`):** 임베딩 평가와 같은 질문·같은 잣대다. 관련 청크는 정답 문서의 청크(정답 문서 기준), 거기에 정답 문구(`phrase_in`, 숫자 경계를 본다)까지 든 청크(정답 구절 기준)이고, 정답 문구가 문서 청크 어디에도 없으면 정답 구절 0점으로 센다. 접힌 묶음은 그 안에 정답 문서가 있으면 맞힌 것으로 본다. 예시 문서(`sample:`)·없는 문서를 가리킨 질문과 아직 나누지 않은 문서의 질문은 빼고 `skipped`에 센다. 대상은 색인된 모든 문서라서 임베딩 평가(고른 문서만)와 후보 수가 다르다.

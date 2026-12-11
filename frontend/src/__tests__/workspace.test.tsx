@@ -39,7 +39,7 @@ describe('콘솔 셸',()=>{
     const dialog = within(screen.getByRole('dialog', { name: '화면 찾기' }));
     const search = dialog.getByRole('combobox', { name: '화면 검색' });
     expect(dialog.getAllByRole('group').map(group => group.getAttribute('aria-labelledby') && document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent))
-      .toEqual(['문서', '문서 처리', '검색 평가', '설정']);
+      .toEqual(['문서', '문서 처리', '검색', '설정']);
     await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
     expect(document.getElementById(search.getAttribute('aria-activedescendant')!)?.textContent).toContain('청킹 비교');
     const embedding = dialog.getAllByRole('option').find(option => option.textContent?.includes('임베딩 평가'))!;
@@ -122,15 +122,17 @@ describe('콘솔 셸',()=>{
     expect(screen.getByRole('link',{name:'XLSX'}).getAttribute('aria-current')).toBe('true');
   });
 
-  it('검색 평가는 사이드바 한 항목에서 임베딩 평가와 벡터 DB를 탭으로 오간다', async () => {
+  it('검색은 사이드바 한 항목에서 검색 시험·임베딩 평가·벡터 DB를 탭으로 오간다', async () => {
     const user = userEvent.setup();
     render(<App/>);
-    await user.click(within(screen.getByRole('navigation',{name:'업무 메뉴'})).getByRole('link',{name:'검색 평가'}));
-    expect(screen.getByRole('heading',{level:1,name:'임베딩 평가'})).toBeTruthy();
-    await user.click(within(screen.getByRole('navigation',{name:'검색 평가 화면'})).getByRole('link',{name:'벡터 DB'}));
+    await user.click(within(screen.getByRole('navigation',{name:'업무 메뉴'})).getByRole('link',{name:'검색'}));
+    expect(screen.getByRole('heading',{level:1,name:'검색 시험'})).toBeTruthy();
+    const tabs = within(screen.getByRole('navigation',{name:'검색 화면'}));
+    expect(tabs.getAllByRole('link').map(link => link.textContent)).toEqual(['검색 시험', '임베딩 평가', '벡터 DB']);
+    await user.click(tabs.getByRole('link',{name:'벡터 DB'}));
     expect(screen.getByRole('heading',{level:1,name:'벡터 DB'})).toBeTruthy();
     expect(window.location.search).toBe('?view=vectordb');
-    expect(within(screen.getByRole('navigation',{name:'업무 메뉴'})).getByRole('link',{name:'검색 평가'}).getAttribute('aria-current')).toBe('location');
+    expect(within(screen.getByRole('navigation',{name:'업무 메뉴'})).getByRole('link',{name:'검색'}).getAttribute('aria-current')).toBe('location');
   });
 
   it('형식별 문서에서 파싱을 명시적으로 접수하고 실패 후 재시도한 결과로 청킹 링크를 연다', async () => {
@@ -159,7 +161,7 @@ describe('콘솔 셸',()=>{
     expect(attempts).toBe(2);
   });
 
-  it.each(['overview', 'documents', 'compare', 'pipeline', 'analysis', 'relations', 'search'])('지운 화면의 예전 주소(view=%s)는 문서함을 연다', async view => {
+  it.each(['overview', 'documents', 'compare', 'pipeline', 'analysis', 'relations'])('지운 화면의 예전 주소(view=%s)는 문서함을 연다', async view => {
     history.replaceState(null, '', `?view=${view}&doc=DOC-0842`);
     render(<App/>);
     expect(await screen.findByRole('heading',{level:1,name:'문서함'})).toBeTruthy();

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
-import { ChevronRight, FolderOpen, Layers3, ListChecks, Menu, RotateCcw, Search, Settings2 } from 'lucide-react';
+import { ChevronRight, FolderOpen, Layers3, Menu, RotateCcw, Search, Settings2 } from 'lucide-react';
 import LiveWorkspace from './LiveWorkspace';
 import ModelWorkspace from './ModelWorkspace';
 import { WorkspaceLink } from './WorkspaceLink';
@@ -12,9 +12,10 @@ import { destinations, sectionOf, useWorkspaceRoute, workspaceHref } from './nav
 import type { Page, WorkspaceRoute } from './navigation';
 
 /** 상단 경로의 묶음 이름을 누르면 갈 화면(묶음을 대표하는 화면이 있는 것만) */
-const GROUP_HOME: Readonly<Record<string, Page>> = { '문서': 'live', '검색 평가': 'embedding', '설정': 'models' };
+const GROUP_HOME: Readonly<Record<string, Page>> = { '문서': 'live', '검색': 'search', '설정': 'models' };
 const ParserWorkspace = lazy(() => import('./ParserWorkspace'));
 const ChunkBench = lazy(() => import('./ChunkBench'));
+const SearchWorkspace = lazy(() => import('./SearchWorkspace'));
 const EmbeddingEval = lazy(() => import('./EmbeddingEval'));
 const VectorDbWorkspace = lazy(() => import('./VectorDbWorkspace'));
 const AgentActivity = lazy(() => import('./AgentActivity'));
@@ -151,7 +152,7 @@ export default function App() {
     {navLink('chunking', '청킹 비교', destinations.chunking.icon, active === 'chunking', expanded)}
     {navLink('edgecases', '엣지 케이스', destinations.edgecases.icon, active === 'edgecases', expanded)}
     <hr className="shell-nav-rule" />
-    {navLink('embedding', '검색 평가', ListChecks, info.group === '검색 평가', expanded)}
+    {navLink('search', '검색', Search, info.group === '검색', expanded)}
   </nav>;
   const settingsNav = (expanded: boolean) => <nav className="shell-nav-foot" aria-label="설정 메뉴">
     {navLink('models', '설정', Settings2, info.group === '설정', expanded)}
@@ -190,6 +191,7 @@ export default function App() {
         {keep('agent', <AgentActivity active={active === 'agent'} onNavigate={openRoute}/>)}
         {active === 'parsers' && <ParserWorkspace format={route.format} onNavigate={go}/>}
         {keep('chunking', <ChunkBench active={active === 'chunking'} requestedSource={chunkSource} onSourceChange={key => go(key.startsWith('doc:') ? {page:'chunking',doc:key.slice(4)} : {page:'chunking',sample:key.slice(7)})}/>)}
+        {keep('search', <SearchWorkspace active={active === 'search'} onNavigate={openRoute}/>)}
         {keep('embedding', <EmbeddingEval active={active === 'embedding'}/>)}
         {keep('vectordb', <VectorDbWorkspace active={active === 'vectordb'}/>)}
         {keep('models', <ModelWorkspace/>)}

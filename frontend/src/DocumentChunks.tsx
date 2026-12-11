@@ -14,13 +14,14 @@ const SHOWN_FLAGS = ['confirmed-wrong', 'unverified', 'over-limit', 'table-cut',
 
 const flagged = (chunk: StoredChunk) => chunk.flags.includes('confirmed-wrong') || chunk.flags.includes('unverified');
 
-function regionText(chunk: StoredChunk, format: string) {
-  const pages = (chunk.regions ?? []).flatMap(region => region.page ? [region.page] : []);
-  const sheets = (chunk.regions ?? []).flatMap(region => region.sheet ? [region.sheet] : []);
+/** 청크가 원본의 어디인지: 쪽·슬라이드·시트, 없으면 결과 줄. */
+export function regionText(place: Pick<StoredChunk, 'line' | 'regions'> & { line_end?: number }, format: string) {
+  const pages = (place.regions ?? []).flatMap(region => region.page ? [region.page] : []);
+  const sheets = (place.regions ?? []).flatMap(region => region.sheet ? [region.sheet] : []);
   const range = pages.length > 1 ? `${pages[0]}–${pages[pages.length - 1]}` : `${pages[0]}`;
   if (pages.length) return ['PPTX', 'PPTM'].includes(format.toUpperCase()) ? `슬라이드 ${range}` : `${range}쪽`;
   if (sheets.length) return sheets.length > 1 ? `${sheets[0]} 외 ${sheets.length - 1}시트` : sheets[0];
-  return chunk.line === chunk.line_end ? `${chunk.line}줄` : `${chunk.line}–${chunk.line_end}줄`;
+  return !place.line_end || place.line === place.line_end ? `${place.line}줄` : `${place.line}–${place.line_end}줄`;
 }
 
 function ChunkRow({ chunk, doc, runId, onNavigate }: { chunk: StoredChunk; doc: LiveDoc; runId: string | null; onNavigate?: (route: WorkspaceRoute) => void }) {

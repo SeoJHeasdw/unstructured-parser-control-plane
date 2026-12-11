@@ -35,6 +35,7 @@ _RUN_KEY = "COALESCE(r.result_key, r.document_id || '-' || r.run_id || '.md')"
 class DocumentRepository:
     def __init__(self, database: Path):
         self.database = database
+        self.fts = False   # 이 Python의 SQLite에 FTS5가 있으면 initialize가 켠다
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -128,7 +129,7 @@ class DocumentRepository:
             # Upgrade existing databases in-place; preserve every existing document and event.
             conn.execute("BEGIN IMMEDIATE")
             columns = {row[1] for row in conn.execute("PRAGMA table_info(documents)")}
-            for column in ("result_parser", "result_parser_version", "result_warnings", "error_code"):
+            for column in ("result_parser", "result_parser_version", "result_warnings", "error_code", "source_sha256"):
                 if column not in columns:
                     conn.execute(f"ALTER TABLE documents ADD COLUMN {column} TEXT")
             if "seq" not in columns:
@@ -138,6 +139,11 @@ class DocumentRepository:
                 conn.executemany("UPDATE documents SET seq=? WHERE rowid=?",
                                  ((seq, row[0]) for seq, row in enumerate(ordered, 1)))
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS documents_seq ON documents(seq)")
+            try:
+                conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(terms, tokenize=\"unicode61 remove_diacritics 0 tokenchars '_'\")")
+                self.fts = True
+            except sqlite3.OperationalError:
+                self.fts = False
             run_columns = {row[1] for row in conn.execute("PRAGMA table_info(parse_runs)")}
             if "duration_ms" not in run_columns:
                 conn.execute("ALTER TABLE parse_runs ADD COLUMN duration_ms INTEGER")
@@ -623,10 +629,13 @@ class DocumentRepository:
         return [(row[0], row[1]) for row in rows]
 
     def save_chunks(self, document_id: str, run_id: str, strategy_key: str, strategy: dict, *, chunks: list[dict],
-                    error: str | None = None, text_sha256: str | None = None) -> None:
-        """한 문서의 청크 묶음을 바꾼다: 같은 문서의 다른 실행·전략 묶음은 지운다. error가 있으면 실패 묶음(청크 없음)."""
+                    error: str | None = None, text_sha256: str | None = None, terms: list[str] | None = None) -> None:
+        """한 문서의 청크 묶음을 바꾼다: 같은 문서의 다른 실행·전략 묶음과 그 검색 색인은 지운다. error가 있으면 실패 묶음(청크 없음).
+        terms: 청크마다 검색 색인에 넣을 조각(app/search.index_text)."""
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if self.fts:
+                conn.execute("DELETE FROM chunk_fts WHERE rowid IN (SELECT rowid FROM chunks WHERE document_id=?)", (document_id,))
             conn.execute("DELETE FROM chunks WHERE document_id=?", (document_id,))
             conn.execute("DELETE FROM chunk_sets WHERE document_id=?", (document_id,))
             conn.execute("INSERT INTO chunk_sets (document_id, run_id, strategy_key, strategy, state, error, chunk_count, text_sha256, created_at) "
@@ -634,9 +643,11 @@ class DocumentRepository:
                          (document_id, run_id, strategy_key, json.dumps(strategy, ensure_ascii=False), "failed" if error else "ready",
                           error, 0 if error else len(chunks), text_sha256, now()))
             if not error:
-                conn.executemany("INSERT INTO chunks (document_id, run_id, strategy_key, idx, data) VALUES (?, ?, ?, ?, ?)",
-                                 ((document_id, run_id, strategy_key, index, json.dumps(chunk, ensure_ascii=False))
-                                  for index, chunk in enumerate(chunks)))
+                for index, chunk in enumerate(chunks):
+                    rowid = conn.execute("INSERT INTO chunks (document_id, run_id, strategy_key, idx, data) VALUES (?, ?, ?, ?, ?)",
+                                         (document_id, run_id, strategy_key, index, json.dumps(chunk, ensure_ascii=False))).lastrowid
+                    if self.fts and terms is not None:
+                        conn.execute("INSERT INTO chunk_fts (rowid, terms) VALUES (?, ?)", (rowid, terms[index]))
 
     def chunk_set(self, document_id: str) -> dict[str, Any] | None:
         """문서에 남은 청크 묶음(최신 실행·지금 전략이 아닐 수 있다)."""
@@ -649,6 +660,45 @@ class DocumentRepository:
             return [json.loads(row[0]) for row in conn.execute(
                 "SELECT data FROM chunks WHERE document_id=? AND run_id=? AND strategy_key=? ORDER BY idx",
                 (document_id, run_id, strategy_key))]
+
+    _SEARCH_ROW = ("SELECT c.rowid AS rowid, c.document_id, c.run_id, c.idx, c.data, d.name, d.seq, d.format, d.status, d.source_sha256 "
+                   "FROM chunks c JOIN documents d ON d.id = c.document_id")
+
+    @staticmethod
+    def _search_row(row: sqlite3.Row) -> dict[str, Any]:
+        out = dict(row)
+        out["chunk"] = json.loads(out.pop("data"))
+        return out
+
+    def search_chunks(self, match: str, limit: int) -> list[tuple[dict[str, Any], float]]:
+        """FTS5 후보(bm25 낮을수록 좋음)와 청크·문서 행."""
+        with self.connect() as conn:
+            hits = conn.execute("SELECT rowid, bm25(chunk_fts) FROM chunk_fts WHERE chunk_fts MATCH ? ORDER BY bm25(chunk_fts) LIMIT ?",
+                                (match, limit)).fetchall()
+            if not hits:
+                return []
+            rows = {row["rowid"]: self._search_row(row) for row in conn.execute(
+                f"{self._SEARCH_ROW} WHERE c.rowid IN ({','.join('?' * len(hits))})", [hit[0] for hit in hits])}
+        return [(rows[rowid], score) for rowid, score in hits if rowid in rows]
+
+    def all_chunks(self) -> list[dict[str, Any]]:
+        """FTS5가 없을 때 훑을 모든 저장 청크."""
+        with self.connect() as conn:
+            return [self._search_row(row) for row in conn.execute(self._SEARCH_ROW)]
+
+    def chunk_texts(self, document_id: str) -> list[str]:
+        with self.connect() as conn:
+            return [json.loads(row[0])["text"] for row in conn.execute("SELECT data FROM chunks WHERE document_id=? ORDER BY idx", (document_id,))]
+
+    def search_stats(self) -> dict[str, int]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT (SELECT COUNT(*) FROM chunk_sets WHERE state='ready'), (SELECT COUNT(*) FROM chunk_sets WHERE state='failed'), "
+                               "(SELECT COUNT(*) FROM chunks)").fetchone()
+        return {"documents": row[0], "failed": row[1], "chunks": row[2]}
+
+    def set_source_sha256(self, document_id: str, digest: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE documents SET source_sha256=? WHERE id=?", (digest, document_id))
 
     def chunk_overview_for(self, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
         """문서함 한 쪽의 청크 상태: {문서 ID: {latest(최신 성공 실행), run_id, strategy_key, state, chunk_count, error}}."""

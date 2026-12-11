@@ -113,7 +113,16 @@ function PptxSource({ data, target }: { data: ArrayBuffer; target?: number }) {
   useEffect(() => {
     const box = list.current?.closest<HTMLElement>('.office-source');
     const slide = list.current?.querySelector<HTMLElement>(`[data-slide="${target}"]`);
-    if (box && slide) box.scrollTop += slide.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+    if (!box || !slide) return;
+    // 아직 그리지 않은 슬라이드는 content-visibility 자리 높이라, 옮긴 뒤 위 슬라이드가 그려지며 밀린다. 멈출 때까지 다시 맞춘다.
+    let frame = 0, settled = 0, tries = 0;
+    const align = () => {
+      const delta = slide.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+      if (Math.abs(delta) > 1) { box.scrollTop += delta; settled = 0; } else settled++;
+      if (settled < 2 && ++tries < 30) frame = requestAnimationFrame(align);
+    };
+    align();
+    return () => cancelAnimationFrame(frame);
   }, [deck, target]);
   const [error, setError] = useState('');
   useEffect(() => {

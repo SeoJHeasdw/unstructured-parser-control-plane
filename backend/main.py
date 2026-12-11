@@ -14,6 +14,7 @@ from app.routers.live import router as live_router, summary_router as live_summa
 from app.routers.models import router as models_router
 from app.routers.retrieval import MAX_PARALLEL_STRATEGIES, router as retrieval_router
 from app.routers.reviews import router as reviews_router
+from app.routers.search import router as search_router
 from app.routers.vectordb import router as vectordb_router
 from app.service import DocumentService
 
@@ -44,6 +45,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(models_router)
     app.include_router(lineage_router)
     app.include_router(retrieval_router)
+    app.include_router(search_router)
     app.include_router(vectordb_router)
     app.include_router(agent_router)
 
