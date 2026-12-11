@@ -18,7 +18,8 @@ export type DetailTab = 'result' | 'chunks' | 'history' | 'structure';
 export type ReviewMode = 'source' | 'runs';
 /** 원문 대조를 열 때 짚을 곳: 원본의 쪽(PDF)·슬라이드(PPTX)·시트·셀, 결과 줄, 검수 요청(V번호)·자동 대조 지점(S번호), 실행. */
 export type ReviewFocus = { page?: number; sheet?: string; cell?: string; line?: number; check?: string; run?: string };
-export type WorkspaceRoute = { page: Page; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus };
+/** policy: 파싱 설정에서 짚을 항목 키, edge: 엣지 케이스에서 펼칠 항목 ID. */
+export type WorkspaceRoute = { page: Page; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string };
 /** 사이드바 한 항목 아래 탭으로 묶은 화면 */
 export const sections: readonly (readonly Page[])[] = [['search', 'embedding', 'vectordb'], ['models', 'parsing']];
 export const sectionOf = (page: Page) => sections.find(pages => pages.includes(page));
@@ -49,6 +50,8 @@ function readRoute(): WorkspaceRoute {
   const tab = params.get('tab'), review = params.get('review');
   if (page === 'chunking') return { page, doc, sample: doc ? undefined : params.get('sample') || undefined };
   if (page === 'parsers') return { page, format: params.has('format') ? params.get('format')!.toUpperCase() : undefined };
+  if (page === 'parsing') return { page, policy: /^[a-z_]{1,40}$/.test(params.get('policy') ?? '') ? params.get('policy')! : undefined };
+  if (page === 'edgecases') return { page, edge: /^[a-z0-9-]{1,80}$/.test(params.get('edge') ?? '') ? params.get('edge')! : undefined };
   if (page !== 'live' || !doc) return { page };
   const mode = review === 'source' || review === 'runs' ? review : undefined;
   return { page, doc, tab: tab === 'chunks' || tab === 'history' || tab === 'structure' ? tab : 'result', review: mode, focus: mode ? readFocus(params) : undefined };
@@ -56,11 +59,13 @@ function readRoute(): WorkspaceRoute {
 
 export function workspaceHref(route: WorkspaceRoute) {
   const url = new URL(window.location.href);
-  for (const key of ['view', 'doc', 'tab', 'review', 'format', 'sample', 'page', 'sheet', 'cell', 'line', 'check', 'run']) url.searchParams.delete(key);
+  for (const key of ['view', 'doc', 'tab', 'review', 'format', 'sample', 'page', 'sheet', 'cell', 'line', 'check', 'run', 'policy', 'edge']) url.searchParams.delete(key);
   url.searchParams.set('view', route.page);
   if (route.doc) url.searchParams.set('doc', route.doc);
   if (route.format !== undefined) url.searchParams.set('format', route.format);
   if (route.sample) url.searchParams.set('sample', route.sample);
+  if (route.policy) url.searchParams.set('policy', route.policy);
+  if (route.edge) url.searchParams.set('edge', route.edge);
   if (route.tab && route.tab !== 'result') url.searchParams.set('tab', route.tab);
   if (route.review) url.searchParams.set('review', route.review);
   if (route.review && route.focus) {

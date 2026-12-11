@@ -21,7 +21,9 @@ export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?
 export type PolicyKey = Exclude<keyof ProcessOptions, 'csv_delimiter' | 'encoding'>;
 /** 파싱 설정 항목: 고를 값, 추천 기본값과 이유, 지금 값과 출처(saved: 이 화면에서 저장 · env: .env · default: 추천 기본값). */
 export type ParsePolicy = { key: PolicyKey; label: string; group: string; formats: string[]; choices: { value: string; label: string }[];
-  default: string; reason: string; value: string; origin: 'saved' | 'env' | 'default'; checked_by_source: boolean };
+  default: string; reason: string; value: string; origin: 'saved' | 'env' | 'default'; checked_by_source: boolean;
+  /** 이 항목이 왜 갈리는지 적은 엣지 케이스 */
+  edge_cases?: { id: string; title: string }[] };
 export type SourcePreview =
  | { kind: 'text'; text: string; truncated: boolean }
  | { kind: 'sheet'; sheets: string[]; sheet: string; first_row: number; cell: string; columns: string[]; rows: string[][];

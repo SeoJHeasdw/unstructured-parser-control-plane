@@ -18,10 +18,19 @@ router = APIRouter(prefix="/api/live/documents", tags=["local documents"])
 summary_router = APIRouter(prefix="/api/live", tags=["local documents"])
 
 
+def _policies(request: Request) -> list[dict]:
+    """파싱 설정 항목마다 왜 갈리는지 적은 엣지 케이스(id·제목)를 붙인다."""
+    paired: dict[str, list[dict]] = {}
+    for case in edge_cases.CASES:
+        if case.policy:
+            paired.setdefault(case.policy, []).append({"id": case.id, "title": case.title})
+    return [{**item, "edge_cases": paired.get(item["key"], [])} for item in request.app.state.documents.policies.listing()]
+
+
 @summary_router.get("/parse-settings")
 def parse_settings(request: Request):
     """파싱 설정 항목(고를 값·추천 기본값·이유)과 지금 쓰는 값. 새 파싱에 쓰이고, 문서별 다시 파싱 옵션이 먼저다."""
-    return {"policies": request.app.state.documents.policies.listing()}
+    return {"policies": _policies(request)}
 
 
 @summary_router.get("/edge-cases")
@@ -45,7 +54,7 @@ def save_parse_settings(request: Request, body: dict = Body(...)):
         request.app.state.documents.policies.update(values)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
-    return {"policies": request.app.state.documents.policies.listing()}
+    return {"policies": _policies(request)}
 
 
 @summary_router.get("/chunk-settings")

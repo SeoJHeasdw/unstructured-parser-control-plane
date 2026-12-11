@@ -21,19 +21,28 @@ const policies: ParsePolicy[] = [
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('파싱 설정 화면', () => {
-  it('서버 목록을 묶음별로 그리고 추천값·지금 값의 출처를 보인다', async () => {
+  it('항목마다 한 줄에 이유·선택지·지금 값의 출처를 두고, 추천과 다른 값을 위에 센다', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ policies })));
-    render(<ParseSettings />);
-    const notes = await screen.findByRole('group', { name: /발표자 메모/ });
+    render(<ParseSettings onNavigate={() => {}} />);
+    const notes = await screen.findByRole('radiogroup', { name: '발표자 메모' });
     expect(within(notes).getByRole('radio', { name: /빼기/ })).toHaveProperty('checked', true);
     expect(within(notes).getByText('추천').closest('label')?.textContent).toContain('넣기');
-    expect(within(notes).getByText('지금 값: 이 화면에서 저장한 값')).toBeTruthy();
-    expect(within(notes).getByText(/추천 이유 · 메모에/)).toBeTruthy();
+    const row = notes.closest('section')!;
+    expect(row.className).toContain('is-off');
+    expect(within(row).getByText('이 화면에서 저장')).toBeTruthy();
+    expect(within(row).getByText('추천과 다름')).toBeTruthy();
+    expect(within(row).getByText(/메모에 검토 의견/)).toBeTruthy();
     expect(screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)).toEqual(['Excel', 'PowerPoint', '그림']);
-    expect(within(screen.getByRole('group', { name: /숨긴 행·열/ })).queryByRole('button', { name: '저장값 지우기' })).toBeNull();
+    expect(screen.getByText(/추천과 다름/, { selector: '.ps-summary span' }).textContent).toBe('추천과 다름 1');
+    const hidden = screen.getByRole('radiogroup', { name: '숨긴 행·열' }).closest('section')!;
+    expect(within(hidden).queryByRole('button', { name: '저장값 지우기' })).toBeNull();
+    expect(within(hidden).getByText('추천 기본값')).toBeTruthy();
+    expect(within(screen.getByRole('radiogroup', { name: '그림 설명(모델 생성)' }).closest('section')!).getByText(/원본 글자는 이 값을 따르지 않습니다/)).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('checkbox', { name: '추천과 다른 항목만' }));
+    expect(screen.getAllByRole('radiogroup').map(group => group.getAttribute('aria-labelledby') && document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent)).toEqual(['발표자 메모']);
   });
 
-  it('값을 고르면 바로 저장하고, 저장값 지우기는 null을 보낸다', async () => {
+  it('값을 고르면 바로 저장하고 그 줄에 알리며, 저장값 지우기는 null을 보낸다', async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
       if (init?.method !== 'PUT') return json({ policies });
@@ -41,14 +50,27 @@ describe('파싱 설정 화면', () => {
       return json({ policies: policies.map(p => p.key in values ? { ...p, value: values[p.key] ?? p.default, origin: values[p.key] === null ? 'default' : 'saved' } : p) });
     });
     vi.stubGlobal('fetch', fetchMock);
-    render(<ParseSettings />);
-    const hidden = await screen.findByRole('group', { name: /숨긴 행·열/ });
-    await user.click(within(hidden).getByRole('radio', { name: /넣기/ }));
+    render(<ParseSettings onNavigate={() => {}} />);
+    await user.click(within(await screen.findByRole('radiogroup', { name: '숨긴 행·열' })).getByRole('radio', { name: /넣기/ }));
     expect(fetchMock).toHaveBeenLastCalledWith('/api/live/parse-settings', expect.objectContaining({ method: 'PUT', body: JSON.stringify({ values: { xlsx_hidden: 'include' } }) }));
-    expect(await screen.findByRole('status')).toHaveProperty('textContent', '숨긴 행·열: 저장했습니다. 새로 파싱하는 문서부터 적용됩니다.');
-    await user.click(within(screen.getByRole('group', { name: /발표자 메모/ })).getByRole('button', { name: '저장값 지우기' }));
+    const hidden = screen.getByRole('radiogroup', { name: '숨긴 행·열' }).closest('section')!;
+    expect(within(hidden).getByRole('status').textContent).toBe('저장함 · 새 파싱부터');
+    await user.click(within(screen.getByRole('radiogroup', { name: '발표자 메모' }).closest('section')!).getByRole('button', { name: '저장값 지우기' }));
     expect(fetchMock).toHaveBeenLastCalledWith('/api/live/parse-settings', expect.objectContaining({ body: JSON.stringify({ values: { pptx_notes: null } }) }));
-    expect(within(await screen.findByRole('group', { name: /발표자 메모/ })).getByText('지금 값: 추천 기본값')).toBeTruthy();
+    expect(within(screen.getByRole('radiogroup', { name: '발표자 메모' }).closest('section')!).getByText('추천 기본값')).toBeTruthy();
+  });
+
+  it('짚은 항목을 강조하고, 항목마다 왜 갈리는지 적은 엣지 케이스로 간다', async () => {
+    const paired = policies.map(p => ({ ...p, edge_cases: [{ id: `case-${p.key.replace(/_/g, '-')}`, title: `${p.label} 함정` }] }));
+    vi.stubGlobal('fetch', vi.fn(async () => json({ policies: paired })));
+    const navigate = vi.fn();
+    render(<ParseSettings focus="pptx_notes" onNavigate={navigate} />);
+    const row = (await screen.findByRole('radiogroup', { name: '발표자 메모' })).closest('section')!;
+    expect(row.className).toContain('is-target');
+    const link = within(row).getByRole('link', { name: /엣지 케이스 · 발표자 메모 함정/ });
+    expect(link.getAttribute('href')).toBe('/?view=edgecases&edge=case-pptx-notes');
+    await userEvent.setup().click(link);
+    expect(navigate).toHaveBeenCalledWith({ page: 'edgecases', edge: 'case-pptx-notes' });
   });
 });
 

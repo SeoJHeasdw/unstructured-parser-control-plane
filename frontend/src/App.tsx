@@ -195,8 +195,8 @@ export default function App() {
         {keep('embedding', <EmbeddingEval active={active === 'embedding'}/>)}
         {keep('vectordb', <VectorDbWorkspace active={active === 'vectordb'}/>)}
         {keep('models', <ModelWorkspace/>)}
-        {keep('parsing', <ParseSettings/>)}
-        {keep('edgecases', <EdgeCases active={active === 'edgecases'} onOpenSettings={() => go({page:'parsing'})}/>)}
+        {keep('parsing', <ParseSettings active={active === 'parsing'} focus={route.policy} onNavigate={go}/>)}
+        {keep('edgecases', <EdgeCases active={active === 'edgecases'} focus={route.edge} onNavigate={go}/>)}
       </div>
     </main>
     {mobileMenu && <Modal open title="탐색 메뉴" size="sm" onClose={() => setMobileMenu(false)}><div className="shell-mobile-nav">{nav(true)}{settingsNav(true)}</div></Modal>}

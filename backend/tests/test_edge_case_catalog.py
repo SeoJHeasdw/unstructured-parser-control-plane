@@ -51,3 +51,13 @@ def test_the_catalog_api_carries_the_current_setting(tmp_path):
     assert comments["policy"]["key"] == "docx_comments" and comments["policy"]["value"] == "exclude"
     assert comments["policy"]["default"] == "include" and comments["tests"] and comments["kind"] == "setting"
     assert next(case for case in body["cases"] if case["id"] == "xlsx-number-format")["policy"] is None
+
+
+def test_each_parse_setting_names_its_edge_cases(tmp_path):
+    with TestClient(create_app(Settings(runtime_dir=tmp_path / "rt"))) as client:
+        listed = client.get("/api/live/parse-settings").json()["policies"]
+        saved = client.put("/api/live/parse-settings", json={"values": {"docx_comments": "exclude"}}).json()["policies"]
+    for policies in (listed, saved):
+        by_key = {item["key"]: item["edge_cases"] for item in policies}
+        assert set(by_key) == set(parse_policy.BY_KEY) and all(by_key.values())
+        assert {"id": "docx-comments", "title": edge_cases.BY_ID["docx-comments"].title} in by_key["docx_comments"]
