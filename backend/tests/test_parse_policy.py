@@ -31,8 +31,10 @@ def test_every_policy_has_a_recommended_default_a_reason_and_is_wired_everywhere
         # 해당 형식에는 받고, 다른 형식에는 이유를 들어 거절한다.
         fmt = sorted(policy.formats)[0]
         check_options(fmt, {policy.key: policy.default})
-        with pytest.raises(Conflict, match=policy.label.split("(")[0]):
-            check_options("CSV", {policy.key: policy.default})
+        other = next((name for name in ("CSV", "PNG", "ZIP") if name not in policy.formats), None)
+        if other:  # 모든 형식에 걸리는 항목(symbol_forms)은 거절할 형식이 없다
+            with pytest.raises(Conflict, match=policy.label.split("(")[0]):
+                check_options(other, {policy.key: policy.default})
         assert f"`{policy.key}`" in contract, f"계약 문서에 {policy.key} 설명이 없습니다"
     assert set(ProcessOptions.model_fields) == {"csv_delimiter", "encoding", *parse_policy.BY_KEY}
 
@@ -45,9 +47,9 @@ def test_saved_settings_override_env_and_defaults_and_document_options_override_
     store.update({"pptx_notes": "include", "mail_body": "html"})
     assert store.current()["pptx_notes"] == ("include", "saved") and (tmp_path / "settings" / "parsing.json").is_file()
     options, applied = store.effective("EML", {"mail_body": "plain"})
-    assert options == {"mail_body": "plain"} and applied == {"mail_body": "plain"}
-    assert store.effective("EML", None)[1] == {"mail_body": "html"}
-    assert store.effective("CSV", {"encoding": "cp949"}) == ({"encoding": "cp949"}, {})
+    assert options == {"mail_body": "plain", "symbol_forms": "unify"} and applied == {"mail_body": "plain", "symbol_forms": "unify"}
+    assert store.effective("EML", None)[1] == {"mail_body": "html", "symbol_forms": "unify"}
+    assert store.effective("CSV", {"encoding": "cp949"}) == ({"encoding": "cp949", "symbol_forms": "unify"}, {"symbol_forms": "unify"})
     store.update({"mail_body": None})
     assert store.current()["mail_body"] == ("auto", "default")
     for bad in ({"mail_body": "both"}, {"unknown": "x"}):
@@ -56,9 +58,10 @@ def test_saved_settings_override_env_and_defaults_and_document_options_override_
 
 
 def test_runs_before_the_settings_are_reread_as_they_were_made():
-    assert source_dialect("EML", {"kind": "eml"}) == {"policies": {"mail_body": "plain"}}  # 그때는 텍스트 본문을 먼저 골랐다
-    assert source_dialect("EML", {"policies": {"mail_body": "auto"}}) == {"policies": {"mail_body": "auto"}}
-    assert source_dialect("PNG", {}) is None  # 그림 설명은 원본 글자와 관계없다
+    # 그때는 텍스트 본문을 먼저 골랐고, 글자 모양을 통일하지 않았다
+    assert source_dialect("EML", {"kind": "eml"}) == {"policies": {"mail_body": "plain", "symbol_forms": "keep"}}
+    assert source_dialect("EML", {"policies": {"mail_body": "auto", "symbol_forms": "unify"}}) == {"policies": {"mail_body": "auto", "symbol_forms": "unify"}}
+    assert source_dialect("PNG", {}) == {"policies": {"symbol_forms": "keep"}}  # 그림 설명은 원본 글자와 관계없다
     assert source_dialect("XLSX", {})["hidden"] == "include"
 
 
@@ -128,7 +131,7 @@ def test_the_settings_screen_value_reaches_new_parses_and_their_comparison(clien
     deck = _deck_with_notes()
     stored, report = _parse(client, "회의.pptx", deck)
     assert "NOTE-QA-0301" in stored["markdown"] and stored["evidence"]["policies"] == {
-        "pptx_notes": "include", "pptx_hidden_slides": "exclude", "pptx_covered": "exclude", "image_description": "off"}
+        "pptx_notes": "include", "pptx_hidden_slides": "exclude", "pptx_covered": "exclude", "image_description": "off", "symbol_forms": "unify"}
     saved = client.put("/api/live/parse-settings", json={"values": {"pptx_notes": "exclude"}}).json()["policies"]
     assert next(item for item in saved if item["key"] == "pptx_notes")["origin"] == "saved"
     stored, report = _parse(client, "회의 메모 뺌.pptx", deck)

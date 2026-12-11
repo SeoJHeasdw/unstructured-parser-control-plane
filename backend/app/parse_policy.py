@@ -18,6 +18,8 @@ from app.formats import IMAGE_FORMATS
 WORKBOOKS = frozenset({"XLSX", "XLSM"})
 PICTURE_FORMATS = frozenset({"PDF", "DOCX", "DOCM", "PPTX", "XLSX", "XLSM", *IMAGE_FORMATS})
 HTML_FORMATS = frozenset({"HTM", "HTML", "MHT", "MHTML"})
+# 결과 글자를 내는 모든 형식(파서 등록부의 형식을 모두 덮는지 tests/test_parse_policy.py가 대조한다)
+TEXT_RESULT_FORMATS = frozenset({"PDF", "DOCX", "DOCM", "PPTX", "XLSX", "XLSM", "TXT", "CSV", "MD", "LOG", "EML", "MSG", "SVG", *HTML_FORMATS, *IMAGE_FORMATS})
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,11 @@ POLICIES: tuple[Policy, ...] = (
     Policy("image_description", "그림 설명(모델 생성)", "그림", PICTURE_FORMATS, "그림을 읽는 형식(PDF·Office·이미지)",
            (Choice("off", "넣지 않음 — 그림 속 글자만"), Choice("on", "넣기 — 모델이 만든 설명을 결과·검색에")),
            "off", "모델이 만든 설명은 원본 글자가 아니라 검색·근거에 섞이면 가르기 어렵다. 그림 속 글자는 OCR 모델로 읽는다.", source=False),
+    Policy("symbol_forms", "모양만 다른 같은 뜻 글자(화살표·전각·단위 묶음 등)", "글자", TEXT_RESULT_FORMATS, "글자를 내는 형식",
+           (Choice("unify", "통일 — ➔·➡·⇨는 →, ＡＢＣ１２３은 ABC123, ㎖는 mL, 보이지 않는 서식 글자는 빼기"),
+            Choice("keep", "원문 글자 그대로")),
+           "unify", "결과는 검색·임베딩·답변에 쓰인다. 같은 뜻이 모양 때문에 다른 글자가 되면 같은 낱말로 찾아지지 않는다. "
+           "뜻이 다른 기호(☑·☐, ●·○·◎, ✓·✗, ≤·<, →·⇒, ①, ²)는 그대로 두고, 원래 모양은 원본 보기로 확인한다.", legacy="keep"),
 )
 BY_KEY = {policy.key: policy for policy in POLICIES}
 

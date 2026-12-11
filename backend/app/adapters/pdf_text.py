@@ -102,10 +102,12 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     describe = wants_description(settings, options)
     read, repeated, truncated = {}, [], set()
     described: dict[int, str] = {}  # 쪽 → 글자가 없는 쪽의 그림 설명(모델 생성)
-    if empty and ocr.configured:
-        read, found, repeated, truncated = ocr_pages(ocr, path, empty, describe)
+    if (empty or broken) and ocr.configured:
+        read, found, repeated, truncated = ocr_pages(ocr, path, sorted({*empty, *broken}), describe)
         empty = [number for number in empty if number not in read]
         described = {number: description_block(summary) for number, summary in found.items()}
+    garbled_read = [number for number in broken if number in read]
+    broken = [number for number in broken if number not in read]
     # 글자가 있는 쪽의 큰 그림(현장 기록지·도장·도표 사진 등). 쪽 전체를 OCR한 쪽은 뺀다.
     pictures = {number: boxes for number, boxes in pictures.items() if number not in read and number not in empty}
     figures, skipped = {}, 0
@@ -149,7 +151,8 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     warnings += ocr.notes()
     if read:
         warnings.append(notice("ocr-read", "OCR 모델로 읽은 PDF 쪽: " + ", ".join(map(str, sorted(read))) + f" ({ocr.name}). "
-                        + OCR_READ_WARNING.split(". ", 1)[1]))
+                        + (f"이 중 {', '.join(map(str, garbled_read))}쪽은 글자 층이 깨져 있어(글꼴에 글자 대응표가 없음) 쪽 그림을 읽은 글로 바꿨습니다. "
+                           if garbled_read else "") + OCR_READ_WARNING.split(". ", 1)[1]))
     if describe and not ocr.configured:
         warnings.append(DESCRIPTION_UNAVAILABLE)
     if figures and any(PICTURE_LABEL in text for text in figures.values()):
@@ -181,7 +184,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     evidence = {"kind": "pdf", "pages": count, "hidden_layer_pages": sorted(hidden),
                 "removed": {str(page): cut for page, cut in removed.items()}, "form_pages": sorted(forms),
                 "hidden_regions": {str(page): regions for page, regions in hidden.items()},
-                "picture_ocr": {str(page): items for page, items in picture_ocr.items()},
+                "picture_ocr": {str(page): items for page, items in picture_ocr.items()}, "garbled_read": garbled_read,
                 "image_description": "on" if describe else "off"}
     return ParsedDocument(markdown="\n".join(lines), parser=PARSER, parser_version=f"pypdfium2 {version}",
                           ocr_enabled=ocr.configured, locations=locations, warnings=warnings, evidence=evidence)

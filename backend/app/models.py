@@ -143,6 +143,7 @@ class ProcessOptions(BaseModel):
     html_details: Literal["keep", "drop"] | None = None
     mail_body: Literal["auto", "html", "plain"] | None = None
     image_description: Literal["on", "off"] | None = None
+    symbol_forms: Literal["unify", "keep"] | None = None
 
 class HistoryEntry(BaseModel):
     created_at: str

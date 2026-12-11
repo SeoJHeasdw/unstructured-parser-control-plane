@@ -1,6 +1,7 @@
 """Map Docling's emitted Markdown rows to their original page or worksheet."""
 import re
 from bisect import bisect_right
+from app.adapters.base import MARKDOWN_TEXT
 from app.models import ResultLocation
 
 _TABLE_SEPARATOR = re.compile(r"^\s*\|(?:\s*:?-+:?\s*\|)+\s*$")
@@ -12,7 +13,7 @@ def markdown_parts(document, markdown: str):
     from docling_core.types.doc.document import DEFAULT_CONTENT_LAYERS, DOCUMENT_TOKENS_EXPORT_LABELS
 
     serializer = MarkdownDocSerializer(doc=document, params=MarkdownParams(
-        labels=DOCUMENT_TOKENS_EXPORT_LABELS, layers=DEFAULT_CONTENT_LAYERS,
+        labels=DOCUMENT_TOKENS_EXPORT_LABELS, layers=DEFAULT_CONTENT_LAYERS, **MARKDOWN_TEXT,
     ))
     parts = [part for part in serializer.get_parts() if part.text]
     # Offsets are meaningful only when these serializer parts reproduce the stored text.

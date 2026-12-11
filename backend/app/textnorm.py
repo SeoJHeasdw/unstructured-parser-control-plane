@@ -201,6 +201,60 @@ def private_use(text: str) -> dict[str, int]:
     return counts
 
 
+# ---------------------------------------------------------------- 같은 뜻 다른 모양(파싱 설정 symbol_forms)
+
+# 화면에 보이지 않는 서식 글자: 폭 없는 공백·낱말 잇기·BOM·숨은 붙임표·방향 표시, 이모지 모양 선택자.
+# 이모지 묶음을 잇는 ZWJ(U+200D)와 글자 모양을 바꾸는 ZWNJ(U+200C)는 남긴다.
+_INVISIBLE_FORMAT = "\u200b\u2060\ufeff\u00ad\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u061c\ufe0e\ufe0f"
+# 모양만 다르고 뜻이 같은 글자 → 흔한 글꼴(맑은 고딕)에 있는 대표 글자. 뜻이 다른 기호는 묶지 않는다:
+# ☑·☒·☐(선택 상태), ●·○·◎·◉(평가·선택 표시), ✓·✗, ×(곱하기·부적합)과 ✗, ≤·<, →·⇒, ①·1, ²·2, ′·″, ≒·≈, 「」.
+_FORM_GROUPS = {
+    "→": "➔➙➛➜➝➞➟➠➡⟶⭢🡒🠒🡪⇾⟾➨➩➪➫➬➭➮➯➱➲➳➵➸➺➻➼➽➾⇨🠊🠖🠚🡆", "←": "⟵⬅⭠🡐🠐🡨⇽⟽⇦🠈🠔🠘🡄", "↑": "⬆⭡🡑🠑🡩⇧🠉🠕🠙🡅",
+    "↓": "⬇⭣🡓🠓🡫⇩🠋🠗🠛🡇", "↔": "⟷⬌⭤🡘⬄", "↕": "⬍⭥🡙⇳", "⇒": "⟹", "⇐": "⟸", "⇔": "⟺",
+    "➤": "➢➣⮞", "▶": "►▸⯈", "◀": "◄◂⯇", "▲": "▴⯅", "▼": "▾⯆", "▷": "▹▻", "◁": "◃◅", "△": "▵", "▽": "▿",
+    "●": "⬤⚫", "○": "◯⚪⭕◦", "■": "◼⬛▪◾", "□": "◻⬜▫◽", "◆": "⬥♦⯁", "◇": "⬦♢", "★": "⭐🟊",
+    "✓": "✔🗸✅", "✗": "✘❌", "×": "✕✖⨯🗙", "·": "・‧∙⋅･", "•": "‣⦁",
+    "-": "‐‑‒–−﹘﹣", "—": "―", "~": "～〜∼", '"': "“”„‟", "'": "‘’‚‛", "…": "⋯",
+    "≤": "≦⩽", "≥": "≧⩾", "〈": "〈", "〉": "〉", "₩": "￦", "¥": "￥", "£": "￡", "¢": "￠",
+    "°": "˚º", "μ": "µ", "Ω": "Ω", "K": "K", "Å": "Å",
+    " ": "\u00a0\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000",
+}
+# 단위 묶음 글자(한중일 호환): 결과는 흔히 쓰는 표기로(NFKC는 ㎖를 'ml'로 바꾼다).
+_UNITS = {
+    "℃": "°C", "℉": "°F", "ℓ": "L", "㎖": "mL", "㎕": "μL", "㎗": "dL", "㎘": "kL", "㏄": "cc",
+    "㎎": "mg", "㎏": "kg", "㎍": "μg", "㎚": "nm", "㎛": "μm", "㎜": "mm", "㎝": "cm", "㎞": "km",
+    "㎟": "mm²", "㎠": "cm²", "㎡": "m²", "㎢": "km²", "㎣": "mm³", "㎤": "cm³", "㎥": "m³", "㎦": "km³",
+    "㎧": "m/s", "㎨": "m/s²", "㎐": "Hz", "㎑": "kHz", "㎒": "MHz", "㎓": "GHz", "㎀": "pA", "㎁": "nA", "㎂": "μA", "㎃": "mA",
+    "㎶": "μV", "㎷": "mV", "㎸": "kV", "㎹": "MV", "㎽": "mW", "㎾": "kW", "㎿": "MW", "㎰": "ps", "㎱": "ns", "㎲": "μs", "㎳": "ms",
+    "㎩": "Pa", "㎪": "kPa", "㎫": "MPa", "㎬": "GPa", "㏖": "mol", "㏗": "pH", "㏈": "dB", "㎈": "cal", "㎉": "kcal",
+    "㎅": "KB", "㎆": "MB", "㎇": "GB", "㏙": "ppm", "㏃": "Bq", "㏊": "ha", "㏓": "lx", "㏐": "lm", "㏛": "sr", "㏜": "Sv", "㏝": "Wb",
+}
+# 전각 영숫자·기호 → 반각. Markdown 표·제목·꾸밈이 되는 ｜＃＊＿｀＼는 바꾸지 않는다.
+_FULLWIDTH = {code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F) if chr(code) not in "｜＃＊＿｀＼"}
+_ROMAN = {code: unicodedata.normalize("NFKC", chr(code)) for code in [*range(0x2160, 0x2170), *range(0x2170, 0x2180)]}
+SAME_FORMS = {
+    **dict.fromkeys(map(ord, _INVISIBLE_FORMAT)),
+    **{ord(variant): main for main, variants in _FORM_GROUPS.items() for variant in variants if len(variant) == 1},
+    **{ord(unit): text for unit, text in _UNITS.items()}, **_FULLWIDTH, **_ROMAN,
+}
+
+
+def unify_forms(text: str) -> str:
+    """모양만 다르고 뜻이 같은 글자를 대표 글자로 바꾸고 보이지 않는 서식 글자를 뺀다(파싱 설정 symbol_forms=unify).
+    줄 수·줄바꿈은 바꾸지 않는다(결과 위치가 줄 번호다)."""
+    return unicodedata.normalize("NFC", text).translate(SAME_FORMS)
+
+
+def pdf_font_key(name: str | None) -> str | None:
+    """PDF 글꼴 이름('ABCDEF+Wingdings-Regular', 'SymbolMT', 'Wingdings2,Bold') → 기호 글꼴 표 이름. 기호 글꼴이 아니면 None."""
+    base = (name or "").split("+", 1)[-1]
+    base = re.split(r"[-,]", base, maxsplit=1)[0].strip().casefold().replace(" ", "")
+    for key in ("wingdings3", "wingdings2", "wingdings", "webdings", "symbolmt", "symbol", "standardsymbolsps"):
+        if base == key or (key in ("wingdings", "symbol") and base.startswith(key) and base[len(key):] in ("", "mt", "ps")):
+            return {"wingdings3": "wingdings 3", "wingdings2": "wingdings 2", "symbolmt": "symbol mt"}.get(key, key)
+    return None
+
+
 # ---------------------------------------------------------------- 위·아래첨자
 
 _SUP = dict(zip("0123456789+-−=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱ"))

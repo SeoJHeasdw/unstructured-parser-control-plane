@@ -24,3 +24,7 @@ class ParserError(Exception):
 
 class UnsupportedFormat(ParserError):
     default_code = "unsupported_format"
+
+
+# Docling 기본값은 글의 <·>·&를 문자 참조(&lt;)로, _를 \_로 바꾼다. 원본에 없는 글자라 결과(검색·임베딩 글)에 넣지 않는다.
+MARKDOWN_TEXT = {"escape_html": False, "escape_underscores": False}  # MarkdownParams·export_to_markdown

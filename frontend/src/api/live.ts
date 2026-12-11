@@ -13,7 +13,7 @@ export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?
   pptx_hidden_slides?: 'exclude' | 'include'; pptx_covered?: 'exclude' | 'include'; pptx_notes?: 'include' | 'exclude';
   pdf_covered?: 'exclude' | 'include'; pdf_cropped?: 'exclude' | 'include';
   docx_hidden_text?: 'exclude' | 'include'; docx_changes?: 'final' | 'original'; docx_comments?: 'include' | 'exclude';
-  html_details?: 'keep' | 'drop'; mail_body?: 'auto' | 'html' | 'plain'; image_description?: 'on' | 'off' };
+  html_details?: 'keep' | 'drop'; mail_body?: 'auto' | 'html' | 'plain'; image_description?: 'on' | 'off'; symbol_forms?: 'unify' | 'keep' };
 export type PolicyKey = Exclude<keyof ProcessOptions, 'csv_delimiter' | 'encoding'>;
 /** 파싱 설정 항목: 고를 값, 추천 기본값과 이유, 지금 값과 출처(saved: 이 화면에서 저장 · env: .env · default: 추천 기본값). */
 export type ParsePolicy = { key: PolicyKey; label: string; group: string; formats: string[]; choices: { value: string; label: string }[];

@@ -200,21 +200,71 @@ def hidden_chars(page, textpage, layers: PageLayers | None, *, keep_covered: boo
     return cut
 
 
+def _name(getter, handle) -> str:
+    import ctypes
+    size = getter(handle, None, 0)
+    if not size:
+        return ""
+    buffer = ctypes.create_string_buffer(size)
+    getter(handle, buffer, size)
+    return buffer.value.decode("utf-8", "replace")
+
+
+def symbol_chars(page, textpage) -> dict[int, str]:
+    """기호 글꼴(Symbol·Wingdings 1~3·Webdings)로 그린 글자 → 화면에 보이는 유니코드 {글자 번호: 글자}.
+    글꼴에 유니코드 대응이 없거나 사설 영역(F0xx)으로 대응한 PDF는 글자 층에 'à'·U+F0E0이 남는다. Office와 같은 표로 바꾼다."""
+    import ctypes
+    import pypdfium2.raw as raw
+    from app.textnorm import SYMBOL_PLACEHOLDER, pdf_font_key, symbol_font_char
+
+    if not any(pdf_font_key(_name(raw.FPDFFont_GetBaseFontName, raw.FPDFTextObj_GetFont(obj.raw)))
+               for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT], max_depth=4)):
+        return {}
+    flags = ctypes.c_int()
+    fonts: dict[str, str | None] = {}
+    out: dict[int, str] = {}
+    for index in range(textpage.count_chars()):
+        code = raw.FPDFText_GetUnicode(textpage.raw, index)
+        if code <= 0x20 or not (code <= 0xFF or 0xF000 <= code <= 0xF0FF):
+            continue
+        size = raw.FPDFText_GetFontInfo(textpage.raw, index, None, 0, ctypes.byref(flags))
+        buffer = ctypes.create_string_buffer(max(size, 1))
+        raw.FPDFText_GetFontInfo(textpage.raw, index, buffer, size, ctypes.byref(flags))
+        name = buffer.value.decode("utf-8", "replace")
+        key = fonts[name] if name in fonts else fonts.setdefault(name, pdf_font_key(name))
+        if key is None:
+            continue
+        mapped = symbol_font_char(key, code)
+        if mapped is None and 0xF000 <= code <= 0xF0FF:
+            mapped = SYMBOL_PLACEHOLDER  # 표에 없는 기호: 빼면 'A → B'가 'A  B'가 된다
+        if mapped is not None and mapped != chr(code):
+            out[index] = mapped
+    return out
+
+
 def visible_text(page, textpage, layers: PageLayers | None, *, keep_covered: bool = False, keep_outside: bool = False) -> tuple[str, dict]:
     """화면에 보이는 글자 층: CropBox 밖 글자와 가린 글자 객체의 글자를 뺀다(파싱 설정 pdf_cropped·pdf_covered가 넣기면 남긴다).
-    (글, {'outside': 뺀 글자, 'covered': 뺀 글자})"""
+    기호 글꼴 글자는 화면에 보이는 유니코드로 바꾼다. (글, {'outside': 뺀 글자, 'covered': 뺀 글자})"""
     cut = hidden_chars(page, textpage, layers, keep_covered=keep_covered, keep_outside=keep_outside)
-    if cut is None:
+    symbols = symbol_chars(page, textpage)
+    if cut is None and not symbols:
         return textpage.get_text_range(), {}
-    dropped = {*cut["outside"], *cut["covered"]}
+    dropped = {*cut["outside"], *cut["covered"]} if cut else set()
     keep = [index not in dropped for index in range(textpage.count_chars())]
     pieces, start = [], None
     for index, kept in enumerate([*keep, False]):
-        if kept and start is None:
+        if kept and index in symbols:
+            if start is not None:
+                pieces.append(textpage.get_text_range(start, index - start))
+            pieces.append(symbols[index])
+            start = None
+        elif kept and start is None:
             start = index
         elif not kept and start is not None:
             pieces.append(textpage.get_text_range(start, index - start))
             start = None
+    if cut is None:
+        return "".join(pieces), {}
     removed = {}
     for reason, indexes in cut.items():
         text = "".join(textpage.get_text_range(i, 1) for i in indexes)

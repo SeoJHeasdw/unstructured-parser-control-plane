@@ -12,6 +12,7 @@ from pathlib import Path
 import tempfile
 from typing import TextIO
 
+from app import parse_policy
 from app.adapters.base import ParserError, UnsupportedFormat
 from app.adapters.docling import WORKBOOKS
 from app.adapters.ocr import DESCRIPTION_UNAVAILABLE, ModelOcr, wants_description
@@ -24,6 +25,7 @@ from app.format_gate import check as check_format
 from app.format_readers.ooxml import check_archive
 from app.models import ResultLocation
 from app.notices import notice
+from app.textnorm import unify_forms
 from app.vba import parse_notes as macro_notes
 
 logger = logging.getLogger(__name__)
@@ -48,6 +50,49 @@ class Conversion:
     ocr_enabled: bool | None
 
 
+class _FormsWriter:
+    """큰 텍스트·CSV를 바로 쓰는 경로에서 쓰는 조각마다 같은 뜻 다른 모양 글자를 통일한다(글자 단위라 조각 경계와 무관)."""
+
+    def __init__(self, inner: TextIO):
+        self.inner = inner
+
+    def write(self, text: str) -> int:
+        return self.inner.write(unify_forms(text))
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+def _utf16(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _index(line: str, units: int) -> int:
+    """UTF-16 위치 → 파이썬 글자 위치."""
+    count = 0
+    for index, ch in enumerate(line):
+        if count >= units:
+            return index
+        count += 2 if ord(ch) > 0xFFFF else 1
+    return len(line)
+
+
+def unify_result(markdown: str, locations: list[ResultLocation]) -> tuple[str, list[ResultLocation]]:
+    """결과 글자를 통일하고(파싱 설정 symbol_forms) 줄 안 위치(UTF-16)를 바뀐 글자 수만큼 옮긴다. 줄 번호는 그대로다."""
+    before = markdown.split("\n")
+    unified = unify_forms(markdown)
+    moved = []
+    for location in locations:
+        if location.start_offset is None or not 0 < location.start_line <= len(before):
+            moved.append(location)
+            continue
+        line = before[location.start_line - 1]
+        shift = lambda units: _utf16(unify_forms(line[:_index(line, units)]))  # noqa: E731
+        moved.append(location.model_copy(update={"start_offset": shift(location.start_offset),
+                                                  "end_offset": shift(location.end_offset) if location.end_offset is not None else None}))
+    return unified, moved
+
+
 class ParseEngine:
     def __init__(self, settings: Settings, parsers: ParserRegistry | None = None):
         self.settings = settings
@@ -65,8 +110,9 @@ class ParseEngine:
         gate = check_format(path, fmt, self.settings.drm_signatures, self.settings.max_upload_bytes)
         if not gate.passed:
             raise ParserError(gate.message or "파일 형식을 확인할 수 없습니다.", code=gate.code)
+        unify = parse_policy.chosen(options, "symbol_forms") == "unify"
         if fmt in TEXT_FORMATS and path.stat().st_size >= STREAM_BYTES:
-            parsed = self.parsers.text.write_to(path, fmt, output, options)
+            parsed = self.parsers.text.write_to(path, fmt, _FormsWriter(output) if unify else output, options)
             warnings, locations, fidelity, ocr_enabled = [], [], None, None
         else:
             parsed, prepared, warnings = self._parse(path, fmt, options)
@@ -79,6 +125,8 @@ class ParseEngine:
                 warnings += notes
                 if not markdown.strip():
                     raise ParserError("Office 본문·그림에서 글자를 추출하지 못했습니다. " + " ".join(warnings[:2]), code="no_text")
+            if unify:
+                markdown, locations = unify_result(markdown, locations)
             output.write(markdown)
         if fmt == "PDF" and not ocr_enabled:
             warnings.insert(0, PDF_OCR_WARNING)

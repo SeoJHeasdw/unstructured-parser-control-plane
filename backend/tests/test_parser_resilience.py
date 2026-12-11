@@ -58,7 +58,7 @@ def test_csv_long_multiline_cells_and_sparse_output(tmp_path):
         csv = f'항목;내용\r\n번호;"{value}|\\x\r\n""끝"""\r\n'
         result = process(client, "long.csv", csv.encode())["markdown"]
         assert '| 항목 | 내용 |' in result
-        assert value + '\\|\\\\x<br>"끝"' in result
+        assert value + '\\|\\x<br>"끝"' in result  # 칸 나눔 |만 표시하고 \\x는 그대로(되돌릴 때 같은 글자)
         thin = "a,b\n" * 25_000
         assert process(client, "tall.csv", thin.encode())["markdown"].count("\n") == 25_000
         ragged = ("x," * 999 + "x\n" + "a\n" * 1000).encode()
@@ -278,7 +278,7 @@ def test_standalone_svg_vector_text_and_unavailable_embedded_images(tmp_path):
     source = files.svg_with_raster(["온도 ±2℃", "SVG TEXT"])
     with TestClient(create_app(settings)) as client:
         result = process(client, "diagram.svg", source)
-        assert result["markdown"] == "온도 ±2℃\nSVG TEXT"
+        assert result["markdown"] == "온도 ±2°C\nSVG TEXT"  # 단위 묶음 글자 ℃는 파싱 설정 symbol_forms 추천값(통일)으로 °C
         assert result["ocr_enabled"] is False and len(result["warnings"]) == 1
         assert process(client, "wrong.svg", b"<html/>", "failed")["error_code"] == "format_unrecognized"
 

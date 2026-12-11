@@ -1174,7 +1174,32 @@ def _delimiter_name(delimiter: str) -> str:
 
 
 def read_source(path, fmt: str, settings, dialect: dict | None = None) -> SourceText:
-    """원본 글자. 읽을 수 없는 형식·손상 파일은 SourceUnavailable. dialect는 그 실행의 인코딩·구분자·숨긴 칸·파싱 설정(policies)."""
+    """원본 글자. 읽을 수 없는 형식·손상 파일은 SourceUnavailable. dialect는 그 실행의 인코딩·구분자·숨긴 칸·파싱 설정(policies).
+    파싱 설정 symbol_forms가 unify면 결과처럼 같은 뜻 다른 모양 글자를 통일해 읽는다."""
+    source = _read_source(path, fmt, settings, dialect)
+    if ((dialect or {}).get("policies") or {}).get("symbol_forms") == "unify":
+        _unify(source)
+    return source
+
+
+def _unify(source: SourceText) -> None:
+    from app.textnorm import unify_forms
+    for unit in source.units:
+        for line in unit.lines:
+            line.text = unify_forms(line.text)
+            if line.columns:
+                line.columns = [unify_forms(text) for text in line.columns]
+            for cell in line.cells or []:
+                cell["value"] = unify_forms(cell["value"])
+                cell["alts"] = list(dict.fromkeys(unify_forms(text) for text in cell.get("alts") or []))
+        for region in unit.regions:
+            if isinstance(region.get("text"), str):
+                region["text"] = unify_forms(region["text"])
+    if source.records is not None:
+        source.records = [[unify_forms(text) for text in record] for record in source.records]
+
+
+def _read_source(path, fmt: str, settings, dialect: dict | None = None) -> SourceText:
     fmt = (fmt or "").upper()
     budget = _Budget()
     policies = (dialect or {}).get("policies") or {}  # 그 실행이 쓴 파싱 설정(app/parse_policy.py), 없으면 추천 기본값

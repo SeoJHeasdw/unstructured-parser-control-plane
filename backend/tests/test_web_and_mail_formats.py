@@ -72,7 +72,7 @@ def test_real_docm_content_type_parses_with_macro_warning_and_source_check(clien
     doc = processed(client, "점검 보고(매크로).docm", docm(files.edge_case_docx()))
     assert doc["status"] == "completed" and doc["parser"] == "docling", doc
     result = client.get(f"/api/live/documents/{doc['id']}/result").json()
-    assert "보관 온도 -70℃ 이하" in result["markdown"] and "m²" in result["markdown"]  # 기호·첨자 사본 보정도 DOCX와 같이
+    assert "보관 온도 -70°C 이하" in result["markdown"] and "m²" in result["markdown"]  # 기호·첨자 사본 보정도 DOCX와 같이(℃는 통일 설정으로 °C)
     assert result["fidelity"] is not None
     [macro] = [w for w in result["warnings"] if w.startswith("매크로 포함")]
     assert "AutoOpen" in macro and "본문은 파일에 마지막으로 저장된 내용" in macro and "MsgBox" not in result["markdown"]

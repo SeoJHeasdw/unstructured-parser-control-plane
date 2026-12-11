@@ -91,7 +91,7 @@ def test_e7_the_mail_body_setting_reaches_the_qc_summary(tmp_path):
     html = consumer.convert(path, _settings(tmp_path), {"mail_body": "html"})
     assert (plain["qc"]["state"], plain["qc"]["spots"]) == ("needs_review", 1)
     assert (html["qc"]["state"], html["qc"]["spots"]) == ("no_findings", 0)
-    assert plain["evidence"]["policies"] == {"mail_body": "plain"} and html["policies"] == {"mail_body": "html"}
+    assert plain["evidence"]["policies"] == {"mail_body": "plain", "symbol_forms": "unify"} and html["policies"] == {"mail_body": "html", "symbol_forms": "unify"}
     assert plain["options"] == {"mail_body": "plain"} and "부적합" in html["markdown"] and "부적합" not in plain["markdown"]
     assert plain["recipe"]["key"] != html["recipe"]["key"]
     assert not (tmp_path / "consumer" / "documents.sqlite3").exists()
@@ -180,7 +180,7 @@ def test_the_recipe_is_stable_and_follows_every_layer_of_the_parse_setting(tmp_p
     settings = _settings(tmp_path)
     first = consumer.recipe(settings, "정정.eml")
     assert first == consumer.recipe(settings, "다른 이름.EML") and len(first["key"]) == 64
-    assert first["inputs"]["options"] == {"mail_body": "auto"} and first["inputs"]["parser"] == "python-eml"
+    assert first["inputs"]["options"] == {"mail_body": "auto", "symbol_forms": "unify"} and first["inputs"]["parser"] == "python-eml"
     assert consumer.recipe(settings, "정정.eml", {"mail_body": "auto"})["key"] == first["key"]   # 기본값을 문서에 고른 것과 같다
     explicit = consumer.recipe(settings, "정정.eml", {"mail_body": "html"})
     monkeypatch.setenv("DOCOPS_MAIL_BODY", "html")                                            # .env 층
@@ -188,7 +188,7 @@ def test_the_recipe_is_stable_and_follows_every_layer_of_the_parse_setting(tmp_p
     monkeypatch.delenv("DOCOPS_MAIL_BODY")
     (settings.runtime_dir / "settings").mkdir(parents=True)
     (settings.runtime_dir / "settings" / "parsing.json").write_text(json.dumps({"mail_body": "plain"}), encoding="utf-8")   # 화면 저장값 층
-    assert consumer.recipe(settings, "정정.eml")["inputs"]["options"] == {"mail_body": "plain"}
+    assert consumer.recipe(settings, "정정.eml")["inputs"]["options"] == {"mail_body": "plain", "symbol_forms": "unify"}
     assert consumer.recipe(settings, "정정.eml", generation="2")["key"] != consumer.recipe(settings, "정정.eml")["key"]
     assert consumer.recipe(Settings(runtime_dir=tmp_path / "x", ooxml_prepare=False), "a.docx")["key"] != consumer.recipe(settings, "a.docx")["key"]
 

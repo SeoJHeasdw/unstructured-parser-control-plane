@@ -30,7 +30,7 @@
 | `GET /api/live/import/entries?root=&path=&recursive=` | 허용 폴더 안 한 폴더의 하위 폴더와 파일. `recursive=true`면 하위 폴더 파일까지 평평하게(최대 5,000개, 넘으면 `truncated`). 파일마다 `state`(`ready` 파서 있음, `no_parser` 저장만, `empty`, `too_large`)와 이름·크기가 같은 기존 문서 `existing:[{id,seq,status}]` | `200`, `ImportListing` | `400` 허용 폴더 밖·숨김·없는 경로, `404` 허용 폴더 번호 없음 |
 | `POST /api/live/import` | JSON `{root, paths:[상대 경로 1~1000개]}`. 파일마다 복사해 저장하고, 이름·크기·SHA-256이 같은 원본이 있으면 그 문서를 돌려준다. 파싱하지 않음 | `200`, `{items:[{path, outcome:"imported"\|"reused"\|"failed", document?, reason?}]}` | 파일별 실패는 `failed`와 `reason`(밖·숨김·빈 파일·크기 초과·읽기 실패). `404` 허용 폴더 번호 없음, `422` 경로 목록 형식 |
 | `GET /api/live/documents/{id}` | 해당 문서 상태 | `200`, `LiveDocument` | `404` ID 형식이 틀렸거나 없는 문서 |
-| `POST /api/live/documents/{id}/process` | 기존 원본에 대한 처리 요청. 바디는 선택(2026-11-27): 텍스트·CSV의 **원천 계약** `{csv_delimiter?: "," \| ";" \| "\t" \| "\|", encoding?: "utf-8" \| "utf-8-sig" \| "cp949" \| "utf-16" \| "utf-16-le" \| "utf-16-be" \| "utf-32"}`. 지정하면 파서가 고르지 않고 그 값으로 읽고, 실행의 `options`와 `evidence`(근거 `declared`)에 남는다. 파싱 옵션: 파싱 설정 항목(§11 '파싱 설정'의 14개, 예 `xlsx_hidden`·`pptx_notes`·`docx_changes`)을 이 문서만 다르게 고른다. 비우면 파싱 설정 화면의 저장값 > `.env` > 추천 기본값이고, 이 값은 접수할 때 정해진다(대기 중 설정을 바꿔도 이 실행은 그대로). 실행의 `options`에는 고른 값만, `evidence.policies`에는 실제로 쓴 값이 남는다. 형식에 맞지 않는 옵션은 `409` | `202`, 접수 시 `status: "processing"` | `404` 문서 없음, `409` 이미 처리/대기 중·텍스트·CSV가 아닌 문서에 계약 지정, `422` 지원하지 않는 값, `503` 대기열 만석 또는 작업자 사용 불가 |
+| `POST /api/live/documents/{id}/process` | 기존 원본에 대한 처리 요청. 바디는 선택(2026-11-27): 텍스트·CSV의 **원천 계약** `{csv_delimiter?: "," \| ";" \| "\t" \| "\|", encoding?: "utf-8" \| "utf-8-sig" \| "cp949" \| "utf-16" \| "utf-16-le" \| "utf-16-be" \| "utf-32"}`. 지정하면 파서가 고르지 않고 그 값으로 읽고, 실행의 `options`와 `evidence`(근거 `declared`)에 남는다. 파싱 옵션: 파싱 설정 항목(§11 '파싱 설정'의 15개, 예 `xlsx_hidden`·`pptx_notes`·`docx_changes`)을 이 문서만 다르게 고른다. 비우면 파싱 설정 화면의 저장값 > `.env` > 추천 기본값이고, 이 값은 접수할 때 정해진다(대기 중 설정을 바꿔도 이 실행은 그대로). 실행의 `options`에는 고른 값만, `evidence.policies`에는 실제로 쓴 값이 남는다. 형식에 맞지 않는 옵션은 `409` | `202`, 접수 시 `status: "processing"` | `404` 문서 없음, `409` 이미 처리/대기 중·텍스트·CSV가 아닌 문서에 계약 지정, `422` 지원하지 않는 값, `503` 대기열 만석 또는 작업자 사용 불가 |
 | `GET /api/live/documents/{id}/result` | 마지막 성공 결과 | `200`, `ParseResult` | `404` 문서 없음, `409` 성공 결과 없음 **또는 결과 포인터·파일·메타데이터 오류** |
 | `GET /api/live/documents/{id}/runs` | 같은 원본의 성공 실행 이력. 실행마다 파서·버전·OCR 여부와 처리 시간 `duration_ms`(2026-11-17부터 기록, 이전 실행은 `null`) | `200`, `{ "runs": [...] }` | `404` 문서 없음 |
 | `GET /api/live/documents/{id}/runs/{run_id}` | 선택한 성공 실행의 Markdown·경고·위치, 판정 근거 `evidence`와 사용자가 지정한 원천 계약 `options`(2026-11-27, 예전 실행은 `null`) | `200`, `StoredParseRun` | `404` 문서 또는 실행 없음, `409` 결과 읽기 오류 |
@@ -430,7 +430,7 @@ Docling 실행 시 `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`을 설정하며 
 
 ### CSV 주소별 양방향 대조(통과 후보 기준)
 
-원본 레코드를 **실행에 기록된 인코딩·구분자**로 다시 읽고(빈 칸 포함), 결과 Markdown 표를 콘솔 writer의 문법(`\\`·`\|`·`<br>`·문자 참조)으로 되돌려 행 수·열 수·모든 칸을 비교한다. 같은 앞·뒤 행은 빠르게 넘기고 차이 구간만 정렬(최대 2만 행)한다. 원본에서 출발하는 예전 대조가 놓치던 같은 행 두 칸 맞바꿈, 빈 칸에 생긴 값, 결과에만 있는 행·중복 행을 잡는다. 통과 후보 조건: 실행에 근거가 있고, 구분자·인코딩이 확정되고, 열 수가 모자란 레코드(빈 줄 포함, `x`와 `x,`가 같은 Markdown이 됨)가 없고, 원본 전체를 대조함. 의심점이 있으면 조건과 별개로 검수 필요다.
+원본 레코드를 **실행에 기록된 인코딩·구분자**로 다시 읽고(빈 칸 포함), 결과 Markdown 표를 콘솔 writer의 문법(`\\`·`\|`·`<br>`·문자 참조, 2026-12-11부터 writer는 되돌릴 때 바뀌는 곳만 표시)으로 되돌려 행 수·열 수·모든 칸을 비교한다. 같은 앞·뒤 행은 빠르게 넘기고 차이 구간만 정렬(최대 2만 행)한다. 원본에서 출발하는 예전 대조가 놓치던 같은 행 두 칸 맞바꿈, 빈 칸에 생긴 값, 결과에만 있는 행·중복 행을 잡는다. 통과 후보 조건: 실행에 근거가 있고, 구분자·인코딩이 확정되고, 열 수가 모자란 레코드(빈 줄 포함, `x`와 `x,`가 같은 Markdown이 됨)가 없고, 원본 전체를 대조함. 의심점이 있으면 조건과 별개로 검수 필요다.
 
 ### PDF 보이지 않는 글자 층·통합문서 차트
 
@@ -467,6 +467,9 @@ Docling 실행 시 `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`을 설정하며 
 | `html_details` | HTM·HTML·MHT | **`keep`** 닫힌 `<details>` 본문 넣기 · `drop` 요약 줄만(경고) | ○ | `keep` |
 | `mail_body` | EML | **`auto`** HTML에만 있는 글이 있으면 HTML, 같으면 텍스트 · `html` · `plain`(내지 않은 본문은 숨김 단위·`alternative_only`) | ○ | `plain` |
 | `image_description` | PDF·Office·이미지 | **`off`** · `on` 모델이 만든 그림 설명 | — | — |
+| `symbol_forms` (2026-12-11) | 글자를 내는 모든 형식 | **`unify`** 모양만 다르고 뜻이 같은 글자를 대표 글자로(➔·➡·⇨ → `→`, 전각 영숫자 → 반각, ㎖·㎎·℃ → `mL`·`mg`·`°C`, µ → μ, Ⅳ → IV, 대시·따옴표·물결·가운뎃점 변형, 특수 공백 → 공백, 보이지 않는 서식 글자(폭 없는 공백·BOM·숨은 붙임표·방향 표시·이모지 모양 선택자) 빼기. 뜻이 다른 ☑·☒·☐, ●·○·◎·◉, ✓·✗·×, ≤·<, →·⇒, ①, ², ′·″, ≒·≈는 그대로, Markdown 문법이 되는 전각 ｜＃＊＿｀＼도 그대로. 표 `app/textnorm.SAME_FORMS`) · `keep` 원문 글자 그대로 | ○ (줄·표 칸·셀 값과 후보·CSV 레코드) | `keep` |
+
+글자 정리(2026-12-11): `symbol_forms`는 파서마다가 아니라 엔진(`app/parsing.ParseEngine.convert`)이 저장 직전 결과 전체에 적용한다(큰 텍스트·CSV를 바로 쓰는 경로는 쓰는 조각마다). 줄 수는 바뀌지 않고 줄 안 위치(`start_offset`·`end_offset`, UTF-16)는 바뀐 글자 수만큼 옮긴다. 설정과 관계없이 늘 하는 것: Docling 결과는 `<`·`>`·`&`를 문자 참조(`&lt;`)로, `_`를 `\_`로 바꾸지 않는다(`MarkdownParams`·`export_to_markdown`의 `escape_html`·`escape_underscores` 끔, 위치 계산 조각도 같은 설정). CSV 표 칸은 되돌릴 때 글자가 바뀌는 곳만 표시한다(칸 나눔 `|`와 그 바로 앞 `\`, 글자 `<br>` → `&lt;br>`, 참조로 읽히는 `&copy`·`&#39;` → `&amp;…`; 그 밖의 `&`·`<`·`>`·`\`는 그대로). PDF 글자 층의 기호 글꼴(Symbol·Wingdings 1~3·Webdings) 글자는 글자마다 그린 글꼴을 보고 Office와 같은 표로 바꾼다(`pdf_layers.symbol_chars`, 사설 영역에서 표에 없는 글자는 `[기호]`, 원본 글자도 같은 함수). 글자 층이 깨진 PDF 쪽(글자 파서 경로 `pdf-text`)은 OCR 모델이 연결돼 있으면 쪽 그림을 읽은 글로 바꾸고 `evidence.garbled_read`와 `ocr-read` 경고에 남긴다(원본 글자는 여전히 깨진 단위라 사람 확인).
 
 '넣기'인 숨긴 시트·숨긴 슬라이드·Word 숨김 글자·변경 전 글은 임시 사본에서 그 표시만 지워 파서에 넘긴다(`app/fidelity/reveal.py`, 원본 파일은 그대로, 결과 경고에 몇 곳인지 남김). 원본 글자는 원본 파일을 따로 읽으면서 같은 값을 따른다. HTML의 숨긴 요소(`hidden`·`display:none`)는 화면에 없는 글이라 항목이 아니다(늘 뺀다).
 

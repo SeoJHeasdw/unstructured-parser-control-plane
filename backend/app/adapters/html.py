@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import re
 
-from app.adapters.base import ParsedDocument, ParserError
+from app.adapters.base import MARKDOWN_TEXT, ParsedDocument, ParserError
 from app.adapters.table_spans import blank_column_spans
 from app.config import Settings
 from app.notices import notice
@@ -175,7 +175,7 @@ def parse_html(path: Path, extension: str, settings: Settings, options: dict | N
             raise ParserError("Docling이 HTML을 완전히 변환하지 못했습니다. 원본 상태를 확인해 주세요.")
         # <footer> 안의 글은 Docling이 장식 층에 둔다. 문서로 저장한 HTML에서는 본문의 일부다.
         blank_column_spans(result.document)
-        markdown = result.document.export_to_markdown(included_content_layers={ContentLayer.BODY, ContentLayer.FURNITURE})
+        markdown = result.document.export_to_markdown(included_content_layers={ContentLayer.BODY, ContentLayer.FURNITURE}, **MARKDOWN_TEXT)
     except ParserError:
         raise
     except Exception as exc:  # noqa: BLE001

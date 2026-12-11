@@ -9,6 +9,7 @@
 from collections import Counter
 import csv
 import html
+import re
 import io
 import platform
 from itertools import islice
@@ -236,10 +237,17 @@ class TextAdapter:
                 "layout": {"header_line": 1, "separator_line": 2, "first_record_line": 3}}
 
 
+_REFERENCE = re.compile(r"&(?:#[0-9]+;?|#[xX][0-9A-Fa-f]+;?|[A-Za-z][A-Za-z0-9]*;?)")
+_BACKSLASH = re.compile(r"\\(?=[\\|])")
+
+
 def escape_cell(value: str) -> str:
-    """CSV 칸 → Markdown 표 칸. 되돌리기(decode_table)와 짝이다: &·<·>는 문자 참조, \\와 |는 백슬래시, 줄바꿈은 <br>."""
-    return (html.escape(value, quote=False).replace("\\", "\\\\").replace("|", "\\|")
-            .replace("\r\n", "<br>").replace("\n", "<br>").replace("\r", "<br>"))
+    """CSV 칸 → Markdown 표 칸. 되돌리기(decode_table)와 짝이다. 되돌릴 때 글자가 바뀌는 곳만 표시한다: 문자 참조로 읽히는
+    &(&copy·&#39;)와 줄바꿈 표시와 같은 글 <br>은 문자 참조로, 칸 나눔 |와 그 앞의 \\는 백슬래시로, 줄바꿈은 <br>.
+    그 밖의 &·<·>·\\는 그대로 둔다(결과 글자가 검색·임베딩에 쓰인다)."""
+    text = _REFERENCE.sub(lambda m: "&amp;" + m.group(0)[1:] if html.unescape(m.group(0)) != m.group(0) else m.group(0), value)
+    text = _BACKSLASH.sub(r"\\\\", text.replace("<br>", "&lt;br>"))
+    return text.replace("|", "\\|").replace("\r\n", "<br>").replace("\n", "<br>").replace("\r", "<br>")
 
 
 def decode_table(markdown: str) -> list[list[str]] | None:

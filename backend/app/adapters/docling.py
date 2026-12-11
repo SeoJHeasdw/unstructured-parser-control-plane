@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 import zipfile
 
-from app.adapters.base import ParsedDocument, ParserError
+from app.adapters.base import MARKDOWN_TEXT, ParsedDocument, ParserError
 from app.config import Settings
 from app.docling_models import missing_files
 from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MAX_FRAME_PIXELS, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING,
@@ -520,7 +520,7 @@ class DoclingAdapter:
                 warnings += [removed_warning(number, {"covered": "; ".join(texts)}) for number, texts in sorted(dropped.items())]
                 if dropped:
                     evidence = {"kind": "pdf", "removed": {str(number): {"covered": "; ".join(texts)} for number, texts in dropped.items()}}
-            markdown = result.document.export_to_markdown()
+            markdown = result.document.export_to_markdown(**MARKDOWN_TEXT)
             # Image-only PDF exports may contain a placeholder comment but no text.
             visible_text = re.sub(r"<!--.*?-->|!\[[^\]]*\]\([^)]*\)", "", markdown, flags=re.DOTALL)
             if not visible_text.strip():

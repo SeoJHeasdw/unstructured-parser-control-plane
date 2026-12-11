@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from app import parse_policy
 
 KINDS = {"rule": "늘 같은 처리", "setting": "파싱 설정으로 고름", "person": "사람 확인으로 보냄"}
-GROUPS = ("Excel", "PowerPoint", "Word", "PDF", "웹·메일", "텍스트·CSV", "그림", "파일", "자동 대조")
+GROUPS = ("Excel", "PowerPoint", "Word", "PDF", "웹·메일", "텍스트·CSV", "그림", "글자", "파일", "자동 대조")
 
 
 @dataclass(frozen=True)
@@ -354,10 +354,18 @@ CASES: tuple[EdgeCase, ...] = (
     EdgeCase("pdf-garbled-font", "PDF", "깨진 글자 층",
              "글꼴에 유니코드 대응이 없어 복사하면 깨지는 PDF",
              "깨진 글자가 그대로 검색·답변에 들어간다",
-             "글자 층이 깨진 쪽은 파서와 원본 글자가 같은 깨진 글로 '일치'해도 통과로 두지 않고 높은 의심점으로 사람에게 보낸다",
-             "person", "결과에 깨진 글자(U+FFFD)가 나와도 높은 의심점",
+             "OCR 모델이 연결돼 있으면 깨진 쪽을 쪽 그림으로 다시 읽어 깨진 글 대신 쓴다. 글자 층이 깨진 쪽은 파서와 원본 글자가 같은 "
+             "깨진 글로 '일치'해도 통과로 두지 않고 높은 의심점으로 사람에게 보낸다",
+             "person", "결과에 깨진 글자(U+FFFD)가 나와도 높은 의심점. 모델로 읽은 쪽은 판정 근거(garbled_read)와 경고에 남는다",
              ("test_verify.py::test_a_garbled_pdf_text_layer_goes_to_a_person_instead_of_passing",
-              "test_verify.py::test_whole_document_formats_report_result_side_problems_once")),
+              "test_verify.py::test_whole_document_formats_report_result_side_problems_once",
+              "test_symbol_forms.py::test_garbled_pdf_pages_are_read_by_the_ocr_model")),
+    EdgeCase("pdf-symbol-font", "PDF", "기호 글꼴(Wingdings·Symbol)로 쓴 화살표·체크",
+             "Word에서 기호 삽입으로 넣은 화살표·체크 표시가 PDF로 저장되어 기호 글꼴 코드로만 남은 문서",
+             "사설 영역 글자(U+F0E0)나 엉뚱한 라틴 글자(à)로 나와 화면·검색에서 네모나 다른 글자가 된다",
+             "글자마다 그린 글꼴을 보고 Office 문서와 같은 기호 글꼴 표로 화면에 보이는 글자(→·✓)로 바꾼다. 표에 없는 기호는 [기호]",
+             "rule", "원본 글자도 같은 함수로 읽어 같은 글자로 대조한다",
+             ("test_symbol_forms.py::test_pdf_symbol_font_glyphs_become_the_characters_on_screen",)),
     EdgeCase("pdf-no-model-fallback", "PDF", "레이아웃 모델 없이 PDF 읽기",
              "PDF 모델을 설치할 수 없는 PC, 또는 모델이 글자를 못 찾은 PDF",
              "PDF 파싱이 통째로 실패하거나 빈 결과가 나온다",
@@ -480,6 +488,23 @@ CASES: tuple[EdgeCase, ...] = (
              "잘렸다고 경고하고, 빈 채로 잘리면 빈 그림이 아니라 실패로 둔다",
              "person", "",
              ("test_ocr_general_model.py::test_truncated_image_is_flagged_and_empty_truncation_is_a_failure_not_a_blank_picture",)),
+
+    # ------------------------------------------------------------ 글자
+    EdgeCase("text-same-forms", "글자", "모양만 다른 같은 뜻 글자(화살표·전각·단위 묶음·보이지 않는 글자)",
+             "작성 프로그램·글꼴에 따라 ➔·➡·⇨, ＡＢＣ１２３, ㎖·℃, 폭 없는 공백처럼 같은 뜻을 다른 글자로 쓴 문서",
+             "검색에서 같은 낱말이 다른 글자로 갈려 찾아지지 않고, 보이지 않는 글자가 낱말을 끊는다",
+             "파싱 설정에 따라 대표 글자로 통일한다(→, ABC123, mL, °C). 뜻이 다른 기호(☑·☐, ●·○·◎, ✓·✗, ≤·<, →·⇒, ①, ²)는 그대로 둔다",
+             "setting", "원본 글자도 그 실행의 값으로 통일해 읽어 같은 기준으로 대조한다. 설정이 생기기 전 실행은 원문 글자 그대로 읽는다",
+             ("test_symbol_forms.py::test_same_forms_are_unified_but_symbols_with_different_meanings_stay_apart",
+              "test_symbol_forms.py::test_text_result_and_source_follow_the_same_forms_option",
+              "test_symbol_forms.py::test_unified_result_moves_offsets_inside_a_line"), policy="symbol_forms"),
+    EdgeCase("text-markdown-escapes", "글자", "글 속 < · > · & · _",
+             "'<5%', 'R&D', 'LOT_NO'처럼 Markdown·HTML 문법 글자가 든 본문과 표 칸",
+             "파서가 &lt;·&amp;·\\_로 바꿔 써서 검색·임베딩 글자에 원문에 없는 글자가 남는다",
+             "원래 글자 그대로 쓴다. CSV 표 칸은 되돌릴 때 글자가 바뀌는 곳(칸 나눔 |, 글자 <br>, 참조로 읽히는 &copy)만 표시한다",
+             "rule", "대조는 결과의 문자 참조를 풀어 비교하고, CSV 칸 대조는 같은 규칙으로 되돌려 모든 칸을 맞춘다(예전 결과도 그대로 읽힌다)",
+             ("test_symbol_forms.py::test_docling_results_use_plain_characters_not_references_or_escapes",
+              "test_symbol_forms.py::test_csv_cells_keep_their_characters_and_mark_only_what_would_change")),
 
     # ------------------------------------------------------------ 파일
     EdgeCase("file-drm", "파일", "DRM·암호·권한 보호 파일",
