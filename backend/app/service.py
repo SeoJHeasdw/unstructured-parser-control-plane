@@ -30,7 +30,9 @@ from app.parsing import INTERNAL_ERROR, WORK_PREFIX, ParseEngine
 from app.repository import DocumentRepository, now, result_name
 from app.source_preview import worksheet_preview
 from app.xlsx_view import MAX_MEDIA_BYTES, MEDIA_TYPES
-from app import qc, run_plan
+from app import chunk_index, qc, run_plan
+from app.chunk_qc import MAX_FINDINGS as MAX_CHUNK_FINDINGS, annotate as annotate_chunks
+from app.chunking import ChunkingError
 from app.run_plan import RunPlan, source_dialect
 from app.source_text import SourceText, SourceUnavailable, read_source
 from app.verify import MAX_SPOTS, image_only, verify as verify_result
@@ -93,6 +95,11 @@ class DocumentService:
         self.policies = run_plan.policy_store(settings)
         self._reverifier: threading.Thread | None = None
         self.reverify_state = {"state": "idle", "total": 0, "stale": 0, "done": 0, "failed": 0, "rule_version": qc.rule_key()}
+        self.chunk_settings = chunk_index.ChunkSettings(settings.runtime_dir)
+        self._chunk_lock = threading.Lock()
+        self._chunk_wake = threading.Event()
+        self._chunker: threading.Thread | None = None
+        self.chunk_state = {"state": "idle", "total": 0, "done": 0, "failed": 0}
 
     def start(self) -> None:
         self.settings.runtime_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -120,6 +127,10 @@ class DocumentService:
             if self.settings.qc_reverify:
                 self._reverifier = threading.Thread(target=self._reverify, name="qc-reverify", daemon=True)
                 self._reverifier.start()
+            if self.settings.chunk_index:
+                self._chunker = threading.Thread(target=self._index_chunks, name="chunk-index", daemon=True)
+                self._chunker.start()
+                self._chunk_wake.set()
         except BaseException:
             self._release_lock()
             raise
@@ -156,8 +167,11 @@ class DocumentService:
             self._worker.join(timeout=5)
         if self._reverifier:
             self._reverifier.join(timeout=5)
+        self._chunk_wake.set()
+        if self._chunker:
+            self._chunker.join(timeout=5)
         # 파싱이 종료보다 오래 가면 작업자가 끝날 때 잠금을 푼다. 프로세스가 먼저 끝나면 OS가 잠금을 푼다.
-        if (not self._worker or not self._worker.is_alive()) and (not self._reverifier or not self._reverifier.is_alive()):
+        if all(not thread or not thread.is_alive() for thread in (self._worker, self._reverifier, self._chunker)):
             self._release_lock()
 
     def _reverify(self) -> None:
@@ -185,6 +199,90 @@ class DocumentService:
             state["done"] += 1
         state["state"] = "done"
 
+    def _index_chunks(self) -> None:
+        """지금 전략의 청크 묶음이 없는 최신 성공 실행을 나눈다(외부 호출 없음). 파싱이 끝나거나 전략이 바뀌면 깨어난다."""
+        state = self.chunk_state
+        while not self._stopping.is_set():
+            self._chunk_wake.wait()
+            self._chunk_wake.clear()
+            if self._stopping.is_set():
+                break
+            try:
+                needed = self.repo.chunks_needed(chunk_index.strategy_key(self.chunk_settings.current()[0]))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Chunk indexing skipped (%s)", type(exc).__name__)
+                state["state"] = "failed"
+                continue
+            state.update(state="running" if needed else "done", total=len(needed), done=0, failed=0)
+            for doc_id, _ in needed:
+                # 사용자가 요청한 파싱이 대기·진행 중이면 먼저 보낸다.
+                while self._jobs.unfinished_tasks and not self._stopping.is_set():
+                    self._stopping.wait(0.2)
+                if self._stopping.is_set():
+                    break
+                try:
+                    if self.chunk_now(doc_id)["state"] != "ready":
+                        state["failed"] += 1
+                except Exception as exc:  # noqa: BLE001 — 한 문서의 실패가 나머지를 막지 않는다
+                    state["failed"] += 1
+                    logger.info("Chunking failed for one document (%s)", type(exc).__name__)
+                state["done"] += 1
+            state["state"] = "stopped" if self._stopping.is_set() else "done"
+
+    def chunk_now(self, doc_id: str) -> dict:
+        """문서의 최신 성공 실행을 지금 전략으로 나눠 저장한다. 나누지 못하면 그 이유를 실패 묶음으로 남긴다(다시 시도하지 않음)."""
+        strategy = self.chunk_settings.current()[0]
+        key = chunk_index.strategy_key(strategy)
+        with self._chunk_lock:
+            doc = self.get(doc_id)
+            if not doc.get("latest_run"):
+                raise Conflict("완료된 파싱 결과가 없습니다.")
+            try:
+                result = self.result(doc_id)
+            except Conflict as exc:
+                self.repo.save_chunks(doc_id, doc["latest_run"], key, strategy, chunks=[], error=str(exc))
+            else:
+                try:
+                    chunks = chunk_index.build(result["markdown"], result.get("locations"), strategy)
+                except ChunkingError as exc:
+                    self.repo.save_chunks(doc_id, result["run_id"], key, strategy, chunks=[], error=str(exc))
+                else:
+                    self.repo.save_chunks(doc_id, result["run_id"], key, strategy, chunks=chunks, text_sha256=chunk_index.text_hash(result["markdown"]))
+        return self.chunk_view(doc_id)
+
+    def chunk_view(self, doc_id: str) -> dict:
+        """문서의 저장 청크와 상태(none·pending·failed·ready). 의심점은 지금 원장과 사람 판정으로 붙인다."""
+        doc = self.get(doc_id)
+        strategy = self.chunk_settings.current()[0]
+        key = chunk_index.strategy_key(strategy)
+        base = {"strategy": strategy, "strategy_label": chunk_index.strategy_label(strategy), "run_id": doc.get("latest_run"),
+                "is_stale": bool(doc.get("latest_run")) and doc["status"] != "completed", "chunks": [], "error": None, "created_at": None, "qc": None}
+        if not doc.get("latest_run"):
+            return {**base, "state": "none"}
+        found = self.repo.chunk_set(doc_id)
+        if not found or found["run_id"] != doc["latest_run"] or found["strategy_key"] != key:
+            return {**base, "state": "pending", "indexing": self.chunk_state["state"] == "running"}
+        base["created_at"] = found["created_at"]
+        if found["state"] != "ready":
+            return {**base, "state": "failed", "error": found["error"]}
+        chunks = self.repo.chunk_rows(doc_id, found["run_id"], key)
+        try:
+            markdown = self.result(doc_id)["markdown"]
+            entries, gate = self.chunk_findings(doc_id, found["run_id"], MAX_CHUNK_FINDINGS)
+        except Exception:  # noqa: BLE001 — 원장을 못 읽어도 청크는 보인다
+            return {**base, "state": "ready", "chunks": chunks}
+        annotate_chunks([{"chunks": chunks}], markdown, entries, None)
+        statuses = [(entry.get("review") or {}).get("status") for entry in entries]
+        return {**base, "state": "ready", "chunks": chunks,
+                "qc": {"state": gate.get("state"), "label": gate.get("label"), "unresolved": gate.get("unresolved"), "attached": len(entries),
+                       "wrong": statuses.count("wrong"), "unclear": statuses.count("unclear")}}
+
+    def update_chunk_strategy(self, spec: dict | None) -> dict:
+        """저장 청크 전략을 바꾸고(None이면 기본), 모든 문서를 새 전략으로 다시 나누게 깨운다. 쓸 수 없는 전략은 ChunkingError."""
+        self.chunk_settings.update(spec)
+        self._chunk_wake.set()
+        return self.chunk_settings.listing()
+
     def _mark_interrupted(self, doc_id: str, run_id: str) -> None:
         self._run_plans.pop(run_id, None)
         doc = self.repo.get(doc_id)
@@ -202,6 +300,7 @@ class DocumentService:
                         self._mark_interrupted(*job)
                     else:
                         self.process(*job)
+                        self._chunk_wake.set()
                 except Exception as exc:
                     logger.error("Worker task failed (%s)", type(exc).__name__)
                     if job:
@@ -717,12 +816,30 @@ class DocumentService:
         stamp = self.repo.stamp()  # 읽기 전에 잡는다: 읽는 사이에 바뀌면 화면이 다음 확인에서 다시 읽는다
         page = self.repo.list_page(query=query, status=status, formats=formats, sort=sort, cursor=cursor, limit=limit)
         self._attach_qc(page["documents"])
+        self._attach_chunks(page["documents"])
         return {**page, "stamp": stamp}
 
     def documents_by_id(self, ids: list[str]) -> list[dict]:
         docs = self.repo.get_many([doc_id for doc_id in ids if _ID.fullmatch(doc_id)])
         self._attach_qc(docs)
+        self._attach_chunks(docs)
         return docs
+
+    def _attach_chunks(self, docs: list[dict]) -> None:
+        if not docs:
+            return
+        key = chunk_index.strategy_key(self.chunk_settings.current()[0])
+        rows = self.repo.chunk_overview_for(doc["id"] for doc in docs)
+        for doc in docs:
+            row = rows.get(doc["id"])
+            if not row or not row["latest"]:
+                doc["chunks"] = None
+            elif row["run_id"] != row["latest"] or row["strategy_key"] != key:
+                doc["chunks"] = {"state": "pending", "count": 0}
+            elif row["state"] != "ready":
+                doc["chunks"] = {"state": "failed", "count": 0, "error": row["error"]}
+            else:
+                doc["chunks"] = {"state": "ready", "count": row["chunk_count"]}
 
     def _attach_qc(self, docs: list[dict]) -> None:
         if not docs:

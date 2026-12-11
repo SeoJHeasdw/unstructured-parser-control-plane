@@ -4,7 +4,9 @@ export type LiveStatus = 'uploaded' | 'processing' | 'completed' | 'failed' | 'u
 export type QcState = 'pending' | 'needs_review' | 'undetermined' | 'no_findings' | 'pass_candidate' | 'unavailable';
 export type DocQc = { state: QcState; label: string; unresolved: number | null; previous?: boolean;
  wrong?: number };
-export type LiveDoc = { id: string; name: string; format: string; size_bytes: number; status: LiveStatus; created_at: string; updated_at: string; parser: string | null; error: string | null; error_code?: string | null; seq?: number | null; qc?: DocQc | null };
+export type LiveDoc = { id: string; name: string; format: string; size_bytes: number; status: LiveStatus; created_at: string; updated_at: string; parser: string | null; error: string | null; error_code?: string | null; seq?: number | null; qc?: DocQc | null; chunks?: ChunkSummary | null };
+/** 문서함 행의 저장 청크 상태. 성공한 파싱이 없으면 null */
+export type ChunkSummary = { state: 'ready' | 'failed' | 'pending'; count: number; error?: string | null };
 export type LiveResult = { id: string; markdown: string; parser: string; parser_version: string; is_stale: boolean; fidelity?: {findings?: {message: string}[]} | null; warnings: string[] };
 export type ResultLocation = { start_line: number; end_line: number; page: number | null; start_offset?: number | null; end_offset?: number | null; sheet: string | null; row: number | null; column: number | null; columns: number | null };
 export type ParseRun = { run_id: string; completed_at: string | null; parser: string | null; parser_version: string | null; ocr_enabled: boolean | null; is_latest: boolean; duration_ms?: number | null };
@@ -313,6 +315,26 @@ export async function getEdgeCases(signal?: AbortSignal): Promise<EdgeCaseCatalo
 export async function saveParseSettings(values: Partial<Record<PolicyKey, string | null>>): Promise<ParsePolicy[]> {
  return (await readResponse<{ policies: ParsePolicy[] }>(await fetch('/api/live/parse-settings', {
   method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }) }))).policies;
+}
+
+export type ChunkFinding = { key?: string; id?: string | null; severity?: string; kind?: string; message?: string; page?: number | null; sheet?: string | null; cell?: string | null;
+  line?: number | null; review?: { id: number; status: string } | null };
+export type StoredChunk = { index: number; text: string; start: number; end: number; line: number; line_end: number; kind: string; chars: number; est_tokens: number;
+  flags: string[]; page?: number | null; heading_path?: string[]; regions?: { page?: number; sheet?: string }[];
+  qc?: ChunkFinding[]; qc_total?: number; qc_counts?: { wrong: number; unclear: number; open: number } };
+export type ChunkStrategy = { kind: string; name: string; params: Record<string, unknown> };
+/** 저장 청크: none(성공한 파싱 없음) · pending(나누는 중) · failed(나누지 못함) · ready */
+export type DocChunks = { state: 'none' | 'pending' | 'failed' | 'ready'; strategy: ChunkStrategy; strategy_label: string; run_id: string | null; is_stale: boolean;
+  chunks: StoredChunk[]; error: string | null; created_at: string | null; indexing?: boolean;
+  qc: { state?: string; label?: string; unresolved?: number | null; attached: number; wrong: number; unclear: number } | null };
+
+export async function getDocumentChunks(id:string, signal?:AbortSignal):Promise<DocChunks> {
+ return readResponse<DocChunks>(await fetch(`${documentUrl(id)}/chunks`, {signal}));
+}
+
+/** 최신 성공 실행을 지금 전략으로 다시 나눈다(파싱은 다시 하지 않음). */
+export async function rechunkDocument(id:string):Promise<DocChunks> {
+ return readResponse<DocChunks>(await fetch(`${documentUrl(id)}/chunks`, {method:'POST'}));
 }
 
 export async function processLiveDocument(id:string, options?: ProcessOptions):Promise<LiveDoc> {

@@ -1,0 +1,107 @@
+import { useEffect, useState } from 'react';
+import { ArrowUpRight, LoaderCircle, RefreshCw, Scissors, TriangleAlert } from 'lucide-react';
+import { getDocumentChunks, rechunkDocument } from './api/live';
+import type { DocChunks, LiveDoc, StoredChunk } from './api/live';
+import { WorkspaceLink } from './WorkspaceLink';
+import type { WorkspaceRoute } from './navigation';
+import { CHUNK_KIND, flagMeta, fmtInt } from './retrieval/shared';
+import type { ChunkKind } from './api/retrieval';
+import './documentChunks.css';
+
+const PAGE = 100;
+const POLLS = 40;
+const SHOWN_FLAGS = ['confirmed-wrong', 'unverified', 'over-limit', 'table-cut', 'table-no-header', 'caption-detached', 'image-empty'];
+
+const flagged = (chunk: StoredChunk) => chunk.flags.includes('confirmed-wrong') || chunk.flags.includes('unverified');
+
+function regionText(chunk: StoredChunk, format: string) {
+  const pages = (chunk.regions ?? []).flatMap(region => region.page ? [region.page] : []);
+  const sheets = (chunk.regions ?? []).flatMap(region => region.sheet ? [region.sheet] : []);
+  const range = pages.length > 1 ? `${pages[0]}–${pages[pages.length - 1]}` : `${pages[0]}`;
+  if (pages.length) return ['PPTX', 'PPTM'].includes(format.toUpperCase()) ? `슬라이드 ${range}` : `${range}쪽`;
+  if (sheets.length) return sheets.length > 1 ? `${sheets[0]} 외 ${sheets.length - 1}시트` : sheets[0];
+  return chunk.line === chunk.line_end ? `${chunk.line}줄` : `${chunk.line}–${chunk.line_end}줄`;
+}
+
+function ChunkRow({ chunk, doc, runId, onNavigate }: { chunk: StoredChunk; doc: LiveDoc; runId: string | null; onNavigate?: (route: WorkspaceRoute) => void }) {
+  const [open, setOpen] = useState(false);
+  const region = chunk.regions?.[0];
+  const focus = { line: chunk.line, page: region?.page, sheet: region?.sheet, run: runId ?? undefined };
+  const flags = chunk.flags.filter(flag => SHOWN_FLAGS.includes(flag));
+  const long = chunk.text.length > 360 || chunk.text.split('\n').length > 6;
+  return <li className={'dc-chunk' + (chunk.flags.includes('confirmed-wrong') ? ' is-wrong' : flagged(chunk) ? ' is-open' : '')}>
+    <div className="dc-meta">
+      <b className="ui-num">#{chunk.index + 1}</b>
+      <span>{CHUNK_KIND[chunk.kind as ChunkKind] ?? chunk.kind}</span>
+      <span>{regionText(chunk, doc.format)}</span>
+      <span className="ui-num">{fmtInt(chunk.est_tokens)}토큰</span>
+      {!!chunk.heading_path?.length && <span className="dc-path" data-tip-overflow data-tip={chunk.heading_path.join(' › ')}>{chunk.heading_path.join(' › ')}</span>}
+      {flags.map(flag => <span key={flag} className={`ui-pill is-${flagMeta(flag).tone === 'bad' ? 'bad' : 'warn'}`} data-tip={flagMeta(flag).desc}>{flagMeta(flag).label}</span>)}
+      {onNavigate && <WorkspaceLink className="dc-source" to={{ page: 'live', doc: doc.id, review: 'source', focus }} onNavigate={onNavigate}>원문에서 보기<ArrowUpRight size={14} /></WorkspaceLink>}
+    </div>
+    <pre className={'dc-text' + (long && !open ? ' is-clamped' : '')}>{chunk.text}</pre>
+    {long && <button className="dc-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '접기' : '전체 보기'}</button>}
+    {!!chunk.qc?.length && <ul className="dc-findings" aria-label="이 청크에 걸린 검수 지점">{chunk.qc.slice(0, 3).map((spot, index) => <li key={spot.id ?? spot.key ?? index}>
+      <span className={`ui-pill is-${spot.review?.status === 'wrong' ? 'bad' : 'warn'}`}>{spot.review?.status === 'wrong' ? '틀림' : spot.review?.status === 'unclear' ? '보류' : spot.key ?? '확인 전'}</span>{spot.message}</li>)}
+      {(chunk.qc_total ?? 0) > 3 && <li className="dc-findings-more">외 {(chunk.qc_total ?? 0) - 3}곳</li>}</ul>}
+  </li>;
+}
+
+/** 문서 상세의 '청크' 탭: 최신 성공 실행을 저장 전략으로 나눈 청크와 걸린 검수 지점. */
+export function DocumentChunks({ doc, onNavigate }: { doc: LiveDoc; onNavigate?: (route: WorkspaceRoute) => void }) {
+  const [data, setData] = useState<DocChunks | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [onlyFlagged, setOnlyFlagged] = useState(false);
+  const [limit, setLimit] = useState(PAGE);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: number | undefined, polls = 0;
+    const load = () => getDocumentChunks(doc.id, controller.signal).then(body => {
+      if (controller.signal.aborted) return;
+      setData(body);
+      setError('');
+      if (body.state === 'pending' && ++polls < POLLS) timer = window.setTimeout(load, 1500);
+    }).catch(reason => {
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '청크를 불러오지 못했습니다.');
+    });
+    void load();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [doc.id, doc.updated_at, revision]);
+  async function rechunk() {
+    setBusy(true);
+    try {
+      setData(await rechunkDocument(doc.id));
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '청킹하지 못했습니다.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const rechunkButton = (label: string) => <button className="lw-btn" onClick={() => void rechunk()} disabled={busy}>
+    {busy ? <LoaderCircle size={16} className="ui-spin" /> : <RefreshCw size={16} />}{busy ? '나누는 중' : label}</button>;
+  const compare = onNavigate && data?.run_id && <WorkspaceLink className="lw-btn" to={{ page: 'chunking', doc: doc.id }} onNavigate={onNavigate}><Scissors size={16} />다른 전략과 비교</WorkspaceLink>;
+  if (error && !data) return <section className="dc-root" aria-label="청크"><p className="lw-message is-error" role="alert">{error} <button className="lw-btn" onClick={() => setRevision(n => n + 1)}>다시 시도</button></p></section>;
+  if (!data) return <section className="dc-root" aria-label="청크"><p className="lw-placeholder" role="status">청크를 불러오는 중입니다.</p></section>;
+  const chunks = onlyFlagged ? data.chunks.filter(flagged) : data.chunks;
+  const flaggedCount = data.chunks.filter(flagged).length;
+  return <section className="dc-root" aria-label="청크">
+    <div className="lw-reader-head dc-head">
+      <span><Scissors size={18} />{data.state === 'ready' ? <>청크 <b className="ui-num">{fmtInt(data.chunks.length)}</b>개</> : '청크'} · {data.strategy_label}
+        {data.is_stale && <span className="ui-pill is-warn">이전 성공본</span>}</span>
+      <span className="dc-actions">{data.state === 'ready' && !!flaggedCount && <label className="dc-toggle"><input type="checkbox" checked={onlyFlagged} onChange={event => { setOnlyFlagged(event.target.checked); setLimit(PAGE); }} />
+        검수 지점이 걸린 청크만 <span className="ui-num">{flaggedCount}</span></label>}{compare}{data.state === 'ready' && rechunkButton('다시 나누기')}</span>
+    </div>
+    {error && <p className="lw-message is-error" role="alert">{error}</p>}
+    {data.state === 'none' ? <div className="lw-placeholder"><p>파싱이 성공하면 이 문서의 청크를 저장합니다.</p></div>
+      : data.state === 'pending' ? <div className="lw-placeholder dc-pending" role="status"><p><LoaderCircle size={16} className="ui-spin" /> 최신 결과를 나누는 중입니다. 파싱을 기다리는 문서가 있으면 그 뒤에 나눕니다.</p>{rechunkButton('지금 나누기')}</div>
+      : data.state === 'failed' ? <div className="lw-message is-error" role="alert"><TriangleAlert size={18} /><div><strong>청킹하지 못했습니다. 파싱 결과는 그대로입니다.</strong><p>{data.error}</p>{rechunkButton('다시 나누기')}</div></div>
+      : !data.chunks.length ? <div className="lw-placeholder"><p>결과에 나눌 글이 없습니다.</p></div>
+      : <>
+        <ol className="dc-list">{chunks.slice(0, limit).map(chunk => <ChunkRow key={chunk.index} chunk={chunk} doc={doc} runId={data.run_id} onNavigate={onNavigate} />)}</ol>
+        {chunks.length > limit && <button className="lw-btn dc-next" onClick={() => setLimit(limit + PAGE)}>다음 {fmtInt(Math.min(PAGE, chunks.length - limit))}개 보기</button>}
+      </>}
+  </section>;
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, ArrowLeft, BookOpen, CircleAlert, CircleDashed, Scissors, CircleCheck, CircleSlash, Clock3, Download, File, FileText, FileSpreadsheet, FileImage, FileArchive, Mail, Presentation, GitCompareArrows, LoaderCircle, Play, RefreshCw, TriangleAlert, Workflow } from 'lucide-react';
+import { AlertCircle, ArrowLeft, BookOpen, CircleAlert, CircleDashed, CircleCheck, CircleSlash, Clock3, Download, File, FileText, FileSpreadsheet, FileImage, FileArchive, Mail, Presentation, GitCompareArrows, LoaderCircle, Play, RefreshCw, TriangleAlert, Workflow } from 'lucide-react';
 import { getDocumentHistory, listParseRuns, liveSourceUrl } from './api/live';
 import type { HistoryEntry, LiveDoc, LiveResult, LiveStatus, ParseRun, ProcessOptions } from './api/live';
 import { QcPanel } from './compare/QcGate';
@@ -7,6 +7,7 @@ import { WorkspaceLink } from './WorkspaceLink';
 import type { DetailTab, WorkspaceRoute } from './navigation';
 import { Tabs } from './ui';
 import { StructurePanel } from './StructurePanel';
+import { DocumentChunks } from './DocumentChunks';
 import { MarkdownView, RawMarkdown, ResultModeSwitch, useResultMode } from './MarkdownView';
 
 export type DisplayStatus = LiveStatus | 'no_text';
@@ -80,7 +81,7 @@ const failureLabels: Record<string, string> = {
 export const failureReason = (doc: LiveDoc) => failureLabels[doc.error_code ?? ''] || doc.error || '처리 상태를 확인하세요.';
 export const statusNote = (doc: LiveDoc) => isNoTextImage(doc) ? NO_TEXT_NOTE : doc.status === 'failed' || doc.status === 'unsupported' ? failureReason(doc) : null;
 
-const tabs = [{ id: 'result', label: '추출 결과' }, { id: 'history', label: '처리 이력' }, { id: 'structure', label: '구조·참조' }] as const;
+const tabs = [{ id: 'result', label: '추출 결과' }, { id: 'chunks', label: '청크' }, { id: 'history', label: '처리 이력' }, { id: 'structure', label: '구조·참조' }] as const;
 
 function History({ doc }: { doc: LiveDoc }) {
   const [events, setEvents] = useState<HistoryEntry[] | null>(null);
@@ -158,7 +159,6 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
         ? <WorkspaceLink className="lw-flow-link" to={{page:'parsers',format:doc.format}} onNavigate={onNavigate}><Workflow size={14}/>{doc.format || '확장자 없음'} 파서 플로우</WorkspaceLink>
         : <span>{doc.format || '확장자 없음'}</span>}<span>{displaySize(doc.size_bytes)}</span></div></div>
       <div className="lw-head-actions">
-        {result && onNavigate && <WorkspaceLink className="lw-btn" to={{page:'chunking', doc:doc.id}} onNavigate={onNavigate}><Scissors size={16}/>{result.is_stale ? '이전 성공본 청킹' : '청킹 비교'}</WorkspaceLink>}
         {hasComparison && <button className="lw-btn is-compare" onClick={onCompare}><GitCompareArrows size={17} />원문과 대조</button>}
         {doc.status === 'unsupported' ? <a className="lw-btn" href="#detail-formats" onClick={() => { const node = document.querySelector<HTMLDetailsElement>('#detail-formats'); if (node) node.open = true; }}>지원 형식 보기</a> : replaceFile && failed ? <button className="lw-btn" onClick={onPickFile}>다른 파일 추가</button> : <button className={`lw-btn ${hasComparison ? '' : 'is-primary'}`} disabled={running || !!submittingId} onClick={() => onProcess()}>
           {submitting || running ? <LoaderCircle size={16} className="ui-spin" /> : doc.status === 'uploaded' ? <Play size={16} /> : <RefreshCw size={16} />}
@@ -181,7 +181,7 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
               <time dateTime={run.completed_at ?? undefined}>{run.completed_at ? displayDate(run.completed_at) : '시각 미기록'}</time>
               <div><strong>{[run.parser, run.parser_version].filter(Boolean).join(' · ') || '파서 미기록'}</strong><p>{run.is_latest ? '최근 성공 실행 · ' : ''}{run.run_id}</p></div>
             </li>)}</ol>}
-        </div> : view === 'structure' ? <StructurePanel doc={doc}/> :
+        </div> : view === 'structure' ? <StructurePanel doc={doc}/> : view === 'chunks' ? <DocumentChunks doc={doc} onNavigate={onNavigate}/> :
           <section className="lw-reader" aria-label="파싱 결과">
             <div className="lw-reader-head"><span><BookOpen size={18} />{result ? [result.parser, result.parser_version].filter(Boolean).join(' · ') : '파싱 결과'}</span>
               <a className="lw-source" href={liveSourceUrl(doc.id)} download={doc.name}><Download size={15} />원본 다운로드</a></div>

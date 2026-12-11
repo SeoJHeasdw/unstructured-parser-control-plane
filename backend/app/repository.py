@@ -108,6 +108,22 @@ class DocumentRepository:
             );
             CREATE INDEX IF NOT EXISTS qc_findings_rank ON qc_findings(document_id, run_id, rule_version, rank);
             CREATE UNIQUE INDEX IF NOT EXISTS qc_findings_id ON qc_findings(document_id, run_id, rule_version, finding_id);
+            -- 문서마다 저장하는 청크(app/chunk_index.py). 한 문서에 최신 성공 실행·지금 전략의 묶음 하나만 남긴다.
+            CREATE TABLE IF NOT EXISTS chunk_sets (
+                document_id TEXT NOT NULL REFERENCES documents(id),
+                run_id TEXT NOT NULL,
+                strategy_key TEXT NOT NULL,
+                strategy TEXT NOT NULL,           -- JSON: 나눈 전략(kind·name·params)
+                state TEXT NOT NULL,              -- ready | failed
+                error TEXT, chunk_count INTEGER NOT NULL DEFAULT 0, text_sha256 TEXT,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (document_id, run_id, strategy_key)
+            );
+            CREATE TABLE IF NOT EXISTS chunks (
+                document_id TEXT NOT NULL, run_id TEXT NOT NULL, strategy_key TEXT NOT NULL, idx INTEGER NOT NULL,
+                data TEXT NOT NULL,               -- JSON: 글·결과 구간·쪽·시트·제목 경로·종류·표시
+                PRIMARY KEY (document_id, run_id, strategy_key, idx)
+            );
             ''')
             # Upgrade existing databases in-place; preserve every existing document and event.
             conn.execute("BEGIN IMMEDIATE")
@@ -593,6 +609,61 @@ class DocumentRepository:
                 ORDER BY l.seq DESC
             """, (rule_version, rule_version)).fetchall()
         return [(row[0], row[1], bool(row[2])) for row in rows]
+
+    # ------------------------------------------------------------ 청크(app/chunk_index.py)
+    def chunks_needed(self, strategy_key: str) -> list[tuple[str, str]]:
+        """지금 전략의 청크 묶음(성공·실패 모두)이 없는 '최신 성공 실행'(문서 번호 큰 것부터)."""
+        with self.connect() as conn:
+            rows = conn.execute(f"""
+                SELECT l.id, l.run FROM (SELECT d.id, d.seq, {LATEST_RUN} AS run FROM documents d) l
+                WHERE l.run IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM chunk_sets c WHERE c.document_id=l.id AND c.run_id=l.run AND c.strategy_key=?)
+                ORDER BY l.seq DESC
+            """, (strategy_key,)).fetchall()
+        return [(row[0], row[1]) for row in rows]
+
+    def save_chunks(self, document_id: str, run_id: str, strategy_key: str, strategy: dict, *, chunks: list[dict],
+                    error: str | None = None, text_sha256: str | None = None) -> None:
+        """한 문서의 청크 묶음을 바꾼다: 같은 문서의 다른 실행·전략 묶음은 지운다. error가 있으면 실패 묶음(청크 없음)."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM chunks WHERE document_id=?", (document_id,))
+            conn.execute("DELETE FROM chunk_sets WHERE document_id=?", (document_id,))
+            conn.execute("INSERT INTO chunk_sets (document_id, run_id, strategy_key, strategy, state, error, chunk_count, text_sha256, created_at) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         (document_id, run_id, strategy_key, json.dumps(strategy, ensure_ascii=False), "failed" if error else "ready",
+                          error, 0 if error else len(chunks), text_sha256, now()))
+            if not error:
+                conn.executemany("INSERT INTO chunks (document_id, run_id, strategy_key, idx, data) VALUES (?, ?, ?, ?, ?)",
+                                 ((document_id, run_id, strategy_key, index, json.dumps(chunk, ensure_ascii=False))
+                                  for index, chunk in enumerate(chunks)))
+
+    def chunk_set(self, document_id: str) -> dict[str, Any] | None:
+        """문서에 남은 청크 묶음(최신 실행·지금 전략이 아닐 수 있다)."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM chunk_sets WHERE document_id=? ORDER BY created_at DESC LIMIT 1", (document_id,)).fetchone()
+        return dict(row) if row else None
+
+    def chunk_rows(self, document_id: str, run_id: str, strategy_key: str) -> list[dict]:
+        with self.connect() as conn:
+            return [json.loads(row[0]) for row in conn.execute(
+                "SELECT data FROM chunks WHERE document_id=? AND run_id=? AND strategy_key=? ORDER BY idx",
+                (document_id, run_id, strategy_key))]
+
+    def chunk_overview_for(self, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """문서함 한 쪽의 청크 상태: {문서 ID: {latest(최신 성공 실행), run_id, strategy_key, state, chunk_count, error}}."""
+        wanted = list(dict.fromkeys(ids))
+        out: dict[str, dict[str, Any]] = {}
+        with self.connect() as conn:
+            for start in range(0, len(wanted), self._IDS_PER_QUERY):
+                part = wanted[start:start + self._IDS_PER_QUERY]
+                marks = ",".join("?" * len(part))
+                for row in conn.execute(f"""
+                    SELECT d.id, {LATEST_RUN} AS latest, c.run_id, c.strategy_key, c.state, c.chunk_count, c.error
+                    FROM documents d LEFT JOIN chunk_sets c ON c.document_id = d.id
+                    WHERE d.id IN ({marks})""", part):
+                    out[row["id"]] = dict(row)
+        return out
 
     def qc_history(self, document_id: str, run_id: str, rule_version: str) -> list[dict[str, Any]]:
         """같은 실행의 다른 규칙 원장(지우지 않고 남겨 둔 것). 최근 것부터."""

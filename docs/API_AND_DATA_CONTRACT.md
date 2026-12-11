@@ -30,6 +30,9 @@
 | `GET /api/live/documents/{id}` | 해당 문서 상태 | `200`, `LiveDocument` | `404` ID 형식이 틀렸거나 없는 문서 |
 | `POST /api/live/documents/{id}/process` | 기존 원본에 대한 처리 요청. 바디는 선택(2026-11-27): 텍스트·CSV의 **원천 계약** `{csv_delimiter?: "," \| ";" \| "\t" \| "\|", encoding?: "utf-8" \| "utf-8-sig" \| "cp949" \| "utf-16" \| "utf-16-le" \| "utf-16-be" \| "utf-32"}`. 지정하면 파서가 고르지 않고 그 값으로 읽고, 실행의 `options`와 `evidence`(근거 `declared`)에 남는다. 파싱 옵션: 파싱 설정 항목(§11 '파싱 설정'의 15개, 예 `xlsx_hidden`·`pptx_notes`·`docx_changes`)을 이 문서만 다르게 고른다. 비우면 파싱 설정 화면의 저장값 > `.env` > 추천 기본값이고, 이 값은 접수할 때 정해진다(대기 중 설정을 바꿔도 이 실행은 그대로). 실행의 `options`에는 고른 값만, `evidence.policies`에는 실제로 쓴 값이 남는다. 형식에 맞지 않는 옵션은 `409` | `202`, 접수 시 `status: "processing"` | `404` 문서 없음, `409` 이미 처리/대기 중·텍스트·CSV가 아닌 문서에 계약 지정, `422` 지원하지 않는 값, `503` 대기열 만석 또는 작업자 사용 불가 |
 | `GET /api/live/documents/{id}/result` | 마지막 성공 결과 | `200`, `ParseResult` | `404` 문서 없음, `409` 성공 결과 없음 **또는 결과 포인터·파일·메타데이터 오류** |
+| `GET /api/live/documents/{id}/chunks` (2026-12-11) | 저장 청크(§13). `{state: none\|pending\|failed\|ready, strategy, strategy_label, run_id, is_stale, chunks:[...], error, created_at, qc}`. 청크마다 글·결과 구간(`source_spans`)·결과 줄(`line`·`line_end`)·쪽/시트(`regions`)·제목 경로·종류·추정 토큰·표시(`flags`), 걸린 검수 지점(`qc`·`qc_total`·`qc_counts`, 읽을 때 원장과 사람 판정으로 붙임) | `200` | `404` 문서 없음 |
+| `POST /api/live/documents/{id}/chunks` (2026-12-11) | 최신 성공 실행을 지금 전략으로 다시 나눈다(파싱은 다시 하지 않는다). 나누지 못하면 `state: failed`와 이유 | `200`, 위와 같은 모양 | `404` 문서 없음, `409` 성공한 파싱 없음 |
+| `GET /api/live/chunk-settings`, `PUT /api/live/chunk-settings` (2026-12-11) | 저장 청크 전략 `{strategy:{kind, name, params}, label, origin: saved\|default, key, default, default_label, indexing:{state, total, done, failed}}`. `PUT` 바디 `{strategy: {kind, params} \| null}`(null은 기본 전략). 바꾸면 모든 문서를 새 전략으로 다시 나눈다 | `200` | `422` 쓸 수 없는 전략(의미 기반 등)·`strategy` 없음 |
 | `GET /api/live/documents/{id}/runs` | 같은 원본의 성공 실행 이력. 실행마다 파서·버전·OCR 여부와 처리 시간 `duration_ms`(2026-11-17부터 기록, 이전 실행은 `null`) | `200`, `{ "runs": [...] }` | `404` 문서 없음 |
 | `GET /api/live/documents/{id}/runs/{run_id}` | 선택한 성공 실행의 Markdown·경고·위치, 판정 근거 `evidence`와 사용자가 지정한 원천 계약 `options`(2026-11-27, 예전 실행은 `null`) | `200`, `StoredParseRun` | `404` 문서 또는 실행 없음, `409` 결과 읽기 오류 |
 | `GET /api/live/documents/{id}/source` | 저장된 원본. `?view=display`(2026-12-08)는 원문 보기용: DOCX·DOCM이면 기호 글꼴(Symbol·Wingdings 등) 글자와 번호 매기기 글머리 기호만 결과와 같은 유니코드로 바꾼 사본(첨자·변경 추적은 원본 그대로, 바꿀 글자가 없으면 원본), 다른 형식은 원본. 내려받기는 `view` 없이 늘 원본 | `200`, PDF는 인라인, 나머지는 첨부 다운로드 | `404` 문서 없음, `409` 원본 오류, `422` 다른 `view` 값 |
@@ -130,6 +133,7 @@ Content-Type: text/plain
 | `parser` | 현재 또는 마지막 처리 요청에 선택된 파서명. `null`일 수 있음. **마지막 성공 결과의 파서와 동일하다고 가정하지 말 것** |
 | `error` | 마지막 처리 실패 등에 대한 표시용 문자열 또는 `null`. 자동 분기용 안정 코드가 아님 |
 | `error_code` | 마지막 실패·미지원의 안정 사유 코드 또는 `null`(2026-11-19 추가). 값은 §4-1. 처리 접수·성공 시 `null`로 비운다. 추가 전에 실패한 문서는 `null` |
+| `chunks` | 문서함 쪽·ID 조회에만 붙는 저장 청크 상태(2026-12-11) `{state: ready\|failed\|pending, count, error?}`. 성공한 파싱이 없으면 `null`. 파싱 상태(`status`)와 따로 간다: 청킹이 실패해도 `status`는 `completed` |
 
 조건 없는 목록은 `documents` 배열로 전체를 반환하고 생성 시각 내림차순, 같은 시각에는 내부 등록 순서의 역순으로 정렬한다. 조건을 주면 서버가 검색·상태·확장자·정렬·커서를 처리한 한 쪽을 준다(2026-11-27, §2). 사용자·원천·파일명별 접근권한, 변경분 조회는 없다.
 
@@ -287,6 +291,7 @@ stateDiagram-v2
 | 구조 분석·에이전트·청킹 평가 | `runtime/structure/{id}.json`, `runtime/agent/`(호출 기록·묶음·원본 경로 대응), `runtime/retrieval/`(평가 실행·질문·임베딩 캐시) |
 | 모델 연결 설정 | `runtime/settings/connections.json`(0600). `reset`이 지우지 않는다. 그 runtime을 쓰는 앱만 읽는다(2026-12-10): 요청은 `app.state.connection_store`로, 파싱 작업의 OCR 세션과 소비자 계약의 조건 지문은 `connection_store.stored_environ(runtime)`으로 읽는다. 한 프로세스에 앱이 둘이어도 서로의 연결이 섞이지 않는다. 앱 없이 부르는 라이브러리(배포 묶음)는 그 runtime에 파일이 없으면 환경변수만 쓴다 |
 | 파싱 설정 | `runtime/settings/parsing.json`(2026-12-08, 화면에서 저장한 기본값). `reset`이 지우지 않는다 |
+| 저장 청크 | `runtime/documents.sqlite3`의 `chunk_sets`·`chunks`(2026-12-11, §13). 전략은 `runtime/settings/chunking.json`(`reset`이 지우지 않는다) |
 
 `documents`에는 현재 상태·선택 파서 외에 마지막 성공 결과용 `latest_success_run_id`, `result_file`, `result_parser`, `result_parser_version`, `result_warnings`와 실패 사유 `error_code`가 있다. `run_id`는 처리 중인 시도이고 끝나면 비운다. `parse_runs`에는 실행별 `fidelity`(JSON)와 `result_key`, 경고 코드 `warning_codes`(JSON, 경고와 같은 순서)가 있다. 기존 DB에 없는 컬럼은 시작 시 추가·보완한다.
 
@@ -536,3 +541,14 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 | `generation` | 게이트웨이 모델처럼 revision을 알 수 없는 연결을 무효화할 값. 기본 `DOCOPS_RECIPE_GENERATION` |
 
 **재사용 규칙.** 원본 → 파싱은 원본 바이트 SHA-256과 `recipe.key`가 모두 같을 때만 다시 쓴다. 대조 규칙이 바뀌면(`qc.rule_version`) 다시 대조한다. 파싱 → 청크·임베딩은 쓰는 파싱 결과의 내용(Markdown·위치) 지문이 같을 때만 다시 쓴다: 원본 해시·코드 버전만 비교하면 설정이 바뀐 새 파싱 결과에 이전 결과의 청크·벡터가 붙는다. 여러 형식에 한 벌의 옵션을 줄 때는 `run_plan.options_for(형식, 옵션)`으로 그 형식에 쓰는 것만 남긴다(모르는 항목·값은 `OptionError`).
+
+## 13. 저장 청크 (2026-12-11)
+
+문서마다 최신 성공 실행의 결과 Markdown을 저장 청크 전략으로 나눠 `documents.sqlite3`에 둔다(`app/chunk_index.py`). 청킹 비교(전략을 바꿔 보는 실험)와 따로, 검색 시험의 입력이다.
+
+- **언제:** 백그라운드 작업 하나가 지금 전략의 묶음이 없는 최신 성공 실행을 나눈다. 파싱이 끝날 때, 서버가 시작할 때(기존 문서도 다시 파싱하지 않고 채움), 전략을 바꿀 때 깨어나고, 사용자가 요청한 파싱이 대기·진행 중이면 기다린다. 외부 호출이 없다. `DOCOPS_CHUNK_INDEX=0`이면 끄고, 문서마다 `POST …/chunks`로만 만든다.
+- **전략:** 기본은 배포 파이프라인 일꾼과 같은 `{"kind": "element", "params": {"unit": "tokens", "size": 400}}`. 임베딩을 부르는 의미 기반 전략은 쓸 수 없다(`422`). 전략 키(`strategy_key`)는 전략 값과 청킹 코드(`chunking.py`·`chunk_index.py`의 실행 구조) 지문이라, 둘 중 하나가 바뀌면 다시 나눈다.
+- **한 문서 한 묶음:** 새 묶음을 저장하면 같은 문서의 다른 실행·전략 묶음은 지운다. 상태는 `pending`(최신 실행·지금 전략의 묶음이 없음) → `ready` 또는 `failed`(원문 40만 자 초과·청크 1만 개 초과·결과 파일을 읽을 수 없음 등, 이유를 `error`에 남기고 다시 시도하지 않음). 파싱 상태와 따로 간다.
+- **검수 지점:** 저장하지 않는다. 읽을 때 자동 대조 원장과 검수 요청을 청크 글의 결과 구간(`source_spans`)과 겹치는 것만 붙이고, '맞음'으로 판정한 곳은 빼며 '틀림'이면 `confirmed-wrong`, 확인 전·보류면 `unverified` 표시를 단다(청킹 비교와 같은 `chunk_qc.annotate`).
+- **원문으로:** `line`은 청크 첫 결과 구간이 시작하는 결과 줄, `line_end`는 마지막 구간이 끝나는 줄이다. 화면은 `review=source&line=&page=|sheet=&run=`으로 원문 대조를 연다.
+- **아직 없는 것:** 키워드·의미 검색, 같은 원본·반복 청크 접기, 배포판 청크와의 대조. [결정](DECISIONS.md) §2.6과 인수인계 §0 다음 후보 0번.

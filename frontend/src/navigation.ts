@@ -13,7 +13,7 @@ export const destinations = {
   parsing: { label: '파싱 설정', group: '설정', icon: SlidersHorizontal, description: '숨김·접힘·메모·메일 대체 본문처럼 문서마다 답이 갈리는 처리의 기본값을 정합니다.', alias: '설정 파싱 옵션 숨긴 행 열 시트 슬라이드 필터 그룹 접기 가린 글자 덮개 CropBox 숨김 글자 변경 추적 Word 메모 댓글 발표자 메모 details 접힌 상세 메일 본문 HTML 텍스트 그림 설명 기본값' },
 } as const;
 export type Page = keyof typeof destinations;
-export type DetailTab = 'result' | 'history' | 'structure';
+export type DetailTab = 'result' | 'chunks' | 'history' | 'structure';
 export type ReviewMode = 'source' | 'runs';
 /** 원문 대조를 열 때 짚을 곳: 원본의 쪽(PDF)·슬라이드(PPTX)·시트·셀, 결과 줄, 검수 요청(V번호)·자동 대조 지점(S번호), 실행. */
 export type ReviewFocus = { page?: number; sheet?: string; cell?: string; line?: number; check?: string; run?: string };
@@ -50,7 +50,7 @@ function readRoute(): WorkspaceRoute {
   if (page === 'parsers') return { page, format: params.has('format') ? params.get('format')!.toUpperCase() : undefined };
   if (page !== 'live' || !doc) return { page };
   const mode = review === 'source' || review === 'runs' ? review : undefined;
-  return { page, doc, tab: tab === 'history' || tab === 'structure' ? tab : 'result', review: mode, focus: mode ? readFocus(params) : undefined };
+  return { page, doc, tab: tab === 'chunks' || tab === 'history' || tab === 'structure' ? tab : 'result', review: mode, focus: mode ? readFocus(params) : undefined };
 }
 
 export function workspaceHref(route: WorkspaceRoute) {

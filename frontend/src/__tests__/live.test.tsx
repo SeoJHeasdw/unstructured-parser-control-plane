@@ -24,7 +24,7 @@ afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks()});
 beforeEach(()=>{history.replaceState(null, '', '/');vi.stubGlobal('fetch',vi.fn(async()=>{throw new Error('예상하지 못한 네트워크 호출')}))});
 
 describe('실제 문서 로컬 작업 공간',()=>{
-  it('실제 문서에서 이전 성공본을 청킹하면 그 문서 ID로만 나누고 뒤로가기로 복귀한다', async () => {
+  it('청크 탭에서 이전 성공본을 다른 전략과 비교하면 그 문서 ID로만 나누고 뒤로가기로 복귀한다', async () => {
     const sample = {id:'report',name:'예시 보고서',description:'',composition:{},pages:null};
     const staleDoc = {...uploaded, status:'failed' as const, error:'최근 실행 실패'};
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -33,6 +33,8 @@ describe('실제 문서 로컬 작업 공간',()=>{
       if (path === detailUrl) return jsonResponse(staleDoc);
       if (path === detailUrl + '/result') return jsonResponse({id:uploaded.id,markdown:'이전 본문',parser:'python-text',parser_version:'1',is_stale:true,warnings:[]});
       if (path === detailUrl + '/runs') return jsonResponse({runs:[]});
+      if (path === detailUrl + '/chunks') return jsonResponse({state:'ready', strategy:{kind:'element', name:'요소 단위', params:{}}, strategy_label:'요소 단위(표·그림 구분) · 400토큰',
+        run_id:'a'.repeat(32), is_stale:true, chunks:[{index:0, text:'이전 본문', start:0, end:5, line:1, line_end:1, kind:'text', chars:5, est_tokens:3, flags:[]}], error:null, created_at:null, qc:null});
       if (path.endsWith('/retrieval/documents')) return jsonResponse({documents:[{...staleDoc,is_stale:true}]});
       if (path.endsWith('/retrieval/samples')) return jsonResponse({samples:[sample]});
       if (path.endsWith('/retrieval/config')) return jsonResponse({connections:[],specs:[]});
@@ -43,7 +45,9 @@ describe('실제 문서 로컬 작업 공간',()=>{
     history.replaceState(null, '', '?view=live&doc=' + uploaded.id);
     const user = userEvent.setup();
     render(<App/>);
-    await user.click(await screen.findByRole('link', {name:'이전 성공본 청킹'}));
+    await user.click(await screen.findByRole('tab', {name:'청크'}));
+    expect(await screen.findByText('이전 성공본')).toBeTruthy();
+    await user.click(screen.getByRole('link', {name:'다른 전략과 비교'}));
     expect(location.search).toBe('?view=chunking&doc=' + uploaded.id);
     expect(await screen.findByText('이전 처리 결과')).toBeTruthy();
     await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => String(path).endsWith('/retrieval/chunk'))).toBe(true));
@@ -51,7 +55,7 @@ describe('실제 문서 로컬 작업 공간',()=>{
     expect(bodies.every(body => body.source.doc_id === uploaded.id && !body.source.sample)).toBe(true);
     expect(fetchMock.mock.calls.some(([path]) => String(path).endsWith('/process'))).toBe(false);
     history.back();
-    expect(await screen.findByRole('link', {name:'이전 성공본 청킹'})).toBeTruthy();
+    expect(await screen.findByRole('link', {name:'다른 전략과 비교'})).toBeTruthy();
   });
   it('작업 에이전트가 올린 문서를 새로고침 없이 보인다: 변경 표식만 묻고 바뀌었을 때만 목록을 다시 읽는다', async () => {
     let stamp = '0:0::', docs: MockDoc[] = [];
@@ -184,6 +188,7 @@ describe('실제 문서 로컬 작업 공간',()=>{
         case detailUrl: return jsonResponse(completed);
         case detailUrl + '/result': return jsonResponse({ id: completed.id, markdown: resultText, parser: 'text', parser_version: '1', warnings: [], is_stale: false });
         case historyUrl: return jsonResponse({ history: [{ created_at: completed.updated_at, status: 'completed', message: '텍스트 추출 완료' }] });
+        case detailUrl + '/chunks': return jsonResponse({ state: 'pending', strategy: { kind: 'element', name: '요소 단위', params: {} }, strategy_label: '요소 단위', run_id: null, is_stale: false, chunks: [], error: null, created_at: null, qc: null });
         default: throw new Error('예상하지 못한 조회');
       }
     });
@@ -200,7 +205,7 @@ describe('실제 문서 로컬 작업 공간',()=>{
     expect(screen.getByRole('heading', { name: completed.name })).toBe(document.activeElement);
     expect(fetchMock.mock.calls.some(([path]) => path === historyUrl)).toBe(false);
     await user.click(screen.getByRole('tab', { name: '추출 결과' }));
-    await user.keyboard('{ArrowRight}');
+    await user.keyboard('{ArrowRight}{ArrowRight}');
     expect(await screen.findByText('텍스트 추출 완료')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: '문서함으로' }));
     expect(screen.getByRole('link', { name: /예시\.txt/ })).toBe(document.activeElement);

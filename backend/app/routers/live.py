@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 from app import edge_cases
 from app.adapters.ocr import layout_ready
+from app.chunking import ChunkingError
 from app.docling_models import missing_files
 from app.ocr_model import choose_method, load_ocr
 from app.models import DocumentHistory, DocumentList, DocumentPage, LiveDocument, ParseResult, ParseRunList, ProcessOptions, StoredParseRun
@@ -45,6 +46,26 @@ def save_parse_settings(request: Request, body: dict = Body(...)):
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     return {"policies": request.app.state.documents.policies.listing()}
+
+
+@summary_router.get("/chunk-settings")
+def chunk_settings(request: Request):
+    """문서마다 저장하는 청크의 전략(지금 값·출처·기본값)과 백그라운드 청킹 진행."""
+    service = request.app.state.documents
+    return {**service.chunk_settings.listing(), "indexing": dict(service.chunk_state)}
+
+
+@summary_router.put("/chunk-settings")
+def save_chunk_settings(request: Request, body: dict = Body(...)):
+    """strategy: {kind, params}. null이면 기본 전략으로 돌린다. 바꾸면 모든 문서를 새 전략으로 다시 나눈다(외부 호출 없음)."""
+    if not isinstance(body, dict) or "strategy" not in body:
+        raise HTTPException(422, "strategy를 넣어 주세요(기본으로 돌리려면 null).")
+    service = request.app.state.documents
+    try:
+        listing = service.update_chunk_strategy(body["strategy"])
+    except ChunkingError as exc:
+        raise HTTPException(422, str(exc))
+    return {**listing, "indexing": dict(service.chunk_state)}
 
 
 @summary_router.get("/parsers")
@@ -137,6 +158,24 @@ def process_document(doc_id: str, request: Request, options: ProcessOptions | No
 def get_result(doc_id: str, request: Request):
     try:
         return request.app.state.documents.result(doc_id)
+    except MissingDocument:
+        raise HTTPException(404, "문서를 찾을 수 없습니다.")
+    except Conflict as exc:
+        raise HTTPException(409, str(exc))
+
+@router.get("/{doc_id}/chunks")
+def get_chunks(doc_id: str, request: Request):
+    """저장 청크와 상태: none(성공한 파싱 없음) · pending(나누는 중) · failed(나누지 못함, error) · ready."""
+    try:
+        return request.app.state.documents.chunk_view(doc_id)
+    except MissingDocument:
+        raise HTTPException(404, "문서를 찾을 수 없습니다.")
+
+@router.post("/{doc_id}/chunks")
+def rechunk(doc_id: str, request: Request):
+    """최신 성공 실행을 지금 전략으로 다시 나눈다(파싱은 다시 하지 않는다)."""
+    try:
+        return request.app.state.documents.chunk_now(doc_id)
     except MissingDocument:
         raise HTTPException(404, "문서를 찾을 수 없습니다.")
     except Conflict as exc:

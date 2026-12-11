@@ -15,6 +15,7 @@ class LiveDocument(BaseModel):
     error_code: str | None = None
     seq: int | None = None
     qc: dict | None = None
+    chunks: dict | None = None
 
 class DocumentList(BaseModel):
     documents: list[LiveDocument]

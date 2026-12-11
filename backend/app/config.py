@@ -41,6 +41,8 @@ class Settings:
     drm_signatures: tuple[DrmSignature, ...] = ()
     ooxml_prepare: bool = True
     qc_reverify: bool = True
+    # 최신 성공 실행을 저장 청크 전략으로 나누는 백그라운드 작업(외부 호출 없음). 끄면 문서마다 '지금 나누기'로만 만든다.
+    chunk_index: bool = True
     # 파싱 옵션의 기본값(문서마다 다시 파싱할 때 바꿀 수 있다). 숨긴 행·열: exclude·include, 그림 설명: 모델이 만든 설명을 결과에 넣을지.
     xlsx_hidden: str = "exclude"
     image_description: bool = False
@@ -67,6 +69,7 @@ class Settings:
                    ocr_model_dir=Path(os.environ["DOCOPS_OCR_MODELS"]).expanduser() if os.getenv("DOCOPS_OCR_MODELS") else None,
                    drm_signatures=parse_signatures(os.environ.get("DOCOPS_DRM_SIGNATURES")), ooxml_prepare=prepare,
                    qc_reverify=os.environ.get("DOCOPS_QC_REVERIFY", "1").strip().lower() not in ("0", "false", "no", "off"),
+                   chunk_index=os.environ.get("DOCOPS_CHUNK_INDEX", "1").strip().lower() not in ("0", "false", "no", "off"),
                    xlsx_hidden="include" if os.environ.get("DOCOPS_XLSX_HIDDEN", "").strip().lower() == "include" else "exclude",
                    image_description=os.environ.get("DOCOPS_IMAGE_DESCRIPTION", "0").strip().lower() in ("1", "true", "yes", "on"))
 
