@@ -1,4 +1,4 @@
-/* 허용 폴더에서 가져오기(FolderImport). 토큰은 ui/ui.css 값만 쓴다. */
+/* 허용 폴더에서 가져오기(FolderImport). */
 .fi-root { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .fi-root svg, .fi-foot svg, .fi-result svg { flex: none; }
 .fi-root :is(button, input, select):focus-visible, .fi-foot button:focus-visible, .fi-result button:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }

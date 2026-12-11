@@ -5,7 +5,6 @@ import { createPortal } from 'react-dom';
 import type { ChunkKind, ImagePolicy, Preset, StrategyKind, StrategyParams, TablePolicy } from '../api/retrieval';
 
 /* ---------- 브라우저 저장(뷰어별 편의 설정). 저장이 막힌 환경에서도 화면은 그대로 동작한다. ---------- */
-/* 프리셋·벤치 선택은 v3: 기본 전략 여섯 개(요소 인지 넷 + 기준선 둘)로 바뀌었다. 예전 저장값은 읽지 않는다. */
 export const STORE = { presets: 'document-ops:chunk-presets-v3', bench: 'document-ops:chunk-bench-v3', benchUi: 'document-ops:chunk-bench-ui-v3', candidates: 'document-ops:embedding-candidates', evalUi: 'document-ops:embedding-eval-ui' } as const;
 
 export function readStore<T>(key: string, fallback: T): T {

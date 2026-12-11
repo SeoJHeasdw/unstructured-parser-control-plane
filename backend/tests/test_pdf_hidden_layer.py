@@ -1,4 +1,4 @@
-"""그림 위의 보이지 않는 글자 층(파서 품질 검수 고도화 계획 §2.3). 합성 PDF·가짜 OCR 서버·임시 저장소만 쓴다."""
+"""그림 위의 보이지 않는 글자 층. 합성 PDF·가짜 OCR 서버·임시 저장소만 쓴다."""
 import time
 
 import pytest
@@ -97,7 +97,7 @@ def test_hidden_value_reaches_the_chunk_with_its_source_location(tmp_path, monke
             body = client.post("/api/retrieval/chunk", json={"source": {"doc_id": doc_id}, "strategies": [{"kind": "fixed", "params": {"size": 64}}]}).json()
             return body["source"]["qc"], next(c for c in body["results"][0]["chunks"] if "71 bar" in c["text"])
 
-        # 리뷰 지적: '틀림'·'보류'를 누르면 청크의 경고와 근거가 사라졌다. → '틀림'은 확인된 오류, '보류'는 미해결로 남는다.
+        # '틀림'·'보류'를 눌러도 청크의 경고와 근거가 남는다: '틀림'은 확인된 오류, '보류'는 미해결.
         review = client.post("/api/live/reviews", json={"document_id": doc_id, "spot": checked["spots"][0]["id"], "status": "wrong",
                                                         "comment": "화면은 17 bar", "origin": "console"}).json()
         meta, wrong = chunk_71()
@@ -143,7 +143,7 @@ def test_visible_text_on_a_hidden_layer_page_keeps_its_own_layer(tmp_path):
     ("PRESSURE 17 bar", "17 bar", "unaligned"),                # 항목 대응을 정할 수 없음: 일치가 아니다
 ])
 def test_hidden_layer_and_picture_ocr_are_compared_as_item_value_unit(tmp_path, monkeypatch, hidden, ocr, expected):
-    """리뷰 재현: 숫자 모음만 비교해 A·B 값 맞바꿈과 bar → kPa가 '다름 0·같음 1'이었다."""
+    """숫자 모음만 비교하면 A·B 값 맞바꿈과 bar → kPa를 '같음'으로 놓친다."""
     fake = FakeOcr(lambda prompt, png: ocr)
     fake.env(monkeypatch, mode="region")
     try:

@@ -1,4 +1,4 @@
-"""벡터 DB(Milvus) 읽기 전용 탐색. 표준 라이브러리만 사용한다.
+"""벡터 DB(Milvus) 읽기 전용 탐색.
 
 설정은 호출할 때마다 환경변수(또는 프로젝트 루트 .env)에서 읽는다.
   MILVUS_URI        REST 주소(예: http://host:19530). 비우면 예시 데이터만 쓴다.
@@ -7,8 +7,7 @@
   MILVUS_TIMEOUT    요청 제한 시간(초, 기본 30)
   MILVUS_CA_BUNDLE  사내 인증서 묶음 경로(없으면 MODEL_CA_BUNDLE)
 
-Milvus RESTful API v2(POST {uri}/v2/vectordb/...) 중 목록·설명·통계·조회·검색만 호출한다.
-생성·삭제·삽입·로드·해제 요청은 보내지 않는다. 같은 인터페이스로 합성 예시 데이터(example)를 제공한다.
+Milvus RESTful API v2(POST {uri}/v2/vectordb/...) 중 목록·설명·통계·조회·검색만 호출한다. 같은 인터페이스로 합성 예시 데이터(example)를 제공한다.
 """
 from __future__ import annotations
 

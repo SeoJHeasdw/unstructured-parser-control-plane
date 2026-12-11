@@ -1,4 +1,4 @@
-/** 사용자가 이전 대화에서 알려준 초기 대상. 전체 범위를 제한하지 않는다. */
+/** 처음 받은 대상 형식. 다른 형식을 막지 않는다. */
 export const REPORTED_FORMAT_GROUPS = [
   {label:'문서 · 슬라이드', formats:['PDF','DOCX','DOCM','DOC','PPTX','PPT']},
   {label:'스프레드시트', formats:['XLSX','XLSM','XLS','CSV']},

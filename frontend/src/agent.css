@@ -1,4 +1,4 @@
-/* 에이전트 작업: 검수 요청·에이전트가 다룬 문서·묶음·호출 기록. 값은 ui/ui.css 토큰만 쓴다. */
+/* 에이전트 작업: 검수 요청·에이전트가 다룬 문서·묶음·호출 기록. */
 .ag-workspace { display: grid; gap: 14px; min-width: 0; color: var(--ink-1); }
 .ag-workspace code, .ag-code, .ag-chip, .ag-target, .ag-pre, .ag-kind { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .ag-workspace code { font-size: .92em; font-weight: 600; overflow-wrap: anywhere; }

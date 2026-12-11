@@ -68,7 +68,7 @@ def test_high_finding_outside_first_400_reaches_review(tmp_path, monkeypatch):
         checked = client.get(f"/api/live/documents/{doc_id}/verify").json()
         assert checked["spots_total"] == 441 and checked["summary"]["high"] == 1
         assert checked["rule_version"] == rule_key() and checked["qc_state"] == "done"
-        # 우선순위 순: 문서 끝(마지막 시트)의 높음 1곳이 첫 상세다. 예전에는 문서 순서 앞 400곳만 줘서 빠졌다.
+        # 우선순위 순: 문서 끝(마지막 시트)의 높음 1곳이 첫 상세다(문서 순서 앞 400곳만 주면 빠진다).
         first = checked["spots"][0]
         assert first["key"] == "S441" and first["severity"] == "high" and first["sheet"] == "S12"
         assert checked["top"][0] == "S441" and checked["top_spots"][0]["key"] == "S441"
@@ -269,7 +269,7 @@ def test_gate_orders_reviews_before_missing_evidence():
 
 
 def test_pipe_file_with_a_short_row_is_not_read_as_a_certain_single_column(tmp_path):
-    """리뷰 지적: '|' 구분 3열에서 한 행의 마지막 칸이 빠지면 '|'가 후보에서 탈락해 전체가 1열로 읽히고 통과 후보가 됐다."""
+    """'|' 구분 3열에서 한 행의 마지막 칸이 빠져도 '|'가 후보에서 탈락해 전체가 1열 통과 후보가 되지 않는다."""
     path = _csv(tmp_path, "장비|최소|최대\nP-1|20|30\nP-2|21\nP-3|22|32\n", name="pipe.csv")
     parsed, result = _check(tmp_path, path)
     assert parsed.evidence["delimiter"] == "," and parsed.evidence["width"] == 1
@@ -311,7 +311,7 @@ def test_gate_for_pipe_and_single_column_files_through_the_api(tmp_path):
 
 
 def _whitespace_and_pressure(tmp_path):
-    """리뷰 재현: 차이 201개 — 앞 200개는 '점검 완료'의 공백, 마지막은 압력 17 bar → 71 bar."""
+    """차이 201개 — 앞 200개는 '점검 완료'의 공백, 마지막은 압력 17 bar → 71 bar."""
     rows = ["항목,상태,값"] + [f"R{i},점검 완료,{i}" for i in range(200)] + ["압력,확인,17 bar"]
     path = _csv(tmp_path, "\n".join(rows) + "\n", name="w.csv")
     parsed, _ = _check(tmp_path, path)
@@ -377,7 +377,7 @@ def test_a_row_with_a_whitespace_change_and_a_value_change_gives_two_findings(tm
 
 
 def test_a_failed_reprocess_keeps_the_old_verdict_apart_from_current_counts(tmp_path):
-    """리뷰 재현: CP949 CSV를 정상 처리한 뒤 UTF-8을 지정해 재처리를 실패시키면 문서함·집계에 통과 후보로 남았다."""
+    """CP949 CSV를 정상 처리한 뒤 UTF-8을 지정해 재처리를 실패시키면 문서함·집계에 통과 후보로 남지 않는다."""
     with TestClient(create_app(Settings(runtime_dir=tmp_path / "runtime"))) as client:
         doc_id = client.post("/api/live/documents", files={"file": ("kr.csv", "항목,값\n압력,17\n".encode("cp949"))}).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process", json={"encoding": "cp949"})

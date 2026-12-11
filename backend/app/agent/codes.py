@@ -1,8 +1,7 @@
 """실패·경고의 짧은 코드.
 
 도구 결과와 콘솔 화면이 같은 코드로 부르고, 결과에는 코드마다 한 줄 설명(MEANINGS)을 함께 넣어 모델이 추측해 풀지 않게 한다.
-코드는 ASCII 소문자와 하이픈만 쓰고(사람이 옮겨 적을 때 한/영 전환이 없게) 서로 헷갈리지 않게 짓는다.
-표는 docs/AGENT_TOOLS.md와 같아야 한다(test_agent_tools가 대조).
+코드는 ASCII 소문자와 하이픈이다(사람이 옮겨 적을 때 한/영 전환이 없게).
 """
 import re
 
@@ -124,7 +123,7 @@ def verdict(status: str, warnings: list[tuple[str, str]] | None, error_code: str
     return {"failed": "fail", "unsupported": "unsup", "processing": "run", "uploaded": "new"}.get(status, status)
 
 
-# 모델이 짧은 코드를 추측해 잘못 풀지 않도록 도구 결과에 함께 넣는 한 줄 설명(사람용 코드표는 docs/AGENT_TOOLS.md).
+# 도구 결과에 코드와 함께 넣는 한 줄 설명
 MEANINGS = {
     # 실패
     "drm": "DRM 보호 문서라 파싱하지 않음. 해제본이 필요함",

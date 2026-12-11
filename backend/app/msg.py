@@ -1,4 +1,4 @@
-"""Outlook 메일(MSG, [MS-OXMSG]) 속성 읽기. 표준 라이브러리와 app.cfb만 쓴다. 파서와 원본 읽기가 함께 쓴다."""
+"""Outlook 메일(MSG, [MS-OXMSG]) 속성 읽기. 파서와 원본 읽기가 함께 쓴다."""
 from __future__ import annotations
 
 import codecs

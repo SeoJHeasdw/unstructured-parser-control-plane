@@ -18,7 +18,7 @@ from app.formats import IMAGE_FORMATS
 WORKBOOKS = frozenset({"XLSX", "XLSM"})
 PICTURE_FORMATS = frozenset({"PDF", "DOCX", "DOCM", "PPTX", "XLSX", "XLSM", *IMAGE_FORMATS})
 HTML_FORMATS = frozenset({"HTM", "HTML", "MHT", "MHTML"})
-# 결과 글자를 내는 모든 형식(파서 등록부의 형식을 모두 덮는지 tests/test_parse_policy.py가 대조한다)
+# 결과 글자를 내는 모든 형식
 TEXT_RESULT_FORMATS = frozenset({"PDF", "DOCX", "DOCM", "PPTX", "XLSX", "XLSM", "TXT", "CSV", "MD", "LOG", "EML", "MSG", "SVG", *HTML_FORMATS, *IMAGE_FORMATS})
 
 

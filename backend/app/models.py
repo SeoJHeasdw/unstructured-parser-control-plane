@@ -126,7 +126,7 @@ class StoredParseRun(ParseRun):
 
 class ProcessOptions(BaseModel):
     """파싱 옵션. 비우면 파싱 설정 화면에 저장한 값·.env·추천 기본값(app/parse_policy.py)을 쓴다.
-    텍스트·CSV의 원천 계약(구분자·인코딩)과 파싱 설정 항목(테스트가 parse_policy 목록과 대조한다)."""
+    텍스트·CSV의 원천 계약(구분자·인코딩)과 파싱 설정 항목."""
     csv_delimiter: Literal[",", ";", "\t", "|"] | None = None
     encoding: Literal["utf-8", "utf-8-sig", "cp949", "utf-16", "utf-16-le", "utf-16-be", "utf-32"] | None = None
     xlsx_hidden: Literal["exclude", "include"] | None = None

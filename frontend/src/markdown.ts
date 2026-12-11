@@ -34,7 +34,7 @@ export function headingOf(line: string): { level: number; text: string } | null 
   return { level: match[1].length, text: text.trim() };
 }
 const LIST = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
-/** Word 번호 매기기 형식이 만드는 번호 한 자리(서버 textnorm.LIST_NUMERAL과 같은 글, 시험이 대조). */
+/** Word 번호 매기기 형식이 만드는 번호 한 자리(서버 textnorm.LIST_NUMERAL과 같은 글). */
 export const LIST_NUMERAL = String.raw`\d{1,3}|[０-９]{1,3}|[IVXLCDMivxlcdm]{1,6}|[A-Za-z]|[가나다라마바사아자차카타파하ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ]`
   + String.raw`|(?:열|스물|서른|마흔|쉰|예순|일흔|여든|아흔)(?:하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉)?|하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉`
   + String.raw`|[영일이삼사오육칠팔구십백천만]{1,6}|[〇零一二三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]{1,6}|[甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌戍亥]`;

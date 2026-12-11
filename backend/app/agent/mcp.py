@@ -252,7 +252,7 @@ def handle(ops: Ops, message: dict, connection: _Connection | None = None) -> di
 def _answer(ops: Ops, message, connection: _Connection):
     if message is _Inbox.BAD:
         return _reply(None, error={"code": -32700, "message": "Parse error"})
-    if isinstance(message, list):  # 2025-03-26 이전 일괄 요청
+    if isinstance(message, list):  # MCP 2025-03-26 판까지의 JSON-RPC 일괄 요청
         responses = [r for r in (handle(ops, m, connection) for m in message if isinstance(m, dict)) if r]
         return responses or None
     if isinstance(message, dict) and "method" in message:

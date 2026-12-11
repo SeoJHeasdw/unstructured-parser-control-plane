@@ -1,4 +1,4 @@
-"""EML(인터넷 메일) 파서. 표준 라이브러리 email만 쓴다(새 의존성 없음).
+"""EML(인터넷 메일) 파서(표준 라이브러리 email).
 
 - 대표 본문: multipart/alternative는 HTML 본문(multipart/related 안 포함)에 텍스트 본문에 없는 글이 있으면 HTML을, 같은 글이면
   text/plain을 낸다(메일 프로그램은 HTML을 보여 준다. 같은 본문을 두 번 넣지 않는다).

@@ -1,19 +1,5 @@
-"""문서 OCR 모델 연결(OpenAI 호환 비전 API). 표준 라이브러리만 쓴다.
+"""문서 OCR 모델 연결(OpenAI 호환 비전 API). 설정은 화면 '모델 연결' 저장값 또는 .env의 OCR_*(.env.example)이다.
 
-OCR은 문서 OCR 모델만 쓴다. 라이브러리 OCR은 설치하지도 부르지도 않는다(tests/test_no_library_ocr.py).
-고객사에는 게이트웨이(vLLM 등)에 OCR 모델을 올려 달라고 요청한다. 이 Mac에서는 llama.cpp·Ollama로 시험한다.
-
-설정(.env 또는 화면 '모델 연결' 저장값):
-  OCR_BASE_URL, OCR_API_KEY, OCR_MODEL, OCR_LABEL
-  OCR_MODE           auto(기본): 모델 종류·모델 이름·이 PC의 레이아웃 모델 유무로 고른다(choose_method)
-                     region: Docling 레이아웃으로 영역을 나눠 영역마다 호출 — PaddleOCR-VL·GLM-OCR처럼 영역 단위 모델
-                     page: 쪽 전체를 한 번 호출 — Schift·Unlimited-OCR·DeepSeek-OCR처럼 쪽 단위 모델
-  OCR_KIND           document(기본): 문서 OCR 모델 / general: 범용 비전 모델(추론 끄기 요청, 받아쓰기 지시문, 더 긴 출력 한도)
-  OCR_TEXT_PROMPT    영역 글자 지시문(기본 'OCR:')
-  OCR_TABLE_PROMPT   표 영역 지시문(기본 'Table Recognition:')
-  OCR_PAGE_PROMPT    쪽 방식 지시문(기본 'document parsing.')
-  OCR_CONCURRENCY    한 문서 안에서 동시에 보내는 호출 수(기본 4, 1~16). 화면 '모델 연결 › OCR'에서 저장하면 그 값을 쓴다
-  OCR_TIMEOUT        호출 한 번의 시간 제한(초, 기본 180)
 모델 출력은 Markdown으로 맞춘다: OTSL·HTML 표 → Markdown 표, LaTeX 기호(\\(\\pm\\)) → 일반 기호, 반복 폭주 자르기.
 """
 from __future__ import annotations
@@ -454,7 +440,7 @@ _ORDINAL = re.compile(r"(?:st|nd|rd|th)", re.I)
 
 
 def scripts(text: str) -> str:
-    """모델 출력의 <sup>·<sub>를 태그를 지우기 전에 처리한다(파서 품질 검수 고도화 계획 §4.3).
+    """모델 출력의 <sup>·<sub>를 태그를 지우기 전에 처리한다.
     - 숫자·부호 첨자(m<sup>2</sup>, 10<sup>-3</sup>, CO<sub>2</sub>) → 유니코드 첨자(m², 10⁻³, CO₂). 지우면 단위·차수가 바뀐다.
     - 숫자 뒤 서수 접미사(10<sup>th</sup>) → 평문 10th(검색에 충분하고 뜻이 그대로).
     - 그 밖(각주 표시 <sup>a</sup> 등) → 태그를 남긴다. 앞 낱말에 붙여 'Assaya'처럼 만들지 않는다."""

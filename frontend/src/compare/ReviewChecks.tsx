@@ -196,7 +196,7 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
       if (current.review) {
         saved = await updateReview(current.review.id, comment !== undefined ? { comment } : { status });
       } else if (current.spot) {
-        // finding ID로 올린다: S번호는 규칙이 바뀌면 달라질 수 있다(예전 서버는 S번호).
+        // finding ID로 올린다: S번호는 규칙이 바뀌면 달라질 수 있다.
         const ref = current.spot.id ? { finding_id: current.spot.id } : { spot: current.spot.key };
         saved = await createReview({ document_id: doc.id, run_id: current.runId, ...ref, status, ...(comment ? { comment } : {}) });
       } else return;

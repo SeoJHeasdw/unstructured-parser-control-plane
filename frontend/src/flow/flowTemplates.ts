@@ -27,7 +27,7 @@ function flow(id: string, title: string, summary: string, nodes: FlowNode[], edg
   return { id, title, summary, direction, nodes: autoLayout(nodes, edges, direction), edges, builtIn: true };
 }
 
-/** 2026-11-10 사용자가 알려준 초기 19종의 기본 경로. 전체 형식을 제한하지 않는다. */
+/** 처음 받은 19개 형식의 기본 경로. 다른 형식을 막지 않는다. */
 const ROUTES: { flow: string; label: string; formats: string[] }[] = [
   { flow: 'pdf', label: 'PDF', formats: ['PDF'] },
   { flow: 'office', label: 'DOCX · PPTX · DOC …', formats: ['DOCX', 'DOCM', 'PPTX', 'DOC', 'PPT'] },

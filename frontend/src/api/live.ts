@@ -23,11 +23,11 @@ export type ParsePolicy = { key: PolicyKey; label: string; group: string; format
 export type SourcePreview =
  | { kind: 'text'; text: string; truncated: boolean }
  | { kind: 'sheet'; sheets: string[]; sheet: string; first_row: number; cell: string; columns: string[]; rows: string[][];
-     /** 숨긴 시트: {이름: 'hidden' | 'veryHidden'}. 예전 서버면 없다 */
+     /** 숨긴 시트: {이름: 'hidden' | 'veryHidden'} */
      hidden_sheets?: Record<string, string>;
-     /** 원본 열의 화면 폭(px, 숨긴 열은 펼쳤을 때의 폭)과 숨김. 열 너비를 읽지 못했거나 예전 서버면 없다 */
+     /** 원본 열의 화면 폭(px, 숨긴 열은 펼쳤을 때의 폭)과 숨김. 열 너비를 읽지 못했으면 없다 */
      widths?: number[] | null; hidden?: boolean[] | null;
-     /** 창 안 행의 숨김(직접 숨김·필터·그룹 접기). 예전 서버면 없다 */
+     /** 창 안 행의 숨김(직접 숨김·필터·그룹 접기) */
      hidden_rows?: boolean[] | null;
      /** 창 안 병합 범위: [창 안 행, 창 안 열, 행 수, 열 수, 원래 범위('A1:M1')]. 첫 칸이 창 밖이면 그 값이 창 안 첫 칸에 온다 */
      merges?: ([number, number, number, number] | [number, number, number, number, string])[];
@@ -35,9 +35,9 @@ export type SourcePreview =
      formulas?: [number, number, string, boolean][];
      /** Excel 한 칸 최대 글자 수(32,767자)를 넘어 앞부분만 보낸 칸: [창 안 행, 창 안 열, 원본 글자 수] */
      cut?: [number, number, number][];
-     /** 원본 칸 맞춤: [창 안 행, 창 안 열, 가로, 세로]. 가로 'left'·세로 기본값이 아닌 칸만. 예전 서버면 없다 */
+     /** 원본 칸 맞춤: [창 안 행, 창 안 열, 가로, 세로]. 가로 'left'·세로 기본값이 아닌 칸만 */
      align?: [number, number, SheetAlign | null, 'top' | 'middle' | 'bottom' | null][];
-     /** 아래는 Excel 화면 재현용(예전 서버면 없다). 창 안 행의 원본 높이(px, 숨긴 행은 펼쳤을 때 높이) */
+     /** 아래는 Excel 화면 재현용. 창 안 행의 원본 높이(px, 숨긴 행은 펼쳤을 때 높이) */
      heights?: number[] | null;
      /** 통합문서 기본 글꼴(pt)과 눈금선 표시 */
      font?: { name: string; size: number }; gridlines?: boolean;

@@ -1,6 +1,4 @@
-"""파싱 경고의 안정 코드. 경고를 내는 곳이 사람용 문구와 코드를 함께 만든다.
-문구를 고쳐도 API·작업 도구(MCP·CLI)가 받는 코드는 같다. 코드는 ASCII 소문자·숫자·하이픈이다(사람이 옮겨 적는다).
-코드 뜻과 사람용 표는 app/agent/codes.py의 MEANINGS와 docs/AGENT_TOOLS.md에 있다."""
+"""파싱 경고의 안정 코드. 경고를 내는 곳이 사람용 문구와 코드를 함께 만들어, 문구를 고쳐도 API·작업 도구가 받는 코드는 같다."""
 from __future__ import annotations
 
 # 충실도 점검(fidelity findings, severity=warning) 코드 → 경고 코드

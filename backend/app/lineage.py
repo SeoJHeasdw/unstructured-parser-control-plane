@@ -10,8 +10,6 @@
   표시끼리 어긋나거나 순서를 정할 표시가 없으면 '판단 보류'로 둔다.
 - 참조 연결: 구조 분석이 찾은 링크·문서번호 후보를 다른 문서(압축·첨부 안의 파일 포함)와 맞춘다.
   상태는 linked(연결됨) · outdated(구버전 참조) · missing(대상 미발견) · ambiguous(후보 여러 개) · external(외부 주소).
-
-입력을 바꾸지 않고 표준 라이브러리만 쓴다. 파일을 열거나 분석·파싱을 실행하지 않는다.
 """
 from dataclasses import dataclass, field
 from datetime import datetime, timezone

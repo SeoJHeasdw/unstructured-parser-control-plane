@@ -1,11 +1,8 @@
-"""이미지 파일과 문서 속 그림의 글자를 문서 OCR 모델로 읽는다.
+"""이미지 파일과 문서 속 그림의 글자를 문서 OCR 모델(app.ocr_model)로 읽는다. 연결이 없으면 parser_unavailable.
 
-OCR은 문서 OCR 모델만 쓴다. 라이브러리 OCR은 설치하지도 부르지도 않는다(tests/test_no_library_ocr.py).
-- 모델 연결: app.ocr_model(OpenAI 호환 비전 API, 고객사 게이트웨이). 연결이 없으면 parser_unavailable.
 - region 방식: 이미 설치된 Docling 레이아웃 모델로 영역(문단·제목·표·그림)을 나눠 영역마다 호출한다.
   Docling이나 레이아웃 모델이 없으면 그림 전체를 한 번 호출한다.
 - page 방식: 그림(쪽) 전체를 한 번 호출한다(레이아웃까지 내는 쪽 단위 모델).
-OCR 결과는 모델이 읽은 것이므로 항상 원본 대조가 필요하다는 경고를 남긴다(품질을 부풀리지 않는다).
 """
 from __future__ import annotations
 

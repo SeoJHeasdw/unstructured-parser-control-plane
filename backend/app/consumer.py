@@ -2,7 +2,7 @@
 
 원본 파일 하나를 콘솔과 같은 조건으로 변환하고 자동 대조한다. 접수할 때처럼 파싱 설정을 정하고(run_plan), 콘솔 작업자와 같은
 엔진(parsing)으로 파싱해 결과를 콘솔이 저장·읽는 방식대로 다룬 뒤, 콘솔 원장과 같은 규칙(verify)으로 대조한다.
-SQLite·웹 계층을 쓰지 않는다. 필드와 QC 상태의 뜻은 API·데이터 계약 '소비자 계약'에 있고 tests/test_consumer_contract.py가 고정한다.
+SQLite·웹 계층 없이 돈다.
 """
 from __future__ import annotations
 

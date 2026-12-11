@@ -59,7 +59,7 @@ def parser_catalog(request: Request):
         "pdf_models_ready": not missing,
         "pdf_missing_files": missing,
         "ocr_enabled": settings.ocr_enabled,
-        # 설정 여부만 본다(호출하지 않음). 라이브러리 OCR은 쓰지 않는다.
+        # 설정 여부만 본다(호출하지 않음)
         "ocr_models_found": ocr.configured,
         "ocr_model": {key: value for key, value in ocr.public().items() if key in ("label", "model_id", "configured")}
         | {"mode": choose_method(ocr, layout_ready(settings)).mode},

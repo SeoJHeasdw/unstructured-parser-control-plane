@@ -9,12 +9,12 @@ setup  backend/.venv, Python 패키지, 화면 빌드, .env, 자체 점검. 네�
        끝나면 backend/.venv/docops-setup.json에 모드와 설치 기준(잠금 파일 지문)을 남기고,
        설치되지 않은 것(주의)과 일부러 넣지 않은 것(안내)을 마지막 요약에 다시 보여 준다.
        화면을 빌드하면 frontend/dist/docops-build.json에 그 빌드를 만든 화면 소스의 파일별 지문을 남긴다.
-       기록이 없거나 지금 소스와 다른 빌드(예: 이전 실행기가 남긴 것)는 쓰지 않고 다시 빌드한다.
+       기록이 없거나 지금 소스와 다른 빌드는 다시 빌드한다.
 run    그 기록들과 지금 코드가 맞는지만 확인하고 서버를 띄운다. 설치하지 않고 네트워크도 쓰지 않는다.
 reset  데이터 폴더의 문서·파싱 결과·검수 요청·에이전트 작업 이력을 지운다(RESET_ITEMS). 콘솔이 꺼져 있어야 하고,
        지울 목록을 보여 준 뒤 yes 를 받아야 지운다. 설치, .env, 모델 연결 설정(settings/), 원래 문서 폴더는 남긴다.
 
-Windows·macOS·Linux 공통이고 Python 3.9 이상에서 돈다. 표준 라이브러리만 쓴다.
+Windows·macOS·Linux 공통이고 Python 3.9 이상에서 돈다. 가상환경을 만들기 전에 돌므로 표준 라이브러리만 쓴다.
 """
 from __future__ import annotations
 
@@ -336,11 +336,7 @@ def npm_command():
 
 
 def ensure_frontend(offline):
-    """frontend/dist를 지금 화면 소스로 만든 빌드로 맞춘다. 빌드 기록이 지금 소스와 같으면 다시 빌드하지 않는다.
-
-    빌드가 있다는 것만으로 쓰지 않는다. 예전 실행기는 dist가 있으면 빌드를 건너뛰어,
-    코드를 덮어쓴 고객사 PC에서 옛 화면이 그대로 떴다(2026-11-25).
-    """
+    """frontend/dist를 지금 화면 소스로 만든 빌드로 맞춘다. 빌드 기록이 지금 소스와 같을 때만 다시 빌드하지 않는다."""
     custom = os.environ.get("DOCOPS_STATIC_DIR")
     if custom:
         if not frontend_ready(Path(custom).resolve()):

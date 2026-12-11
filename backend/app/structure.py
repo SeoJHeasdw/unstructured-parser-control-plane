@@ -339,7 +339,7 @@ def _ooxml(node: dict, archive: zipfile.ZipFile, names: set, depth: int, budget:
 
 
 def _macros(node: dict, archive: zipfile.ZipFile, budget: Budget) -> None:
-    """VBA 모듈 목록과 매크로 코드 속 경로·URL·문서번호 후보. 매크로는 실행하지 않는다."""
+    """VBA 모듈 목록과 매크로 코드 속 경로·URL·문서번호 후보."""
     try:
         project = from_package(archive)
     except (VbaError, zipfile.BadZipFile, OSError, KeyError, ValueError):

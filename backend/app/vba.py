@@ -1,6 +1,6 @@
-"""매크로 사용 Office 문서(XLSM·DOCM·PPTM)의 VBA 프로젝트(vbaProject.bin)를 [MS-OVBA]대로 읽는다. 매크로는 실행하지 않는다.
+"""매크로 사용 Office 문서(XLSM·DOCM·PPTM)의 VBA 프로젝트(vbaProject.bin)를 [MS-OVBA]대로 읽는다.
 
-p-code만 남기고 소스를 지운 프로젝트(VBA stomping)는 소스가 없는 모듈로 보인다. 표준 라이브러리만 쓴다.
+p-code만 남기고 소스를 지운 프로젝트(VBA stomping)는 소스가 없는 모듈로 보인다.
 """
 import codecs
 from dataclasses import dataclass, field

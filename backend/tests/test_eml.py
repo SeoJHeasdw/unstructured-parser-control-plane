@@ -120,7 +120,7 @@ def _dashboard_mail(with_plain: bool) -> bytes:
 
 
 def test_pictures_in_the_html_alternative_are_listed_even_when_plain_text_is_shown(tmp_path):
-    """리뷰 재현: 글 본문 대체 표현을 더하자 HTML 쪽 그림이 '그림 0개·경고 없음'이 됐다."""
+    """글 본문 대체 표현이 있어도 HTML 쪽 그림을 '그림 0개·경고 없음'으로 잃지 않는다."""
     settings = Settings(runtime_dir=tmp_path / "rt")
     results = {}
     for with_plain in (False, True):

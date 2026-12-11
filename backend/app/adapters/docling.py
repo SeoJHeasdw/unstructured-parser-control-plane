@@ -308,8 +308,7 @@ class DoclingAdapter:
         return result
 
     def _pdf(self):
-        """PDF 글자 층·레이아웃·표만 읽는다. Docling 안의 OCR(라이브러리 OCR)은 켜지 않는다(tests/test_no_library_ocr.py).
-        글자 층이 없는 쪽은 parse()에서 OCR 모델로 따로 읽는다."""
+        """PDF 글자 층·레이아웃·표. 글자 층이 없는 쪽은 parse()에서 OCR 모델로 따로 읽는다."""
         from docling.datamodel.base_models import InputFormat
         from docling.datamodel.pipeline_options import PdfPipelineOptions
         from docling.document_converter import DocumentConverter, PdfFormatOption

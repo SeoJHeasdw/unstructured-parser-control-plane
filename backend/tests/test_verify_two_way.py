@@ -102,7 +102,7 @@ def test_a_hidden_draft_slide_is_not_compared_with_the_visible_slide_it_resemble
 # ---------------------------------------------------------------- 한 줄 대조·심각도
 
 def test_a_changed_unit_is_not_hidden_by_the_same_unit_on_the_next_row():
-    """다음 행에도 '°C'가 있으면 예전에는 앞뒤 줄 낱말과 맞춰 'C → F'를 놓쳤다. 숫자 뒤 단위가 바뀌면 높음."""
+    """다음 행에도 '°C'가 있어도 앞뒤 줄 낱말과 맞춰 'C → F'를 놓치지 않는다. 숫자 뒤 단위가 바뀌면 높음."""
     rows = [["온도 기록계", "±0.4 °C", "계측실"], ["초저온 냉동고", "±1.0 °C", "교정연구소"], ["항온 배양기", "±0.5 °C", "계측실"]]
     source = SourceText("DOCX", "test", [_unit("body", "본문", [_row(*row, ref=f"표 1 · {i}행") for i, row in enumerate(rows, 1)])])
     lines = ["| " + " | ".join(row) + " |" for row in rows]

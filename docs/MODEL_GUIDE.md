@@ -107,7 +107,7 @@ Mac(Apple M4 Max, 36GB). 콘솔의 실제 파싱 경로 그대로 처리했다. 
 
 | 후보 | 차원 · 최대 입력 | 상태 |
 |---|---|---|
-| Qwen3-Embedding-4B | 2560 · 32K 토큰 | 1순위 후보(제안, [결정과 미결 사항](DECISIONS.md) §4) |
+| Qwen3-Embedding-4B | 2560 · 32K 토큰 | 1순위 후보(제안, [결정과 미결 사항](DECISIONS.md) §5) |
 | Harrier-OSS-v1 0.6B | 1024 · 32K 토큰 | 경량 대안 |
 | BAAI/bge-m3 | 1024 · 8K 토큰 | 비교용 |
 | slate · granite 임베딩 | 384~768 · 512 토큰 | 사용 의무가 없으면 제외하는 방향 |

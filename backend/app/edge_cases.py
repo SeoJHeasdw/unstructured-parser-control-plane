@@ -1,8 +1,7 @@
 """엣지 케이스 목록: 파서가 흔히 틀리는 문서 함정과 이 콘솔의 처리. 화면(문서 처리 › 엣지 케이스)이 이 목록을 그대로 그린다.
 
 처리 방식(kind): rule 답이 하나라 늘 같은 처리 · setting 문서마다 답이 갈려 파싱 설정(app/parse_policy.py)으로 고름 ·
-person 자동으로 확정할 수 없어 사람 확인으로 보냄. tests(backend/tests의 파일::함수)·samples(저장소의 합성 표본)·policy는
-tests/test_edge_case_catalog.py가 실제로 있는지 대조한다.
+person 자동으로 확정할 수 없어 사람 확인으로 보냄.
 """
 from __future__ import annotations
 

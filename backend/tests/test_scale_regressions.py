@@ -53,7 +53,7 @@ def test_truncated_text_compares_only_the_read_range(tmp_path, small_source_limi
     source = read_source(path, "TXT", settings, None)
     assert source.truncated
     assert verify(source, markdown, [], parsed.parser, "TXT", parsed.evidence)["spots_total"] == 0   # 예전: extra_number 수만 곳
-    # 뒤쪽(읽지 않은 범위)의 '330.0'·'630.0'에 같은 '30.0'이 있어도 앞의 바뀐 값을 놓치지 않는다(예전에는 '다른 곳에 있음'으로 넘어감)
+    # 뒤쪽(읽지 않은 범위)의 '330.0'·'630.0'에 같은 '30.0'이 있어도 앞의 바뀐 값을 '다른 곳에 있음'으로 넘기지 않는다
     changed = markdown.replace("\n100번째 줄: 압력 30.0", "\n100번째 줄: 압력 30.9")
     spots = verify(source, changed, [], parsed.parser, "TXT", parsed.evidence)["spots"]
     assert [(s["kind"], s["severity"]) for s in spots] == [("changed", "high")]

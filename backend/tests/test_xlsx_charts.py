@@ -1,4 +1,4 @@
-"""통합문서 네이티브 차트: 저장된 표시값(numCache)과 원본 셀 대조(파서 품질 검수 고도화 계획 §2.4). 합성 XLSX만 쓴다."""
+"""통합문서 네이티브 차트: 저장된 표시값(numCache)과 원본 셀 대조. 합성 XLSX만 쓴다."""
 import io
 import zipfile
 
@@ -139,7 +139,7 @@ def _chart_unit(result):
 
 
 def test_swapped_categories_with_unchanged_values_are_a_conflict(tmp_path):
-    """리뷰 재현: 원본 셀 LOT-1·LOT-2와 차트에 저장된 범주 이름을 반대로 두고 수치는 그대로면 '계열 일치'였다."""
+    """원본 셀 LOT-1·LOT-2와 차트에 저장된 범주 이름을 반대로 두고 수치는 그대로면 '계열 일치'가 아니다."""
     same = _lot_workbook(tmp_path, "same.xlsx", [["LOT-1", 10], ["LOT-2", 20]], ["LOT-1", "LOT-2"], [10, 20])
     assert _chart_unit(same)["state"] == "checked" and not [s for s in same["spots"] if s["kind"] == "chart_conflict"]
     swapped = _lot_workbook(tmp_path, "swap.xlsx", [["LOT-1", 10], ["LOT-2", 20]], ["LOT-2", "LOT-1"], [10, 20])
@@ -150,7 +150,7 @@ def test_swapped_categories_with_unchanged_values_are_a_conflict(tmp_path):
 
 
 def test_a_point_only_in_the_chart_cache_is_a_conflict(tmp_path):
-    """리뷰 재현: 참조 셀은 2개인데 차트 캐시에만 세 번째 값 7001이 있으면 '검사 완료'였다."""
+    """참조 셀은 2개인데 차트 캐시에만 세 번째 값 7001이 있으면 '검사 완료'가 아니다."""
     result = _lot_workbook(tmp_path, "extra.xlsx", [["LOT-1", 10], ["LOT-2", 20]], ["LOT-1", "LOT-2"], [10, 20, 7001])
     spot = next(s for s in result["spots"] if s["kind"] == "chart_conflict")
     assert "참조 셀 2개, 차트에 저장된 점 3개" in spot["message"] and "3번째 7001" in spot["message"] and spot["result_hit"] == "7001"
@@ -158,7 +158,7 @@ def test_a_point_only_in_the_chart_cache_is_a_conflict(tmp_path):
 
 
 def test_more_points_than_the_cap_is_a_partial_check_not_done(tmp_path):
-    """리뷰 재현: 2,001개 점 중 마지막 값만 틀린 차트가 '검사 완료'였다. 앞 2,000개만 대조했으면 부분 검증이다."""
+    """2,001개 점 중 마지막 값만 틀린 차트: 앞 2,000개만 대조했으면 '검사 완료'가 아니라 부분 검증이다."""
     rows = [[f"LOT-{i}", i] for i in range(1, 2002)]
     values = [i for i in range(1, 2001)] + [9999]
     result = _lot_workbook(tmp_path, "big.xlsx", rows, [r[0] for r in rows], values)

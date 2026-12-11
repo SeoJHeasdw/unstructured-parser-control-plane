@@ -1,4 +1,4 @@
-"""대조 규칙이 바뀐 뒤 기존 실행 다시 대조(리뷰 지적 2). 합성 PDF·임시 저장소만 쓴다.
+"""대조 규칙이 바뀐 뒤 기존 실행 다시 대조. 합성 PDF·임시 저장소만 쓴다.
 
 첫 커밋(f7f7ebb)의 DB를 두 번째 커밋 코드로 열면 같은 규칙 이름의 원장이 그대로 쓰여 숨은 층 PDF의 의심점이 0이었다.
 이 테스트는 그 상태(이전 규칙 원장: 의심점 0 + 검수자 판정)를 DB에 만들고, 다시 시작했을 때 재업로드 없이 다시 대조되는지 본다."""
@@ -115,7 +115,7 @@ def test_comment_and_docstring_edits_do_not_trigger_reverification():
 
 def test_a_correct_verdict_still_counts_after_the_rule_key_changes(tmp_path, monkeypatch):
     """규칙 키가 코드 지문이라 코드만 바뀌어도 키가 달라진다. 같은 의심점(finding ID)에 남긴 '맞음'은 목록·집계에서도
-    해결로 세어야 한다(판정 상태 gate와 같은 기준). 예전에는 검수 요청을 만든 때의 키로 걸러 목록만 '검수 필요'가 됐다."""
+    해결로 세어야 한다(판정 상태 gate와 같은 기준). 검수 요청을 만든 때의 키로 거르면 목록만 '검수 필요'가 된다."""
     runtime = tmp_path / "runtime"
     with TestClient(create_app(Settings(runtime_dir=runtime))) as client:
         doc_id = client.post("/api/live/documents", files={"file": ("a.txt", "교정 주기 12개월\n".encode())}).json()["id"]

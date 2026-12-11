@@ -519,9 +519,9 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 .source-place .evidence-link { min-height: 24px; margin: 0; padding-inline: 6px; font-size: 12px; font-weight: 650; text-decoration: none; }
 .source-place .evidence-link:hover { text-decoration: underline; }
 
-/* ---------- 원문 대조: 화면 채우기(2026-11-26) ----------
+/* ---------- 원문 대조: 화면 채우기 ----------
  * 문서 상세의 원문 대조는 머리 아래 남은 높이를 다 쓰고, 원본·추출 결과 칸이 각각 안에서 스크롤한다.
- * 두 칸 사이 손잡이로 폭을 바꾼다(끌기, ←·→, Enter는 반반). 작은 화면은 예전처럼 칸을 바꿔 보고 쪽이 스크롤한다. */
+ * 두 칸 사이 손잡이로 폭을 바꾼다(끌기, ←·→, Enter는 반반). 작은 화면은 칸을 바꿔 보고 쪽이 스크롤한다. */
 .compare-space.is-live-review { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; gap: 0; }
 .compare-space.is-live-review > .review-desk { width: 100%; }
 .review-head { display: flex; align-items: center; gap: 4px 10px; min-width: 0; margin-right: auto; }
