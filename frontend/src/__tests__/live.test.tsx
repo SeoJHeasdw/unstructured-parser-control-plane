@@ -140,7 +140,6 @@ describe('실제 문서 로컬 작업 공간',()=>{
     let uploadCount = 0;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
-      if (path === '/api/data') return jsonResponse({ asOf: '', documents: [], relations: [], activity: [] });
       if (path.split('?')[0] === url) return init?.method === 'POST' ? (++uploadCount === 1 ? firstUpload : jsonResponse(second, 201)) : jsonResponse({ documents: [] });
       if (path === `${url}/${second.id}`) return jsonResponse(second);
       return jsonResponse({}, 404);
@@ -150,7 +149,7 @@ describe('실제 문서 로컬 작업 공간',()=>{
     await screen.findByText('업로드된 문서가 없습니다');
     await user.upload(screen.getByLabelText('로컬에 업로드할 파일 선택'), [new File(['첫 파일'], uploaded.name), new File(['둘째 파일'], second.name)]);
     const nav = within(screen.getByRole('navigation', {name:'업무 메뉴'}));
-    await user.click(nav.getByRole('link', { name: '분석 도구' }));
+    await user.click(nav.getByRole('link', { name: '검색 평가' }));
     expect(screen.getByRole('link', { name: '파일 저장 중' })).toBeTruthy();
     await act(async () => { resolveUpload(jsonResponse(uploaded, 201)); });
     await user.click(nav.getByRole('link', { name: '문서함' }));
@@ -328,49 +327,6 @@ describe('실제 문서 로컬 작업 공간',()=>{
   });
 });
 
-
-describe('Mock 데이터와 실제 파일 작업의 독립성',()=>{
-  it('Mock 조회가 실패해도 실제 문서를 조회하고, 재시도 후 열린 탭을 유지한다',async()=>{
-    let mockAttempts=0;
-    const mockDoc={id:'M-1',name:'가상.pdf',source:'예시 원천',format:'PDF',size:'1 KB',updated:'오늘',status:'처리 완료',stage:'인덱스 반영',parser:'Docling',ocr:false,note:'예시',pages:1,refs:0,text:'예시',compare:'예시'};
-    const fetchMock=vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
-      const path=String(input);const method=init?.method||'GET';
-      if(path==='/api/data'&&method==='GET'){
-        mockAttempts++;
-        return mockAttempts===1?jsonResponse({detail:'Mock 조회 실패'},503):jsonResponse({asOf:'예시 시각',documents:[mockDoc],relations:[],activity:[]});
-      }
-      if(path.split('?')[0]===url&&method==='GET')return jsonResponse({documents:[uploaded]});
-      throw new Error(`예상하지 못한 호출 ${method} ${path}`);
-    });
-    vi.stubGlobal('fetch',fetchMock);const user=userEvent.setup();render(<App/>);
-    await screen.findByText(uploaded.name);
-    expect(mockAttempts).toBe(0);
-    const nav = within(screen.getByRole('navigation', {name:'업무 메뉴'}));
-    await user.click(nav.getByRole('link', {name:'예시 둘러보기'}));
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('예시 데이터를 불러오지 못했습니다'));
-    await user.click(screen.getByRole('button', {name:'다시 시도'}));
-    await screen.findByRole('heading', {name:'확인이 필요한 문서'});
-    await user.click(nav.getByRole('link', {name:'문서함'}));
-    expect(screen.getByText(uploaded.name)).toBeTruthy();
-    expect(mockAttempts).toBe(2);
-    expect(fetchMock.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
-  });
-  it('Mock 응답을 기다리는 동안에도 실제 파일 처리 화면을 사용할 수 있다',async()=>{
-    const neverResolved=new Promise<Response>(()=>{});
-    const fetchMock=vi.fn((input:RequestInfo|URL):Promise<Response>=>{
-      if(String(input)==='/api/data')return neverResolved;
-      if(String(input).split('?')[0]===url)return Promise.resolve(jsonResponse({documents:[uploaded]}));
-      return Promise.reject(new Error('예상하지 못한 호출'));
-    });
-    vi.stubGlobal('fetch',fetchMock);const user=userEvent.setup();render(<App/>);
-    const nav = within(screen.getByRole('navigation', {name:'업무 메뉴'}));
-    await user.click(nav.getByRole('link',{name:'예시 둘러보기'}));
-    await screen.findByText('예시 데이터를 불러오는 중입니다.');
-    await user.click(nav.getByRole('link',{name:'문서함'}));
-    expect(await within(document.querySelector('.live-list') as HTMLElement).findByText(uploaded.name)).toBeTruthy();
-    expect(fetchMock.mock.calls.some(([path])=>String(path).split('?')[0]===url)).toBe(true);
-  });
-});
 
 describe('비동기 처리 알림',()=>{
   it.each([

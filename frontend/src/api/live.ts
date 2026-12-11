@@ -365,7 +365,6 @@ export type StructLink = { kind: string; target: string; location: string; evide
 export type StructNode = { name: string; ext: string; size: number; kind: string; location: string; detected: string | null; flags: string[]; stats: Record<string, unknown>; links: StructLink[]; children: StructNode[]; hash: string | null; duplicate_of: string | null };
 export type StructSummary = { documents: number; derived: number; max_depth: number; links: number; by_child_kind: Record<string, number>; by_link_kind: Record<string, number>; flags: Record<string, number>; detected: Record<string, number> };
 export type LiveStructure = { id: string; name: string; format: string; inspected_at: string; root: StructNode; summary: StructSummary };
-export type StructureOverview = { documents_total: number; inspected: number; documents: number; derived: number; max_depth: number; links: number; with_children: number; with_links: number; expansion: number | null; by_child_kind: Record<string, number>; by_link_kind: Record<string, number>; flags: Record<string, number> };
 
 export async function inspectLiveDocument(id:string):Promise<LiveStructure> {
  return readResponse<LiveStructure>(await fetch(`${documentUrl(id)}/structure`,{method:'POST'}));
@@ -374,9 +373,6 @@ export async function getLiveStructure(id:string, signal?:AbortSignal):Promise<L
  const response = await fetch(`${documentUrl(id)}/structure`,{signal});
  if (response.status === 409) return null;
  return readResponse<LiveStructure>(response);
-}
-export async function getStructureOverview():Promise<StructureOverview> {
- return readResponse<StructureOverview>(await fetch('/api/live/structure-summary'));
 }
 
 export type ImportRoot = { index: number; path: string; name: string };

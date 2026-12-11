@@ -5,12 +5,11 @@
 ## 1. 경계와 용어
 
 - 프론트엔드 개발 서버는 기본 `http://127.0.0.1:5173`이고 `/api`를 로컬 FastAPI의 `http://127.0.0.1:8000`으로 프록시한다. 직접 호출할 때 주소만 다르고 경로는 아래와 같다.
-- **Mock 경로:** `GET /api/data`의 고정 예시 데이터로 대시보드·문서 탐색·파이프라인 시뮬레이션·관계도를 표현한다. Mock 파일 선택은 브라우저 메모리에 파일명·크기·확장자만 추가한다. 파일 내용은 서버로 보내지 않는다. 화면의 Mock `status`, 파서명, 관계와 시각화 설정은 실제 처리 상태가 아니다.
-- **실제 로컬 경로:** `POST /api/live/documents`로 선택한 파일 바이트가 서버로 전송되어 로컬에 저장된다. 파싱은 업로드와 별개인 `POST .../{id}/process` 요청을 받은 후에만 시작된다. 실제 문서 목록·결과는 Mock 목록이나 Mock 대시보드에 자동 반영되지 않는다.
+- **실제 로컬 경로:** `POST /api/live/documents`로 선택한 파일 바이트가 서버로 전송되어 로컬에 저장된다. 파싱은 업로드와 별개인 `POST .../{id}/process` 요청을 받은 후에만 시작된다. 예시 데이터 API(`GET /api/data`)와 예시 계보는 2026-12-11에 지웠다. 남은 예시는 청킹 비교의 합성 원문(`/api/retrieval/sample*`)과 Milvus 미연결 때의 벡터 DB 예시(`/api/vectordb/example/*`)다.
 - **허용 폴더 경로(2026-11-25):** `POST /api/live/import`는 파일 바이트를 받지 않는다. 화면은 허용 폴더 기준 상대 경로만 보내고, 서버가 그 파일을 직접 읽어 업로드와 같은 규칙으로 저장한다. 브라우저 파일 첨부·전송이 보안 프로그램으로 막힌 PC용이다. 허용 폴더는 `DOCOPS_AGENT_ROOTS`(작업 도구와 같은 이름, 서버는 `.env`·환경 변수에서 읽음)로만 정하고 API로 바꿀 수 없다. 비우면 저장소의 `samples/`. 저장만 하고 파싱은 시작하지 않는다.
 - 다음 표의 **문서**는 실제 로컬 경로의 `LiveDocument`다. 파일에서 확인한 확장자에 따른 처리 후보일 뿐, 파일 내용·품질·문서 업무 분류가 검증됐다는 뜻은 아니다.
 - 런타임은 단일 로컬 서버·단일 사용자용 실험 구성이다. 접근 제어, 다중 사용자·원천 연동·영속 작업 큐·검색 인덱스·게이트웨이 API는 현재 구현 범위가 아니다.
-- **검색 준비 경로(2026-11-17 추가):** `/api/retrieval`(청킹 벤치·임베딩 평가)과 `/api/vectordb`(Milvus 조회)는 측정·확인용이다. 색인을 만들거나 Milvus에 쓰지 않는다. 임베딩 모델 호출은 사용자가 토큰 측정이나 평가 실행을 누를 때만 나가고, Milvus에는 연결이 설정돼 있을 때 조회 요청만 보낸다. 문서 계보(`/api/lineage`)는 저장된 구조 분석 결과로 계산만 한다.
+- **검색 준비 경로(2026-11-17 추가):** `/api/retrieval`(청킹 벤치·임베딩 평가)과 `/api/vectordb`(Milvus 조회)는 측정·확인용이다. 색인을 만들거나 Milvus에 쓰지 않는다. 임베딩 모델 호출은 사용자가 토큰 측정이나 평가 실행을 누를 때만 나가고, Milvus에는 연결이 설정돼 있을 때 조회 요청만 보낸다. 문서 계보(`/api/lineage`)는 업로드 목록과 저장된 구조 분석 결과로 계산만 한다(화면은 지웠고, 판·중복 관계를 보일 때 쓴다).
 
 - **저장소 표식(2026-11-24):** 모든 응답에 `x-docops-runtime` 헤더가 붙는다. 값은 서버 저장소 경로(`DOCOPS_RUNTIME_DIR`)의 정규화 경로 SHA-256이다. 실행기(`launch_local.py`)와 작업 에이전트 도구가 포트를 찾을 때 같은 저장소의 서버인지 비교한다. 이전에는 `run.sh` 실행기만 붙였다. 작업 에이전트 도구(MCP·CLI)는 이 API를 그대로 부르는 클라이언트이며 새 엔드포인트는 없다([작업 에이전트 도구](AGENT_TOOLS.md)).
 
@@ -19,7 +18,6 @@
 | 요청 | 입력 / 효과 | 성공 | 주요 오류 |
 |---|---|---:|---|
 | `GET /api/health` | API 기능 제공 상태 | `200` | 해당 응답은 고정값으로, Docling 설치·모델 또는 실제 문서의 파싱 성공을 확인하지 않음 |
-| `GET /api/data` | `mock-data/data.json` 전체 | `200` | 예시 파일을 읽지 못하면 서버 오류 가능 |
 | `GET /api/live/edge-cases` (2026-12-09) | 엣지 케이스 목록(`app/edge_cases.py`) `{cases:[{id, group, title, trap, failure, handling, kind: rule\|setting\|person, check, tests:["파일::함수"], samples:[저장소 경로], policy: null \| {key, label, default, value, choices}}], groups, kinds}`. `policy.value`는 지금 파싱 설정 값. 읽기 전용 | `200` | — |
 | `GET /api/live/parse-settings`, `PUT /api/live/parse-settings` (2026-12-08) | 파싱 설정 항목 목록 `{policies:[{key, label, group, formats, choices:[{value, label}], default, reason, value, origin: saved\|env\|default, checked_by_source}]}`. `PUT` 바디 `{values: {항목: 값 \| null}}`(null은 저장값 지우기). 저장은 `<runtime>/settings/parsing.json`(reset이 남김). 새 파싱부터 쓰이고 이미 만든 결과는 다시 파싱해야 바뀐다. 항목과 뜻은 §11 '파싱 설정' | `200` 갱신된 목록 | `422` 모르는 항목·값 |
 | `GET /api/live/parsers` | `routes`는 지금 실제로 쓰는 확장자 → 파서 ID 매핑(이미지는 `ocr-model`). PDF는 필수 모델 파일이 갖춰지면 `docling`, 아니면 `pdf-text`(2026-11-25). `docling_installed`, `pdf_model_directory`는 패키지·폴더 확인값. `pdf_models_ready`는 필수 레이아웃·표 파일 5개가 존재하고 0바이트보다 큰지 확인한 값이며, `pdf_missing_files`는 누락·빈 파일의 모델 폴더 기준 상대 경로 목록. `ocr_models_found`는 OCR 모델 연결이 **설정됐는지**(2026-11-24부터, 호출해 보지 않음), `ocr_model`은 `{label, model_id, mode, configured}`(`mode`는 지금 쓰는 방식 `region`·`page`). 조회는 모델 로딩·호출이나 파싱을 실행하지 않는다. | `200` | |
@@ -56,7 +54,7 @@
 | `POST /api/live/reviews` (2026-11-26) | 검수 요청 만들기 `ReviewCreate`. 작업 에이전트(`origin: agent`, 기본)는 `flag` 도구로, 화면(`origin: console`)은 원문 대조의 자동 대조 지점에 판정을 누를 때 만든다. `spot`(S번호 또는 finding ID)이나 `finding_id`를 주면 서버가 그 실행의 **원장 전체**에서 지점을 찾아(화면이 받은 한 쪽 밖도 된다) 위치·원본/결과 글자·종류·심각도와 기본 `note`, `finding_id`·`rule_version`을 채우고, **같은 문서·실행·finding ID는 하나만** 둔다(기존 것을 `created:false`로 돌려줌. finding ID가 없던 예전 요청은 S번호로). `run_id`를 생략하면 최신 성공 실행. 지점이 없으면 `note`가 필요하다 | `201`, `Review + {created}` | `404` 문서·실행 없음, `409` note 없음·없는 지점·성공 결과 없음, `422` 형식 오류 |
 | `PATCH /api/live/reviews/{n}` (2026-11-26) | 사람의 판정과 메모 `{status?, comment?}`. 상태를 바꾸면 `decided_at`을 남기고, `open`으로 되돌리면 지운다 | `200`, `Review` | `400` 바꿀 값 없음, `404` 없는 번호 |
 | `GET /api/agent/activity?limit=` (2026-11-24, 2026-11-26·2026-11-30 바뀜) | 작업 에이전트(MCP·CLI)의 묶음·호출 기록과 **에이전트가 다룬 문서**. `runtime/agent/`와 문서·검수 요청을 읽기만 한다. 묶음·호출의 문서는 `seq`(D번호)로 준다. `documents`: 묶음·도구 호출·에이전트 검수 요청에 나온 문서 `{id, seq, name, format, status, error_code, updated_at, last_agent_at, last_action, waiting_batch, batches, calls, reviews:{open,correct,wrong,unclear}}`(최근 순). `last_agent_at`·`last_action`은 **그 문서에** 한 마지막 작업이다: 묶음이면 그 묶음 동안 서버가 그 문서의 처리를 끝낸 시각(`document_events`의 completed·failed·unsupported → `parsed`·`parse-failed`·`unsupported`), 다시 파싱하지 않고 묶음에 넣기만 한 문서는 묶음 시작(`linked`), 등록·접수 오류는 `batch-error`, 문서 하나를 다룬 도구 호출은 그 호출 시각과 도구 이름(`verify` 등), 에이전트 검수 요청은 `flag`. `parse`·`wait`의 묶음 요약은 묶음 문서 전체를 `docs`에 적지만 문서별 마지막 작업과 `calls`(문서별 도구 호출 수)에는 세지 않는다. 진행 중인 묶음에서 아직 처리 전이면 `waiting_batch`(B번호), 그때 시각이 없을 수 있다. 시각 비교는 문자열이 아니라 시각으로 한다(작업 도구는 PC 현지 시각, 서버는 UTC로 남긴다). `calls`: `{ts, tool, args, kind, repeat, ms, result, text(에이전트가 받은 결과 앞 12,000자), docs, session(연결 표식)}`. 예전의 `reports`(타이핑용 보고서)는 2026-11-26에 뺐다. 작업 도구는 Origin 없이 부르고, 브라우저는 로컬 화면 Origin만 허용 | `200`, `{available, batches, documents, calls}` | `403` 허용되지 않은 Origin |
-| `GET /api/lineage?source=live\|example` | 문서 계보(판 묶음·최신 판단·포함·참조 연결 상태). `live`는 업로드 목록과 **이미 실행해 둔** 구조 분석 결과만 읽고 분석·파싱을 새로 시작하지 않는다. `example`은 `mock-data/lineage-example.json`으로 계산한다 | `200`, `LineageData` | `400` 출처 값 오류, `503` 예시 파일 읽기 실패 |
+| `GET /api/lineage` | 문서 계보(판 묶음·최신 판단·포함·참조 연결 상태). 업로드 목록과 **이미 실행해 둔** 구조 분석 결과만 읽고 분석·파싱을 새로 시작하지 않는다(2026-12-11 예시 출처 `source=example` 제거, 인자는 무시) | `200`, `LineageData` | — |
 | `GET /api/retrieval/config` | 임베딩 연결(`EMBED_*`와 주소가 있는 `MODEL_*`·`MODEL2_*`, 키 값 제외), 모델 사양, 청킹 전략 설명, 요청 한도, 벡터 캐시 크기 | `200` | `403` 허용되지 않은 Origin(이하 `/api/retrieval`, `/api/vectordb` 공통) |
 | `GET /api/retrieval/documents`, `GET /api/retrieval/samples` | 청킹 원문 후보: 성공 결과가 있는 실제 문서 / 합성 예시 3종(`sop` 절차서, `report` 그림 많은 점검 보고서, `coa` 표 많은 시험 성적서)과 요소 구성 | `200` | |
 | `POST /api/retrieval/chunk` | `{source: {doc_id, run_id?} · {sample} · {text,name}, strategies(1~6개), limit_tokens, parallelism?}`(`run_id`, 2026-12-10: 그 문서의 성공 실행 하나를 골라 나눈다. 없으면 문서가 지금 가리키는 결과. 다른 문서·없는 실행은 `404`. 고른 실행이 최신이 아니면 `source.is_stale`) → 원문 요소 목록(제목·본문·목록·표·그림·캡션·코드·반복 머리말, 쪽)과 전략별 청크·통계·요소별 결과(`outcomes`, `by_kind`). 실제 문서(2026-11-27)는 `source`에 나눈 본문의 성공 실행 `run_id`·`text_sha256`과 그 실행의 판정 `qc:{state, label, unresolved, rule_version}`를 주고, 청크마다 청크 글을 만든 구간(`source_spans`, 아래)이 덮는 원본 영역 `regions:[{page}\|{sheet}]`와 **그 구간과 겹치는, 사람이 아직 판정하지 않은 의심점** `qc:[{key, id, severity, kind, message, page, sheet, cell, line, line_end, source_hit, result_hit, source_layer}]`(최대 12)·`qc_total`, 표시 `unverified`를 붙인다(청킹을 막지는 않는다). 전략은 기준선 4종(고정·재귀·문장·제목 구조)과 요소 인지·부모-자식·페이지 단위, 의미 기반(`semantic`). 의미 기반은 캐시에 있는 문장 임베딩만 쓰고, 없으면 그 전략만 `pending {missing,total,model}`으로 돌려준다. 사용자가 '나누기'를 누른 요청(`embed: true`)에서만 임베딩 연결을 호출하고 결과를 캐시에 넣는다. 그 밖의 전략은 외부 호출 없음 | `200` | `400` 원문·전략 오류, `404` 문서 없음, `409` 성공 결과 없음, `413` 원문·청크 수 한도 초과 |
@@ -78,7 +76,7 @@
 예시 health 응답:
 
 ```json
-{"status":"ok","mode":"local","mock_data":"available","live_processing":"available"}
+{"status":"ok","mode":"local","live_processing":"available"}
 ```
 
 브라우저 실제 업로드 예시의 형태는 다음과 같다. 아래는 요청 구조 예시이며 실행하면 지정 파일이 로컬 `runtime/uploads/`에 실제로 저장된다.
@@ -313,7 +311,7 @@ stateDiagram-v2
 | `.htm`, `.html`, `.mht`, `.mhtml` (2026-11-28) | Docling HTML 처리기(`convert_string`) | 인코딩은 BOM → (MHT) 부분의 charset → `meta` 선언 → UTF-8 → CP949 추정 순으로 정하고 실행 `evidence`(`encoding`·`encoding_basis`)에 남긴다. EUC-KR·`ks_c_5601-1987` 선언은 CP949, Latin-1 선언은 windows-1252로 읽는다. 선언 없이 CP949로 읽으면 `인코딩 선언이 없어 …` 경고. Docling 기본값은 **첫 제목 앞의 글을 장식으로 분류해 결과에서 뺀다** → `infer_furniture=False`로 본문에 두고, `<footer>` 글은 장식 층까지 내보내 남긴다. `<title>`은 넣지 않는다. 외부·로컬 자원(그림·스타일)은 가져오지 않는다(`fetch_images`·`enable_remote_fetch`·`enable_local_fetch` 끔). 바꿀 수 있는 `<sup>`·`<sub>`는 유니코드 첨자로 바꾼 뒤 넘긴다. 그림 수·병합 칸 수는 경고로. MHT는 `multipart/related`의 `start` 부분(없으면 첫 `text/html`)을 대표 HTML로 읽고, 내용이 MIME인 `.htm`과 내용이 HTML인 `.mht`는 `format_mismatch`. 합성 Word식 HTML·MHT로만 확인 |
 | `.eml` (2026-11-27) | 표준 라이브러리 `email`(`python-eml`) | 헤더 표·대표 본문·본문 그림·첨부 목록·첨부 메일(3단계). 대표 본문(2026-12-08): HTML 본문(`multipart/related` 안 포함)에 텍스트 본문에 없는 글이 있으면 HTML, 같은 글이면 텍스트 본문, 텍스트 본문이 없으면 HTML(`eml.choose_alternative`, 원본 읽기도 같은 규칙). HTML의 숨긴 요소(`hidden`·`display:none`)는 뺀다. 첨부 본문은 읽지 않는다 |
 | `.msg` (2026-11-28) | `app/msg.py`(CFB 속성 읽기, `python-msg`) | EML과 같은 결과 모양. 보낸 사람(SMTP 주소 우선)·받는 사람·참조(받는 사람 저장소, 없으면 표시 이름)·날짜(전송 헤더의 Date, 없으면 보낸 시각 UTC). 본문은 `PR_BODY` → `PR_HTML`. **압축 RTF로만 저장된 본문은 읽지 않고** 경고와 자동 대조 `source_unread`(판정 불가)로 드러낸다. Content-ID가 있는 숨김·그림 첨부는 본문 그림, 첨부 메일(첨부 방식 5)은 3단계까지 펼친다. 코드 페이지가 없는 8비트 문자열은 CP949로 추정(경고). IRM 메일(`IPM.Note.rpmsg…`)은 `drm_protected`, 암호화 S/MIME는 `encrypted`, 서명 S/MIME는 경고. 원본 읽기도 같은 속성 스트림이라 대조 기준은 `same_layer`. 합성 MSG로만 확인(Outlook이 저장한 실제 MSG 미확인) |
-| HWP/HWPX, ZIP, 구형 Office(DOC·XLS·PPT), PPTM 및 그 밖의 형식 | 현재 미지원 | 업로드 후 처리 요청 시 `unsupported`. Mock 파이프라인의 예시 구성과 실제 지원은 별개. 구형 Office는 LibreOffice 변환(Docling의 방식)을 쓰지 않고 순수 파이썬 경로를 검토한다(DECISIONS 2026-11-28) |
+| HWP/HWPX, ZIP, 구형 Office(DOC·XLS·PPT), PPTM 및 그 밖의 형식 | 현재 미지원 | 업로드 후 처리 요청 시 `unsupported`. 구형 Office는 LibreOffice 변환(Docling의 방식)을 쓰지 않고 순수 파이썬 경로를 검토한다(DECISIONS 2026-11-28) |
 
 **Docling 2.150.0 엣지 케이스 실측(합성 DOCX·XLSX, `backend/tests/edge_case_files.py`):** 유니코드로 저장된 `℃ ≥ ± ∓ ≤ −`는 보존된다. Word '기호 삽입'(Symbol 글꼴 `w:sym`)은 글자가 빠지고(`압력 ≥ 10`→`압력  10`), 위·아래첨자 서식은 평탄화된다(`m²`→`m2`, `10⁻³`→`10-3`, `CO₂`→`CO2`). 병합 셀 값은 칸마다 반복되고, XLSX 도형 글상자와 SVG 안 글자는 빠지며, 흰색에 가까운 글자는 표시 없이 본문에 들어간다. 사본 보정 후에는 앞의 두 손실이 사라지고(특수기호 215건 문서 208→215건), 글상자·SVG 글자는 보충 추출로, 나머지는 경고로 드러난다.
 
@@ -341,7 +339,7 @@ Docling 실행 시 `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`을 설정하며 
 
 ## 10. 확인할 코드·테스트
 
-- API 조립·Mock: `backend/main.py`, 실제 라우터: `backend/app/routers/live.py`, 허용 폴더 가져오기: `backend/app/routers/folder_import.py`·`backend/app/folder_import.py`(테스트 `backend/tests/test_folder_import.py`), 공개 모델: `backend/app/models.py`.
+- API 조립: `backend/main.py`, 실제 라우터: `backend/app/routers/live.py`, 허용 폴더 가져오기: `backend/app/routers/folder_import.py`·`backend/app/folder_import.py`(테스트 `backend/tests/test_folder_import.py`), 공개 모델: `backend/app/models.py`.
 - 처리·오류·결과: `backend/app/service.py`, DB·마이그레이션: `backend/app/repository.py`, 보호: `backend/app/middleware.py`, 설정: `backend/app/config.py`.
 - 형식별 선택·파싱: `backend/app/adapters/registry.py`, `text.py`, `docling.py`, 공통 결과 `base.py`.
 - 파싱 전 형식·DRM 판별: `backend/app/format_gate.py`(내용 서명·DRM 머리말 판독은 `backend/app/format_readers/signature.py`). OOXML 압축 검사·부분·관계·본문 부분 판독: `backend/app/format_readers/ooxml.py`(2026-12-10, 전에는 `fidelity/probe.py`의 비공개 도구와 Docling 어댑터 메서드). 사본 보정·원문 대조: `backend/app/fidelity/`(`prepare.py`, `probe.py`, `report.py`). 문자 도우미(기호 글꼴 표·첨자·대비·파일명 키): `backend/app/textnorm.py`.

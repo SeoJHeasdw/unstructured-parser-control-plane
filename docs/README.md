@@ -5,9 +5,9 @@
 | 문서 | 읽을 때 |
 |---|---|
 | [인수인계와 실행 안내](HANDOFF_AND_RUNBOOK.md) | 현재 상태를 빠르게 파악하고 로컬 환경을 실행·점검할 때 |
-| [아키텍처](ARCHITECTURE.md) | 화면, Mock·실제 API, 저장소와 향후 목표 구조를 한눈에 볼 때 |
+| [아키텍처](ARCHITECTURE.md) | 화면, 로컬 API, 저장소와 향후 목표 구조를 한눈에 볼 때 |
 | [API·데이터 계약](API_AND_DATA_CONTRACT.md) | 실제 엔드포인트, 상태 전이, 결과·오류와 저장 경계를 변경하거나 연동할 때 |
-| [프론트·화면 계약](FRONTEND_AND_INTERACTION_CONTRACT.md) | 탭, 드래그·접기, 화면 상태, Mock과 실제 파일 조작을 변경할 때 |
+| [프론트·화면 계약](FRONTEND_AND_INTERACTION_CONTRACT.md) | 탭, 드래그·접기, 화면 상태, 파일 조작을 변경할 때 |
 | [파이프라인·검색 설계](PIPELINE_AND_SEARCH_DESIGN.md) | 새 형식, 파서·OCR, XLSX 참조, 품질 검증과 검색 경계를 설계할 때 |
 | [작업 에이전트 도구](AGENT_TOOLS.md) | OpenCode용 MCP·CLI 설치, 도구 목록, 중형 모델용 설계, 실패·경고 코드표를 볼 때 |
 | [모델 안내](MODEL_GUIDE.md) | 어떤 모델을 어디에 쓰고, 무엇을 재 봤고, 게이트웨이에 무엇을 요청할지 볼 때 |

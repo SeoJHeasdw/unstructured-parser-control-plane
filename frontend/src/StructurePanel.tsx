@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, FileArchive, FileText, GitFork, Link2, LoaderCircle, Mail, Paperclip, ScanSearch, TriangleAlert } from 'lucide-react';
-import { getLiveStructure, listLiveDocuments, getStructureOverview, inspectLiveDocument } from './api/live';
-import type { LiveDoc, LiveStructure, StructNode, StructureOverview } from './api/live';
+import { getLiveStructure, inspectLiveDocument } from './api/live';
+import type { LiveDoc, LiveStructure, StructNode } from './api/live';
 
 export const CHILD_KIND: Record<string, string> = { file: '원본', 'archive-entry': '압축 항목', attachment: '첨부', embedded: '내장 개체' };
 export const LINK_KIND: Record<string, string> = {
@@ -117,43 +117,4 @@ export function StructurePanel({ doc, onInspected }: { doc: LiveDoc; onInspected
       <p className="st-note">문서번호·경로는 형식 규칙으로 찾은 후보입니다. 실제 대상 문서와의 연결은 확인하지 않았습니다.</p>
     </>}
   </section>;
-}
-
-export function StructureOverviewStrip({ onInspected }: { onInspected: () => void }) {
-  const [documents, setDocuments] = useState<LiveDoc[]>([]);
-  const [outcome, setOutcome] = useState('');
-  const [overview, setOverview] = useState<StructureOverview | null>(null);
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [loadError, setLoadError] = useState(false);
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    let alive = true;
-    setLoadError(false);
-    Promise.all([getStructureOverview(), listLiveDocuments()]).then(([value, docs]) => { if (alive) { setOverview(value); setDocuments(docs); } })
-      .catch(() => { if (alive) setLoadError(true); });
-    return () => { alive = false; };
-  }, [revision]);
-  if (loadError) return <div className="lw-message is-warning" role="alert">구조 분석 요약을 불러오지 못했습니다.<button onClick={() => setRevision(value => value + 1)}>다시 시도</button></div>;
-  if (!overview) return <p className="lw-placeholder" role="status">구조 분석 요약을 불러오는 중입니다.</p>;
-  const runAll = async () => {
-    setProgress({ done: 0, total: documents.length });
-    const failures: string[] = []; setOutcome('');
-    for (const [index, doc] of documents.entries()) {
-      try { await inspectLiveDocument(doc.id); } catch { failures.push(doc.name); }
-      setProgress({ done: index + 1, total: documents.length });
-    }
-    setOutcome(`성공 ${documents.length - failures.length}건 · 실패 ${failures.length}건${failures.length ? " · " + failures.join(", ") : ""}`);
-    setProgress(null); setRevision(n => n + 1);
-    onInspected();
-  };
-  const warn = (overview.flags.encrypted ?? 0) + (overview.flags['drm-suspect'] ?? 0) + (overview.flags['format-mismatch'] ?? 0) + (overview.flags.unreadable ?? 0);
-  return <div className="st-overview" aria-label="구조 분석 요약">
-    <div><span>구조 분석</span><b>{overview.inspected}<small>/{overview.documents_total}건</small></b></div>
-    <div><span>원본 → 발견 문서</span><b>{overview.inspected} → {overview.documents}{overview.expansion ? <small> ×{overview.expansion}</small> : null}</b></div>
-    <div><span>최대 깊이</span><b>{overview.max_depth}</b></div>
-    <div><span>링크·참조 후보</span><b>{overview.links}</b></div>
-    <div className={warn ? 'is-warn' : ''}><span>암호화·불일치·실패</span><b>{warn}</b></div>
-    <button className="live-secondary" onClick={() => void runAll()} disabled={!!progress || !documents.length}>{progress ? <><LoaderCircle size={14} className="ui-spin" /> {progress.done}/{progress.total}</> : <><ScanSearch size={14} /> {documents.length}개 문서 구조 분석</>}</button>
-    {outcome && <p role="status">{outcome}</p>}
-  </div>;
 }

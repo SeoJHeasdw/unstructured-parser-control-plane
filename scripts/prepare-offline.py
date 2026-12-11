@@ -123,7 +123,7 @@ def build_archive(path, wheelhouses, models):
     prefix = "unstructured-parser-control-plane"
     required = {
         "setup.cmd", "run.cmd", "reset.cmd", "scripts/console.py", "backend/main.py", "backend/requirements.lock.txt",
-        "frontend/dist/index.html", f"frontend/dist/{BUILD_STAMP}", "mock-data/data.json",
+        "frontend/dist/index.html", f"frontend/dist/{BUILD_STAMP}", "mock-data/vectordb-example.json",
         "backend/docops.py", "backend/app/agent/diagnostics.py", "opencode-workspace/AGENTS.md", "samples/agent-check/AI 연결 점검.md",
     }
     with ZipFile(path, "w", ZIP_DEFLATED, compresslevel=3) as archive:

@@ -1,6 +1,6 @@
 # Local document API
 
-Mock 데이터 API와 별도로, 사용자가 선택한 파일을 로컬에 저장하고 명시적으로 요청한 뒤 처리하는 실험용 백엔드입니다. 모델 게이트웨이에는 `.env`의 `MODEL_*` 설정으로 사용자가 누른 연결 확인·모델 목록 조회만 보냅니다(`/api/models`). `frontend/dist`가 있으면 화면도 같은 주소에서 제공합니다. 서버는 `127.0.0.1`에서 단일 프로세스로만 실행합니다.
+사용자가 선택한 파일을 로컬에 저장하고 명시적으로 요청한 뒤 처리하는 실험용 백엔드입니다. 모델 게이트웨이에는 `.env`의 `MODEL_*` 설정으로 사용자가 누른 연결 확인·모델 목록 조회만 보냅니다(`/api/models`). `frontend/dist`가 있으면 화면도 같은 주소에서 제공합니다. 서버는 `127.0.0.1`에서 단일 프로세스로만 실행합니다.
 
 ## 설치와 실행
 
@@ -30,8 +30,7 @@ export DOCOPS_DOCLING_ARTIFACTS=/path/to/prepared/models
 
 ## API
 
-- `GET /api/health`: 서비스와 Mock/로컬 처리 제공 상태
-- `GET /api/data`: 대시보드용 Mock 데이터
+- `GET /api/health`: 서비스와 로컬 처리 제공 상태
 - `GET /api/live/documents`: 실제 로컬 문서 목록
 - `POST /api/live/documents`: `multipart/form-data`의 `file` 필드로 업로드. 업로드는 저장만 수행합니다.
 - `GET /api/live/documents/{id}`: 처리 상태

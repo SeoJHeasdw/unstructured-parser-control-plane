@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, Scissors, Workflow, CheckCircle2, CircleAlert, Clock3, FilePlus2, FolderInput, FolderOpen, ListFilter, LoaderCircle, RefreshCw, Search, ArrowDownWideNarrow, FileType2 } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Clock3, FilePlus2, FolderInput, FolderOpen, ListFilter, LoaderCircle, RefreshCw, Search, ArrowDownWideNarrow, FileType2 } from 'lucide-react';
 import { LiveRequestError, getDocumentStamp, getDocumentsByIds, getLiveDocument, getLiveResult, listDocumentPage, processLiveDocument, uploadLiveDocument } from './api/live';
 import type { DocPage, DocSort, LiveDoc, LiveResult, ProcessOptions } from './api/live';
 import LiveDocumentView, { DocNumber, displayDate, displaySize, displayStatus, FileGlyph, isNoTextImage, matchesDocQuery, statusNote, StatusBadge } from './LiveDocumentView';
@@ -63,12 +63,12 @@ function legacyView(documents: LiveDoc[], query: string, filter: Filter, format:
 }
 
 type LiveWorkspaceProps = {
- active?: boolean; route?: WorkspaceRoute; onRoute?: (next: WorkspaceRoute) => void; onFamily?: (id: string) => void;
+ active?: boolean; route?: WorkspaceRoute; onRoute?: (next: WorkspaceRoute) => void;
  onNavigate?: (next: WorkspaceRoute) => void;
  onUploadStateChange?: (uploading: boolean) => void;
 };
 
-export default function LiveWorkspace({ active = true, route, onRoute, onFamily, onNavigate, onUploadStateChange }: LiveWorkspaceProps = {}) {
+export default function LiveWorkspace({ active = true, route, onRoute, onNavigate, onUploadStateChange }: LiveWorkspaceProps = {}) {
  const [documents,setDocuments]=useState<LiveDoc[]>([]);
  const [listMeta, setListMeta] = useState<{total: number; next: string | null; facets: DocPage['facets']; legacy: boolean}>({total: 0, next: null, facets: {formats: {}, statuses: {}}, legacy: false});
  const [outside, setOutside] = useState<LiveDoc[]>([]); // 지금 받은 쪽 밖에서 처리 중인(이 화면이 접수한) 문서
@@ -444,10 +444,6 @@ export default function LiveWorkspace({ active = true, route, onRoute, onFamily,
         <button className="lw-btn is-primary" onClick={pickFiles} disabled={uploading}><FilePlus2 size={18} />파일 추가</button>
       </div>
     </header>
-    {onNavigate && <nav className="lw-shortcuts" aria-label="문서 처리 바로가기">
-      <WorkspaceLink to={{page:'parsers'}} onNavigate={onNavigate}><span><Workflow size={21}/></span><span><b>파서 플로우</b><small>형식별 파서와 처리 경로</small></span><ArrowUpRight size={17}/></WorkspaceLink>
-      <WorkspaceLink to={{page:'chunking'}} onNavigate={onNavigate}><span><Scissors size={21}/></span><span><b>청킹 비교</b><small>분할 전략과 청크 품질</small></span><ArrowUpRight size={17}/></WorkspaceLink>
-    </nav>}
     <QcFunnel revision={summaryRevision} active={active} />
     <div className="lw-sheet">
       <div className="lw-tools">
@@ -507,7 +503,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onFamily,
   {current && !liveRoute.review && <LiveDocumentView key={current.id} doc={current} result={result?.id === current.id ? result : null} resultLoading={resultLoading}
     resultError={resultError} submittingId={processingId} onBack={() => selectFile(null)} onProcess={options => void process(current, options)}
     tab={liveRoute.tab ?? 'result'} onTab={tab => changeRoute({page:'live', doc:current.id, tab})}
-    onCompare={() => changeRoute({page:'live', doc:current.id, review:'source'})} onFamily={onFamily && (() => onFamily(current.id))}
+    onCompare={() => changeRoute({page:'live', doc:current.id, review:'source'})}
     onPickFile={pickFiles} onNavigate={onNavigate} />}
   {folderOpen && <FolderImport onClose={() => setFolderOpen(false)} onImported={addImported} onParse={docs => void processMany(docs)}/>}
  </div>;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ChevronRight, CircleAlert, FileCheck2, FileCode2, FileInput, FileText, GitBranch, Layers3, Mail, PencilRuler, Play, RefreshCw, ScanText, Scissors, Settings2, SlidersHorizontal, Table2, Workflow } from 'lucide-react';
+import { ArrowRight, ChevronRight, CircleAlert, FileCheck2, FileCode2, FileInput, FileText, GitBranch, Layers3, Mail, Play, RefreshCw, ScanText, Scissors, Settings2, SlidersHorizontal, Table2, Workflow } from 'lucide-react';
 import { getParserCatalog, listLiveDocuments, processLiveDocument, type LiveDoc, type ParserCatalog } from './api/live';
 import { DocNumber, displayDate, displayStatus, FileGlyph, statusNote, StatusBadge } from './LiveDocumentView';
 import { WorkspaceLink } from './WorkspaceLink';
@@ -66,7 +66,7 @@ function Environment({ engine, format, catalog }: { engine: string; format: stri
     </>;
 }
 
-function RouteDiagram({ format, engine, catalog, onNavigate }: { format: string; engine?: string; catalog: ParserCatalog; onNavigate: Navigate }) {
+function RouteDiagram({ format, engine, catalog }: { format: string; engine?: string; catalog: ParserCatalog }) {
   const info = engines.get(engine ?? '');
   const Icon = info?.icon ?? Workflow;
   const [action, detail] = extraction(format, engine ?? '');
@@ -74,7 +74,6 @@ function RouteDiagram({ format, engine, catalog, onNavigate }: { format: string;
     <header className="pr-diagram-head">
       <div><span className="pr-source"><GitBranch size={15} aria-hidden="true"/>실제 처리 경로</span>
         <h2>{formatName(format)} <ChevronRight size={20} aria-hidden="true"/> {info?.name ?? engine ?? '미지원'}</h2></div>
-      {format && <WorkspaceLink className="pr-edit" to={{page:'pipeline', format, mode:'design'}} onNavigate={onNavigate}><PencilRuler size={15}/>모의 경로 설계</WorkspaceLink>}
     </header>
     {engine ? <>
       <ol className="pr-stages" aria-label={formatName(format) + ' 처리 순서'}>
@@ -189,7 +188,7 @@ export default function ParserWorkspace({ format: requested, onNavigate }: { for
         {Array.from(groups, ([id, formats]) => <optgroup key={id} label={engines.get(id)?.name ?? (id || '미지원 형식')}>{formats.map(ext => <option value={ext} key={ext}>{formatName(ext)}</option>)}</optgroup>)}
       </select>
     </aside>
-    <div className="pr-detail"><RouteDiagram format={format} engine={engine} catalog={catalog} onNavigate={onNavigate}/>
+    <div className="pr-detail"><RouteDiagram format={format} engine={engine} catalog={catalog}/>
       {actionMessage && <p className={'pr-feedback' + (actionMessage.error ? ' is-error' : '')} role={actionMessage.error ? 'alert' : 'status'}>{actionMessage.text}<button aria-label="파싱 안내 닫기" onClick={() => setActionMessage(null)}>닫기</button></p>}
       <RouteDocuments canParse={!!engine} pendingId={pendingId} onProcess={process} key={format} format={format} docs={docs} error={docsError} onNavigate={onNavigate} refresh={refresh}/></div>
   </div>;

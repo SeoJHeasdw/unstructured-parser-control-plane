@@ -1,13 +1,6 @@
 /* ===== 구조 · 링크 ===== */
 .live-secondary{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border:1px solid #d5dbe5;background:#fff;border-radius:7px;color:#334155;font-weight:650;font-size:12.5px;white-space:nowrap}
 .live-secondary:hover:not(:disabled){background:#f8fafc;border-color:#b9c3d2}
-.st-overview{display:flex;align-items:stretch;flex-wrap:wrap;background:#fff;border:1px solid #e3e7ee;border-radius:10px;margin:0 0 16px;overflow:hidden}
-.st-overview>div{display:flex;flex-direction:column;gap:2px;padding:10px 16px;border-right:1px solid #eef1f5}
-.st-overview span{font-size:12px;color:#5b6678;font-weight:600}
-.st-overview b{font-size:17px;color:#1e293b;font-variant-numeric:tabular-nums}
-.st-overview b small{font-size:12px;color:#64748b;font-weight:500}
-.st-overview>div.is-warn b{color:#b45309}
-.st-overview>button{margin:auto 14px auto auto}
 .st-root{margin:0 19px 16px;border:1px solid #e3e7ee;border-radius:10px;background:#fff;overflow:hidden}
 .st-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-bottom:1px solid #eef1f5;background:#fbfcfe}
 .st-head>div{display:flex;align-items:center;gap:7px;color:#1e293b}

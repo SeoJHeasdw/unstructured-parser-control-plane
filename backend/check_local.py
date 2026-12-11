@@ -29,7 +29,6 @@ from app.config import Settings
 from app.docling_models import missing_files
 from app.model_bundle import BundleError, install
 from app.service import DocumentService
-from main import DATA
 
 
 MODEL_KINDS = ("layout", "tableformer")
@@ -141,8 +140,8 @@ def ensure_models(settings: Settings, fetch: bool, bundle: Path | None = None) -
 def check(settings: Settings, docling: bool, fetch_models: bool = False, bundle: Path | None = None) -> list[dict]:
     """설치되지 않은 항목 목록을 돌려준다. 점검 자체가 실패하면 예외."""
     warnings = []
-    if not settings.static_dir or not json.loads(DATA.read_text(encoding="utf-8")):
-        raise RuntimeError("화면 빌드 또는 예시 데이터가 없습니다.")
+    if not settings.static_dir:
+        raise RuntimeError("화면 빌드가 없습니다.")
     if docling:
         # 확인 중에는 모델을 내려받지 않는다. 받을 때는 ensure_models가 이 두 값을 뺀 환경으로 따로 부른다.
         os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")

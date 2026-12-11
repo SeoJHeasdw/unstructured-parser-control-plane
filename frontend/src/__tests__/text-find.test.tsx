@@ -214,7 +214,7 @@ describe('찾기 칸 입력', () => {
 });
 
 describe('상단 경로', () => {
-  it('결과 검수에서 묶음(실제 문서)·문서함을 누르면 문서 목록으로 간다', async () => {
+  it('결과 검수에서 묶음(문서)·문서함을 누르면 문서 목록으로 간다', async () => {
     const user = userEvent.setup();
     serve();
     history.replaceState(null, '', `/?view=live&doc=${pdfDoc.id}&review=source`);
@@ -222,7 +222,7 @@ describe('상단 경로', () => {
     await screen.findByRole('region', { name: '확인할 곳' });
     const crumbs = screen.getByRole('navigation', { name: '현재 위치' });
     expect(within(crumbs).getByText('결과 검수').getAttribute('aria-current')).toBe('page');
-    expect(within(crumbs).getByRole('link', { name: '실제 문서' }).getAttribute('href')).toBe('/?view=live');
+    expect(within(crumbs).getByRole('link', { name: '문서' }).getAttribute('href')).toBe('/?view=live');
     await user.click(within(crumbs).getByRole('link', { name: '문서함' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: '확인할 곳' })).toBeNull());
     expect(location.search).toBe('?view=live');

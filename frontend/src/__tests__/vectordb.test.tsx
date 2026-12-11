@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import VectorDbWorkspace from '../VectorDbWorkspace';
-import { memoryStorage } from './flowTestEnv';
+import { memoryStorage } from './testEnv';
 
 /* 합성 데이터: 문서 2개, 청크 3개, 4차원 벡터 */
 const FIELDS = [

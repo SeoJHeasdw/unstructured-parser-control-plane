@@ -10,9 +10,7 @@
     "test": "vitest run --environment jsdom"
   },
   "dependencies": {
-    "@dagrejs/dagre": "1.1.5",
     "@vitejs/plugin-react": "6.3.0",
-    "@xyflow/react": "12.12.1",
     "docx-preview": "0.4.1",
     "jszip": "3.10.1",
     "lucide-react": "1.72.0",

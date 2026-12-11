@@ -124,10 +124,10 @@ export function ResultBody({ markdown }: { markdown: string }) {
 type Props = {
   doc: LiveDoc; result: LiveResult | null; resultError: string; resultLoading: boolean; submittingId: string | null;
   onNavigate?: (route: WorkspaceRoute) => void;
-  onBack: () => void; onProcess: (options?: ProcessOptions) => void; tab: DetailTab; onTab: (tab: DetailTab) => void; onCompare: () => void; onFamily?: () => void; onPickFile: () => void;
+  onBack: () => void; onProcess: (options?: ProcessOptions) => void; tab: DetailTab; onTab: (tab: DetailTab) => void; onCompare: () => void; onPickFile: () => void;
 };
 
-export default function LiveDocumentView({ doc, result, resultError, resultLoading, submittingId, onBack, onProcess, onCompare, tab, onTab, onFamily, onPickFile, onNavigate }: Props) {
+export default function LiveDocumentView({ doc, result, resultError, resultLoading, submittingId, onBack, onProcess, onCompare, tab, onTab, onPickFile, onNavigate }: Props) {
   const replaceFile = ['format_mismatch','encrypted','drm_protected','drm_suspected'].includes(doc.error_code ?? '');
   const noText = isNoTextImage(doc);
   const failed = !noText && (doc.status === 'failed' || doc.status === 'unsupported');
@@ -181,7 +181,7 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
               <time dateTime={run.completed_at ?? undefined}>{run.completed_at ? displayDate(run.completed_at) : '시각 미기록'}</time>
               <div><strong>{[run.parser, run.parser_version].filter(Boolean).join(' · ') || '파서 미기록'}</strong><p>{run.is_latest ? '최근 성공 실행 · ' : ''}{run.run_id}</p></div>
             </li>)}</ol>}
-        </div> : view === 'structure' ? <>{onFamily && <button className="lw-btn lw-family" onClick={onFamily}>문서군 보기</button>}<StructurePanel doc={doc}/></> :
+        </div> : view === 'structure' ? <StructurePanel doc={doc}/> :
           <section className="lw-reader" aria-label="파싱 결과">
             <div className="lw-reader-head"><span><BookOpen size={18} />{result ? [result.parser, result.parser_version].filter(Boolean).join(' · ') : '파싱 결과'}</span>
               <a className="lw-source" href={liveSourceUrl(doc.id)} download={doc.name}><Download size={15} />원본 다운로드</a></div>

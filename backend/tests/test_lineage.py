@@ -157,15 +157,8 @@ def test_contained_files_join_families_and_references_resolve_to_versions():
     assert result["summary"]["contained"] == 2
 
 
-def test_api_example_shows_every_state_and_live_is_read_only(tmp_path):
+def test_api_reads_live_files_only_and_is_read_only(tmp_path):
     with TestClient(create_app(Settings(runtime_dir=tmp_path))) as client:
-        example = client.get("/api/lineage", params={"source": "example"}).json()
-        assert example["source"] == "example" and example["documents"]["not_analysed"] >= 1
-        assert {r["state"] for r in example["references"]} == {"linked", "outdated", "missing", "ambiguous", "external"}
-        statuses = {f["latest"]["status"] for f in example["families"]}
-        assert statuses == {"confirmed", "hold", "single"} and example["summary"]["duplicates"] >= 1 and example["summary"]["contained"] >= 5
-        assert client.get("/api/lineage", params={"source": "other"}).status_code == 400
-
         empty = client.get("/api/lineage").json()
         assert empty["source"] == "live" and empty["families"] == [] and empty["documents"]["total"] == 0
         sop = docx(["SOP-QC-0040 Rev.5 세척 절차", "기준은 점검기준표_v2.xlsx 참고"], embeddings={"계산.xlsx": xlsx({"A1": "SOP-QC-0012 Rev.2"})})
