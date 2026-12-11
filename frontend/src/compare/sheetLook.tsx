@@ -3,6 +3,8 @@ import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { BarChart3, ImageOff } from 'lucide-react';
 import type { BorderEdge, CellLook, DrawingBody, DrawingLine, DrawingText, SheetDrawing, SheetPoint, TextRun } from '../api/live';
 import { ChartView } from './chartView';
+import { inLayers, pathFill, shapePaths, textBox, usePresetShapes } from './shapeGeometry';
+import type { ShapeDef } from './shapeGeometry';
 
 /** pt → px(96dpi) */
 export const PT_PX = 96 / 72;
@@ -131,8 +133,24 @@ const ROUNDED: Record<string, string> = { roundRect: '16%', flowChartAlternatePr
   flowChartConnector: '50%', donut: '50%', flowChartTerminator: '999px', can: '50% / 12%' };
 const DASH: Record<DrawingLine['dash'], string | undefined> = { solid: undefined, dashed: '6 4', dotted: '1.5 3' };
 
-function ShapeGeometry({ body }: { body: Extract<DrawingBody, { kind: 'shape' }> }) {
+type ShapeBody = Extract<DrawingBody, { kind: 'shape' }>;
+
+/** 도형 정의: 사용자 정의 도형이면 파일의 정의, 아니면 기본 도형(불러오기 전·모르는 이름이면 null) */
+function shapeDef(body: ShapeBody, presets: Record<string, ShapeDef> | null): ShapeDef | null {
+  return body.custom ?? presets?.[body.geom] ?? null;
+}
+
+function ShapeGeometry({ body, width, height, presets }: { body: ShapeBody; width: number; height: number; presets: Record<string, ShapeDef> | null }) {
   const flip = body.flip_h || body.flip_v ? { transform: `scale(${body.flip_h ? -1 : 1}, ${body.flip_v ? -1 : 1})` } : undefined;
+  const def = shapeDef(body, presets);
+  if (def && body.geom !== 'rect') {
+    const line = body.line;
+    return <svg className="xl-geom" viewBox={`0 0 ${Math.max(width, 1)} ${Math.max(height, 1)}`} preserveAspectRatio="none" style={flip} aria-hidden="true">
+      {inLayers(shapePaths(def, width, height, body.adjust)).map(({ path, stroke }, index) => <path key={index} d={path.d}
+        fill={stroke ? 'none' : pathFill(body.fill, path.fill)} fillOpacity={body.opacity} stroke={stroke && line ? line.color : 'none'}
+        strokeWidth={line?.width ?? 0} strokeDasharray={line ? DASH[line.dash] : undefined} strokeLinejoin="round" />)}
+    </svg>;
+  }
   const points = POLYGONS[body.geom];
   if (points) {
     return <svg className="xl-geom" viewBox="0 0 100 100" preserveAspectRatio="none" style={flip} aria-hidden="true">
@@ -148,10 +166,11 @@ function ShapeGeometry({ body }: { body: Extract<DrawingBody, { kind: 'shape' }>
 
 const ANCHOR: Record<DrawingText['anchor'], CSSProperties['justifyContent']> = { top: 'flex-start', middle: 'center', bottom: 'flex-end' };
 
-function ShapeText({ text }: { text: DrawingText }) {
+function ShapeText({ text, box }: { text: DrawingText; box?: [number, number, number, number] }) {
   const [left, top, right, bottom] = text.inset;
   const vertical = text.vertical === 'vert270' ? 'sideways-lr' : text.vertical ? 'vertical-rl' : undefined;
-  return <div className={`xl-text${text.wrap ? '' : ' is-nowrap'}`} style={{ padding: `${top}px ${right}px ${bottom}px ${left}px`,
+  const place = box ? { inset: 'auto', left: box[0], top: box[1], width: Math.max(0, box[2] - box[0]), height: Math.max(0, box[3] - box[1]) } : undefined;
+  return <div className={`xl-text${text.wrap ? '' : ' is-nowrap'}`} style={{ ...place, padding: `${top}px ${right}px ${bottom}px ${left}px`,
     justifyContent: ANCHOR[text.anchor], writingMode: vertical }}>
     {text.paragraphs.map((paragraph, index) => <p key={index} style={{ textAlign: paragraph.align, minHeight: `${round(paragraph.size * PT_PX * 1.2)}px` }}>
       <Runs runs={paragraph.runs} /></p>)}
@@ -190,9 +209,17 @@ function Picture({ body, media }: { body: Extract<DrawingBody, { kind: 'picture'
   </div>;
 }
 
+/** 도형과 그 글: 글은 도형 정의의 글 상자(타원·말풍선 등은 도형보다 안쪽)에 둔다. */
+function ShapeDrawing({ body, width, height }: { body: ShapeBody; width: number; height: number }) {
+  const presets = usePresetShapes();
+  const def = shapeDef(body, presets);
+  return <><ShapeGeometry body={body} width={width} height={height} presets={presets} />
+    {body.text && <ShapeText text={body.text} box={def ? textBox(def, width, height, body.adjust) : undefined} />}</>;
+}
+
 function Body({ body, width, height, media }: { body: DrawingBody; width: number; height: number; media?: (part: string) => string }): ReactNode {
   switch (body.kind) {
-    case 'shape': return <><ShapeGeometry body={body} />{body.text && <ShapeText text={body.text} />}</>;
+    case 'shape': return <ShapeDrawing body={body} width={width} height={height} />;
     case 'line': return <LineShape body={body} width={width} height={height} />;
     case 'picture': return <Picture body={body} media={media} />;
     case 'frame': return body.chart ? <ChartView chart={body.chart} width={width} height={height} label={[body.label, body.title].filter(Boolean).join(' · ')} />

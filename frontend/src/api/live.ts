@@ -1,3 +1,5 @@
+import type { ShapeDef } from '../compare/shapeGeometry';
+
 export type LiveStatus = 'uploaded' | 'processing' | 'completed' | 'failed' | 'unsupported';
 export type QcState = 'pending' | 'needs_review' | 'undetermined' | 'no_findings' | 'pass_candidate' | 'unavailable';
 export type DocQc = { state: QcState; label: string; unresolved: number | null; previous?: boolean;
@@ -115,7 +117,8 @@ export type DrawingText = {
 };
 type DrawingBase = { name?: string; alt?: string; rotate?: number; flip_h?: boolean; flip_v?: boolean };
 export type DrawingBody = DrawingBase & (
-  | { kind: 'shape'; geom: string; fill: string | null; opacity?: number; line: DrawingLine | null; text: DrawingText | null }
+  /** geom: 기본 도형 이름(a:prstGeom), adjust: 저장된 조정값, custom: 사용자 정의 도형(a:custGeom, compare/shapeGeometry의 정의) */
+  | { kind: 'shape'; geom: string; adjust?: Record<string, number>; custom?: ShapeDef; fill: string | null; opacity?: number; line: DrawingLine | null; text: DrawingText | null }
   | { kind: 'line'; geom: string; line: DrawingLine }
   | { kind: 'picture'; src: string | null; format: string | null; drawable: boolean; crop?: [number, number, number, number]; line: DrawingLine | null }
   | { kind: 'group'; children: (DrawingBody & { rel: [number, number, number, number] })[] }

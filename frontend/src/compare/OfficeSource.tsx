@@ -4,6 +4,7 @@ import { EyeOff, ImageOff, StickyNote } from 'lucide-react';
 import { withMoves } from './docxMoves';
 import { EMU_PER_PT, readPptx } from './pptx';
 import type { Box, Deck, Para, Shape, TextBody } from './pptx';
+import { inLayers, pathFill, shapePaths, usePresetShapes } from './shapeGeometry';
 import './officeSource.css';
 
 /**
@@ -217,10 +218,27 @@ function ShapeView({ shape, deck, widthPt }: { shape: Shape; deck: Deck; widthPt
         strokeWidth={Math.max(1, shape.lineWidth / EMU_PER_PT)} vectorEffect="non-scaling-stroke" />
     </svg>;
   }
-  const border = shape.line && shape.line !== 'none' ? `max(1px, ${cqw(shape.lineWidth / EMU_PER_PT, widthPt)}) solid ${shape.line}` : undefined;
+  return <PptxShape shape={shape} deck={deck} widthPt={widthPt} />;
+}
+
+/** 도형: 사각형이 아니면 ECMA-376 도형 정의로 테두리·채우기를 그린다(정의를 불러오기 전에는 둥근 모서리로). */
+function PptxShape({ shape, deck, widthPt }: { shape: Extract<Shape, { kind: 'shape' }>; deck: Deck; widthPt: number }) {
+  const presets = usePresetShapes();
+  const def = shape.geometry === 'rect' || shape.image ? null : shape.custom ?? presets?.[shape.geometry] ?? null;
+  const fill = shape.fill && shape.fill !== 'none' ? shape.fill : undefined;
+  const line = shape.line && shape.line !== 'none' ? shape.line : undefined;
+  const border = line ? `max(1px, ${cqw(shape.lineWidth / EMU_PER_PT, widthPt)}) solid ${line}` : undefined;
   const radius = shape.geometry === 'ellipse' ? '50%' : shape.geometry.startsWith('round') ? '12%' : undefined;
+  const { w, h, flipH, flipV } = shape.box;
   return <div className="pptx-shape" data-name={shape.name} style={{
-    ...place(shape.box, deck), background: shape.fill && shape.fill !== 'none' ? shape.fill : undefined, border, borderRadius: radius,
+    ...place(shape.box, deck), ...(def ? {} : { background: fill, border, borderRadius: radius }),
     ...(shape.image ? { backgroundImage: `url("${shape.image}")`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}),
-  }}>{shape.text && shape.text.paras.some(p => p.runs.some(run => run.text.trim())) && <TextFrame body={shape.text} deck={deck} widthPt={widthPt} />}</div>;
+  }}>
+    {def && <svg className="pptx-geom" viewBox={`0 0 ${Math.max(w, 1)} ${Math.max(h, 1)}`} preserveAspectRatio="none" aria-hidden="true"
+      style={flipH || flipV ? { transform: `scale(${flipH ? -1 : 1}, ${flipV ? -1 : 1})` } : undefined}>
+      {inLayers(shapePaths(def, w, h, shape.adjust)).map(({ path, stroke }, index) => <path key={index} d={path.d}
+        fill={stroke ? 'none' : pathFill(fill, path.fill)} stroke={stroke && line ? line : 'none'} strokeWidth={Math.max(shape.lineWidth, 1)} strokeLinejoin="round" />)}
+    </svg>}
+    {shape.text && shape.text.paras.some(p => p.runs.some(run => run.text.trim())) && <TextFrame body={shape.text} deck={deck} widthPt={widthPt} />}
+  </div>;
 }

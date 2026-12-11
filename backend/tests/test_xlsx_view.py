@@ -59,8 +59,15 @@ SHAPES = (
     # 시트 왼쪽 위에서 잰 절대 위치(absoluteAnchor): 70px·25px → A열(64px) 다음 B1 안(1행 높이 40px)
     '<xdr:absoluteAnchor><xdr:pos x="666750" y="238125"/><xdr:ext cx="285750" cy="95250"/>'
     '<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="60" name="Stamp 60"/><xdr:cNvSpPr/></xdr:nvSpPr>'
-    '<xdr:spPr><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom><a:solidFill><a:prstClr val="red"/></a:solidFill></xdr:spPr></xdr:sp>'
+    '<xdr:spPr><a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 30000"/></a:avLst></a:prstGeom><a:solidFill><a:prstClr val="red"/></a:solidFill></xdr:spPr></xdr:sp>'
     '<xdr:clientData/></xdr:absoluteAnchor>'
+    # 사용자 정의 도형(점 편집한 삼각형): 경로 좌표(10×10)와 글 상자를 화면의 도형 해석기에 넘긴다
+    f'<xdr:twoCellAnchor>{_marker("from", 6, 1)}{_marker("to", 7, 3)}'
+    '<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="70" name="Freeform 70"/><xdr:cNvSpPr/></xdr:nvSpPr>'
+    '<xdr:spPr><a:custGeom><a:avLst/><a:gdLst><a:gd name="half" fmla="*/ w 1 2"/></a:gdLst><a:rect l="l" t="t" r="r" b="b"/>'
+    '<a:pathLst><a:path w="10" h="10" fill="darken"><a:moveTo><a:pt x="0" y="10"/></a:moveTo><a:lnTo><a:pt x="5" y="0"/></a:lnTo>'
+    '<a:arcTo wR="5" hR="5" stAng="0" swAng="5400000"/><a:close/></a:path></a:pathLst></a:custGeom>'
+    '<a:solidFill><a:srgbClr val="FFC000"/></a:solidFill></xdr:spPr></xdr:sp><xdr:clientData/></xdr:twoCellAnchor>'
 )
 
 
@@ -149,8 +156,8 @@ def test_drawings_keep_their_place_style_text_and_stacking(styled):
     from app.source_preview import worksheet_preview
     drawings = worksheet_preview(styled, "점검표", "B4")["drawings"]
     assert [(item["kind"], item.get("name")) for item in drawings] == [
-        ("frame", "Chart 1"), ("shape", "TextBox 20"), ("group", "Group 30"), ("line", "Connector 40"), ("shape", "Stamp 60")]
-    chart, box, group, line, stamp = drawings
+        ("frame", "Chart 1"), ("shape", "TextBox 20"), ("group", "Group 30"), ("line", "Connector 40"), ("shape", "Stamp 60"), ("shape", "Freeform 70")]
+    chart, box, group, line, stamp, freeform = drawings
     assert chart["label"] == "막대 차트" and chart["title"] == "결과 추이" and chart["at"] == "F8" and chart["ext"] == [566.9, 283.5]
     assert box["at"] == "B12" and box["from"] == [11, 1, 4.0, 10.0] and box["to"] == [14, 3, 0.0, 0.0] and box["alt"] == "검토 메모"
     assert box["fill"] == "#E6E0EC" and box["line"] == {"color": "#C00000", "width": 2.0, "dash": "dashed"}
@@ -168,6 +175,10 @@ def test_drawings_keep_their_place_style_text_and_stacking(styled):
     assert group["at"] == "E12" and group["to"] == [14, 5, 0.0, 31.5]
     assert line["line"] == {"color": "#2F5597", "width": 3.0, "dash": "solid", "tail": "triangle"} and line["from"] == [15, 3, 0.0, 0.0]
     assert stamp["at"] == "B1" and stamp["from"] == [0, 1, 25.0, 6.0] and stamp["ext"] == [30.0, 10.0] and stamp["geom"] == "roundRect"
+    assert stamp["adjust"] == {"adj": 30000.0} and "adjust" not in box  # 파일에 저장된 조정값(모서리 반지름)
+    assert freeform["geom"] == "custom" and freeform["custom"] == {
+        "av": [], "gd": [["half", "*/ w 1 2"]], "rect": ["l", "t", "r", "b"],
+        "path": [{"c": [["M", "0", "10"], ["L", "5", "0"], ["A", "5", "5", "0", "5400000"], ["Z"]], "w": 10, "h": 10, "fill": "darken"}]}
 
 
 def test_small_sheets_are_drawn_whole(tmp_path):

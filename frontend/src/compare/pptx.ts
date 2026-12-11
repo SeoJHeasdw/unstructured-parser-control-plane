@@ -8,6 +8,8 @@
  * 모든 글자는 React가 텍스트로 넣는다(HTML 주입 없음). 그림은 Blob URL로만 쓴다.
  */
 import JSZip from 'jszip';
+import { readAdjust, readCustomGeometry } from './shapeGeometry';
+import type { ShapeDef } from './shapeGeometry';
 
 export type Box = { x: number; y: number; w: number; h: number; rot: number; flipH: boolean; flipV: boolean };
 export type Run = { text: string; size: number; bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; color?: string; baseline?: number; font?: string };
@@ -15,7 +17,7 @@ export type Para = { runs: Run[]; align: 'left' | 'center' | 'right' | 'justify'
 export type TextBody = { paras: Para[]; anchor: 'top' | 'middle' | 'bottom'; inset: [number, number, number, number]; vertical: boolean };
 export type Cell = { text: TextBody; span: number; rowSpan: number; hidden: boolean; fill?: string };
 export type Shape =
-  | { kind: 'shape'; box: Box; name: string; geometry: string; fill?: string; image?: string; line?: string; lineWidth: number; text?: TextBody; connector: boolean }
+  | { kind: 'shape'; box: Box; name: string; geometry: string; adjust?: Record<string, number>; custom?: ShapeDef; fill?: string; image?: string; line?: string; lineWidth: number; text?: TextBody; connector: boolean }
   | { kind: 'picture'; box: Box; name: string; src?: string; unsupported?: string; crop?: [number, number, number, number] }
   | { kind: 'table'; box: Box; name: string; columns: number[]; rows: { height: number; cells: Cell[] }[] }
   | { kind: 'placeholder'; box: Box; name: string; label: string; texts: string[] };
@@ -382,12 +384,14 @@ async function walkOne(raw: Element, scope: Scope, transform: Transform) {
       const refColor = (name: string) => { const ref = kid(style, name); return ref && num(ref.getAttribute('idx')) > 0 ? colorIn(ref, scope.ctx.theme) : undefined; };
       const ln = kid(spPr, 'ln');
       const lineFill = ln ? fill(ln, scope.ctx.theme) : undefined;
-      const geometry = path(spPr, 'prstGeom')?.getAttribute('prst') ?? (kid(spPr, 'custGeom') ? 'custom' : 'rect');
+      const preset = path(spPr, 'prstGeom'), custom = kid(spPr, 'custGeom');
+      const geometry = preset?.getAttribute('prst') ?? (custom ? 'custom' : 'rect');
       const blip = path(spPr, 'blipFill', 'blip');
       const levels: Levels = [...found.map(t => path(t.sp, 'txBody', 'lstStyle')), styleFor(ph, scope), scope.defaultStyle];
       const fontColor = colorIn(kid(style, 'fontRef'), scope.ctx.theme);
       scope.out.push({
-        kind: 'shape', box: transform(box), name, geometry, connector: el.localName === 'cxnSp' || geometry.startsWith('line') || geometry.includes('Connector'),
+        kind: 'shape', box: transform(box), name, geometry, adjust: readAdjust(preset), custom: custom ? readCustomGeometry(custom) : undefined,
+        connector: el.localName === 'cxnSp' || geometry.startsWith('line') || geometry.includes('Connector'),
         fill: fill(spPr, scope.ctx.theme) ?? refColor('fillRef'),
         image: blip ? (await blipImage(scope.ctx, blip)).src : undefined,
         line: lineFill ?? refColor('lnRef'), lineWidth: num(ln?.getAttribute('w'), 12700),

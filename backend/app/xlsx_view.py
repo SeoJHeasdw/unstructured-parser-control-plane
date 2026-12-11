@@ -703,6 +703,52 @@ def _common(item: dict, transform: dict) -> dict:
     return item
 
 
+def _adjust(geometry: ET.Element | None) -> dict[str, float] | None:
+    """기본 도형에 저장된 조정값(a:avLst의 'val N'): 둥근 모서리 반지름·화살촉 크기 등."""
+    found = {}
+    for gd in geometry.iter(q("a", "gd")) if geometry is not None else []:
+        match = re.fullmatch(r"val\s+(-?\d+(?:\.\d+)?)", gd.get("fmla", "").strip())
+        if match and gd.get("name"):
+            found[gd.get("name")] = float(match.group(1))
+    return found or None
+
+
+_PATH_COMMANDS = {"moveTo": "M", "lnTo": "L", "quadBezTo": "Q", "cubicBezTo": "C", "arcTo": "A", "close": "Z"}
+
+
+def custom_geometry(node: ET.Element) -> dict:
+    """사용자 정의 도형(a:custGeom) → 화면의 도형 해석기(compare/shapeGeometry.ts)가 기본 도형과 같이 그리는 정의."""
+    def formulas(tag):
+        holder = node.find(q("a", tag))
+        return [[gd.get("name", ""), gd.get("fmla", "val 0")] for gd in holder.iter(q("a", "gd"))] if holder is not None else []
+    paths = []
+    holder = node.find(q("a", "pathLst"))
+    for path in holder if holder is not None else []:
+        commands = []
+        for command in path:
+            kind = _PATH_COMMANDS.get(command.tag.rsplit("}", 1)[-1])
+            if kind == "A":
+                commands.append(["A", *(command.get(key, "0") for key in ("wR", "hR", "stAng", "swAng"))])
+            elif kind == "Z":
+                commands.append(["Z"])
+            elif kind:
+                commands.append([kind, *(value for pt in command.iter(q("a", "pt")) for value in (pt.get("x", "0"), pt.get("y", "0")))])
+        item: dict = {"c": commands}
+        for key in ("w", "h"):
+            if _int(path.get(key)):
+                item[key] = _int(path.get(key))
+        if path.get("fill") not in (None, "norm"):
+            item["fill"] = path.get("fill")
+        if path.get("stroke") in ("0", "false"):
+            item["stroke"] = False
+        paths.append(item)
+    out: dict = {"av": formulas("avLst"), "gd": formulas("gdLst"), "path": paths}
+    rect = node.find(q("a", "rect"))
+    if rect is not None:
+        out["rect"] = [rect.get(key, "0") for key in ("l", "t", "r", "b")]
+    return out
+
+
 class _Drawing:
     def __init__(self, archive: zipfile.ZipFile, part: str, palette: Palette, names: set[str], read=None):
         self.archive, self.part, self.palette, self.names, self.values = archive, part, palette, names, read
@@ -727,12 +773,18 @@ class _Drawing:
             style = node.find(q("xdr", "style"))
             transform = _xfrm(props.find(q("a", "xfrm")) if props is not None else None)
             geometry = props.find(q("a", "prstGeom")) if props is not None else None
-            shape = geometry.get("prst", "rect") if geometry is not None else ("custom" if props is not None and props.find(q("a", "custGeom")) is not None else "rect")
+            custom = props.find(q("a", "custGeom")) if props is not None else None
+            shape = geometry.get("prst", "rect") if geometry is not None else ("custom" if custom is not None else "rect")
             line = _shape_line(props, style, self.palette)
             if tag == "cxnSp" or shape == "line" or "Connector" in shape:
                 return _common({"kind": "line", "geom": shape, "line": line or {"color": "#000000", "width": 1, "dash": "solid"}, **label}, transform) if line is not None or tag == "cxnSp" else None
             fill, opacity = _shape_fill(props, style, self.palette)
             item = {"kind": "shape", "geom": shape, "fill": fill, "line": line, "text": _text(node.find(q("xdr", "txBody")), style, self.palette), **label}
+            adjust = _adjust(geometry)
+            if adjust:
+                item["adjust"] = adjust
+            if custom is not None:
+                item["custom"] = custom_geometry(custom)
             if opacity < 1:
                 item["opacity"] = opacity
             if not fill and not line and not item["text"]:

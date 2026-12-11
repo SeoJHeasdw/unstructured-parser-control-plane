@@ -17,6 +17,7 @@
 .pptx-slide.is-hidden .pptx-stage { opacity: .72; }
 .pptx-stage { position: relative; width: 100%; overflow: hidden; container-type: inline-size; box-shadow: 0 1px 3px rgba(22, 30, 48, .18); color: #000; font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; line-height: 1.2; }
 .pptx-shape { position: absolute; box-sizing: border-box; transform-origin: center; }
+.pptx-geom { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .pptx-text { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: visible; }
 .pptx-text.is-middle { justify-content: center; }
 .pptx-text.is-bottom { justify-content: flex-end; }
