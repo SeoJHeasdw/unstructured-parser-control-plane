@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
-import { ChevronRight, FolderOpen, Layers3, Menu, RotateCcw, Search, Settings2 } from 'lucide-react';
+import { ChevronRight, FolderOpen, Layers3, Menu, PlugZap, RotateCcw, Search, Settings2 } from 'lucide-react';
 import LiveWorkspace from './LiveWorkspace';
 import ModelWorkspace from './ModelWorkspace';
 import { WorkspaceLink } from './WorkspaceLink';
@@ -50,6 +50,7 @@ export default function App() {
   const active = route.page;
   const info = destinations[active];
   const section = sectionOf(active);
+  const settings = active === 'models' || active === 'parsing';
   const [visited, setVisited] = useState<Page[]>([active]);
   const [sidebarOpen, setSidebarOpenState] = useState(readSidebarOpen);
   const [peek, setPeek] = useState(false);
@@ -185,8 +186,22 @@ export default function App() {
           <button className="shell-finder-trigger" aria-label="화면 찾기" aria-keyshortcuts="Meta+K Control+K" onClick={() => setFinderOpen(true)}><Search size={17}/><span>화면 찾기</span><kbd>{shortcut}</kbd></button></div>
       </div></header>
       <div id="workspace-content" ref={content} tabIndex={-1} className={'shell-content' + (reviewing ? ' is-review' : '')}>
-        {section && <nav className="section-nav" aria-label={info.group + ' 화면'}>{section.map(page => <a key={page} href={workspaceHref({page})} aria-current={active === page ? 'page' : undefined} onClick={e => link(e, page)}>{destinations[page].label}</a>)}</nav>}
-        {active !== 'live' && active !== 'edgecases' && <div className="shell-title-row"><div><h1 tabIndex={-1}>{info.label}</h1>{active === 'parsers' && <p>파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.</p>}{active === 'chunking' && <p>같은 원문에서 전략을 바꿔 가며 청크의 크기와 표·그림 보존 결과를 비교하세요.</p>}{active === 'agent' && <p>작업 에이전트(OpenCode 등)가 원본과 대조해 올린 검수 요청을 원문 대조로 확인하고, 다룬 문서·묶음·호출 기록을 보세요.</p>}</div></div>}
+        {settings && <header className="shell-title-row settings-header">
+          <div>
+            <h1 tabIndex={-1}>{info.label}</h1>
+            <p>{active === 'models' ? '모델별 게이트웨이를 설정하고 응답을 확인하세요.' : '선택한 값은 자동으로 저장되며, 새로 파싱하는 문서부터 적용됩니다.'}</p>
+          </div>
+          <nav className="settings-switch" aria-label="설정 화면">
+            {section?.map(page => {
+              const Icon = page === 'models' ? PlugZap : destinations[page].icon;
+              return <a key={page} href={workspaceHref({page})} aria-current={active === page ? 'page' : undefined} onClick={e => link(e, page)}>
+                <Icon size={16} aria-hidden="true"/>{destinations[page].label}
+              </a>;
+            })}
+          </nav>
+        </header>}
+        {!settings && section && <nav className="section-nav" aria-label={info.group + ' 화면'}>{section.map(page => <a key={page} href={workspaceHref({page})} aria-current={active === page ? 'page' : undefined} onClick={e => link(e, page)}>{destinations[page].label}</a>)}</nav>}
+        {!settings && active !== 'live' && active !== 'edgecases' && <div className="shell-title-row"><div><h1 tabIndex={-1}>{info.label}</h1>{active === 'parsers' && <p>파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.</p>}{active === 'chunking' && <p>같은 원문에서 전략을 바꿔 가며 청크의 크기와 표·그림 보존 결과를 비교하세요.</p>}{active === 'agent' && <p>작업 에이전트(OpenCode 등)가 원본과 대조해 올린 검수 요청을 원문 대조로 확인하고, 다룬 문서·묶음·호출 기록을 보세요.</p>}</div></div>}
         {keep('live', <LiveWorkspace active={active === 'live'} route={route} onRoute={changeLive} onNavigate={openRoute} onUploadStateChange={setUploading}/>)}
         {keep('agent', <AgentActivity active={active === 'agent'} onNavigate={openRoute}/>)}
         {active === 'parsers' && <ParserWorkspace format={route.format} onNavigate={go}/>}

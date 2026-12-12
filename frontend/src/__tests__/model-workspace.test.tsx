@@ -125,6 +125,58 @@ describe('모델 연결 화면', () => {
     expect(within(saved).queryByText('sk-local')).toBeNull();
     expect(within(saved).getByRole('button', { name: '임베딩 확인' })).toBeTruthy();
   });
+
+  it('요약에서 기본·보조 응답 범위를 구분하고 탭만 바꿀 때 호출하지 않는다', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (path: string) => path.endsWith('/test')
+      ? json({ ok: true, status: 200, latency_ms: 24, reply: 'OK' })
+      : json({ connections: [configured, { ...configured, key: 'secondary', label: '두 번째' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ModelWorkspace />);
+    const tab = await screen.findByRole('tab', { name: /생성 모델/ });
+    expect(tab.textContent).toContain('확인 전');
+    await user.click(within(screen.getByRole('region', { name: configured.label })).getByRole('button', { name: '연결 확인' }));
+    await user.click(screen.getByRole('tab', { name: /OCR 모델/ }));
+    expect(tab.textContent).toContain('응답 확인 1/2');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('확인할 임베딩 모델을 바꾸면 이전 모델의 응답과 차원을 지운다', async () => {
+    const user = userEvent.setup();
+    const embedding = { ...configured, key: 'embed', label: '임베딩', models: ['a', 'b'] };
+    const fetchMock = vi.fn(async (path: string) => path.endsWith('/test')
+      ? json({ ok: true, status: 200, latency_ms: 24, dims: 768, model: 'a' })
+      : json({ connections: [configured], embedding }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ModelWorkspace />);
+    const tab = await screen.findByRole('tab', { name: /임베딩 모델/ });
+    await user.click(tab);
+    await user.click(screen.getByRole('button', { name: '임베딩 확인' }));
+    expect(await screen.findByText(/768차원/)).toBeTruthy();
+    await user.selectOptions(screen.getByRole('combobox', { name: '확인할 임베딩 모델' }), 'b');
+    expect(screen.queryByText(/768차원/)).toBeNull();
+    expect(tab.textContent).toContain('확인 전');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('편집 창에서 긴 모델 목록을 검색하고 주소를 바꾸면 이전 목록을 비운다', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (path: string) => path === '/api/models/draft/models'
+      ? json({ ok: true, status: 200, latency_ms: 80, models: ['one', 'two', 'three', 'four', 'five', 'model-6'] })
+      : json({ connections: [configured] }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ModelWorkspace />);
+    await user.click(await screen.findByRole('button', { name: '설정 편집' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: '게이트웨이 모델 목록 불러오기' }));
+    await user.type(await dialog.findByRole('searchbox'), 'MODEL-6{Enter}');
+    expect(dialog.queryByRole('button', { name: 'one' })).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'model-6' }));
+    expect(dialog.getByRole('textbox', { name: '모델 ID' })).toHaveProperty('value', 'model-6');
+    await user.clear(dialog.getByRole('textbox', { name: 'Base URL' }));
+    expect(dialog.queryByRole('list')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('OCR 모델 연결', () => {
@@ -199,6 +251,36 @@ describe('OCR 모델 연결', () => {
     expect(within(updated).getByText('쪽 방식')).toBeTruthy();
     expect(within(updated).getByText('화면에서 저장')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('동시 호출 수의 조절 버튼은 경계에서 멈추고 잘못된 값을 입력하면 확인과 저장을 막는다', async () => {
+    const calls = serveOcr(() => json({ connections: [configured], ocr: { ...ocr, concurrency: 2 } }));
+    const { user, card } = await openOcrTab();
+    await user.click(within(card).getByRole('button', { name: '설정 편집' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' }));
+    const width = dialog.getByRole('spinbutton', { name: '동시 호출 수' });
+    const less = dialog.getByRole('button', { name: '동시 호출 수 줄이기' });
+    const more = dialog.getByRole('button', { name: '동시 호출 수 늘리기' });
+    const save = dialog.getByRole('button', { name: '저장' });
+    const test = dialog.getByRole('button', { name: '저장 전 확인' });
+    await user.click(less);
+    expect(width).toHaveProperty('value', '1');
+    expect(less).toHaveProperty('disabled', true);
+    await user.clear(width);
+    await user.type(width, '15');
+    await user.click(more);
+    expect(width).toHaveProperty('value', '16');
+    expect(more).toHaveProperty('disabled', true);
+    await user.clear(width);
+    await user.type(width, '17');
+    expect(dialog.getByRole('alert').textContent).toContain('1~16');
+    expect(save).toHaveProperty('disabled', true);
+    expect(test).toHaveProperty('disabled', true);
+    await user.clear(width);
+    expect(dialog.queryByRole('alert')).toBeNull();
+    expect(save).toHaveProperty('disabled', false);
+    expect(test).toHaveProperty('disabled', false);
+    expect(calls).toHaveLength(1);
   });
 
   it('동시 호출 수를 카드에 보이고 편집에서 바꾸며, 비워 저장하면 .env·기본값으로 돌린다', async () => {
@@ -277,6 +359,28 @@ describe('OCR 모델 연결', () => {
     expect(key.type).toBe('password');
   });
 
+  it('키 삭제를 선택하면 입력한 키와 표시 상태를 지우고 저장 전에는 요청하지 않는다', async () => {
+    const calls = serveOcr(() => undefined);
+    const { user, card } = await openOcrTab();
+    await user.click(within(card).getByRole('button', { name: '설정 편집' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const key = dialog.getByLabelText('API 키');
+    const reveal = dialog.getByRole('checkbox', { name: '입력한 키 보이기' });
+    const clear = dialog.getByRole('checkbox', { name: '저장된 키 지우기' });
+    await user.type(key, 'new-key');
+    await user.click(reveal);
+    await user.click(clear);
+    expect(key).toHaveProperty('value', '');
+    expect(key).toHaveProperty('disabled', true);
+    expect(key).toHaveProperty('placeholder', '저장하면 기존 키가 삭제됩니다');
+    expect(reveal).toHaveProperty('disabled', true);
+    await user.click(clear);
+    expect(key).toHaveProperty('type', 'password');
+    expect(key).toHaveProperty('disabled', false);
+    expect(reveal).toHaveProperty('checked', false);
+    expect(calls).toHaveLength(1);
+  });
+
   it('OCR 연결 창에서 게이트웨이 모델 목록을 불러와 모델 ID를 고른다', async () => {
     const calls = serveOcr(call => call.url === '/api/models/draft/models'
       ? json({ ok: true, status: 200, latency_ms: 40, models: ['PaddleOCR-VL-1.6', 'schift-ocr-1-beta'] }) : undefined);
@@ -286,7 +390,11 @@ describe('OCR 모델 연결', () => {
     await user.click(within(dialog).getByRole('button', { name: '게이트웨이 모델 목록 불러오기' }));
     expect(calls.find(call => call.url === '/api/models/draft/models')!.body).toMatchObject({ kind: 'ocr', base_url: ocr.base_url });
     await user.click(await within(dialog).findByRole('button', { name: 'schift-ocr-1-beta' }));
-    expect((within(dialog).getByRole('textbox', { name: '모델 ID' }) as HTMLInputElement).value).toBe('schift-ocr-1-beta');
+    const model = within(dialog).getByRole('textbox', { name: '모델 ID' });
+    await user.click(within(dialog).getByRole('button', { name: '모델 목록 닫기' }));
+    expect(within(dialog).queryByRole('list', { name: '불러온 모델' })).toBeNull();
+    expect(document.activeElement).toBe(model);
+    expect(model).toHaveProperty('value', 'schift-ocr-1-beta');
   });
 
   it('방식은 자동이 기본이고, 범용 비전 모델을 고르면 그 지시문으로 바꾸고 종류를 함께 저장하고, 확인의 한국어 안내를 보인다', async () => {

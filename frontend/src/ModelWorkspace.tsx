@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import { ArrowDown, Binary, Check as CheckIcon, CircleCheck, CircleX, Clock, KeyRound, ListTree, LoaderCircle, Pencil, PlugZap, Plus, RefreshCw, RotateCcw, ScanText, Search, Server, Terminal, TriangleAlert, X } from 'lucide-react';
+import { Boxes, ChevronDown, Check as CheckIcon, CircleCheck, CircleX, Clock, Eye, EyeOff, KeyRound, ListTree, LoaderCircle, MessageSquareText, Minus, Monitor, Pencil, PlugZap, Plus, RefreshCw, RotateCcw, ScanText, Search, Server, ShieldCheck, SlidersHorizontal, Terminal, TriangleAlert, X } from 'lucide-react';
 import { forgetConnection, draftBody, runCheck, saveConnection } from './api/models';
 import type { ChatConnection, Check, Draft, EmbeddingConnection, Listing, OcrConnection, OcrKind, OcrMode, OcrPrompts, Slot } from './api/models';
 import { Modal, Tabs } from './ui';
@@ -8,7 +7,7 @@ import './modelWorkspace.css';
 
 type Operation = 'test' | 'list';
 type Outcome = Check & { checkedAt: Date };
-type Results = Partial<Record<string, Partial<Record<Operation, Outcome>>>>;
+type Results = Partial<Record<Slot, Partial<Record<Operation, Outcome>>>>;
 type OcrEditing = OcrPrompts & { mode: OcrMode; kind: OcrKind; defaults: OcrPrompts; general?: OcrPrompts; concurrency?: number };
 type Editing = { slot: Slot; label: string; base_url: string; model_id: string; models: string[]; api_key_set: boolean; saved: boolean; ocr?: OcrEditing };
 type Tab = 'chat' | 'embed' | 'ocr';
@@ -94,13 +93,9 @@ function SourceBadge({ saved, configured }: { saved?: boolean; configured: boole
   return configured ? <span className="mw-source" data-tip="서버의 .env 또는 환경변수 값을 씁니다.">.env</span> : null;
 }
 
-function Properties({ rows }: { rows: [ReactNode, ReactNode][] }) {
-  return <dl className="mw-properties">{rows.map(([dt, dd], i) => <div key={i}><dt>{dt}</dt><dd>{dd}</dd></div>)}</dl>;
-}
-
 function SetupGuide() {
   return <details className="mw-setup">
-    <summary><span className="mw-setup-icon"><Terminal size={18} aria-hidden="true" /></span><strong>서버 파일로 설정하기 (.env)</strong><ArrowDown size={16} className="mw-setup-arrow" aria-hidden="true" /></summary>
+    <summary><span className="mw-setup-icon"><Terminal size={18} aria-hidden="true" /></span><strong>서버 파일로 설정하기 (.env)</strong><ChevronDown size={16} className="mw-setup-arrow" aria-hidden="true" /></summary>
     <div className="mw-setup-body">
       <p>여러 PC에 같은 값을 배포할 때는 프로젝트의 <code>.env</code> 또는 서버 환경변수를 쓰고 서버를 다시 시작하세요. 이 화면에서 저장한 값이 있으면 그 값이 우선합니다.</p>
       <dl className="mw-env">
@@ -113,11 +108,119 @@ function SetupGuide() {
   </details>;
 }
 
+const MODEL_KINDS = {
+  chat: { title: '생성 모델', icon: MessageSquareText, usage: '텍스트·이미지 응답' },
+  embed: { title: '임베딩 모델', icon: Boxes, usage: '청킹·임베딩 평가' },
+  ocr: { title: 'OCR 모델', icon: ScanText, usage: '스캔 문서·그림 판독' },
+};
+
+function ModelTab({ type, summary, state }: { type: Tab; summary: string; state: string }) {
+  const { icon: Icon, title } = MODEL_KINDS[type];
+  return <>
+    <span className={`mw-symbol mw-${type}`}><Icon size={23} strokeWidth={1.8} aria-hidden="true"/></span>
+    <span className="mw-tab-text"><b>{title}</b><small>{summary}</small></span>
+    {state && <span className="mw-tab-status" data-status={state}>{state}</span>}
+  </>;
+}
+
+function ConnectionPath({ type }: { type: Tab }) {
+  const { title, icon: Icon } = MODEL_KINDS[type];
+  return <div className={`mw-path mw-${type}`} aria-hidden="true">
+    <span><Monitor size={21}/>콘솔</span><i/>
+    <span><Server size={21}/>게이트웨이</span><i/>
+    <span><Icon size={21}/>{title}</span>
+  </div>;
+}
+
+function OcrDetail({ conn }: { conn: OcrConnection }) {
+  const defaults = ocrDefaults(conn);
+  const used = conn.method?.mode ?? conn.mode;
+  const kind = OCR_KINDS[conn.model_kind ?? 'document'];
+  return <dl className="mw-ocr-info">
+    {conn.general_defaults && <div><dt>종류</dt><dd>{kind.name}<span className="mw-sub">{kind.detail}</span></dd></div>}
+    <div><dt>방식</dt><dd>{OCR_MODES[used].name}<span className="mw-sub">{conn.method?.reason ?? OCR_MODES[used].detail}</span></dd></div>
+    {conn.concurrency && <div><dt>동시 호출</dt><dd>{conn.concurrency}건<span className="mw-sub">한 문서 안에서 쪽·그림을 나눠 동시에 묻는 요청 수</span></dd></div>}
+    <div className="mw-prompts-used"><dt>지시문</dt><dd>{OCR_PROMPTS[used].map(({ key, label }) =>
+      <span key={key} className="mw-prompt">{label} <code>{conn[key] || defaults[key]}</code>
+        {(conn[key] || defaults[key]) === defaults[key] && <small>기본</small>}</span>)}</dd></div>
+  </dl>;
+}
+
+type Connection = ChatConnection | EmbeddingConnection | OcrConnection;
+type GatewayProps = {
+  conn: Connection; slot: Slot; running?: Operation; result: Results[Slot]; blocked: boolean;
+  edit: (value: Editing) => void; run: (kind: Operation, body?: unknown) => void;
+  embedModel: string; selectModel: (id: string) => void;
+};
+
+function Gateway({ conn, slot, running, result, blocked, edit, run, embedModel, selectModel }: GatewayProps) {
+  const embed = 'models' in conn ? conn : undefined;
+  const ocr = 'mode' in conn ? conn : undefined;
+  const type = embed ? 'embed' : ocr ? 'ocr' : 'chat';
+  const model = 'models' in conn ? (conn.models.includes(embedModel) ? embedModel : conn.models[0] ?? '') : conn.model_id;
+  const ready = conn.configured && !!model;
+  const busy = blocked || !!running;
+  const check = result?.test;
+  const checkLabel = embed ? '임베딩 확인' : ocr ? 'OCR 확인' : '연결 확인';
+  const open = () => edit({
+    slot, label: conn.label, base_url: conn.base_url, model_id: embed ? '' : model, models: embed?.models ?? [],
+    api_key_set: conn.api_key_set, saved: !!conn.saved,
+    ocr: ocr && { mode: ocr.mode, text_prompt: ocr.text_prompt, table_prompt: ocr.table_prompt, page_prompt: ocr.page_prompt,
+      kind: ocr.model_kind ?? 'document', defaults: ocrDefaults(ocr, 'document'), general: ocr.general_defaults, concurrency: ocr.concurrency },
+  });
+  return <section className="mw-gateway" aria-label={conn.label}>
+    <div className={'mw-main' + (ready ? '' : ' is-empty')}>
+      <div className="mw-heading">
+        <h2>{conn.label}</h2>
+        {conn.label !== SLOT_NAME[slot] && <span className="mw-role">{SLOT_NAME[slot]}</span>}
+        <SourceBadge saved={conn.saved} configured={conn.configured}/>
+        <GatewayStatus configured={ready} pending={running} result={check} okLabel={type === 'chat' ? '응답 확인' : checkLabel} />
+      </div>
+      {!ready && <p className="mw-setup-hint">{!conn.base_url && !model ? '게이트웨이 주소와 모델 ID를 입력하세요.'
+        : conn.base_url ? '사용할 모델 ID를 추가하세요.' : '게이트웨이 주소를 입력하세요.'} 저장하기 전에 응답을 확인할 수 있습니다.</p>}
+      {(ready || conn.base_url || model || conn.api_key_set) && <dl className="mw-properties">
+        <div><dt>{embed ? '모델' : '모델 ID'}</dt><dd>{embed?.models.length
+          ? <span className="mw-chips">{embed.models.map(id => <code key={id}>{id}</code>)}</span>
+          : <code>{model || '미설정'}</code>}</dd></div>
+        <div><dt>Base URL</dt><dd><code>{conn.base_url || '미설정'}</code></dd></div>
+        <div><dt><KeyRound size={13} aria-hidden="true"/>API 키</dt><dd>{conn.api_key_set ? '설정됨 (표시하지 않음)' : '없음'}</dd></div>
+      </dl>}
+      <div className="mw-gateway-actions">
+        {!ready && <button className="button-primary" disabled={busy} onClick={open}><Plus size={16} aria-hidden="true"/>연결 설정</button>}
+        {ready && embed && embed.models.length > 1 && <select className="mw-model-pick" aria-label="확인할 임베딩 모델" value={model}
+          disabled={busy} onChange={event => selectModel(event.target.value)}>
+          {embed.models.map(id => <option key={id} value={id}>{id}</option>)}</select>}
+        {(ready || type === 'chat') && <button className={ready ? 'button-primary' : 'button-quiet'} disabled={!ready || busy}
+          data-tip={!ready ? '연결을 먼저 설정하세요' : undefined} onClick={() => run('test', embed ? { model } : undefined)}>
+          {running === 'test' ? <LoaderCircle size={16} className="ui-spin" aria-hidden="true"/> : <PlugZap size={16} aria-hidden="true"/>}
+          {running === 'test' ? checkLabel + ' 중' : checkLabel}</button>}
+        {!ocr && (ready || type === 'chat') && <button className={ready ? 'button-secondary' : 'button-quiet'} disabled={!ready || busy}
+          data-tip={!ready ? '연결을 먼저 설정하세요' : undefined} onClick={() => run('list')}>
+          {running === 'list' ? <LoaderCircle size={16} className="ui-spin" aria-hidden="true"/> : <ListTree size={16} aria-hidden="true"/>}
+          {running === 'list' ? '목록 조회 중' : '모델 목록 조회'}</button>}
+        {ready && <button className="button-secondary mw-edit" disabled={busy} onClick={open}><Pencil size={15} aria-hidden="true"/>설정 편집</button>}
+      </div>
+      {!ready && <ConnectionPath type={type}/>}
+    </div>
+    {check && (check.ok ? <div className="mw-message is-ok" role="status">
+      <CircleCheck size={17} aria-hidden="true"/>
+      <div><strong>{type === 'chat' ? '모델 응답 확인' : checkLabel} <b className="ui-num">{check.latency_ms.toLocaleString('ko-KR')} ms</b></strong>
+        <span><code>{check.model ?? model}</code>{check.dims ? <> · {check.dims.toLocaleString('ko-KR')}차원</> : null}{check.reply && <> · {check.reply}</>}</span>
+        {check.note && <span>{check.note}</span>}</div>
+      <time dateTime={check.checkedAt.toISOString()}>{timeFormat.format(check.checkedAt)}</time>
+    </div> : <RequestError result={check} kind="test" />)}
+    {result?.list && <ModelList key={result.list.checkedAt.getTime()} result={result.list} label={conn.label} current={embed?.models ?? [model]} />}
+    {ocr && <OcrDetail conn={ocr}/>}
+    {ocr && <p className="mw-usage">스캔 PDF와 그림의 글자는 연결한 모델로만 읽습니다. 라이브러리 OCR(EasyOCR 등)은 쓰지 않습니다. OCR 확인 시 시험 그림 한 장을 보냅니다.</p>}
+    {embed && <p className="mw-usage">의미 기반 청킹과 임베딩 평가에 사용합니다. 생성 모델 게이트웨이가 <code>/embeddings</code>를 지원하면 평가에서 그 연결도 고를 수 있습니다.</p>}
+  </section>;
+}
+
 export default function ModelWorkspace() {
   const [listing, setListing] = useState<Listing | null>(null);
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [pending, setPending] = useState<Partial<Record<string, Operation>>>({});
+  const [pending, setPending] = useState<Partial<Record<Slot, Operation>>>({});
   const [results, setResults] = useState<Results>({});
   const [reload, setReload] = useState(0);
   const [tab, setTab] = useState<Tab>('chat');
@@ -143,7 +246,8 @@ export default function ModelWorkspace() {
   }, [reload]);
   useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(''), 5000); return () => window.clearTimeout(timer); }, [notice]);
 
-  const run = async (key: string, kind: Operation, url: string, body?: unknown) => {
+  const run = async (key: Slot, kind: Operation, body?: unknown) => {
+    const url = `/api/models/${key}/${kind === 'test' ? 'test' : 'models'}`;
     setPending(prev => ({ ...prev, [key]: kind }));
     const result = await runCheck(url, body);
     setResults(prev => ({ ...prev, [key]: { ...prev[key], [kind]: { ...result, checkedAt: new Date() } } }));
@@ -153,154 +257,46 @@ export default function ModelWorkspace() {
   const closeEditor = () => { setEditing(null); requestAnimationFrame(() => editTrigger.current?.focus()); };
   const applyListing = (next: Listing, message: string, slot: Slot) => {
     setListing(normalizeListing(next)); setNotice(message);
+    if (slot === 'embedding') setEmbedModel('');
     setResults(prev => ({ ...prev, [slot]: undefined }));
   };
 
   const chats = listing?.connections ?? [];
-  const embedding = listing?.embedding ?? null;
-  const ocr = listing?.ocr ?? null;
-  const configured = chats.filter(conn => conn.configured).length;
+  const embedding = listing?.embedding;
+  const ocr = listing?.ocr;
   const reloadBusy = loading || Object.values(pending).some(Boolean);
   const blocked = loading || !!loadError;
-  const editChat = (conn: ChatConnection) => openEditor({ slot: conn.key, label: conn.label, base_url: conn.base_url, model_id: conn.model_id, models: [], api_key_set: conn.api_key_set, saved: !!conn.saved });
 
-  const chatCard = (conn: ChatConnection) => {
-    const result = results[conn.key];
-    const running = pending[conn.key];
-    const canRun = conn.configured && !running && !blocked;
-    return <section className="mw-gateway" key={conn.key} aria-label={conn.label}>
-      <header className="mw-gateway-head">
-        <span className="mw-gateway-icon"><PlugZap size={19} strokeWidth={1.8} aria-hidden="true" /></span>
-        <div><h2>{conn.label}</h2><p>{conn.label !== SLOT_NAME[conn.key] && SLOT_NAME[conn.key]} <SourceBadge saved={conn.saved} configured={conn.configured} /></p></div>
-        <GatewayStatus configured={conn.configured} pending={running} result={result?.test} />
-      </header>
-      <Properties rows={[
-        ['Base URL', conn.base_url ? <code>{conn.base_url}</code> : '미설정'],
-        ['모델 ID', conn.model_id ? <code>{conn.model_id}</code> : '미설정'],
-        [<><KeyRound size={14} aria-hidden="true" /> API 키</>, conn.api_key_set ? '저장됨 (표시하지 않음)' : '없음'],
-      ]} />
-      <div className="mw-gateway-actions">
-        {conn.configured ? <>
-          <button className="button-primary" disabled={!canRun} onClick={() => void run(conn.key, 'test', `/api/models/${conn.key}/test`)}>
-            {running === 'test' ? <LoaderCircle size={16} className="ui-spin" aria-hidden="true" /> : <PlugZap size={16} aria-hidden="true" />}{running === 'test' ? '응답 확인 중' : '연결 확인'}
-          </button>
-          <button className="button-secondary" disabled={!canRun} onClick={() => void run(conn.key, 'list', `/api/models/${conn.key}/models`)}>
-            {running === 'list' ? <LoaderCircle size={16} className="ui-spin" aria-hidden="true" /> : <ListTree size={16} aria-hidden="true" />}{running === 'list' ? '목록 조회 중' : '모델 목록 조회'}
-          </button>
-          <button className="button-quiet mw-edit" disabled={blocked} onClick={() => editChat(conn)}><Pencil size={15} aria-hidden="true" />설정 편집</button>
-        </> : <>
-          <button className="button-primary" disabled={blocked} onClick={() => editChat(conn)}><Pencil size={16} aria-hidden="true" />연결 설정</button>
-          <button className="button-secondary" disabled>연결 확인</button>
-          <button className="button-secondary" disabled>모델 목록 조회</button>
-        </>}
-      </div>
-      {result?.test && (result.test.ok ? <div className="mw-message is-ok" role="status">
-        <CircleCheck size={17} aria-hidden="true" />
-        <div><strong>모델 응답 확인 <b className="ui-num">{result.test.latency_ms.toLocaleString('ko-KR')} ms</b></strong>
-          <span><code>{result.test.model ?? conn.model_id}</code>{result.test.reply && <> · {result.test.reply}</>}</span></div>
-        <time dateTime={result.test.checkedAt.toISOString()}>{timeFormat.format(result.test.checkedAt)}</time>
-      </div> : <RequestError result={result.test} kind="test" />)}
-      {result?.list && <ModelList key={result.list.checkedAt.getTime()} result={result.list} label={conn.label} current={[conn.model_id]} />}
-    </section>;
-  };
+  function tabItem(id: Tab, slots: Slot[], configured: number, available: boolean, count: string) {
+    const checked = slots.map(slot => results[slot]?.test).filter(test => test !== undefined);
+    const state = !available ? '정보 없음'
+      : slots.some(slot => pending[slot] === 'test') ? '확인 중'
+      : checked.some(test => !test.ok) ? '확인 실패'
+      : checked.length ? `응답 확인${configured > 1 ? ' ' + checked.length + '/' + configured : ''}`
+      : configured ? '확인 전' : '미설정';
+    return { id, label: <ModelTab type={id} state={state} summary={configured ? count : MODEL_KINDS[id].usage} /> };
+  }
 
-  const embedCard = (conn: EmbeddingConnection) => {
-    const result = results.embedding;
-    const running = pending.embedding;
-    const model = conn.models.includes(embedModel) ? embedModel : conn.models[0] ?? '';
-    const canRun = conn.configured && !!model && !running && !blocked;
-    const edit = () => openEditor({ slot: 'embedding', label: conn.label, base_url: conn.base_url, model_id: '', models: conn.models, api_key_set: conn.api_key_set, saved: !!conn.saved });
-    return <section className="mw-gateway" aria-label={conn.label}>
-      <header className="mw-gateway-head">
-        <span className="mw-gateway-icon"><Binary size={19} strokeWidth={1.8} aria-hidden="true" /></span>
-        <div><h2>{conn.label}</h2><p>{conn.label !== SLOT_NAME.embedding && SLOT_NAME.embedding} <SourceBadge saved={conn.saved} configured={conn.configured} /></p></div>
-        <GatewayStatus configured={conn.configured && conn.models.length > 0} pending={running} result={result?.test} okLabel="임베딩 확인" />
-      </header>
-      <Properties rows={[
-        ['Base URL', conn.base_url ? <code>{conn.base_url}</code> : '미설정'],
-        ['모델', conn.models.length ? <span className="mw-chips">{conn.models.map(id => <code key={id}>{id}</code>)}</span> : '미설정'],
-        [<><KeyRound size={14} aria-hidden="true" /> API 키</>, conn.api_key_set ? '저장됨 (표시하지 않음)' : '없음'],
-      ]} />
-      <div className="mw-gateway-actions">
-        {conn.configured && conn.models.length > 0 ? <>
-          {conn.models.length > 1 && <select className="mw-model-pick" aria-label="확인할 임베딩 모델" value={model} onChange={event => setEmbedModel(event.target.value)}>
-            {conn.models.map(id => <option key={id} value={id}>{id}</option>)}</select>}
-          <button className="button-primary" disabled={!canRun} onClick={() => void run('embedding', 'test', '/api/models/embedding/test', { model })}>
-            {running === 'test' ? <LoaderCircle size={16} className="ui-spin" aria-hidden="true" /> : <PlugZap size={16} aria-hidden="true" />}{running === 'test' ? '임베딩 확인 중' : '임베딩 확인'}
-          </button>
-          <button className="button-secondary" disabled={!conn.configured || !!running || blocked} onClick={() => void run('embedding', 'list', '/api/models/embedding/models')}>
-            <ListTree size={16} aria-hidden="true" />모델 목록 조회
-          </button>
-          <button className="button-quiet mw-edit" disabled={blocked} onClick={edit}><Pencil size={15} aria-hidden="true" />설정 편집</button>
-        </> : <button className="button-primary" disabled={blocked} onClick={edit}><Pencil size={16} aria-hidden="true" />연결 설정</button>}
-      </div>
-      <p className="mw-usage">의미 기반 청킹과 임베딩 평가가 이 연결을 씁니다. 생성 모델 게이트웨이가 <code>/embeddings</code>를 지원하면 그 연결도 평가에서 고를 수 있습니다.</p>
-      {result?.test && (result.test.ok ? <div className="mw-message is-ok" role="status">
-        <CircleCheck size={17} aria-hidden="true" />
-        <div><strong>임베딩 확인 <b className="ui-num">{result.test.latency_ms.toLocaleString('ko-KR')} ms</b></strong>
-          <span><code>{result.test.model}</code>{result.test.dims ? <> · {result.test.dims.toLocaleString('ko-KR')}차원</> : null}</span></div>
-        <time dateTime={result.test.checkedAt.toISOString()}>{timeFormat.format(result.test.checkedAt)}</time>
-      </div> : <RequestError result={result.test} kind="test" />)}
-      {result?.list && <ModelList key={result.list.checkedAt.getTime()} result={result.list} label={conn.label} current={conn.models} />}
-    </section>;
-  };
+  function gateway(conn: Connection) {
+    const slot: Slot = 'models' in conn ? 'embedding' : conn.key;
+    return <Gateway key={slot} slot={slot} conn={conn} running={pending[slot]} result={results[slot]} blocked={blocked}
+      edit={openEditor} embedModel={embedModel}
+      selectModel={id => {
+        setEmbedModel(id);
+        setResults(prev => ({ ...prev, embedding: { list: prev.embedding?.list } }));
+      }}
+      run={(kind, body) => void run(slot, kind, body)} />;
+  }
 
-  const ocrCard = (conn: OcrConnection) => {
-    const result = results.ocr;
-    const running = pending.ocr;
-    const canRun = conn.configured && !running && !blocked;
-    const defaults = ocrDefaults(conn);
-    const used: OcrMode = conn.method?.mode ?? conn.mode;
-    const edit = () => openEditor({ slot: 'ocr', label: conn.label, base_url: conn.base_url, model_id: conn.model_id, models: [], api_key_set: conn.api_key_set, saved: !!conn.saved,
-      ocr: { mode: conn.mode, text_prompt: conn.text_prompt, table_prompt: conn.table_prompt, page_prompt: conn.page_prompt,
-        kind: conn.model_kind ?? 'document', defaults: ocrDefaults(conn, 'document'), general: conn.general_defaults, concurrency: conn.concurrency } });
-    return <section className="mw-gateway" aria-label={conn.label}>
-      <header className="mw-gateway-head">
-        <span className="mw-gateway-icon"><ScanText size={19} strokeWidth={1.8} aria-hidden="true" /></span>
-        <div><h2>{conn.label}</h2><p>{conn.label !== SLOT_NAME.ocr && SLOT_NAME.ocr} <SourceBadge saved={conn.saved} configured={conn.configured} /></p></div>
-        <GatewayStatus configured={conn.configured} pending={running} result={result?.test} okLabel="OCR 확인" />
-      </header>
-      <Properties rows={[
-        ['Base URL', conn.base_url ? <code>{conn.base_url}</code> : '미설정'],
-        ['모델 ID', conn.model_id ? <code>{conn.model_id}</code> : '미설정'],
-        ...(conn.general_defaults ? [['종류', <>{OCR_KINDS[conn.model_kind ?? 'document'].name} <span className="mw-sub">{OCR_KINDS[conn.model_kind ?? 'document'].detail}</span></>] as [ReactNode, ReactNode]] : []),
-        ['방식', <>{OCR_MODES[used].name} <span className="mw-sub">{conn.method?.reason ?? OCR_MODES[used].detail}</span></>],
-        ...(conn.concurrency ? [['동시 호출', <><span className="ui-num">{conn.concurrency}</span>건 <span className="mw-sub">한 문서 안에서 쪽·그림을 나눠 동시에 묻는 요청 수</span></>] as [ReactNode, ReactNode]] : []),
-        ['지시문', <span className="mw-chips">{OCR_PROMPTS[used].map(({ key, label }) =>
-          <span key={key} className="mw-prompt">{label} <code>{conn[key] || defaults[key]}</code>{(conn[key] || defaults[key]) === defaults[key] && <small>기본</small>}</span>)}</span>],
-        [<><KeyRound size={14} aria-hidden="true" /> API 키</>, conn.api_key_set ? '설정됨 (표시하지 않음)' : '없음'],
-      ]} />
-      <div className="mw-gateway-actions">
-        {conn.configured ? <>
-          <button className="button-primary" disabled={!canRun} onClick={() => void run('ocr', 'test', '/api/models/ocr/test')}>
-            {running === 'test' ? <LoaderCircle size={16} className="ui-spin" aria-hidden="true" /> : <PlugZap size={16} aria-hidden="true" />}{running === 'test' ? 'OCR 확인 중' : 'OCR 확인'}
-          </button>
-          <button className="button-quiet mw-edit" disabled={blocked} onClick={edit}><Pencil size={15} aria-hidden="true" />설정 편집</button>
-        </> : <button className="button-primary" disabled={blocked} onClick={edit}><Pencil size={16} aria-hidden="true" />연결 설정</button>}
-      </div>
-      <p className="mw-usage">라이브러리 OCR(EasyOCR 등)은 쓰지 않습니다. 스캔 PDF 쪽과 이미지의 글자는 여기 연결한 모델로만 읽고, 연결하지 않으면 읽지 않습니다. OCR 확인은 시험 그림 한 장을 읽힙니다.</p>
-      {result?.test && (result.test.ok ? <div className="mw-message is-ok" role="status">
-        <CircleCheck size={17} aria-hidden="true" />
-        <div><strong>OCR 확인 <b className="ui-num">{result.test.latency_ms.toLocaleString('ko-KR')} ms</b></strong>
-          <span><code>{result.test.model ?? conn.model_id}</code>{result.test.reply && <> · {result.test.reply}</>}</span>
-          {result.test.note && <span>{result.test.note}</span>}</div>
-        <time dateTime={result.test.checkedAt.toISOString()}>{timeFormat.format(result.test.checkedAt)}</time>
-      </div> : <RequestError result={result.test} kind="test" />)}
-    </section>;
-  };
-
+  const configured = chats.filter(conn => conn.configured).length;
+  const embedCount = embedding?.configured ? embedding.models.length : 0;
   return <div className="mw-workspace">
     <section className="mw-overview" aria-label="모델 연결 개요">
-      <span className="mw-overview-icon"><Server size={23} strokeWidth={1.7} aria-hidden="true" /></span>
-      <div className="mw-overview-copy"><h2>OpenAI 호환 게이트웨이</h2>
-        <p>여기서 저장하면 서버를 다시 시작하지 않아도 바로 씁니다. 저장한 값은 이 PC의 실행 폴더에 두고, API 키는 다시 보여 주지 않습니다.</p>
-      </div>
-      <div className="mw-overview-actions">
-        {listing && !loadError && <span className="ui-pill is-accent"><b className="ui-num">{configured}/{chats.length}</b> 생성 모델 설정됨</span>}
-        <button className="button-secondary" onClick={() => setReload(value => value + 1)} disabled={reloadBusy}>
-          <RefreshCw size={16} className={loading ? 'ui-spin' : undefined} aria-hidden="true" /> 다시 읽기
-        </button>
-      </div>
+      <h2><Server size={16} aria-hidden="true"/>OpenAI 호환 게이트웨이</h2>
+      <button className="mw-reload" onClick={() => setReload(value => value + 1)} disabled={reloadBusy}
+        data-tip="저장된 설정을 다시 읽고 화면의 확인 결과를 지웁니다">
+        <RefreshCw size={14} className={loading ? 'ui-spin' : undefined} aria-hidden="true" />다시 읽기
+      </button>
     </section>
     {notice && <div className="mw-notice" role="status"><CheckIcon size={16} aria-hidden="true" /><span>{notice}</span>
       <button className="plain-icon" aria-label="안내 닫기" data-tip="닫기" onClick={() => setNotice('')}><X size={15} /></button></div>}
@@ -309,20 +305,26 @@ export default function ModelWorkspace() {
       <TriangleAlert size={18} aria-hidden="true" /><div><strong>모델 설정을 확인할 수 없습니다</strong><span>{loadError}</span></div>
       <button className="button-secondary" onClick={() => setReload(value => value + 1)} disabled={reloadBusy}>다시 시도</button>
     </div>}
-    {listing && <Tabs<Tab> label="연결 종류" value={tab} onChange={setTab} className="mw-tabs"
-      items={[{ id: 'chat', label: '생성 모델', badge: chats.length }, { id: 'embed', label: '임베딩 모델', badge: embedding?.models.length ?? 0 },
-        { id: 'ocr', label: 'OCR 모델', badge: ocr?.configured ? 1 : 0 }]}>
-      {current => current === 'chat'
-        ? <div className="mw-gateway-grid" aria-busy={loading}>
-          {chats.map(chatCard)}
+    {listing && <div className="mw-board" aria-busy={loading}>
+      <Tabs<Tab> label="연결 종류" value={tab} onChange={setTab} className="mw-tabs"
+        items={[
+          tabItem('chat', chats.map(c => c.key), configured, !!chats.length, `연결 ${configured}개 설정됨`),
+          tabItem('embed', ['embedding'], embedCount ? 1 : 0, !!embedding, `모델 ${embedCount}개 설정됨`),
+          tabItem('ocr', ['ocr'], ocr?.configured ? 1 : 0, !!ocr, ocr?.concurrency ? `동시 호출 ${ocr.concurrency}건` : '연결 설정됨'),
+        ]}>
+        {current => current === 'chat' ? <>
+          {chats.map(gateway)}
           {!chats.some(c => c.key === 'secondary') && <button type="button" className="mw-add" disabled={blocked}
             onClick={() => openEditor({ slot: 'secondary', label: '', base_url: '', model_id: '', models: [], api_key_set: false, saved: false })}>
-            <Plus size={18} aria-hidden="true" /><span><b>보조 연결 추가</b><small>다른 게이트웨이나 모델을 함께 비교할 때</small></span></button>}
-        </div>
-        : current === 'embed' ? <div className="mw-gateway-grid">{embedding ? embedCard(embedding) : <div className="mw-state">임베딩 연결 정보를 읽지 못했습니다.</div>}</div>
-        : <div className="mw-gateway-grid">{ocr ? ocrCard(ocr) : <div className="mw-state">OCR 모델 연결 정보를 읽지 못했습니다. 서버를 최신 버전으로 다시 시작해 주세요.</div>}</div>}
-    </Tabs>}
-    {listing && <SetupGuide />}
+            <Plus size={16} aria-hidden="true" /><b>보조 연결 추가</b><small>다른 게이트웨이나 모델을 함께 비교할 때 사용합니다.</small></button>}
+        </> : current === 'embed' ? (embedding ? gateway(embedding) : <div className="mw-state">임베딩 연결 정보를 읽지 못했습니다.</div>)
+          : (ocr ? gateway(ocr) : <div className="mw-state">OCR 모델 연결 정보를 읽지 못했습니다. 서버를 최신 버전으로 다시 시작해 주세요.</div>)}
+      </Tabs>
+    </div>}
+    {listing && <div className="mw-footer">
+      <p><ShieldCheck size={16} aria-hidden="true"/>설정은 이 PC에 저장되고 다음 요청부터 적용됩니다. 저장한 API 키는 다시 표시하지 않습니다.</p>
+      <SetupGuide />
+    </div>}
     {editing && <ConnectionEditor value={editing} onClose={closeEditor}
       onSaved={(next, message) => { applyListing(next, message, editing.slot); closeEditor(); }} />}
   </div>;
@@ -337,9 +339,12 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
     ...(ocr ? { mode: ocr.mode, ...(ocr.general ? { model_kind: ocr.kind } : {}), text_prompt: custom('text_prompt'), table_prompt: custom('table_prompt'), page_prompt: custom('page_prompt'),
       ...(ocr.concurrency ? { concurrency: String(ocr.concurrency) } : {}) } : {}) });
   const [modelInput, setModelInput] = useState('');
-  const [promptsOpen] = useState(() => !!ocr && (ocr.mode !== 'auto' || (Object.keys(OCR_DEFAULTS) as (keyof OcrPrompts)[]).some(key => !!custom(key))));
+  const [promptsOpen, setPromptsOpen] = useState(() => !!ocr && (ocr.mode !== 'auto' || (Object.keys(OCR_DEFAULTS) as (keyof OcrPrompts)[]).some(key => !!custom(key))));
   const [check, setCheck] = useState<Outcome | null>(null);
   const [listed, setListed] = useState<Outcome | null>(null);
+  const [query, setQuery] = useState('');
+  const matches = listed?.models?.filter(id => id.toLowerCase().includes(query.trim().toLowerCase()));
+  const feedback = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<'' | 'test' | 'list' | 'save' | 'forget'>('');
   const [error, setError] = useState('');
   const [showKey, setShowKey] = useState(false);
@@ -347,15 +352,29 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
   const keyWarning = /^["'“”‘’`]|["'“”‘’`]$/.test(typedKey) ? 'API 키 앞뒤에 따옴표가 들어 있습니다. 따옴표는 빼고 키 값만 넣으세요.'
     : /\s/.test(typedKey) ?'API 키 중간에 공백이나 줄바꿈이 들어 있습니다. 복사가 잘렸거나 두 줄이 합쳐졌는지 확인하세요.' : '';
   const urlRef = useRef<HTMLInputElement>(null);
+  const modelRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const uid = useId();
-  const set = (patch: Partial<Draft>) => { setDraft(prev => ({ ...prev, ...patch })); setCheck(null); setError(''); };
+  const set = (patch: Partial<Draft>) => {
+    setDraft(prev => ({ ...prev, ...patch })); setCheck(null); setError('');
+    if ('base_url' in patch || 'api_key' in patch || 'clear_api_key' in patch) {
+      setListed(null); setQuery('');
+    }
+  };
+  useEffect(() => {
+    if (check || error) feedback.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [check, error]);
+  useEffect(() => {
+    if (listed) listRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [listed]);
   const addModel = (id: string) => { const clean = id.trim(); if (clean && !draft.models.includes(clean)) set({ models: [...draft.models, clean] }); setModelInput(''); };
   const toggleModel = (id: string) => embed ? set({ models: draft.models.includes(id) ? draft.models.filter(m => m !== id) : [...draft.models, id] }) : set({ model_id: id });
   const canCheck = !!draft.base_url.trim() && (embed ? draft.models.length > 0 : !!draft.model_id.trim());
 
   const test = async () => { setBusy('test'); setCheck({ ...(await runCheck('/api/models/draft/test', draftBody(value.slot, draft))), checkedAt: new Date() }); setBusy(''); };
-  const list = async () => { setBusy('list'); setListed({ ...(await runCheck('/api/models/draft/models', draftBody(value.slot, draft))), checkedAt: new Date() }); setBusy(''); };
+  const list = async () => { setQuery(''); setBusy('list'); setListed({ ...(await runCheck('/api/models/draft/models', draftBody(value.slot, draft))), checkedAt: new Date() }); setBusy(''); };
   const save = async () => {
+    if (busy) return;
     setBusy('save'); setError('');
     try { onSaved(await saveConnection(value.slot, draft), `${draft.label || SLOT_NAME[value.slot]} 설정을 저장했습니다. 다음 요청부터 바로 씁니다.`); }
     catch (exc) { setError(exc instanceof Error ? exc.message : '저장하지 못했습니다.'); setBusy(''); }
@@ -366,74 +385,155 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
     catch (exc) { setError(exc instanceof Error ? exc.message : '되돌리지 못했습니다.'); setBusy(''); }
   };
 
+  const saving = busy === 'save' || busy === 'forget';
   const mode: OcrMode = draft.mode ?? 'auto';
   const kind: OcrKind = draft.model_kind ?? 'document';
-  return <Modal open onClose={onClose} size="md" initialFocus={urlRef} title={embed ? '임베딩 연결 설정' : ocr ? 'OCR 모델 연결 설정' : `${SLOT_NAME[value.slot]} 설정`}
-    subtitle="저장하면 바로 적용됩니다. API 키를 비워 두면 저장된 키를 그대로 둡니다."
+  const type = embed ? 'embed' : ocr ? 'ocr' : 'chat';
+  const Icon = MODEL_KINDS[type].icon;
+  const title = embed ? '임베딩 연결 설정' : ocr ? 'OCR 모델 연결 설정' : `${SLOT_NAME[value.slot]} 설정`;
+  const concurrency = Number(draft.concurrency || 4);
+  const invalidConcurrency = !!ocr && (!/^\d*$/.test(draft.concurrency ?? '') || concurrency < 1 || concurrency > 16);
+  return <Modal open onClose={() => { if (!saving) onClose(); }} size={ocr ? 'lg' : 'md'} initialFocus={urlRef}
+    title={<><span className={`mw-symbol mw-${type}`}><Icon size={22} strokeWidth={1.8} aria-hidden="true"/></span>{title}</>}
+    subtitle="저장한 설정은 다음 요청부터 적용됩니다."
     footer={<>
       {value.saved && <button type="button" className="button-quiet mw-forget" disabled={!!busy} onClick={() => void forget()}
         data-tip="화면에서 저장한 값을 지우고 서버의 .env 값을 씁니다."><RotateCcw size={14} aria-hidden="true" />.env 값으로 되돌리기</button>}
-      <button type="button" className="button-secondary" disabled={!canCheck || !!busy} onClick={() => void test()}>
-        {busy === 'test' ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <PlugZap size={15} aria-hidden="true" />}저장 전 확인</button>
-      <button type="button" className="button-quiet" onClick={onClose}>취소</button>
-      <button type="button" className="button-primary" disabled={!!busy} onClick={() => void save()}>{busy === 'save' ? '저장 중' : '저장'}</button>
+      <button type="button" className="button-secondary mw-test" disabled={!canCheck || invalidConcurrency || !!busy}
+        data-tip={invalidConcurrency ? '동시 호출 수를 확인하세요' : !canCheck ? 'Base URL과 모델 ID를 입력하세요' : undefined} onClick={() => void test()}>
+        {busy === 'test' ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <PlugZap size={15} aria-hidden="true" />}{busy === 'test' ? '확인 중' : '저장 전 확인'}</button>
+      <button type="button" className="button-quiet" disabled={saving} onClick={onClose}>취소</button>
+      <button type="button" className="button-primary" disabled={!!busy || invalidConcurrency} onClick={() => void save()}>
+        {busy === 'save' ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <CheckIcon size={16} aria-hidden="true"/>}
+        {busy === 'save' ? '저장 중' : '저장'}</button>
     </>}>
-    <form className="mw-form" onSubmit={event => { event.preventDefault(); void save(); }}>
-      <label><span>이름</span><input value={draft.label} maxLength={40} placeholder={SLOT_NAME[value.slot]} onChange={event => set({ label: event.target.value })} /></label>
-      <div className="mw-field"><label htmlFor={`${uid}-url`}>Base URL</label><input id={`${uid}-url`} ref={urlRef} value={draft.base_url} inputMode="url" spellCheck={false}
-        placeholder="http://게이트웨이-주소:8000/v1" aria-describedby={`${uid}-url-hint`} onChange={event => set({ base_url: event.target.value })} />
-        <small id={`${uid}-url-hint`}>OpenAI 호환 주소입니다. 보통 <code>/v1</code>까지 넣습니다.</small></div>
-      {embed ? <div className="mw-field">
-        <span id={`${uid}-models`}>모델 ID</span>
-        <div className="mw-tags" role="group" aria-labelledby={`${uid}-models`}>
-          {draft.models.map(id => <span className="mw-tag" key={id}><code>{id}</code>
-            <button type="button" aria-label={`${id} 빼기`} data-tip="빼기" onClick={() => set({ models: draft.models.filter(m => m !== id) })}><X size={12} /></button></span>)}
-          <input value={modelInput} aria-label="추가할 모델 ID" placeholder={draft.models.length ? '모델 추가' : '예: BAAI/bge-m3'} spellCheck={false}
-            onChange={event => setModelInput(event.target.value.replace(',', ''))}
-            onKeyDown={event => { if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); addModel(modelInput); } else if (event.key === 'Backspace' && !modelInput && draft.models.length) set({ models: draft.models.slice(0, -1) }); }}
-            onBlur={() => addModel(modelInput)} />
+    <form className={'mw-form' + (ocr ? ' has-ocr' : '')} onSubmit={event => { event.preventDefault(); if (!invalidConcurrency) void save(); }}>
+      <fieldset className="mw-fields mw-connection" aria-label="게이트웨이 연결" disabled={!!busy}>
+        <div className="mw-address">
+          <div className="mw-field">
+            <label htmlFor={`${uid}-url`}>Base URL</label>
+            <input id={`${uid}-url`} ref={urlRef} value={draft.base_url} inputMode="url" spellCheck={false}
+              placeholder="https://gateway.example/v1" aria-describedby={`${uid}-url-hint`} onChange={event => set({ base_url: event.target.value })} />
+            <small id={`${uid}-url-hint`}>OpenAI 호환 주소를 보통 <code>/v1</code>까지 입력합니다.</small>
+          </div>
+          <label className="mw-field"><span>이름</span><input value={draft.label} maxLength={40} placeholder={SLOT_NAME[value.slot]} onChange={event => set({ label: event.target.value })} /></label>
         </div>
-        <small>Enter로 추가합니다. 첫 번째 모델이 의미 기반 청킹의 기본 모델이 됩니다.</small>
-      </div> : <label><span>모델 ID</span><input value={draft.model_id} spellCheck={false} placeholder={ocr ? '예: PaddleOCR-VL-1.5' : '예: granite-3-8b-instruct'} onChange={event => set({ model_id: event.target.value })} /></label>}
-      {ocr?.general && <fieldset className="mw-modes">
-        <legend>모델 종류</legend>
-        {(['document', 'general'] as const).map(id => <label key={id} className="mw-mode">
-          <input type="radio" name={`${uid}-kind`} value={id} checked={kind === id} onChange={() => set({ model_kind: id })} />
-          <span><b>{OCR_KINDS[id].name}</b><small>({OCR_KINDS[id].detail})</small></span></label>)}
-        {kind === 'general' && <small>글자를 지어낼 수 있어 숫자·단위를 원본과 대조해야 합니다. 결과마다 이 경고가 붙습니다.</small>}
+        <div className="mw-field">
+          <div className="mw-label-row">
+            <label htmlFor={`${uid}-key`}>API 키</label>
+            {value.api_key_set && <label className="mw-clear-key">
+              <input type="checkbox" checked={draft.clear_api_key} onChange={event => {
+                setShowKey(false); set({ clear_api_key: event.target.checked, api_key: '' });
+              }}/>저장된 키 지우기
+            </label>}
+          </div>
+          <div className="mw-key">
+            <KeyRound size={16} aria-hidden="true" />
+            <input id={`${uid}-key`} type={showKey ? 'text' : 'password'} autoComplete="new-password" value={draft.api_key}
+              disabled={draft.clear_api_key} spellCheck={false} aria-describedby={keyWarning ? `${uid}-key-warning` : undefined}
+              placeholder={draft.clear_api_key ? '저장하면 기존 키가 삭제됩니다' : value.api_key_set ? '저장된 키 유지 · 바꿀 때만 입력' : '인증이 필요한 경우에만 입력'}
+              onChange={event => set({ api_key: event.target.value })} />
+            <label className="mw-reveal" data-tip={showKey ? '입력한 키 가리기' : '입력한 키 보이기'}>
+              <input type="checkbox" aria-label="입력한 키 보이기" checked={showKey} disabled={draft.clear_api_key} onChange={event => setShowKey(event.target.checked)}/>
+              {showKey ? <EyeOff size={17} aria-hidden="true"/> : <Eye size={17} aria-hidden="true"/>}
+            </label>
+          </div>
+          {keyWarning && <p id={`${uid}-key-warning`} className="mw-warning" role="status"><TriangleAlert size={15} aria-hidden="true" />{keyWarning}</p>}
+        </div>
+        <div className="mw-field mw-model-field">
+          <div className="mw-label-row">
+            <label htmlFor={`${uid}-model`} id={`${uid}-models`}>모델 ID</label>
+            <button type="button" className="mw-load" aria-label="게이트웨이 모델 목록 불러오기"
+              aria-controls={listed ? `${uid}-list` : undefined} aria-expanded={!!listed} data-tip={!draft.base_url.trim() ? 'Base URL을 먼저 입력하세요' : undefined}
+              disabled={!draft.base_url.trim() || !!busy} onClick={() => void list()}>
+              {busy === 'list' ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <ListTree size={15} aria-hidden="true" />}
+              {busy === 'list' ? '불러오는 중' : '목록 불러오기'}
+            </button>
+          </div>
+          {embed ? <>
+            <div className="mw-tags" role="group" aria-labelledby={`${uid}-models`}>
+              {draft.models.map((id, index) => <span className="mw-tag" key={id}>
+                {index === 0 && <b>기본</b>}<code>{id}</code>
+                <button type="button" aria-label={`${id} 빼기`} data-tip="빼기" onClick={() => set({ models: draft.models.filter(m => m !== id) })}><X size={13} aria-hidden="true"/></button>
+              </span>)}
+              <input id={`${uid}-model`} ref={modelRef} value={modelInput} aria-label="추가할 모델 ID" placeholder={draft.models.length ? '모델 추가' : '예: BAAI/bge-m3'} spellCheck={false}
+                aria-describedby={`${uid}-model-hint`} onChange={event => setModelInput(event.target.value.replace(',', ''))}
+                onKeyDown={event => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); addModel(modelInput); }
+                  else if (event.key === 'Backspace' && !modelInput && draft.models.length) set({ models: draft.models.slice(0, -1) });
+                }} onBlur={() => addModel(modelInput)} />
+            </div>
+            <small id={`${uid}-model-hint`}>Enter로 추가하세요. 첫 모델을 의미 기반 청킹에 기본으로 사용합니다.</small>
+          </> : <input id={`${uid}-model`} ref={modelRef} value={draft.model_id} spellCheck={false} placeholder={ocr ? '예: PaddleOCR-VL-1.5' : '예: granite-3-8b-instruct'} onChange={event => set({ model_id: event.target.value })} />}
+          {listed && <div ref={listRef} className="mw-pick" id={`${uid}-list`}>
+            <div className="mw-pick-head">
+              <strong>게이트웨이 모델{listed.ok && <span className="ui-num"> {listed.models?.length ?? 0}</span>}</strong>
+              <button type="button" className="plain-icon" aria-label="모델 목록 닫기" data-tip="목록 닫기"
+                onClick={() => { setListed(null); setQuery(''); modelRef.current?.focus(); }}><X size={15} aria-hidden="true"/></button>
+            </div>
+            {!listed.ok ? <RequestError result={listed} kind="list" /> : !listed.models?.length
+              ? <p className="mw-list-empty">게이트웨이가 모델 ID를 반환하지 않았습니다. 직접 입력하세요.</p>
+              : <>
+                {listed.models.length > 5 && <label className="mw-search"><Search size={15} aria-hidden="true"/><input type="search" value={query}
+                  placeholder="모델 ID 검색" aria-label="불러온 모델 ID 검색" onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
+                  onChange={event => setQuery(event.target.value)} /></label>}
+                <ul className="mw-pick-list" aria-label="불러온 모델">
+                  {matches?.map(id => {
+                    const on = embed ? draft.models.includes(id) : draft.model_id === id;
+                    return <li key={id}>
+                      <button type="button" aria-pressed={on} onClick={() => toggleModel(id)}>
+                        {on ? <CheckIcon size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}<code>{id}</code>
+                      </button>
+                    </li>;
+                  })}
+                  {!matches?.length && <li role="status">일치하는 모델 ID가 없습니다.</li>}
+                </ul>
+              </>}
+          </div>}
+        </div>
+      </fieldset>
+      {ocr && <fieldset className="mw-fields mw-reading" aria-label="OCR 읽기 설정" disabled={!!busy}>
+        {ocr.general && <fieldset className="mw-modes">
+          <legend>모델 종류</legend>
+          {(['document', 'general'] as const).map(id => <label key={id} className="mw-mode">
+            <input type="radio" name={`${uid}-kind`} value={id} checked={kind === id} onChange={() => set({ model_kind: id })} />
+            <span><b>{OCR_KINDS[id].name}</b><small>{OCR_KINDS[id].detail}</small></span></label>)}
+          {kind === 'general' && <p className="mw-warning" role="status"><TriangleAlert size={15} aria-hidden="true" />글자를 지어낼 수 있어 숫자·단위를 원본과 대조해야 합니다. 결과마다 이 경고가 붙습니다.</p>}
+        </fieldset>}
+        <div className="mw-field">
+          <div className="mw-label-row">
+            <label htmlFor={`${uid}-width`}>동시 호출 수</label>
+            <div className="mw-stepper">
+              <button type="button" aria-label="동시 호출 수 줄이기" data-tip="1건 줄이기" disabled={invalidConcurrency || concurrency <= 1}
+                onClick={() => set({ concurrency: String(concurrency - 1) })}><Minus size={15} aria-hidden="true"/></button>
+              <input id={`${uid}-width`} type="number" inputMode="numeric" min={1} max={16} step={1} value={draft.concurrency ?? ''}
+                placeholder="4" aria-invalid={invalidConcurrency} aria-describedby={`${uid}-width-hint`} onChange={event => set({ concurrency: event.target.value })} />
+              <button type="button" aria-label="동시 호출 수 늘리기" data-tip="1건 늘리기" disabled={invalidConcurrency || concurrency >= 16}
+                onClick={() => set({ concurrency: String(concurrency + 1) })}><Plus size={15} aria-hidden="true"/></button>
+            </div>
+          </div>
+          <small id={`${uid}-width-hint`}>{invalidConcurrency && <strong role="alert">1~16 사이의 정수를 입력하세요. </strong>}
+            문서당 1~16건까지 동시에 보냅니다. 비우면 .env 값이나 기본값 4를 씁니다. 429 오류나 시간 초과가 발생하면 수를 줄이세요. 다음 문서부터 적용됩니다.</small>
+        </div>
+        <details className="mw-prompts" open={promptsOpen} onToggle={event => setPromptsOpen(event.currentTarget.open)}>
+          <summary><SlidersHorizontal size={15} aria-hidden="true"/>고급 설정<span>{OCR_MODES[mode].name}</span><ChevronDown size={16} aria-hidden="true"/></summary>
+          <label className="mw-field"><span>읽는 방식</span><select className="mw-select" value={mode} onChange={event => set({ mode: event.target.value as OcrMode })}>
+            {(['auto', 'region', 'page'] as const).map(id => <option key={id} value={id}>{OCR_MODES[id].name} ({OCR_MODES[id].detail})</option>)}</select></label>
+          {OCR_PROMPTS[mode].map(({ key, label }) => <label key={key} className="mw-field"><span>{label}</span>
+            <input value={draft[key] ?? ''} spellCheck={false} maxLength={500} placeholder={promptDefaults(kind)[key]} onChange={event => set({ [key]: event.target.value } as Partial<Draft>)} /></label>)}
+          <small>지시문을 비우면 모델 종류에 맞는 기본값을 씁니다.</small>
+        </details>
       </fieldset>}
-      {ocr && <div className="mw-field"><label htmlFor={`${uid}-width`}>동시 호출 수</label>
-        <input id={`${uid}-width`} className="mw-number" type="number" inputMode="numeric" min={1} max={16} step={1} value={draft.concurrency ?? ''}
-          placeholder="4" aria-describedby={`${uid}-width-hint`} onChange={event => set({ concurrency: event.target.value })} />
-        <small id={`${uid}-width-hint`}>한 문서 안에서 쪽·그림을 나눠 게이트웨이에 동시에 보내는 OCR 요청 수입니다(1~16, 비워 저장하면 .env 값·기본 4). 게이트웨이가 429·시간 초과를 내면 낮추고, 여유가 있으면 올립니다. 다음 문서부터 적용됩니다.</small></div>}
-      {ocr && <details className="mw-prompts" open={promptsOpen}>
-        <summary>고급 설정 (보통 그대로 둡니다)</summary>
-        <label><span>읽는 방식</span><select className="mw-select" value={mode} onChange={event => set({ mode: event.target.value as OcrMode })}>
-          {(['auto', 'region', 'page'] as const).map(id => <option key={id} value={id}>{OCR_MODES[id].name} ({OCR_MODES[id].detail})</option>)}</select></label>
-        {OCR_PROMPTS[mode].map(({ key, label }) => <label key={key}><span>{label}</span>
-          <input value={draft[key] ?? ''} spellCheck={false} maxLength={500} placeholder={promptDefaults(kind)[key]} onChange={event => set({ [key]: event.target.value } as Partial<Draft>)} /></label>)}
-        <small>지시문을 비워 두면 기본값을 씁니다. 바꿀 때는 모델 설명서의 지시문을 그대로 넣으세요.</small>
-      </details>}
-      <div className="mw-pick">
-        <button type="button" className="button-quiet" disabled={!draft.base_url.trim() || !!busy} onClick={() => void list()}>
-          {busy === 'list' ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <ListTree size={15} aria-hidden="true" />}게이트웨이 모델 목록 불러오기</button>
-        {listed && (listed.ok ? (listed.models?.length ? <ul className="mw-pick-list" aria-label="불러온 모델">
-          {listed.models.map(id => { const on = embed ? draft.models.includes(id) : draft.model_id === id; return <li key={id}>
-            <button type="button" aria-pressed={on} onClick={() => toggleModel(id)}>{on ? <CheckIcon size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}<code>{id}</code></button></li>; })}
-        </ul> : <p className="mw-list-empty">게이트웨이가 모델 ID를 반환하지 않았습니다. 직접 입력하세요.</p>) : <RequestError result={listed} kind="list" />)}
-      </div>
-      <label><span>API 키</span><input type={showKey ? 'text' : 'password'} autoComplete="new-password" value={draft.api_key} disabled={draft.clear_api_key} spellCheck={false}
-        placeholder={value.api_key_set ? '저장된 키 유지 · 바꿀 때만 입력' : '필요한 게이트웨이만 입력'} onChange={event => set({ api_key: event.target.value })} /></label>
-      <label className="mw-check"><input type="checkbox" checked={showKey} onChange={event => setShowKey(event.target.checked)} />입력한 키 보이기</label>
-      {keyWarning && <p className="mw-form-error" role="status"><TriangleAlert size={15} aria-hidden="true" />{keyWarning}</p>}
-      {value.api_key_set && <label className="mw-check"><input type="checkbox" checked={draft.clear_api_key} onChange={event => set({ clear_api_key: event.target.checked, api_key: '' })} />저장된 키 지우기</label>}
       <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
     </form>
-    {check && (check.ok ? <div className="mw-message is-ok mw-inline" role="status"><CircleCheck size={17} aria-hidden="true" /><div>
-      <strong>{embed ? '임베딩 확인' : ocr ? 'OCR 확인' : '모델 응답 확인'} <b className="ui-num">{check.latency_ms.toLocaleString('ko-KR')} ms</b></strong>
-      <span><code>{check.model}</code>{check.dims ? <> · {check.dims.toLocaleString('ko-KR')}차원</> : check.reply ? <> · {check.reply}</> : null}</span>
-      {check.note && <span>{check.note}</span>}</div></div>
-      : <div className="mw-inline"><RequestError result={check} kind="test" /></div>)}
-    {error && <p className="mw-form-error" role="alert"><TriangleAlert size={15} aria-hidden="true" />{error}</p>}
+    <div ref={feedback}>
+      {check && (check.ok ? <div className="mw-message is-ok mw-inline" role="status"><CircleCheck size={17} aria-hidden="true" /><div>
+        <strong>{embed ? '임베딩 확인' : ocr ? 'OCR 확인' : '모델 응답 확인'} <b className="ui-num">{check.latency_ms.toLocaleString('ko-KR')} ms</b></strong>
+        <span><code>{check.model}</code>{check.dims ? <> · {check.dims.toLocaleString('ko-KR')}차원</> : check.reply ? <> · {check.reply}</> : null}</span>
+        {check.note && <span>{check.note}</span>}</div></div>
+        : <div className="mw-inline"><RequestError result={check} kind="test" /></div>)}
+      {error && <p className="mw-form-error" role="alert"><TriangleAlert size={15} aria-hidden="true" />{error}</p>}
+    </div>
   </Modal>;
 }

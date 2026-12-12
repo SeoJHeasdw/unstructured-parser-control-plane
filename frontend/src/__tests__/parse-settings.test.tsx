@@ -25,6 +25,9 @@ describe('파싱 설정 화면', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ policies })));
     render(<ParseSettings onNavigate={() => {}} />);
     const notes = await screen.findByRole('radiogroup', { name: '발표자 메모' });
+    const guide = screen.getByRole('note', { name: '파싱 설정 적용 안내' });
+    expect(guide.textContent).toContain('문서 상세의 ‘파싱 옵션’');
+    expect(guide.textContent).toContain('기존 결과는 다시 파싱해야 바뀝니다.');
     expect(within(notes).getByRole('radio', { name: /빼기/ })).toHaveProperty('checked', true);
     expect(within(notes).getByText('추천').closest('label')?.textContent).toContain('넣기');
     const row = notes.closest('section')!;
@@ -71,6 +74,61 @@ describe('파싱 설정 화면', () => {
     expect(link.getAttribute('href')).toBe('/?view=edgecases&edge=case-pptx-notes');
     await userEvent.setup().click(link);
     expect(navigate).toHaveBeenCalledWith({ page: 'edgecases', edge: 'case-pptx-notes' });
+  });
+
+  it('그룹과 검색어를 함께 적용하고 접힌 설명에서 찾은 항목만 펼친다', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () => json({ policies }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ParseSettings onNavigate={() => {}} />);
+    const search = await screen.findByRole('searchbox', { name: '파싱 설정 검색' });
+    const group = screen.getByRole('navigation', { name: '파싱 설정 그룹' });
+    await user.click(within(group).getByRole('button', { name: /PowerPoint/ }));
+    expect(screen.getAllByRole('radiogroup')).toHaveLength(1);
+    const notes = screen.getByRole('button', { name: '발표자 메모' });
+    expect(notes.getAttribute('aria-expanded')).toBe('false');
+    await user.type(search, 'pptx 근거');
+    expect(notes.getAttribute('aria-expanded')).toBe('true');
+    await user.click(screen.getByRole('button', { name: '설명 접기' }));
+    expect(notes.getAttribute('aria-expanded')).toBe('false');
+    await user.type(search, ' 없는값');
+    await user.click(screen.getByRole('button', { name: '필터 초기화' }));
+    expect(document.activeElement).toBe(search);
+    expect(screen.getAllByRole('radiogroup')).toHaveLength(policies.length);
+    await user.click(screen.getByRole('button', { name: '설명 펼치기' }));
+    expect(screen.getByRole('button', { name: '숨긴 행·열' }).getAttribute('aria-expanded')).toBe('true');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('항목 주소로 다시 들어오면 필터를 풀고 해당 항목을 펼치며 저장할 때 필터를 유지한다', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn(async () => json({ policies })));
+    const view = render(<ParseSettings onNavigate={() => {}} />);
+    const search = await screen.findByRole('searchbox');
+    await user.type(search, '숨긴 행');
+    view.rerender(<ParseSettings focus="pptx_notes" onNavigate={() => {}} />);
+    expect(search).toHaveProperty('value', '');
+    expect(screen.getByRole('button', { name: '발표자 메모' }).getAttribute('aria-expanded')).toBe('true');
+    const onlyOff = screen.getByRole('checkbox', { name: '추천과 다른 항목만' });
+    await user.click(onlyOff);
+    await user.click(screen.getByRole('button', { name: '저장값 지우기' }));
+    await screen.findByText('저장함 · 새 파싱부터');
+    expect(onlyOff).toHaveProperty('checked', true);
+  });
+
+  it('읽기 실패 시 다시 시도할 수 있고 저장이 실패하면 기존 선택과 키보드 초점을 유지한다', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json({ detail: '설정 조회 실패' }, 500))
+      .mockResolvedValueOnce(json({ policies })).mockResolvedValueOnce(json({ detail: '저장 권한 없음' }, 403)));
+    render(<ParseSettings onNavigate={() => {}} />);
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }));
+    const choices = within(await screen.findByRole('radiogroup', { name: '숨긴 행·열' }));
+    const include = choices.getByRole('radio', { name: /넣기/ });
+    await user.click(include);
+    expect((await screen.findByRole('alert')).textContent).toContain('저장 권한 없음');
+    expect(document.activeElement).toBe(include);
+    expect(choices.getByRole('radio', { name: /빼기/ })).toHaveProperty('checked', true);
+    expect(include).toHaveProperty('checked', false);
   });
 });
 

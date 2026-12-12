@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { CheckCircle2, Trash2 } from 'lucide-react';
+import { CheckCircle2, Trash2, TriangleAlert } from 'lucide-react';
 import { Modal } from './ui';
 
 export const RESET_REMOVED: [string, string][] = [
@@ -12,31 +12,37 @@ export const RESET_REMOVED: [string, string][] = [
   ['retrieval', '청킹·임베딩 평가 결과·평가 질문·임베딩 캐시'],
 ];
 const KEPT = [
-  '모델 연결 설정(settings)과 .env',
+  '모델 연결·파싱 설정과 .env',
   '허용 폴더·samples의 원래 파일',
   'OpenCode 작업 폴더 설정',
   '설치(.venv·화면 빌드·PDF 모델)',
-  '이 브라우저의 예시 화면 설정',
+  '이 브라우저에 저장한 화면 설정',
 ];
 
 export function ResetGuide({ onClose }: { onClose: () => void }) {
   const id = useId();
   return <Modal open onClose={onClose} title="데이터 초기화"
-    subtitle="콘솔이 켜져 있는 동안에는 지울 수 없어서, 이 화면은 방법만 안내합니다. 지우는 일은 콘솔을 끈 뒤 설치 폴더의 초기화 명령이 합니다."
+    subtitle="콘솔을 종료한 뒤 설치 폴더에서 직접 실행합니다."
     footer={<button className="button-secondary" onClick={onClose}>닫기</button>}>
+    <div className="reset-notice" role="note">
+      <TriangleAlert size={18} aria-hidden="true"/>
+      <span><strong>초기화하면 되돌릴 수 없습니다.</strong> 실행 전에 아래 목록을 확인하세요.</span>
+    </div>
     <ol className="reset-steps">
-      <li>콘솔 실행 창에서 <kbd>Ctrl</kbd>+<kbd>C</kbd>로 끄고, OpenCode도 닫습니다.</li>
-      <li>설치 폴더의 <code>reset.cmd</code>를 실행합니다. <small>macOS·Linux·Git Bash는 <code>./reset.sh</code></small></li>
-      <li>지울 목록과 건수를 확인하고 <code>yes</code>를 입력합니다. <strong>되돌릴 수 없습니다.</strong></li>
-      <li><code>run.cmd</code>로 다시 띄웁니다. 문서·묶음·검수 요청 번호(D·B·V)는 1부터 다시 매기므로 OpenCode는 새 세션으로 시작합니다.</li>
+      <li>실행 창에서 <kbd>Ctrl</kbd> + <kbd>C</kbd>로 콘솔을 종료하고 OpenCode도 닫습니다.</li>
+      <li>설치 폴더에서 <code>reset.cmd</code>를 실행합니다. <small>macOS·Linux·Git Bash는 <code>./reset.sh</code></small></li>
+      <li>삭제할 목록과 건수를 확인한 뒤 <code>yes</code>를 입력합니다.</li>
+      <li><code>run.cmd</code>로 콘솔을 다시 시작합니다. <small>macOS·Linux·Git Bash는 <code>./run.sh</code></small>
+        <small>문서·묶음·검수 요청 번호(D·B·V)가 1부터 다시 시작하므로 OpenCode는 새 세션을 엽니다.</small></li>
     </ol>
     <div className="reset-scope">
       <section aria-labelledby={`${id}-removed`}>
-        <h3 id={`${id}-removed`}><Trash2 size={15} aria-hidden="true"/>지우는 것 <small>runtime 또는 DOCOPS_RUNTIME_DIR 안</small></h3>
+        <h3 id={`${id}-removed`}><Trash2 size={15} aria-hidden="true"/>삭제되는 데이터</h3>
+        <p>위치 <code>runtime</code> 또는 <code>DOCOPS_RUNTIME_DIR</code></p>
         <ul>{RESET_REMOVED.map(([name, label]) => <li key={name}><span>{label}</span><code>{name}</code></li>)}</ul>
       </section>
       <section aria-labelledby={`${id}-kept`}>
-        <h3 id={`${id}-kept`}><CheckCircle2 size={15} aria-hidden="true"/>남기는 것</h3>
+        <h3 id={`${id}-kept`}><CheckCircle2 size={15} aria-hidden="true"/>유지되는 파일과 설정</h3>
         <ul>{KEPT.map(item => <li key={item}><span>{item}</span></li>)}</ul>
       </section>
     </div>
