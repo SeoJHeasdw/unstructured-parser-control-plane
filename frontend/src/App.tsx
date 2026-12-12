@@ -16,6 +16,7 @@ const GROUP_HOME: Readonly<Record<string, Page>> = { '문서': 'live', '검색':
 const ParserWorkspace = lazy(() => import('./ParserWorkspace'));
 const ChunkBench = lazy(() => import('./ChunkBench'));
 const SearchWorkspace = lazy(() => import('./SearchWorkspace'));
+const SearchPipeline = lazy(() => import('./SearchPipeline'));
 const EmbeddingEval = lazy(() => import('./EmbeddingEval'));
 const VectorDbWorkspace = lazy(() => import('./VectorDbWorkspace'));
 const AgentActivity = lazy(() => import('./AgentActivity'));
@@ -207,6 +208,7 @@ export default function App() {
         {active === 'parsers' && <ParserWorkspace format={route.format} onNavigate={go}/>}
         {keep('chunking', <ChunkBench active={active === 'chunking'} requestedSource={chunkSource} onSourceChange={key => go(key.startsWith('doc:') ? {page:'chunking',doc:key.slice(4)} : {page:'chunking',sample:key.slice(7)})}/>)}
         {keep('search', <SearchWorkspace active={active === 'search'} onNavigate={openRoute}/>)}
+        {keep('search-design', <SearchPipeline onNavigate={openRoute}/>)}
         {keep('embedding', <EmbeddingEval active={active === 'embedding'}/>)}
         {keep('vectordb', <VectorDbWorkspace active={active === 'vectordb'}/>)}
         {keep('models', <ModelWorkspace/>)}

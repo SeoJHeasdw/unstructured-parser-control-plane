@@ -122,17 +122,32 @@ describe('콘솔 셸',()=>{
     expect(screen.getByRole('link',{name:'XLSX'}).getAttribute('aria-current')).toBe('true');
   });
 
-  it('검색은 사이드바 한 항목에서 검색 시험·임베딩 평가·벡터 DB를 탭으로 오간다', async () => {
+  it('검색은 사이드바 한 항목에서 검색 시험·임베딩 평가·벡터 DB·검색 설계 참고를 탭으로 오간다', async () => {
     const user = userEvent.setup();
     render(<App/>);
     await user.click(within(screen.getByRole('navigation',{name:'업무 메뉴'})).getByRole('link',{name:'검색'}));
     expect(screen.getByRole('heading',{level:1,name:'검색 시험'})).toBeTruthy();
     const tabs = within(screen.getByRole('navigation',{name:'검색 화면'}));
-    expect(tabs.getAllByRole('link').map(link => link.textContent)).toEqual(['검색 시험', '임베딩 평가', '벡터 DB']);
+    expect(tabs.getAllByRole('link').map(link => link.textContent)).toEqual(['검색 시험', '임베딩 평가', '벡터 DB', '검색 설계 참고']);
     await user.click(tabs.getByRole('link',{name:'벡터 DB'}));
     expect(screen.getByRole('heading',{level:1,name:'벡터 DB'})).toBeTruthy();
     expect(window.location.search).toBe('?view=vectordb');
     expect(within(screen.getByRole('navigation',{name:'업무 메뉴'})).getByRole('link',{name:'검색'}).getAttribute('aria-current')).toBe('location');
+    await user.click(tabs.getByRole('link',{name:'검색 설계 참고'}));
+    expect(await screen.findByRole('heading',{name:'지금 확인할 수 있는 흐름'})).toBeTruthy();
+    expect(tabs.getByRole('link',{name:'검색 설계 참고'}).getAttribute('aria-current')).toBe('page');
+    await user.click(screen.getByRole('link',{name:'검색 시험 열기'}));
+    expect(window.location.search).toBe('?view=search');
+  });
+
+  it('검색 설계 참고의 공유 주소는 안내와 흐름을 서버 요청 없이 연다', async () => {
+    history.replaceState(null, '', '?view=search-design');
+    render(<App/>);
+    expect(await screen.findByRole('heading',{level:1,name:'검색 설계 참고'})).toBeTruthy();
+    expect(await screen.findByRole('heading',{name:'다음 작업'})).toBeTruthy();
+    expect(screen.getByRole('button',{name:'키워드 검색 · 구현됨'})).toBeTruthy();
+    expect(screen.getByRole('button',{name:'의미 검색 · 후보'})).toBeTruthy();
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   });
 
   it('형식별 문서에서 파싱을 명시적으로 접수하고 실패 후 재시도한 결과로 청킹 링크를 연다', async () => {
