@@ -157,7 +157,7 @@ export default function App() {
   const settingsNav = (expanded: boolean) => <nav className="shell-nav-foot" aria-label="설정 메뉴">
     {navLink('models', '설정', Settings2, info.group === '설정', expanded)}
   </nav>;
-  const keep = (page: Page, child: ReactNode) => (active === page || visited.includes(page)) && <div hidden={active !== page}><Suspense fallback={<p role="status" className="workspace-empty">화면을 불러오는 중입니다.</p>}>{child}</Suspense></div>;
+  const keep = (page: Page, child: ReactNode, loadingTitle?: string) => (active === page || visited.includes(page)) && <div hidden={active !== page}><Suspense fallback={loadingTitle ? <h1 tabIndex={-1}>{loadingTitle}</h1> : <p role="status" className="workspace-empty">화면을 불러오는 중입니다.</p>}>{child}</Suspense></div>;
   function changeLive(next: WorkspaceRoute) {
     if (active === 'live') go(next);
   }
@@ -186,7 +186,7 @@ export default function App() {
       </div></header>
       <div id="workspace-content" ref={content} tabIndex={-1} className={'shell-content' + (reviewing ? ' is-review' : '')}>
         {section && <nav className="section-nav" aria-label={info.group + ' 화면'}>{section.map(page => <a key={page} href={workspaceHref({page})} aria-current={active === page ? 'page' : undefined} onClick={e => link(e, page)}>{destinations[page].label}</a>)}</nav>}
-        {active !== 'live' && <div className="shell-title-row"><div><h1 tabIndex={-1}>{info.label}</h1>{active === 'parsers' && <p>파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.</p>}{active === 'chunking' && <p>같은 원문에서 전략을 바꿔 가며 청크의 크기와 표·그림 보존 결과를 비교하세요.</p>}{active === 'agent' && <p>작업 에이전트(OpenCode 등)가 원본과 대조해 올린 검수 요청을 원문 대조로 확인하고, 다룬 문서·묶음·호출 기록을 보세요.</p>}</div></div>}
+        {active !== 'live' && active !== 'edgecases' && <div className="shell-title-row"><div><h1 tabIndex={-1}>{info.label}</h1>{active === 'parsers' && <p>파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.</p>}{active === 'chunking' && <p>같은 원문에서 전략을 바꿔 가며 청크의 크기와 표·그림 보존 결과를 비교하세요.</p>}{active === 'agent' && <p>작업 에이전트(OpenCode 등)가 원본과 대조해 올린 검수 요청을 원문 대조로 확인하고, 다룬 문서·묶음·호출 기록을 보세요.</p>}</div></div>}
         {keep('live', <LiveWorkspace active={active === 'live'} route={route} onRoute={changeLive} onNavigate={openRoute} onUploadStateChange={setUploading}/>)}
         {keep('agent', <AgentActivity active={active === 'agent'} onNavigate={openRoute}/>)}
         {active === 'parsers' && <ParserWorkspace format={route.format} onNavigate={go}/>}
@@ -196,7 +196,7 @@ export default function App() {
         {keep('vectordb', <VectorDbWorkspace active={active === 'vectordb'}/>)}
         {keep('models', <ModelWorkspace/>)}
         {keep('parsing', <ParseSettings active={active === 'parsing'} focus={route.policy} onNavigate={go}/>)}
-        {keep('edgecases', <EdgeCases active={active === 'edgecases'} focus={route.edge} onNavigate={go}/>)}
+        {keep('edgecases', <EdgeCases active={active === 'edgecases'} focus={route.edge} onNavigate={go}/>, destinations.edgecases.label)}
       </div>
     </main>
     {mobileMenu && <Modal open title="탐색 메뉴" size="sm" onClose={() => setMobileMenu(false)}><div className="shell-mobile-nav">{nav(true)}{settingsNav(true)}</div></Modal>}

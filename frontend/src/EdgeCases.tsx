@@ -1,170 +1,273 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import type { MouseEvent, ReactNode } from 'react';
-import { ArrowRight, ChevronRight, ChevronsDownUp, ChevronsUpDown, Link2, LoaderCircle, Search, X } from 'lucide-react';
-import { getEdgeCases } from './api/live';
-import type { EdgeCase, EdgeCaseCatalog, EdgeCaseKind } from './api/live';
-import { WorkspaceLink } from './WorkspaceLink';
-import type { WorkspaceRoute } from './navigation';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDownWideNarrow, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, Columns2, FileText, ListFilter, LoaderCircle, TextAlignStart, Search, SearchX, X } from 'lucide-react';
+import { getEdgeCases, type EdgeCase, type EdgeCaseCatalog } from './api/live';
+import { Modal } from './ui';
+import { exampleOf, examples, exampleText } from './edgeCases/examples';
+import { CasePanel, Pair } from './edgeCases/CasePanel';
+import { GROUP_ICONS, KIND_ORDER, KINDS, haystack, pattern, type Navigate } from './edgeCases/shared';
 import './edgeCases.css';
 
-const KIND_ORDER: EdgeCaseKind[] = ['rule', 'setting', 'person'];
-const KIND_TONE: Record<EdgeCaseKind, string> = { rule: 'is-ok', setting: 'is-accent', person: 'is-warn' };
-const KIND_NOTE: Record<EdgeCaseKind, string> = {
-  rule: '답이 하나라 콘솔이 늘 같은 방식으로 처리한다',
-  setting: '문서·고객마다 답이 갈려 파싱 설정에서 고른다(기본값은 추천안)',
-  person: '자동으로 확정할 수 없어 사람이 원본과 대조하게 보낸다',
-};
-const COLUMNS = 5;
-
-/** 선택지 문구의 앞부분(예: '빼기 — 화면에 보이는 칸만' → '빼기'). */
-const short = (label: string) => label.split(' — ')[0];
-
-function pattern(words: string[]) {
-  return words.length ? new RegExp(`(${words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi') : null;
-}
-
-function Marked({ text, find }: { text: string; find: RegExp | null }) {
-  if (!find) return <>{text}</>;
-  return <>{text.split(find).map((part, index) => index % 2 ? <mark key={index}>{part}</mark> : <Fragment key={index}>{part}</Fragment>)}</>;
-}
-
-function haystack(item: EdgeCase) {
-  return [item.id, item.title, item.trap, item.failure, item.handling, item.check, item.policy?.label ?? '', ...item.tests, ...item.samples].join(' ').toLowerCase();
-}
-
-function PolicyNow({ item }: { item: EdgeCase }) {
-  const policy = item.policy;
-  if (!policy) return null;
-  const current = policy.choices.find(choice => choice.value === policy.value);
-  const off = policy.value !== undefined && policy.value !== policy.default;
-  return <span className={'ec-now' + (off ? ' is-off' : '')} data-tip={off ? '추천 기본값과 다른 값으로 파싱합니다' : undefined}>
-    지금 <b>{current ? short(current.label) : policy.value ?? '—'}</b>{off && <small>추천과 다름</small>}</span>;
-}
-
-function Detail({ item, onNavigate }: { item: EdgeCase; onNavigate: (route: WorkspaceRoute) => void }) {
-  const policy = item.policy;
-  return <div className="ec-detail-body">
-    <section>
-      <h4>자동 대조</h4>
-      {item.check ? <p>{item.check}</p> : <p className="ec-none">이 함정만 따로 잡는 대조 규칙은 없습니다.</p>}
-      <p className="ec-id">ID <code>{item.id}</code>
-        <WorkspaceLink to={{ page: 'edgecases', edge: item.id }} onNavigate={onNavigate} data-tip="이 항목을 펼친 채 여는 주소"><Link2 size={13} aria-hidden="true" />이 항목 주소</WorkspaceLink></p>
-    </section>
-    <section>
-      <h4>근거 시험 <span className="ui-num">{item.tests.length}</span></h4>
-      <ul className="ec-paths">{item.tests.map(test => <li key={test}><code>tests/{test}</code></li>)}</ul>
-      {item.samples.length > 0 && <><h4>합성 표본 <span className="ui-num">{item.samples.length}</span></h4>
-        <ul className="ec-paths">{item.samples.map(sample => <li key={sample}><code>{sample}</code></li>)}</ul></>}
-    </section>
-    {policy ? <section>
-      <h4>파싱 설정 · {policy.label}</h4>
-      <ul className="ec-choices">{policy.choices.map(choice => <li key={choice.value} className={choice.value === policy.value ? 'is-on' : ''}>
-        <span>{choice.label}</span>
-        {choice.value === policy.value && <em className="ui-pill is-accent">지금</em>}
-        {choice.value === policy.default && <em className="ui-pill">추천</em>}
-      </li>)}</ul>
-      <WorkspaceLink className="ec-go" to={{ page: 'parsing', policy: policy.key }} onNavigate={onNavigate}>파싱 설정에서 바꾸기<ArrowRight size={13} aria-hidden="true" /></WorkspaceLink>
-    </section> : <section>
-      <h4>처리 방식</h4>
-      <p>{KIND_NOTE[item.kind]}.</p>
-    </section>}
+function ExamplePicker({ items, current, pick }: { items: EdgeCase[]; current?: string; pick: (item: EdgeCase) => void }) {
+  return <div role="group" aria-label="합성 표본 선택" className="ec-picker">
+    {items.map(item => <button key={item.id} type="button" data-format={item.group} data-sample={item.id}
+      aria-label={item.group + ' ' + examples[item.id].label} aria-pressed={current === item.id} onClick={() => pick(item)}>
+      <span aria-hidden="true" className="ec-thumb"><span/></span>
+      <span><small>{item.group}</small>{examples[item.id].label}</span>
+    </button>)}
   </div>;
 }
 
-function Row({ item, open, find, kinds, onToggle, onNavigate }: {
-  item: EdgeCase; open: boolean; find: RegExp | null; kinds: EdgeCaseCatalog['kinds']; onToggle: () => void; onNavigate: (route: WorkspaceRoute) => void;
+function Filters({ catalog, group, kind, query, setGroup, setKind, setQuery, matches }: {
+  catalog: EdgeCaseCatalog; group: string; kind: string; query: string; matches: EdgeCase[];
+  setGroup: (next: string) => void; setKind: (next: string) => void; setQuery: (next: string) => void;
 }) {
-  function toggleFromRow(event: MouseEvent<HTMLTableRowElement>) {
-    if ((event.target as HTMLElement).closest('a,button') || window.getSelection()?.toString()) return;
-    onToggle();
-  }
-  const detail = `ec-detail-${item.id}`;
+  const inGroup = matches.filter(item => !group || item.group === group);
+  const inKind = matches.filter(item => !kind || item.kind === kind);
   return <>
-    <tr id={`ec-row-${item.id}`} className={'ec-row' + (open ? ' is-open' : '')} onClick={toggleFromRow}>
-      <th scope="row">
-        <button type="button" className="ec-title" aria-expanded={open} aria-controls={open ? detail : undefined} onClick={onToggle}>
-          <ChevronRight size={15} aria-hidden="true" /><Marked text={item.title} find={find} /></button>
-        <p className="ec-trap"><Marked text={item.trap} find={find} /></p>
-      </th>
-      <td className="ec-failure"><Marked text={item.failure} find={find} /></td>
-      <td className="ec-handling"><Marked text={item.handling} find={find} /></td>
-      <td className="ec-kind-cell"><span className={'ec-kind-tag ' + KIND_TONE[item.kind]} data-tip={KIND_NOTE[item.kind]}>{kinds[item.kind]}</span><PolicyNow item={item} /></td>
-      <td className="ec-proof ui-num">시험 {item.tests.length}{item.samples.length > 0 && <><br />표본 {item.samples.length}</>}</td>
-    </tr>
-    {open && <tr id={detail} className="ec-detail"><td colSpan={COLUMNS}><Detail item={item} onNavigate={onNavigate} /></td></tr>}
+    <div className="ec-heading">
+      <h1 tabIndex={-1}>엣지 케이스 <small aria-hidden="true">{catalog.cases.length}</small></h1>
+      <div className="ec-query">
+        <label className="ec-search"><Search size={17} aria-hidden="true"/>
+          <input type="search" aria-label="엣지 케이스 찾기" value={query} onChange={event => setQuery(event.target.value)}
+            placeholder="사례, 시험 이름, 표본 경로 검색"/>
+        </label>
+        <label className={'ec-select' + (kind ? ' is-set' : '')}><ListFilter size={16} aria-hidden="true"/>
+          <span>{KIND_ORDER.find(value => value === kind) ? KINDS[kind as keyof typeof KINDS].label : '처리 방식'}</span>
+          <ChevronDown size={14} aria-hidden="true"/>
+          <select aria-label="처리 방식" value={kind} onChange={event => setKind(event.target.value)}>
+            <option value="">모든 방식 ({inGroup.length})</option>
+            {KIND_ORDER.map(value => <option key={value} value={value}>{KINDS[value].label} ({inGroup.filter(item => item.kind === value).length})</option>)}
+          </select>
+        </label>
+      </div>
+    </div>
+    <select className="ec-format-select" aria-label="문서 형식" value={group} onChange={event => setGroup(event.target.value)}>
+      <option value="">전체 형식 ({inKind.length})</option>
+      {catalog.groups.map(name => {
+        const total = inKind.filter(item => item.group === name).length;
+        return <option key={name} value={name} disabled={!total && group !== name}>{name} ({total})</option>;
+      })}
+    </select>
+    <div className="ec-formats" role="group" aria-label="형식">
+      <button type="button" aria-pressed={!group} onClick={() => setGroup('')}>전체 <span>{inKind.length}</span></button>
+      {catalog.groups.map(name => {
+        const total = inKind.filter(item => item.group === name).length;
+        const Icon = GROUP_ICONS[name] ?? FileText;
+        return <button type="button" key={name} disabled={!total && group !== name} data-format={name}
+          aria-pressed={group === name} onClick={() => setGroup(group === name ? '' : name)}>
+          <Icon size={16} aria-hidden="true"/>{name} <span>{total}</span>
+        </button>;
+      })}
+    </div>
   </>;
 }
 
-/** 엣지 케이스: 파서가 흔히 틀리는 문서 함정과 이 콘솔의 처리. 항목은 서버 목록(app/edge_cases.py) 그대로. */
-export default function EdgeCases({ active = true, focus, onNavigate }: { active?: boolean; focus?: string; onNavigate: (route: WorkspaceRoute) => void }) {
-  const [catalog, setCatalog] = useState<EdgeCaseCatalog>();
-  const [error, setError] = useState<string>();
-  const [group, setGroup] = useState<string>();
-  const [kind, setKind] = useState<EdgeCaseKind>();
+function Cases({ catalog, focus, active, onNavigate }: {
+  catalog: EdgeCaseCatalog; focus?: string; active: boolean; onNavigate: Navigate;
+}) {
+  const strip = useRef<HTMLDivElement>(null);
+  const [group, setGroup] = useState('');
+  const [kind, setKind] = useState('');
   const [query, setQuery] = useState('');
-  const [open, setOpen] = useState<Set<string>>(() => new Set(focus ? [focus] : []));
-  useEffect(() => {  // 다시 열 때마다 읽는다: 파싱 설정 화면에서 바꾼 지금 값을 보인다
-    if (!active) return;
-    const controller = new AbortController();
-    getEdgeCases(controller.signal).then(next => { setCatalog(next); setError(undefined); }).catch(reason => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '엣지 케이스 목록을 읽지 못했습니다.');
-    });
-    return () => controller.abort();
-  }, [active]);
-  useEffect(() => {
-    if (!focus || !catalog?.cases.some(item => item.id === focus)) return;
-    setGroup(undefined); setKind(undefined); setQuery('');
-    setOpen(prev => prev.has(focus) ? prev : new Set([...prev, focus]));
-    const frame = requestAnimationFrame(() => document.getElementById(`ec-row-${focus}`)?.scrollIntoView?.({ block: 'center' }));
-    return () => cancelAnimationFrame(frame);
-  }, [focus, catalog]);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([focus ?? 'pdf-hidden-layer']));
+  const picker = useRef<HTMLDivElement>(null);
+  const [inlineSamples, setInlineSamples] = useState(false);
+  const [descriptions, setDescriptions] = useState(false);
+  const [sortByKind, setSortByKind] = useState(false);
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const [pinned, setPinned] = useState<string[]>([]);
+  const [comparing, setComparing] = useState(false);
   const words = useMemo(() => query.trim().toLowerCase().split(/\s+/).filter(Boolean), [query]);
   const find = useMemo(() => pattern(words), [words]);
-  const cases = catalog?.cases ?? [];
-  const matches = useMemo(() => new Set(cases.filter(item => words.every(word => haystack(item).includes(word))).map(item => item.id)), [cases, words]);
-  const shown = cases.filter(item => matches.has(item.id) && (!group || item.group === group) && (!kind || item.kind === kind));
-  if (error) return <p className="ec-message is-error" role="alert">{error}</p>;
-  if (!catalog) return <p className="ec-message" role="status"><LoaderCircle size={14} className="ui-spin" aria-hidden="true" />엣지 케이스 목록을 불러오는 중입니다.</p>;
-  const kindCount = (value: EdgeCaseKind) => cases.filter(item => item.kind === value && matches.has(item.id) && (!group || item.group === group)).length;
-  const groupCount = (name: string) => cases.filter(item => item.group === name && matches.has(item.id) && (!kind || item.kind === kind)).length;
-  const allOpen = shown.length > 0 && shown.every(item => open.has(item.id));
-  const toggle = (id: string) => setOpen(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
-  const filtered = !!group || !!kind || words.length > 0;
-  const groups = catalog.groups.filter(name => shown.some(item => item.group === name));
-  let body: ReactNode;
-  if (!shown.length) body = <p className="ec-message">조건에 맞는 엣지 케이스가 없습니다.</p>;
-  else body = <table className="ec-table">
-    <colgroup><col className="ec-col-trap" /><col /><col /><col className="ec-col-kind" /><col className="ec-col-proof" /></colgroup>
-    <thead><tr><th scope="col">문서의 함정</th><th scope="col">흔한 파서 결과</th><th scope="col">콘솔의 처리</th><th scope="col">처리 방식</th><th scope="col">근거</th></tr></thead>
-    {groups.map(name => {
-      const items = shown.filter(item => item.group === name);
-      return <tbody key={name} aria-label={name}>
-        <tr className="ec-group-row"><th colSpan={COLUMNS} scope="rowgroup">{name} <span className="ui-num">{items.length}</span></th></tr>
-        {items.map(item => <Row key={item.id} item={item} open={open.has(item.id)} find={find} kinds={catalog.kinds} onToggle={() => toggle(item.id)} onNavigate={onNavigate} />)}
-      </tbody>;
-    })}
-  </table>;
+  const matches = useMemo(() => catalog.cases.filter(item => {
+    const text = haystack(item) + ' ' + exampleText(item).join(' ').toLowerCase();
+    return words.every(word => text.includes(word));
+  }), [catalog, words]);
+  const shown = matches.filter(item => (!group || item.group === group) && (!kind || item.kind === kind));
+  const samples = Object.keys(examples).flatMap(id => shown.filter(item => item.id === id && exampleOf(item)));
+  const selected = pinned.flatMap(id => catalog.cases.filter(item => item.id === id));
+  const filtered = !!(group || kind || words.length);
+  useEffect(() => {
+    const root = strip.current?.parentElement;
+    if (root && root.getBoundingClientRect().top < 0) {
+      root.scrollIntoView?.({block:'start'});
+    }
+  }, [query, kind, group]);
+  const allOpen = shown.length > 0 && shown.every(item => expanded.has(item.id));
+
+  const useDeck = !filtered && !inlineSamples && samples.length > 0;
+  const recent = useDeck && [...expanded].reverse().find(id => examples[id]);
+  const current = samples.find(item => item.id === recent);
+  const grouped = catalog.groups.map(name => {
+    const items = shown.filter(item => item.group === name && !(useDeck && exampleOf(item)));
+    if (sortByKind) items.sort((a,b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+    return { name, Icon: GROUP_ICONS[name] ?? FileText, items };
+  }).filter(group => group.items.length);
+
+  function toggleGroup(name: string) {
+    setFolded(previous => {
+      const next = new Set(previous);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  }
+
+  function chooseSample(item: EdgeCase) {
+    setExpanded(previous => {
+      const next = new Set(previous);
+      for (const sample of samples) next.delete(sample.id);
+      next.add(item.id);
+      return next;
+    });
+    requestAnimationFrame(() => {
+      const node = document.getElementById('ec-row-' + item.id);
+      if (node && node.getBoundingClientRect().top < (strip.current?.getBoundingClientRect().bottom ?? 0)) {
+        node.scrollIntoView?.({block:'start'});
+      }
+    });
+  }
+
+  function reset() {
+    setInlineSamples(false);
+    setGroup('');
+    setKind('');
+    setQuery('');
+  }
+  function reveal(id: string) {
+    const target = catalog.cases.find(item => item.id === id);
+    if (target && folded.has(target.group)) {
+      setFolded(previous => {
+        const next = new Set(previous);
+        next.delete(target.group);
+        return next;
+      });
+    }
+    if (!shown.some(item => item.id === id)) reset();
+    setExpanded(previous => {
+      const next = new Set(previous);
+      next.delete(id);
+      return next.add(id);
+    });
+    requestAnimationFrame(() => {
+      const node = document.getElementById('ec-row-' + id);
+      node?.scrollIntoView?.({ block: 'start' });
+      node?.querySelector<HTMLButtonElement>('.ec-trigger')?.focus({ preventScroll: true });
+    });
+  }
+  useEffect(() => {
+    if (!active) { setComparing(false); return; }
+    if (!focus || !catalog.cases.some(item => item.id === focus)) return;
+    reset();
+    reveal(focus);
+  }, [active, focus]);
+  function changeOpen(items: EdgeCase[], open: boolean) {
+    setExpanded(previous => {
+      const next = new Set(previous);
+      for (const item of items) {
+        if (open) next.add(item.id);
+        else next.delete(item.id);
+      }
+      return next;
+    });
+  }
+  function pin(id: string) {
+    if (pinned.includes(id)) setPinned(pinned.filter(key => key !== id));
+    else if (pinned.length < 2) setPinned([...pinned, id]);
+  }
+  function panel(item: EdgeCase, spotlight = false) {
+    return <CasePanel key={item.id} item={item} cases={catalog.cases} open={expanded.has(item.id)} spotlight={spotlight} descriptions={descriptions}
+      onToggle={() => {
+        changeOpen(spotlight ? samples : [item], !expanded.has(item.id));
+        if (spotlight) requestAnimationFrame(() => picker.current?.querySelector<HTMLButtonElement>('[data-sample="' + item.id + '"]')?.focus());
+      }} onNavigate={onNavigate} onReveal={reveal}
+      pinned={pinned.includes(item.id)} full={pinned.length === 2} onPin={() => pin(item.id)} words={words} find={find}/>;
+  }
+  return <>
+    <div className="ec-filter-strip" ref={strip}>
+      <Filters {...{catalog, group, kind, query, setGroup, setKind, setQuery, matches}}/>
+    </div>
+    {useDeck && <div className="ec-showcase" ref={picker}>
+      {current && panel(current, true)}
+      <ExamplePicker items={samples} current={current?.id} pick={chooseSample}/>
+    </div>}
+    <div className="ec-tools">
+      <p role="status">{filtered ? '검색 결과' : useDeck ? '다른 사례' : '전체 사례'} <b>{useDeck ? shown.length - samples.length : shown.length}</b></p>
+      {filtered && <button type="button" className="ec-clear" onClick={reset}><X size={13}/>조건 지우기</button>}
+      {shown.length > 0 && <div className="ec-list-controls" role="group" aria-label="목록 표시">
+        <button type="button" aria-pressed={descriptions} onClick={() => setDescriptions(value => !value)}>
+          <TextAlignStart size={15} aria-hidden="true"/>설명 보기
+        </button>
+        {!kind && <button type="button" aria-pressed={sortByKind} onClick={() => setSortByKind(value => !value)}
+          data-tip="형식 안에서 같은 처리 방식끼리 모아 보기">
+          <ArrowDownWideNarrow size={15} aria-hidden="true"/>처리 방식순
+        </button>}
+        <button type="button" onClick={() => {
+          if (!filtered) {
+            setInlineSamples(!allOpen);
+            setFolded(new Set());
+          }
+          changeOpen(shown, !allOpen);
+        }}>
+          {allOpen ? <ChevronsDownUp size={15}/> : <ChevronsUpDown size={15}/>}{allOpen ? '모두 접기' : '모두 펼치기'}
+        </button>
+      </div>}
+    </div>
+    {!shown.length && <div className="ec-empty"><SearchX size={28}/><p>{filtered ? '조건에 맞는 엣지 케이스가 없습니다.' : '등록된 엣지 케이스가 없습니다.'}</p></div>}
+    <div className="ec-cases">
+      {grouped.map(({name, items, Icon}) => {
+        const collapsed = !filtered && folded.has(name);
+        const split = Math.ceil(items.length / 2);
+        const sectionId = 'ec-group-' + name.replaceAll(' ', '-');
+        const canSplit = items.length > 1 && !descriptions && !words.length && !allOpen;
+        const heading = <><Icon size={16} aria-hidden="true"/>{name} <span>{items.length}</span></>;
+        return <section className="ec-group" data-format={name} key={name} aria-label={name}>
+          {!group && <h2>{filtered ? heading : <button type="button" onClick={() => toggleGroup(name)}
+            aria-expanded={!collapsed} aria-controls={sectionId}>
+            {heading}<ChevronDown size={14} aria-hidden="true"/>
+          </button>}</h2>}
+          <div hidden={collapsed} id={sectionId}
+            className={'ec-stacks' + (canSplit ? ' can-split' : '')}>
+            {!collapsed && [items.slice(0, split), items.slice(split)].map((part, index) => part.length > 0 &&
+              <div className="ec-stack" key={index}>{part.map(item => panel(item))}</div>)}
+          </div>
+        </section>;
+      })}
+    </div>
+    {selected.length > 0 && <div className="ec-selection" aria-label="비교할 사례" role="group">
+      <Columns2 size={17} aria-hidden="true"/>
+      {selected.map(item => <button className="ec-remove" type="button" key={item.id}
+        aria-label={(exampleOf(item)?.title ?? item.title) + ' 비교에서 빼기'} onClick={() => pin(item.id)}>
+        <span>{exampleOf(item)?.title ?? item.title}</span><X size={14}/>
+      </button>)}
+      {selected.length === 2 ? <button type="button" className="ec-compare" onClick={() => setComparing(true)}>
+        <Check size={15}/>나란히 비교</button> : <span>한 건 더 선택하세요</span>}
+    </div>}
+    <Modal open={active && comparing && selected.length === 2} title="두 사례 비교" size="lg" onClose={() => setComparing(false)}>
+      <Pair items={selected}/>
+    </Modal>
+  </>;
+}
+
+export default function EdgeCases({ active = true, focus, onNavigate }: { active?: boolean; focus?: string; onNavigate: Navigate }) {
+  const [catalog, setCatalog] = useState<EdgeCaseCatalog>();
+  const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    setError(undefined);
+    getEdgeCases(controller.signal).then(next => {
+      if (!controller.signal.aborted) setCatalog(next);
+    }).catch(reason => {
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '목록을 읽지 못했습니다.');
+    });
+    return () => controller.abort();
+  }, [active, attempt]);
   return <div className="ec-root">
-    <p className="ec-lead">파서가 흔히 틀리는 문서 함정 <b className="ui-num">{cases.length}</b>가지와 이 콘솔의 처리입니다. 행을 누르면 자동 대조, 근거 시험, 합성 표본, 파싱 설정 값이 펼쳐집니다.</p>
-    <div className="ec-toolbar">
-      <div className="ec-seg" role="group" aria-label="처리 방식">
-        <button type="button" aria-pressed={!kind} onClick={() => setKind(undefined)}>전체 <span className="ui-num">{KIND_ORDER.reduce((sum, value) => sum + kindCount(value), 0)}</span></button>
-        {KIND_ORDER.map(value => <button key={value} type="button" aria-pressed={kind === value} className={KIND_TONE[value]} data-tip={KIND_NOTE[value]}
-          onClick={() => setKind(kind === value ? undefined : value)}><i aria-hidden="true" />{catalog.kinds[value]} <span className="ui-num">{kindCount(value)}</span></button>)}
-      </div>
-      <label className="ec-search"><Search size={14} aria-hidden="true" />
-        <input type="search" aria-label="엣지 케이스 찾기" value={query} placeholder="찾기: 낱말, 시험 이름, 표본 경로, ID" onChange={event => setQuery(event.target.value)} /></label>
-      <button type="button" className="ec-tool" disabled={!shown.length} onClick={() => setOpen(allOpen ? new Set() : new Set(shown.map(item => item.id)))}>
-        {allOpen ? <ChevronsDownUp size={15} aria-hidden="true" /> : <ChevronsUpDown size={15} aria-hidden="true" />}{allOpen ? '모두 접기' : '모두 펼치기'}</button>
-    </div>
-    <div className="ec-groups" role="group" aria-label="형식">
-      <button type="button" aria-pressed={!group} onClick={() => setGroup(undefined)}>모든 형식</button>
-      {catalog.groups.map(name => <button key={name} type="button" aria-pressed={group === name} disabled={!groupCount(name) && group !== name}
-        onClick={() => setGroup(group === name ? undefined : name)}>{name} <span className="ui-num">{groupCount(name)}</span></button>)}
-    </div>
-    <p className="ec-count" role="status">{filtered ? <>{cases.length}가지 중 <b className="ui-num">{shown.length}</b>가지
-      <button type="button" className="ec-clear" onClick={() => { setGroup(undefined); setKind(undefined); setQuery(''); }}><X size={12} aria-hidden="true" />조건 지우기</button></>
-      : <>{cases.length}가지 모두</>}</p>
-    {body}
+    {!catalog && <h1 tabIndex={-1}>엣지 케이스</h1>}
+    {error && <div role="alert" className="ec-load">{error}<button type="button" onClick={() => setAttempt(attempt + 1)}>다시 시도</button></div>}
+    {!catalog && !error && <p role="status" className="ec-load"><LoaderCircle className="ui-spin" size={16}/>목록을 불러오는 중입니다.</p>}
+    {catalog && <Cases {...{catalog, active, focus, onNavigate}}/>}
   </div>;
 }
