@@ -860,9 +860,14 @@ class DocumentService:
         return out
 
     def documents_page(self, *, query: str = "", status: str = "all", formats: list[str] | None = None, sort: str = "recent",
-                       cursor: str | None = None, limit: int = 50) -> dict:
+                       cursor: str | None = None, limit: int = 50, qc_state: str | None = None) -> dict:
         stamp = self.repo.stamp()  # 읽기 전에 잡는다: 읽는 사이에 바뀌면 화면이 다음 확인에서 다시 읽는다
-        page = self.repo.list_page(query=query, status=status, formats=formats, sort=sort, cursor=cursor, limit=limit)
+
+        def matches(row: dict) -> bool:
+            return row["status"] == "completed" and self._qc_state(row) == qc_state
+
+        page = self.repo.list_page(query=query, status=status, formats=formats, sort=sort, cursor=cursor, limit=limit,
+                                   qc_filter=(qc.rule_key(), matches) if qc_state else None)
         self._attach_qc(page["documents"])
         self._attach_chunks(page["documents"])
         return {**page, "stamp": stamp}

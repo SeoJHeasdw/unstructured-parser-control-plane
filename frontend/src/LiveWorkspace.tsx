@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, CircleAlert, Clock3, FilePlus2, FolderInput, FolderOpen, ListFilter, LoaderCircle, RefreshCw, Search, ArrowDownWideNarrow, FileType2 } from 'lucide-react';
 import { LiveRequestError, getDocumentStamp, getDocumentsByIds, getLiveDocument, getLiveResult, listDocumentPage, processLiveDocument, uploadLiveDocument } from './api/live';
-import type { DocPage, DocSort, LiveDoc, LiveResult, ProcessOptions } from './api/live';
+import type { DocPage, DocSort, QcFilter, LiveDoc, LiveResult, ProcessOptions } from './api/live';
 import LiveDocumentView, { DocNumber, displayDate, displaySize, displayStatus, FileGlyph, isNoTextImage, matchesDocQuery, statusNote, StatusBadge } from './LiveDocumentView';
 import type { DisplayStatus } from './LiveDocumentView';
 import { ArrowLeft } from 'lucide-react';
 import { DocumentRuns } from './compare/LiveCompare';
 import { QcStateBadge } from './compare/QcGate';
-import { QcFunnel } from './QcFunnel';
+import { QcFunnel, qcFilters } from './QcFunnel';
 import { workspaceHref, type WorkspaceRoute } from './navigation';
 import { WorkspaceLink } from './WorkspaceLink';
 import FolderImport from './FolderImport';
+import { PageHeader } from './ui';
 import './live.css';
 
 type Filter = 'all' | 'attention' | DisplayStatus;
@@ -43,16 +44,18 @@ function FileName({name}: {name: string}) {
  return <strong className="lw-long-name" data-tip={name} data-tip-overflow aria-label={name}><span>{chars.slice(0,-12).join('')}</span><span>{chars.slice(-12).join('')}</span></strong>;
 }
 
-type Saved = { query?: unknown; filter?: unknown; format?: unknown; sort?: unknown; scroll?: unknown; count?: unknown };
+type Saved = { query?: unknown; filter?: unknown; qc?: unknown; format?: unknown; sort?: unknown; scroll?: unknown; count?: unknown };
 const readSaved = (): Saved => (history.state?.inbox ?? {}) as Saved;
 const savedFilter = (saved: Saved) => filterOptions.find(f => f.id === saved.filter)?.id ?? 'all';
+const savedQc = (saved: Saved) => qcFilters.find(state => state === saved.qc);
 const savedFormat = (saved: Saved) => typeof saved.format === 'string' ? saved.format : null;
 const savedSort = (saved: Saved) => sortOptions.find(option => option.id === saved.sort)?.id ?? 'recent';
 
-function legacyView(documents: LiveDoc[], query: string, filter: Filter, format: string | null, sort: DocSort) {
+function legacyView(documents: LiveDoc[], query: string, filter: Filter, format: string | null, sort: DocSort, qc?: QcFilter) {
  const byStatus = (doc: LiveDoc) => { const status = displayStatus(doc); return filter === 'all' || (filter === 'attention' ? needsAttention(status) : status === filter); };
  const byFormat = (doc: LiveDoc) => format === null || (doc.format || '').toUpperCase() === format;
- const searched = documents.filter(doc => matchesDocQuery(doc, query));
+ const searched = documents.filter(doc => matchesDocQuery(doc, query) &&
+   (!qc || (doc.status === 'completed' && doc.qc?.state === qc && !doc.qc.previous)));
  const shown = searched.filter(doc => byStatus(doc) && byFormat(doc));
  if (sort === 'name') shown.sort((a, b) => a.name.localeCompare(b.name, 'ko') || (a.seq ?? 0) - (b.seq ?? 0));
  else if (sort === 'updated') shown.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
@@ -73,6 +76,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
  const [listMeta, setListMeta] = useState<{total: number; next: string | null; facets: DocPage['facets']; legacy: boolean}>({total: 0, next: null, facets: {formats: {}, statuses: {}}, legacy: false});
  const [outside, setOutside] = useState<LiveDoc[]>([]); // 지금 받은 쪽 밖에서 처리 중인(이 화면이 접수한) 문서
  const [loading,setLoading]=useState(true);
+ const [filtering, setFiltering] = useState(false);
  const [loadingMore, setLoadingMore] = useState(false);
  const [listError,setListError]=useState('');
  const [actionError,setActionError]=useState('');
@@ -88,6 +92,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
  const [filter,setFilter]=useState<Filter>(() => savedFilter(readSaved()));
  const [query,setQuery]=useState<string>(() => typeof readSaved().query === 'string' ? readSaved().query as string : '');
  const [searched, setSearched] = useState(query);
+ const [qc, setQc] = useState(() => savedQc(readSaved()));
  const [format, setFormat] = useState<string | null>(() => savedFormat(readSaved()));
  const [sort, setSort] = useState<DocSort>(() => savedSort(readSaved()));
  const [localRoute, setLocalRoute] = useState<WorkspaceRoute>({page:'live'});
@@ -115,8 +120,8 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
  const mounted=useRef(false);
  const latestListRequest = useRef(0);
  const mutationVersion = useRef(0);
- const listQuery = useRef({q: searched, status: filter, format, sort});
- listQuery.current = {q: searched, status: filter, format, sort};
+ const listQuery = useRef({q: searched, status: filter, qc, format, sort});
+ listQuery.current = {q: searched, status: filter, qc, format, sort};
  const loadedCount = useRef(0);
  loadedCount.current = documents.length;
  const queryVersion = useRef(0);
@@ -126,7 +131,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
  const detail = detailRead?.id === selectedId ? detailRead : undefined;
  const listed = documents.find(doc => doc.id === selectedId) ?? outside.find(doc => doc.id === selectedId);
  const current = detail?.missing ? null : listed ?? detail?.doc ?? null;
- const legacy = useMemo(() => listMeta.legacy ? legacyView(documents, query, filter, format, sort) : null, [listMeta.legacy, documents, query, filter, format, sort]);
+ const legacy = useMemo(() => listMeta.legacy ? legacyView(documents, query, filter, format, sort, qc) : null, [listMeta.legacy, documents, query, filter, format, sort, qc]);
  const shown = legacy ? legacy.shown : documents;
  const facets = legacy ? legacy.facets : listMeta.facets;
  const total = legacy ? legacy.shown.length : listMeta.total;
@@ -144,14 +149,14 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
   return entries;
  }, [facets, format]);
  const countsAvailable = !loading && (!listError || documents.length > 0);
- const filtersActive = !!query || filter !== 'all' || format !== null;
- const resetFilters = () => { setQuery(''); setSearched(''); setFilter('all'); setFormat(null); };
+ const filtersActive = !!qc || !!query || filter !== 'all' || format !== null;
+ const resetFilters = () => { setQuery(''); setSearched(''); setFilter('all'); setQc(undefined); setFormat(null); };
  useEffect(() => {
   const restore = () => {
    const saved = readSaved();
    const text = typeof saved.query === 'string' ? saved.query : '';
    setQuery(text); setSearched(text);
-   setFilter(savedFilter(saved)); setFormat(savedFormat(saved)); setSort(savedSort(saved));
+   setFilter(savedFilter(saved)); setQc(savedQc(saved)); setFormat(savedFormat(saved)); setSort(savedSort(saved));
    listScroll.current = Number(saved.scroll) || 0;
    restoreCount.current = Number(saved.count) || PAGE;
   };
@@ -163,7 +168,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
   const save = () => {
    if (!latestView.current.active || latestView.current.selectedId) return;
    const scroll = document.scrollingElement?.scrollTop ?? listScroll.current;
-   history.replaceState({...history.state, inbox:{query, filter, format, sort, scroll, count: loadedCount.current}}, '');
+   history.replaceState({...history.state, inbox:{query, filter, format, sort, qc, scroll, count: loadedCount.current}}, '');
   };
   save();
   const rememberScroll = () => { listScroll.current = document.scrollingElement?.scrollTop ?? listScroll.current; };
@@ -173,10 +178,10 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
    window.removeEventListener('scroll', rememberScroll);
    window.removeEventListener('pagehide', save);
   };
- }, [active, selectedId, query, filter, format, sort]);
+ }, [active, selectedId, query, filter, format, sort, qc]);
  const selectDocument = (id: string) => {
   listScroll.current = document.scrollingElement?.scrollTop ?? 0;
-  history.replaceState({...history.state, inbox:{query, filter, format, sort, scroll:listScroll.current, count: documents.length}}, '');
+  history.replaceState({...history.state, inbox:{query, filter, format, sort, qc, scroll:listScroll.current, count: documents.length}}, '');
   selectFile(id);
   setActionError('');
  };
@@ -201,11 +206,24 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
   const before = mutationVersion.current;
   const isCurrent = () => mounted.current && latestListRequest.current === request;
   const q = listQuery.current;
-  const limit = Math.min(REFRESH_MAX, Math.max(PAGE, reset ? restoreCount.current : loadedCount.current));
-  if (reset) { restoreCount.current = PAGE; queryVersion.current += 1; }
+  const wanted = Math.max(PAGE, reset ? restoreCount.current : loadedCount.current);
+  const limit = Math.min(REFRESH_MAX, wanted);
+  if (reset) { setFiltering(true); restoreCount.current = PAGE; queryVersion.current += 1; }
   try {
-   const body = await listDocumentPage({q: q.q, status: q.status, format: q.format, sort: q.sort, limit});
+   const body = await listDocumentPage({...q, limit});
    if (!isCurrent()) return;
+   if (q.qc && wanted > limit && body.next_cursor) {
+    const rows = new Map(body.documents.map(doc => [doc.id, doc]));
+    while (body.next_cursor && rows.size < Math.min(wanted, body.total)) {
+     const next = await listDocumentPage({...q, cursor:body.next_cursor, limit:Math.min(REFRESH_MAX, wanted - rows.size)});
+     if (!isCurrent()) return;
+     const count = rows.size;
+     for (const doc of next.documents) rows.set(doc.id, doc);
+     body.next_cursor = next.next_cursor;
+     if (rows.size === count) break;
+    }
+    body.documents = [...rows.values()];
+   }
    const changedDuringRead = before !== mutationVersion.current;
    let keptTail = 0;
    setDocuments(previous => {
@@ -215,6 +233,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
      known.delete(doc.id);
      return cached && Date.parse(cached.updated_at) > Date.parse(doc.updated_at) ? {...cached, qc: doc.qc ?? cached.qc} : doc;
     });
+    if (q.qc) return merged;
     if (reset) return changedDuringRead ? [...known.values(), ...merged] : merged;
     const inWindow = new Set(body.documents.map(doc => doc.id));
     const tail = previous.slice(limit).filter(doc => !inWindow.has(doc.id));
@@ -223,7 +242,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
     return [...added, ...merged, ...tail];
    });
    // keptTail은 setDocuments 갱신 함수가 먼저 돌며 채운다(documents 훅이 listMeta 훅보다 앞). 받은 행 수로도 한 번 더 본다.
-   setListMeta(meta => ({total: body.total, next: !reset && (keptTail || loadedCount.current > limit) ? meta.next : body.next_cursor,
+   setListMeta(meta => ({total: body.total, next: !q.qc && !reset && (keptTail || loadedCount.current > limit) ? meta.next : body.next_cursor,
      facets: body.facets, legacy: !!body.legacy}));
    seenStamp.current = body.stamp ?? null;
    setListError('');
@@ -234,17 +253,17 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
     try { const extra = await getDocumentsByIds(missing); if (isCurrent()) setOutside(extra); } catch { }
    } else if (isCurrent()) setOutside([]);
   } catch(error) { if (isCurrent()) setListError(displayError(error)); }
-  finally { if (isCurrent()) setLoading(false); }
+  finally { if (isCurrent()) { setLoading(false); setFiltering(false); } }
  },[]);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
- useEffect(() => { void refresh(false, true); }, [refresh, searched, filter, format, sort]);
+ useEffect(() => { void refresh(false, true); }, [refresh, searched, filter, format, sort, qc]);
  async function loadMore() {
-  if (!listMeta.next || loadingMore || listMeta.legacy) return;
+  if (filtering || !listMeta.next || loadingMore || listMeta.legacy) return;
   setLoadingMore(true);
   const q = listQuery.current;
   const version = queryVersion.current;
   try {
-   const body = await listDocumentPage({q: q.q, status: q.status, format: q.format, sort: q.sort, cursor: listMeta.next, limit: PAGE});
+   const body = await listDocumentPage({...q, cursor: listMeta.next, limit: PAGE});
    if (!mounted.current || version !== queryVersion.current) return;
    setDocuments(previous => { const ids = new Set(previous.map(doc => doc.id)); return [...previous, ...body.documents.filter(doc => !ids.has(doc.id))]; });
    setListMeta(meta => ({...meta, total: body.total, next: body.next_cursor, facets: body.facets}));
@@ -277,7 +296,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
    try {
     const stamp = await getDocumentStamp(controller.signal);
     if (stopped) return 'skipped';
-    if (seenStamp.current !== null && stamp !== seenStamp.current) { await refresh(); return 'changed'; }
+    if (seenStamp.current !== null && stamp !== seenStamp.current) { setSummaryRevision(n => n + 1); await refresh(); return 'changed'; }
     if (seenStamp.current === null) seenStamp.current = stamp;
     return 'same';
    } catch { return 'skipped'; /* 표식을 못 읽으면 다음 확인에서 다시 묻는다 */ }
@@ -301,7 +320,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
    document.removeEventListener('visibilitychange', onVisible);
    window.removeEventListener('focus', onVisible);
   };
- }, [active, refresh]);
+ }, [active, refresh, selectedId]);
  useEffect(()=>{
   let finished = false;
   for(const doc of [...documents, ...outside]){
@@ -360,7 +379,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
   }
   if(!mounted.current)return;
   if (lastId && latestView.current.active && startedAt === latestView.current.selectedId) {
-   selectFile(files.length === 1 ? lastId : null); setFilter('all'); setQuery(''); setFormat(null); setSort('recent');
+   selectFile(files.length === 1 ? lastId : null); setFilter('all'); setQc(undefined); setQuery(''); setFormat(null); setSort('recent');
   }
   if(success){setNotice(`${success}개 파일을 이 컴퓨터의 로컬 저장소에 저장했습니다. 파싱은 별도로 실행해 주세요.`);setSummaryRevision(n => n + 1)}
   setFailedFiles(errors);
@@ -390,7 +409,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
   mutationVersion.current += 1;
   const ids = new Set(docs.map(doc => doc.id));
   setDocuments(prev => [...docs, ...prev.filter(item => !ids.has(item.id))]);
-  setFilter('all'); setQuery(''); setFormat(null); setActionError('');
+  setFilter('all'); setQc(undefined); setQuery(''); setFormat(null); setActionError('');
   setSummaryRevision(n => n + 1);
   setNotice(`${docs.length}개 문서를 허용 폴더에서 가져와 이 컴퓨터의 로컬 저장소에 두었습니다. 파싱은 별도로 실행해 주세요.`);
  }
@@ -437,14 +456,11 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
   {uploading && <div className="lw-progress" role="status"><LoaderCircle size={16} className="ui-spin"/>파일 저장 중 · {uploadProgress.done}/{uploadProgress.total}<progress aria-label="파일 업로드 진행률" value={uploadProgress.done} max={uploadProgress.total}/></div>}
   {listError && (documents.length > 0 || current) && <div className="lw-message is-warning" role="alert"><CircleAlert size={17}/><span>마지막 조회 결과입니다. {listError}</span><button onClick={() => void refresh(true)}>다시 시도</button></div>}
   {!selectedId && <section className="lw-inbox" aria-labelledby="lw-inbox-title">
-    <header className="lw-inbox-head">
-      <div><h1 id="lw-inbox-title" tabIndex={-1}>문서함</h1><p>파일을 이 컴퓨터에 저장하고, 문서를 열어 파싱을 실행하세요.</p></div>
-      <div className="lw-head-actions">
+    <PageHeader title="문서함" titleId="lw-inbox-title" actions={<>
         <button className="lw-btn" onClick={() => setFolderOpen(true)} disabled={uploading || bulkProcessing} data-tip="브라우저로 파일을 보내지 않고, 콘솔 서버가 이 컴퓨터의 허용 폴더에서 직접 읽어 옵니다. 브라우저 파일 첨부가 막힌 PC에서 씁니다."><FolderInput size={18} />폴더에서 가져오기</button>
         <button className="lw-btn is-primary" onClick={pickFiles} disabled={uploading}><FilePlus2 size={18} />파일 추가</button>
-      </div>
-    </header>
-    <QcFunnel revision={summaryRevision} active={active} />
+    </>} description={!documents.length && !filtersActive && !loading ? '파일을 이 컴퓨터에 저장하고, 문서를 열어 파싱을 실행하세요.' : undefined}/>
+    <QcFunnel revision={summaryRevision} active={active} selected={qc} onSelect={setQc} />
     <div className="lw-sheet">
       <div className="lw-tools">
         <label className="lw-search"><Search size={17} /><input aria-label="실제 문서 검색" placeholder="파일명, D번호, 확장자 또는 ID 검색" value={query} onChange={event => setQuery(event.target.value)} /></label>
@@ -460,17 +476,18 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
           {sortOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
         </select></label>
         {filtersActive && shown.length > 0 && <button className="lw-reset" onClick={resetFilters}>조건 초기화</button>}
-        {countsAvailable && <span className="lw-count">{remaining ? `${shown.length.toLocaleString('ko-KR')} / ` : ''}{total.toLocaleString('ko-KR')}개 문서</span>}
+        {filtering && !loading ? <span className="lw-count" role="status">문서 찾는 중…</span> :
+         countsAvailable && <span className="lw-count" aria-live="polite">{remaining ? `${shown.length.toLocaleString('ko-KR')} / ` : ''}{total.toLocaleString('ko-KR')}개 문서</span>}
         {!listError && <button className="lw-icon-btn" data-tip="문서 목록 새로고침" aria-label="문서 목록 새로고침" onClick={() => void refresh(true)}><RefreshCw size={16} /></button>}
       </div>
-      <div className="live-list">
+      <div className="live-list" aria-busy={loading || filtering} inert={filtering && !loading}>
         {loading ? <p className="lw-placeholder" role="status">문서 목록을 불러오는 중입니다.</p> :
          listError && !documents.length ? <div className="lw-empty" role="alert"><CircleAlert size={26}/><h2>문서 목록을 확인할 수 없습니다</h2><p>{listError}</p><button className="lw-btn" onClick={() => void refresh(true)}>다시 시도</button></div> :
          !shown.length ? <div className="lw-empty"><FolderOpen size={30} strokeWidth={1.5}/><h2>{filtersActive ? '조건에 맞는 문서가 없습니다' : '업로드된 문서가 없습니다'}</h2>
-           <p>{filtersActive ? '다른 검색어나 처리 상태·확장자로 찾아보세요.' : '파일 추가를 누르거나 여기에 파일을 끌어 놓으세요. 브라우저 파일 첨부가 막힌 PC는 폴더에서 가져오기를 쓰세요.'}</p>
+           <p>{filtersActive ? '검색어나 검수 판정, 처리 상태, 확장자를 바꿔 보세요.' : '파일 추가를 누르거나 여기에 파일을 끌어 놓으세요. 브라우저 파일 첨부가 막힌 PC는 폴더에서 가져오기를 쓰세요.'}</p>
            {filtersActive && <button className="lw-btn" onClick={resetFilters}>검색 및 필터 초기화</button>}</div> :
          <>
-           <div className="lw-columns lw-grid" aria-hidden="true"><span>문서명</span><span>처리 상태</span><span>마지막 변경</span></div>
+           <div className="lw-columns lw-grid" aria-hidden="true"><span>문서명</span><span>처리 및 검수</span><span>마지막 변경</span></div>
            <ul className="lw-files">{shown.map(doc => <li key={doc.id}><a className="lw-row lw-grid" href={workspaceHref({page:'live', doc:doc.id})} data-document-id={doc.id} onClick={e => {
              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
              e.preventDefault(); selectDocument(doc.id);

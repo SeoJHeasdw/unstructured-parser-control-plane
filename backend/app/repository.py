@@ -1,7 +1,7 @@
 """SQLite document records and atomic lifecycle transitions."""
 import base64
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 import json
 import re
@@ -90,6 +90,7 @@ class DocumentRepository:
             );
             CREATE INDEX IF NOT EXISTS reviews_document ON review_requests(document_id, id);
             CREATE INDEX IF NOT EXISTS reviews_status ON review_requests(status, id);
+            CREATE INDEX IF NOT EXISTS reviews_updated ON review_requests(updated_at);
             -- 자동 대조 원장(2026-11-27): 실행·규칙 버전마다 한 번 계산해 둔다. 화면·에이전트·검수 요청이 같은 원장을 본다.
             CREATE TABLE IF NOT EXISTS qc_runs (
                 document_id TEXT NOT NULL REFERENCES documents(id),
@@ -255,7 +256,8 @@ class DocumentRepository:
         return where, params
 
     def list_page(self, *, query: str = "", status: str = "all", formats: list[str] | None = None, sort: str = "recent",
-                  cursor: str | None = None, limit: int = 50) -> dict[str, Any]:
+                  cursor: str | None = None, limit: int = 50,
+                  qc_filter: tuple[str, Callable[[dict], bool]] | None = None) -> dict[str, Any]:
         """한 쪽(limit)과 조건에 맞는 전체 수, 다음 쪽 커서, 확장자·상태별 수.
 
         확장자별 수는 검색·상태 조건을 적용한 전체 집합 기준이고(확장자 조건은 빼고), 상태별 수는 검색·확장자 조건 기준이다.
@@ -271,15 +273,23 @@ class DocumentRepository:
         clause = (" WHERE " + " AND ".join(where)) if where else ""
         page_clause = (" WHERE " + " AND ".join(page_where)) if page_where else ""
         with self.connect() as conn:
-            rows = [dict(row) for row in conn.execute(f"SELECT * FROM documents{page_clause} ORDER BY {order} LIMIT ?", (*page_params, limit + 1))]
-            total = conn.execute(f"SELECT COUNT(*) FROM documents{clause}", params).fetchone()[0]
+            source = "documents"
+            if qc_filter:
+                version, matches = qc_filter
+                conn.execute("BEGIN")
+                conn.execute("CREATE TEMP TABLE qc_selection (id TEXT PRIMARY KEY) WITHOUT ROWID")
+                scope = self._qc_overview(conn, version, None)
+                conn.executemany("INSERT INTO qc_selection VALUES (?)", ((r["id"],) for r in scope if matches(r)))
+                source = "(SELECT * FROM documents WHERE id IN (SELECT id FROM qc_selection))"
+            rows = [dict(row) for row in conn.execute(f"SELECT * FROM {source}{page_clause} ORDER BY {order} LIMIT ?", (*page_params, limit + 1))]
+            total = conn.execute(f"SELECT COUNT(*) FROM {source}{clause}", params).fetchone()[0]
             format_where, format_params = self._filters(query, status, None)
             formats_count = {row[0]: row[1] for row in conn.execute(
-                "SELECT format, COUNT(*) FROM documents" + (" WHERE " + " AND ".join(format_where) if format_where else "") + " GROUP BY format",
+                f"SELECT format, COUNT(*) FROM {source}" + (" WHERE " + " AND ".join(format_where) if format_where else "") + " GROUP BY format",
                 format_params)}
             status_where, status_params = self._filters(query, "all", formats)
             statuses = {row[0]: row[1] for row in conn.execute(
-                f"SELECT {self._DISPLAY_STATUS} AS display, COUNT(*) FROM documents" + (" WHERE " + " AND ".join(status_where) if status_where else "")
+                f"SELECT {self._DISPLAY_STATUS} AS display, COUNT(*) FROM {source}" + (" WHERE " + " AND ".join(status_where) if status_where else "")
                 + " GROUP BY display", status_params)}
         following = None
         if len(rows) > limit:
@@ -289,11 +299,12 @@ class DocumentRepository:
         return {"documents": rows, "total": total, "next_cursor": following, "facets": {"formats": formats_count, "statuses": statuses}}
 
     def stamp(self) -> str:
-        """문서 목록이 바뀌었는지 볼 표식(문서 수·마지막 번호·마지막 변경 시각). 화면이 목록을 다시 읽을지 정하는 데만 쓴다."""
+        """목록과 판정 집계의 변경 표식."""
         with self.connect() as conn:
             count, last, changed = conn.execute("SELECT COUNT(*), COALESCE(MAX(seq), 0), COALESCE(MAX(updated_at), '') FROM documents").fetchone()
             checked = conn.execute("SELECT COALESCE(MAX(updated_at), '') FROM qc_runs").fetchone()[0]  # 자동 대조 배지
-        return f"{count}:{last}:{changed}:{checked}"
+            reviewed = conn.execute("SELECT COALESCE(MAX(updated_at), '') FROM review_requests").fetchone()[0]
+        return f"{count}:{last}:{changed}:{checked}:{reviewed}"
 
     def get_many(self, ids: list[str]) -> list[dict[str, Any]]:
         if not ids:
@@ -451,11 +462,11 @@ class DocumentRepository:
 
     def create_review(self, document_id: str, fields: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         """(검수 요청, 새로 만들었는지). 같은 실행의 같은 자동 대조 지점(S번호)은 하나만 둔다."""
-        timestamp = now()
         values = {key: fields.get(key) for key in self._REVIEW_COLUMNS}
         values["status"] = values["status"] or "open"
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            timestamp = datetime.now(timezone.utc).isoformat(timespec="microseconds")
             row = None
             if values["finding_id"] and values["run_id"]:
                 # 같은 실행의 같은 의심점(finding ID)은 하나만. 규칙 버전이 바뀌어 S번호가 달라져도 같은 사실이면 같은 V다.
@@ -497,9 +508,9 @@ class DocumentRepository:
             return result
 
     def update_review(self, review_id: int, status: str | None = None, comment: str | None = None) -> dict[str, Any] | None:
-        timestamp = now()
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            timestamp = datetime.now(timezone.utc).isoformat(timespec="microseconds")
             current = conn.execute("SELECT status FROM review_requests WHERE id=?", (review_id,)).fetchone()
             if not current:
                 return None

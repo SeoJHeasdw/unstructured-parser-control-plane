@@ -115,7 +115,8 @@ describe('문서함 서버 목록', () => {
       if (path.split('?')[0] !== '/api/live/documents') return json({ detail: '없음' }, 404);
       const params = new URLSearchParams(path.split('?')[1] ?? '');
       const format = params.get('format');
-      const matching = format ? all.filter(item => item.format === format) : all;
+      const filtered = format ? all.filter(item => item.format === format) : all;
+      const matching = params.has('qc') ? filtered.filter(item => item.seq === 60 || item.seq === 5 || item.seq === 1) : filtered;
       const start = params.get('cursor') ? Number(params.get('cursor')) : 0;
       const limit = Number(params.get('limit') ?? 50);
       const page = matching.slice(start, start + limit);
@@ -125,6 +126,79 @@ describe('문서함 서버 목록', () => {
     vi.stubGlobal('fetch', fetchMock);
     return fetchMock;
   }
+
+  it('판정별 문서 수로 전체에서 거르고 확장자와 조합한 뒤 같은 버튼으로 판정만 해제한다', async () => {
+    const user = userEvent.setup();
+    servePages();
+    render(<LiveWorkspace/>);
+    await screen.findByText('문서60.xlsx');
+    const filter = await screen.findByRole('button', {name:/검수 필요.*3건/});
+    await user.click(filter);
+    expect(filter.getAttribute('aria-pressed')).toBe('true');
+    await screen.findByText('3개 문서');
+    expect(screen.getByText('문서1.xlsm')).toBeTruthy();
+    await user.selectOptions(screen.getByRole('combobox', {name:'확장자 필터'}), 'XLSM');
+    await screen.findByText('2개 문서');
+    expect(screen.queryByText('문서60.xlsx')).toBeNull();
+    await user.click(filter);
+    await screen.findByText('30개 문서');
+    expect(filter.getAttribute('aria-pressed')).toBe('false');
+    await user.click(screen.getByRole('button', {name:'조건 초기화'}));
+    await screen.findByText('50 / 60개 문서');
+  });
+
+  it('상세에서 판정을 마치고 돌아오면 선택한 필터가 0건으로 바뀌어도 해제할 수 있다', async () => {
+    const user = userEvent.setup();
+    let done = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const {pathname, searchParams} = new URL(String(input), location.href);
+      const stamp = done ? 'decided' : 'open';
+      if (pathname === '/api/live/changes') return json({documents: stamp});
+      if (pathname === '/api/live/qc-summary') return json({documents: 1, parsed: 1, qc_done: 1,
+        states: {needs_review: done ? 0 : 1, undetermined: 0, no_findings: done ? 1 : 0, pass_candidate: 0}});
+      if (pathname === '/api/live/documents') {
+        const documents = searchParams.get('qc') === 'needs_review' && done ? [] : [doc];
+        return json({documents, total:documents.length, next_cursor:null, stamp, facets:{formats:{}, statuses:{}}});
+      }
+      if (pathname.endsWith('/doc-q')) return json(doc);
+      if (pathname.endsWith('/runs')) return json({runs:[]});
+      return json({detail:'없음'}, 404);
+    }));
+    render(<LiveWorkspace/>);
+    await user.click(await screen.findByRole('button', {name:/검수 필요.*1건/}));
+    expect(history.state.inbox.qc).toBe('needs_review');
+    expect(screen.getByRole<HTMLButtonElement>('button', {name:/통과 후보.*0건/}).disabled).toBe(true);
+    await user.click(screen.getByRole('link', {name:/압력기록/}));
+    const back = await screen.findByRole('button', {name:'문서함으로'});
+    done = true;
+    await user.click(back);
+    await screen.findByText('조건에 맞는 문서가 없습니다');
+    const clear = await screen.findByRole('button', {name:/검수 필요.*0건/, pressed:true});
+    await user.click(clear);
+    await screen.findByRole('link', {name:/압력기록/});
+    expect(history.state.inbox.qc).toBeUndefined();
+  });
+
+  it('검수 목록에서 500건 너머까지 읽었다면 복귀와 새로고침 때 마지막 커서까지 이어 받는다', async () => {
+    history.replaceState({inbox:{qc:'needs_review', count:501}}, '', '/');
+    const cursors: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const {pathname, searchParams} = new URL(String(input), location.href);
+      if (pathname !== '/api/live/documents') return json({}, 404);
+      const start = Number(searchParams.get('cursor'));
+      const limit = Number(searchParams.get('limit'));
+      cursors.push([searchParams.get('qc'), start, limit].join('/'));
+      const documents = Array.from({length:Math.min(limit, 502-start)}, (_, i) => make(start+i+1, 'XLSX'));
+      return json({documents, total:502, next_cursor:String(start+documents.length), facets:{formats:{XLSX:502}, statuses:{completed:502}}});
+    }));
+    const user = userEvent.setup();
+    render(<LiveWorkspace/>);
+    await screen.findByText('501 / 502개 문서', {}, {timeout:3000});
+    await user.click(screen.getByLabelText('문서 목록 새로고침'));
+    await waitFor(() => expect(cursors).toEqual(['needs_review/0/500','needs_review/500/1','needs_review/0/500','needs_review/500/1']));
+    expect(screen.getByText('문서501.xlsx')).toBeTruthy();
+    expect(screen.queryByText('문서502.xlsx')).toBeNull();
+  });
 
   it('확장자로 거르면 서버에 그 확장자만 묻고, 더 보기로 이어 받으며, 판정 상태와 깔때기를 보인다', async () => {
     const user = userEvent.setup();
@@ -137,10 +211,11 @@ describe('문서함 서버 목록', () => {
     expect(within(funnel).getByText('못 함 2')).toBeTruthy();
     expect(within(funnel).getByText('통과 후보')).toBeTruthy();
     // 형식 계약만 없는 깨끗한 문서는 '판정 불가'와 따로 센다
-    expect(within(funnel).getByText('의심점 없음').nextElementSibling?.textContent).toBe('45');
-    expect(within(funnel).getByText('판정 불가').nextElementSibling?.textContent).toBe('5');
+    expect(within(funnel).getByText('의심점 없음').nextElementSibling?.textContent).toBe('45건');
+    expect(within(funnel).getByText('판정 불가').nextElementSibling?.textContent).toBe('5건');
     const firstRow = screen.getByRole('link', { name: /문서60\.xlsx/ });
-    expect(firstRow.querySelector('.lw-status-cell .qc-badge')?.textContent).toBe('검수 필요3');
+    expect(within(firstRow).getByText('파싱 완료')).toBeTruthy();
+    expect(within(firstRow).getByText('검수 필요').textContent).toContain('3곳');
     const failedRow = screen.getByRole('link', { name: /문서59\.xlsm/ });
     const previous = failedRow.querySelector('.lw-status-cell .qc-badge');
     expect(previous?.textContent).toBe('이전 성공본 · 통과 후보');

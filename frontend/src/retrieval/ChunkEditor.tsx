@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, FileText, GitMerge, LayoutGrid, List, Pencil, Plus, Scissors, Search, Sparkles, Table2, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, FileText, GitMerge, LayoutGrid, List, Pencil, Plus, Scissors, Search, Sparkles, Table2, Trash2 } from 'lucide-react';
 import { ListBox } from '../ui';
-import { WorkspaceLink } from '../WorkspaceLink';
+import { SourceLink } from '../SourceLink';
 import { MarkdownView } from '../MarkdownView';
 import { headingOf, inlineText, splitRow } from '../markdown';
 import type { WorkspaceRoute } from '../navigation';
-import type { StoredChunk } from '../api/live';
+import type { LiveDoc, StoredChunk } from '../api/live';
 import type { Chunk } from '../api/retrieval';
 import { fmtInt } from './shared';
 
@@ -15,7 +15,7 @@ export const rowsOf = (chunks: (StoredChunk | Chunk)[]): DraftRow[] => chunks.ma
 export const changedRow = (row:DraftRow,text:string): DraftRow => ({ ...row, text, edited:true });
 
 type Props = {
-  doc:string; run:string; rows:DraftRow[]; selected:number; readOnly:boolean;
+  doc:Pick<LiveDoc, 'id' | 'seq' | 'format'>; stale:boolean; run:string; rows:DraftRow[]; selected:number; readOnly:boolean;
   onNavigate:(to:WorkspaceRoute)=>void; onSelect:(n:number)=>void; onSuggest:(index:number)=>void;
   replace:(index:number,remove:number,next:DraftRow[],offset?:number,typing?:boolean)=>void;
   actions:ReactNode; view:'split'|'flow';
@@ -135,7 +135,7 @@ function ChunkIndex({rows,selected,visible,search,choose,count,searchField,empty
   </div>;
 }
 
-export function ChunkEditor({doc,run,rows,selected,readOnly,onNavigate,onSelect,onSuggest,replace,actions,view}:Props) {
+export function ChunkEditor({doc,stale,run,rows,selected,readOnly,onNavigate,onSelect,onSuggest,replace,actions,view}:Props) {
   const [filter,setFilter] = useState('');
   const [range,setRange] = useState(firstPage);
   const previous = useRef(rows);
@@ -269,8 +269,8 @@ export function ChunkEditor({doc,run,rows,selected,readOnly,onNavigate,onSelect,
                 <button disabled={readOnly} className="cw-edit" onClick={()=>startEdit(index)}><Pencil size={15}/>청크 편집</button>
                 <button disabled={readOnly || !row.text.trim()} className="cw-assist" onClick={()=>{setEditing(undefined);onSuggest(index);}}><Sparkles size={15}/>LLM 분할 제안</button>
               </>}
-              <WorkspaceLink className="cw-link" to={{page:'live',doc,review:'source',focus:{run,line,page,sheet}}} onNavigate={onNavigate}>
-                원문 보기<ArrowUpRight size={14}/></WorkspaceLink>
+              <SourceLink doc={doc.id} seq={doc.seq} format={doc.format} focus={{run,line,page,sheet}}
+                edited={touched(row)} stale={stale} onNavigate={onNavigate}/>
             </div>
     </div>;
   };

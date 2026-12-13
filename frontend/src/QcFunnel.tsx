@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, X, ListFilter } from 'lucide-react';
 import { getQcSummary } from './api/live';
-import type { QcSummary } from './api/live';
+import type { QcFilter, QcSummary } from './api/live';
 import { qcStateText } from './compare/QcGate';
 
 const notParsedLabels: Record<string, string> = {
@@ -11,15 +11,20 @@ const notParsedLabels: Record<string, string> = {
   failed: '실패', queue_full: '대기열 가득',
 };
 
-export function QcFunnel({ revision, active }: { revision: number; active: boolean }) {
+export const qcFilters: QcFilter[] = ['needs_review', 'undetermined', 'no_findings', 'pass_candidate'];
+
+type Props = { revision: number; active: boolean; selected?: QcFilter; onSelect: (state?: QcFilter) => void };
+
+export function QcFunnel({ revision, active, selected, onSelect }: Props) {
   const [summary, setSummary] = useState<QcSummary | null>(null);
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
-    getQcSummary(controller.signal).then(body => { if (!controller.signal.aborted) setSummary(body); }).catch(() => { });
+    getQcSummary(controller.signal).then(body => { if (!controller.signal.aborted) setSummary(body); }).catch(() => { if (!controller.signal.aborted) setSummary(null); });
     return () => controller.abort();
   }, [revision, active]);
-  if (!summary || !summary.documents || typeof summary.states !== 'object') return null;
+  if (!summary || !summary.documents || !summary.states) return selected ?
+    <button className="lw-reset" onClick={() => onSelect()}>{qcStateText[selected].label} 필터 해제 <X size={14}/></button> : null;
   const notParsed = Object.entries(summary.not_parsed ?? {}).sort((a, b) => b[1] - a[1]);
   const notParsedTotal = notParsed.reduce((sum, [, count]) => sum + count, 0);
   const previousTotal = Object.values(summary.previous_results ?? {}).reduce((sum, count) => sum + count, 0);
@@ -34,17 +39,26 @@ export function QcFunnel({ revision, active }: { revision: number; active: boole
       tip: '최신 성공 실행을 원본 글자와 대조한 문서. 대조 규칙이 바뀌면 서버가 시작할 때 기존 실행을 다시 대조합니다(이전 판정은 그대로). 미평가는 원문 대조를 열면 계산합니다.' },
   ];
   return <section className="qc-funnel" aria-label="처리 깔때기">
-    <ol>
+    <div className="qc-funnel-states" role="group" aria-label="전체 문서 검수 판정 필터">
+      {qcFilters.map(state => {
+        const count = summary.states[state] ?? 0;
+        const value = count.toLocaleString('ko-KR') + '건';
+        const current = selected === state;
+        const {label, tip} = qcStateText[state];
+        return <button key={state} className={'qc-funnel-state is-' + state} aria-pressed={current} aria-label={`${label} ${value}`}
+          disabled={!count && !current} data-tip={tip + (current ? ' 다시 누르면 필터를 해제합니다.' : '')}
+          onClick={() => onSelect(current ? undefined : state)}>
+          {current ? <X size={14} aria-hidden="true"/> : state === 'needs_review' && <ListFilter size={15} aria-hidden="true"/>}
+          <span>{label}</span><b className="ui-num">{value}</b>
+        </button>;
+      })}
+    </div>
+    <ol aria-label="전체 문서 처리 현황">
       {steps.map((step, index) => <li key={step.label} data-tip={step.tip || undefined}>
         {index > 0 && <ChevronRight size={14} aria-hidden="true" className="qc-funnel-arrow" />}
         <span className="qc-funnel-step"><small>{step.label}</small><b className="ui-num">{step.value.toLocaleString('ko-KR')}</b>{step.note && <em>{step.note}</em>}</span>
       </li>)}
-      <li className="qc-funnel-states">
-        <ChevronRight size={14} aria-hidden="true" className="qc-funnel-arrow" />
-        {(['needs_review', 'undetermined', 'no_findings', 'pass_candidate'] as const).map(state => <span key={state} className={`qc-funnel-state is-${state}`} data-tip={qcStateText[state].tip}>
-          <small>{qcStateText[state].label}</small><b className="ui-num">{(summary.states[state] ?? 0).toLocaleString('ko-KR')}</b></span>)}
-      </li>
     </ol>
-    <p>통과 후보도 기록 모드입니다: 운영 자동 통과는 꺼져 있고 사람 검수를 이어 갑니다.{summary.human_decided ? ` 사람 판정이 있는 문서 ${summary.human_decided}개.` : ''}</p>
+    <p>전체 문서 기준입니다. 통과 후보도 사람이 최종 확인합니다.{summary.human_decided ? ` 사람 판정이 있는 문서 ${summary.human_decided}개.` : ''}</p>
   </section>;
 }

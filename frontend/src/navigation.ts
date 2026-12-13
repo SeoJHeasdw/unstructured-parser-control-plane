@@ -23,7 +23,7 @@ export type ReviewFocus = { page?: number; sheet?: string; cell?: string; line?:
 /** policy: 파싱 설정에서 짚을 항목 키, edge: 엣지 케이스에서 펼칠 항목 ID. */
 export type WorkspaceRoute = { page: Page; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; modelTab?: 'chat' | 'embed'; vectorTab?:'semantic' };
 /** 사이드바 한 항목 아래 탭으로 묶은 화면 */
-export const sections: readonly (readonly Page[])[] = [['search', 'embedding', 'vectordb', 'search-design'], ['models', 'parsing']];
+export const sections: readonly (readonly Page[])[] = [['search', 'embedding', 'vectordb', 'search-design'], ['models', 'parsing'], ['chunks', 'chunking']];
 export const sectionOf = (page: Page) => sections.find(pages => pages.includes(page));
 
 const positive = (value: string | null) => {

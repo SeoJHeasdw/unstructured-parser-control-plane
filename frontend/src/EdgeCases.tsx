@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownWideNarrow, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, Columns2, FileText, ListFilter, LoaderCircle, TextAlignStart, Search, SearchX, X } from 'lucide-react';
 import { getEdgeCases, type EdgeCase, type EdgeCaseCatalog } from './api/live';
-import { Modal } from './ui';
+import { Modal, PageHeader } from './ui';
 import { exampleOf, examples, exampleText } from './edgeCases/examples';
 import { CasePanel, Pair } from './edgeCases/CasePanel';
 import { GROUP_ICONS, KIND_ORDER, KINDS, haystack, pattern, type Navigate } from './edgeCases/shared';
@@ -24,8 +24,7 @@ function Filters({ catalog, group, kind, query, setGroup, setKind, setQuery, mat
   const inGroup = matches.filter(item => !group || item.group === group);
   const inKind = matches.filter(item => !kind || item.kind === kind);
   return <>
-    <div className="ec-heading">
-      <h1 tabIndex={-1}>엣지 케이스 <small aria-hidden="true">{catalog.cases.length}</small></h1>
+    <PageHeader title={<>엣지 케이스 <small aria-hidden="true">{catalog.cases.length}</small></>} actions={
       <div className="ec-query">
         <label className="ec-search"><Search size={17} aria-hidden="true"/>
           <input type="search" aria-label="엣지 케이스 찾기" value={query} onChange={event => setQuery(event.target.value)}
@@ -40,7 +39,7 @@ function Filters({ catalog, group, kind, query, setGroup, setKind, setQuery, mat
           </select>
         </label>
       </div>
-    </div>
+    }/>
     <select className="ec-format-select" aria-label="문서 형식" value={group} onChange={event => setGroup(event.target.value)}>
       <option value="">전체 형식 ({inKind.length})</option>
       {catalog.groups.map(name => {
@@ -265,7 +264,7 @@ export default function EdgeCases({ active = true, focus, onNavigate }: { active
     return () => controller.abort();
   }, [active, attempt]);
   return <div className="ec-root">
-    {!catalog && <h1 tabIndex={-1}>엣지 케이스</h1>}
+    {!catalog && <PageHeader title="엣지 케이스"/>}
     {error && <div role="alert" className="ec-load">{error}<button type="button" onClick={() => setAttempt(attempt + 1)}>다시 시도</button></div>}
     {!catalog && !error && <p role="status" className="ec-load"><LoaderCircle className="ui-spin" size={16}/>목록을 불러오는 중입니다.</p>}
     {catalog && <Cases {...{catalog, active, focus, onNavigate}}/>}

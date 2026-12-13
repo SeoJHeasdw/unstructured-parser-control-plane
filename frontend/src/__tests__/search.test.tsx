@@ -50,11 +50,11 @@ describe('검색 시험', () => {
     const item = results.getAllByRole('listitem').find(li => li.classList.contains('sr-hit'))!;
     expect(item.textContent).toContain('배관 세척.pdf');
     expect(within(item).getByText('번호·수치 2/2')).toBeTruthy();
-    expect(within(item).getByText('이전 성공본')).toBeTruthy();
     expect(within(item).getByText('0.19가 0.1로 바뀜')).toBeTruthy();
     expect(item.className).toContain('is-wrong');
     expect([...item.querySelectorAll('mark')].map(mark => mark.textContent)).toEqual(['압력', '0.19', 'bar', 'bar']);
-    const source = within(item).getAllByRole('link', { name: /원문에서 보기/ })[0];
+    const source = within(item).getAllByRole('link', { name: /원문 보기/ })[0];
+    for (const value of ['이전 성공본', 'D7', '3쪽', '결과 14줄']) expect(within(source).getByText(value)).toBeTruthy();
     expect(source.getAttribute('href')).toBe(`/?view=live&doc=${'b'.repeat(32)}&review=source&page=3&line=14&run=${run}`);
     await user.click(source);
     expect(navigate).toHaveBeenCalledWith({ page: 'live', doc: 'b'.repeat(32), review: 'source', focus: { line: 14, page: 3, sheet: undefined, run } });

@@ -46,7 +46,8 @@ describe('콘솔 셸',()=>{
     fireEvent.mouseMove(embedding);
     expect(dialog.getAllByRole('option').filter(option => option.getAttribute('aria-selected') === 'true')).toEqual([embedding]);
     await user.keyboard('{Enter}');
-    expect(screen.getByRole('heading', { level: 1, name: '임베딩 평가' })).toBeTruthy();
+    expect(screen.getByRole('heading', {level:1, name:'검색'})).toBeTruthy();
+    expect(within(screen.getByRole('navigation', {name:'검색 화면'})).getByRole('link', {name:'임베딩 평가'}).getAttribute('aria-current')).toBe('page');
   });
 
   it('설정은 사이드바 아래에 있고 모델 연결·파싱 설정을 오간다', async () => {
@@ -56,9 +57,11 @@ describe('콘솔 셸',()=>{
     const main = screen.getByRole('navigation', { name: '업무 메뉴' });
     expect(within(main).queryByRole('link', { name: '설정' })).toBeNull();
     await user.click(within(screen.getByRole('navigation', { name: '설정 메뉴' })).getByRole('link', { name: '설정' }));
-    expect(screen.getByRole('heading', { level: 1, name: '모델 연결' })).toBeTruthy();
+    expect(screen.getByRole('heading', {level:1, name:'설정'})).toBeTruthy();
+    expect(within(screen.getByRole('navigation', {name:'설정 화면'})).getByRole('link', {name:'모델 연결'}).getAttribute('aria-current')).toBe('page');
     await user.click(within(screen.getByRole('navigation', { name: '설정 화면' })).getByRole('link', { name: '파싱 설정' }));
-    expect(screen.getByRole('heading', { level: 1, name: '파싱 설정' })).toBeTruthy();
+    expect(screen.getByRole('heading', {level:1, name:'설정'})).toBeTruthy();
+    expect(within(screen.getByRole('navigation', {name:'설정 화면'})).getByRole('link', {name:'파싱 설정'}).getAttribute('aria-current')).toBe('page');
     expect(within(screen.getByRole('navigation', { name: '설정 메뉴' })).getByRole('link', { name: '설정' }).getAttribute('aria-current')).toBe('location');
     expect(window.location.search).toBe('?view=parsing');
   });
@@ -126,11 +129,13 @@ describe('콘솔 셸',()=>{
     const user = userEvent.setup();
     render(<App/>);
     await user.click(within(screen.getByRole('navigation',{name:'업무 메뉴'})).getByRole('link',{name:'검색'}));
-    expect(screen.getByRole('heading',{level:1,name:'검색 시험'})).toBeTruthy();
+    expect(screen.getByRole('heading', {level:1, name:'검색'})).toBeTruthy();
+    expect(within(screen.getByRole('navigation', {name:'검색 화면'})).getByRole('link', {name:'검색 시험'}).getAttribute('aria-current')).toBe('page');
     const tabs = within(screen.getByRole('navigation',{name:'검색 화면'}));
     expect(tabs.getAllByRole('link').map(link => link.textContent)).toEqual(['검색 시험', '임베딩 평가', '벡터 DB', '검색 설계 참고']);
     await user.click(tabs.getByRole('link',{name:'벡터 DB'}));
-    expect(screen.getByRole('heading',{level:1,name:'벡터 DB'})).toBeTruthy();
+    expect(screen.getByRole('heading', {level:1, name:'검색'})).toBeTruthy();
+    expect(within(screen.getByRole('navigation', {name:'검색 화면'})).getByRole('link', {name:'벡터 DB'}).getAttribute('aria-current')).toBe('page');
     expect(window.location.search).toBe('?view=vectordb');
     expect(within(screen.getByRole('navigation',{name:'업무 메뉴'})).getByRole('link',{name:'검색'}).getAttribute('aria-current')).toBe('location');
     await user.click(tabs.getByRole('link',{name:'검색 설계 참고'}));
@@ -143,7 +148,8 @@ describe('콘솔 셸',()=>{
   it('검색 설계 참고의 공유 주소는 안내와 흐름을 서버 요청 없이 연다', async () => {
     history.replaceState(null, '', '?view=search-design');
     render(<App/>);
-    expect(await screen.findByRole('heading',{level:1,name:'검색 설계 참고'})).toBeTruthy();
+    expect(screen.getByRole('heading', {level:1, name:'검색'})).toBeTruthy();
+    expect(within(screen.getByRole('navigation', {name:'검색 화면'})).getByRole('link', {name:'검색 설계 참고'}).getAttribute('aria-current')).toBe('page');
     expect(await screen.findByRole('heading',{name:'다음 작업'})).toBeTruthy();
     expect(screen.getByRole('button',{name:'키워드 검색 · 구현됨'})).toBeTruthy();
     expect(screen.getByRole('button',{name:'의미 검색 · 구현됨'})).toBeTruthy();

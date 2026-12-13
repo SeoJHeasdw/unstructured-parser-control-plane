@@ -120,18 +120,19 @@ _STATUSES = ("all", "attention", "uploaded", "processing", "completed", "failed"
 def list_documents(request: Request, q: str | None = Query(None, max_length=200), status: str | None = Query(None, max_length=20),
                    format: str | None = Query(None, max_length=400), sort: str | None = Query(None, pattern="^(recent|updated|name)$"),
                    cursor: str | None = Query(None, max_length=600), limit: int | None = Query(None, ge=1, le=500),
-                   ids: str | None = Query(None, max_length=33 * 200)):
+                   ids: str | None = Query(None, max_length=33 * 200),
+                   qc: str | None = Query(None, pattern="^(needs_review|undetermined|no_findings|pass_candidate)$")):
     """문서 목록. 조건이 없으면 전체 목록, 조건이 있으면 한 쪽과 전체 수·확장자/상태별 수."""
     service = request.app.state.documents
     if ids is not None:
         return {"documents": service.documents_by_id([value for value in ids.split(",") if value][:200])}
-    if all(value is None for value in (q, status, format, sort, cursor, limit)):
+    if all(value is None for value in (q, status, format, sort, cursor, limit, qc)):
         return {"documents": service.repo.list_all()}
     if status not in (None, *_STATUSES):
         raise HTTPException(400, "status 값을 확인해 주세요.")
     formats = None if not format else ["" if value.strip() == "-" else value.strip().lstrip(".").upper() for value in format.split(",") if value.strip()]
     return service.documents_page(query=q or "", status=status or "all", formats=formats, sort=sort or "recent",
-                                  cursor=cursor, limit=limit or 50)
+                                  cursor=cursor, limit=limit or 50, qc_state=qc)
 
 @router.post("", response_model=LiveDocument, status_code=201)
 async def upload_document(request: Request, file: UploadFile = File(...)):

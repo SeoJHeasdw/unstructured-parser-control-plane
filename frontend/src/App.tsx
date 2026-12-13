@@ -1,13 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
-import { ChartNoAxesColumn, ChevronRight, FolderOpen, Layers3, Menu, PlugZap, RotateCcw, Scissors, Search, Settings2 } from 'lucide-react';
+import { ChevronRight, FolderOpen, Layers3, Menu, RotateCcw, Search, Settings2 } from 'lucide-react';
 import LiveWorkspace from './LiveWorkspace';
 import ModelWorkspace from './ModelWorkspace';
 import { WorkspaceLink } from './WorkspaceLink';
 import { WorkspaceFinder } from './WorkspaceFinder';
 import type { FinderItem } from './WorkspaceFinder';
 import { ResetGuide } from './ResetGuide';
-import { Modal, TooltipLayer } from './ui';
+import { Modal, PageHeader, TooltipLayer } from './ui';
 import { destinations, sectionOf, useWorkspaceRoute, workspaceHref } from './navigation';
 import type { ChunkTransfer, Preset } from './api/retrieval';
 import type { Page, WorkspaceRoute } from './navigation';
@@ -34,6 +34,13 @@ function SidebarGlyph() {
   </svg>;
 }
 
+const pageDescriptions: Partial<Record<Page, string>> = {
+  models: '모델별 게이트웨이를 설정하고 응답을 확인하세요.',
+  parsing: '선택한 값은 자동으로 저장되며, 새로 파싱하는 문서부터 적용됩니다.',
+  parsers: '파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.',
+  agent: '에이전트가 검수를 요청한 곳을 원문과 대조하고, 문서별 작업과 호출 기록을 확인하세요.',
+};
+
 const SIDEBAR_KEY = 'docops.sidebar';
 function readSidebarOpen() {
   try { return localStorage.getItem(SIDEBAR_KEY) !== 'collapsed'; } catch { return true; }
@@ -53,7 +60,6 @@ export default function App() {
   const active = route.page;
   const info = destinations[active];
   const section = sectionOf(active);
-  const settings = active === 'models' || active === 'parsing';
   const chunking = active === 'chunking' || active === 'chunks';
   const [candidate, setCandidate] = useState<Preset | Preset[]>();
   const [transfer, setTransfer] = useState<ChunkTransfer | null>(null);
@@ -193,30 +199,17 @@ export default function App() {
           <button className="shell-finder-trigger" aria-label="화면 찾기" aria-keyshortcuts="Meta+K Control+K" onClick={() => setFinderOpen(true)}><Search size={17}/><span>화면 찾기</span><kbd>{shortcut}</kbd></button></div>
       </div></header>
       <div id="workspace-content" ref={content} tabIndex={-1} className={'shell-content' + (reviewing ? ' is-review' : chunking ? ' is-chunking' : '')}>
-        {settings && <header className="shell-title-row settings-header">
-          <div>
-            <h1 tabIndex={-1}>{info.label}</h1>
-            {active === 'models' && route.modelTab && route.doc && <WorkspaceLink className="text-button" to={{page:'chunks',doc:route.doc}} onNavigate={openRoute}>← 청크 작업으로 돌아가기</WorkspaceLink>}
-            <p>{active === 'models' ? '모델별 게이트웨이를 설정하고 응답을 확인하세요.' : '선택한 값은 자동으로 저장되며, 새로 파싱하는 문서부터 적용됩니다.'}</p>
-          </div>
-          <nav className="settings-switch" aria-label="설정 화면">
-            {section?.map(page => {
-              const Icon = page === 'models' ? PlugZap : destinations[page].icon;
-              return <a key={page} href={workspaceHref({page})} aria-current={active === page ? 'page' : undefined} onClick={e => link(e, page)}>
-                <Icon size={16} aria-hidden="true"/>{destinations[page].label}
-              </a>;
-            })}
-          </nav>
-        </header>}
-        {!settings && section && <nav className="section-nav" aria-label={info.group + ' 화면'}>{section.map(page => <a key={page} href={workspaceHref({page})} aria-current={active === page ? 'page' : undefined} onClick={e => link(e, page)}>{destinations[page].label}</a>)}</nav>}
-        {chunking && <header className="shell-title-row settings-header">
-          <h1 tabIndex={-1}>청킹</h1>
-          <nav className="settings-switch" aria-label="청킹 화면">
-            <WorkspaceLink to={{page:'chunks',doc:route.doc ?? workDoc}} aria-current={active === 'chunks' ? 'page' : undefined} onNavigate={openRoute}><Scissors size={16}/>청크 작업</WorkspaceLink>
-            <WorkspaceLink to={{page:'chunking',doc:route.doc ?? workDoc}} aria-current={active === 'chunking' ? 'page' : undefined} onNavigate={openRoute}><ChartNoAxesColumn size={16}/>전략 비교</WorkspaceLink>
-          </nav>
-        </header>}
-        {!settings && !chunking && active !== 'live' && active !== 'edgecases' && <div className="shell-title-row"><div><h1 tabIndex={-1}>{info.label}</h1>{active === 'parsers' && <p>파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.</p>}{active === 'agent' && <p>작업 에이전트(OpenCode 등)가 원본과 대조해 올린 검수 요청을 원문 대조로 확인하고, 다룬 문서·묶음·호출 기록을 보세요.</p>}</div></div>}
+        {active !== 'live' && active !== 'edgecases' && <PageHeader
+          title={chunking ? '청킹' : section ? info.group : info.label}
+          description={pageDescriptions[active]}
+          actions={active === 'models' && route.modelTab && route.doc &&
+            <WorkspaceLink className="text-button" to={{page:'chunks',doc:route.doc}} onNavigate={openRoute}>← 청크 작업으로 돌아가기</WorkspaceLink>}
+          navigation={section && <nav className="section-nav" aria-label={(chunking ? '청킹' : info.group) + ' 화면'}>
+            {section.map(page => <WorkspaceLink key={page} to={chunking ? {page, doc:route.doc ?? workDoc} : {page}}
+              onNavigate={openRoute} aria-current={active === page ? 'page' : undefined}>
+              {page === 'chunking' ? '전략 비교' : destinations[page].label}
+            </WorkspaceLink>)}
+          </nav>}/>}
         {keep('live', <LiveWorkspace active={active === 'live'} route={route} onRoute={changeLive} onNavigate={openRoute} onUploadStateChange={setUploading}/>)}
         {keep('agent', <AgentActivity active={active === 'agent'} onNavigate={openRoute}/>)}
         {active === 'parsers' && <ParserWorkspace format={route.format} onNavigate={go}/>}

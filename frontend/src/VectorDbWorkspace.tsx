@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, BookOpenText, Database, Layers, LayoutGrid, LoaderCircle, LockKeyhole, PlugZap, RefreshCw, TriangleAlert } from 'lucide-react';
 import { checkMilvus, getCollection, getSources, getTree, type CheckResult, type CollectionDetail, type SourceKey, type SourcesInfo, type Tree } from './api/vectordb';
-import { Tabs, type TabItem } from './ui';
+import { Segmented, Tabs, type TabItem } from './ui';
 import { fmtCount, loadLabel, metricHint, readStored, useFloating, useStored, writeStored } from './vectordb/ui';
 import VdbTree from './vectordb/VdbTree';
 import ChunkBrowser from './vectordb/ChunkBrowser';
@@ -22,10 +22,15 @@ export default function VectorDbWorkspace({ active, requested, semantic, onNavig
   useEffect(()=>{if(active) setManaged(linked);},[active,linked]);
   useEffect(()=>{if(active && !managed && !linked) setStarted(true);},[active,managed,linked]);
   return <>
-    <div className="mv-switch" role="group" aria-label="벡터 DB 작업">
-      <button aria-pressed={!managed} onClick={()=>{setManaged(false);setStarted(true);if(linked) onNavigate?.({page:'vectordb'});}}>컬렉션 탐색</button>
-      <button aria-pressed={managed} onClick={()=>{setManaged(true);if(!managed) onNavigate?.({page:'vectordb',vectorTab:'semantic'});}}>임베딩한 문서 · 의미 검색</button>
-    </div>
+    <Segmented className="mv-switch" label="벡터 DB 작업" value={managed ? 'semantic' : 'browse'}
+      options={[{id:'browse', label:'컬렉션 탐색'}, {id:'semantic', label:'임베딩한 문서 · 의미 검색'}]}
+      onChange={view => {
+        const next = view === 'semantic';
+        if (next === managed) return;
+        setManaged(next);
+        if (!next) setStarted(true);
+        onNavigate?.(next ? {page:'vectordb', vectorTab:'semantic'} : {page:'vectordb'});
+      }}/>
     {active && managed && <ManagedVectors requested={requested} onNavigate={onNavigate}/>}
     {started && <div hidden={managed}><VectorDbScreen active={active && !managed}/></div>}
   </>;

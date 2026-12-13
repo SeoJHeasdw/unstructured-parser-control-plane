@@ -12,7 +12,7 @@ import { MarkdownView, RawMarkdown, ResultModeSwitch, useResultMode } from './Ma
 
 export type DisplayStatus = LiveStatus | 'no_text';
 export const statusLabels: Record<DisplayStatus, string> = {
-  uploaded: '실행 전', processing: '처리 중 / 대기', completed: '처리 완료', failed: '처리 실패', unsupported: '지원 안 됨', no_text: '글자 없음',
+  uploaded: '실행 전', processing: '처리 중 / 대기', completed: '파싱 완료', failed: '처리 실패', unsupported: '지원 안 됨', no_text: '글자 없음',
 };
 const statusIcons: Partial<Record<DisplayStatus, typeof Clock3>> = { uploaded: Clock3, completed: CircleCheck, failed: CircleAlert, unsupported: CircleSlash, no_text: CircleDashed };
 

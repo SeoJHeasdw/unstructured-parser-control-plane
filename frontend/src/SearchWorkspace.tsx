@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { ArrowUpRight, Copy, LoaderCircle, Play, Search } from 'lucide-react';
+import { Copy, LoaderCircle, Play, Search } from 'lucide-react';
 import { evaluateSearch, getSearchStatus, searchChunks } from './api/search';
 import type { SamePlace, SearchEval, SearchHit, SearchPlace, SearchResponse, SearchStatus } from './api/search';
 import type { ChunkKind } from './api/retrieval';
 import { DocNumber } from './LiveDocumentView';
 import { regionText } from './DocumentChunks';
+import { SourceLink } from './SourceLink';
 import { WorkspaceLink } from './WorkspaceLink';
 import type { WorkspaceRoute } from './navigation';
 import { CHUNK_KIND, errorText, flagMeta, fmtInt } from './retrieval/shared';
@@ -42,20 +43,29 @@ function excerpt(text: string, pattern: RegExp | null) {
   return { skipped: start, text: lines.slice(start).join('\n') };
 }
 
-const sourceRoute = (place: SearchPlace): WorkspaceRoute => {
+const sourceRoute = (place: SearchPlace) => {
   const region = place.regions[0];
-  return { page: 'live', doc: place.doc_id, review: 'source', focus: { line: place.line, page: region?.page, sheet: region?.sheet, run: place.run_id } };
+  return { page: 'live', doc: place.doc_id, review: 'source', focus: { line: place.line, page: region?.page, sheet: region?.sheet, run: place.run_id } } satisfies WorkspaceRoute;
 };
+
+function SearchSource({place, chunk, stale, onNavigate}: {
+  place: SearchPlace; chunk?: SearchHit['chunk']; stale?: boolean; onNavigate: (route: WorkspaceRoute) => void;
+}) {
+  const region = place.regions[0];
+  return <SourceLink doc={place.doc_id} seq={place.seq} format={place.format} focus={sourceRoute(place).focus}
+    region={region?.page || region?.sheet ? regionText(chunk ?? place, place.format) : undefined}
+    edited={chunk?.flags.includes('edited')} stale={stale} onNavigate={onNavigate}/>;
+}
 
 function SameList({ same, onNavigate }: { same: SamePlace[]; onNavigate: (route: WorkspaceRoute) => void }) {
   const files = same.filter(place => place.same_file).length;
   return <details className="sr-same">
     <summary><Copy size={14} aria-hidden="true" />같은 글 {fmtInt(same.length)}곳 더{files ? ` · 같은 원본 파일 ${fmtInt(files)}` : ''}</summary>
     <ul>{same.map(place => <li key={`${place.doc_id}:${place.index}`}>
-      <span className="sr-doc"><DocNumber seq={place.seq} />{place.name}</span>
-      <span>#{place.index + 1} · {regionText(place, place.format)}</span>
+      <span className="sr-doc">{place.name}</span>
+      <span>#{place.index + 1}</span>
       <span className={'ui-pill' + (place.same_file ? ' is-accent' : '')}>{place.same_file ? '같은 원본 파일' : '다른 파일'}</span>
-      <WorkspaceLink className="sr-source" to={sourceRoute(place)} onNavigate={onNavigate}>원문에서 보기<ArrowUpRight size={14} /></WorkspaceLink>
+      <SearchSource place={place} onNavigate={onNavigate}/>
     </li>)}</ul>
   </details>;
 }
@@ -70,17 +80,15 @@ function Hit({ hit, rank, pattern, onNavigate }: { hit: SearchHit; rank: number;
   return <li className={'sr-hit' + (wrong ? ' is-wrong' : unverified ? ' is-open' : '')}>
     <div className="sr-hit-head">
       <span className="sr-rank ui-num" aria-label={`${rank}위`}>{rank}</span>
-      <WorkspaceLink className="sr-doc" to={{ page: 'live', doc: hit.doc_id, tab: 'chunks' }} onNavigate={onNavigate} data-tip="문서의 청크 탭 열기"><DocNumber seq={hit.seq} />{hit.name}</WorkspaceLink>
-      <WorkspaceLink className="sr-source" to={sourceRoute(hit)} onNavigate={onNavigate}>원문에서 보기<ArrowUpRight size={14} /></WorkspaceLink>
+      <WorkspaceLink className="sr-doc" to={{ page: 'live', doc: hit.doc_id, tab: 'chunks' }} onNavigate={onNavigate} data-tip="문서의 청크 탭 열기">{hit.name}</WorkspaceLink>
+      <SearchSource place={hit} chunk={chunk} stale={hit.is_stale} onNavigate={onNavigate}/>
     </div>
     <div className="sr-meta">
       <span>#{chunk.index + 1}</span>
       <span>{CHUNK_KIND[chunk.kind as ChunkKind] ?? chunk.kind}</span>
-      <span>{regionText(chunk, hit.format)}</span>
       {!!chunk.heading_path?.length && <span className="sr-path" data-tip-overflow data-tip={chunk.heading_path.join(' › ')}>{chunk.heading_path.join(' › ')}</span>}
       {hit.exact_total > 0 && <span className={'ui-pill ' + (hit.exact === hit.exact_total ? 'is-ok' : hit.exact ? 'is-warn' : '')}
         data-tip="문서번호·소수·수치+단위처럼 글자 그대로 맞아야 하는 조각 중 이 청크에 있는 수. 이 수가 많은 청크가 먼저 옵니다.">번호·수치 {hit.exact}/{hit.exact_total}</span>}
-      {hit.is_stale && <span className="ui-pill is-warn" data-tip="다시 파싱 중이거나 마지막 파싱이 실패해 이전 성공 결과로 찾았습니다.">이전 성공본</span>}
       {flags.map(flag => <span key={flag} className={`ui-pill is-${flagMeta(flag).tone === 'bad' ? 'bad' : 'warn'}`} data-tip={flagMeta(flag).desc}>{flagMeta(flag).label}</span>)}
     </div>
     <pre className={'sr-text' + (long && !open ? ' is-clamped' : '')}>{shown.skipped > 0 && <span className="sr-skip">⋯ 앞 {fmtInt(shown.skipped)}줄{'\n'}</span>}<Marked text={shown.text} pattern={pattern} /></pre>

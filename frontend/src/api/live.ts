@@ -355,11 +355,13 @@ export async function getDocumentStamp(signal?: AbortSignal): Promise<string> {
  if (typeof body.documents !== 'string') throw new Error('문서 변경 표식의 응답 형식을 확인할 수 없습니다.');
  return body.documents;
 }
-export type DocQuery = { q?: string; status?: string; format?: string | null; sort?: DocSort; cursor?: string | null; limit?: number };
+export type QcFilter = keyof QcSummary['states'];
+export type DocQuery = { q?: string; qc?: QcFilter; status?: string; format?: string | null; sort?: DocSort; cursor?: string | null; limit?: number };
 export async function listDocumentPage(query: DocQuery, signal?: AbortSignal): Promise<DocPage> {
  const params = new URLSearchParams();
  if (query.q?.trim()) params.set('q', query.q.trim());
  params.set('status', query.status || 'all');
+ if (query.qc) params.set('qc', query.qc);
  if (query.format !== null && query.format !== undefined) params.set('format', query.format === '' ? '-' : query.format);
  params.set('sort', query.sort ?? 'recent');
  if (query.cursor) params.set('cursor', query.cursor);

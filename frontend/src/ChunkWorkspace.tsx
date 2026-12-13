@@ -75,7 +75,7 @@ export default function ChunkWorkspace({ active, requested, onDocument, onNaviga
     {choosing && <ChunkFiles active={active} current={chosen?.id} onPick={pick} canPick={canPick} onClose={chosen ? ()=>setPicker(false) : undefined}/>}
     {!choosing && !error && (!chosen || !config) && <p role="status" className="workspace-empty">파일을 열고 있습니다…</p>}
     {chosen && config && <div className="cw-work" hidden={choosing}>
-      <ChunkDesk key={chosen.id} active={active && !choosing} doc={{...chosen,is_stale:chosen.status!=='completed'}} config={config}
+      <ChunkDesk key={chosen.id} active={active && !choosing} doc={chosen} config={config}
         transfer={transfer} onConsumed={onConsumed} onCompare={onCompare} onDirty={setDirty} onLock={setLocked} onNavigate={onNavigate} reload={load}/>
     </div>}
   </div>;

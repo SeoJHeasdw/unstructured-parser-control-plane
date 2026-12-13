@@ -23,8 +23,8 @@ export function QcStateBadge({ state, unresolved, label, previous, wrong }: { st
   const tip = previous ? `지금 처리 중이거나 실패했습니다. 이 판정은 이전 성공본의 것이며 현재 판정 수에 들어가지 않습니다. ${qcStateText[state].tip}` : qcStateText[state].tip;
   return <span className={`qc-badge is-${state}${previous ? ' is-previous' : ''}`} data-tip={tip}><Icon size={13} aria-hidden="true" />
     {previous ? label ?? `이전 성공본 · ${qcStateText[state].label}` : label && label !== qcStateText[state].label ? label : qcStateText[state].label}
-    {state === 'needs_review' && unresolved ? <b className="ui-num">{unresolved.toLocaleString('ko-KR')}</b> : null}
-    {state === 'needs_review' && wrong ? <b className="qc-badge-wrong" data-tip="사람이 원문 대조로 '틀림'을 확인한 곳">틀림 {wrong.toLocaleString('ko-KR')}</b> : null}</span>;
+    {state === 'needs_review' && unresolved ? <b className="ui-num">{unresolved.toLocaleString('ko-KR')}곳</b> : null}
+    {state === 'needs_review' && wrong ? <b className="qc-badge-wrong" data-tip="사람이 원문 대조로 '틀림'을 확인한 곳">틀림 {wrong.toLocaleString('ko-KR')}곳</b> : null}</span>;
 }
 
 function Reasons({ gate, checks, ruleVersion }: { gate: QcGate; checks?: QcCheck[]; ruleVersion?: string }) {
@@ -62,7 +62,7 @@ export function QcGateChip({ gate, checks, ruleVersion }: { gate: QcGate; checks
   return <span className="qc-chip-wrap" ref={root}>
     <button type="button" className={`qc-badge is-${gate.state} is-button`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}
       data-tip={open ? undefined : qcStateText[gate.state].tip}>
-      <Icon size={13} aria-hidden="true" />{gate.label}{gate.state === 'needs_review' && gate.unresolved ? <b className="ui-num">{gate.unresolved.toLocaleString('ko-KR')}</b> : null}
+      <Icon size={13} aria-hidden="true" />{gate.label}{gate.state === 'needs_review' && gate.unresolved ? <b className="ui-num">{gate.unresolved.toLocaleString('ko-KR')}곳</b> : null}
     </button>
     {open && <div id={id} className="qc-popover" role="dialog" aria-label={`문서 판정: ${gate.label}`}><Reasons gate={gate} checks={checks} ruleVersion={ruleVersion} /></div>}
   </span>;

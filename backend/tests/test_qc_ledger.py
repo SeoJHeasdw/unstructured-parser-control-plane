@@ -395,3 +395,38 @@ def test_a_failed_reprocess_keeps_the_old_verdict_apart_from_current_counts(tmp_
         assert summary["previous_results"] == {"failed": 1} and summary["not_parsed"] == {"encoding_unknown": 1}
         checked = client.get(f"/api/live/documents/{doc_id}/verify").json()  # 상세: 이전 성공본의 판정과 그 사실
         assert checked["gate"]["state"] == "pass_candidate" and "stale" in [r["code"] for r in checked["gate"]["reasons"]]
+
+
+def test_document_qc_filter_scopes_pages_counts_and_current_verdicts(tmp_path):
+    base = "/api/live/documents"
+    with TestClient(create_app(Settings(runtime_dir=tmp_path))) as client:
+        ids = []
+        for name in ("A.txt", "B.txt", "C.txt", "D.md"):
+            doc = client.post(base, files={"file": (name, b"record 1")}).json()["id"]
+            ids.append(doc)
+            client.post(f"{base}/{doc}/process")
+            assert _wait(client, doc)["status"] == "completed"
+            client.get(f"{base}/{doc}/verify").raise_for_status()
+            if name != "C.txt":
+                review = client.post("/api/live/reviews", json={"document_id": doc, "note": "대조 요청"}).json()
+                if name == "A.txt":
+                    first = review["id"]
+        params = {"qc": "needs_review", "limit": 1, "sort": "name", "format": "TXT"}
+        page = client.get(base, params=params).json()
+        assert page["total"] == 2 and page["documents"][0]["id"] == ids[0]
+        assert page["facets"] == {"formats": {"TXT": 2, "MD": 1}, "statuses": {"completed": 2}}
+        tail = client.get(base, params={**params, "cursor": page["next_cursor"]}).json()
+        assert tail["documents"][0]["id"] == ids[1] and tail["next_cursor"] is None
+        assert client.get(base, params={**params, "q": "C.txt"}).json()["total"] == 0
+        assert page["stamp"] == client.get("/api/live/changes").json()["documents"]
+        client.patch(f"/api/live/reviews/{first}", json={"status": "correct"}).raise_for_status()
+        assert page["stamp"] != client.get("/api/live/changes").json()["documents"]
+        with client.app.state.documents.repo.connect() as conn:
+            conn.execute("UPDATE documents SET status='failed' WHERE id=?", (ids[1],))
+        summary = client.get("/api/live/qc-summary").json()
+        assert summary["states"]["needs_review"] == 1
+        for state, count in summary["states"].items():
+            result = client.get(base, params={"qc": state}).json()
+            assert result["total"] == count
+            assert all(d["status"] == "completed" and d["qc"]["state"] == state for d in result["documents"])
+        assert client.get(base, params={"qc": "unknown"}).status_code == 422

@@ -46,7 +46,7 @@ describe('실제 문서 로컬 작업 공간',()=>{
     const user = userEvent.setup();
     render(<App/>);
     await user.click(await screen.findByRole('tab', {name:'청크'}));
-    expect(await screen.findByText('이전 성공본')).toBeTruthy();
+    expect(await screen.findByRole('link', {name:/이전 성공본.*원문 보기/})).toBeTruthy();
     await user.click(screen.getByRole('link', {name:'다른 전략과 비교'}));
     expect(location.search).toBe('?view=chunking&doc=' + uploaded.id);
     expect(await screen.findByText('이전 처리 결과')).toBeTruthy();

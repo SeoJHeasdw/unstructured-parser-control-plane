@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, LoaderCircle, RefreshCw, Scissors, TriangleAlert } from 'lucide-react';
+import { LoaderCircle, RefreshCw, Scissors, TriangleAlert } from 'lucide-react';
 import { getDocumentChunks, rechunkDocument } from './api/live';
 import type { DocChunks, LiveDoc, StoredChunk } from './api/live';
+import { SourceLink } from './SourceLink';
 import { WorkspaceLink } from './WorkspaceLink';
 import type { WorkspaceRoute } from './navigation';
 import { CHUNK_KIND, flagMeta, fmtInt } from './retrieval/shared';
@@ -24,7 +25,7 @@ export function regionText(place: Pick<StoredChunk, 'line' | 'regions'> & { line
   return !place.line_end || place.line === place.line_end ? `${place.line}줄` : `${place.line}–${place.line_end}줄`;
 }
 
-function ChunkRow({ chunk, doc, runId, onNavigate }: { chunk: StoredChunk; doc: LiveDoc; runId: string | null; onNavigate?: (route: WorkspaceRoute) => void }) {
+function ChunkRow({ chunk, doc, runId, stale, onNavigate }: { chunk: StoredChunk; doc: LiveDoc; runId: string | null; stale: boolean; onNavigate?: (route: WorkspaceRoute) => void }) {
   const [open, setOpen] = useState(false);
   const region = chunk.regions?.[0];
   const focus = { line: chunk.line, page: region?.page, sheet: region?.sheet, run: runId ?? undefined };
@@ -34,11 +35,13 @@ function ChunkRow({ chunk, doc, runId, onNavigate }: { chunk: StoredChunk; doc: 
     <div className="dc-meta">
       <b className="ui-num">#{chunk.index + 1}</b>
       <span>{CHUNK_KIND[chunk.kind as ChunkKind] ?? chunk.kind}</span>
-      <span>{regionText(chunk, doc.format)}</span>
+      {!onNavigate && <span>{regionText(chunk, doc.format)}</span>}
       <span className="ui-num">{fmtInt(chunk.est_tokens)}토큰</span>
       {!!chunk.heading_path?.length && <span className="dc-path" data-tip-overflow data-tip={chunk.heading_path.join(' › ')}>{chunk.heading_path.join(' › ')}</span>}
       {flags.map(flag => <span key={flag} className={`ui-pill is-${flagMeta(flag).tone === 'bad' ? 'bad' : flagMeta(flag).tone === 'info' ? 'accent' : 'warn'}`} data-tip={flagMeta(flag).desc}>{flagMeta(flag).label}</span>)}
-      {onNavigate && <WorkspaceLink className="dc-source" to={{ page: 'live', doc: doc.id, review: 'source', focus }} onNavigate={onNavigate}>원문에서 보기<ArrowUpRight size={14} /></WorkspaceLink>}
+      {onNavigate && <SourceLink doc={doc.id} seq={doc.seq} format={doc.format} focus={focus} stale={stale}
+        region={region?.page || region?.sheet ? regionText(chunk, doc.format) : undefined}
+        edited={chunk.flags.includes('edited')} onNavigate={onNavigate}/>}
     </div>
     <pre className={'dc-text' + (long && !open ? ' is-clamped' : '')}>{chunk.text}</pre>
     {long && <button className="dc-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '접기' : '전체 보기'}</button>}
@@ -104,7 +107,7 @@ export function DocumentChunks({ doc, onNavigate }: { doc: LiveDoc; onNavigate?:
       : data.state === 'failed' ? <div className="lw-message is-error" role="alert"><TriangleAlert size={18} /><div><strong>청킹하지 못했습니다. 파싱 결과는 그대로입니다.</strong><p>{data.error}</p>{rechunkButton('다시 나누기')}</div></div>
       : !data.chunks.length ? <div className="lw-placeholder"><p>결과에 나눌 글이 없습니다.</p></div>
       : <>
-        <ol className="dc-list">{chunks.slice(0, limit).map(chunk => <ChunkRow key={chunk.index} chunk={chunk} doc={doc} runId={data.run_id} onNavigate={onNavigate} />)}</ol>
+        <ol className="dc-list">{chunks.slice(0, limit).map(chunk => <ChunkRow key={chunk.index} chunk={chunk} doc={doc} runId={data.run_id} stale={data.is_stale} onNavigate={onNavigate} />)}</ol>
         {chunks.length > limit && <button className="lw-btn dc-next" onClick={() => setLimit(limit + PAGE)}>다음 {fmtInt(Math.min(PAGE, chunks.length - limit))}개 보기</button>}
       </>}
   </section>;

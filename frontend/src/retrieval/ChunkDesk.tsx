@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ChartNoAxesColumn, Check, CircleCheck, Database, Columns2, List, LoaderCircle, RotateCcw, Scissors, SlidersHorizontal, Sparkles, Undo2 } from 'lucide-react';
-import { chunkAction, chunkSource, type ChunkTransfer, type Preset, type RetrievalConfig, type RetrievalDoc, type StrategyResult } from '../api/retrieval';
-import { getDocumentChunks, rechunkDocument, type ChunkEmbedding, type DocChunks } from '../api/live';
+import { chunkAction, chunkSource, type ChunkTransfer, type Preset, type RetrievalConfig, type StrategyResult } from '../api/retrieval';
+import { getDocumentChunks, rechunkDocument, type ChunkEmbedding, type DocChunks, type LiveDoc } from '../api/live';
 import type { WorkspaceRoute } from '../navigation';
 import { Modal, Segmented } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
@@ -11,7 +11,7 @@ import { describeParams, errorText, fmtInt, usesChat, usesEmbedding, STRATEGY_LA
 
 type Props = {
   onCompare:(doc:string,preset:Preset | Preset[])=>void;
-  active:boolean; doc:RetrievalDoc; config:RetrievalConfig; transfer:ChunkTransfer|null; onConsumed:()=>void;
+  active:boolean; doc:LiveDoc; config:RetrievalConfig; transfer:ChunkTransfer|null; onConsumed:()=>void;
   onDirty:(value:boolean)=>void; onLock:(value:boolean)=>void; onNavigate:(route:WorkspaceRoute)=>void; reload:number;
 };
 type Draft = {rows:DraftRow[]; preset?:Preset; hash?:string};
@@ -51,7 +51,7 @@ export function ChunkDesk({active,doc,config,transfer,onConsumed,onCompare,onDir
   const llm = chats.find(c=>c.key===chat) ?? chats[0];
   const rows = draft?.rows ?? [];
   const current = rows[selected];
-  const stale = !!saved?.is_stale || doc.is_stale;
+  const stale = !!saved?.is_stale || doc.status !== 'completed';
   const disabled = !!busy || stale || !saved?.revision;
   const semantic = usesEmbedding(plan.kind);
   const generation = usesChat(plan.kind);
@@ -235,7 +235,7 @@ export function ChunkDesk({active,doc,config,transfer,onConsumed,onCompare,onDir
       </ChunkPlan>
     </Modal>}
     {(notice || busy) && !dialog && <div ref={status} className="cw-status" role="status">{busy && <LoaderCircle size={15} className="ui-spin"/>}{busy || notice}</div>}
-    {current ? <ChunkEditor key={draft?.hash ?? saved.revision} doc={doc.id} run={saved.run_id!} rows={rows} selected={selected}
+    {current ? <ChunkEditor key={draft?.hash ?? saved.revision} doc={doc} stale={stale} run={saved.run_id!} rows={rows} selected={selected}
       readOnly={disabled} view={view} actions={actions}
       onSelect={idx=>{editing.current=-1;setSelected(idx);}} onSuggest={idx=>{setSelected(idx);show('suggest');}} onNavigate={onNavigate} replace={replace}/> :
       <div className="cw-start"><Scissors size={28}/><p>‘분할 설정’에서 나눌 방법을 골라 주세요.</p>{actions}</div>}

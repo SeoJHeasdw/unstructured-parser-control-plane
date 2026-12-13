@@ -196,7 +196,7 @@ it('21개를 한 번에 탐색하고 격자와 목록, 본문의 위치를 맞�
   await user.click(within(index).getByRole('option',{name:/21.*제목 21/}));
   expect(detail().getByText('제목 21')).toBeTruthy();
   expect(button('다음 청크').hasAttribute('disabled')).toBe(true);
-  expect(detail().getByRole('link',{name:'원문 보기'}).getAttribute('href')).toContain('page=21');
+  expect(detail().getByRole('link',{name:/원문 보기/}).getAttribute('href')).toContain('page=21');
   await user.keyboard('{ArrowUp}{ArrowRight}');
   expect(detail().getByText('제목 20')).toBeTruthy();
   await user.click(button('목록으로 보기'));
