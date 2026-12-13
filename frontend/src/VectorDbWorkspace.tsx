@@ -10,11 +10,25 @@ import { ChunkModal, type PanelState } from './vectordb/VdbPanel';
 import Overview from './vectordb/Overview';
 import PartitionModal, { type PartRef } from './vectordb/PartitionModal';
 import './vectordb.css';
+import ManagedVectors from './vectordb/ManagedVectors';
+import type { WorkspaceRoute } from './navigation';
 
-export default function VectorDbWorkspace({ active }: { active: boolean }) {
-  const [started, setStarted] = useState(active);
-  useEffect(() => { if (active) setStarted(true); }, [active]);
-  return started ? <VectorDbScreen active={active} /> : <div className="vdb-root" />;
+export default function VectorDbWorkspace({ active, requested, semantic, onNavigate }: {
+  active:boolean; requested?:string; semantic?:boolean; onNavigate?:(route:WorkspaceRoute)=>void;
+}) {
+  const linked=!!requested || !!semantic;
+  const [managed,setManaged]=useState(linked);
+  const [started,setStarted]=useState(active && !linked);
+  useEffect(()=>{if(active) setManaged(linked);},[active,linked]);
+  useEffect(()=>{if(active && !managed && !linked) setStarted(true);},[active,managed,linked]);
+  return <>
+    <div className="mv-switch" role="group" aria-label="벡터 DB 작업">
+      <button aria-pressed={!managed} onClick={()=>{setManaged(false);setStarted(true);if(linked) onNavigate?.({page:'vectordb'});}}>컬렉션 탐색</button>
+      <button aria-pressed={managed} onClick={()=>{setManaged(true);if(!managed) onNavigate?.({page:'vectordb',vectorTab:'semantic'});}}>임베딩한 문서 · 의미 검색</button>
+    </div>
+    {active && managed && <ManagedVectors requested={requested} onNavigate={onNavigate}/>}
+    {started && <div hidden={managed}><VectorDbScreen active={active && !managed}/></div>}
+  </>;
 }
 
 type Selection = { db: string; collection: string };

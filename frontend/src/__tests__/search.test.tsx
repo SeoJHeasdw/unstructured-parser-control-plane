@@ -41,7 +41,7 @@ describe('검색 시험', () => {
     const navigate = vi.fn();
     const user = userEvent.setup();
     render(<SearchWorkspace active onNavigate={navigate} />);
-    expect((await screen.findByText(/의미 검색\(임베딩\)은 꺼져 있습니다/)).closest('p')!.textContent).toMatch(/문서 3개 · 청크 42개 · 나누기 전 2개 · 청킹 실패 1개/);
+    expect((await screen.findByText(/벡터 DB에서 의미 검색/)).closest('p')!.textContent).toMatch(/문서 3개 · 청크 42개 · 나누기 전 2개 · 청킹 실패 1개/);
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(['/api/search/status']);
     await user.type(screen.getByRole('searchbox'), '압력 0.19 bar');
     await user.click(screen.getByRole('button', { name: '찾기' }));

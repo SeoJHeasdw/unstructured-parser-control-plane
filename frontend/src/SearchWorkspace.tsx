@@ -92,7 +92,7 @@ function Hit({ hit, rank, pattern, onNavigate }: { hit: SearchHit; rank: number;
   </li>;
 }
 
-function StatusLine({ status, error }: { status: SearchStatus | null; error: string }) {
+function StatusLine({ status, error, onNavigate }: { onNavigate:(route:WorkspaceRoute)=>void; status: SearchStatus | null; error: string }) {
   if (error) return <p className="sr-status is-error" role="alert">{error}</p>;
   if (!status) return <p className="sr-status" role="status">색인 상태를 불러오는 중입니다.</p>;
   const parts: ReactNode[] = [<>문서 <b className="ui-num">{fmtInt(status.documents)}</b>개</>, <>청크 <b className="ui-num">{fmtInt(status.chunks)}</b>개</>];
@@ -102,7 +102,7 @@ function StatusLine({ status, error }: { status: SearchStatus | null; error: str
     {parts.map((part, index) => <Fragment key={index}>{index > 0 && ' · '}{part}</Fragment>)}
     <span className="sr-engine" data-tip={status.engine === 'fts5' ? '저장 청크의 SQLite 전문 검색 색인(FTS5)으로 찾습니다.' : '이 PC의 SQLite에 전문 검색(FTS5)이 없어 저장 청크를 모두 훑습니다. 결과 순서는 같고 문서가 많으면 느립니다.'}>
       키워드 검색{status.engine === 'scan' ? ' · 전체 훑기' : ''}</span>
-    <span className="sr-note">의미 검색(임베딩)은 꺼져 있습니다</span>
+    <WorkspaceLink className="sr-note" to={{page:'vectordb',vectorTab:'semantic'}} onNavigate={onNavigate}>벡터 DB에서 의미 검색</WorkspaceLink>
   </p>;
 }
 
@@ -200,7 +200,7 @@ export default function SearchWorkspace({ active, onNavigate }: { active: boolea
         <input type="search" value={query} maxLength={1000} onChange={event => setQuery(event.target.value)} placeholder="질문이나 낱말을 넣으세요. 문서번호·수치는 글자 그대로 맞은 청크가 먼저 나옵니다." /></label>
       <button className="lw-btn is-primary" type="submit" disabled={busy || !query.trim()}>{busy ? <LoaderCircle size={16} className="ui-spin" /> : <Search size={16} />}찾기</button>
     </form>
-    <StatusLine status={status} error={statusError} />
+    <StatusLine status={status} error={statusError} onNavigate={onNavigate} />
     {error && <p className="lw-message is-error" role="alert">{error}</p>}
     {response && <section className="sr-results" aria-label="검색 결과">
       <p className="sr-results-head" role="status">{response.results.length ? <>“{response.query}” 결과 <b className="ui-num">{fmtInt(response.results.length)}</b>개{response.results.length >= LIMIT ? ` (상위 ${LIMIT}개)` : ''} · 같은 글은 한 결과로 접었습니다</> : <>“{response.query}”에 맞는 청크가 없습니다.</>}</p>

@@ -21,12 +21,12 @@ export function usePersistent<T extends object>(key: string, initial: T): [T, (u
 
 /* ---------- 청킹 프리셋: 청킹 벤치에서 저장하고 임베딩 평가에서 다시 쓴다. ---------- */
 export const STRATEGY_LABEL: Record<StrategyKind, string> = {
-  element: '요소 인지', parent_child: '부모-자식', page: '페이지 단위', semantic: '의미 기반',
+  element: '요소 인지', parent_child: '부모-자식', page: '페이지 단위', semantic: '의미 기반', context: '문맥 기반', hybrid: '문맥 + 의미',
   fixed: '고정 길이', recursive: '재귀 분할', sentence: '문장 묶음', markdown: '제목 구조',
 };
 /** 방식 고르기 카드의 한 줄 설명. */
 export const STRATEGY_SHORT: Record<StrategyKind, string> = {
-  element: '표·그림·캡션을 따로 다룸', parent_child: '작게 찾고 넓게 읽기', page: '쪽마다 한 청크', semantic: '뜻이 바뀌는 곳에서 나눔',
+  element: '표·그림·캡션을 따로 다룸', parent_child: '작게 찾고 넓게 읽기', page: '쪽마다 한 청크', semantic: '문장 임베딩으로 주제 전환 감지', context: 'LLM이 문맥별로 그룹화', hybrid: 'LLM 분할 후 긴 묶음만 임베딩',
   fixed: '정한 길이마다 자름', recursive: '문단→줄→문장 순서로 쪼갬', sentence: '문장을 크기만큼 묶음', markdown: '제목 단위로 나눔',
 };
 export const STRATEGY_HINT: Record<StrategyKind, string> = {
@@ -37,17 +37,21 @@ export const STRATEGY_HINT: Record<StrategyKind, string> = {
   recursive: '문단 → 줄 → 문장 → 띄어쓰기 순서로, 크기 안에 들 때까지 나눕니다. 표·그림을 구분하지 않습니다.',
   markdown: '제목 단위로 나누고 제목 경로를 남깁니다. 표는 크기를 넘을 때만 행 단위로 나눕니다.',
   sentence: '문장 끝을 찾아 크기만큼 묶고 앞 묶음과 문장 몇 개를 겹칩니다. 표·그림을 구분하지 않습니다.',
+  context: '생성 모델이 문서를 순서대로 읽고 문맥이 달라지는 위치를 고릅니다. 원문을 유지하고 긴 묶음은 길이에 맞춰 나눕니다.',
+  hybrid: '생성 모델이 문맥별로 묶고, 최대 크기를 넘는 묶음만 임베딩으로 문장 간 차이를 비교해 나눕니다. 먼저 정한 경계를 넘지 않습니다.',
   semantic: '이웃 문장의 임베딩을 비교해 뜻이 크게 바뀌는 곳에서 나눕니다. 제목에서 끊고 표·코드는 통째로 둡니다. 임베딩 모델이 필요합니다.',
 };
 /** 요소 인지 계열(표·그림·캡션·머리말을 구분), 의미 기반, 텍스트만 보는 기준선. */
 export const ELEMENT_KINDS: StrategyKind[] = ['element', 'parent_child', 'page'];
-export const SEMANTIC_KINDS: StrategyKind[] = ['semantic'];
+export const SEMANTIC_KINDS: StrategyKind[] = ['semantic','context','hybrid'];
+export const usesChat = (kind:StrategyKind) => kind==='context' || kind==='hybrid';
+export const usesEmbedding = (kind:StrategyKind) => kind==='semantic' || kind==='hybrid';
 export const familyOf = (kind: StrategyKind) => ELEMENT_KINDS.includes(kind) ? '요소 인지' : SEMANTIC_KINDS.includes(kind) ? '의미 기반' : '기준선';
 /** 경계 민감도: 문서 안 이웃 문장 거리의 몇 번째 백분위부터 나눌지. 낮을수록 자주 나눈다. */
 export const BREAKPOINTS = [{ value: 95, label: '적게 나눔' }, { value: 90, label: '보통' }, { value: 80, label: '자주 나눔' }] as const;
 export const BASELINE_KINDS: StrategyKind[] = ['fixed', 'recursive', 'sentence', 'markdown'];
 export const isBaseline = (kind: StrategyKind | undefined) => !!kind && BASELINE_KINDS.includes(kind);
-export const TABLE_POLICY: Record<TablePolicy, string> = { whole: '통째로', rows: '행 묶음마다 머리행 반복', row_text: '행을 문장으로' };
+export const TABLE_POLICY: Record<TablePolicy, string> = { whole: '통째로', rows: '행 묶음마다 머리행 반복', row_text: '행을 문장으로', columns: '열별 분할 · 첫 열 반복' };
 export const IMAGE_POLICY: Record<ImagePolicy, string> = { drop: '버림', caption: '캡션으로 청크' };
 
 const ELEMENT_DEFAULTS = { table: 'whole' as TablePolicy, table_rows: 5, image: 'caption' as ImagePolicy, attach_caption: true, drop_furniture: true };
@@ -66,6 +70,7 @@ export function defaultParams(kind: StrategyKind, unit: 'chars' | 'tokens' = 'ch
   if (kind === 'fixed' || kind === 'recursive') return { unit, size, overlap: Math.round(size / 10) };
   if (kind === 'markdown') return { unit, size, merge_small: true, min_size: Math.round(size / 4) };
   if (kind === 'sentence') return { unit, size, overlap_sentences: 1 };
+  if (usesChat(kind)) return {unit, size:unit==='chars'?800:400, chat:'primary', ...(kind==='hybrid'?{connection:'embed',model:''}:{})};
   if (kind === 'semantic') return { unit, size: unit === 'chars' ? 800 : 400, min_size: unit === 'chars' ? 200 : 100, breakpoint: 90, buffer: 1, connection: 'embed', model: '' };
   if (kind === 'parent_child') return { unit, size: Math.round(size * 0.6), parent_size: size * 3, ...ELEMENT_DEFAULTS };
   if (kind === 'page') return { unit, size: size * 6, ...ELEMENT_DEFAULTS };
@@ -96,7 +101,7 @@ export function describeParams(p: StrategyParams): string {
   if (p.overlap !== undefined) parts.push(`겹침 ${n(p.overlap)}${unit}`);
   else if (p.overlap_sentences !== undefined) parts.push(`${p.overlap_sentences}문장 겹침`);
   else if (p.merge_small) parts.push(`${n(p.min_size ?? 0)}${unit} 미만 절 합침`);
-  if (p.table) parts.push(p.table === 'whole' ? '표 통째' : p.table === 'rows' ? `표 ${p.table_rows ?? 5}행씩` : '표 행→문장');
+  if (p.table) parts.push(p.table === 'whole' ? '표 통째' : p.table === 'rows' ? `표 ${p.table_rows ?? 5}행씩` : p.table === 'columns' ? '표 열별 분할' : '표 행→문장');
   if (p.image) parts.push(p.image === 'caption' ? '그림 캡션' : '그림 버림');
   return parts.join(' · ');
 }
@@ -110,13 +115,15 @@ export const FLAGS: Record<string, { label: string; tone: Tone; desc: string }> 
   'table-no-header': { label: '머리행 없음', tone: 'warn', desc: '표 행이 들어 있지만 머리행은 없습니다. 열 의미를 잃습니다.' },
   'sentence-split': { label: '문장 중간 분할', tone: 'warn', desc: '크기를 넘는 문장을 띄어쓰기에서 나눴습니다.' },
   'hard-split': { label: '글자 단위 분할', tone: 'warn', desc: '띄어쓰기도 없어 글자 수로 잘랐습니다.' },
-  'table-split': { label: '표 행 분할', tone: 'info', desc: '큰 표를 행 단위로 나누고 머리행을 반복했습니다.' },
+  'table-split': { label: '표 분할', tone: 'info', desc: '한 표를 여러 청크로 나눴습니다.' },
   'merged-sections': { label: '절 합침', tone: 'info', desc: '작은 절을 이웃 절과 합쳤습니다.' },
   'heading-only': { label: '제목만', tone: 'muted', desc: '제목 줄만 있는 청크입니다.' },
   'image-empty': { label: '글자 없는 그림', tone: 'warn', desc: '스캔 그림에 글자·캡션이 없어 내용이 들어가지 않았습니다.' },
   'image-dropped': { label: '그림 버림', tone: 'warn', desc: '그림을 청크에 넣지 않았습니다.' },
   'caption-detached': { label: '캡션 떨어짐', tone: 'warn', desc: '캡션이 설명하는 표·그림과 다른 청크에 있습니다.' },
   'furniture-kept': { label: '반복 머리말 포함', tone: 'warn', desc: '쪽마다 반복되는 머리말·꼬리말이 들어 있습니다.' },
+  'table-column': { label: '열 기준', tone: 'info', desc: '첫 열과 해당 열을 함께 둡니다.' },
+  edited: { label: '직접 편집', tone: 'info', desc: '편집한 글입니다. 출처는 편집 전 청크를 기준으로 합니다.' },
   'table-row-text': { label: '행을 문장으로', tone: 'info', desc: '표 행을 \'열: 값\' 문장으로 바꿨습니다.' },
   'confirmed-wrong': { label: '틀림 확인', tone: 'bad', desc: '사람이 원문 대조로 원본과 다르다고 확인한 곳(검수 판정 \'틀림\')이 이 청크에 들어 있습니다. 이 청크의 글자는 원본과 다릅니다. 다시 파싱하거나 고친 뒤에 색인하세요.' },
   'unverified': { label: '확인 안 된 지점', tone: 'bad', desc: '자동 대조가 원본과 다르다고 본 곳이나 판정을 미룬 검수 요청(보류·확인 전)이 이 청크에 들어 있습니다. 색인하기 전에 원문 대조로 확인하세요.' },

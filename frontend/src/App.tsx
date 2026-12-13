@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
-import { ChevronRight, FolderOpen, Layers3, Menu, PlugZap, RotateCcw, Search, Settings2 } from 'lucide-react';
+import { ChartNoAxesColumn, ChevronRight, FolderOpen, Layers3, Menu, PlugZap, RotateCcw, Scissors, Search, Settings2 } from 'lucide-react';
 import LiveWorkspace from './LiveWorkspace';
 import ModelWorkspace from './ModelWorkspace';
 import { WorkspaceLink } from './WorkspaceLink';
@@ -9,11 +9,13 @@ import type { FinderItem } from './WorkspaceFinder';
 import { ResetGuide } from './ResetGuide';
 import { Modal, TooltipLayer } from './ui';
 import { destinations, sectionOf, useWorkspaceRoute, workspaceHref } from './navigation';
+import type { ChunkTransfer, Preset } from './api/retrieval';
 import type { Page, WorkspaceRoute } from './navigation';
 
 /** 상단 경로의 묶음 이름을 누르면 갈 화면(묶음을 대표하는 화면이 있는 것만) */
 const GROUP_HOME: Readonly<Record<string, Page>> = { '문서': 'live', '검색': 'search', '설정': 'models' };
 const ParserWorkspace = lazy(() => import('./ParserWorkspace'));
+const ChunkWorkspace = lazy(() => import('./ChunkWorkspace'));
 const ChunkBench = lazy(() => import('./ChunkBench'));
 const SearchWorkspace = lazy(() => import('./SearchWorkspace'));
 const SearchPipeline = lazy(() => import('./SearchPipeline'));
@@ -52,6 +54,10 @@ export default function App() {
   const info = destinations[active];
   const section = sectionOf(active);
   const settings = active === 'models' || active === 'parsing';
+  const chunking = active === 'chunking' || active === 'chunks';
+  const [candidate, setCandidate] = useState<Preset | Preset[]>();
+  const [transfer, setTransfer] = useState<ChunkTransfer | null>(null);
+  const [workDoc, setWorkDoc] = useState<string>();
   const [visited, setVisited] = useState<Page[]>([active]);
   const [sidebarOpen, setSidebarOpenState] = useState(readSidebarOpen);
   const [peek, setPeek] = useState(false);
@@ -151,7 +157,7 @@ export default function App() {
     {navLink('live', '문서함', FolderOpen, active === 'live', expanded)}
     {navLink('agent', '에이전트 작업', destinations.agent.icon, active === 'agent', expanded)}
     {navLink('parsers', '파서 플로우', destinations.parsers.icon, active === 'parsers', expanded)}
-    {navLink('chunking', '청킹 비교', destinations.chunking.icon, active === 'chunking', expanded)}
+    {navLink('chunks', '청킹', destinations.chunks.icon, chunking, expanded)}
     {navLink('edgecases', '엣지 케이스', destinations.edgecases.icon, active === 'edgecases', expanded)}
     <hr className="shell-nav-rule" />
     {navLink('search', '검색', Search, info.group === '검색', expanded)}
@@ -186,10 +192,11 @@ export default function App() {
         <div className="shell-top-right">{uploading && active !== 'live' && <a href={workspaceHref({page:'live'})} onClick={e => link(e, 'live')}>파일 저장 중</a>}
           <button className="shell-finder-trigger" aria-label="화면 찾기" aria-keyshortcuts="Meta+K Control+K" onClick={() => setFinderOpen(true)}><Search size={17}/><span>화면 찾기</span><kbd>{shortcut}</kbd></button></div>
       </div></header>
-      <div id="workspace-content" ref={content} tabIndex={-1} className={'shell-content' + (reviewing ? ' is-review' : '')}>
+      <div id="workspace-content" ref={content} tabIndex={-1} className={'shell-content' + (reviewing ? ' is-review' : chunking ? ' is-chunking' : '')}>
         {settings && <header className="shell-title-row settings-header">
           <div>
             <h1 tabIndex={-1}>{info.label}</h1>
+            {active === 'models' && route.modelTab && route.doc && <WorkspaceLink className="text-button" to={{page:'chunks',doc:route.doc}} onNavigate={openRoute}>← 청크 작업으로 돌아가기</WorkspaceLink>}
             <p>{active === 'models' ? '모델별 게이트웨이를 설정하고 응답을 확인하세요.' : '선택한 값은 자동으로 저장되며, 새로 파싱하는 문서부터 적용됩니다.'}</p>
           </div>
           <nav className="settings-switch" aria-label="설정 화면">
@@ -202,16 +209,25 @@ export default function App() {
           </nav>
         </header>}
         {!settings && section && <nav className="section-nav" aria-label={info.group + ' 화면'}>{section.map(page => <a key={page} href={workspaceHref({page})} aria-current={active === page ? 'page' : undefined} onClick={e => link(e, page)}>{destinations[page].label}</a>)}</nav>}
-        {!settings && active !== 'live' && active !== 'edgecases' && <div className="shell-title-row"><div><h1 tabIndex={-1}>{info.label}</h1>{active === 'parsers' && <p>파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.</p>}{active === 'chunking' && <p>같은 원문에서 전략을 바꿔 가며 청크의 크기와 표·그림 보존 결과를 비교하세요.</p>}{active === 'agent' && <p>작업 에이전트(OpenCode 등)가 원본과 대조해 올린 검수 요청을 원문 대조로 확인하고, 다룬 문서·묶음·호출 기록을 보세요.</p>}</div></div>}
+        {chunking && <header className="shell-title-row settings-header">
+          <h1 tabIndex={-1}>청킹</h1>
+          <nav className="settings-switch" aria-label="청킹 화면">
+            <WorkspaceLink to={{page:'chunks',doc:route.doc ?? workDoc}} aria-current={active === 'chunks' ? 'page' : undefined} onNavigate={openRoute}><Scissors size={16}/>청크 작업</WorkspaceLink>
+            <WorkspaceLink to={{page:'chunking',doc:route.doc ?? workDoc}} aria-current={active === 'chunking' ? 'page' : undefined} onNavigate={openRoute}><ChartNoAxesColumn size={16}/>전략 비교</WorkspaceLink>
+          </nav>
+        </header>}
+        {!settings && !chunking && active !== 'live' && active !== 'edgecases' && <div className="shell-title-row"><div><h1 tabIndex={-1}>{info.label}</h1>{active === 'parsers' && <p>파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.</p>}{active === 'agent' && <p>작업 에이전트(OpenCode 등)가 원본과 대조해 올린 검수 요청을 원문 대조로 확인하고, 다룬 문서·묶음·호출 기록을 보세요.</p>}</div></div>}
         {keep('live', <LiveWorkspace active={active === 'live'} route={route} onRoute={changeLive} onNavigate={openRoute} onUploadStateChange={setUploading}/>)}
         {keep('agent', <AgentActivity active={active === 'agent'} onNavigate={openRoute}/>)}
         {active === 'parsers' && <ParserWorkspace format={route.format} onNavigate={go}/>}
-        {keep('chunking', <ChunkBench active={active === 'chunking'} requestedSource={chunkSource} onSourceChange={key => go(key.startsWith('doc:') ? {page:'chunking',doc:key.slice(4)} : {page:'chunking',sample:key.slice(7)})}/>)}
+        {keep('chunks', <ChunkWorkspace active={active === 'chunks'} requested={active === 'chunks' ? route.doc : undefined}
+          onCompare={(doc,preset)=>{setCandidate(preset);openRoute({page:'chunking',doc});}} onDocument={setWorkDoc} onNavigate={openRoute} transfer={transfer} onConsumed={() => setTransfer(null)}/>)}
+        {keep('chunking', <ChunkBench candidate={candidate} onRegistered={()=>setCandidate(undefined)} onUse={next => { setTransfer(next); openRoute({page:'chunks',doc:next.doc}); }} active={active === 'chunking'} requestedSource={chunkSource} onSourceChange={key => go(key.startsWith('doc:') ? {page:'chunking',doc:key.slice(4)} : {page:'chunking',sample:key.slice(7)})}/>)}
         {keep('search', <SearchWorkspace active={active === 'search'} onNavigate={openRoute}/>)}
         {keep('search-design', <SearchPipeline onNavigate={openRoute}/>)}
         {keep('embedding', <EmbeddingEval active={active === 'embedding'}/>)}
-        {keep('vectordb', <VectorDbWorkspace active={active === 'vectordb'}/>)}
-        {keep('models', <ModelWorkspace/>)}
+        {keep('vectordb', <VectorDbWorkspace active={active === 'vectordb'} requested={active === 'vectordb'?route.doc:undefined} semantic={active==='vectordb' && route.vectorTab==='semantic'} onNavigate={openRoute}/>)}
+        {keep('models', <ModelWorkspace requestedTab={active === 'models' ? route.modelTab : undefined}/>)}
         {keep('parsing', <ParseSettings active={active === 'parsing'} focus={route.policy} onNavigate={go}/>)}
         {keep('edgecases', <EdgeCases active={active === 'edgecases'} focus={route.edge} onNavigate={go}/>, destinations.edgecases.label)}
       </div>

@@ -9,7 +9,7 @@ Unstructured Data Console는 계속 추가되는 여러 원천의 다양한 파�
 - 원천 시스템과 파일 확장자 목록은 사전에 닫힌 집합이 아니다. 새로운 원천·형식은 발견·기록하고, 처리 경로가 없으면 별도 상태로 드러낸다.
 - 문서 분류, 파일 형식 판별, 처리 경로 선택, 문서 참조 추출은 서로 다른 책임이다. 모든 판단에 LLM을 사용하지 않는다.
 - 텍스트 PDF와 스캔 페이지, XLSX의 셀·수식·외부 참조, 압축·메일 첨부 등은 서로 다른 구조와 실패 유형을 가진다.
-- 대상 환경의 OpenAI 호환 게이트웨이와 모델은 연결 확인까지만 구현했다. 용도별 인터페이스·인증·운영 제약은 환경에서 확인해야 한다.
+- OpenAI 호환 게이트웨이의 생성 모델은 문서의 문맥 경계 판단과 선택한 청크의 분할 위치 제안에, 임베딩 모델은 의미 기반 분할·검색·평가에 쓴다. 실제 연결과 응답 품질은 대상 환경에서 확인해야 한다.
 - 개발 PC의 합성 파일 측정과 화면 흐름은 고객사 성능, 지원 범위, 모델·파서 연결 상태의 증거가 아니다.
 
 ## 2. 화면 정보 구조
@@ -19,11 +19,12 @@ Unstructured Data Console는 계속 추가되는 여러 원천의 다양한 파�
 | 문서함 | 파일 저장(파일 추가·허용 폴더 가져오기), 사용자가 누른 파싱, 상태·결과, 자동 대조와 검수, 원문 대조·실행 비교, 구조·참조 | 업로드와 파싱은 따로 누른다. 결과·이력은 로컬 저장소 |
 | 에이전트 작업 | 작업 에이전트가 올린 검수 요청, 다룬 문서·묶음·도구 호출 기록 | 서버 기록(`runtime/agent/`)을 읽기만 함 |
 | 파서 플로우 | 형식별 실제 파서와 실행 환경(Docling·PDF 모델·OCR 연결), 그 형식의 문서와 실패·미지원 거르기, 파싱 실행·재시도 | 파서 레지스트리를 읽고, 파싱은 사용자가 누를 때만 |
-| 청킹 비교 | 같은 원문을 전략별로 나눠 청크 경계·길이·표 분할을 비교 | 서버에서 청킹만 계산. 토큰 실측만 임베딩 모델 호출. 원문은 실제 문서 또는 합성 예시 3종 |
+| 청킹 › 청크 작업 | 파싱한 문서에서 청크 생성·편집·적용과 임베딩 | `app/chunk_work.py`에서 실행·버전과 출처를 검사한다. SQLite에 청크와 키워드 색인을 함께 교체한다. 벡터는 로컬에 캐시하고 선택 시 Milvus에도 적재한다. |
+| 청킹 › 전략 비교 | 같은 원문을 전략별로 나눠 청크 경계·길이·표 분할을 비교 | 실제 문서의 결과를 작업 탭으로 가져올 수 있다. 합성 예시 3종은 비교 전용이다. 문맥·의미 기반 분할과 토큰 실측의 모델 호출은 사용자가 실행한다. |
 | 엣지 케이스 | 파서가 흔히 틀리는 문서 함정과 이 콘솔의 처리·근거 시험 | 서버 목록(`app/edge_cases.py`) 그대로 |
 | 검색 › 검색 시험 | 저장 청크의 키워드 검색, 결과 청크에서 원문 위치로, 같은 글 접기, 평가 질문으로 상위 적중률 | 외부 호출 없음. 저장 청크와 SQLite 전문 검색 색인(FTS5, 없으면 전체 훑기) |
 | 검색 › 임베딩 평가 | 후보 모델 × 청킹 조합의 정답 문서·구절 적중률, 속도, 저장 용량 | 사용자가 실행할 때만 임베딩 모델 호출. 결과는 메모리, 벡터는 로컬 캐시 |
-| 검색 › 벡터 DB | Milvus 데이터베이스·컬렉션·파티션, 스키마·인덱스, 청크 원문과 문서 단위 다시 읽기 | 읽기 전용. Milvus 미설정 시 예시 데이터 |
+| 검색 › 벡터 DB | Milvus 데이터베이스·컬렉션·파티션, 스키마·인덱스, 청크 원문과 문서 단위 다시 읽기, 임베딩한 문서의 의미 검색 | 컬렉션 탐색은 읽기 전용. 로컬과 Milvus의 실제 검색 대상은 예시와 분리 |
 | 검색 › 검색 설계 참고 | 실제 검색 흐름과 다음 작업, 에이전트 연동과 품질 평가의 협의 항목 | 브라우저에서 문서나 모델에 접근하지 않고 설계 지도와 단계 설명을 표시 |
 | 설정 | 모델 연결(생성·임베딩·OCR), 파싱 설정(문서마다 답이 갈리는 처리의 기본값) | 저장값은 `runtime/settings/`, `reset`이 남김 |
 
@@ -96,7 +97,7 @@ flowchart LR
 | `frontend/src/MarkdownView.tsx`, `markdown.ts` | 추출 결과 읽기 보기(표·제목·목록), 원문 대조 읽기 보기(표 줄 칸·글자 꾸밈·목록·인용) | HTML 주입 없이 블록을 React로 그린다. 저장된 Markdown은 바꾸지 않는다 |
 | `frontend/src/ParserWorkspace.tsx`, `api/live.ts`, `backend/app/adapters/registry.py` | 실제 형식별 처리 경로·실행 환경 조회, 같은 형식의 문서 처리와 청킹 진입 | 로컬 레지스트리를 조회하고 사용자가 선택한 문서만 기존 처리 API로 접수한다. |
 | `frontend/src/ChunkBench.tsx`, `EmbeddingEval.tsx`, `retrieval/shared.tsx`, `api/retrieval.ts` | 청킹 비교, 임베딩 평가 실행·폴링·결과 행렬, 공유 툴팁·사이드 패널·프리셋 저장 | 청킹·평가 계산은 백엔드. 프리셋은 브라우저 저장값 |
-| `frontend/src/VectorDbWorkspace.tsx`, `vectordb/*`, `api/vectordb.ts` | 벡터 DB 트리·청크 표·스키마·상세 패널 | 조회 전용. Milvus 접근은 백엔드 `vectordb.py`만 |
+| `frontend/src/VectorDbWorkspace.tsx`, `vectordb/*`, `api/vectordb.ts` | 벡터 DB 트리·청크 표·스키마·상세 패널 | 조회와 의미 검색은 백엔드 API를 통해 실행 |
 | `app.css`, `shell.css`, 화면별 `*.css` | 앱 셸과 화면별 스타일 | 색·간격·타이포그래피 토큰과 컴포넌트 범위를 통일 |
 | `frontend/src/__tests__/` | 프론트 상호작용 검증 | 원천 위치·참조·실패 등 의미 있는 행동을 검증 |
 
@@ -115,7 +116,9 @@ flowchart LR
 | `backend/app/llm.py`, `connection_store.py`, `routers/models.py`, `filelock.py` | `.env`와 화면에서 저장한 모델 연결(저장값 우선, 앱마다 `app.state.connection_store`로 읽음, 모듈 전역 없음), 연결 확인, OS 독립 실행 잠금 | 용도별 모델 어댑터, 비밀 관리 |
 | `backend/app/lineage.py`, `routers/lineage.py` | 업로드 목록과 저장된 구조 분석으로 문서군·판·최신 판단·참조 연결 상태 계산 | 링크 대상 확인을 실제 원천·버전 체계와 연결 |
 | `backend/app/chunking.py`, `embedding.py`, `retrieval_jobs.py`, `routers/retrieval.py` | 청킹 전략, 임베딩 연결(`EMBED_*`)·호출, 질문 세트 저장, 단일 평가 작업·벡터 캐시 | 평가 이력 보존, 실제 색인 파이프라인과 분리 유지 |
-| `backend/app/vectordb.py`, `routers/vectordb.py` | Milvus REST v2 읽기 전용 조회(`MILVUS_*`)와 예시 데이터 | 쓰기·삭제는 범위 밖 |
+| `backend/app/vectordb.py`, `routers/vectordb.py` | Milvus REST v2 읽기 전용 조회(`MILVUS_*`)와 예시 데이터 | 컬렉션 탐색에서는 변경하지 않는다. |
+| `backend/app/chunk_vectors.py`, `routers/retrieval.py` | 확정 청크의 벡터 저장, 모델별 컬렉션과 검색 | 로컬 캐시 또는 Milvus 전용 컬렉션에 적재. 문서의 현재 실행·청크 버전으로 검색 범위를 제한 |
+| `backend/app/context_chunking.py`, `chunking.py` | 문맥 경계 번호 검증, 원문 분할 및 긴 묶음의 추가 분할 | 경계 번호는 서버 메모리에 보관. 미리보기 적용은 모델을 다시 호출하지 않는다. |
 | `backend/app/adapters/`, `backend/app/ocr_model.py` | 텍스트/CSV·선택적 Docling 파서(Word 번호 매기기 보강 `word_numbering.py`)와 확장자 기반 선택, 문서 OCR 모델 연결(OpenAI 호환 비전 API, 영역·쪽 방식, 출력 정리: 표 토큰·HTML 표 → Markdown, LaTeX 기호, 반복 폭주) | 실제 형식 판별, 위치가 있는 구조화 결과, 추가 파서와 OCR을 별도 어댑터로 확장 |
 | `backend/app/format_readers/` (2026-12-10) | 형식 판독: OOXML 압축 안전 검사·부분(XML)·관계·본문 부분·도형 앵커 칸·서식 글자(`ooxml.py`), 내용 서명 sniff·DRM 머리말(`signature.py`). 파서·보충 추출·원본 글자·원본 보기·형식 확인이 함께 쓰고, 위 계층(fidelity·서비스·저장소·라우터·작업 도구·자동 대조)을 가져오지 않는다(`tests/test_module_boundaries.py`). 무엇을 결과에 넣을지는 부르는 쪽이 정한다 | Word 글 순회(`fidelity.probe._Docx`)를 원본 글자(`source_text`)가 상속해 쓰는 결합은 남아 있다 |
 | `backend/app/format_gate.py`, `fidelity/`, `textnorm.py` | 파서 전 형식 확인(DRM·암호·불일치 → 실패 코드, 판독은 `format_readers`), OOXML 파싱용 사본 보정(기호 글꼴·첨자→유니코드), 원본 인벤토리와 결과 대조(기호 손실·병합 셀·글상자·흰회색·숨김·그림 종류)와 보충 추출, 기호 보존 파일명 키 | 판별 결과로 파서 자동 선택, 병합 셀 반복 제거, PDF 글자 층 대조, 영역 단위 OCR 연결 |
@@ -178,7 +181,7 @@ flowchart LR
 
 ### 분석·이력 계층 후보 — Apache Iceberg (제안, 미구현)
 
-현재 코드에는 Iceberg·Parquet·오브젝트 스토리지가 없다. 저장은 SQLite(`documents`·`document_events`·`parse_runs`), 로컬 파일(`runtime/uploads`·`runtime/results`), Milvus(읽기 전용)이다. 아래는 운영 전환 이후 검토할 후보이며 확정 결정이 아니다. 고객 환경의 규모·분석 엔진·오브젝트 스토리지 반입 가능 여부가 확인되지 않았다.
+현재 코드에는 Iceberg·Parquet·오브젝트 스토리지가 없다. 저장은 SQLite(`documents`·`document_events`·`parse_runs`), 로컬 파일(`runtime/uploads`·`runtime/results`), 선택한 Milvus(전용 컬렉션과 읽기 전용 탐색)이다. 아래는 운영 전환 이후 검토할 후보이며 확정 결정이 아니다. 고객 환경의 규모·분석 엔진·오브젝트 스토리지 반입 가능 여부가 확인되지 않았다.
 
 | 후보 데이터 | Iceberg를 검토하는 이유 | 선결 조건 |
 |---|---|---|

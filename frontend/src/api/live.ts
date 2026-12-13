@@ -326,7 +326,8 @@ export type StoredChunk = { index: number; text: string; start: number; end: num
   qc?: ChunkFinding[]; qc_total?: number; qc_counts?: { wrong: number; unclear: number; open: number } };
 export type ChunkStrategy = { kind: string; name: string; params: Record<string, unknown> };
 /** 저장 청크: none(성공한 파싱 없음) · pending(나누는 중) · failed(나누지 못함) · ready */
-export type DocChunks = { state: 'none' | 'pending' | 'failed' | 'ready'; strategy: ChunkStrategy; strategy_label: string; run_id: string | null; is_stale: boolean;
+export type ChunkEmbedding = { storage?:'local'|'milvus'; collection?:string; db?:string; model: string; connection: string; dims: number; count: number; created_at: string };
+export type DocChunks = { revision?: string; custom?: boolean; embedding?: ChunkEmbedding | null; state: 'none' | 'pending' | 'failed' | 'ready'; strategy: ChunkStrategy; strategy_label: string; run_id: string | null; is_stale: boolean;
   chunks: StoredChunk[]; error: string | null; created_at: string | null; indexing?: boolean;
   qc: { state?: string; label?: string; unresolved?: number | null; attached: number; wrong: number; unclear: number } | null };
 

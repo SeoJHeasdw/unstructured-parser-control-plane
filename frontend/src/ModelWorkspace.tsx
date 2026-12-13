@@ -212,18 +212,20 @@ function Gateway({ conn, slot, running, result, blocked, edit, run, embedModel, 
     {result?.list && <ModelList key={result.list.checkedAt.getTime()} result={result.list} label={conn.label} current={embed?.models ?? [model]} />}
     {ocr && <OcrDetail conn={ocr}/>}
     {ocr && <p className="mw-usage">스캔 PDF와 그림의 글자는 연결한 모델로만 읽습니다. 라이브러리 OCR(EasyOCR 등)은 쓰지 않습니다. OCR 확인 시 시험 그림 한 장을 보냅니다.</p>}
-    {embed && <p className="mw-usage">의미 기반 청킹과 임베딩 평가에 사용합니다. 생성 모델 게이트웨이가 <code>/embeddings</code>를 지원하면 평가에서 그 연결도 고를 수 있습니다.</p>}
+    {!embed && !ocr && <p className="mw-usage">문맥 기반 청킹과 선택한 청크의 분할 제안에 사용합니다.</p>}
+    {embed && <p className="mw-usage">의미 기반 청킹, 청크 임베딩, 의미 검색과 임베딩 평가에 사용합니다. 생성 모델 게이트웨이가 <code>/embeddings</code>를 지원하면 평가에서 그 연결도 고를 수 있습니다.</p>}
   </section>;
 }
 
-export default function ModelWorkspace() {
+export default function ModelWorkspace({requestedTab}: {requestedTab?: Tab}) {
   const [listing, setListing] = useState<Listing | null>(null);
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<Partial<Record<Slot, Operation>>>({});
   const [results, setResults] = useState<Results>({});
   const [reload, setReload] = useState(0);
-  const [tab, setTab] = useState<Tab>('chat');
+  const [tab, setTab] = useState<Tab>(requestedTab ?? 'chat');
+  useEffect(() => { if (requestedTab) setTab(requestedTab); }, [requestedTab]);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [embedModel, setEmbedModel] = useState('');
   const [notice, setNotice] = useState('');

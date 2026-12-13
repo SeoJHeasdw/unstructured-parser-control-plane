@@ -79,6 +79,13 @@ def _failure(conn: ModelConnection, exc: Exception, started: float) -> dict:
     return {"ok": False, "status": None, "latency_ms": latency, "error": _scrub(conn, f"{type(exc).__name__}: {exc}")}
 
 
+def suggest_boundary(conn: ModelConnection, prompt: str, lines: str, *, max_tokens: int = 64) -> str:
+    body = {"model": conn.model_id, "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": lines}],
+            "max_tokens": max_tokens, "temperature": 0}
+    _, text = _call(conn, "POST", "/chat/completions", body)
+    return json.loads(text)["choices"][0]["message"]["content"]
+
+
 def check_chat(conn: ModelConnection) -> dict:
     """짧은 채팅 요청 한 번으로 주소·키·모델 ID를 함께 확인한다."""
     started = time.monotonic()

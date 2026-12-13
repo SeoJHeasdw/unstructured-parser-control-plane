@@ -108,7 +108,7 @@ describe('청킹 벤치', () => {
     await waitFor(() => expect(lastChunkBody().limit_tokens).toBe(256));
   });
 
-  it('첫 화면은 머리줄과 비교 표 하나이고, 표에는 요소 종류별 보존 수가 나온다', async () => {
+  it('조각 수와 중간 길이를 먼저 보여주고 필요할 때 세부 지표를 펼친다', async () => {
     await ready();
     expect(lastChunkBody().source).toEqual({ sample: 'report' });
     expect(lastChunkBody().strategies).toHaveLength(6);
@@ -121,6 +121,8 @@ describe('청킹 벤치', () => {
 
     const table = screen.getByRole('table', { name: '전략 비교' });
     expect(within(table).getAllByRole('row')).toHaveLength(7);
+    expect(within(table).getAllByRole('columnheader').map(th=>th.textContent)).toEqual(['전략','조각 수','중간 길이','표 보존','그림']);
+    await userEvent.setup().click(screen.getByRole('button',{name:'세부 지표 보기'}));
     const head = within(table).getAllByRole('columnheader');
     expect(head.map(th => th.textContent)).toEqual(['전략', '청크 수', '길이 중앙값(자)', '표 보존', '그림', '캡션 함께', '머리말 제거', '한도 초과512토큰']);
     expect(head.every(th => !th.hasAttribute('title') && !th.querySelector('[title]'))).toBe(true);
@@ -244,10 +246,14 @@ describe('청킹 벤치', () => {
     expect(calls('/chunk')).toHaveLength(0);
   });
 
-  it('줄을 누르면 그 전략의 팝업: 청크 목록 + 상세, 문서 위 청크, 설정. Escape로 닫으면 그 줄로 초점이 돌아온다', async () => {
+  it('전략 행 아래 미리보기를 펼친 후에 상세 분석과 원문 대조를 열 수 있다', async () => {
     const user = userEvent.setup();
     await ready();
     await user.click(screen.getByRole('button', { name: '고정 500자' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('region',{name:'고정 500자 조각 미리보기'})).toBeTruthy();
+    const trigger = screen.getByRole('button',{name:'상세 분석'});
+    await user.click(trigger);
     const dialog = screen.getByRole('dialog', { name: /고정 500자/ });
     const list = within(dialog).getByRole('listbox', { name: '청크 목록' });
     expect(within(list).getAllByRole('option')).toHaveLength(3);
@@ -275,13 +281,16 @@ describe('청킹 벤치', () => {
 
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: '고정 500자' }));
+    expect(document.activeElement).toBe(trigger);
   });
 
   it('요소 인지 전략의 청크는 표를 표로 보여 준다', async () => {
     const user = userEvent.setup();
     await ready();
     await user.click(within(rowOf('요소 인지 · 표 통째')).getAllByRole('cell')[1]);
+    const inline=screen.getByRole('region',{name:'요소 인지 · 표 통째 조각 미리보기'});
+    expect(within(inline).getByRole('table')).toBeTruthy();
+    await user.click(within(inline).getByRole('button',{name:'상세 분석'}));
     const dialog = screen.getByRole('dialog', { name: '요소 인지 · 표 통째' });
     await user.click(within(dialog).getAllByRole('option')[1]);
     const table = within(dialog).getByRole('table');
@@ -360,4 +369,28 @@ describe('청킹 벤치', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(lastChunkBody().source).toEqual({ sample: 'coa' }));
   });
+});
+
+it('세 방식은 비교 화면에서 선택만 되고 모델 호출은 사용자가 누를 때 한 번만 요청한다',async()=>{
+  const user=userEvent.setup();
+  const serve=fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async(url,init)=>{
+    const response=await serve(url,init);
+    if(!url.endsWith('/chunk')) return response;
+    const body=JSON.parse(String(init?.body));
+    const payload=await response.json();
+    if(!body.generate) payload.results=payload.results.map((r:{kind:string})=>({...r,chunks:[],stats:null,
+      pending:{missing:3,total:3,model:'test',generation:r.kind!=='semantic'}}));
+    return new Response(JSON.stringify(payload));
+  });
+  const kinds=['semantic','context','hybrid'] as const;
+  const candidate=kinds.map(kind=>({id:kind,kind,name:kind,params:{size:400,unit:'tokens' as const}}));
+  render(<ChunkBench active candidate={candidate}/>);
+  const action=await screen.findByRole('button',{name:'모델로 나누고 비교'});
+  expect(lastChunkBody().strategies).toHaveLength(3);
+  expect(lastChunkBody()).not.toHaveProperty('generate');
+  expect(lastChunkBody()).not.toHaveProperty('embed');
+  await user.click(action);
+  await waitFor(()=>expect(lastChunkBody()).toMatchObject({generate:true,embed:true}));
+  expect(calls('/chunk').filter(([, init])=>JSON.parse(String(init?.body)).generate)).toHaveLength(1);
 });

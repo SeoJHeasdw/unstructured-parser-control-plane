@@ -100,11 +100,13 @@ def _norm(value: str) -> str:
 
 
 @pytest.mark.parametrize("sample", sorted(SAMPLES))
-@pytest.mark.parametrize("kind", [kind for kind in STRATEGY_KINDS if kind != "semantic"])
+@pytest.mark.parametrize("kind", STRATEGY_KINDS)
 def test_every_chunk_names_the_markdown_it_was_made_from(sample, kind):
     text = SAMPLES[sample]["text"]
     params = {"size": 300} | ({"table": "rows", "table_rows": 2} if kind in ("element", "parent_child", "page") else {})
-    for chunk in run_strategy(Source(text), {"kind": kind, "params": params})["chunks"]:
+    result = run_strategy(Source(text), {"kind": kind, "params": params}, embed=lambda texts: [[1, 0] for _ in texts],
+                          context=lambda src, units, options: (set(), "test"))
+    for chunk in result["chunks"]:
         spans = chunk["source_spans"]
         assert spans, chunk
         body = _norm(chunk["text"])

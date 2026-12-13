@@ -1,15 +1,15 @@
 /** 청킹 벤치·임베딩 평가 API. 외부 모델 호출(토큰 측정·평가 실행)은 사용자가 누를 때만 보낸다. */
 export type Unit = 'chars' | 'tokens';
-export type StrategyKind = 'fixed' | 'recursive' | 'markdown' | 'sentence' | 'element' | 'parent_child' | 'page' | 'semantic';
-export type TablePolicy = 'whole' | 'rows' | 'row_text';
+export type StrategyKind = 'fixed' | 'recursive' | 'markdown' | 'sentence' | 'element' | 'parent_child' | 'page' | 'semantic' | 'context' | 'hybrid';
+export type TablePolicy = 'whole' | 'rows' | 'row_text' | 'columns';
 export type ImagePolicy = 'drop' | 'caption';
 export type StrategyParams = {
   unit: Unit; size: number; overlap?: number; merge_small?: boolean; min_size?: number; overlap_sentences?: number;
-  /** element·parent_child·page: 표는 통째(넘치면 행 묶음) / 행 묶음마다 머리행 반복 / 행마다 '열: 값' 문장 */
+  /** element·parent_child·page: 표는 통째(넘치면 행 묶음) / 행 묶음마다 머리행 반복 / 행마다 '열: 값' 문장 / element는 첫 열과 값 열을 짝지어 분할 가능 */
   table?: TablePolicy; table_rows?: number;
   image?: ImagePolicy; attach_caption?: boolean; drop_furniture?: boolean;
   /** parent_child: 검색은 size(자식), 답변 맥락은 parent_size(부모) */
-  parent_size?: number;
+  parent_size?: number; chat?: string; instruction?: string;
   /** semantic: 이웃 문장 거리가 상위 (100-breakpoint)%면 경계. buffer는 창에 함께 넣는 앞뒤 문장 수. 모델을 비우면 연결의 첫 모델 */
   breakpoint?: number; buffer?: number; connection?: string; model?: string;
 };
@@ -51,9 +51,11 @@ export type ParentChunk = { index: number; start: number; end: number; chars: nu
 export type Dist = { min: number; median: number; p95: number; max: number; mean: number };
 export type ChunkStats = { count: number; chars: Dist; tokens: Dist; over_limit: number; coverage: number; duplication: number; tables_total: number; tables_split: number; total_chars: number; total_tokens: number; flags: Record<string, number> };
 export type StrategyResult = {
+  preview_hash?: string;
   id: string; name?: string; kind?: StrategyKind; params?: StrategyParams; chunks: Chunk[]; stats: ChunkStats | null; error?: string;
   parents?: ParentChunk[]; outcomes: Record<string, ElementOutcome>; by_kind: KindTally;
-  pending?: { missing: number; total: number; model: string };
+  context?: {model:string; groups:number; refined:number; embedding_model?:string};
+  pending?: { generation?:boolean; missing: number; total: number; model: string };
   semantic?: { sentences: number; breakpoints: number; size_cuts: number; threshold: number | null; model?: string };
 };
 export type ChunkSource = {
@@ -68,7 +70,7 @@ export type ChunkResponse = { source: ChunkSource; results: StrategyResult[] };
 export type ModelSpec = { id: string; dims: number; dims_note: string; max_tokens: number; arch: string; pooling: string; query_prefix: string; doc_prefix: string; prefix_note: string; languages: string; note: string };
 export type EmbedConnection = { key: string; label: string; base_url: string; api_key_set: boolean; configured: boolean; models: string[]; source: 'embed' | 'model' };
 export type Caps = { max_parallel_strategies?: number; max_chunks: number; max_questions: number; max_presets: number; max_candidates: number; max_documents: number; max_question_rows: number; top_k_min: number; top_k_max: number; max_source_chars: number; max_bench_chunks: number };
-export type RetrievalConfig = { connections: EmbedConnection[]; configured: boolean; specs: ModelSpec[]; strategies: Record<string, string>; caps: Caps; cache: { entries: number; bytes: number } };
+export type RetrievalConfig = { milvus?:{configured:boolean; uri:string; db:string; target:string}; chats?: {key:string; label:string; model:string}[]; connections: EmbedConnection[]; configured: boolean; specs: ModelSpec[]; strategies: Record<string, string>; caps: Caps; cache: { entries: number; bytes: number } };
 export type RetrievalDoc = { id: string; name: string; format: string; status: string; updated_at: string; is_stale: boolean };
 /** 질문 유형: 정답이 본문·표·그림(캡션) 중 어디에 있는가. 비우면 서버가 정답 위치로 판단한다. */
 export type QuestionKind = 'text' | 'table' | 'image';
@@ -117,8 +119,17 @@ export const getConfig = async (): Promise<RetrievalConfig> => read(await fetch(
 export const listDocuments = async (): Promise<RetrievalDoc[]> => (await read<{ documents: RetrievalDoc[] }>(await fetch(`${BASE}/documents`))).documents;
 export const getSamples = async (): Promise<Sample[]> => (await read<{ samples: Sample[] }>(await fetch(`${BASE}/samples`))).samples;
 export const sampleDocId = (id: string) => `sample:${id}`;
-export async function chunkSource(source: { doc_id?: string; run_id?: string; sample?: string; text?: string; name?: string }, strategies: Preset[], limitTokens: number | null, signal?: AbortSignal, parallelism = 1, embed = false): Promise<ChunkResponse> {
-  return read(await fetch(`${BASE}/chunk`, json('POST', { source, strategies, limit_tokens: limitTokens, parallelism, ...(embed ? { embed: true } : {}) }, signal)));
+export async function chunkSource(source: { doc_id?: string; run_id?: string; sample?: string; text?: string; name?: string }, strategies: Preset[], limitTokens: number | null, signal?: AbortSignal, parallelism = 1, embed = false, generate = false): Promise<ChunkResponse> {
+  return read(await fetch(`${BASE}/chunk`, json('POST', { source, strategies, limit_tokens: limitTokens, parallelism, ...(embed ? { embed: true } : {}), ...(generate ? {generate:true} : {}) }, signal)));
+}
+export async function summarizeChunks(doc:string, run:string, preset:Preset, signal:AbortSignal):Promise<ChunkStats> {
+  const payload = {source:{doc_id:doc,run_id:run}, strategies:[preset], summary_only:true};
+  const data = await read<{source:Pick<ChunkSource,'is_stale'|'run_id'>; results:Pick<StrategyResult,'stats'|'error'>[]}>(
+    await fetch(`${BASE}/chunk`, json('POST',payload,signal)));
+  if (data.source.is_stale || data.source.run_id!==run) throw new Error('파싱 결과가 바뀌었습니다. 다시 불러오세요.');
+  const result=data.results[0];
+  if (!result?.stats) throw new Error(result?.error || '청크 수를 계산할 수 없습니다.');
+  return result.stats;
 }
 export async function measureTokens(connection: string, model: string, texts: string[]): Promise<TokenMeasure> {
   return read(await fetch(`${BASE}/tokens`, json('POST', { connection, model, texts })));
@@ -135,7 +146,7 @@ export const getExampleQuestions = async (): Promise<Question[]> => (await read<
 export async function planRun(body: { doc_ids: string[]; preset: Preset; models: string[] }, signal?: AbortSignal): Promise<PlanResult> {
   return read(await fetch(`${BASE}/plan`, json('POST', body, signal)));
 }
-export async function startRun(body: { doc_ids: string[]; presets: Preset[]; candidates: Candidate[]; top_k: number }): Promise<Run> {
+export async function startRun(body: { doc_ids: string[]; presets: Preset[]; candidates: Candidate[]; top_k: number; generate?:boolean }): Promise<Run> {
   return read(await fetch(`${BASE}/runs`, json('POST', body)));
 }
 /** 지금(또는 마지막) 평가: 화면을 처음 열 때 평가를 찾는 데만 쓴다. 그 뒤 조회·취소·상세는 실행 ID로 한다(다른 탭이 시작한 평가와 섞이지 않게). */
@@ -145,4 +156,26 @@ export const getRunById = async (id: string, signal?: AbortSignal): Promise<Run>
 export const cancelRun = async (id: string): Promise<boolean> => (await read<{ cancelled: boolean }>(await fetch(`${BASE}/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }))).cancelled;
 export async function getDrilldown(runId: string, combo: string, index: number, signal?: AbortSignal): Promise<Drilldown> {
   return read(await fetch(`${BASE}/runs/${encodeURIComponent(runId)}/questions/${index}?combo=${encodeURIComponent(combo)}`, { signal }));
+}
+
+export type ChunkTransfer = { doc: string; run: string; preset: Preset; result: StrategyResult };
+export async function chunkAction<T>(doc: string, version: {run_id: string | null; revision?: string},
+  action: 'apply' | 'embed' | 'suggest', body: Record<string, unknown>): Promise<T> {
+  return read(await fetch(`${BASE}/workspace/${encodeURIComponent(doc)}/${action}`,
+    json('POST', { ...body, run_id: version.run_id, revision: version.revision })));
+}
+
+export type VectorDocument = {id:string; name:string; chunk_count:number; revision:string; run_id:string; created_at:string};
+export type ManagedCollection = {id:string; collection:string; storage:'local'|'milvus'; model:string; db:string|null; dims:number; count:number; documents:VectorDocument[]};
+export type VectorMatch = {doc_id:string; name:string; index:number; text:string; score:number};
+
+export async function managedCollections(signal:AbortSignal) {
+  const response = await fetch(`${BASE}/collections`,{signal});
+  if (response.status===404) throw new Error('콘솔 서버를 다시 시작한 뒤 임베딩 목록을 확인하세요.');
+  return (await read<{collections:ManagedCollection[]}>(response)).collections;
+}
+
+export async function searchCollection(collection:string, doc_id:string|undefined, question:string, signal:AbortSignal) {
+  return (await read<{matches:VectorMatch[]}>(await fetch(`${BASE}/search`,
+    json('POST',{collection,doc_id,question,allow_model:true},signal)))).matches;
 }

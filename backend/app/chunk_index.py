@@ -1,6 +1,6 @@
 """문서마다 저장하는 청크: 최신 성공 실행의 결과 Markdown을 청킹 설정의 전략으로 나눈다.
 
-외부 호출이 없는 전략만 쓴다(의미 기반 전략은 청킹 비교에서만). 검수 의심점은 저장하지 않고 읽을 때 원장에서 붙인다.
+검수 의심점은 저장하지 않고 읽을 때 원장에서 붙인다.
 """
 from __future__ import annotations
 
@@ -25,10 +25,14 @@ _code_key: str | None = None
 
 
 def clean_strategy(spec) -> dict:
-    """저장·비교에 쓰는 전략(kind·name·params). 임베딩을 불러야 하는 전략은 ChunkingError."""
+    """자동 청킹 설정용 전략을 정규화한다."""
     strategy = normalize_strategy(spec)
+    if strategy["params"].get("table") == "columns" and strategy["kind"] != "element":
+        raise ChunkingError("열 기준은 요소 단위에서만 사용할 수 있습니다.")
+    if strategy["kind"] in ("context", "hybrid"):
+        raise ChunkingError("생성 모델은 청크 작업에서 직접 실행하세요.")
     if strategy["kind"] == "semantic":
-        raise ChunkingError("문서마다 저장하는 청크에는 임베딩 모델을 부르는 의미 기반 전략을 쓸 수 없습니다. 청킹 비교에서만 쓰세요.")
+        raise ChunkingError("문서마다 저장하는 청크에는 임베딩 모델을 부르는 의미 기반 전략을 쓸 수 없습니다. 청크 작업에서 직접 실행하세요.")
     return {"kind": strategy["kind"], "name": strategy["name"], "params": strategy["params"]}
 
 
@@ -37,6 +41,8 @@ def strategy_label(strategy: dict) -> str:
     size = params.get("size")
     unit = "토큰" if params.get("unit") == "tokens" else "자"
     base = STRATEGY_LABELS.get(strategy.get("kind"), strategy.get("kind") or "")
+    if params.get("table") in ("columns", "rows", "row_text"):
+        base = {"columns": "열 기준", "rows": "행 묶음", "row_text": "행 문장화"}[params["table"]]
     return f"{base} · {size}{unit}" if size else base
 
 
@@ -62,10 +68,14 @@ def build(markdown: str, locations: list | None, strategy: dict) -> list[dict]:
     """결과 Markdown을 나눈 청크. 청크마다 덮는 쪽·시트(regions)와 원문 대조로 갈 결과 줄(line·line_end)을 붙인다."""
     source = Source(markdown, line_pages(locations, markdown))
     result = run_strategy(source, strategy)
-    annotate([result], markdown, [], locations)
+    return prepare(markdown, locations, result["chunks"])
+
+
+def prepare(markdown: str, locations: list | None, chunks: list[dict]) -> list[dict]:
+    annotate([{"chunks": chunks}], markdown, [], locations)
     starts = [0] + [index + 1 for index, ch in enumerate(markdown) if ch == "\n"]
     out = []
-    for chunk in result["chunks"]:
+    for chunk in chunks:
         item = {key: chunk[key] for key in KEEP if chunk.get(key) is not None}
         spans = chunk.get("source_spans") or []
         first = spans[0]["start"] if spans else chunk["start"]

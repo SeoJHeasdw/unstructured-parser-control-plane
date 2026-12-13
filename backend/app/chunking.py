@@ -10,12 +10,12 @@ import statistics
 import unicodedata
 
 UNITS = ("chars", "tokens")
-STRATEGY_KINDS = ("fixed", "recursive", "markdown", "sentence", "element", "parent_child", "page", "semantic")
+STRATEGY_KINDS = ("fixed", "recursive", "markdown", "sentence", "element", "parent_child", "page", "semantic", "context", "hybrid")
 ELEMENT_STRATEGIES = ("element", "parent_child", "page")
 STRATEGY_LABELS = {"fixed": "고정 길이", "recursive": "재귀 분할", "markdown": "문서 구조(마크다운)", "sentence": "문장 묶음",
                    "element": "요소 단위(표·그림 구분)", "parent_child": "부모·자식(작게 찾고 넓게 읽기)", "page": "페이지 단위",
-                   "semantic": "의미 기반(임베딩 경계)"}
-TABLE_POLICIES = ("whole", "rows", "row_text")
+                   "semantic": "의미 기반(임베딩 경계)", "context": "문맥 기반(LLM)", "hybrid": "문맥 + 의미(LLM → 임베딩)"}
+TABLE_POLICIES = ("whole", "rows", "row_text", "columns")
 IMAGE_POLICIES = ("drop", "caption")
 QUESTION_KINDS = ("text", "table", "image")
 MAX_SOURCE_CHARS = 400_000
@@ -841,6 +841,56 @@ def _percentile(values: list[float], pct: int) -> float:
     return ordered[rank]
 
 
+def _context(src: Source, p: dict, plan, embed, hybrid: bool):
+    if plan is None:
+        raise ChunkingError("문맥 기반 분할은 청크 작업 또는 전략 비교에서 실행하세요.")
+    units = semantic_units(src)
+    cuts, model = plan(src, units, p)
+    groups: list[list[_SemUnit]] = []
+    for i, u in enumerate(units):
+        if not i or u.hard or u.atomic or units[i - 1].atomic or i in cuts:
+            groups.append([])
+        groups[-1].append(u)
+
+    unit, size = p["unit"], p["size"]
+    long_groups = [g for g in groups if len(g) > 1 and src.measure(g[0].s, g[-1].e, unit) > size]
+    gaps = {}
+    if hybrid and long_groups:
+        if embed is None:
+            raise ChunkingError("문맥 + 의미 분할에 사용할 임베딩 모델을 선택하세요.")
+        windows = [src.text[u.s:u.e].strip()[:SEMANTIC_WINDOW_CHARS] for g in long_groups for u in g]
+        vectors = embed(windows)
+        if len(vectors) != len(windows):
+            raise ChunkingError("임베딩 응답 수가 문장 수와 다릅니다.")
+        offset = 0
+        for group in long_groups:
+            for j in range(1, len(group)):
+                k = offset + j
+                gaps[group[j].s] = _cosine_distance(vectors[k - 1], vectors[k])
+            offset += len(group)
+
+    pieces = []
+    for group in groups:
+        first = 0
+        while first < len(group):
+            s = group[first].s
+            end = first + 1
+            while end < len(group) and src.measure(s, group[end].e, unit) <= size:
+                end += 1
+            if gaps and end < len(group) and end > first + 1:
+                candidates = [i for i in range(first + 1, end + 1) if src.measure(s, group[i - 1].e, unit) >= size / 4]
+                if candidates:
+                    end = max(candidates, key=lambda i: (gaps[group[i].s], i))
+            e = group[end - 1].e
+            if group[first].atomic or src.measure(s, e, unit) <= size:
+                pieces.append(_Piece(s, e))
+            else:
+                pieces.extend(_recursive(src, s, e, unit, size, 0, level=2))
+            _cap(pieces)
+            first = end
+    return pieces, {"model": model, "groups": len(groups), "refined": len(long_groups) if hybrid else 0}
+
+
 def _semantic(src: Source, p: dict, embed) -> tuple[list[_Piece], dict]:
     if embed is None:
         raise ChunkingError("의미 기반 청킹에는 임베딩 모델이 필요합니다. 설정에서 임베딩 연결을 확인하세요.")
@@ -1093,11 +1143,14 @@ def _table_header(src: Source, el: Element) -> str:
     return "\n".join(line.strip() for line in src.text[b.start:b.header_end].split("\n"))
 
 
-def _table_unit(src: Source, el: Element, r0: int, r1: int, cap: Element | None, mode: str, unit: str) -> _Unit:
+def _table_unit(src: Source, el: Element, r0: int, r1: int, cap: Element | None, mode: str, unit: str,
+                projection: list[str] | None = None) -> _Unit:
     b = el.block
     n = len(b.rows)  # type: ignore[union-attr]
     parts = [src.text[cap.start:cap.end]] if cap is not None else []
-    if mode == "text":
+    if projection is not None:
+        parts = projection
+    elif mode == "text":
         parts += _row_texts(src, el)[r0:r1]
     else:
         header = _table_header(src, el)
@@ -1164,6 +1217,56 @@ def _image_unit(src: Source, el: Element, cap: Element | None, unit: str) -> _Un
     return _Unit("image", s, e, "[그림] " + "\n".join(desc), roles, unit, el, cap=cap, spans=spans)
 
 
+def _column_units(src: Source, el: Element, cap: Element | None, unit: str, size: float) -> list[_Unit]:
+    block = el.block
+    if not block or not block.rows:
+        return [_table_unit(src, el, 0, 0, cap, "raw", unit)]
+    rows = [_cells(src.text[a:b]) for a, b in block.rows]
+    width = max(len(el.header), max(map(len, rows)))
+    if width * len(rows) > 1_000_000 or width > MAX_CHUNKS:
+        raise ChunkingError("표가 너무 큽니다. 행 기준으로 나눠 주세요.")
+    rows = [[cell.replace("|", "\\|") for cell in row] for row in rows]
+    if width < 2:
+        return [_table_unit(src, el, a, b, cap, "raw", unit)
+                for a, b in _table_groups(src, el, "whole", len(rows), unit, size, cap, 0, len(rows))]
+    out = []
+    projected_chars = 0
+    for col in range(1, width):
+        name = el.header[col] if col < len(el.header) and el.header[col] else f"열{col + 1}"
+        key = el.header[0] if el.header and el.header[0] else "행"
+        key, name = key.replace("|", "\\|"), name.replace("|", "\\|")
+        heading = f"| {key} | {name} |\n| --- | --- |"
+        if cap:
+            heading = src.text[cap.start:cap.end] + "\n" + heading
+        base = _measure_text(heading, unit)
+        lines = []
+        start, used = 0, base
+        for idx, row in enumerate(rows):
+            label = row[0] if row and row[0] else f"{idx + 1}행"
+            line = f"| {label} | {row[col] if col < len(row) else ''} |"
+            cost = _measure_text("\n" + line, unit)
+            if lines and used + cost > size:
+                out.append(_column_part(src, el, cap, unit, start, idx, heading, lines))
+                _cap(out)
+                start, used, lines = idx, base, []
+            projected_chars += len(line) + 1 + (len(heading) if not lines else 0)
+            if projected_chars > MAX_SOURCE_CHARS * 4:
+                raise ChunkingError("첫 열이나 표 제목이 너무 많이 반복됩니다. 행 기준으로 나눠 주세요.")
+            lines.append(line)
+            used += cost
+        out.append(_column_part(src, el, cap, unit, start, len(rows), heading, lines))
+        _cap(out)
+    return out
+
+
+def _column_part(src, el, cap, unit, start, end, heading, lines):
+    part = _table_unit(src, el, start, end, cap, "columns", unit, projection=[heading, *lines])
+    part.flags.update(("table-column", "table-split"))
+    part.roles[el.id] = "part-h" if el.header else "part"
+    part.spans = [(a, b, role if role == "caption" else "derived") for a, b, role in part.spans]
+    return part
+
+
 def _element_units(src: Source, p: dict, size: float) -> tuple[list[_Unit], int]:
     """돌려주는 값: 원문 순서의 단위 목록, 글자 없는 그림 수."""
     unit = p["unit"]
@@ -1184,6 +1287,10 @@ def _element_units(src: Source, p: dict, size: float) -> tuple[list[_Unit], int]
                 units.append(_image_unit(src, el, src.by_id[el.caption] if el.caption else None, unit))
         elif el.kind == "table":
             cap = src.by_id[el.caption] if el.caption and p["attach_caption"] else None
+            if p["table"] == "columns":
+                units.extend(_column_units(src, el, cap, unit, size))
+                _cap(units)
+                continue
             mode = "text" if p["table"] == "row_text" else "raw"
             for a, b in _table_groups(src, el, p["table"], p["table_rows"], unit, size, cap, 0, el.rows or 0):
                 units.append(_table_unit(src, el, a, b, cap, mode, unit))
@@ -1198,7 +1305,7 @@ def _fit(src: Source, units: list[_Unit], p: dict, size: float) -> list[_Unit]:
     unit = p["unit"]
     out: list[_Unit] = []
     for u in units:
-        if u.m <= size or u.kind == "image":
+        if u.m <= size or u.kind == "image" or "table-column" in u.flags:
             if u.m > size:
                 u.flags.add("over-size")
             out.append(u)
@@ -1415,6 +1522,12 @@ def normalize_params(kind: str, params: dict | None) -> dict:
         out["min_size"] = min(size, max(0, _int(params.get("min_size"), size // 4, "최소 크기")))
     elif kind == "sentence":
         out["overlap_sentences"] = min(5, max(0, _int(params.get("overlap_sentences"), 1, "겹칠 문장 수")))
+    elif kind in ("context", "hybrid"):
+        out["chat"] = str(params.get("chat") or "primary").strip()[:64]
+        out["instruction"] = str(params.get("instruction") or "").strip()[:500]
+        if kind == "hybrid":
+            out["connection"] = str(params.get("connection") or "embed").strip()[:64]
+            out["model"] = str(params.get("model") or "").strip()[:200]
     elif kind == "semantic":
         out["min_size"] = min(size, max(0, _int(params.get("min_size"), size // 4, "최소 크기")))
         out["breakpoint"] = min(99, max(50, _int(params.get("breakpoint"), 90, "경계 기준")))
@@ -1426,7 +1539,7 @@ def normalize_params(kind: str, params: dict | None) -> dict:
             out["overlap"] = min(size // 2, max(0, _int(params.get("overlap"), 0, "겹침")))
         table = params.get("table") or "whole"
         if table not in TABLE_POLICIES:
-            raise ChunkingError("표 처리 방식은 whole·rows·row_text 중 하나여야 합니다.")
+            raise ChunkingError("표 처리 방식은 whole·rows·row_text·columns 중 하나여야 합니다.")
         image = params.get("image") or "caption"
         if image not in IMAGE_POLICIES:
             raise ChunkingError("그림 처리 방식은 drop·caption 중 하나여야 합니다.")
@@ -1457,6 +1570,8 @@ def _pieces(src: Source, kind: str, p: dict) -> tuple[list[_Piece], list[dict] |
     if kind == "sentence":
         return _sentence(src, p["unit"], p["size"], p["overlap_sentences"]), None, {}
     parents = None
+    if p.get("table") == "columns" and kind != "element":
+        raise ChunkingError("열별 분할은 요소 단위 전략에서 선택하세요.")
     if kind == "element":
         pieces, empty = _element_pieces(src, p)
     elif kind == "parent_child":
@@ -1593,11 +1708,13 @@ def summarize(src: Source, chunks: list[dict], limit_tokens: int | None = None) 
     }
 
 
-def run_strategy(src: Source, spec: dict, limit_tokens: int | None = None, embed=None) -> dict:
-    """embed: 의미 기반 전략에만 쓰는 함수 texts → 벡터 목록."""
+def run_strategy(src: Source, spec: dict, limit_tokens: int | None = None, embed=None, *, context=None) -> dict:
     strategy = normalize_strategy(spec)
-    semantic = None
-    if strategy["kind"] == "semantic":
+    semantic = context_info = None
+    if strategy["kind"] in ("context", "hybrid"):
+        pieces, context_info = _context(src, strategy["params"], context, embed, strategy["kind"] == "hybrid")
+        parents, extra = None, {}
+    elif strategy["kind"] == "semantic":
         pieces, semantic = _semantic(src, strategy["params"], embed)
         parents, extra = None, {}
     else:
@@ -1609,6 +1726,8 @@ def run_strategy(src: Source, spec: dict, limit_tokens: int | None = None, embed
     result = {**strategy, "chunks": chunks, "stats": stats, "outcomes": outcomes, "by_kind": tally}
     if parents is not None:
         result["parents"] = parents
+    if context_info is not None:
+        result["context"] = context_info
     if semantic is not None:
         result["semantic"] = semantic
     return result

@@ -10,7 +10,7 @@ import './documentChunks.css';
 
 const PAGE = 100;
 const POLLS = 40;
-const SHOWN_FLAGS = ['confirmed-wrong', 'unverified', 'over-limit', 'table-cut', 'table-no-header', 'caption-detached', 'image-empty'];
+const SHOWN_FLAGS = ['edited', 'table-column', 'confirmed-wrong', 'unverified', 'over-limit', 'table-cut', 'table-no-header', 'caption-detached', 'image-empty'];
 
 const flagged = (chunk: StoredChunk) => chunk.flags.includes('confirmed-wrong') || chunk.flags.includes('unverified');
 
@@ -37,7 +37,7 @@ function ChunkRow({ chunk, doc, runId, onNavigate }: { chunk: StoredChunk; doc: 
       <span>{regionText(chunk, doc.format)}</span>
       <span className="ui-num">{fmtInt(chunk.est_tokens)}토큰</span>
       {!!chunk.heading_path?.length && <span className="dc-path" data-tip-overflow data-tip={chunk.heading_path.join(' › ')}>{chunk.heading_path.join(' › ')}</span>}
-      {flags.map(flag => <span key={flag} className={`ui-pill is-${flagMeta(flag).tone === 'bad' ? 'bad' : 'warn'}`} data-tip={flagMeta(flag).desc}>{flagMeta(flag).label}</span>)}
+      {flags.map(flag => <span key={flag} className={`ui-pill is-${flagMeta(flag).tone === 'bad' ? 'bad' : flagMeta(flag).tone === 'info' ? 'accent' : 'warn'}`} data-tip={flagMeta(flag).desc}>{flagMeta(flag).label}</span>)}
       {onNavigate && <WorkspaceLink className="dc-source" to={{ page: 'live', doc: doc.id, review: 'source', focus }} onNavigate={onNavigate}>원문에서 보기<ArrowUpRight size={14} /></WorkspaceLink>}
     </div>
     <pre className={'dc-text' + (long && !open ? ' is-clamped' : '')}>{chunk.text}</pre>
@@ -83,6 +83,7 @@ export function DocumentChunks({ doc, onNavigate }: { doc: LiveDoc; onNavigate?:
   }
   const rechunkButton = (label: string) => <button className="lw-btn" onClick={() => void rechunk()} disabled={busy}>
     {busy ? <LoaderCircle size={16} className="ui-spin" /> : <RefreshCw size={16} />}{busy ? '나누는 중' : label}</button>;
+  const work = onNavigate && data?.run_id && !data.is_stale && <WorkspaceLink className="lw-btn" to={{page:'chunks', doc:doc.id}} onNavigate={onNavigate}><Scissors size={16}/>편집·임베딩</WorkspaceLink>;
   const compare = onNavigate && data?.run_id && <WorkspaceLink className="lw-btn" to={{ page: 'chunking', doc: doc.id }} onNavigate={onNavigate}><Scissors size={16} />다른 전략과 비교</WorkspaceLink>;
   if (error && !data) return <section className="dc-root" aria-label="청크"><p className="lw-message is-error" role="alert">{error} <button className="lw-btn" onClick={() => setRevision(n => n + 1)}>다시 시도</button></p></section>;
   if (!data) return <section className="dc-root" aria-label="청크"><p className="lw-placeholder" role="status">청크를 불러오는 중입니다.</p></section>;
@@ -91,9 +92,11 @@ export function DocumentChunks({ doc, onNavigate }: { doc: LiveDoc; onNavigate?:
   return <section className="dc-root" aria-label="청크">
     <div className="lw-reader-head dc-head">
       <span><Scissors size={18} />{data.state === 'ready' ? <>청크 <b className="ui-num">{fmtInt(data.chunks.length)}</b>개</> : '청크'} · {data.strategy_label}
+        {data.custom && <span className="ui-pill is-accent">문서별 적용</span>}
+        {data.embedding && <span className="ui-pill is-ok">임베딩 {data.embedding.dims}차원</span>}
         {data.is_stale && <span className="ui-pill is-warn">이전 성공본</span>}</span>
       <span className="dc-actions">{data.state === 'ready' && !!flaggedCount && <label className="dc-toggle"><input type="checkbox" checked={onlyFlagged} onChange={event => { setOnlyFlagged(event.target.checked); setLimit(PAGE); }} />
-        검수 지점이 걸린 청크만 <span className="ui-num">{flaggedCount}</span></label>}{compare}{data.state === 'ready' && rechunkButton('다시 나누기')}</span>
+        검수 지점이 걸린 청크만 <span className="ui-num">{flaggedCount}</span></label>}{work}{compare}{data.state === 'ready' && !data.custom && rechunkButton('다시 나누기')}</span>
     </div>
     {error && <p className="lw-message is-error" role="alert">{error}</p>}
     {data.state === 'none' ? <div className="lw-placeholder"><p>파싱이 성공하면 이 문서의 청크를 저장합니다.</p></div>

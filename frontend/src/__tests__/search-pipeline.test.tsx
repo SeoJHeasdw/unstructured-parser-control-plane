@@ -31,9 +31,9 @@ it('흐름 지도에서 단계를 누르면 하는 일 · 후보 · 재는 것 �
   await user.click(within(inspector).getByRole('button', {name: /자세히/}));
   expect(screen.getByText(/앞 단계에서 찾은 상위 후보를 질문과 함께 읽어/)).toBeTruthy();
 
-  await user.click(screen.getByRole('button', {name: '의미 검색 · 후보'}));
-  await user.click(screen.getByRole('link', {name: '임베딩 평가 열기'}));
-  expect(navigate).toHaveBeenCalledWith({page: 'embedding'});
+  await user.click(screen.getByRole('button', {name: '의미 검색 · 구현됨'}));
+  await user.click(screen.getByRole('link', {name: '의미 검색 열기'}));
+  expect(navigate).toHaveBeenCalledWith({page:'vectordb',vectorTab:'semantic'});
 });
 
 it('보는 사람에 따라 지도의 초점을 바꾸고, 정할 것에서 해당 단계로 간다', async () => {
@@ -91,7 +91,7 @@ it('단계에 올리면 하는 일과 앞 · 다음 단계를 짚고, Esc나 닫
   expect(within(card).getByText('두 순위를 하나로 합친다')).toBeTruthy();
   expect(within(card).getByText('의미 검색 · 키워드 검색')).toBeTruthy();
   expect(within(card).getByText('리랭커')).toBeTruthy();
-  expect(screen.getByRole('button', {name: '의미 검색 · 후보'}).getAttribute('data-trace')).toBe('true');
+  expect(screen.getByRole('button', {name: '의미 검색 · 구현됨'}).getAttribute('data-trace')).toBe('true');
   expect(screen.getByRole('button', {name: '같은 글 접기 · 구현됨'}).getAttribute('data-trace')).toBeNull();
   await user.unhover(fuse);
   expect(screen.queryByRole('tooltip')).toBeNull();

@@ -6,9 +6,14 @@ from contextlib import contextmanager
 import json
 import re
 import sqlite3
+from uuid import uuid4
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+
+class ChunkChanged(Exception):
+    pass
 
 
 def now() -> str:
@@ -128,6 +133,10 @@ class DocumentRepository:
             ''')
             # Upgrade existing databases in-place; preserve every existing document and event.
             conn.execute("BEGIN IMMEDIATE")
+            fields = {row[1] for row in conn.execute("PRAGMA table_info(chunk_sets)")}
+            for field in ("revision", "embedding"):
+                if field not in fields:
+                    conn.execute(f"ALTER TABLE chunk_sets ADD COLUMN {field} TEXT")
             columns = {row[1] for row in conn.execute("PRAGMA table_info(documents)")}
             for column in ("result_parser", "result_parser_version", "result_warnings", "error_code", "source_sha256"):
                 if column not in columns:
@@ -623,25 +632,51 @@ class DocumentRepository:
             rows = conn.execute(f"""
                 SELECT l.id, l.run FROM (SELECT d.id, d.seq, {LATEST_RUN} AS run FROM documents d) l
                 WHERE l.run IS NOT NULL AND NOT EXISTS (
-                    SELECT 1 FROM chunk_sets c WHERE c.document_id=l.id AND c.run_id=l.run AND c.strategy_key=?)
+                    SELECT 1 FROM chunk_sets c WHERE c.document_id=l.id AND c.run_id=l.run AND (c.strategy_key=? OR c.strategy_key LIKE 'doc:%'))
                 ORDER BY l.seq DESC
             """, (strategy_key,)).fetchall()
         return [(row[0], row[1]) for row in rows]
 
+    @staticmethod
+    def check_revision(conn, document_id: str, run_id: str, revision: str) -> None:
+        row = conn.execute(f"""SELECT 1 FROM documents d JOIN chunk_sets c ON c.document_id=d.id
+            WHERE d.id=? AND d.status='completed' AND {LATEST_RUN}=? AND c.run_id=?
+            AND COALESCE(c.revision, c.strategy_key)=?""", (document_id, run_id, run_id, revision)).fetchone()
+        if not row:
+            raise ChunkChanged
+
+    def vector_documents(self) -> list[dict]:
+        with self.connect() as conn:
+            return [dict(row) for row in conn.execute(f"""
+                SELECT d.id, d.name, c.run_id, COALESCE(c.revision,c.strategy_key) revision,
+                       c.strategy_key, c.chunk_count, c.embedding
+                FROM chunk_sets c JOIN documents d ON c.document_id=d.id
+                WHERE c.embedding IS NOT NULL AND c.state='ready' AND d.status='completed'
+                    AND c.run_id={LATEST_RUN} ORDER BY c.created_at DESC, d.id""")]
+
+    def link_vectors(self, document_id: str, run_id: str, revision: str, info: dict) -> None:
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self.check_revision(conn, document_id, run_id, revision)
+            conn.execute("UPDATE chunk_sets SET embedding=? WHERE document_id=?", (json.dumps(info), document_id))
+
     def save_chunks(self, document_id: str, run_id: str, strategy_key: str, strategy: dict, *, chunks: list[dict],
-                    error: str | None = None, text_sha256: str | None = None, terms: list[str] | None = None) -> None:
+                    error: str | None = None, text_sha256: str | None = None, terms: list[str] | None = None,
+                    expected: str | None = None) -> None:
         """한 문서의 청크 묶음을 바꾼다: 같은 문서의 다른 실행·전략 묶음과 그 검색 색인은 지운다. error가 있으면 실패 묶음(청크 없음).
         terms: 청크마다 검색 색인에 넣을 조각(app/search.index_text)."""
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if expected is not None:
+                self.check_revision(conn, document_id, run_id, expected)
             if self.fts:
                 conn.execute("DELETE FROM chunk_fts WHERE rowid IN (SELECT rowid FROM chunks WHERE document_id=?)", (document_id,))
             conn.execute("DELETE FROM chunks WHERE document_id=?", (document_id,))
             conn.execute("DELETE FROM chunk_sets WHERE document_id=?", (document_id,))
-            conn.execute("INSERT INTO chunk_sets (document_id, run_id, strategy_key, strategy, state, error, chunk_count, text_sha256, created_at) "
-                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            conn.execute("INSERT INTO chunk_sets (document_id, run_id, strategy_key, strategy, state, error, chunk_count, text_sha256, created_at, revision) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                          (document_id, run_id, strategy_key, json.dumps(strategy, ensure_ascii=False), "failed" if error else "ready",
-                          error, 0 if error else len(chunks), text_sha256, now()))
+                          error, 0 if error else len(chunks), text_sha256, now(), uuid4().hex))
             if not error:
                 for index, chunk in enumerate(chunks):
                     rowid = conn.execute("INSERT INTO chunks (document_id, run_id, strategy_key, idx, data) VALUES (?, ?, ?, ?, ?)",

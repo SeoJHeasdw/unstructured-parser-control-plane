@@ -5,7 +5,7 @@ import { cancelRun, getConfig, getQuestions, getRun, getRunById, getSamples, lis
 import type { Candidate, Combo, PlanResult, Preset, Question, QuestionKind, RetrievalConfig, RetrievalDoc, Run, Sample } from './api/retrieval';
 import { Modal, Segmented } from './ui';
 import { QUESTION_KIND_META, QUESTION_KINDS } from './retrieval/elements';
-import { STORE, describeParams, errorText, fmtBytes, fmtInt, loadPresets, usePersistent } from './retrieval/shared';
+import { STORE, describeParams, errorText, fmtBytes, fmtInt, loadPresets, usesChat, usePersistent } from './retrieval/shared';
 import { BASIS_LABEL, KIND_SHORT, METRICS, defaultCandidates, fmtMetric, isCandidate, metricLabel, metricsOf, modelName, normalizeCandidate, samePreset, specFor } from './retrieval/eval-common';
 import type { Basis, KindKey, MetricKey } from './retrieval/eval-common';
 import { ModelFacts } from './retrieval/eval-setup';
@@ -125,8 +125,10 @@ export default function EmbeddingEval({ active }: { active: boolean }) {
     : caps && questionTotal > caps.max_questions ? `질문은 한 번에 ${fmtInt(caps.max_questions)}개까지입니다` : null;
   const start = async () => {
     if (!preset) return;
+    const generate = usesChat(preset.kind);
+    if (generate && !window.confirm(`평가 문서 ${docIds.length}개의 문맥을 나누기 위해 아직 처리하지 않은 본문을 생성 모델로 보냅니다. 청크와 질문은 임베딩 모델로 보냅니다. 실행할까요?`)) return;
     setBusy(true); setStarting(true); setActionError(null); setPick(null);
-    try { setRun(await startRun({ doc_ids: docIds, presets: [preset], candidates, top_k: Math.max(TOP_K, caps?.top_k_min ?? TOP_K) })); }
+    try { setRun(await startRun({ doc_ids: docIds, presets: [preset], ...(generate ? {generate:true} : {}), candidates, top_k: Math.max(TOP_K, caps?.top_k_min ?? TOP_K) })); }
     catch (error) { setActionError(errorText(error)); }
     finally { setBusy(false); setStarting(false); }
   };

@@ -4,6 +4,7 @@ import './ui.css';
 
 type Props<T> = {
   items: T[];
+  columns?: number;
   getKey: (item: T) => string;
   value: string | null;
   onChange: (key: string) => void;
@@ -17,7 +18,7 @@ type Props<T> = {
 };
 
 /** 목록에서 하나를 고른다. ↑/↓·Home/End로 옮기면 바로 선택되고, 고른 항목이 보이도록 스크롤한다. */
-export function ListBox<T>({ items, getKey, value, onChange, render, label, groupBy, empty, className = '' }: Props<T>) {
+export function ListBox<T>({ items, columns = 1, getKey, value, onChange, render, label, groupBy, empty, className = '' }: Props<T>) {
   const base = useId();
   const listRef = useRef<HTMLUListElement>(null);
   const optionId = (key: string) => `${base}-opt-${key.replace(/[^\w-]/g, '_')}`;
@@ -27,15 +28,16 @@ export function ListBox<T>({ items, getKey, value, onChange, render, label, grou
     if (value === null) return;
     const el = document.getElementById(optionId(value));
     el?.scrollIntoView?.({ block: 'nearest' });
-    // value가 바뀔 때만 따라간다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+  }, [value, columns]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     if (!items.length) return;
     let next = -1;
-    if (event.key === 'ArrowDown') next = Math.min(items.length - 1, index + 1);
-    else if (event.key === 'ArrowUp') next = Math.max(0, index < 0 ? 0 : index - 1);
+    if (event.key === 'ArrowDown') next = Math.min(items.length - 1, index + columns);
+    else if (event.key === 'ArrowUp') next = Math.max(0, index < 0 ? 0 : index - columns);
+    else if (columns > 1 && event.key === 'ArrowLeft') next = Math.max(0, index - 1);
+    else if (columns > 1 && event.key === 'ArrowRight') next = Math.min(items.length - 1, index + 1);
     else if (event.key === 'Home') next = 0;
     else if (event.key === 'End') next = items.length - 1;
     else if (event.key === 'PageDown') next = Math.min(items.length - 1, index + 10);

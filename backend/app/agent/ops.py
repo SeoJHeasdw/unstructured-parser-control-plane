@@ -1526,7 +1526,7 @@ class Ops:
         low, high = SIZE_RANGE["tokens"]
         if not size or not low <= size <= high:
             raise ToolError("bad-arg", f"size는 {low}~{high} 사이의 추정 토큰 수입니다.")
-        if not all(kind in STRATEGY_KINDS and kind != "semantic" for kind in kinds):
+        if not all(kind in STRATEGY_KINDS and kind not in ("semantic", "context", "hybrid") for kind in kinds):
             raise ToolError("bad-arg", "지원하지 않는 청킹 방식입니다.", "compare, fixed, recursive, markdown, sentence, element, parent_child, page 중 선택하세요.")
         doc = self.find_doc(id)
         data = self.api.post("/api/retrieval/chunk", {

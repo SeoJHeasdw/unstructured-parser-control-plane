@@ -237,6 +237,9 @@ class DocumentService:
             doc = self.get(doc_id)
             if not doc.get("latest_run"):
                 raise Conflict("완료된 파싱 결과가 없습니다.")
+            saved = self.repo.chunk_set(doc_id)
+            if saved and saved["run_id"] == doc["latest_run"] and saved["strategy_key"].startswith("doc:"):
+                return self.chunk_view(doc_id)
             if not doc.get("source_sha256"):
                 self._fill_source_hash(doc)
             try:
@@ -293,9 +296,14 @@ class DocumentService:
         if not doc.get("latest_run"):
             return {**base, "state": "none"}
         found = self.repo.chunk_set(doc_id)
+        if found and found["strategy_key"].startswith("doc:") and found["run_id"] == doc["latest_run"]:
+            key = found["strategy_key"]
+            strategy = json.loads(found["strategy"])
+            base.update(custom=True, strategy=strategy, strategy_label=chunk_index.strategy_label(strategy))
         if not found or found["run_id"] != doc["latest_run"] or found["strategy_key"] != key:
             return {**base, "state": "pending", "indexing": self.chunk_state["state"] == "running"}
-        base["created_at"] = found["created_at"]
+        base.update(created_at=found["created_at"], revision=found["revision"] or key,
+                    embedding=json.loads(found["embedding"]) if found["embedding"] else None)
         if found["state"] != "ready":
             return {**base, "state": "failed", "error": found["error"]}
         chunks = self.repo.chunk_rows(doc_id, found["run_id"], key)
@@ -309,6 +317,13 @@ class DocumentService:
         return {**base, "state": "ready", "chunks": chunks,
                 "qc": {"state": gate.get("state"), "label": gate.get("label"), "unresolved": gate.get("unresolved"), "attached": len(entries),
                        "wrong": statuses.count("wrong"), "unclear": statuses.count("unclear")}}
+
+    def replace_document_chunks(self, doc_id, run_id, revision, strategy, chunks, digest, *, reset=False):
+        with self._chunk_lock:
+            key = chunk_index.strategy_key(strategy) if reset else "doc:" + uuid4().hex
+            self.repo.save_chunks(doc_id, run_id, key, strategy, chunks=chunks, text_sha256=digest, expected=revision,
+                                  terms=[search.index_text(chunk) for chunk in chunks])
+            return self.chunk_view(doc_id)
 
     def update_chunk_strategy(self, spec: dict | None) -> dict:
         """저장 청크 전략을 바꾸고(None이면 기본), 모든 문서를 새 전략으로 다시 나누게 깨운다. 쓸 수 없는 전략은 ChunkingError."""
@@ -867,7 +882,7 @@ class DocumentService:
             row = rows.get(doc["id"])
             if not row or not row["latest"]:
                 doc["chunks"] = None
-            elif row["run_id"] != row["latest"] or row["strategy_key"] != key:
+            elif row["run_id"] != row["latest"] or (row["strategy_key"] != key and not row["strategy_key"].startswith("doc:")):
                 doc["chunks"] = {"state": "pending", "count": 0}
             elif row["state"] != "ready":
                 doc["chunks"] = {"state": "failed", "count": 0, "error": row["error"]}

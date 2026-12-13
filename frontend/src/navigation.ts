@@ -5,11 +5,12 @@ export const destinations = {
   live: { label: '문서함', group: '문서', icon: FolderOpen, description: '파일 업로드와 파싱, 추출 결과 검수', alias: '실제 파일 처리' },
   agent: { label: '에이전트 작업', group: '문서', icon: Bot, description: '작업 에이전트가 올린 검수 요청과 다룬 문서, 묶음, 도구 호출 기록을 확인합니다.', alias: 'OpenCode MCP 작업 도구 검수 요청 V번호 원문 대조 호출 기록 묶음 B번호 D번호' },
   parsers: { label: '파서 플로우', group: '문서 처리', icon: Workflow, description: '파일 형식별 파서와 실행 환경, 그 형식의 문서를 확인합니다.', alias: '파서 파이프라인 파서 관리 라우팅 처리 경로 OCR' },
+  chunks: { label: '청크 작업', group: '문서 처리', icon: Scissors, description: '파일을 골라 나눈 조각을 읽고 수정합니다.', alias: '청킹 관리 분할 병합 행 열 의미 검색 조각 임베딩' },
   chunking: { label: '청킹 비교', group: '문서 처리', icon: Scissors, description: '같은 원문을 여러 전략으로 나누고 청크를 비교합니다.', alias: '청킹 벤치 전략 관리' },
   edgecases: { label: '엣지 케이스', group: '문서 처리', icon: ShieldCheck, description: '파서가 흔히 틀리는 문서 함정과 이 콘솔의 처리(늘 같은 처리·파싱 설정·사람 확인)를 봅니다.', alias: '엣지케이스 함정 사례 숨긴 행 병합 체크박스 변경 추적 가린 글자 메일 OCR 처리 목록 근거 시험' },
   search: { label: '검색 시험', group: '검색', icon: Search, description: '저장 청크에서 키워드로 찾고, 결과 청크에서 원문 위치로 갑니다. 평가 질문으로 상위 적중률을 잽니다.', alias: '키워드 검색 청크 검색 원문 위치 중복 같은 글 적중률 BM25' },
   embedding: { label: '임베딩 평가', group: '검색', icon: ListChecks, description: '질문별 검색 정확도와 모델 입력 한도를 비교합니다.', alias: '검색 품질 평가 적중률' },
-  vectordb: { label: '벡터 DB', group: '검색', icon: Database, description: '컬렉션과 파티션에 저장된 청크를 읽습니다.', alias: 'Milvus 컬렉션 파티션' },
+  vectordb: { label: '벡터 DB', group: '검색', icon: Database, description: '저장한 청크를 의미로 검색하고 Milvus 컬렉션과 파티션을 조회합니다.', alias: 'Milvus 컬렉션 파티션' },
   'search-design': { label: '검색 설계 참고', group: '검색', icon: BookOpen, description: '현재 검색 흐름, 다음 작업과 에이전트 연동에서 정할 사항을 봅니다.', alias: '검색 계획 검색 파이프라인 로드맵 하이브리드 리랭커' },
   models: { label: '모델 연결', group: '설정', icon: Settings2, description: '게이트웨이 설정과 모델 응답을 확인합니다.', alias: '설정' },
   parsing: { label: '파싱 설정', group: '설정', icon: SlidersHorizontal, description: '숨김·접힘·메모·메일 대체 본문처럼 문서마다 답이 갈리는 처리의 기본값을 정합니다.', alias: '설정 파싱 옵션 숨긴 행 열 시트 슬라이드 필터 그룹 접기 가린 글자 덮개 CropBox 숨김 글자 변경 추적 Word 메모 댓글 발표자 메모 details 접힌 상세 메일 본문 HTML 텍스트 그림 설명 기본값' },
@@ -20,7 +21,7 @@ export type ReviewMode = 'source' | 'runs';
 /** 원문 대조를 열 때 짚을 곳: 원본의 쪽(PDF)·슬라이드(PPTX)·시트·셀, 결과 줄, 검수 요청(V번호)·자동 대조 지점(S번호), 실행. */
 export type ReviewFocus = { page?: number; sheet?: string; cell?: string; line?: number; check?: string; run?: string };
 /** policy: 파싱 설정에서 짚을 항목 키, edge: 엣지 케이스에서 펼칠 항목 ID. */
-export type WorkspaceRoute = { page: Page; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string };
+export type WorkspaceRoute = { page: Page; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; modelTab?: 'chat' | 'embed'; vectorTab?:'semantic' };
 /** 사이드바 한 항목 아래 탭으로 묶은 화면 */
 export const sections: readonly (readonly Page[])[] = [['search', 'embedding', 'vectordb', 'search-design'], ['models', 'parsing']];
 export const sectionOf = (page: Page) => sections.find(pages => pages.includes(page));
@@ -49,6 +50,9 @@ function readRoute(): WorkspaceRoute {
   const page = requested ? requested as Page : 'live';
   const doc = params.get('doc') || undefined;
   const tab = params.get('tab'), review = params.get('review');
+  if (page === 'models' && (tab === 'chat' || tab === 'embed')) return {page, doc, modelTab:tab};
+  if (page === 'vectordb' && tab==='semantic') return {page, doc, vectorTab:tab};
+  if (page === 'chunks' || page === 'vectordb') return { page, doc };
   if (page === 'chunking') return { page, doc, sample: doc ? undefined : params.get('sample') || undefined };
   if (page === 'parsers') return { page, format: params.has('format') ? params.get('format')!.toUpperCase() : undefined };
   if (page === 'parsing') return { page, policy: /^[a-z_]{1,40}$/.test(params.get('policy') ?? '') ? params.get('policy')! : undefined };
@@ -67,6 +71,8 @@ export function workspaceHref(route: WorkspaceRoute) {
   if (route.sample) url.searchParams.set('sample', route.sample);
   if (route.policy) url.searchParams.set('policy', route.policy);
   if (route.edge) url.searchParams.set('edge', route.edge);
+  if (route.page === 'vectordb' && route.vectorTab) url.searchParams.set('tab',route.vectorTab);
+  if (route.page === 'models' && route.modelTab) url.searchParams.set('tab', route.modelTab);
   if (route.tab && route.tab !== 'result') url.searchParams.set('tab', route.tab);
   if (route.review) url.searchParams.set('review', route.review);
   if (route.review && route.focus) {

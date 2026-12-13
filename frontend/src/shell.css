@@ -358,3 +358,19 @@
   .shell-title-row.settings-header { margin-bottom: 16px; }
 }
 @media (pointer: coarse) { .settings-switch a { min-height: 44px; } }
+
+.shell-content.is-chunking { padding-block: 14px; }
+.is-chunking .shell-title-row { margin-bottom: 12px; gap: 8px; }
+.is-chunking .shell-title-row h1 { font-size: var(--type-title); letter-spacing: -.035em; }
+.is-chunking .settings-switch { width: auto; border-radius: var(--r-2); padding: 3px; }
+.is-chunking .settings-switch a { font-size: var(--type-control); min-height: 30px; padding-inline: 12px; }
+@media (min-width: 800px) and (min-height: 580px) {
+  .shell-content.is-chunking:has(> :not([hidden]) .cw-work:not([hidden]) .cw-split) {
+    display: flex; flex-direction: column; height: calc(100dvh - var(--shell-header-height));
+  }
+  .is-chunking > div:not([hidden]):has(.cw-work:not([hidden]) .cw-split),
+  .is-chunking .cw-root:has(.cw-work:not([hidden]) .cw-split),
+  .is-chunking .cw-work:not([hidden]):has(.cw-split) {
+    display: flex; flex-direction: column; flex: 1; min-height: 0;
+  }
+}

@@ -41,7 +41,7 @@ describe('콘솔 셸',()=>{
     expect(dialog.getAllByRole('group').map(group => group.getAttribute('aria-labelledby') && document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent))
       .toEqual(['문서', '문서 처리', '검색', '설정']);
     await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
-    expect(document.getElementById(search.getAttribute('aria-activedescendant')!)?.textContent).toContain('청킹 비교');
+    expect(document.getElementById(search.getAttribute('aria-activedescendant')!)?.textContent).toContain('청크 작업');
     const embedding = dialog.getAllByRole('option').find(option => option.textContent?.includes('임베딩 평가'))!;
     fireEvent.mouseMove(embedding);
     expect(dialog.getAllByRole('option').filter(option => option.getAttribute('aria-selected') === 'true')).toEqual([embedding]);
@@ -99,7 +99,7 @@ describe('콘솔 셸',()=>{
     expect(screen.getByRole('heading',{name:'문서함'})).toBeTruthy();
     expect(screen.getByRole('button',{name:'파일 추가'})).toBeTruthy();
     const menu = within(screen.getByRole('navigation', {name:'업무 메뉴'}));
-    expect(menu.getByRole('link',{name:'청킹 비교'}).getAttribute('href')).toContain('view=chunking');
+    expect(menu.getByRole('link',{name:'청킹'}).getAttribute('href')).toContain('view=chunks');
     await user.click(screen.getByRole('button',{name:'화면 찾기'}));
     await user.type(screen.getByRole('combobox',{name:'화면 검색'}),'청킹 벤치');
     expect(within(screen.getByRole('dialog', {name:'화면 찾기'})).getByRole('option').textContent).toContain('청킹 비교');
@@ -146,7 +146,7 @@ describe('콘솔 셸',()=>{
     expect(await screen.findByRole('heading',{level:1,name:'검색 설계 참고'})).toBeTruthy();
     expect(await screen.findByRole('heading',{name:'다음 작업'})).toBeTruthy();
     expect(screen.getByRole('button',{name:'키워드 검색 · 구현됨'})).toBeTruthy();
-    expect(screen.getByRole('button',{name:'의미 검색 · 후보'})).toBeTruthy();
+    expect(screen.getByRole('button',{name:'의미 검색 · 구현됨'})).toBeTruthy();
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   });
 

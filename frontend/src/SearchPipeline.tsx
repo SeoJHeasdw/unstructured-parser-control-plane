@@ -8,7 +8,7 @@ type Status = 'ready' | 'candidate' | 'open' | 'agent';
 type Lane = 'agent' | 'query' | 'index';
 type Stage = {
   id: string; lane: Lane; title: string; short: string; status: Status; does: string; detail: string;
-  options?: string[]; measure?: string; badge?: string; questions?: string[]; link?: { page: Page; label: string };
+  options?: string[]; measure?: string; badge?: string; questions?: string[]; link?: { page: Page; label: string; vectorTab?:'semantic' };
 };
 
 const STATUS: Record<Status, string> = { ready: '구현됨', candidate: '후보', open: '미정', agent: '에이전트 측' };
@@ -53,10 +53,10 @@ const STAGES: Stage[] = [
     questions: ['사용자 권한을 어디서 받아 어떻게 적용할지', '업무상 유효한 판을 어떤 정보로 판단할지'],
   },
   {
-    id: 'q3a', lane: 'query', title: '의미 검색', short: '텍스트 임베딩', status: 'candidate',
+    id: 'q3a', lane: 'query', title: '의미 검색', short: '텍스트 임베딩', status: 'ready',
     does: '뜻이 가까운 조각을 찾는다',
-    detail: '임베딩을 연결할 수 있을 때 의미 검색을 검토합니다. 질의와 청크에는 같은 텍스트 임베딩 모델·버전을 씁니다.',
-    measure: 'Recall@50', link: { page: 'embedding', label: '임베딩 평가 열기' },
+    detail: '벡터 DB에서 저장한 청크와 같은 모델로 질문을 임베딩하고, 선택한 컬렉션 또는 문서에서 가장 가까운 청크 5개를 찾습니다.',
+    measure: 'Recall@5', link: { page: 'vectordb', vectorTab:'semantic', label: '의미 검색 열기' },
   },
   {
     id: 'q3b', lane: 'query', title: '키워드 검색', short: 'SQLite FTS5 · BM25', status: 'ready',
@@ -117,15 +117,15 @@ const STAGES: Stage[] = [
     measure: '길이 분포 · 표 분할', link: { page: 'chunking', label: '청킹 비교 열기' },
   },
   {
-    id: 'i6', lane: 'index', title: '임베딩', short: '텍스트 벡터', status: 'candidate',
+    id: 'i6', lane: 'index', title: '임베딩', short: '텍스트 벡터', status: 'ready',
     does: '의미 검색에 쓰는 텍스트 벡터를 만든다',
     detail: '질문과 청크의 의미를 같은 모델로 표현하려면 쓸 수 있는 연결과 모델을 확인해야 합니다. 청크 저장은 임베딩 없이 동작합니다.',
     measure: '처리량 · 재처리 시간', link: { page: 'embedding', label: '임베딩 평가 열기' },
   },
   {
-    id: 'i7', lane: 'index', title: 'Milvus 적재', short: '컬렉션 · 파티션', status: 'candidate',
-    does: '벡터와 문서 근거를 함께 담을 구조를 정한다',
-    detail: '확장 설계에서는 벡터와 함께 문서 ID·판·원문 위치를 저장합니다. 콘솔의 벡터 DB 탭에서 연결된 컬렉션을 볼 수 있습니다.',
+    id: 'i7', lane: 'index', title: 'Milvus 적재', short: '모델별 컬렉션', status: 'ready',
+    does: '확정한 청크의 본문과 벡터를 저장한다',
+    detail: '청크 작업에서 임베딩을 실행하면 모델별 전용 컬렉션에 적재합니다. Milvus 미연결 시 이 PC에 저장합니다.',
     link: { page: 'vectordb', label: '벡터 DB 열기' },
   },
 ];
@@ -292,7 +292,7 @@ function FlowMap({ lens, onLens, open, onFold, selected, onSelect, hot }: {
           <div className="sp-loop-label" data-lit={t >= LAST || undefined} data-dim={dim('a4') || undefined} data-trace={(trace?.has('a3') && trace.has('a4')) || undefined}>근거가 모자라면 다시 찾는다</div>
 
           <div className="sp-bar" data-lit={t >= SEQ.bar || undefined} data-dim={dim('bar') || undefined} data-trace={trace?.has('bar') || undefined} style={{ left: BAR.x, top: BAR.y, width: BAR.w, height: BAR.h }}>
-            <Database size={15} aria-hidden="true"/><b>검색 색인</b><span>현재 SQLite FTS5 · 벡터 검색 확장안은 Milvus</span>
+            <Database size={15} aria-hidden="true"/><b>검색 색인</b><span>키워드 · SQLite FTS5 / 벡터 · 로컬 또는 Milvus</span>
           </div>
 
           {CAPSULES.map(c => {
@@ -353,7 +353,7 @@ function Inspector({ id, onNavigate, onClose, onHot }: { id?: string; onNavigate
       <span className="sp-pill" data-status={s.status}>{STATUS[s.status]}</span>
       <h3 tabIndex={-1}>{s.title}</h3>
       <small>{LANE_LABEL[s.lane]}</small>
-      {s.link && <WorkspaceLink className="sp-go" to={{ page: s.link.page }} onNavigate={onNavigate}>{s.link.label}<ArrowRight size={14} aria-hidden="true"/></WorkspaceLink>}
+      {s.link && <WorkspaceLink className="sp-go" to={{ page: s.link.page, ...(s.link.vectorTab?{vectorTab:s.link.vectorTab}:{}) }} onNavigate={onNavigate}>{s.link.label}<ArrowRight size={14} aria-hidden="true"/></WorkspaceLink>}
       <button className="sp-close" onClick={onClose} aria-label="고른 단계 닫기" aria-keyshortcuts="Escape"><X size={15} aria-hidden="true"/></button>
     </div>
     <p className="sp-does">{s.does}</p>

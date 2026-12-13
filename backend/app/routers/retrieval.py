@@ -1,10 +1,14 @@
-"""청킹 벤치와 임베딩 평가 API. 외부 모델 호출은 사용자가 누른 요청(토큰 측정·평가 실행)에서만 한다."""
+"""청킹 작업, 저장 벡터 검색과 임베딩 평가 API."""
 import threading
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import Response
 
+from app import chunk_work, chunk_vectors
+from app.vectordb import MilvusConfig, VectorDbError
+from app.context_chunking import ContextPlans, NeedsGeneration
+from app.repository import ChunkChanged
 from app.chunking import (EXAMPLE_QUESTIONS, MAX_CHUNKS, MAX_SOURCE_CHARS, SAMPLE_MARKDOWN, SAMPLE_NAME, SAMPLE_PREFIX, SAMPLES,
                           STRATEGY_LABELS, ChunkingError, NeedsEmbedding, Source, describe_source, estimate_tokens, line_pages,
                           normalize_strategy, run_strategy, sample_list, sample_source)
@@ -71,7 +75,10 @@ def config(request: Request):
         cache = _runs(request).cache().stats()
     except OSError:
         cache = {"entries": 0, "bytes": 0}
-    return {"connections": [c.public() for c in connections], "configured": any(c.configured for c in connections),
+    chats = request.app.state.connection_store.chat_connections(request.app.state.settings.models)
+    return {"milvus": chunk_vectors.target(MilvusConfig.from_env()),
+            "chats": [{"key": c.key, "label": c.label, "model": c.model_id} for c in chats if c.configured],
+            "connections": [c.public() for c in connections], "configured": any(c.configured for c in connections),
             "specs": list(MODEL_SPECS), "strategies": STRATEGY_LABELS,
             "caps": {**CAPS, "max_parallel_strategies": MAX_PARALLEL_STRATEGIES, "max_source_chars": MAX_SOURCE_CHARS, "max_bench_chunks": MAX_CHUNKS}, "cache": cache}
 
@@ -157,6 +164,14 @@ def _embedder_for(request: Request, allow_calls: bool):
     return build
 
 
+def _planner(request: Request, allow_calls: bool):
+    state = request.app.state
+    with _STATE_LOCK:
+        if not hasattr(state, "context_plans"):
+            state.context_plans = ContextPlans()
+    return state.context_plans.planner(state.connection_store.chat_connections(state.settings.models), allow_calls)
+
+
 @router.post("/chunk")
 def chunk(request: Request, body: dict = Body(...)):
     strategies = body.get("strategies")
@@ -169,7 +184,8 @@ def chunk(request: Request, body: dict = Body(...)):
     limit = body.get("limit_tokens")
     limit = int(limit) if isinstance(limit, (int, float)) and not isinstance(limit, bool) and limit > 0 else None
 
-    allow_calls = body.get("embed") is True
+    allow_calls = body.get("embed") is True and not body.get("summary_only")
+    planner = _planner(request, body.get("generate") is True and not body.get("summary_only"))
     environ = _environ(request)   # 전략은 공유 풀 스레드에서 돈다
 
     def evaluate(index):
@@ -178,17 +194,27 @@ def chunk(request: Request, body: dict = Body(...)):
         empty = {"chunks": [], "stats": None, "outcomes": {}, "by_kind": {}}
         try:
             embed, model = None, ""
-            if isinstance(spec, dict) and spec.get("kind") == "semantic":
+            if isinstance(spec, dict) and spec.get("kind") in ("semantic", "hybrid"):
                 conn, model, problem = _semantic_target(spec.get("params"), environ)
                 if problem:
                     return {**normalize_strategy(spec), "error": problem, **empty}
                 embed = semantic_embedder(conn.for_model(model), _runs(request).cache(), allow_calls)
-            result = run_strategy(src, spec, limit, embed)
+            if isinstance(spec, dict) and spec.get("kind") in ("context", "hybrid"):
+                result = run_strategy(src, spec, limit, embed, context=planner)
+            else:
+                result = run_strategy(src, spec, limit, embed)
             if model:
-                result["semantic"]["model"] = model
+                if "semantic" in result:
+                    result["semantic"]["model"] = model
+                else:
+                    result["context"]["embedding_model"] = model
             if body.get("summary_only") is True:
                 return {"id": sid, "kind": result["kind"], "stats": result["stats"]}
+            if meta.get("doc_id"):
+                result["preview_hash"] = chunk_work.preview_hash(result["chunks"])
             return result
+        except NeedsGeneration as exc:
+            return {**normalize_strategy(spec), "pending": {"generation": True, "missing": 0, "total": 0, "model": exc.model}, **empty}
         except NeedsEmbedding as exc:
             return {**normalize_strategy(spec), "pending": {"missing": exc.missing, "total": exc.total, "model": model}, **empty}
         except ChunkingError as exc:
@@ -219,6 +245,53 @@ def _annotate_qc(request: Request, meta: dict, text: str, locations, results: li
     statuses = [(entry.get("review") or {}).get("status") for entry in entries]
     return {"state": gate.get("state"), "label": gate.get("label"), "unresolved": gate.get("unresolved"), "attached": len(entries),
             "wrong": statuses.count("wrong"), "unclear": statuses.count("unclear"), "open_reviews": gate.get("open_reviews")}
+
+
+@router.get("/collections")
+def collections(request: Request):
+    return chunk_vectors.collections(request.app.state.documents.repo)
+
+
+@router.post("/search")
+def vector_search(request: Request, body: dict = Body(...)):
+    try:
+        return chunk_vectors.search(request.app.state.documents.repo, body, _environ(request), _runs(request).cache())
+    except ChunkChanged:
+        raise HTTPException(409, "임베딩한 문서가 바뀌었습니다. 목록을 새로고침하세요.") from None
+    except VectorDbError as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    except (ChunkingError, EmbedError) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@router.post("/workspace/{doc_id}/{action}")
+def work(doc_id: str, action: str, request: Request, body: dict = Body(...)):
+    service = request.app.state.documents
+    try:
+        if action == "apply":
+            return chunk_work.apply(service, doc_id, body, _embedder_for(request, False), _planner(request, False))
+        if action not in ("embed", "query", "suggest"):
+            raise HTTPException(404, "지원하지 않는 청크 작업입니다.")
+        if body.get("allow_model") is not True:
+            raise HTTPException(400, "모델 호출을 선택하세요.")
+        if action == "suggest":
+            chunk_work.current(service, doc_id, body)
+            chats = request.app.state.connection_store.chat_connections(request.app.state.settings.models)
+            return chunk_work.suggest(body, chats)
+        saved = chunk_work.current(service, doc_id, body)
+        if action == "query":
+            return chunk_vectors.search(service.repo, {**body, "doc_id": doc_id}, _environ(request), _runs(request).cache(), saved)
+        return chunk_vectors.publish(service.repo, doc_id, saved, body, _environ(request), _runs(request).cache())
+    except VectorDbError as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    except ChunkChanged:
+        raise HTTPException(409, "문서 또는 청크가 바뀌었습니다. 최신 결과를 다시 불러오세요.") from None
+    except (MissingDocument, MissingRun):
+        raise HTTPException(404, "파싱 결과가 없습니다.") from None
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except (ChunkingError, EmbedError) as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @router.post("/tokens")
@@ -330,7 +403,7 @@ def plan_run(request: Request, body: dict = Body(...)):
     except QuestionError:
         questions = []
     try:
-        return preview_plan(body, request.app.state.documents, questions, _embedder_for(request, allow_calls=False))
+        return preview_plan(body, request.app.state.documents, questions, _embedder_for(request, allow_calls=False), _planner(request, False))
     except PlanError as exc:
         raise HTTPException(400, str(exc)) from None
 
@@ -349,7 +422,8 @@ def start_run(request: Request, body: dict = Body(...)):
         raise HTTPException(409, BUSY) from None
     try:
         questions = _questions(request).load()["questions"]
-        plan = build_plan(body, request.app.state.documents, questions, embed_connections(_environ(request)), _embedder_for(request, allow_calls=True))
+        plan = build_plan(body, request.app.state.documents, questions, embed_connections(_environ(request)),
+                          _embedder_for(request, allow_calls=True), _planner(request, body.get("generate") is True))
         return runs.start(plan, run_id).snapshot()
     except (PlanError, QuestionError) as exc:
         raise HTTPException(400, str(exc)) from None

@@ -1,13 +1,13 @@
 """벡터 DB(Milvus) 읽기 전용 탐색.
 
 설정은 호출할 때마다 환경변수(또는 프로젝트 루트 .env)에서 읽는다.
-  MILVUS_URI        REST 주소(예: http://host:19530). 비우면 예시 데이터만 쓴다.
+  MILVUS_URI        REST 주소(예: http://host:19530). 비우면 컬렉션 탐색에는 예시를 표시한다.
   MILVUS_TOKEN      Bearer 토큰. user:password 또는 API 키. 응답·로그에 내보내지 않는다.
   MILVUS_DB         기본 데이터베이스(기본 default)
   MILVUS_TIMEOUT    요청 제한 시간(초, 기본 30)
   MILVUS_CA_BUNDLE  사내 인증서 묶음 경로(없으면 MODEL_CA_BUNDLE)
 
-Milvus RESTful API v2(POST {uri}/v2/vectordb/...) 중 목록·설명·통계·조회·검색만 호출한다. 같은 인터페이스로 합성 예시 데이터(example)를 제공한다.
+Milvus RESTful API v2(POST {uri}/v2/vectordb/...)의 조회 인터페이스로 합성 예시 데이터(example)도 제공한다.
 """
 from __future__ import annotations
 
@@ -196,6 +196,9 @@ class MilvusSource:
     def call(self, path: str, body: dict) -> Any:
         if path not in READ_ONLY_PATHS:
             raise VectorDbError("읽기 전용 요청만 보낼 수 있습니다.", 500)
+        return self._send(path, body)
+
+    def _send(self, path: str, body: dict) -> Any:
         paused = unreachable_state(self.api_base)
         if paused:
             # 연결이 안 되는 주소에 화면이 계속 요청을 보내지 않게 한다. 사용자가 '연결 확인'을 누르면 다시 시도한다.
