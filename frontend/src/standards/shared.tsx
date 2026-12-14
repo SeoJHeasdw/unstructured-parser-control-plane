@@ -1,12 +1,34 @@
-import { useId } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { BookA } from 'lucide-react';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
-import { savedAt } from './api';
+import { getDictionary, savedAt } from './api';
 import type { Columns, DictionaryState, Kind, Piece, Shape } from './api';
 
 export type ShapeChoice = { has_header: boolean | null; columns: Columns | null };
+
+/** 넣은 사전 요약. 화면이 열릴 때와 브라우저 창으로 돌아올 때 다시 읽어, 다른 사람이 바꾼 판을 본다. */
+export function useDictionary(active: boolean) {
+  const [state, setState] = useState<DictionaryState | null>(null);
+  const [error, setError] = useState('');
+  const live = useRef(true);
+  const reload = useCallback(() => getDictionary().then(
+    next => { if (live.current) { setState(next); setError(''); } return next; },
+    (e: Error) => { if (live.current) setError(e.message); return null; }), []);
+  useEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
+  useEffect(() => {
+    if (!active) return;
+    reload();
+    const onFocus = () => { reload(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [active, reload]);
+  return { state, setState, error, reload };
+}
 
 /** Excel에서 복사한 열을 붙여 넣는 칸과, 서버가 읽은 머리글·열을 바꾸는 선택. */
 export function PasteBox({ label, hint, value, onChange, placeholder, shape, disabled, onShape }: {
@@ -63,7 +85,7 @@ export function DictionaryStrip({ state, onNavigate, link = true }: { state: Dic
     return <span className={summary ? '' : 'is-missing'}>
       <b>{name}</b>
       {summary ? <>{summary.count.toLocaleString()}개{summary.label && ` · ${summary.label}`} · <span data-tip="같은 사전을 넣은 PC끼리 같은 값이 나옵니다">판 <code>{summary.fingerprint}</code></span>
-        {summary.saved_at && <small>{savedAt(summary.saved_at)}</small>}</> : '없음'}
+        {summary.saved_at && <small>{[summary.saved_by, savedAt(summary.saved_at)].filter(Boolean).join(' · ')}</small>}</> : '없음'}
     </span>;
   };
   return <div className="std-strip" aria-label="넣은 표준 사전">

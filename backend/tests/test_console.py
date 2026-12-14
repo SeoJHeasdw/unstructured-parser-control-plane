@@ -82,7 +82,9 @@ def test_old_setup_flags_are_gone(flag):
 
 def test_run_takes_port_and_no_browser_only():
     args = console.parse_args(["run", "8010", "--no-browser"])
-    assert (args.command, args.port, args.no_browser) == ("run", 8010, True)
+    assert (args.command, args.port, args.no_browser, args.standards) == ("run", 8010, True, False)
+    assert console.parse_args(["run"]).port == 8000
+    assert (console.parse_args(["run", "--standards"]).port, console.parse_args(["run", "8810", "--standards"]).port) == (8800, 8810)
     with pytest.raises(console.SetupError, match="setup"):
         console.parse_args(["run", "--lite"])
 
@@ -288,7 +290,7 @@ def test_run_only_mentions_stale_files(project, monkeypatch, capsys):
         def wait(self):
             return 0
     monkeypatch.setattr(console.subprocess, "Popen", lambda *a, **k: Process())
-    assert console.start(type("Args", (), {"port": 8000, "no_browser": True})()) == 0
+    assert console.start(type("Args", (), {"port": 8000, "no_browser": True, "standards": False})()) == 0
     assert "낡은 소스 파일 1개" in capsys.readouterr().out
 
 
@@ -306,7 +308,7 @@ def test_frontend_build_does_not_read_files_nothing_imports():
     """덮어쓰기로 남은 낡은 화면 파일이 빌드(tsc)를 깨지 않게 진입점에서 닿는 파일만 검사한다. 전체 검사는 npm run typecheck."""
     frontend = SCRIPT.parents[1] / "frontend"
     build = json.loads((frontend / "tsconfig.json").read_text(encoding="utf-8"))
-    assert build["files"] == ["src/main.tsx"] and build["include"] == ["src/**/*.d.ts"]
+    assert build["files"] == ["src/main.tsx", "src/standards/main.tsx"] and build["include"] == ["src/**/*.d.ts"]
     everything = json.loads((frontend / "tsconfig.test.json").read_text(encoding="utf-8"))
     assert everything["include"] == ["src"]
     scripts = json.loads((frontend / "package.json").read_text(encoding="utf-8"))["scripts"]
@@ -372,6 +374,20 @@ def test_run_shows_build_time(project, monkeypatch, capsys):
     monkeypatch.setattr(console.subprocess, "Popen", lambda *a, **k: type("P", (), {"wait": lambda self: 0})())
     assert console.start(console.parse_args(["run", "--no-browser"])) == 0
     assert "[run] 화면 빌드: " in capsys.readouterr().out
+
+
+def test_run_standards_starts_the_shared_server_and_needs_its_page(project, monkeypatch, capsys):
+    record(full=True)
+    started = []
+    monkeypatch.setattr(console.subprocess, "Popen", lambda command, **k: started.append(command) or type("P", (), {"wait": lambda self: 0})())
+    with pytest.raises(console.SetupError, match="standards.html"):
+        console.start(console.parse_args(["run", "--standards", "--no-browser"]))
+    (console.FRONTEND / "dist" / "standards.html").write_text('<script src="/assets/app.js"></script>', encoding="utf-8")
+    record(full=True)
+    assert console.start(console.parse_args(["run", "--standards", "--no-browser"])) == 0
+    assert started[-1][1:] == ["standards_server.py", "8800", "0"]
+    assert console.start(console.parse_args(["run", "--no-browser"])) == 0
+    assert started[-1][1:] == ["launch_local.py", "8000", "0"]
 
 
 def test_line_endings_do_not_count_as_changes(project):

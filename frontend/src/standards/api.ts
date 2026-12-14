@@ -5,7 +5,7 @@ export type Columns = Record<string, number | null>;
 export type Shape = { headers: string[] | null; has_header: boolean | null; columns: Columns | null; fields: FieldDef[] };
 export type Issue = { line: number; code: string; name: string; detail: string };
 export type DictionarySummary = {
-  kind: Kind; label: string; saved_at: string | null; count: number; fingerprint: string; headers: string[]; columns: Columns;
+  kind: Kind; label: string; saved_at: string | null; saved_by?: string; saved_from?: string; count: number; fingerprint: string; headers: string[]; columns: Columns;
   issue_counts: Record<string, number>; issue_labels: Record<string, string>; issues: Issue[];
 };
 export type DictionaryState = Record<Kind, DictionarySummary | null> & {
@@ -35,13 +35,17 @@ export type ColumnRow = { line: number; column: string; normalized: string; piec
 export type ColumnResult = Shape & { rows: ColumnRow[]; counts: Record<string, number>; code_labels: Record<string, string>; dictionary: Versions };
 export type PasteRequest = { text: string; has_header?: boolean | null; columns?: Columns | null };
 
+export class RequestError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
 async function send<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init).catch(() => null);
   if (!response) throw new Error('로컬 서버에 연결하지 못했습니다.');
   const body = await response.json().catch(() => null) as (T & { detail?: unknown }) | null;
   if (!response.ok) {
     const detail = body?.detail;
-    throw new Error(typeof detail === 'string' ? detail : Array.isArray(detail) ? '입력 값을 확인해 주세요.' : `HTTP ${response.status}`);
+    throw new RequestError(typeof detail === 'string' ? detail : Array.isArray(detail) ? '입력 값을 확인해 주세요.' : `HTTP ${response.status}`, response.status);
   }
   if (body === null) throw new Error('응답 형식을 확인할 수 없습니다.');
   return body;
@@ -52,7 +56,18 @@ export const getDictionary = () => send<DictionaryState>('/api/standards/diction
 export const getEntries = (kind: Kind, q: string, offset = 0, limit = 200) =>
   send<{ total: number; matched: number; entries: Entry[] }>(`/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`);
 export const previewDictionary = (kind: Kind, request: PasteRequest) => send<Preview>(`/api/standards/dictionary/${kind}/preview`, json('POST', request));
-export const saveDictionary = (kind: Kind, request: PasteRequest & { label: string }) => send<DictionarySummary>(`/api/standards/dictionary/${kind}`, json('PUT', request));
+/** base: 보고 있던 지금 판의 지문(없으면 null). 다른 사람이 먼저 바꿨으면 서버가 409로 거절한다. */
+export const saveDictionary = (kind: Kind, request: PasteRequest & { label: string; saved_by: string; base: string | null }) =>
+  send<DictionarySummary>(`/api/standards/dictionary/${kind}`, json('PUT', request));
+
+const USER_KEY = 'docops.standards.user';
+/** 사전을 저장한 사람으로 남길 이름. 이 브라우저에만 기억한다. */
+export function rememberedName() {
+  try { return localStorage.getItem(USER_KEY) ?? ''; } catch { return ''; }
+}
+export function rememberName(name: string) {
+  try { localStorage.setItem(USER_KEY, name.trim()); } catch { }
+}
 export const abbreviate = (request: PasteRequest & { source?: 'paste' | 'terms'; max_length?: number }) => send<NameResult>('/api/standards/abbreviate', json('POST', request));
 export const interpret = (request: PasteRequest) => send<ColumnResult>('/api/standards/interpret', json('POST', request));
 

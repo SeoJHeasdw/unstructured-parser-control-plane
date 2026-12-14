@@ -34,9 +34,9 @@
 | `POST /api/live/documents/{id}/chunks` (2026-12-11) | 최신 성공 실행을 지금 전략으로 다시 나눈다(파싱은 다시 하지 않는다). 나누지 못하면 `state: failed`와 이유 | `200`, 위와 같은 모양 | `404` 문서 없음, `409` 성공한 파싱 없음 |
 | `GET /api/live/chunk-settings`, `PUT /api/live/chunk-settings` (2026-12-11) | 저장 청크 전략 `{strategy:{kind, name, params}, label, origin: saved\|default, key, default, default_label, indexing:{state, total, done, failed}}`. `PUT` 바디 `{strategy: {kind, params} \| null}`(null은 기본 전략). 바꾸면 모든 문서를 새 전략으로 다시 나눈다 | `200` | `422` 쓸 수 없는 전략(의미 기반 등)·`strategy` 없음 |
 | `GET /api/search?q=&limit=` (2026-12-11) | 저장 청크의 키워드 검색(§14). `{query, marks, terms, engine: fts5\|scan, results:[{doc_id, name, seq, format, index, line, regions, run_id, is_stale, chunk, score, exact, exact_total, matched, same:[{doc_id, name, seq, format, index, line, regions, run_id, same_file}]}]}`. `chunk`은 저장 청크 모양에 걸린 검수 지점(`qc`·`flags`)을 읽을 때 붙인 것. `limit` 1~50(기본 10) | `200` | `400` 빈 질문, `422` `limit` 범위 밖 |
-| `GET /api/standards/dictionary` (2026-12-14) | 넣은 표준 사전 요약 `{words, terms, fields, labels, issue_labels}`. 사전마다 `{kind, label, saved_at, count, fingerprint, headers, columns, issue_counts, issue_labels, issues}` 또는 `null`(§15) | `200` | 없음 |
+| `GET /api/standards/dictionary` (2026-12-14) | 넣은 표준 사전 요약 `{words, terms, fields, labels, issue_labels}`. 사전마다 `{kind, label, saved_at, saved_by, saved_from, count, fingerprint, headers, columns, issue_counts, issue_labels, issues}` 또는 `null`(§15) | `200` | 없음 |
 | `GET /api/standards/dictionary/{kind}/entries?q=&offset=&limit=` (2026-12-14) | `kind`는 `words`·`terms`. `{total, matched, entries}`. `q`는 낱말마다 이름·약어·영문명 등에 모두 들어 있어야 맞는다 | `200` | `404` 모르는 사전 |
-| `POST /api/standards/dictionary/{kind}/preview`, `PUT /api/standards/dictionary/{kind}` (2026-12-14) | `{text, has_header?, columns?, label?}`. 붙여 넣은 표를 읽어 본다(저장 없음) / 지금 사전을 통째로 바꾼다 | `200` 요약(미리 보기는 `headers, has_header, columns, fields, sample` 더함) | `404` 모르는 사전, `422` 빈 표·없는 열·항목 없음·크기 초과 |
+| `POST /api/standards/dictionary/{kind}/preview`, `PUT /api/standards/dictionary/{kind}` (2026-12-14) | `{text, has_header?, columns?, label?}`. 붙여 넣은 표를 읽어 본다(저장 없음) / 지금 사전을 통째로 바꾼다. `PUT`은 `saved_by?`(40자까지)와 `base?`(화면이 읽은 판의 `fingerprint`, 사전이 없었으면 `null`)를 더 받는다. `base`를 주면 지금 판과 같을 때만 저장한다 | `200` 요약(미리 보기는 `headers, has_header, columns, fields, sample` 더함) | `404` 모르는 사전, `409` 다른 사람이 먼저 바꿈(`base`가 지금 판이 아님, 메시지에 지금 판·저장한 사람·시각), `422` 빈 표·없는 열·항목 없음·크기 초과, `503` 다른 저장이 10초 넘게 끝나지 않음 |
 | `POST /api/standards/abbreviate` (2026-12-14) | `{text, has_header?, columns?, max_length?(1~128, 기본 30), source?: paste\|terms}`. 한글명마다 단어 분해와 영문 약어. `terms`면 저장한 용어 사전 전체 | `200` `{headers, has_header, columns, fields, rows, counts, new_words, max_length, code_labels, needs_person, warnings, dictionary}` | `409` 단어 사전 없음(또는 `terms`인데 용어 사전 없음), `422` 표 오류 |
 | `POST /api/standards/xlsx` (2026-12-14) | `{filename?, sheets:[{name, headers, rows}]}`(시트 1~10개, 행 합계 20만까지). 화면이 만든 표를 xlsx로 돌려준다. 저장하지 않는다 | `200` xlsx(`Content-Disposition`의 `filename*`) | `422` 시트 없음·행 초과 |
 | `GET /api/standards/dictionary/{kind}/xlsx` (2026-12-14) | 저장한 사전 전체(줄·이름·약어 등)와 사전 자체 점검 시트 | `200` xlsx | `404` 모르는 사전·저장한 사전 없음 |
@@ -603,6 +603,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 ### 저장
 
 - `runtime/standards/words.json`, `terms.json`(`schema: 1`). 요약 필드와 `entries`를 둔다. 넣을 때마다 통째로 바꾸고 이전 판은 남기지 않는다. `reset`은 지우지 않는다.
+- `saved_by`는 화면에서 적은 저장하는 사람(로그인 아님), `saved_from`은 요청을 보낸 주소다. 쓰기는 `runtime/standards/save.lock`을 잡고 하나씩 한다(콘솔과 표준 서버가 함께 켜져 있어도). 판 확인(`base`)은 이 잠금 안에서 한다.
 - `fingerprint`: 줄 번호를 뺀 항목 내용의 SHA-256 앞 12자리. 같은 사전을 넣은 PC끼리 같다.
 - `issues`는 앞 500건, `issue_counts`는 전체 건수다.
 
@@ -630,6 +631,13 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - `TABLE.COLUMN`이면 점 뒤만 본다. 대소문자가 섞이면 소문자 → 대문자 자리에서 나눈다(`custNo`). 밑줄·공백·하이픈으로 나눈 조각마다 약어 사전으로 나누어 붙여 쓴 약어도 푼다(`CUSTNM` → `CUST`+`NM`, `joined`).
 - 후보 `candidates[].evidence`: `term_abbr`(용어의 영문약어명이 컬럼명과 같음), `term_name`(풀어 쓴 한글명이 용어명과 같음, 용어 약어가 다르면 `term_differs`), `words`(단어로만 풀림), `partial`(일부만 풀림).
 - `status`: `term`(맞는 표준 용어가 하나), `words`, `ambiguous`(약어 하나가 여러 단어이거나 용어가 여럿), `partial`, `unknown`, `empty`.
+
+### 같은 망에 여는 표준 서버 (`run --standards`)
+
+- `backend/standards_server.py`가 표준 라우터(`/api/standards/*`), `GET /api/health`(`{status: "ok", mode: "standards"}`), 화면 빌드의 `standards.html`(`/`)과 `/assets`만 싣는다. 문서 처리 API(`/api/live/*` 등)와 콘솔 화면은 없다(404).
+- 기본 `0.0.0.0:8800`. `DOCOPS_STANDARDS_HOST`로 듣는 주소를 바꾼다. 포트가 쓰이고 있으면 다음 번호로 넘어가지 않고 멈춘다. 켜져 있는 동안 데이터 폴더의 `standards-server.lock`을 잡는다(setup이 멈추고, 같은 데이터 폴더로 두 번 켜지지 않는다).
+- `app/standards/guard.py`: `DOCOPS_STANDARDS_ALLOW`(IP·CIDR, 쉼표·세미콜론·줄바꿈 구분)가 있으면 그 주소와 이 PC(루프백)만 받고 나머지는 `403`. 비우면 모두 받는다. `GET`·`HEAD`·`OPTIONS`가 아닌 요청은 `Origin`이 없거나 이 서버와 같을 때만 받고 아니면 `403`. 본문은 `max_upload_bytes`까지이고 넘으면 `413`. 잘못된 허용 목록이면 서버가 시작하지 않는다.
+- 로그인·권한이 아니다. 같은 망에서 허용된 누구나 사전을 바꿀 수 있다.
 
 ### Excel 내려받기
 

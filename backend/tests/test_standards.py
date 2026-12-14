@@ -249,7 +249,9 @@ def _imports(path: Path):
 def test_standards_and_document_processing_do_not_import_each_other():
     standards = sorted((APP / "standards").glob("*.py"))
     assert standards
-    reaching_out = {path.name: [module for module in _imports(path) if module.startswith("app.") and not module.startswith("app.standards")]
+    shared = {"app.filelock"}  # 운영체제와 상관없는 파일 잠금만 함께 쓴다
+    reaching_out = {path.name: [module for module in _imports(path)
+                                if module.startswith("app.") and not module.startswith("app.standards") and module not in shared]
                     for path in standards}
     assert all(not modules for modules in reaching_out.values()), reaching_out
     allowed = {APP / "routers" / "standards.py"}

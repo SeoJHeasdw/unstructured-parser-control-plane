@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { ChevronDown, ClipboardPaste, FileSpreadsheet, LoaderCircle, Search } from 'lucide-react';
 import { Modal, Segmented } from '../ui';
 import type { WorkspaceRoute } from '../navigation';
-import { dictionaryXlsx, getDictionary, getEntries, previewDictionary, saveDictionary, savedAt } from './api';
-import type { DictionaryState, DictionarySummary, Entry, Kind, Preview } from './api';
-import { DictionaryStrip, PasteBox } from './shared';
+import { dictionaryXlsx, getEntries, previewDictionary, rememberedName, rememberName, RequestError, saveDictionary, savedAt } from './api';
+import type { DictionarySummary, Entry, Kind, Preview } from './api';
+import { DictionaryStrip, PasteBox, useDictionary } from './shared';
 import type { ShapeChoice } from './shared';
 import './standards.css';
 
@@ -43,11 +43,12 @@ function IssueChips({ summary }: { summary: Pick<DictionarySummary, 'issue_count
     {summary.issue_labels[code] ?? code} <b>{summary.issue_counts[code].toLocaleString()}</b></span>)}</span>;
 }
 
-function ImportDialog({ kind, label, current, onClose, onSaved }: {
-  kind: Kind; label: string; current: DictionarySummary | null; onClose: () => void; onSaved: (summary: DictionarySummary) => void;
+function ImportDialog({ kind, label, current, onClose, onSaved, onConflict }: {
+  kind: Kind; label: string; current: DictionarySummary | null; onClose: () => void; onSaved: (summary: DictionarySummary) => void; onConflict: () => void;
 }) {
   const [text, setText] = useState('');
   const [name, setName] = useState('');
+  const [by, setBy] = useState(rememberedName);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [read, setRead] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -64,12 +65,18 @@ function ImportDialog({ kind, label, current, onClose, onSaved }: {
   async function save() {
     if (!preview) return;
     setBusy(true); setError('');
-    try { onSaved(await saveDictionary(kind, { text, has_header: preview.has_header, columns: preview.columns, label: name })); }
-    catch (e) { setError((e as Error).message); setBusy(false); }
+    rememberName(by);
+    try {
+      onSaved(await saveDictionary(kind, { text, has_header: preview.has_header, columns: preview.columns, label: name, saved_by: by.trim(), base: current?.fingerprint ?? null }));
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+      if (e instanceof RequestError && e.status === 409) onConflict();
+    }
   }
 
   return <Modal open size="lg" title={`${label} 넣기`} onClose={onClose}
-    subtitle={current ? `저장하면 지금 사전(${current.count.toLocaleString()}개, 판 ${current.fingerprint})을 통째로 바꿉니다.` : '저장하면 이 PC의 runtime/standards에 둡니다.'}
+    subtitle={current ? `저장하면 지금 사전(${current.count.toLocaleString()}개, 판 ${current.fingerprint}${current.saved_by ? `, ${current.saved_by} 저장` : ''})을 통째로 바꿉니다.` : '저장하면 서버 PC의 runtime/standards에 둡니다.'}
     footer={<div className="std-dialog-foot">
       {error && <p className="std-error" role="alert">{error}</p>}
       <span className="std-spacer" />
@@ -83,8 +90,13 @@ function ImportDialog({ kind, label, current, onClose, onSaved }: {
       <PasteBox label={`${label} 표`} value={text} onChange={setText} placeholder={PLACEHOLDER[kind]} disabled={busy}
         hint="요청 부서에서 받은 사전 시트를 Excel에서 머리글까지 복사해 붙여 넣으세요. 열 이름이 달라도 아래에서 고를 수 있습니다."
         shape={fresh ? preview : null} onShape={choice => look(choice)} />
-      <label className="std-field"><span>판 이름</span>
-        <input value={name} maxLength={80} placeholder="예: 받은 날짜나 판 번호" onChange={event => setName(event.target.value)} /></label>
+      <div className="std-fields">
+        <label className="std-field"><span>판 이름</span>
+          <input value={name} maxLength={80} placeholder="예: 받은 날짜나 판 번호" onChange={event => setName(event.target.value)} /></label>
+        <label className="std-field"><span>저장하는 사람</span>
+          <input value={by} maxLength={40} placeholder="이름" onChange={event => setBy(event.target.value)}
+            data-tip="사전 정보에 함께 남습니다. 이 브라우저에 기억합니다." /></label>
+      </div>
       {preview && <div className={'std-preview' + (fresh ? '' : ' is-stale')} aria-label="읽어 본 결과">
         <div className="std-preview-head">
           <b>항목 {preview.count.toLocaleString()}개</b>
@@ -102,7 +114,7 @@ function ImportDialog({ kind, label, current, onClose, onSaved }: {
 }
 
 export default function StandardsDictionary({ active, onNavigate }: { active: boolean; onNavigate: (route: WorkspaceRoute) => void }) {
-  const [state, setState] = useState<DictionaryState | null>(null);
+  const { state, setState, error: loadError, reload } = useDictionary(active);
   const [error, setError] = useState('');
   const [kind, setKind] = useState<Kind>('words');
   const [importing, setImporting] = useState(false);
@@ -112,13 +124,6 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
   const [issuesOpen, setIssuesOpen] = useState(false);
   const summary = state?.[kind] ?? null;
   const label = state?.labels[kind] ?? (kind === 'words' ? '표준 단어 사전' : '표준 용어 사전');
-
-  useEffect(() => {
-    if (!active) return;
-    let live = true;
-    getDictionary().then(next => { if (live) { setState(next); setError(''); } }, (e: Error) => { if (live) setError(e.message); });
-    return () => { live = false; };
-  }, [active]);
 
   useEffect(() => {
     if (!summary) { setList(null); return; }
@@ -132,7 +137,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
   const changeKind = (next: Kind) => { setKind(next); setQuery(''); setLimit(PAGE); setIssuesOpen(false); };
 
   return <div className="std-page">
-    {error && <p className="std-error" role="alert">{error}</p>}
+    {(loadError || error) && <p className="std-error" role="alert">{loadError || error}</p>}
     <DictionaryStrip state={state} onNavigate={onNavigate} link={false} />
     <section className="panel std-dictionary" aria-label={label}>
       <div className="std-dict-head">
@@ -141,7 +146,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
           <b>{summary.count.toLocaleString()}개</b>
           {summary.label && <span>{summary.label}</span>}
           <span data-tip="같은 사전을 넣은 PC끼리 같은 값이 나옵니다">판 <code>{summary.fingerprint}</code></span>
-          {summary.saved_at && <span>{savedAt(summary.saved_at)} 저장</span>}
+          {summary.saved_at && <span>{[summary.saved_by, `${savedAt(summary.saved_at)} 저장`].filter(Boolean).join(' · ')}</span>}
         </> : <span>아직 넣지 않았습니다</span>}</div>
         {summary && <a className="button-secondary" href={dictionaryXlsx(kind)} download data-tip="사전 전체와 사전 자체 점검을 시트로 나눠 담습니다">
           <FileSpreadsheet size={15} aria-hidden="true" />Excel 내려받기</a>}
@@ -174,6 +179,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
       </>}
     </section>
     {importing && <ImportDialog kind={kind} label={label} current={summary} onClose={() => setImporting(false)}
-      onSaved={saved => { setImporting(false); setState(prev => prev ? { ...prev, [kind]: saved } : prev); setLimit(PAGE); setQuery(''); }} />}
+      onSaved={saved => { setImporting(false); setState(prev => prev ? { ...prev, [kind]: saved } : prev); setLimit(PAGE); setQuery(''); }}
+      onConflict={() => { reload(); }} />}
   </div>;
 }

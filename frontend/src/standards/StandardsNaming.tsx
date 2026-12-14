@@ -1,11 +1,11 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { ClipboardCopy, FileSpreadsheet, LoaderCircle, Play, SpellCheck } from 'lucide-react';
 import { Segmented } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
-import { abbreviate, downloadXlsx, getDictionary, interpret, stamp, toTsv } from './api';
-import type { ColumnResult, ColumnRow, ColumnStatus, DictionaryState, NameResult, NameRow, XlsxSheet } from './api';
-import { copyText, DictionaryStrip, PasteBox, Pieces } from './shared';
+import { abbreviate, downloadXlsx, interpret, stamp, toTsv } from './api';
+import type { ColumnResult, ColumnRow, ColumnStatus, NameResult, NameRow, XlsxSheet } from './api';
+import { copyText, DictionaryStrip, PasteBox, Pieces, useDictionary } from './shared';
 import type { ShapeChoice } from './shared';
 import './standards.css';
 
@@ -168,8 +168,7 @@ function ColumnTable({ result, filter, shown }: { result: ColumnResult; filter: 
 }
 
 export default function StandardsNaming({ active, onNavigate }: { active: boolean; onNavigate: (route: WorkspaceRoute) => void }) {
-  const [dictionary, setDictionary] = useState<DictionaryState | null>(null);
-  const [loadError, setLoadError] = useState('');
+  const { state: dictionary, error: loadError } = useDictionary(active);
   const [mode, setMode] = useState<Mode>('abbreviate');
   const [texts, setTexts] = useState<Record<Mode, string>>({ abbreviate: '', interpret: '' });
   const [ran, setRan] = useState<Record<Mode, string | null>>({ abbreviate: null, interpret: null });
@@ -183,16 +182,12 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
   const [picks, setPicks] = useState<Record<number, number>>({});
   const [copied, setCopied] = useState('');
 
-  useEffect(() => {
-    if (!active) return;
-    let live = true;
-    getDictionary().then(state => { if (live) { setDictionary(state); setLoadError(''); } }, (e: Error) => { if (live) setLoadError(e.message); });
-    return () => { live = false; };
-  }, [active]);
-
   const ready = !!dictionary?.words;
   const result = mode === 'abbreviate' ? names : columns;
   const stale = result && ran[mode] !== null && ran[mode] !== texts[mode];
+  const usedWords = result?.dictionary.words ?? null;
+  const nowWords = dictionary?.words?.fingerprint ?? null;
+  const outdated = !!(result && dictionary && usedWords !== nowWords);
 
   async function run(choice?: ShapeChoice, source: 'paste' | 'terms' = 'paste') {
     const length = Number(maxLength);
@@ -326,6 +321,7 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
       </div>
       {copied && <p className="std-note" role="status">{copied}</p>}
       {stale && <p className="std-note is-warn" role="status">붙여 넣은 글이 바뀌었습니다. 다시 실행하면 결과가 바뀝니다.</p>}
+      {outdated && <p className="std-note is-warn" role="status">이 결과를 만든 뒤 단어 사전이 바뀌었습니다(판 {usedWords ?? '없음'} → {nowWords ?? '없음'}). 다시 실행해 주세요.</p>}
       {mode === 'abbreviate' && names && ran.abbreviate === null && <p className="std-note">저장한 표준 용어 사전 {total.toLocaleString()}개를 검사했습니다. 기존 약어는 용어 사전의 영문약어명입니다.</p>}
       {mode === 'abbreviate' && names
         ? <NameTable result={names} picks={picks} onPick={(line, index) => setPicks(prev => ({ ...prev, [line]: index }))} filter={filter} shown={shown} />

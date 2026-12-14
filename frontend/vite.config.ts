@@ -8,6 +8,8 @@ const webstorage = process.allowedNodeEnvironmentFlags.has('--no-experimental-we
 // 테스트는 화면 CSS를 적용하지 않는다. 원문(?raw)으로 읽는 규칙 검사만 CSS를 받는다.
 export default defineConfig({
   plugins: [react(), edgeEvidence()],
+  // 콘솔(index.html)과 데이터 표준 공유 서버(standards.html) 두 화면을 함께 빌드한다.
+  build: { rolldownOptions: { input: { index: fileURLToPath(new URL('./index.html', import.meta.url)), standards: fileURLToPath(new URL('./standards.html', import.meta.url)) } } },
   server: {
     fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../samples/', import.meta.url))] },
     proxy: { '/api': 'http://127.0.0.1:8000' },

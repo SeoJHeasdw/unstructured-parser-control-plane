@@ -1,4 +1,9 @@
 /* 데이터 표준 화면. 공통 토큰(ui.css)만 쓴다. */
+.std-shell { --sidebar-width: 0px; }
+.std-brand { display: inline-flex; align-items: center; gap: 9px; color: var(--ink-1); font-size: var(--type-section); letter-spacing: -.32px; }
+.std-shared { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; padding: 5px 9px; border-radius: var(--r-1);
+  border: 1px solid #cbe8da; background: var(--ok-soft); color: var(--ok); font-size: var(--type-meta); font-weight: 700; white-space: nowrap; }
+.std-shared i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .std-page { display: flex; flex-direction: column; gap: var(--section-gap); }
 .std-page code { font-family: ui-monospace, 'SFMono-Regular', Consolas, 'Malgun Gothic', monospace; font-size: 12.5px; color: var(--ink-1); }
 
@@ -119,6 +124,7 @@
 .std-issues.is-panel { max-height: 280px; overflow: auto; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--r-1); background: var(--surface-2); }
 
 .std-import { display: flex; flex-direction: column; gap: 14px; }
+.std-fields { display: flex; flex-wrap: wrap; gap: 10px 24px; }
 .std-field { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: var(--fs-sm); font-weight: 600; }
 .std-field input { flex: 1; max-width: 320px; }
 .std-preview { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--rule); }

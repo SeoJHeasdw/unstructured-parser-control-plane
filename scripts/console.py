@@ -12,6 +12,7 @@ setup  backend/.venv, Python 패키지, 화면 빌드, .env, 자체 점검. 네�
        기록이 없거나 지금 소스와 다른 빌드는 다시 빌드한다.
        소스 폴더에 이번 버전에 없는 낡은 파일(덮어쓰기 복사로 남은 것)이 있으면 마지막 요약에 알린다. 지우지는 않는다.
 run    그 기록들과 지금 코드가 맞는지만 확인하고 서버를 띄운다. 설치하지 않고 네트워크도 쓰지 않는다.
+       --standards 는 데이터 표준만 같은 망에 여는 서버(standards_server.py, 기본 8800)를 띄운다.
 manifest  (개발자용) 소스 폴더의 파일 목록(scripts/source-files.txt)을 git 기준으로 다시 쓴다. 파일을 더하거나 지우면 실행한다.
 reset  데이터 폴더의 문서·파싱 결과·검수 요청·에이전트 작업 이력을 지운다(RESET_ITEMS). 콘솔이 꺼져 있어야 하고,
        지울 목록을 보여 준 뒤 yes 를 받아야 지운다. 설치, .env, 모델 연결 설정(settings/), 원래 문서 폴더는 남긴다.
@@ -52,10 +53,12 @@ PYTHON_INSTALL = ("winget install --exact --id Python.Python.3.12 --architecture
                   else "Python 3.12 설치 (macOS 예: brew install python@3.12)")
 NODE_INSTALL = "winget install --exact --id OpenJS.NodeJS.LTS" if WINDOWS else "Node.js 22 LTS 설치"
 # 화면 빌드 결과(frontend/dist)를 바꾸는 입력(과 src 아래 전부). 바뀌면 run이 setup을 다시 하라고 알린다.
-FRONTEND_INPUTS = ("package.json", "package-lock.json", "index.html", "vite.config.ts", "tsconfig.json")
+FRONTEND_INPUTS = ("package.json", "package-lock.json", "index.html", "standards.html", "vite.config.ts", "tsconfig.json")
 # frontend/dist 안의 빌드 기록. 오프라인 ZIP에도 들어간다(숨김 파일이면 ZIP에서 빠지므로 점으로 시작하지 않는다).
 BUILD_STAMP = "docops-build.json"
 CONSOLE_PORTS = range(8000, 8020)
+# 데이터 표준 서버(backend/standards_server.py의 LOCK)가 켜져 있는 동안 데이터 폴더에서 잡는 잠금 파일.
+STANDARDS_LOCK = "standards-server.lock"
 RUNTIME_HEADER = "x-docops-runtime"
 PROBE = """\
 import importlib.metadata
@@ -323,8 +326,8 @@ def ensure_python(full, offline):
 
 # ---------------------------------------------------------------- 화면(frontend)
 
-def frontend_ready(path):
-    index = path / "index.html"
+def frontend_ready(path, page="index.html"):
+    index = path / page
     if not index.is_file():
         return False
     assets = re.findall(r"""(?:src|href)=["']/assets/([^'"]+)["']""", index.read_text(encoding="utf-8"))
@@ -503,9 +506,9 @@ def lock_held(path):
 
 
 def data_folder_in_use():
-    """콘솔 서버가 데이터 폴더의 server.lock을 잡고 있으면 그 폴더. 포트와 상관없이 알 수 있다."""
+    """콘솔이나 데이터 표준 서버가 데이터 폴더의 잠금 파일을 잡고 있으면 그 폴더. 포트와 상관없이 알 수 있다."""
     folder = runtime_folder()
-    return folder if lock_held(folder / "server.lock") else None
+    return folder if any(lock_held(folder / name) for name in ("server.lock", STANDARDS_LOCK)) else None
 
 
 def running_console():
@@ -546,7 +549,7 @@ def setup(args):
     folder, port = data_folder_in_use(), running_console()
     if folder or port:
         where = f"http://127.0.0.1:{port}/" if port else f"데이터 폴더 {folder}"
-        raise SetupError(f"콘솔이 실행 중입니다({where}). 실행 창에서 Ctrl+C로 끈 뒤 다시 실행하세요.")
+        raise SetupError(f"콘솔이나 데이터 표준 서버가 실행 중입니다({where}). 실행 창에서 Ctrl+C로 끈 뒤 다시 실행하세요.")
     stale = stale_sources() or []
     say("1/3 Python 환경")
     python = ensure_python(full, args.offline)
@@ -601,7 +604,7 @@ def summary(full, warnings, stale=()):
 
 # ---------------------------------------------------------------- run
 
-def check_ready():
+def check_ready(standards=False):
     """setup 기록과 지금 코드가 맞는지 본다. 맞으면 전체 모드 여부를 돌려준다."""
     state = read_state()
     if not venv_python().is_file() or not state:
@@ -622,11 +625,13 @@ def check_ready():
             raise SetupError(f"{stale_reason(None)} {again}")
         if drift:
             raise SetupError(f"화면 코드가 바뀌었습니다(코드 업데이트: {changed_files(drift)}). {again}")
+    if standards and not frontend_ready(Path(custom).resolve() if custom else FRONTEND / "dist", "standards.html"):
+        raise SetupError(f"화면 빌드에 데이터 표준 화면(standards.html)이 없습니다. {again}")
     return full
 
 
 def start(args):
-    full = check_ready()
+    full = check_ready(standards=args.standards)
     say("모드: " + ("전체 (Docling)" if full else "lite (Docling 없음: TXT·CSV·MD·LOG만)"), "run")
     stale = stale_sources()
     if stale:
@@ -635,8 +640,8 @@ def start(args):
     if stamp and stamp.get("built_at"):
         # 고객사에서 어떤 화면이 떴는지 바로 대조할 수 있게 빌드 시각을 보여 준다.
         say(f"화면 빌드: {stamp['built_at']}", "run")
-    process = subprocess.Popen([str(venv_python()), "launch_local.py", str(args.port), "0" if args.no_browser else "1"],
-                               cwd=BACKEND)
+    entry = "standards_server.py" if args.standards else "launch_local.py"
+    process = subprocess.Popen([str(venv_python()), entry, str(args.port), "0" if args.no_browser else "1"], cwd=BACKEND)
     try:
         return process.wait()
     except KeyboardInterrupt:
@@ -841,15 +846,20 @@ def parse_args(argv=None):
     setup_parser.add_argument("--models", metavar="ZIP", help="PDF 모델을 받지 않고 이 ZIP(또는 폴더)에서 검증해 설치. "
                               "huggingface.co가 막힌 PC용. ZIP은 다른 PC에서 prepare-offline.py --models-only 로 만든다")
     run_parser = commands.add_parser("run", help="서버 실행 (설치하지 않음)")
-    run_parser.add_argument("port", nargs="?", type=int, default=8000, help="시작 포트 (기본 8000, 쓰고 있으면 다음 빈 포트)")
+    run_parser.add_argument("port", nargs="?", type=int, help="시작 포트 (기본 8000, 쓰고 있으면 다음 빈 포트. --standards는 기본 8800, 그 번호만)")
     run_parser.add_argument("--no-browser", action="store_true", help="브라우저를 열지 않음")
+    run_parser.add_argument("--standards", action="store_true",
+                            help="데이터 표준만 같은 망에 여는 서버. 다른 PC는 브라우저로 이 PC 주소에 접속한다(문서 처리는 열지 않음)")
     commands.add_parser("manifest", help="(개발자용) 소스 폴더의 파일 목록을 git 기준으로 다시 씀")
     reset_parser = commands.add_parser("reset", help="문서·파싱 결과·검수 요청·에이전트 작업 이력 지우기 "
                                        "(설치·.env·모델 연결 설정·원래 문서 폴더는 남김)")
     reset_parser.add_argument("--yes", action="store_true", help="지울 목록을 보여 준 뒤 묻지 않고 지움")
     args = parser.parse_args(argv)
-    if args.command == "run" and not 1 <= args.port <= 65535:
-        parser.error("포트는 1~65535 사이여야 합니다.")
+    if args.command == "run":
+        if args.port is None:
+            args.port = 8800 if args.standards else 8000
+        if not 1 <= args.port <= 65535:
+            parser.error("포트는 1~65535 사이여야 합니다.")
     return args
 
 

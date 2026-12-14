@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field as Body
 
 from app.standards import naming
 from app.standards.dictionary import ISSUES, KINDS, to_dict
-from app.standards.store import StandardsStore, summary
+from app.standards.store import Busy, Conflict, StandardsStore, saved_at_text, summary
 from app.standards.table import Field, TableError, read_pasted
 from app.standards.xlsx import workbook
 
@@ -31,6 +31,9 @@ class Pasted(BaseModel):
 
 class SaveDictionary(Pasted):
     label: str = Body("", max_length=80)
+    saved_by: str = Body("", max_length=40)
+    base: str | None = None
+    """화면이 보고 있던 지금 판의 지문(없으면 null). 주면 그 판일 때만 바꾼다."""
 
 
 class Sheet(BaseModel):
@@ -112,7 +115,17 @@ def save(request: Request, kind: str, body: SaveDictionary):
     items, issues = build(pasted)
     if not items:
         raise HTTPException(422, "저장할 항목이 없습니다. 이름 열을 확인해 주세요.")
-    return _store(request).save(kind, items, issues, headers=pasted.headers, columns=pasted.columns, label=body.label.strip())
+    checked = {"base": body.base} if "base" in body.model_fields_set else {}
+    try:
+        return _store(request).save(kind, items, issues, headers=pasted.headers, columns=pasted.columns, label=body.label.strip(),
+                                    saved_by=body.saved_by.strip(), saved_from=request.client.host if request.client else "", **checked)
+    except Conflict as exc:
+        current = exc.current or {}
+        who = ", ".join(part for part in (current.get("saved_by"), saved_at_text(current.get("saved_at"))) if part)
+        raise HTTPException(409, f"다른 사람이 먼저 {KIND_LABELS[kind]}을 바꿨습니다(판 {current.get('fingerprint') or '없음'}"
+                                 f"{', ' + who if who else ''}). 화면을 새로 읽은 뒤 다시 저장해 주세요.")
+    except Busy:
+        raise HTTPException(503, "다른 저장이 아직 끝나지 않았습니다. 잠시 뒤 다시 저장해 주세요.")
 
 
 def _versions(store: StandardsStore) -> dict:
