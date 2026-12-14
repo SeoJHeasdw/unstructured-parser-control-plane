@@ -12,8 +12,8 @@ export type DictionaryState = Record<Kind, DictionarySummary | null> & {
   fields: Record<Kind, FieldDef[]>; labels: Record<Kind, string>; issue_labels: Record<string, string>;
 };
 export type Entry = {
-  name: string; abbr: string; line: number;
-  english?: string; synonyms?: string[]; forbidden?: string[]; domain?: string; description?: string;
+  name: string; abbr: string; line: number; id?: string;
+  english?: string; synonyms?: string[]; forbidden?: string[]; domain?: string; description?: string; words?: string;
 };
 export type Preview = Shape & DictionarySummary & { sample: Entry[] };
 export type Piece = { text: string; kind: 'word' | 'synonym' | 'forbidden' | 'digits' | 'unknown'; name: string; abbr: string };
@@ -34,6 +34,19 @@ export type ColumnStatus = 'term' | 'words' | 'partial' | 'unknown' | 'ambiguous
 export type ColumnRow = { line: number; column: string; normalized: string; pieces: Piece[]; candidates: Candidate[]; codes: string[]; status: ColumnStatus };
 export type ColumnResult = Shape & { rows: ColumnRow[]; counts: Record<string, number>; code_labels: Record<string, string>; dictionary: Versions };
 export type PasteRequest = { text: string; has_header?: boolean | null; columns?: Columns | null };
+export type FillKey = 'words' | 'length' | 'word_ids' | 'word_definitions';
+/** 용어 사전 한 줄의 점검. fill은 비어 있던 칸에 채울 값(단어를 확정한 줄만). */
+export type TermRow = {
+  line: number; name: string; standard_name: string; words_given: string; pieces: Piece[]; words: string; length_given: string; length: number;
+  abbr_given: string; abbr: string; abbr_diff: { word: string; given: string; expected: string }[]; english_given: string; english: string;
+  word_ids: string; word_definitions: string; fill: Partial<Record<FillKey, string | number>>; codes: string[]; notes: string[];
+  status: 'ok' | 'person' | 'warn' | 'empty';
+};
+export type TermResult = Shape & {
+  rows: TermRow[]; counts: Record<string, number>; new_words: NewWord[]; code_labels: Record<string, string>;
+  needs_person: string[]; warnings: string[]; fills: FillKey[]; max_length: number; dictionary: Versions;
+};
+export type TermRequest = PasteRequest & { max_length?: number };
 
 export class RequestError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -70,6 +83,7 @@ export function rememberName(name: string) {
 }
 export const abbreviate = (request: PasteRequest & { source?: 'paste' | 'terms'; max_length?: number }) => send<NameResult>('/api/standards/abbreviate', json('POST', request));
 export const interpret = (request: PasteRequest) => send<ColumnResult>('/api/standards/interpret', json('POST', request));
+export const checkTerms = (request: TermRequest) => send<TermResult>('/api/standards/terms/check', json('POST', request));
 
 export type XlsxSheet = { name: string; headers: string[]; rows: (string | number | null)[][] };
 
@@ -84,9 +98,8 @@ export function saveBlob(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** 화면의 표를 서버에서 xlsx로 만들어 내려받는다. 서버는 저장하지 않는다. */
-export async function downloadXlsx(filename: string, sheets: XlsxSheet[]) {
-  const response = await fetch('/api/standards/xlsx', json('POST', { filename, sheets })).catch(() => null);
+async function postXlsx(url: string, payload: unknown, filename: string) {
+  const response = await fetch(url, json('POST', payload)).catch(() => null);
   if (!response) throw new Error('로컬 서버에 연결하지 못했습니다.');
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { detail?: unknown } | null;
@@ -94,6 +107,12 @@ export async function downloadXlsx(filename: string, sheets: XlsxSheet[]) {
   }
   saveBlob(await response.blob(), filename);
 }
+
+/** 화면의 표를 서버에서 xlsx로 만들어 내려받는다. 서버는 저장하지 않는다. */
+export const downloadXlsx = (filename: string, sheets: XlsxSheet[]) => postXlsx('/api/standards/xlsx', { filename, sheets }, filename);
+/** 붙여 넣은 용어 사전 시트에 빈 칸만 채우고 점검 열을 더한 xlsx. 서버가 같은 글을 다시 점검해 만든다. */
+export const downloadTermCheck = (filename: string, request: TermRequest) =>
+  postXlsx('/api/standards/terms/check/xlsx', { ...request, filename }, filename);
 
 export const dictionaryXlsx = (kind: Kind) => `/api/standards/dictionary/${kind}/xlsx`;
 

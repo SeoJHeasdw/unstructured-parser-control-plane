@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { BookA } from 'lucide-react';
+import { BookA, ClipboardCopy, FileSpreadsheet } from 'lucide-react';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import { getDictionary, savedAt } from './api';
-import type { Columns, DictionaryState, Kind, Piece, Shape } from './api';
+import type { Columns, DictionaryState, Kind, NewWord, Piece, Shape } from './api';
 
 export type ShapeChoice = { has_header: boolean | null; columns: Columns | null };
 
@@ -113,4 +113,48 @@ export async function copyText(text: string) {
     area.remove();
     return done;
   }
+}
+
+/** 이 화면을 쓰는 순서. 처음 보는 사람이 무엇을 붙여 넣고 무엇을 받는지 한눈에 보게 한다. */
+export function Guide({ steps, label = '쓰는 순서' }: { steps: ReactNode[]; label?: string }) {
+  return <ol className="std-guide" aria-label={label}>{steps.map((step, index) =>
+    <li key={index}><b aria-hidden="true">{index + 1}</b><span>{step}</span></li>)}</ol>;
+}
+
+export const newWordHeaders = (example: string) => ['사전에 없는 말', '나온 줄 수', example, '나온 줄'];
+export function newWordRows(words: NewWord[]): (string | number)[][] {
+  return words.map(word => [word.text, word.count, word.names.join(', '), word.lines.join(', ') + (word.count > word.lines.length ? ' …' : '')]);
+}
+
+/** 단어 사전에 없는 말. 사전에 없는 말이 이어지면 경계를 알 수 없어 한 후보다. */
+export function NewWords({ words, example, onCopy, onDownload }: { words: NewWord[]; example: string; onCopy: () => void; onDownload: () => void }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? words : words.slice(0, 8);
+  return <section className="panel std-newwords" aria-label="신규 단어 후보">
+    <div className="std-newwords-head">
+      <div><h2>신규 단어 후보 <b>{words.length.toLocaleString()}</b></h2>
+        <p>표준 단어 사전에 없는 말입니다. 사전에 없는 말이 이어지면 경계를 알 수 없어 한 후보로 묶습니다. 신규 단어 신청에 쓰세요.</p></div>
+      <div className="std-copy">
+        <button type="button" className="button-secondary" onClick={onCopy}><ClipboardCopy size={15} aria-hidden="true" />후보 표 복사</button>
+        <button type="button" className="button-secondary" onClick={onDownload}><FileSpreadsheet size={15} aria-hidden="true" />후보 Excel</button>
+      </div>
+    </div>
+    <div className="std-table-wrap"><table className="std-table is-compact">
+      <thead><tr>{newWordHeaders(example).map(header => <th key={header} scope="col">{header}</th>)}</tr></thead>
+      <tbody>{shown.map(word => <tr key={word.text}>
+        <td><b className="std-unknown-word">{word.text}</b></td>
+        <td className="std-line">{word.count.toLocaleString()}</td>
+        <td className="std-wrap">{word.names.join(', ')}{word.count > word.names.length && <span className="std-blank"> 외</span>}</td>
+        <td className="std-line">{word.lines.slice(0, 10).join(', ')}{word.count > 10 && ' …'}</td>
+      </tr>)}</tbody>
+    </table></div>
+    {words.length > 8 && <div className="std-more"><button type="button" className="button-secondary" aria-expanded={all} onClick={() => setAll(!all)}>
+      {all ? '앞 8개만 보기' : `모두 보기 (${words.length.toLocaleString()})`}</button></div>}
+  </section>;
+}
+
+export function Chip({ active, onClick, label, count, kind }: { active: boolean; onClick: () => void; label: string; count: number; kind?: string }) {
+  return <button type="button" className={'std-chip' + (kind ? ` is-${kind}` : '') + (active ? ' is-on' : '')} aria-pressed={active} onClick={onClick}>
+    {label}<b>{count.toLocaleString()}</b>
+  </button>;
 }

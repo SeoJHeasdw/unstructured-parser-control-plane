@@ -43,8 +43,8 @@ def saved_at_text(value: str | None) -> str:
 
 
 def fingerprint(kind: str, entries: list[dict]) -> str:
-    """같은 사전인지 PC끼리 맞춰 볼 짧은 지문. 줄 번호는 빼고 내용만 본다."""
-    body = [{key: value for key, value in entry.items() if key != "line"} for entry in entries]
+    """같은 사전인지 PC끼리 맞춰 볼 짧은 지문. 줄 번호와 빈 값은 빼고 내용만 본다(읽는 열이 늘어도 같은 사전이면 같다)."""
+    body = [{key: value for key, value in entry.items() if key != "line" and value not in ("", [], None)} for entry in entries]
     digest = hashlib.sha256(json.dumps([kind, body], ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     return digest[:12]
 

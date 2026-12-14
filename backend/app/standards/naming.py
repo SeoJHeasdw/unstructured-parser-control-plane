@@ -138,7 +138,7 @@ def segment(text: str, table: dict[str, list[tuple[Word, str]]], longest: int) -
     return out
 
 
-def _combine(chunks: list[list[tuple[Piece, ...]]]) -> list[tuple[Piece, ...]]:
+def combine(chunks: list[list[tuple[Piece, ...]]]) -> list[tuple[Piece, ...]]:
     return [sum(choice, ()) for choice in islice(product(*chunks), MAX_OPTIONS)]
 
 
@@ -157,7 +157,7 @@ def standard_name(pieces: tuple[Piece, ...]) -> str:
     return "".join(piece.word.name if piece.word else piece.text for piece in pieces)
 
 
-def _split_name(name: str) -> list[str]:
+def split_name(name: str) -> list[str]:
     return [chunk for chunk in re.split(r"[\s_]+", unicodedata.normalize("NFC", name).upper()) if chunk]
 
 
@@ -173,11 +173,11 @@ def abbreviate_one(name: str, lexicon: Lexicon, *, given: str = "", max_length: 
         row["term"] = {"name": term.name, "abbr": term.abbr, "domain": term.domain}
         if not row["given"] and term.abbr:
             row["given"], row["given_source"] = term.abbr, "terms"
-    chunks = _split_name(row["name"])
+    chunks = split_name(row["name"])
     if not chunks:
         row["codes"] = ["empty"]
         return row
-    options = _combine([segment(chunk, lexicon.names, lexicon.longest_name) for chunk in chunks])
+    options = combine([segment(chunk, lexicon.names, lexicon.longest_name) for chunk in chunks])
     distinct: dict[str, tuple[Piece, ...]] = {}
     for option in options:
         distinct.setdefault(join_abbr(option) or repr(_identity(option)), option)
@@ -257,7 +257,7 @@ def interpret_one(column: str, lexicon: Lexicon) -> dict:
     if not tokens:
         return row
     per_token = [segment(token, lexicon.abbrs, lexicon.longest_abbr) for token in tokens]
-    options = _combine(per_token)
+    options = combine(per_token)
     chosen = options[0]
     row["pieces"] = [piece.to_dict() for piece in chosen]
     codes = []

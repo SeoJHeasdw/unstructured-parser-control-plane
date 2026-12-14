@@ -40,6 +40,7 @@
 | `POST /api/standards/abbreviate` (2026-12-14) | `{text, has_header?, columns?, max_length?(1~128, 기본 30), source?: paste\|terms}`. 한글명마다 단어 분해와 영문 약어. `terms`면 저장한 용어 사전 전체 | `200` `{headers, has_header, columns, fields, rows, counts, new_words, max_length, code_labels, needs_person, warnings, dictionary}` | `409` 단어 사전 없음(또는 `terms`인데 용어 사전 없음), `422` 표 오류 |
 | `POST /api/standards/xlsx` (2026-12-14) | `{filename?, sheets:[{name, headers, rows}]}`(시트 1~10개, 행 합계 20만까지). 화면이 만든 표를 xlsx로 돌려준다. 저장하지 않는다 | `200` xlsx(`Content-Disposition`의 `filename*`) | `422` 시트 없음·행 초과 |
 | `GET /api/standards/dictionary/{kind}/xlsx` (2026-12-14) | 저장한 사전 전체(줄·이름·약어 등)와 사전 자체 점검 시트 | `200` xlsx | `404` 모르는 사전·저장한 사전 없음 |
+| `POST /api/standards/terms/check`, `POST /api/standards/terms/check/xlsx` (2026-12-14) | `{text, has_header?, columns?, max_length?(1~128, 기본 30), filename?}`. 붙여 넣은 용어 사전 시트를 단어 사전과 맞춰 본다(§15 '용어 사전 점검'). `xlsx`는 같은 글을 다시 점검해 붙여 넣은 시트에 빈 칸만 채우고 점검 열을 더한 통합문서(신규 단어 후보 시트 포함) | `200` `{headers, has_header, columns, fields, rows, counts, new_words, code_labels, needs_person, warnings, fills, max_length, dictionary}` / xlsx | `409` 단어 사전 없음, `422` 표 오류 |
 | `POST /api/standards/interpret` (2026-12-14) | `{text, has_header?, columns?}`. 컬럼명마다 약어 분해, 한글 후보, 표준 용어 | `200` `{headers, has_header, columns, fields, rows, counts, code_labels, dictionary}` | `409` 단어 사전 없음, `422` 표 오류 |
 | `GET /api/search/status` (2026-12-11) | 색인 상태 `{documents, failed, chunks, pending, engine, indexing:{state, total, done, failed}}`. `documents`는 청크 묶음이 있는 문서, `pending`은 지금 전략으로 아직 나누지 않은 최신 성공 실행 | `200` | — |
 | `POST /api/search/evaluate` (2026-12-11) | 임베딩 평가의 평가 질문(`runtime/retrieval/questions.json`)으로 키워드 검색을 잰다. 외부 호출 없음. `{total, questions:[{id, question, doc_id, answer, kind, doc, span, phrase_found, top}], skipped:{no_document, not_indexed}, span_questions, phrase_missing, doc, span, by_kind}`. `doc`·`span`은 임베딩 평가와 같은 지표(Hit@1·3·5·10, MRR@10, nDCG@10, 질문별은 `rank` 포함) | `200` | `409` 저장된 질문을 읽을 수 없음 |
@@ -604,19 +605,19 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 - `runtime/standards/words.json`, `terms.json`(`schema: 1`). 요약 필드와 `entries`를 둔다. 넣을 때마다 통째로 바꾸고 이전 판은 남기지 않는다. `reset`은 지우지 않는다.
 - `saved_by`는 화면에서 적은 저장하는 사람(로그인 아님), `saved_from`은 요청을 보낸 주소다. 쓰기는 `runtime/standards/save.lock`을 잡고 하나씩 한다(콘솔과 표준 서버가 함께 켜져 있어도). 판 확인(`base`)은 이 잠금 안에서 한다.
-- `fingerprint`: 줄 번호를 뺀 항목 내용의 SHA-256 앞 12자리. 같은 사전을 넣은 PC끼리 같다.
+- `fingerprint`: 줄 번호와 빈 값을 뺀 항목 내용의 SHA-256 앞 12자리. 같은 사전을 넣은 PC끼리 같고, 읽는 열이 늘어도 그 열이 비어 있으면 같다.
 - `issues`는 앞 500건, `issue_counts`는 전체 건수다.
 
 ### 붙여 넣은 표
 
 - 탭이 있으면 TSV, 없으면 줄마다 쉼표 수가 같을 때만 CSV, 그 밖에는 한 줄에 한 칸이다. Excel이 큰따옴표로 감싼 칸(칸 안 줄바꿈·탭)은 한 칸이다. 한 번에 2천만 자·10만 행까지.
-- 머리글은 별칭과 같은 칸을 먼저, 별칭을 품은 칸(`한글 용어명(논리)`)을 다음에 본다. 첫 줄의 어떤 칸이라도 맞으면 머리글로 본다. 필수 열을 못 찾으면 남은 첫 열을 쓴다. `has_header`·`columns`를 주면 그대로 쓴다(`columns`는 `{필드: 열 번호|null}`).
+- 머리글은 모든 필드에서 별칭과 같은 칸을 먼저 잡고, 남은 필드만 별칭을 품은 칸(`한글 용어명(논리)`)을 본다. 비교할 때 띄어쓰기·밑줄·괄호·대소문자는 무시한다(`구성_단어_ID` = `구성 단어 ID`). 첫 줄의 어떤 칸이라도 맞으면 머리글로 본다. 필수 열을 못 찾으면 남은 첫 열을 쓴다. `has_header`·`columns`를 주면 그대로 쓴다(`columns`는 `{필드: 열 번호|null}`).
 - 결과 `rows`는 머리글 다음 줄부터 붙여 넣은 순서다. 빈 줄도 남기고(`codes: ["empty"]`, `status: "empty"`), `line`은 붙여 넣은 글의 줄 번호다.
 
 | 사전 | 필드(별칭 예) | 자체 점검 `issues[].code` |
 |---|---|---|
-| `words` | `name` 표준단어명(필수), `abbr` 영문약어명, `english` 영문명, `synonyms` 이음동의어, `forbidden` 금칙어(쉼표·세미콜론으로 여럿) | `missing_name`, `missing_abbr`, `abbr_format`(영문 대문자·숫자), `duplicate_name`(첫 줄을 씀), `repeated`, `shared_abbr`, `alias_is_word` |
-| `terms` | `name` 표준용어명(필수), `abbr` 용어영문약어명, `domain` 도메인명, `description` 설명 | `missing_name`, `missing_abbr`, `abbr_format`(밑줄 허용), `duplicate_name`, `repeated` |
+| `words` | `name` 표준단어명(필수), `abbr` 영문약어명, `english` 영문명, `synonyms` 이음동의어, `forbidden` 금칙어(쉼표·세미콜론으로 여럿), `id` 단어 ID, `description` 단어 정의 | `missing_name`, `missing_abbr`, `abbr_format`(영문 대문자·숫자), `duplicate_name`(첫 줄을 씀), `repeated`, `shared_abbr`, `alias_is_word` |
+| `terms` | `name` 표준용어명(필수, 별칭 `용어` 등), `abbr` 용어영문약어명(별칭 `약어` 등), `words` 단어 조합(`고객+번호`), `english` 영문명, `domain` 도메인명, `description` 설명, `id` 용어 ID | `missing_name`, `missing_abbr`, `abbr_format`(밑줄 허용), `duplicate_name`, `repeated` |
 
 ### 한글명 → 영문 약어 (`abbreviate`)
 
@@ -625,6 +626,16 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - `codes`: 사람 확인 `unknown_word`(약어 비움)·`ambiguous`·`no_abbr`, 주의 `forbidden`·`differs`·`duplicate`(이음동의어를 바꾼 한글명이 다른데 약어가 같음)·`too_long`, 안내 `synonym`. `counts`는 `total, ok, person, warn`과 코드별 수다.
 
 - `new_words`: 사전에 없는 조각(`kind: unknown`)을 모은 신규 단어 후보 `[{text, count, names(앞 5개), lines(앞 50개)}]`. `count`는 그 조각이 나온 줄 수이고, 많은 순·먼저 나온 순이다. 사전에 없는 말이 이어지면 한 조각이라 한 후보다.
+
+### 용어 사전 점검 (`terms/check`)
+
+- 필드는 `terms` 필드에 `length` 단어 수(LEN), `word_ids` 구성 단어 ID, `word_definitions` 구성 단어 정의를 더한 것이다. 머리글이 `ID·용어·단어 조합·LEN·유형·영문명·약어·용어 설명·…·구성 단어 ID·구성 단어 정의`인 시트는 고르지 않아도 모두 맞는다. 다른 열(유형·발생 빈도 등)은 읽지 않고 결과 시트에 그대로 남긴다.
+- 단어: `단어 조합`이 있으면 `+`로 나눈 칸마다, 없으면 용어를 띄어쓰기마다 단어 사전으로 나눈다(영문 약어와 같은 나누기). 한 칸이 여러 단어면 나누고 `split`(안내)을 단다.
+- 행: `{line, name, standard_name, words_given, pieces, words, length_given, length, abbr_given, abbr, abbr_diff:[{word, given, expected}], english_given, english, word_ids, word_definitions, fill, codes, notes, status: ok|person|warn|empty}`. `abbr`·`english`는 단어 약어·영문명을 이은 값, `word_ids`는 단어 ID를 `+`로 이은 값(모든 단어에 ID가 있을 때), `word_definitions`는 `단어: 정의` 줄들이다. `notes`는 사람이 읽는 점검 내용이다.
+- `codes`: 사람 확인 `missing_name`·`unknown_word`·`combo_mismatch`(단어 조합을 이은 것이 용어와 다름)·`ambiguous`·`no_abbr`, 주의 `abbr_differs`(약어 마디 수가 같으면 다른 마디를 `abbr_diff`로)·`length_differs`·`english_differs`(대소문자·띄어쓰기 무시)·`missing_abbr`(약어 열이 있는데 빈 칸)·`forbidden`·`duplicate_name`·`duplicate_abbr`·`too_long`, 안내 `synonym`·`split`. 중복은 이음동의어·금칙어를 표준단어로 바꾼 이름으로 비교한다.
+- 단어를 확정하지 못한 줄(사람 확인의 `unknown_word`·`ambiguous`·`combo_mismatch`)은 단어로 만든 약어·영문명·ID·정의를 비우고, 그 값과 비교하지 않으며, 채우지도 않는다.
+- `fill`: 단어를 확정한 줄에서 **비어 있는 칸만** 채울 값(`words`·`length`·`word_ids`·`word_definitions`). 붙여 넣은 값은 사전과 달라도 바꾸지 않고 `notes`에만 적는다. `counts.filled`는 채울 칸이 있는 줄 수다.
+- 결과 시트(`xlsx`): 붙여 넣은 시트의 열·줄 그대로(빈 줄 포함)에 `fill`을 넣고, 채울 열이 시트에 없으면 끝에 그 열을 더한다(채울 값이 하나도 없으면 더하지 않음). 그 뒤에 `점검 상태·점검 내용·사전으로 만든 약어·사전으로 만든 영문명`을 더한다. 앞자리 0이 없는 정수 칸은 숫자로, 나머지는 붙여 넣은 글 그대로 쓴다. 신규 단어 후보가 있으면 둘째 시트에 담는다.
 
 ### 컬럼명 → 한글 후보 (`interpret`)
 

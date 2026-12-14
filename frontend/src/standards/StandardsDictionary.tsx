@@ -1,23 +1,24 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ClipboardPaste, FileSpreadsheet, LoaderCircle, Search } from 'lucide-react';
 import { Modal, Segmented } from '../ui';
+import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import { dictionaryXlsx, getEntries, previewDictionary, rememberedName, rememberName, RequestError, saveDictionary, savedAt } from './api';
 import type { DictionarySummary, Entry, Kind, Preview } from './api';
-import { DictionaryStrip, PasteBox, useDictionary } from './shared';
+import { DictionaryStrip, Guide, PasteBox, useDictionary } from './shared';
 import type { ShapeChoice } from './shared';
 import './standards.css';
 
 const PAGE = 200;
 const COLUMNS: Record<Kind, { key: keyof Entry; label: string; code?: boolean }[]> = {
-  words: [{ key: 'name', label: '표준단어명' }, { key: 'abbr', label: '영문약어명', code: true }, { key: 'english', label: '영문명' },
-    { key: 'synonyms', label: '이음동의어' }, { key: 'forbidden', label: '금칙어' }],
-  terms: [{ key: 'name', label: '표준용어명' }, { key: 'abbr', label: '영문약어명', code: true }, { key: 'domain', label: '도메인명' },
-    { key: 'description', label: '설명' }],
+  words: [{ key: 'id', label: '단어 ID' }, { key: 'name', label: '표준단어명' }, { key: 'abbr', label: '영문약어명', code: true }, { key: 'english', label: '영문명' },
+    { key: 'synonyms', label: '이음동의어' }, { key: 'forbidden', label: '금칙어' }, { key: 'description', label: '단어 정의' }],
+  terms: [{ key: 'id', label: '용어 ID' }, { key: 'name', label: '표준용어명' }, { key: 'words', label: '단어 조합' }, { key: 'abbr', label: '영문약어명', code: true },
+    { key: 'english', label: '영문명' }, { key: 'domain', label: '도메인명' }, { key: 'description', label: '설명' }],
 };
 const PLACEHOLDER: Record<Kind, string> = {
-  words: '표준단어명\t영문약어명\t영문명\t이음동의어\t금칙어\n고객\tCUST\tCustomer\t손님\t\n번호\tNO\tNumber\t\t',
-  terms: '표준용어명\t용어영문약어명\t도메인명\t설명\n고객번호\tCUST_NO\t번호V20\t고객을 식별하는 번호',
+  words: '단어 ID\t표준단어명\t영문약어명\t영문명\t이음동의어\t금칙어\t단어 정의\nW01\t고객\tCUST\tCustomer\t손님\t\t상품을 사는 사람\nW02\t번호\tNO\tNumber\t\t\t차례를 나타내는 수',
+  terms: 'ID\t용어\t단어 조합\t영문명\t약어\t용어 설명\n1\t고객 번호\t고객+번호\tCustomer Number\tCUST_NO\t고객을 식별하는 번호',
 };
 
 function cell(entry: Entry, key: keyof Entry) {
@@ -26,11 +27,12 @@ function cell(entry: Entry, key: keyof Entry) {
 }
 
 function EntryTable({ kind, entries }: { kind: Kind; entries: Entry[] }) {
+  const columns = COLUMNS[kind].filter(column => column.key === 'name' || column.key === 'abbr' || entries.some(entry => cell(entry, column.key)));
   return <div className="std-table-wrap"><table className="std-table is-compact">
-    <thead><tr><th scope="col">줄</th>{COLUMNS[kind].map(column => <th key={column.key} scope="col">{column.label}</th>)}</tr></thead>
+    <thead><tr><th scope="col">줄</th>{columns.map(column => <th key={column.key} scope="col">{column.label}</th>)}</tr></thead>
     <tbody>{entries.map(entry => <tr key={`${entry.line}-${entry.name}`}>
       <td className="std-line">{entry.line}</td>
-      {COLUMNS[kind].map(column => <td key={column.key} className={column.key === 'description' ? 'std-wrap' : undefined}>
+      {columns.map(column => <td key={column.key} className={column.key === 'description' ? 'std-wrap' : undefined}>
         {cell(entry, column.key) ? column.code ? <code>{cell(entry, column.key)}</code> : cell(entry, column.key) : <span className="std-blank">—</span>}</td>)}
     </tr>)}</tbody>
   </table></div>;
@@ -139,6 +141,12 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
   return <div className="std-page">
     {(loadError || error) && <p className="std-error" role="alert">{loadError || error}</p>}
     <DictionaryStrip state={state} onNavigate={onNavigate} link={false} />
+    <Guide steps={[
+      <>요청 부서가 준 사전 시트를 Excel에서 <b>머리글까지</b> 복사합니다(시트를 누르고 Ctrl+A, Ctrl+C).</>,
+      <><b>{summary ? '붙여 넣어 바꾸기' : '붙여 넣어 넣기'}</b>에 붙여 넣고 <b>읽어 보기</b>로 열이 맞는지 본 뒤 저장합니다. 단어 사전과 용어 사전을 따로 넣습니다.</>,
+      <>넣은 사전으로 <WorkspaceLink className="text-button" to={{ page: 'termcheck' }} onNavigate={onNavigate}>용어 점검</WorkspaceLink>과{' '}
+        <WorkspaceLink className="text-button" to={{ page: 'naming' }} onNavigate={onNavigate}>영문 약어</WorkspaceLink>을 씁니다. 같은 서버에 접속한 사람은 모두 같은 사전을 봅니다.</>,
+    ]} />
     <section className="panel std-dictionary" aria-label={label}>
       <div className="std-dict-head">
         <Segmented label="사전" value={kind} onChange={changeKind} options={[{ id: 'words', label: '단어 사전' }, { id: 'terms', label: '용어 사전' }]} />
@@ -156,8 +164,8 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
       {!summary ? <div className="std-empty is-inline">
         <div><b>{label}이 없습니다.</b>
           <p>{kind === 'words'
-            ? '영문 약어는 단어 사전의 영문약어명을 이어 만듭니다. 표준단어명·영문약어명 열이 있으면 되고, 영문명·이음동의어·금칙어 열은 있으면 함께 씁니다.'
-            : '용어 사전은 기존 약어와 비교하고 컬럼명을 표준 용어로 찾을 때 씁니다. 표준용어명 열이 있으면 되고, 영문약어명·도메인명·설명은 있으면 함께 씁니다.'}</p></div>
+            ? '영문 약어는 단어 사전의 영문약어명을 이어 만듭니다. 표준단어명·영문약어명 열이 있으면 되고, 단어 ID·영문명·이음동의어·금칙어·단어 정의 열은 있으면 함께 씁니다(용어 점검이 구성 단어 ID·정의를 채울 때 씁니다).'
+            : '용어 사전은 기존 약어와 비교하고 컬럼명을 표준 용어로 찾을 때 씁니다. 표준용어명 열이 있으면 되고, 약어·단어 조합·영문명·도메인·설명은 있으면 함께 씁니다. 용어 사전 시트의 틀린 줄을 찾으려면 용어 점검을 씁니다.'}</p></div>
       </div> : <>
         <div className="std-dict-issues">
           <button type="button" className="std-disclose" aria-expanded={issuesOpen} disabled={!summary.issues.length} onClick={() => setIssuesOpen(!issuesOpen)}>

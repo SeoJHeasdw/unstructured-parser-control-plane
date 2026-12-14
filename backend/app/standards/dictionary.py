@@ -14,12 +14,17 @@ WORD_FIELDS = (
     Field("english", "영문명", ("영문명", "단어영문명", "영문풀네임", "영문full명", "영문")),
     Field("synonyms", "이음동의어", ("이음동의어", "동의어", "유사어")),
     Field("forbidden", "금칙어", ("금칙어", "사용금지어")),
+    Field("id", "단어 ID", ("단어ID", "단어번호", "ID")),
+    Field("description", "단어 정의", ("단어정의", "단어설명", "정의", "설명")),
 )
 TERM_FIELDS = (
     Field("name", "표준용어명", ("표준용어명", "용어명", "한글용어명", "용어", "한글명", "논리명", "속성명"), required=True),
-    Field("abbr", "영문약어명", ("용어영문약어명", "영문약어명", "영문약어", "컬럼명", "물리명", "약어명")),
+    Field("abbr", "영문약어명", ("용어영문약어명", "영문약어명", "영문약어", "컬럼명", "물리명", "약어명", "약어")),
+    Field("words", "단어 조합", ("단어조합", "단어구성", "용어구성")),
+    Field("english", "영문명", ("용어영문명", "영문명", "영문풀네임")),
     Field("domain", "도메인명", ("도메인명", "도메인")),
     Field("description", "설명", ("용어설명", "설명", "정의")),
+    Field("id", "용어 ID", ("용어ID", "용어번호", "ID")),
 )
 
 ISSUES = {
@@ -48,6 +53,8 @@ class Word:
     synonyms: tuple[str, ...] = ()
     forbidden: tuple[str, ...] = ()
     line: int = 0
+    id: str = ""
+    description: str = ""
 
 
 @dataclass(frozen=True)
@@ -57,6 +64,10 @@ class Term:
     domain: str = ""
     description: str = ""
     line: int = 0
+    words: str = ""
+    """단어 조합(고객+번호처럼 + 로 이은 표준단어)."""
+    english: str = ""
+    id: str = ""
 
 
 @dataclass(frozen=True)
@@ -99,7 +110,8 @@ def _read(pasted: Pasted, make, pattern: re.Pattern) -> tuple[list, list[Issue]]
 def build_words(pasted: Pasted) -> tuple[list[Word], list[Issue]]:
     def make(line: int, row: list[str]) -> Word:
         return Word(name=pasted.cell(row, "name"), abbr=pasted.cell(row, "abbr").upper(), english=pasted.cell(row, "english"),
-                    synonyms=_aliases(pasted.cell(row, "synonyms")), forbidden=_aliases(pasted.cell(row, "forbidden")), line=line)
+                    synonyms=_aliases(pasted.cell(row, "synonyms")), forbidden=_aliases(pasted.cell(row, "forbidden")), line=line,
+                    id=pasted.cell(row, "id"), description=pasted.cell(row, "description"))
     words, issues = _read(pasted, make, WORD_ABBR)
     by_abbr: dict[str, list[Word]] = defaultdict(list)
     for word in words:
@@ -120,7 +132,8 @@ def build_words(pasted: Pasted) -> tuple[list[Word], list[Issue]]:
 def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
     def make(line: int, row: list[str]) -> Term:
         return Term(name=pasted.cell(row, "name"), abbr=pasted.cell(row, "abbr").upper(), domain=pasted.cell(row, "domain"),
-                    description=pasted.cell(row, "description"), line=line)
+                    description=pasted.cell(row, "description"), line=line, words=pasted.cell(row, "words"),
+                    english=pasted.cell(row, "english"), id=pasted.cell(row, "id"))
     return _read(pasted, make, TERM_ABBR)
 
 

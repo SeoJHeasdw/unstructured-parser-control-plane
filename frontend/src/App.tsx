@@ -13,7 +13,7 @@ import type { ChunkTransfer, Preset } from './api/retrieval';
 import type { Page, WorkspaceRoute } from './navigation';
 
 /** 상단 경로의 묶음 이름을 누르면 갈 화면(묶음을 대표하는 화면이 있는 것만) */
-const GROUP_HOME: Readonly<Record<string, Page>> = { '문서': 'live', '검색': 'search', '데이터 표준': 'naming', '설정': 'models' };
+const GROUP_HOME: Readonly<Record<string, Page>> = { '문서': 'live', '검색': 'search', '데이터 표준': 'dictionary', '설정': 'models' };
 const ParserWorkspace = lazy(() => import('./ParserWorkspace'));
 const ChunkWorkspace = lazy(() => import('./ChunkWorkspace'));
 const ChunkBench = lazy(() => import('./ChunkBench'));
@@ -26,6 +26,7 @@ const ParseSettings = lazy(() => import('./ParseSettings'));
 const EdgeCases = lazy(() => import('./EdgeCases'));
 const StandardsNaming = lazy(() => import('./standards/StandardsNaming'));
 const StandardsDictionary = lazy(() => import('./standards/StandardsDictionary'));
+const StandardsTerms = lazy(() => import('./standards/StandardsTerms'));
 
 /** 둥근 막대가 사이드바, 화살표가 누를 때 갈 방향이다(움직임은 shell.css). */
 function SidebarGlyph() {
@@ -41,8 +42,9 @@ const pageDescriptions: Partial<Record<Page, string>> = {
   parsing: '선택한 값은 자동으로 저장되며, 새로 파싱하는 문서부터 적용됩니다.',
   parsers: '파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.',
   agent: '에이전트가 검수를 요청한 곳을 원문과 대조하고, 문서별 작업과 호출 기록을 확인하세요.',
-  naming: '사전의 규칙으로만 계산하고 모델을 부르지 않습니다. 결과는 Excel에 다시 붙여 넣을 수 있게 복사합니다.',
-  dictionary: '요청 부서에서 받은 사전을 넣습니다. 이 PC의 runtime/standards에 저장하고, 넣을 때마다 통째로 바꿉니다.',
+  dictionary: '먼저 요청 부서가 준 단어·용어 사전을 넣습니다. 용어 점검과 영문 약어는 이 사전으로만 계산하고 모델을 부르지 않습니다.',
+  termcheck: '용어 사전 시트를 그대로 붙여 넣으면 단어 사전과 맞춰 틀린 줄을 짚고, 빈 칸을 채운 Excel을 돌려줍니다.',
+  naming: '새 한글명에 붙일 영문 약어를 만들거나, 원천 컬럼명을 한글로 풉니다. 결과는 Excel에 다시 붙여 넣거나 내려받습니다.',
 };
 
 const SIDEBAR_KEY = 'docops.sidebar';
@@ -172,7 +174,7 @@ export default function App() {
     <hr className="shell-nav-rule" />
     {navLink('search', '검색', Search, info.group === '검색', expanded)}
     <hr className="shell-nav-rule" />
-    {navLink('naming', '데이터 표준', destinations.dictionary.icon, info.group === '데이터 표준', expanded)}
+    {navLink('dictionary', '데이터 표준', destinations.dictionary.icon, info.group === '데이터 표준', expanded)}
   </nav>;
   const settingsNav = (expanded: boolean) => <nav className="shell-nav-foot" aria-label="설정 메뉴">
     {navLink('models', '설정', Settings2, info.group === '설정', expanded)}
@@ -231,6 +233,7 @@ export default function App() {
         {keep('edgecases', <EdgeCases active={active === 'edgecases'} focus={route.edge} onNavigate={go}/>, destinations.edgecases.label)}
         {keep('naming', <StandardsNaming active={active === 'naming'} onNavigate={openRoute}/>)}
         {keep('dictionary', <StandardsDictionary active={active === 'dictionary'} onNavigate={openRoute}/>)}
+        {keep('termcheck', <StandardsTerms active={active === 'termcheck'} onNavigate={openRoute}/>)}
       </div>
     </main>
     {mobileMenu && <Modal open title="탐색 메뉴" size="sm" onClose={() => setMobileMenu(false)}><div className="shell-mobile-nav">{nav(true)}{settingsNav(true)}</div></Modal>}

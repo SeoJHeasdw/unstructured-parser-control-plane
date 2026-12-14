@@ -1,4 +1,4 @@
-"""데이터 표준: 표준 사전 넣기·조회, 한글명 → 영문 약어, 컬럼명 → 한글 후보. 외부 호출 없이 규칙으로만 계산한다."""
+"""데이터 표준: 표준 사전 넣기·조회, 용어 사전 점검, 한글명 → 영문 약어, 컬럼명 → 한글 후보. 외부 호출 없이 규칙으로만 계산한다."""
 import re
 from typing import Literal
 from urllib.parse import quote
@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field as Body
 
-from app.standards import naming
+from app.standards import naming, term_check
 from app.standards.dictionary import ISSUES, KINDS, to_dict
 from app.standards.store import Busy, Conflict, StandardsStore, saved_at_text, summary
 from app.standards.table import Field, TableError, read_pasted
@@ -18,8 +18,10 @@ KIND_LABELS = {"words": "표준 단어 사전", "terms": "표준 용어 사전"}
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MAX_XLSX_ROWS = 200_000
 ENTRY_COLUMNS = {
-    "words": (("line", "줄"), ("name", "표준단어명"), ("abbr", "영문약어명"), ("english", "영문명"), ("synonyms", "이음동의어"), ("forbidden", "금칙어")),
-    "terms": (("line", "줄"), ("name", "표준용어명"), ("abbr", "영문약어명"), ("domain", "도메인명"), ("description", "설명")),
+    "words": (("line", "줄"), ("id", "단어 ID"), ("name", "표준단어명"), ("abbr", "영문약어명"), ("english", "영문명"), ("synonyms", "이음동의어"),
+              ("forbidden", "금칙어"), ("description", "단어 정의")),
+    "terms": (("line", "줄"), ("id", "용어 ID"), ("name", "표준용어명"), ("words", "단어 조합"), ("abbr", "영문약어명"), ("english", "영문명"),
+              ("domain", "도메인명"), ("description", "설명")),
 }
 
 
@@ -50,6 +52,11 @@ class Workbook(BaseModel):
 class Abbreviate(Pasted):
     source: Literal["paste", "terms"] = "paste"
     max_length: int = Body(naming.DEFAULT_MAX_LENGTH, ge=1, le=128)
+
+
+class TermCheck(Pasted):
+    max_length: int = Body(naming.DEFAULT_MAX_LENGTH, ge=1, le=128)
+    filename: str = Body("용어점검.xlsx", max_length=120)
 
 
 def _store(request: Request) -> StandardsStore:
@@ -172,6 +179,37 @@ def abbreviate(request: Request, body: Abbreviate):
             "needs_person": list(naming.NEEDS_PERSON), "warnings": list(naming.WARNINGS), "dictionary": _versions(store)}
 
 
+def _check_terms(request: Request, body: TermCheck):
+    store = _store(request)
+    if not store.read("words"):
+        raise HTTPException(409, "표준 단어 사전을 먼저 넣어 주세요.")
+    pasted = _read(body, term_check.CHECK_FIELDS)
+    return store, pasted, term_check.check(pasted, store.lexicon(), body.max_length)
+
+
+@router.post("/terms/check")
+def check_terms(request: Request, body: TermCheck):
+    """붙여 넣은 용어 사전 시트를 단어 사전과 맞춰 본다. 줄마다 점검 내용과 빈 칸에 채울 값."""
+    store, pasted, rows = _check_terms(request, body)
+    return {**_shape(pasted, term_check.CHECK_FIELDS), "rows": rows, "counts": term_check.counts(rows), "new_words": naming.new_words(rows),
+            "code_labels": term_check.CODES, "needs_person": list(term_check.NEEDS_PERSON), "warnings": list(term_check.WARNINGS),
+            "fills": list(term_check.FILLS), "max_length": body.max_length, "dictionary": _versions(store)}
+
+
+@router.post("/terms/check/xlsx")
+def check_terms_xlsx(request: Request, body: TermCheck):
+    """붙여 넣은 시트 그대로에 빈 칸만 채우고 점검 열을 더한 Excel. 신규 단어 후보 시트를 함께 담는다."""
+    _, pasted, rows = _check_terms(request, body)
+    headers, values = term_check.sheet(pasted, rows)
+    sheets = [("용어 점검", headers, values)]
+    found = naming.new_words(rows)
+    if found:
+        sheets.append(("신규 단어 후보", ["사전에 없는 말", "나온 줄 수", "예시 용어", "나온 줄"],
+                       [[item["text"], item["count"], ", ".join(item["names"]), ", ".join(map(str, item["lines"])) + (" …" if item["count"] > len(item["lines"]) else "")]
+                        for item in found]))
+    return _download(workbook(sheets), body.filename)
+
+
 @router.post("/interpret")
 def interpret(request: Request, body: Pasted):
     """컬럼명마다 약어로 나눈 결과, 한글 후보, 맞는 표준 용어(약어가 같음·한글명이 같음)."""
@@ -213,10 +251,11 @@ def dictionary_xlsx(request: Request, kind: str):
     data = _store(request).read(_kind(kind))
     if not data:
         raise HTTPException(404, "저장한 사전이 없습니다.")
-    columns = ENTRY_COLUMNS[kind]
     def value(entry: dict, key: str):
         item = entry.get(key, "")
         return ", ".join(item) if isinstance(item, list) else item
+    columns = [(key, label) for key, label in ENTRY_COLUMNS[kind]
+               if key in ("line", "name", "abbr") or any(value(entry, key) not in ("", None) for entry in data["entries"])]
     sheets = [(KIND_LABELS[kind], [label for _, label in columns], [[value(entry, key) for key, _ in columns] for entry in data["entries"]])]
     if data["issues"]:
         sheets.append(("사전 자체 점검", ["줄", "이름", "문제", "내용"],

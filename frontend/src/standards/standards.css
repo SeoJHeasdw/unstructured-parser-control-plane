@@ -143,7 +143,23 @@
 .std-unknown-word { color: var(--bad) !important; }
 a.button-secondary { text-decoration: none; }
 
+.std-guide { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; counter-reset: none; }
+.std-input > .std-guide { margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--rule); }
+.std-guide li { display: flex; align-items: flex-start; gap: 10px; color: var(--ink-2); font-size: var(--fs-sm); line-height: var(--leading-reading); }
+.std-guide li > b { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent-soft);
+  color: var(--accent); font-size: var(--fs-xs); font-weight: 750; margin-top: 1px; }
+.std-guide li span b { color: var(--ink-1); font-weight: 650; }
+.std-guide .text-button { font-size: inherit; padding: 0; }
+.std-page > .std-guide { padding: 12px 14px; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--surface); }
+
+.std-fills { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.std-fills li { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.std-fills li small { display: inline !important; margin: 0 !important; color: var(--ok) !important; font-weight: 650; }
+.std-fill-text { color: var(--ink-2); font-size: var(--fs-xs); text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+.std-notes { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; color: var(--ink-3); font-size: var(--fs-xs); line-height: var(--leading-ui); }
+
 @media (max-width: 740px) {
   .std-strip .text-button { margin-left: 0; }
   .std-result-head { flex-direction: column; }
+  .std-guide { grid-template-columns: 1fr; }
 }

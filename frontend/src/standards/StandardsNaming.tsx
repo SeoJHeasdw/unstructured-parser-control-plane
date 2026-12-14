@@ -5,7 +5,7 @@ import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import { abbreviate, downloadXlsx, interpret, stamp, toTsv } from './api';
 import type { ColumnResult, ColumnRow, ColumnStatus, NameResult, NameRow, XlsxSheet } from './api';
-import { copyText, DictionaryStrip, PasteBox, Pieces, useDictionary } from './shared';
+import { Chip, copyText, DictionaryStrip, Guide, newWordHeaders, newWordRows, NewWords, PasteBox, Pieces, useDictionary } from './shared';
 import type { ShapeChoice } from './shared';
 import './standards.css';
 
@@ -43,7 +43,7 @@ function columnName(row: ColumnRow) {
 
 type Cell = string | number | null;
 const NAME_HEADERS = ['줄', '한글명', '표준 한글명', '영문 약어', '길이', '기존 약어', '기존 약어 출처', '단어 분해', '상태'];
-const NEW_WORD_HEADERS = ['사전에 없는 말', '나온 줄 수', '예시 한글명', '나온 줄'];
+const NEW_WORD_HEADERS = newWordHeaders('예시 한글명');
 const COLUMN_HEADERS = ['줄', '컬럼명', '한글 후보', '표준 용어', '용어 영문약어명', '도메인', '상태', '근거'];
 
 /** 결과 표. keepEmpty면 빈 줄도 남겨 붙여 넣은 줄과 1:1로 맞춘다. */
@@ -59,10 +59,6 @@ function nameRows(result: NameResult, picks: Record<number, number>, keepEmpty: 
   });
 }
 
-function newWordRows(result: NameResult): Cell[][] {
-  return result.new_words.map(word => [word.text, word.count, word.names.join(', '), word.lines.join(', ') + (word.count > word.lines.length ? ' …' : '')]);
-}
-
 function columnRows(result: ColumnResult, keepEmpty: boolean): Cell[][] {
   return result.rows.filter(row => keepEmpty || row.status !== 'empty').map(row => {
     if (row.status === 'empty') return [row.line, '', '', '', '', '', '빈 줄', ''];
@@ -71,39 +67,6 @@ function columnRows(result: ColumnResult, keepEmpty: boolean): Cell[][] {
       [STATUS[row.status], ...row.codes.filter(code => code === 'joined' || code === 'term_differs').map(code => result.code_labels[code] ?? code)].join(', '),
       row.candidates.map(candidate => EVIDENCE[candidate.evidence]).join(' / ')];
   });
-}
-
-function NewWords({ result, onCopy, onDownload }: { result: NameResult; onCopy: () => void; onDownload: () => void }) {
-  const [all, setAll] = useState(false);
-  const words = result.new_words;
-  const shown = all ? words : words.slice(0, 8);
-  return <section className="panel std-newwords" aria-label="신규 단어 후보">
-    <div className="std-newwords-head">
-      <div><h2>신규 단어 후보 <b>{words.length.toLocaleString()}</b></h2>
-        <p>표준 단어 사전에 없는 말입니다. 사전에 없는 말이 이어지면 경계를 알 수 없어 한 후보로 묶습니다. 신규 단어 신청에 쓰세요.</p></div>
-      <div className="std-copy">
-        <button type="button" className="button-secondary" onClick={onCopy}><ClipboardCopy size={15} aria-hidden="true" />후보 표 복사</button>
-        <button type="button" className="button-secondary" onClick={onDownload}><FileSpreadsheet size={15} aria-hidden="true" />후보 Excel</button>
-      </div>
-    </div>
-    <div className="std-table-wrap"><table className="std-table is-compact">
-      <thead><tr>{NEW_WORD_HEADERS.map(header => <th key={header} scope="col">{header}</th>)}</tr></thead>
-      <tbody>{shown.map(word => <tr key={word.text}>
-        <td><b className="std-unknown-word">{word.text}</b></td>
-        <td className="std-line">{word.count.toLocaleString()}</td>
-        <td className="std-wrap">{word.names.join(', ')}{word.count > word.names.length && <span className="std-blank"> 외</span>}</td>
-        <td className="std-line">{word.lines.slice(0, 10).join(', ')}{word.count > 10 && ' …'}</td>
-      </tr>)}</tbody>
-    </table></div>
-    {words.length > 8 && <div className="std-more"><button type="button" className="button-secondary" aria-expanded={all} onClick={() => setAll(!all)}>
-      {all ? '앞 8개만 보기' : `모두 보기 (${words.length.toLocaleString()})`}</button></div>}
-  </section>;
-}
-
-function Chip({ active, onClick, label, count, kind }: { active: boolean; onClick: () => void; label: string; count: number; kind?: string }) {
-  return <button type="button" className={'std-chip' + (kind ? ` is-${kind}` : '') + (active ? ' is-on' : '')} aria-pressed={active} onClick={onClick}>
-    {label}<b>{count.toLocaleString()}</b>
-  </button>;
 }
 
 function NameTable({ result, picks, onPick, filter, shown }: {
@@ -214,7 +177,7 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
     let text = '';
     if (mode === 'abbreviate' && names) {
       text = kind === 'column' ? names.rows.map(row => finalAbbr(row, picks)).join('\r\n')
-        : kind === 'new_words' ? toTsv([NEW_WORD_HEADERS, ...newWordRows(names)]) : toTsv([NAME_HEADERS, ...nameRows(names, picks, false)]);
+        : kind === 'new_words' ? toTsv([NEW_WORD_HEADERS, ...newWordRows(names.new_words)]) : toTsv([NAME_HEADERS, ...nameRows(names, picks, false)]);
     } else if (mode === 'interpret' && columns) {
       text = kind === 'column' ? columns.rows.map(columnName).join('\r\n') : toTsv([COLUMN_HEADERS, ...columnRows(columns, false)]);
     }
@@ -225,7 +188,7 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
     let sheets: XlsxSheet[] = [];
     let filename = '';
     if (mode === 'abbreviate' && names) {
-      const candidates: XlsxSheet = { name: '신규 단어 후보', headers: NEW_WORD_HEADERS, rows: newWordRows(names) };
+      const candidates: XlsxSheet = { name: '신규 단어 후보', headers: NEW_WORD_HEADERS, rows: newWordRows(names.new_words) };
       sheets = kind === 'new_words' ? [candidates]
         : [{ name: '약어 결과', headers: NAME_HEADERS, rows: nameRows(names, picks, true) }, ...(names.new_words.length ? [candidates] : [])];
       filename = `${kind === 'new_words' ? '신규단어후보' : '영문약어'}_${stamp()}.xlsx`;
@@ -260,6 +223,15 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
     </section>}
 
     <section className="panel std-input" aria-label="입력">
+      <Guide steps={mode === 'abbreviate' ? [
+        <>Excel에서 <b>한글명 열</b>을 복사해 붙여 넣습니다. 기존 영문 약어 열을 옆에 함께 복사하면 같은지 비교합니다.</>,
+        <><b>약어 만들기</b>를 누릅니다. 사전에 없는 말이나 나누는 방법이 여럿인 줄은 '확인 필요'로 모입니다.</>,
+        <><b>약어 열 복사</b>로 원래 표 옆에 붙이거나 <b>Excel 내려받기</b>로 받습니다. 사전에 없는 말은 신규 단어 후보로 모입니다.</>,
+      ] : [
+        <>원천 테이블 정의서에서 <b>컬럼명 열</b>을 복사해 붙여 넣습니다. <code>CUST_NO</code>·<code>custNo</code>·<code>TB.CUST_NO</code> 모두 됩니다.</>,
+        <><b>한글 후보 찾기</b>를 누릅니다. 약어를 단어 사전으로 풀고, 맞는 표준 용어가 있으면 함께 보입니다.</>,
+        <><b>한글명 열 복사</b>로 원래 표 옆에 붙이거나 <b>Excel 내려받기</b>로 받습니다.</>,
+      ]} />
       <div className="std-input-head">
         <Segmented label="계산 방향" value={mode} onChange={changeMode}
           options={[{ id: 'abbreviate', label: '한글명 → 영문 약어' }, { id: 'interpret', label: '컬럼명 → 한글 후보' }]} />
@@ -290,7 +262,7 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
     </section>
 
     {mode === 'abbreviate' && names && names.new_words.length > 0 &&
-      <NewWords result={names} onCopy={() => copy('new_words')} onDownload={() => download('new_words')} />}
+      <NewWords words={names.new_words} example="예시 한글명" onCopy={() => copy('new_words')} onDownload={() => download('new_words')} />}
 
     {result && <section className="panel std-result" aria-label="결과">
       <div className="std-result-head">

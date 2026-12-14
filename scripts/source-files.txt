@@ -90,6 +90,7 @@ backend/app/standards/guard.py
 backend/app/standards/naming.py
 backend/app/standards/store.py
 backend/app/standards/table.py
+backend/app/standards/term_check.py
 backend/app/standards/xlsx.py
 backend/app/structure.py
 backend/app/text_encoding.py
@@ -176,6 +177,7 @@ backend/tests/test_source_by_run.py
 backend/tests/test_source_page_find.py
 backend/tests/test_standards.py
 backend/tests/test_standards_server.py
+backend/tests/test_standards_terms.py
 backend/tests/test_structure.py
 backend/tests/test_symbol_forms.py
 backend/tests/test_vectordb.py
@@ -332,6 +334,7 @@ frontend/src/shell.css
 frontend/src/standards/StandardsDictionary.tsx
 frontend/src/standards/StandardsNaming.tsx
 frontend/src/standards/StandardsShell.tsx
+frontend/src/standards/StandardsTerms.tsx
 frontend/src/standards/api.ts
 frontend/src/standards/main.tsx
 frontend/src/standards/shared.tsx

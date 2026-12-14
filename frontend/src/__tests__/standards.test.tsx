@@ -4,9 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import StandardsNaming from '../standards/StandardsNaming';
 import StandardsDictionary from '../standards/StandardsDictionary';
 import StandardsShell from '../standards/StandardsShell';
+import StandardsTerms from '../standards/StandardsTerms';
 import { memoryStorage } from './testEnv';
 import { toTsv } from '../standards/api';
-import type { DictionaryState, DictionarySummary, NameResult, NameRow, Piece } from '../standards/api';
+import type { DictionaryState, DictionarySummary, NameResult, NameRow, Piece, TermResult, TermRow } from '../standards/api';
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 const words: DictionarySummary = {
@@ -220,20 +221,86 @@ describe('데이터 표준 › 함께 쓰기', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('공유 서버 화면은 영문 약어·표준 사전 두 탭만 두고, 주소로 탭을 연다', async () => {
-    window.history.replaceState(null, '', '/?view=dictionary');
+  it('공유 서버 화면은 표준 사전·용어 점검·영문 약어 세 탭을 쓰는 순서대로 두고, 처음에는 표준 사전을 연다', async () => {
+    window.history.replaceState(null, '', '/');
     vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/entries') ? json({ total: 0, matched: 0, entries: [] }) : json(state())));
     const user = userEvent.setup();
     render(<StandardsShell />);
     const tabs = screen.getByRole('navigation', { name: '데이터 표준 화면' });
-    expect(within(tabs).getAllByRole('link').map(link => link.textContent)).toEqual(['영문 약어', '표준 사전']);
+    expect(within(tabs).getAllByRole('link').map(link => link.textContent)).toEqual(['표준 사전', '용어 점검', '영문 약어']);
     expect(within(tabs).getByRole('link', { name: '표준 사전' }).getAttribute('aria-current')).toBe('page');
     expect(await screen.findByRole('region', { name: '표준 단어 사전' })).toBeTruthy();
+    expect(screen.getByRole('list', { name: '쓰는 순서' }).textContent).toContain('머리글까지');
     expect(screen.queryByText('문서함')).toBeNull();
     await user.click(within(tabs).getByRole('link', { name: '영문 약어' }));
     expect(window.location.search).toBe('?view=naming');
     expect(await screen.findByRole('button', { name: '약어 만들기' })).toBeTruthy();
+    await user.click(within(tabs).getByRole('link', { name: '용어 점검' }));
+    expect(window.location.search).toBe('?view=termcheck');
+    expect(await screen.findByRole('button', { name: '점검하기' })).toBeTruthy();
     window.history.replaceState(null, '', '/');
+  });
+});
+
+const termRow = (line: number, name: string, extra: Partial<TermRow> = {}): TermRow => ({
+  line, name, standard_name: name.replace(/\s+/g, ''), words_given: '', pieces: [], words: '', length_given: '', length: 0, abbr_given: '', abbr: '', abbr_diff: [],
+  english_given: '', english: '', word_ids: '', word_definitions: '', fill: {}, codes: [], notes: [], status: 'ok', ...extra,
+});
+const checked: TermResult = {
+  headers: ['ID', '용어', '단어 조합', 'LEN', '약어', '구성 단어 ID', '구성 단어 정의'], has_header: true,
+  columns: { name: 1, words: 2, length: 3, abbr: 4, word_ids: 5, word_definitions: 6, english: null, domain: null, description: null, id: 0 },
+  fields: [{ key: 'name', label: '표준용어명', required: true }, { key: 'words', label: '단어 조합', required: false }, { key: 'length', label: '단어 수(LEN)', required: false },
+    { key: 'word_ids', label: '구성 단어 ID', required: false }, { key: 'word_definitions', label: '구성 단어 정의', required: false }],
+  rows: [
+    termRow(2, '고객 번호', { words_given: '고객+번호', pieces: [piece('고객', 'CUST'), piece('번호', 'NO')], abbr_given: 'CUST_NO', abbr: 'CUST_NO',
+      fill: { word_ids: 'W01+W02', word_definitions: '고객: 상품을 사는 사람\n번호: 차례를 나타내는 수' } }),
+    termRow(3, '상위 참조 번호', { words_given: '상위+참조+번호', pieces: [piece('상위', 'UP'), piece('참조', 'REF'), piece('번호', 'NO')], abbr_given: 'UP_FT_NO', abbr: 'UP_REF_NO',
+      abbr_diff: [{ word: '참조', given: 'FT', expected: 'REF' }], codes: ['abbr_differs'], notes: ['약어 UP_FT_NO ≠ 사전 UP_REF_NO (참조 FT → REF)'], status: 'warn' }),
+    termRow(4, '', { codes: ['empty'], status: 'empty' }),
+    termRow(5, '고객 등급', { pieces: [piece('고객', 'CUST'), piece('등급', '', 'unknown', '')], codes: ['unknown_word'], notes: ['단어 사전에 없음: 등급'], status: 'person' }),
+  ],
+  counts: { total: 3, ok: 1, person: 1, warn: 1, filled: 1, abbr_differs: 1, unknown_word: 1 }, new_words: [{ text: '등급', count: 1, names: ['고객 등급'], lines: [5] }],
+  code_labels: { unknown_word: '단어 사전에 없는 단어', abbr_differs: '약어가 단어 약어의 조합과 다름' }, needs_person: ['unknown_word'], warnings: ['abbr_differs'],
+  fills: ['words', 'length', 'word_ids', 'word_definitions'], max_length: 30, dictionary: { words: 'a1b2c3d4e5f6', terms: null },
+};
+
+describe('데이터 표준 › 용어 점검', () => {
+  it('용어 사전 시트를 점검해 틀린 곳과 채울 빈 칸을 보이고, 같은 글과 열로 채운 Excel을 받는다', async () => {
+    const user = userEvent.setup();
+    const sheet = 'ID\t용어\t단어 조합\n1\t고객 번호\t고객+번호';
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/terms/check/xlsx') ? new Response('PK')
+      : url.endsWith('/terms/check') ? json(checked) : json(state()));
+    vi.stubGlobal('fetch', fetchMock);
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:x') });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+    render(<StandardsTerms active onNavigate={() => {}} />);
+    expect(await screen.findByText('a1b2c3d4e5f6')).toBeTruthy();
+    expect(screen.getByRole('list', { name: '쓰는 순서' }).textContent).toContain('빈 칸만');
+    await user.click(screen.getByLabelText('용어 사전 시트'));
+    await user.paste(sheet);
+    await user.click(screen.getByRole('button', { name: '점검하기' }));
+    const results = await screen.findByRole('region', { name: '결과' });
+    expect(within(results).getByText('약어 UP_FT_NO ≠ 사전 UP_REF_NO (참조 FT → REF)')).toBeTruthy();
+    expect(within(results).getByText('W01+W02')).toBeTruthy();
+    expect(within(results).getByText('2개 단어 정의')).toBeTruthy();
+    expect(screen.getByRole('region', { name: '신규 단어 후보' }).textContent).toContain('등급');
+    await user.click(within(results).getByRole('button', { name: /빈 칸 채움/ }));
+    expect(within(results).queryByText('고객 등급')).toBeNull();
+    expect(within(results).getByText('고객 번호')).toBeTruthy();
+    await user.click(within(results).getByRole('button', { name: 'Excel 내려받기' }));
+    const call = fetchMock.mock.calls.find(([url]) => url.endsWith('/terms/check/xlsx'));
+    const body = JSON.parse(String(call?.[1]?.body));
+    expect(body.text).toBe(sheet);
+    expect(body.columns).toEqual(checked.columns);
+    expect(body.filename).toMatch(/^용어점검_\d{8}-\d{4}\.xlsx$/);
+    expect(await screen.findByText(/빈 칸만 채우고/)).toBeTruthy();
+  });
+
+  it('단어 사전이 없으면 표준 사전으로 안내하고 점검하지 않는다', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(state({ words: null }))));
+    render(<StandardsTerms active onNavigate={() => {}} />);
+    expect(await screen.findByText('표준 단어 사전을 먼저 넣어 주세요.')).toBeTruthy();
+    expect((screen.getByRole('button', { name: '점검하기' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

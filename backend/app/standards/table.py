@@ -70,17 +70,18 @@ def _matches(cell: str, alias: str, loose: bool) -> bool:
 
 
 def guess_columns(header: list[str], fields: tuple[Field, ...]) -> dict[str, int | None]:
-    """필드마다 머리글이 맞는 첫 열. 머리글이 별칭과 같은 열을 먼저, 별칭을 품은 열(한글 용어명(논리))을 다음에 본다."""
+    """필드마다 머리글이 맞는 첫 열. 모든 필드에서 별칭과 같은 열을 먼저 잡고, 남은 필드만 별칭을 품은 열(한글 용어명(논리))을 본다."""
     taken: set[int] = set()
     out: dict[str, int | None] = {item.key: None for item in fields}
-    for item in fields:
-        for loose in (False, True):
+    for loose in (False, True):
+        for item in fields:
+            if out[item.key] is not None:
+                continue
             hit = next((index for alias in item.aliases for index, cell in enumerate(header)
                         if index not in taken and _matches(cell, alias, loose)), None)
             if hit is not None:
                 out[item.key] = hit
                 taken.add(hit)
-                break
     return out
 
 
