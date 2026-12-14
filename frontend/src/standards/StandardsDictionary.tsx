@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ClipboardPaste, FileSpreadsheet, LoaderCircle, Search } from 'lucide-react';
 import { Modal, Segmented } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
@@ -55,15 +55,28 @@ function ImportDialog({ kind, label, current, onClose, onSaved, onConflict }: {
   const [read, setRead] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const ticket = useRef(0);
   const fresh = preview && read === text;
 
   async function look(choice?: ShapeChoice) {
-    if (!text.trim()) { setError('붙여 넣은 내용이 없습니다.'); return; }
+    if (!text.trim()) return;
+    const mine = ++ticket.current;
     setBusy(true); setError('');
-    try { setPreview(await previewDictionary(kind, { text, ...choice })); setRead(text); }
-    catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+    try {
+      const next = await previewDictionary(kind, { text, ...choice });
+      if (mine === ticket.current) { setPreview(next); setRead(text); }
+    } catch (e) {
+      if (mine === ticket.current) { setError((e as Error).message); setPreview(null); }
+    } finally {
+      if (mine === ticket.current) setBusy(false);
+    }
   }
+
+  useEffect(() => {
+    if (!text.trim()) { ticket.current++; setPreview(null); setRead(null); setBusy(false); return; }
+    const timer = window.setTimeout(() => { look(); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
   async function save() {
     if (!preview) return;
     setBusy(true); setError('');
@@ -81,16 +94,16 @@ function ImportDialog({ kind, label, current, onClose, onSaved, onConflict }: {
     subtitle={current ? `저장하면 지금 사전(${current.count.toLocaleString()}개, 판 ${current.fingerprint}${current.saved_by ? `, ${current.saved_by} 저장` : ''})을 통째로 바꿉니다.` : '저장하면 서버 PC의 runtime/standards에 둡니다.'}
     footer={<div className="std-dialog-foot">
       {error && <p className="std-error" role="alert">{error}</p>}
+      {!error && <span className="std-dialog-status" role="status">{busy ? <><LoaderCircle size={15} className="ui-spin" aria-hidden="true" />읽는 중</>
+        : fresh && preview ? `항목 ${preview.count.toLocaleString()}개를 저장합니다` : !text.trim() ? '파일을 올리거나 표를 붙여 넣으세요' : ''}</span>}
       <span className="std-spacer" />
       <button type="button" className="button-quiet" onClick={onClose}>취소</button>
-      <button type="button" className="button-secondary" disabled={busy || !text.trim()} onClick={() => look()}>
-        {busy && !fresh ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : null}읽어 보기</button>
-      <button type="button" className="button-primary" disabled={busy || !fresh || !preview?.count} onClick={save}
-        data-tip={fresh ? undefined : '읽어 본 뒤에 저장할 수 있습니다'}>저장</button>
+      <button type="button" className="button-primary" disabled={busy || !fresh || !preview?.count} onClick={save}>저장</button>
     </div>}>
     <div className="std-import">
-      <PasteBox label={`${label} 표`} value={text} onChange={setText} placeholder={PLACEHOLDER[kind]} disabled={busy}
-        hint="요청 부서에서 받은 사전 시트를 Excel에서 머리글까지 복사해 붙여 넣으세요. 열 이름이 달라도 아래에서 고를 수 있습니다."
+      <PasteBox label={`${label} 표`} value={text} onChange={setText} placeholder={PLACEHOLDER[kind]} disabled={busy && !preview}
+        start="file" prefer={kind === 'words' ? '단어' : '용어'}
+        hint="열은 머리글 이름으로 알아봅니다. 잘못 잡힌 열은 아래에서 고르세요."
         shape={fresh ? preview : null} onShape={choice => look(choice)} />
       <div className="std-fields">
         <label className="std-field"><span>판 이름</span>
@@ -105,7 +118,6 @@ function ImportDialog({ kind, label, current, onClose, onSaved, onConflict }: {
           <span data-tip="같은 사전을 넣은 PC끼리 같은 값이 나옵니다">판 <code>{preview.fingerprint}</code></span>
           <IssueChips summary={preview} />
         </div>
-        {!fresh && <p className="std-note is-warn">붙여 넣은 글이 바뀌었습니다. 다시 읽어 보세요.</p>}
         {preview.issues.length > 0 && <ul className="std-issues">{preview.issues.slice(0, 8).map((issue, index) =>
           <li key={index}><span className="std-line">{issue.line}줄</span><b>{issue.name || '(이름 없음)'}</b>{preview.issue_labels[issue.code]}{issue.detail && <small>{issue.detail}</small>}</li>)}
           {preview.issues.length > 8 && <li className="std-blank">외 {(preview.issues.length - 8).toLocaleString()}건은 저장 뒤 사전 화면에서 봅니다.</li>}</ul>}
@@ -142,8 +154,8 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
     {(loadError || error) && <p className="std-error" role="alert">{loadError || error}</p>}
     <DictionaryStrip state={state} onNavigate={onNavigate} link={false} />
     <Guide steps={[
-      <>요청 부서가 준 사전 시트를 Excel에서 <b>머리글까지</b> 복사합니다(시트를 누르고 Ctrl+A, Ctrl+C).</>,
-      <><b>{summary ? '붙여 넣어 바꾸기' : '붙여 넣어 넣기'}</b>에 붙여 넣고 <b>읽어 보기</b>로 열이 맞는지 본 뒤 저장합니다. 단어 사전과 용어 사전을 따로 넣습니다.</>,
+      <><b>단어 사전</b>·<b>용어 사전</b> 중 넣을 것을 고르고 <b>{summary ? '새 판으로 바꾸기' : '사전 넣기'}</b>를 누릅니다.</>,
+      <>요청 부서가 준 <b>Excel 파일</b>을 올립니다(시트가 여럿이면 고릅니다). 읽은 표와 잡힌 열을 확인하고 <b>저장</b>합니다.</>,
       <>넣은 사전으로 <WorkspaceLink className="text-button" to={{ page: 'termcheck' }} onNavigate={onNavigate}>용어 점검</WorkspaceLink>과{' '}
         <WorkspaceLink className="text-button" to={{ page: 'naming' }} onNavigate={onNavigate}>영문 약어</WorkspaceLink>을 씁니다. 같은 서버에 접속한 사람은 모두 같은 사전을 봅니다.</>,
     ]} />
@@ -159,7 +171,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
         {summary && <a className="button-secondary" href={dictionaryXlsx(kind)} download data-tip="사전 전체와 사전 자체 점검을 시트로 나눠 담습니다">
           <FileSpreadsheet size={15} aria-hidden="true" />Excel 내려받기</a>}
         <button type="button" className={summary ? 'button-secondary' : 'button-primary'} onClick={() => setImporting(true)}>
-          <ClipboardPaste size={15} aria-hidden="true" />{summary ? '붙여 넣어 바꾸기' : '붙여 넣어 넣기'}</button>
+          <ClipboardPaste size={15} aria-hidden="true" />{summary ? '새 판으로 바꾸기' : '사전 넣기'}</button>
       </div>
       {!summary ? <div className="std-empty is-inline">
         <div><b>{label}이 없습니다.</b>

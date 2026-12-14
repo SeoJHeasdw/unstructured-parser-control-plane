@@ -3,14 +3,15 @@ import re
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field as Body
 
 from app.standards import naming, term_check
 from app.standards.dictionary import ISSUES, KINDS, to_dict
+from app.standards.sheet_file import MAX_FILE_BYTES, SheetFileError, read_file
 from app.standards.store import Busy, Conflict, StandardsStore, saved_at_text, summary
-from app.standards.table import Field, TableError, read_pasted
+from app.standards.table import Field, TableError, read_pasted, read_rows
 from app.standards.xlsx import workbook
 
 router = APIRouter(prefix="/api/standards", tags=["data standards"])
@@ -81,7 +82,21 @@ def _read(body: Pasted, fields: tuple[Field, ...]):
 
 
 def _shape(pasted, fields) -> dict:
-    return {"headers": pasted.headers, "has_header": pasted.has_header, "columns": pasted.columns, "fields": _fields(fields)}
+    return {"headers": pasted.headers, "has_header": pasted.has_header, "header_line": pasted.header_line, "columns": pasted.columns,
+            "fields": _fields(fields)}
+
+
+@router.post("/file")
+async def read_sheet_file(file: UploadFile = File(...)):
+    """올린 xlsx·csv를 시트마다 붙여넣기와 같은 글로 돌려준다. 저장하지 않는다."""
+    data = await file.read(MAX_FILE_BYTES + 1)
+    try:
+        sheets = read_file(file.filename or "", data)
+        out = [{"name": name, "hidden": hidden, "lines": len(read_rows(text)), "text": text} for name, hidden, text in sheets]
+    except (SheetFileError, TableError) as exc:
+        raise HTTPException(422, str(exc))
+    selected = next((index for index, sheet in enumerate(out) if not sheet["hidden"] and sheet["text"].strip()), 0)
+    return {"filename": file.filename or "", "sheets": out, "selected": selected}
 
 
 @router.get("/dictionary")

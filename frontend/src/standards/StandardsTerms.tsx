@@ -132,12 +132,12 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
 
     <section className="panel std-input" aria-label="입력">
       <Guide steps={[
-        <>용어 사전 시트를 Excel에서 <b>머리글까지 통째로</b> 복사해 붙여 넣습니다. 열 순서나 이름이 조금 달라도 됩니다.</>,
+        <>용어 사전 <b>Excel 파일</b>을 올립니다(시트가 여럿이면 고릅니다). 열 순서나 이름이 조금 달라도 됩니다.</>,
         <><b>점검하기</b>를 누릅니다. 단어 조합을 단어 사전과 맞춰 약어·LEN·영문명이 다른 줄, 사전에 없는 단어, 중복을 짚습니다.</>,
         <><b>Excel 내려받기</b>는 붙여 넣은 시트 그대로에 <b>빈 칸만</b>(단어 조합·LEN·구성 단어 ID·구성 단어 정의) 채우고 맨 뒤에 점검 열을 더한 파일입니다.</>,
       ]} />
-      <PasteBox label="용어 사전 시트" value={text} placeholder={PLACEHOLDER} onChange={setText} disabled={busy}
-        hint="머리글로 열을 알아봅니다(용어·단어 조합·LEN·영문명·약어·구성 단어 ID·구성 단어 정의 등). 점검한 뒤 아래에서 열을 바꿀 수 있습니다. 빈 줄도 결과에 남습니다."
+      <PasteBox label="용어 사전 시트" value={text} placeholder={PLACEHOLDER} onChange={setText} disabled={busy} start="file" prefer="용어"
+        hint="머리글로 열을 알아봅니다(용어·단어 조합·LEN·영문명·약어·구성 단어 ID·구성 단어 정의 등). 점검한 뒤 아래에서 열을 바꿀 수 있습니다."
         shape={result && !stale ? result : null} onShape={choice => run(choice)} />
       <div className="std-actions">
         <label className="std-length"><span>약어 최대 길이</span>

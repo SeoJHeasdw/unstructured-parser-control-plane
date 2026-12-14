@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import { BookA, ClipboardCopy, FileSpreadsheet } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { DragEvent, ReactNode } from 'react';
+import { BookA, ClipboardCopy, FileSpreadsheet, LoaderCircle, Upload } from 'lucide-react';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
-import { getDictionary, savedAt } from './api';
-import type { Columns, DictionaryState, Kind, NewWord, Piece, Shape } from './api';
+import { getDictionary, readSheetFile, savedAt } from './api';
+import type { Columns, DictionaryState, Kind, NewWord, Piece, Shape, SheetFile } from './api';
 
 export type ShapeChoice = { has_header: boolean | null; columns: Columns | null };
 
@@ -30,30 +30,143 @@ export function useDictionary(active: boolean) {
   return { state, setState, error, reload };
 }
 
-/** Excel에서 복사한 열을 붙여 넣는 칸과, 서버가 읽은 머리글·열을 바꾸는 선택. */
-export function PasteBox({ label, hint, value, onChange, placeholder, shape, disabled, onShape }: {
-  label: string; hint: ReactNode; value: string; onChange: (text: string) => void; placeholder: string;
-  shape?: Shape | null; disabled?: boolean; onShape: (choice: ShapeChoice) => void;
+/** 붙여 넣은 글을 표로 앞부분만 읽는다(서버와 같은 규칙: 탭이 있으면 TSV, 큰따옴표로 감싼 칸은 한 칸). */
+export function previewRows(text: string, limit: number): string[][] {
+  const lines = text.split('\n', 6).filter(line => line.trim());
+  const commas = new Set(lines.map(line => line.split(',').length));
+  const delimiter = text.includes('\t') || !(commas.size === 1 && !commas.has(1)) ? '\t' : ',';
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let quoted = false;
+  for (let index = 0; index < text.length && rows.length < limit; index++) {
+    const char = text[index];
+    if (quoted) {
+      if (char !== '"') cell += char;
+      else if (text[index + 1] === '"') { cell += '"'; index++; }
+      else quoted = false;
+    } else if (char === '"' && cell === '') quoted = true;
+    else if (char === delimiter) { row.push(cell); cell = ''; }
+    else if (char === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (char !== '\r') cell += char;
+  }
+  if (rows.length < limit && (cell || row.length)) rows.push([...row, cell]);
+  return rows;
+}
+
+const letter = (index: number): string => (index >= 26 ? letter(Math.floor(index / 26) - 1) : '') + String.fromCharCode(65 + (index % 26));
+const GRID_COLUMNS = 14;
+
+/** 읽은 표의 앞부분. 붙여 넣거나 올린 것이 제대로 들어갔는지 Excel처럼 열 글자·행 번호로 보인다. */
+function SheetGrid({ text, headerLine }: { text: string; headerLine: number | null }) {
+  const rows = useMemo(() => previewRows(text, (headerLine ?? 1) + 5), [text, headerLine]);
+  const width = Math.max(0, ...rows.map(row => row.length));
+  const shown = Math.min(width, GRID_COLUMNS);
+  if (!rows.length) return null;
+  return <div className="std-grid-wrap" role="region" aria-label="읽은 표 앞부분" tabIndex={0}>
+    <table className="std-grid">
+      <thead><tr><th aria-hidden="true" />{Array.from({ length: shown }, (_, index) => <th key={index} scope="col">{letter(index)}</th>)}
+        {width > shown && <th scope="col">외 {width - shown}열</th>}</tr></thead>
+      <tbody>{rows.map((row, index) => <tr key={index} className={headerLine === index + 1 ? 'is-header' : undefined}>
+        <th scope="row">{index + 1}</th>
+        {Array.from({ length: shown }, (_, column) => <td key={column} title={row[column] || undefined}>{(row[column] ?? '').replace(/\n/g, ' ⏎ ')}</td>)}
+        {width > shown && <td />}
+      </tr>)}</tbody>
+    </table>
+  </div>;
+}
+
+/**
+ * 표를 넣는 칸. Excel 파일을 올리면(끌어 놓기·고르기) 서버가 시트마다 글로 바꿔 주고, 올릴 수 없는 PC는 복사해 붙여 넣는다.
+ * 넣은 표는 앞부분을 표로 보여 주고, 서버가 읽은 머리글·열은 아래에서 바꾼다.
+ */
+export function PasteBox({ label, hint, value, onChange, placeholder, shape, disabled, onShape, start = 'paste', prefer }: {
+  label: string; hint?: ReactNode; value: string; onChange: (text: string) => void; placeholder: string;
+  shape?: Shape | null; disabled?: boolean; onShape: (choice: ShapeChoice) => void; start?: 'file' | 'paste'; prefer?: string;
 }) {
   const id = useId();
-  const lines = value ? value.replace(/\r?\n$/, '').split(/\r?\n/).length : 0;
+  const picker = useRef<HTMLInputElement>(null);
+  const [mode, setMode] = useState(start);
+  const [file, setFile] = useState<{ data: SheetFile; sheet: number } | null>(null);
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState('');
+  const [over, setOver] = useState(false);
   const headers = shape?.headers;
+  const sheet = file?.data.sheets[file.sheet];
+  const lines = sheet ? sheet.lines : value ? value.replace(/\r?\n$/, '').split(/\r?\n/).length : 0;
+
+  useEffect(() => { if (!value) setFile(current => current && current.data.sheets[current.sheet]?.text ? null : current); }, [value]);
+
+  async function load(chosen: File | undefined) {
+    if (!chosen) return;
+    setReading(true); setError('');
+    try {
+      const data = await readSheetFile(chosen);
+      const preferred = prefer ? data.sheets.findIndex(item => !item.hidden && item.name.includes(prefer) && item.text.trim()) : -1;
+      const index = preferred >= 0 ? preferred : data.selected;
+      setFile({ data, sheet: index });
+      setMode('file');
+      onChange(data.sheets[index]?.text ?? '');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setReading(false);
+      if (picker.current) picker.current.value = '';
+    }
+  }
+  const dropProps = {
+    onDragOver: (event: DragEvent) => { event.preventDefault(); setOver(true); },
+    onDragLeave: () => setOver(false),
+    onDrop: (event: DragEvent) => { event.preventDefault(); setOver(false); if (!disabled) load(event.dataTransfer.files[0]); },
+  };
+  const choose = () => picker.current?.click();
+
   return <div className="std-paste">
     <div className="std-paste-head">
-      <label htmlFor={id}>{label}</label>
+      <span className="std-paste-label">{label}</span>
       <span>{lines ? `${lines.toLocaleString()}줄` : '비어 있음'}</span>
     </div>
-    <textarea id={id} value={value} spellCheck={false} placeholder={placeholder} rows={7} disabled={disabled}
-      aria-describedby={`${id}-hint`} onChange={event => onChange(event.target.value)} />
-    <p id={`${id}-hint`} className="std-paste-hint">{hint}</p>
+    {file && sheet ? <div className="std-file" {...dropProps}>
+      <FileSpreadsheet size={18} aria-hidden="true" />
+      <b>{file.data.filename}</b>
+      {file.data.sheets.length > 1
+        ? <label className="std-select"><span>시트</span><select value={file.sheet} disabled={disabled} onChange={event => {
+          const index = Number(event.target.value);
+          setFile({ ...file, sheet: index });
+          onChange(file.data.sheets[index].text);
+        }}>{file.data.sheets.map((item, index) => <option key={index} value={index}>{item.name}{item.hidden ? ' (숨긴 시트)' : ''} · {item.lines.toLocaleString()}줄</option>)}</select></label>
+        : <span>시트 {sheet.name}</span>}
+      <span className="std-spacer" />
+      <button type="button" className="button-secondary" disabled={disabled || reading} onClick={choose}>
+        {reading ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <Upload size={15} aria-hidden="true" />}다른 파일</button>
+      <button type="button" className="button-quiet" disabled={disabled} onClick={() => { setFile(null); onChange(''); }}>지우기</button>
+    </div>
+      : mode === 'file' ? <div className={'std-drop' + (over ? ' is-over' : '')} {...dropProps}>
+        <FileSpreadsheet size={26} aria-hidden="true" />
+        <div><b>Excel 파일을 여기에 끌어 놓거나 고르세요.</b>
+          <p>.xlsx·.csv. 시트가 여럿이면 올린 뒤 고릅니다. 파일은 읽기만 하고 서버에 남기지 않습니다.</p></div>
+        <button type="button" className="button-primary" disabled={disabled || reading} onClick={choose}>
+          {reading ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <Upload size={15} aria-hidden="true" />}Excel 파일 고르기</button>
+      </div>
+        : <textarea id={id} aria-label={label} value={value} spellCheck={false} placeholder={placeholder} rows={value ? 4 : 7} disabled={disabled}
+          aria-describedby={`${id}-hint`} onChange={event => onChange(event.target.value)} {...dropProps} />}
+    <input ref={picker} type="file" className="std-file-input" accept=".xlsx,.xlsm,.csv,.tsv,.txt" tabIndex={-1} aria-label={`${label} 파일`}
+      onChange={event => load(event.target.files?.[0])} />
+    <p id={`${id}-hint`} className="std-paste-hint">
+      {!file && (mode === 'file'
+        ? <>파일을 올릴 수 없는 PC는 <button type="button" className="text-button" onClick={() => setMode('paste')}>Excel에서 복사해 붙여 넣기</button>. </>
+        : <><button type="button" className="text-button" onClick={() => setMode('file')}>Excel 파일로 올리기</button> · Excel에서 머리글까지 복사해 붙여 넣어도 됩니다. </>)}
+      {hint}</p>
+    {error && <p className="std-error" role="alert">{error}</p>}
+    {value.trim() && <SheetGrid text={value} headerLine={shape?.has_header ? shape.header_line ?? 1 : null} />}
     {headers && shape?.columns && <div className="std-shape" role="group" aria-label="읽을 열">
       <label className="std-check"><input type="checkbox" checked={!!shape.has_header} disabled={disabled}
-        onChange={event => onShape({ has_header: event.target.checked, columns: null })} />첫 줄은 머리글</label>
+        onChange={event => onShape({ has_header: event.target.checked, columns: null })} />머리글 줄 있음{shape.has_header && shape.header_line ? ` (${shape.header_line}줄)` : ''}</label>
       {shape.fields.map(field => <label key={field.key} className="std-select"><span>{field.label} 열</span>
         <select value={shape.columns?.[field.key] ?? ''} disabled={disabled}
           onChange={event => onShape({ has_header: shape.has_header, columns: { ...shape.columns, [field.key]: event.target.value === '' ? null : Number(event.target.value) } })}>
           {!field.required && <option value="">없음</option>}
-          {headers.map((header, index) => <option key={index} value={index}>{header}</option>)}
+          {headers.map((header, index) => <option key={index} value={index}>{letter(index)} · {header}</option>)}
         </select></label>)}
     </div>}
   </div>;

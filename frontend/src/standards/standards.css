@@ -29,7 +29,7 @@
 
 .std-paste { display: flex; flex-direction: column; gap: 6px; }
 .std-paste-head { display: flex; justify-content: space-between; align-items: baseline; }
-.std-paste-head label { color: var(--ink-1); font-weight: 650; font-size: var(--fs-sm); }
+.std-paste-head label, .std-paste-label { color: var(--ink-1); font-weight: 650; font-size: var(--fs-sm); }
 .std-paste-head span { color: var(--ink-4); font-size: var(--fs-xs); }
 .std-paste textarea { width: 100%; min-height: 150px; resize: vertical; padding: 10px 12px; border: 1px solid var(--rule-strong); border-radius: var(--r-1);
   background: var(--surface); color: var(--ink-1); font: 13px/1.55 ui-monospace, 'SFMono-Regular', Consolas, 'Malgun Gothic', monospace; tab-size: 16; }
@@ -143,6 +143,28 @@
 .std-unknown-word { color: var(--bad) !important; }
 a.button-secondary { text-decoration: none; }
 
+.std-drop { display: flex; align-items: center; gap: 14px; padding: 18px 20px; border: 1.5px dashed var(--rule-strong); border-radius: var(--r-2);
+  background: var(--surface-2); color: var(--accent); transition: border-color var(--dur-2) var(--ease-out), background var(--dur-2) var(--ease-out); }
+.std-drop.is-over { border-color: var(--accent); background: var(--accent-soft); }
+.std-drop > div { flex: 1; min-width: 0; }
+.std-drop b { color: var(--ink-1); font-size: var(--fs-md); }
+.std-drop p { margin-top: 3px; color: var(--ink-3); font-size: var(--fs-xs); line-height: var(--leading-ui); }
+.std-file { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--r-1);
+  background: var(--surface-2); color: var(--ink-3); font-size: var(--fs-sm); }
+.std-file > svg { color: var(--ok); flex: none; }
+.std-file > b { color: var(--ink-1); word-break: break-all; }
+.std-file-input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.std-paste-hint .text-button { font-size: inherit; padding: 0; }
+
+.std-grid-wrap { max-height: 220px; overflow: auto; border: 1px solid var(--rule); border-radius: var(--r-1); background: var(--surface); }
+.std-grid { border-collapse: collapse; font-size: var(--fs-xs); color: var(--ink-2); }
+.std-grid th, .std-grid td { border: 1px solid var(--surface-3); padding: 4px 8px; text-align: left; white-space: nowrap; }
+.std-grid td { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.std-grid thead th { position: sticky; top: 0; background: var(--surface-2); color: var(--ink-4); font-weight: 600; text-align: center; }
+.std-grid tbody th { background: var(--surface-2); color: var(--ink-4); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.std-grid tr.is-header td { background: var(--accent-soft); color: var(--ink-1); font-weight: 650; }
+.std-dialog-status { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: var(--fs-sm); }
+
 .std-guide { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; counter-reset: none; }
 .std-input > .std-guide { margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--rule); }
 .std-guide li { display: flex; align-items: flex-start; gap: 10px; color: var(--ink-2); font-size: var(--fs-sm); line-height: var(--leading-reading); }
@@ -162,4 +184,5 @@ a.button-secondary { text-decoration: none; }
   .std-strip .text-button { margin-left: 0; }
   .std-result-head { flex-direction: column; }
   .std-guide { grid-template-columns: 1fr; }
+  .std-drop { flex-direction: column; align-items: flex-start; }
 }

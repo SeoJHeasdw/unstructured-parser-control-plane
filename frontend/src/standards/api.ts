@@ -2,7 +2,7 @@ export type Kind = 'words' | 'terms';
 export type FieldDef = { key: string; label: string; required: boolean };
 export type Columns = Record<string, number | null>;
 /** 붙여 넣은 표를 서버가 읽은 모양. 표준 용어 사전 전체 검사처럼 붙여넣기가 없으면 null이다. */
-export type Shape = { headers: string[] | null; has_header: boolean | null; columns: Columns | null; fields: FieldDef[] };
+export type Shape = { headers: string[] | null; has_header: boolean | null; header_line?: number | null; columns: Columns | null; fields: FieldDef[] };
 export type Issue = { line: number; code: string; name: string; detail: string };
 export type DictionarySummary = {
   kind: Kind; label: string; saved_at: string | null; saved_by?: string; saved_from?: string; count: number; fingerprint: string; headers: string[]; columns: Columns;
@@ -83,6 +83,13 @@ export function rememberName(name: string) {
 }
 export const abbreviate = (request: PasteRequest & { source?: 'paste' | 'terms'; max_length?: number }) => send<NameResult>('/api/standards/abbreviate', json('POST', request));
 export const interpret = (request: PasteRequest) => send<ColumnResult>('/api/standards/interpret', json('POST', request));
+/** 올린 xlsx·csv의 시트마다 붙여넣기와 같은 글. lines는 Excel 행 수(칸 안 줄바꿈은 세지 않음). */
+export type SheetFile = { filename: string; sheets: { name: string; hidden: boolean; lines: number; text: string }[]; selected: number };
+export function readSheetFile(file: File) {
+  const form = new FormData();
+  form.append('file', file);
+  return send<SheetFile>('/api/standards/file', { method: 'POST', body: form });
+}
 export const checkTerms = (request: TermRequest) => send<TermResult>('/api/standards/terms/check', json('POST', request));
 
 export type XlsxSheet = { name: string; headers: string[]; rows: (string | number | null)[][] };

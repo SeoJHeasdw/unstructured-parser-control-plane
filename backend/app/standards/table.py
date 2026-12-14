@@ -9,6 +9,8 @@ import unicodedata
 
 MAX_CHARS = 20_000_000
 MAX_ROWS = 100_000
+# 시트 맨 위 제목 줄 아래에 머리글이 있을 때 찾아보는 줄 수
+HEADER_SCAN = 10
 
 
 class TableError(ValueError):
@@ -29,7 +31,8 @@ class Pasted:
     has_header: bool
     columns: dict[str, int | None]
     rows: list[tuple[int, list[str]]] = field(default_factory=list)
-    """(붙여 넣은 글의 줄 번호, 칸들). 머리글 줄은 빠진다. 빈 줄도 남겨 결과를 원래 줄에 맞춘다."""
+    """(붙여 넣은 글의 줄 번호, 칸들). 머리글 줄과 그 위 줄은 빠진다. 빈 줄도 남겨 결과를 원래 줄에 맞춘다."""
+    header_line: int | None = None
 
     def cell(self, row: list[str], key: str) -> str:
         index = self.columns.get(key)
@@ -92,9 +95,14 @@ def read_pasted(text: str, fields: tuple[Field, ...], *, has_header: bool | None
     if not rows:
         raise TableError("붙여 넣은 내용이 없습니다.")
     width = max(len(row) for row in rows)
-    first = rows[0] + [""] * (width - len(rows[0]))
-    guessed = guess_columns(first, fields)
-    header = has_header if has_header is not None else any(index is not None for index in guessed.values())
+    padded = [row + [""] * (width - len(row)) for row in rows[:HEADER_SCAN]]
+    scores = [guess_columns(row, fields) for row in padded]
+    count = lambda guessed: sum(index is not None for index in guessed.values())
+    # 첫 줄이 머리글이 아니면, 둘 이상의 열 이름이 맞는 줄(제목 줄 아래 머리글)을 찾는다. 한 열만 맞는 줄은 값일 수 있다.
+    top = 0 if count(scores[0]) else next((index for index, guessed in enumerate(scores) if count(guessed) >= 2), 0)
+    guessed = scores[top]
+    header = has_header if has_header is not None else count(guessed) > 0
+    first = padded[top] if header else padded[0]
     headers = [cell.strip() or f"{index + 1}열" for index, cell in enumerate(first)] if header else [f"{index + 1}열" for index in range(width)]
     if columns is None:
         chosen = guessed if header else {item.key: None for item in fields}
@@ -112,7 +120,7 @@ def read_pasted(text: str, fields: tuple[Field, ...], *, has_header: bool | None
     missing = [item.label for item in fields if item.required and chosen[item.key] is None]
     if missing:
         raise TableError(f"{', '.join(missing)} 열을 골라 주세요.")
-    body = rows[1:] if header else rows
-    start = 2 if header else 1
+    body = rows[top + 1:] if header else rows
+    start = top + 2 if header else 1
     return Pasted(headers=headers, has_header=header, columns=chosen,
-                  rows=[(start + offset, row) for offset, row in enumerate(body)])
+                  rows=[(start + offset, row) for offset, row in enumerate(body)], header_line=top + 1 if header else None)

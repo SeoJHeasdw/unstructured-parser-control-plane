@@ -65,7 +65,7 @@ describe('데이터 표준 › 영문 약어', () => {
     expect(within(table).getByText('선택 필요')).toBeTruthy();
     expect(within(table).getByText('만들 수 없음')).toBeTruthy();
     expect(within(table).getByText('사전에 없음')).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: '첫 줄은 머리글' })).toHaveProperty('checked', true);
+    expect(screen.getByRole('checkbox', { name: /머리글 줄 있음/ })).toHaveProperty('checked', true);
 
     await user.click(screen.getByRole('button', { name: /약어 열 복사/ }));
     expect(await navigator.clipboard.readText()).toBe('CUST_NO\r\n\r\n\r\n');
@@ -120,7 +120,7 @@ describe('데이터 표준 › 영문 약어', () => {
     await user.click(screen.getByLabelText('한글명'));
     await user.paste('용어명\n고객번호');
     await user.click(screen.getByRole('button', { name: '약어 만들기' }));
-    await user.click(await screen.findByRole('checkbox', { name: '첫 줄은 머리글' }));
+    await user.click(await screen.findByRole('checkbox', { name: /머리글 줄 있음/ }));
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)![1]!.body))).toMatchObject({ has_header: false, columns: null });
   });
 
@@ -141,7 +141,7 @@ describe('데이터 표준 › 영문 약어', () => {
     await user.click(screen.getByLabelText('컬럼명'));
     await user.paste('CUST_NO\nZZZ');
     await user.click(screen.getByRole('button', { name: '한글 후보 찾기' }));
-    const table = await screen.findByRole('table');
+    const table = within(await screen.findByRole('region', { name: '결과' })).getByRole('table');
     expect(within(table).getByText('번호V20', { exact: false })).toBeTruthy();
     expect(within(table).getByText('표준 용어 있음')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /한글명 열 복사/ }));
@@ -150,11 +150,15 @@ describe('데이터 표준 › 영문 약어', () => {
 });
 
 describe('데이터 표준 › 표준 사전', () => {
-  it('붙여 넣은 사전을 읽어 본 뒤에만 저장하고, 판 이름과 고른 열을 함께 보낸다', async () => {
+  it('Excel 파일을 올리면 사전 이름이 든 시트를 골라 바로 읽어 보고, 판 이름과 고른 열을 함께 저장한다', async () => {
     const user = userEvent.setup();
     const preview = { ...words, label: '', saved_at: null, headers: ['단어', '약어'], has_header: true, columns: { name: 0, abbr: 1 }, fields: fields.words,
       sample: [{ name: '고객', abbr: 'CUST', line: 2 }] };
+    const file = { filename: '표준사전.xlsx', selected: 0, sheets: [
+      { name: '용어', hidden: false, lines: 2, text: '용어\t약어\n고객 번호\tCUST_NO\n' },
+      { name: '단어', hidden: false, lines: 2, text: '단어\t약어\n고객\tCUST\n' }] };
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/file')) return json(file);
       if (url.endsWith('/preview')) return json(preview);
       if (init?.method === 'PUT') return json({ ...words, label: '12월 판', count: 1 });
       if (url.includes('/entries')) return json({ total: 1, matched: 1, entries: [{ name: '고객', abbr: 'CUST', line: 2 }] });
@@ -163,22 +167,26 @@ describe('데이터 표준 › 표준 사전', () => {
     vi.stubGlobal('fetch', fetchMock);
     memoryStorage();
     render(<StandardsDictionary active onNavigate={() => {}} />);
-    await user.click(await screen.findByRole('button', { name: /붙여 넣어 넣기/ }));
+    await user.click(await screen.findByRole('button', { name: /사전 넣기/ }));
     const dialog = screen.getByRole('dialog');
     expect((within(dialog).getByRole('button', { name: '저장' }) as HTMLButtonElement).disabled).toBe(true);
-    await user.click(within(dialog).getByLabelText('표준 단어 사전 표'));
-    await user.paste('단어\t약어\n고객\tCUST');
-    await user.click(within(dialog).getByRole('button', { name: '읽어 보기' }));
+    await user.upload(within(dialog).getByLabelText('표준 단어 사전 표 파일'), new File(['PK'], '표준사전.xlsx'));
+    const upload = fetchMock.mock.calls.find(([url]) => url.endsWith('/file'))!;
+    expect(upload[1]?.method).toBe('POST');
+    expect((upload[1]?.body as FormData).get('file')).toBeInstanceOf(File);
+    expect((within(dialog).getByRole('combobox', { name: '시트' }) as HTMLSelectElement).value).toBe('1');
     expect(await within(dialog).findByText('항목 14개')).toBeTruthy();
+    expect(within(within(dialog).getByRole('region', { name: '읽은 표 앞부분' })).getByRole('cell', { name: 'CUST' })).toBeTruthy();
+    expect(JSON.parse(String(fetchMock.mock.calls.find(([url]) => url.endsWith('/preview'))![1]!.body))).toEqual({ text: '단어\t약어\n고객\tCUST\n' });
     expect(within(dialog).getAllByText('영문약어명이 빈 항목', { exact: false })).toHaveLength(2);
     await user.selectOptions(within(dialog).getByRole('combobox', { name: '영문약어명 열' }), '');
-    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)![1]!.body))).toEqual({ text: '단어\t약어\n고객\tCUST', has_header: true, columns: { name: 0, abbr: null } });
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)![1]!.body))).toEqual({ text: '단어\t약어\n고객\tCUST\n', has_header: true, columns: { name: 0, abbr: null } });
     await user.type(within(dialog).getByRole('textbox', { name: '판 이름' }), '12월 판');
     await user.type(within(dialog).getByRole('textbox', { name: '저장하는 사람' }), '김표준');
     await user.click(within(dialog).getByRole('button', { name: '저장' }));
     const put = fetchMock.mock.calls.find(call => call[1]?.method === 'PUT')!;
     expect(put[0]).toBe('/api/standards/dictionary/words');
-    expect(JSON.parse(String(put[1]!.body))).toEqual({ text: '단어\t약어\n고객\tCUST', has_header: true, columns: { name: 0, abbr: 1 }, label: '12월 판', saved_by: '김표준', base: null });
+    expect(JSON.parse(String(put[1]!.body))).toEqual({ text: '단어\t약어\n고객\tCUST\n', has_header: true, columns: { name: 0, abbr: 1 }, label: '12월 판', saved_by: '김표준', base: null });
     expect(localStorage.getItem('docops.standards.user')).toBe('김표준');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(await screen.findByRole('cell', { name: 'CUST' })).toBeTruthy();
@@ -205,12 +213,12 @@ describe('데이터 표준 › 함께 쓰기', () => {
       return json(state({ words: current }));
     }));
     render(<StandardsDictionary active onNavigate={() => {}} />);
-    await user.click(await screen.findByRole('button', { name: /붙여 넣어 바꾸기/ }));
+    await user.click(await screen.findByRole('button', { name: /새 판으로 바꾸기/ }));
     current = theirs;
     const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Excel에서 복사해 붙여 넣기' }));
     await user.click(within(dialog).getByLabelText('표준 단어 사전 표'));
     await user.paste('단어\t약어\n고객\tCUST');
-    await user.click(within(dialog).getByRole('button', { name: '읽어 보기' }));
     await within(dialog).findByText('항목 14개');
     await user.click(within(dialog).getByRole('button', { name: '저장' }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain('다른 사람이 먼저');
@@ -230,7 +238,7 @@ describe('데이터 표준 › 함께 쓰기', () => {
     expect(within(tabs).getAllByRole('link').map(link => link.textContent)).toEqual(['표준 사전', '용어 점검', '영문 약어']);
     expect(within(tabs).getByRole('link', { name: '표준 사전' }).getAttribute('aria-current')).toBe('page');
     expect(await screen.findByRole('region', { name: '표준 단어 사전' })).toBeTruthy();
-    expect(screen.getByRole('list', { name: '쓰는 순서' }).textContent).toContain('머리글까지');
+    expect(screen.getByRole('list', { name: '쓰는 순서' }).textContent).toContain('Excel 파일');
     expect(screen.queryByText('문서함')).toBeNull();
     await user.click(within(tabs).getByRole('link', { name: '영문 약어' }));
     expect(window.location.search).toBe('?view=naming');
@@ -265,20 +273,24 @@ const checked: TermResult = {
 };
 
 describe('데이터 표준 › 용어 점검', () => {
-  it('용어 사전 시트를 점검해 틀린 곳과 채울 빈 칸을 보이고, 같은 글과 열로 채운 Excel을 받는다', async () => {
+  it('올린 통합문서의 용어 시트를 점검해 틀린 곳과 채울 빈 칸을 보이고, 같은 글과 열로 채운 Excel을 받는다', async () => {
     const user = userEvent.setup();
-    const sheet = 'ID\t용어\t단어 조합\n1\t고객 번호\t고객+번호';
+    const sheet = 'ID\t용어\t단어 조합\n1\t고객 번호\t고객+번호\n';
+    const file = { filename: '사전.xlsx', selected: 0, sheets: [{ name: '단어', hidden: false, lines: 2, text: '단어\t약어\n고객\tCUST\n' },
+      { name: '용어 정리', hidden: false, lines: 2, text: sheet }] };
     const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/terms/check/xlsx') ? new Response('PK')
-      : url.endsWith('/terms/check') ? json(checked) : json(state()));
+      : url.endsWith('/terms/check') ? json(checked) : url.endsWith('/file') ? json(file) : json(state()));
     vi.stubGlobal('fetch', fetchMock);
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:x') });
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
     render(<StandardsTerms active onNavigate={() => {}} />);
     expect(await screen.findByText('a1b2c3d4e5f6')).toBeTruthy();
     expect(screen.getByRole('list', { name: '쓰는 순서' }).textContent).toContain('빈 칸만');
-    await user.click(screen.getByLabelText('용어 사전 시트'));
-    await user.paste(sheet);
+    await user.upload(screen.getByLabelText('용어 사전 시트 파일'), new File(['PK'], '사전.xlsx'));
+    expect(await screen.findByText('사전.xlsx')).toBeTruthy();
+    expect((screen.getByRole('combobox', { name: '시트' }) as HTMLSelectElement).value).toBe('1');
     await user.click(screen.getByRole('button', { name: '점검하기' }));
+    expect(JSON.parse(String(fetchMock.mock.calls.find(([url]) => url.endsWith('/terms/check'))![1]!.body)).text).toBe(sheet);
     const results = await screen.findByRole('region', { name: '결과' });
     expect(within(results).getByText('약어 UP_FT_NO ≠ 사전 UP_REF_NO (참조 FT → REF)')).toBeTruthy();
     expect(within(results).getByText('W01+W02')).toBeTruthy();
