@@ -1,7 +1,9 @@
 """setup·run 진입점(scripts/console.py): 옵션, 모드, run이 설치 없이 준비 상태만 확인하는지."""
 import importlib.util
+import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 import pytest
@@ -235,6 +237,80 @@ def test_files_left_over_from_overwrite_do_not_count(project):
     (console.FRONTEND / "src" / "Removed.tsx").write_text("export {}\n", encoding="utf-8")
     assert console.frontend_drift(console.FRONTEND / "dist") == []
     console.ensure_frontend(True)
+
+
+def write_source_list(project, names):
+    (project / "scripts").mkdir(exist_ok=True)
+    (project / console.SOURCE_LIST).write_text("".join(f"{name}\n" for name in names), encoding="utf-8")
+
+
+def touch(project, name):
+    path = project / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x\n", encoding="utf-8")
+
+
+def test_stale_sources_are_files_missing_from_the_source_list(project):
+    """12/9 버전 위에 새 ZIP을 덮어쓴 PC: 새 버전에서 지워진 파일이 소스 폴더에 남는다."""
+    for name in ("frontend/src/main.tsx", "backend/app/main.py", "frontend/src/flow/FlowDock.tsx", "backend/app/old_module.py"):
+        touch(project, name)
+    write_source_list(project, ["frontend/src/main.tsx", "backend/app/main.py"])
+    assert console.stale_sources() == ["backend/app/old_module.py", "frontend/src/flow/FlowDock.tsx"]
+
+
+def test_stale_sources_ignore_caches_hidden_files_and_other_folders(project):
+    for name in ("backend/app/__pycache__/x.cpython-312.pyc", "backend/app/mod.pyc", "frontend/src/.DS_Store",
+                 "frontend/src/Thumbs.db", "backend/runtime-note.txt", "docs/new.md"):
+        touch(project, name)
+    write_source_list(project, ["frontend/src/main.tsx"])
+    assert console.stale_sources() == []
+
+
+def test_without_a_source_list_nothing_is_judged(project):
+    touch(project, "backend/app/anything.py")
+    assert console.stale_sources() is None
+    assert "낡은" not in console.summary(False, [], console.stale_sources() or [])
+
+
+def test_summary_names_stale_files_and_does_not_hide_the_result():
+    stale = [f"frontend/src/old{i}.tsx" for i in range(7)]
+    text = console.summary(False, [], stale)
+    assert "[ok] 설치 완료" in text and "낡은 소스 파일이 7개" in text and "외 2개" in text
+    assert text.strip().splitlines()[-2].startswith("이제 ")
+
+
+def test_run_only_mentions_stale_files(project, monkeypatch, capsys):
+    record()
+    touch(project, "backend/app/old_module.py")
+    write_source_list(project, ["frontend/src/main.tsx"])
+
+    class Process:
+        def wait(self):
+            return 0
+    monkeypatch.setattr(console.subprocess, "Popen", lambda *a, **k: Process())
+    assert console.start(type("Args", (), {"port": 8000, "no_browser": True})()) == 0
+    assert "낡은 소스 파일 1개" in capsys.readouterr().out
+
+
+def test_source_list_matches_git():
+    """파일을 더하거나 지웠으면 `python scripts/console.py manifest` 로 목록을 다시 쓴다."""
+    try:
+        tracked = console.tracked_sources()
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("git 저장소가 아니다")
+    assert tracked, "git 이 소스 폴더의 파일을 하나도 모른다"
+    assert sorted(console.listed_sources()) == tracked, "scripts/source-files.txt 가 낡았다: python scripts/console.py manifest"
+
+
+def test_frontend_build_does_not_read_files_nothing_imports():
+    """덮어쓰기로 남은 낡은 화면 파일이 빌드(tsc)를 깨지 않게 진입점에서 닿는 파일만 검사한다. 전체 검사는 npm run typecheck."""
+    frontend = SCRIPT.parents[1] / "frontend"
+    build = json.loads((frontend / "tsconfig.json").read_text(encoding="utf-8"))
+    assert build["files"] == ["src/main.tsx"] and build["include"] == ["src/**/*.d.ts"]
+    everything = json.loads((frontend / "tsconfig.test.json").read_text(encoding="utf-8"))
+    assert everything["include"] == ["src"]
+    scripts = json.loads((frontend / "package.json").read_text(encoding="utf-8"))["scripts"]
+    assert scripts["typecheck"] == "tsc -p tsconfig.test.json" and scripts["build"].startswith("tsc -b")
 
 
 def test_summary_repeats_what_was_not_installed():

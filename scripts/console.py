@@ -10,7 +10,9 @@ setup  backend/.venv, Python 패키지, 화면 빌드, .env, 자체 점검. 네�
        설치되지 않은 것(주의)과 일부러 넣지 않은 것(안내)을 마지막 요약에 다시 보여 준다.
        화면을 빌드하면 frontend/dist/docops-build.json에 그 빌드를 만든 화면 소스의 파일별 지문을 남긴다.
        기록이 없거나 지금 소스와 다른 빌드는 다시 빌드한다.
+       소스 폴더에 이번 버전에 없는 낡은 파일(덮어쓰기 복사로 남은 것)이 있으면 마지막 요약에 알린다. 지우지는 않는다.
 run    그 기록들과 지금 코드가 맞는지만 확인하고 서버를 띄운다. 설치하지 않고 네트워크도 쓰지 않는다.
+manifest  (개발자용) 소스 폴더의 파일 목록(scripts/source-files.txt)을 git 기준으로 다시 쓴다. 파일을 더하거나 지우면 실행한다.
 reset  데이터 폴더의 문서·파싱 결과·검수 요청·에이전트 작업 이력을 지운다(RESET_ITEMS). 콘솔이 꺼져 있어야 하고,
        지울 목록을 보여 준 뒤 yes 를 받아야 지운다. 설치, .env, 모델 연결 설정(settings/), 원래 문서 폴더는 남긴다.
 
@@ -367,10 +369,75 @@ def ensure_frontend(offline):
         run([*npm, "run", "build"], cwd=FRONTEND, timeout=300)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         raise SetupError("화면 빌드에 실패했습니다. 위 npm 메시지를 확인하세요. 인증서 오류(UNABLE_TO_VERIFY_LEAF_SIGNATURE)면 "
-                         "NODE_EXTRA_CA_CERTS=<사내 루트 CA 파일>, 사내 미러는 npm_config_registry 를 설정하세요.") from exc
+                         "NODE_EXTRA_CA_CERTS=<사내 루트 CA 파일>, 사내 미러는 npm_config_registry 를 설정하세요.\n"
+                         "  EBUSY·EPERM(파일 잠금)이면: 남은 node 프로세스를 끝내고(Windows: taskkill /F /IM node.exe), "
+                         "탐색기·에디터에서 frontend 폴더를 닫고, 백신 실시간 검사에서 이 폴더를 빼 보세요. "
+                         "그 뒤 frontend 의 node_modules 를 지우고 다시 실행하세요.") from exc
     if not frontend_ready(dist):
         raise SetupError("화면 빌드 결과(frontend/dist)가 완전하지 않습니다.")
     stamp_frontend(dist)
+
+
+# ---------------------------------------------------------------- 낡은 소스 파일
+
+# 덮어쓰기 복사는 새 버전에서 지워진 파일을 지우지 못한다. 이 폴더 안에서 목록에 없는 파일을 낡은 것으로 본다.
+SOURCE_DIRS = ("frontend/src", "backend/app", "backend/tests")
+SOURCE_LIST = "scripts/source-files.txt"
+JUNK_NAMES = ("Thumbs.db", "desktop.ini")
+
+
+def is_source_file(relative):
+    parts = relative.split("/")
+    return (not any(part.startswith(".") or part == "__pycache__" for part in parts)
+            and parts[-1] not in JUNK_NAMES and not parts[-1].endswith(".pyc"))
+
+
+def tracked_sources():
+    """git이 아는(추가했지만 아직 커밋 전인 것 포함) 소스 폴더의 파일. 개발 PC에서만 쓴다."""
+    command = ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *SOURCE_DIRS]
+    output = subprocess.run(command, cwd=ROOT, capture_output=True, check=True).stdout.decode("utf-8")
+    return sorted(name for name in output.split("\0") if name and is_source_file(name) and (ROOT / name).is_file())
+
+
+def listed_sources():
+    """소스 파일 목록. 목록 파일이 없으면 None."""
+    try:
+        lines = (ROOT / SOURCE_LIST).read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return None
+    return {line.strip() for line in lines if line.strip()}
+
+
+def stale_sources():
+    """소스 폴더에 있지만 이번 버전 목록에 없는 파일. 목록 파일이 없으면 None."""
+    listed = listed_sources()
+    if listed is None:
+        return None
+    found = []
+    for folder in SOURCE_DIRS:
+        top = ROOT / folder
+        for path in top.rglob("*") if top.is_dir() else ():
+            relative = path.relative_to(ROOT).as_posix()
+            if path.is_file() and is_source_file(relative) and relative not in listed:
+                found.append(relative)
+    return sorted(found)
+
+
+def stale_notice(stale):
+    sep = "\\" if WINDOWS else "/"
+    shown = ", ".join(name.replace("/", sep) for name in stale[:5]) + (f" 외 {len(stale) - 5}개" if len(stale) > 5 else "")
+    folders = ", ".join(name.replace("/", sep) for name in SOURCE_DIRS)
+    return [f"[주의] 이번 버전에 없는 낡은 소스 파일이 {len(stale)}개 남아 있습니다(덮어쓰기 복사로 지워진 파일이 남은 것): {shown}",
+            "       화면 빌드는 이 파일을 쓰지 않지만, 코드 판별 번호(build_id)와 시험에 섞일 수 있습니다.",
+            f"       해결: 이 파일을 지우거나 {folders} 를 비우고 새 ZIP에서 다시 복사하세요. runtime, .env, backend{sep}.venv 는 건드리지 마세요."]
+
+
+def manifest(args):
+    names = tracked_sources()
+    with (ROOT / SOURCE_LIST).open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write("".join(f"{name}\n" for name in names))
+    say(f"{SOURCE_LIST}: {len(names)}개 파일", "manifest")
+    return 0
 
 
 # ---------------------------------------------------------------- setup
@@ -480,6 +547,7 @@ def setup(args):
     if folder or port:
         where = f"http://127.0.0.1:{port}/" if port else f"데이터 폴더 {folder}"
         raise SetupError(f"콘솔이 실행 중입니다({where}). 실행 창에서 Ctrl+C로 끈 뒤 다시 실행하세요.")
+    stale = stale_sources() or []
     say("1/3 Python 환경")
     python = ensure_python(full, args.offline)
     say("2/3 화면")
@@ -504,11 +572,11 @@ def setup(args):
         except (OSError, ValueError):
             warnings = []
     write_state({"mode": "full" if full else "lite", "packages": lock_hash(full), "warnings": warnings})
-    print(summary(full, warnings), flush=True)
+    print(summary(full, warnings, stale), flush=True)
     return 0
 
 
-def summary(full, warnings):
+def summary(full, warnings, stale=()):
     """setup의 마지막 몇 줄. 설치되지 않은 것이 있으면 여기서 다시 보여 준다(중간 로그는 지나가 버린다)."""
     mode = "전체 (Docling: PDF·DOCX·DOCM·PPTX·XLSX·XLSM·HTM·MHT 파싱 포함)" if full else "lite (Docling 없음: PDF·Office 파싱 안 함)"
     lines = ["", "=" * 72]
@@ -525,6 +593,8 @@ def summary(full, warnings):
         if item.get("level") == "info":
             lines += [f"[안내] {item.get('item')}: {item.get('problem')}. {item.get('effect')}",
                       f"       넣으려면: {item.get('fix')}"]
+    if stale:
+        lines += stale_notice(stale)
     lines += [f"이제 {'run.cmd' if WINDOWS else './run.sh'} 로 실행하세요.", "=" * 72]
     return "\n".join(lines)
 
@@ -558,6 +628,9 @@ def check_ready():
 def start(args):
     full = check_ready()
     say("모드: " + ("전체 (Docling)" if full else "lite (Docling 없음: TXT·CSV·MD·LOG만)"), "run")
+    stale = stale_sources()
+    if stale:
+        say(f"이번 버전에 없는 낡은 소스 파일 {len(stale)}개가 남아 있습니다. {SETUP_CMD} 를 실행하면 목록을 보여 줍니다.", "run")
     stamp = None if os.environ.get("DOCOPS_STATIC_DIR") else read_stamp(FRONTEND / "dist")
     if stamp and stamp.get("built_at"):
         # 고객사에서 어떤 화면이 떴는지 바로 대조할 수 있게 빌드 시각을 보여 준다.
@@ -770,6 +843,7 @@ def parse_args(argv=None):
     run_parser = commands.add_parser("run", help="서버 실행 (설치하지 않음)")
     run_parser.add_argument("port", nargs="?", type=int, default=8000, help="시작 포트 (기본 8000, 쓰고 있으면 다음 빈 포트)")
     run_parser.add_argument("--no-browser", action="store_true", help="브라우저를 열지 않음")
+    commands.add_parser("manifest", help="(개발자용) 소스 폴더의 파일 목록을 git 기준으로 다시 씀")
     reset_parser = commands.add_parser("reset", help="문서·파싱 결과·검수 요청·에이전트 작업 이력 지우기 "
                                        "(설치·.env·모델 연결 설정·원래 문서 폴더는 남김)")
     reset_parser.add_argument("--yes", action="store_true", help="지울 목록을 보여 준 뒤 묻지 않고 지움")
@@ -787,7 +861,7 @@ def main(argv=None):
             pass
     try:
         args = parse_args(argv)
-        return {"setup": setup, "run": start, "reset": reset}[args.command](args)
+        return {"setup": setup, "run": start, "reset": reset, "manifest": manifest}[args.command](args)
     except (SetupError, OSError, subprocess.SubprocessError) as exc:
         print(f"[error] {exc}", file=sys.stderr, flush=True)
         return 1

@@ -56,7 +56,7 @@ run.cmd
 
 1. 실행 중인 콘솔을 끕니다(`Ctrl+C`).
 2. GitHub에서 **Code → Download ZIP**을 받아, 압축을 푼 내용을 기존 `run.cmd`가 있는 폴더에 **모두 덮어쓰기**로 복사합니다.
-3. `setup.cmd` → `run.cmd` 순서로 실행합니다.
+3. `setup.cmd` → `run.cmd` 순서로 실행합니다. 덮어쓰기 복사는 새 버전에서 지워진 파일을 지우지 못합니다. 그런 낡은 파일이 `frontend\src`·`backend\app`·`backend\tests`에 남아 있으면 setup이 마지막에 목록을 알려 주니, 그 파일을 지웁니다(화면 빌드는 낡은 파일과 상관없이 됩니다). `runtime`, `.env`, `backend\.venv`는 건드리지 않습니다.
 4. 브라우저에서 한 번 `Ctrl+F5`로 새로 고칩니다.
 
 대조 규칙이 바뀐 업데이트라면, 첫 시작에 기존 문서를 다시 대조합니다. 문서함 깔때기의 '다시 대조 n/N'이 끝날 때까지 기다립니다.
@@ -278,7 +278,7 @@ cd frontend && npm run dev                                                      
 **테스트**
 
 ```bash
-cd frontend && npm test && npm run build
+cd frontend && npm test && npm run typecheck && npm run build
 cd backend && .venv/bin/python -m pip install -r requirements-dev.txt && .venv/bin/python -m pytest -q
 ```
 

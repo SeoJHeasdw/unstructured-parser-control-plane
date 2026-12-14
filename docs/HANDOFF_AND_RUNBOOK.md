@@ -204,6 +204,7 @@ npm run dev
 ```bash
 cd frontend
 npm test
+npm run typecheck
 npm run build
 ```
 

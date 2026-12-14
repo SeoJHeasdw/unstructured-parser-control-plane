@@ -37,6 +37,13 @@
 - **택하지 않은 것:** 예전 `start.cmd`와 호환 옵션 유지(사용자 결정으로 없앰).
 - **남은 위험:** CI(`windows.yml`)는 시간 때문에 `--lite`로만 점검한다.
 
+#### 덮어쓰기 복사로 남은 낡은 소스는 빌드가 무시하고 setup이 알린다 (2026-12-14, 사용자 결정)
+
+- **결정:** 화면 빌드(`tsc -b`)는 `src/main.tsx`에서 import로 닿는 파일(과 `src/**/*.d.ts`)만 검사한다. 전체 검사(시험 파일 포함)는 `npm run typecheck`(`tsconfig.test.json`)로 옮긴다. setup은 `frontend/src`·`backend/app`·`backend/tests`에서 `scripts/source-files.txt`에 없는 파일을 세어 마지막 요약에 알리고, run은 한 줄만 알린다. 지우지는 않는다. 목록은 `python scripts/console.py manifest`로 다시 쓰고, 시험(`test_source_list_matches_git`)이 git과 대조한다.
+- **이유:** 고객사 PC는 `git pull`이 안 되어 ZIP을 덮어쓰기로 반입한다. 덮어쓰기는 삭제를 반영하지 않아, 12-09 버전의 `flow/`·`PipelineStudio.tsx`가 남고 이미 빠진 `@xyflow/react`를 찾다 `npm run build`가 깨졌다(합성 재현). 낡은 `backend/app/*.py`는 `build_id`에도 섞인다.
+- **택하지 않은 것:** setup이 낡은 파일을 알아서 지우기(목록이 틀리면 정상 파일을 지운다). 파일 수정 시각으로 낡은 것 판별(복사 방법마다 다르다). 반입을 `robocopy /MIR` 한 가지로 고정(`runtime`·`.env`·`.venv`를 지울 수 있다).
+- **남은 위험:** 소스 폴더 밖(`docs`, `samples`, `scripts`, `mock-data`)의 낡은 파일은 보지 않는다. 시험 파일이 빌드 검사에서 빠지므로 `npm run typecheck`를 돌리지 않으면 시험 코드의 타입 오류를 늦게 안다. `npm ci`의 EBUSY(파일 잠금)는 setup이 막지 못하고 안내만 한다.
+
 #### PDF 레이아웃·표 모델은 고객사 PC에 넣지 않고, setup은 기본으로 받지 않는다 (2026-11-25 보류 → 2026-12-04 불가, 사용자 결정)
 
 - **결정:** 고객사 PC(i5 10세대 · 16GB)에는 Docling PDF 모델을 넣지 않는다. 기본 setup은 모델을 받으러 가지 않는다(2026-11-30). 받으려면 `--fetch-models`, `huggingface.co`가 막힌 PC는 다른 PC에서 만든 모델 ZIP을 `--models <ZIP>`으로 넣는다. 이 경로는 개발 PC와 나중의 결정을 위해 남긴다.
