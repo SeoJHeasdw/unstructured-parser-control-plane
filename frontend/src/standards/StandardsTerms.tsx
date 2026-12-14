@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { FileSpreadsheet, LoaderCircle, Play, SpellCheck } from 'lucide-react';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import { checkTerms, downloadTermCheck, downloadXlsx, stamp, toTsv } from './api';
 import type { FillKey, TermResult, TermRow } from './api';
-import { Chip, copyText, DictionaryStrip, Guide, newWordHeaders, newWordRows, NewWords, PasteBox, Pieces, useDictionary } from './shared';
-import type { ShapeChoice } from './shared';
+import { Chip, copyText, DictionaryStrip, Guide, newWordHeaders, newWordRows, NewWords, PasteBox, Pieces, useDictionary, useFileDrop } from './shared';
+import type { Incoming, ShapeChoice } from './shared';
 import './standards.css';
 
 const PAGE = 300;
@@ -69,6 +69,8 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
   const [message, setMessage] = useState('');
   const [filter, setFilter] = useState('all');
   const [shown, setShown] = useState(PAGE);
+  const [incoming, setIncoming] = useState<Incoming>(null);
+  useFileDrop(active, useCallback((file: File) => setIncoming({ file }), []));
 
   const ready = !!dictionary?.words;
   const stale = !!result && ran !== text;
@@ -136,7 +138,7 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
         <><b>점검하기</b>를 누릅니다. 단어 조합을 단어 사전과 맞춰 약어·LEN·영문명이 다른 줄, 사전에 없는 단어, 중복을 짚습니다.</>,
         <><b>Excel 내려받기</b>는 붙여 넣은 시트 그대로에 <b>빈 칸만</b>(단어 조합·LEN·구성 단어 ID·구성 단어 정의) 채우고 맨 뒤에 점검 열을 더한 파일입니다.</>,
       ]} />
-      <PasteBox label="용어 사전 시트" value={text} placeholder={PLACEHOLDER} onChange={setText} disabled={busy} start="file" prefer="용어"
+      <PasteBox label="용어 사전 시트" value={text} placeholder={PLACEHOLDER} onChange={setText} disabled={busy} start="file" prefer="용어" incoming={incoming}
         hint="머리글로 열을 알아봅니다(용어·단어 조합·LEN·영문명·약어·구성 단어 ID·구성 단어 정의 등). 점검한 뒤 아래에서 열을 바꿀 수 있습니다."
         shape={result && !stale ? result : null} onShape={choice => run(choice)} />
       <div className="std-actions">

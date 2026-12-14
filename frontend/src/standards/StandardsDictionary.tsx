@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ClipboardPaste, FileSpreadsheet, LoaderCircle, Search } from 'lucide-react';
 import { Modal, Segmented } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import { dictionaryXlsx, getEntries, previewDictionary, rememberedName, rememberName, RequestError, saveDictionary, savedAt } from './api';
 import type { DictionarySummary, Entry, Kind, Preview } from './api';
-import { DictionaryStrip, Guide, PasteBox, useDictionary } from './shared';
-import type { ShapeChoice } from './shared';
+import { DictionaryStrip, Guide, PasteBox, useDictionary, useFileDrop } from './shared';
+import type { Incoming, ShapeChoice } from './shared';
 import './standards.css';
 
 const PAGE = 200;
@@ -45,8 +45,8 @@ function IssueChips({ summary }: { summary: Pick<DictionarySummary, 'issue_count
     {summary.issue_labels[code] ?? code} <b>{summary.issue_counts[code].toLocaleString()}</b></span>)}</span>;
 }
 
-function ImportDialog({ kind, label, current, onClose, onSaved, onConflict }: {
-  kind: Kind; label: string; current: DictionarySummary | null; onClose: () => void; onSaved: (summary: DictionarySummary) => void; onConflict: () => void;
+function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConflict }: {
+  kind: Kind; label: string; current: DictionarySummary | null; incoming: Incoming; onClose: () => void; onSaved: (summary: DictionarySummary) => void; onConflict: () => void;
 }) {
   const [text, setText] = useState('');
   const [name, setName] = useState('');
@@ -102,7 +102,7 @@ function ImportDialog({ kind, label, current, onClose, onSaved, onConflict }: {
     </div>}>
     <div className="std-import">
       <PasteBox label={`${label} 표`} value={text} onChange={setText} placeholder={PLACEHOLDER[kind]} disabled={busy && !preview}
-        start="file" prefer={kind === 'words' ? '단어' : '용어'}
+        start="file" prefer={kind === 'words' ? '단어' : '용어'} incoming={incoming}
         hint="열은 머리글 이름으로 알아봅니다. 잘못 잡힌 열은 아래에서 고르세요."
         shape={fresh ? preview : null} onShape={choice => look(choice)} />
       <div className="std-fields">
@@ -136,6 +136,8 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
   const [limit, setLimit] = useState(PAGE);
   const [list, setList] = useState<{ total: number; matched: number; entries: Entry[] } | null>(null);
   const [issuesOpen, setIssuesOpen] = useState(false);
+  const [incoming, setIncoming] = useState<Incoming>(null);
+  useFileDrop(active, useCallback((file: File) => { setIncoming({ file }); setImporting(true); }, []));
   const summary = state?.[kind] ?? null;
   const label = state?.labels[kind] ?? (kind === 'words' ? '표준 단어 사전' : '표준 용어 사전');
 
@@ -155,7 +157,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
     <DictionaryStrip state={state} onNavigate={onNavigate} link={false} />
     <Guide steps={[
       <><b>단어 사전</b>·<b>용어 사전</b> 중 넣을 것을 고르고 <b>{summary ? '새 판으로 바꾸기' : '사전 넣기'}</b>를 누릅니다.</>,
-      <>요청 부서가 준 <b>Excel 파일</b>을 올립니다(시트가 여럿이면 고릅니다). 읽은 표와 잡힌 열을 확인하고 <b>저장</b>합니다.</>,
+      <>요청 부서가 준 <b>Excel 파일</b>을 고르거나 이 화면에 끌어 놓습니다(시트가 여럿이면 고릅니다). 읽은 표와 잡힌 열을 확인하고 <b>저장</b>합니다.</>,
       <>넣은 사전으로 <WorkspaceLink className="text-button" to={{ page: 'termcheck' }} onNavigate={onNavigate}>용어 점검</WorkspaceLink>과{' '}
         <WorkspaceLink className="text-button" to={{ page: 'naming' }} onNavigate={onNavigate}>영문 약어</WorkspaceLink>을 씁니다. 같은 서버에 접속한 사람은 모두 같은 사전을 봅니다.</>,
     ]} />
@@ -198,8 +200,8 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
           <span>{list.entries.length.toLocaleString()} / {list.matched.toLocaleString()}개</span></div>}
       </>}
     </section>
-    {importing && <ImportDialog kind={kind} label={label} current={summary} onClose={() => setImporting(false)}
-      onSaved={saved => { setImporting(false); setState(prev => prev ? { ...prev, [kind]: saved } : prev); setLimit(PAGE); setQuery(''); }}
+    {importing && <ImportDialog kind={kind} label={label} current={summary} incoming={incoming} onClose={() => { setImporting(false); setIncoming(null); }}
+      onSaved={saved => { setImporting(false); setIncoming(null); setState(prev => prev ? { ...prev, [kind]: saved } : prev); setLimit(PAGE); setQuery(''); }}
       onConflict={() => { reload(); }} />}
   </div>;
 }

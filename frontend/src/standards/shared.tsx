@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { DragEvent, ReactNode } from 'react';
+import type { DragEvent as ReactDragEvent, ReactNode } from 'react';
 import { BookA, ClipboardCopy, FileSpreadsheet, LoaderCircle, Upload } from 'lucide-react';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
@@ -76,13 +76,42 @@ function SheetGrid({ text, headerLine }: { text: string; headerLine: number | nu
   </div>;
 }
 
+export type Incoming = { file: File } | null;
+const hasFiles = (transfer: DataTransfer | null) => !!transfer && Array.from(transfer.types).includes('Files');
+
+/**
+ * 화면 어디에 파일을 끌어 놓아도 브라우저가 그 파일을 열어 화면을 떠나지 않게 막고, onFile이 있으면 그 파일을 넘긴다.
+ * 표 넣는 칸 위에 놓은 파일은 그 칸이 받는다.
+ */
+export function useFileDrop(active: boolean, onFile?: (file: File) => void) {
+  useEffect(() => {
+    if (!active) return;
+    const over = (event: DragEvent) => {
+      if (!hasFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      event.dataTransfer!.dropEffect = onFile ? 'copy' : 'none';
+    };
+    const drop = (event: DragEvent) => {
+      if (!hasFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      const file = event.dataTransfer!.files[0];
+      if (file && onFile) onFile(file);
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('drop', drop);
+    return () => { window.removeEventListener('dragover', over); window.removeEventListener('drop', drop); };
+  }, [active, onFile]);
+}
+
 /**
  * 표를 넣는 칸. Excel 파일을 올리면(끌어 놓기·고르기) 서버가 시트마다 글로 바꿔 주고, 올릴 수 없는 PC는 복사해 붙여 넣는다.
  * 넣은 표는 앞부분을 표로 보여 주고, 서버가 읽은 머리글·열은 아래에서 바꾼다.
  */
-export function PasteBox({ label, hint, value, onChange, placeholder, shape, disabled, onShape, start = 'paste', prefer }: {
+export function PasteBox({ label, hint, value, onChange, placeholder, shape, disabled, onShape, start = 'paste', prefer, incoming }: {
   label: string; hint?: ReactNode; value: string; onChange: (text: string) => void; placeholder: string;
   shape?: Shape | null; disabled?: boolean; onShape: (choice: ShapeChoice) => void; start?: 'file' | 'paste'; prefer?: string;
+  /** 화면의 다른 곳에 끌어 놓은 파일. 바뀔 때마다 읽는다. */
+  incoming?: Incoming;
 }) {
   const id = useId();
   const picker = useRef<HTMLInputElement>(null);
@@ -114,19 +143,34 @@ export function PasteBox({ label, hint, value, onChange, placeholder, shape, dis
       if (picker.current) picker.current.value = '';
     }
   }
+  useEffect(() => { if (incoming && !disabled) load(incoming.file); }, [incoming]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const dropProps = {
-    onDragOver: (event: DragEvent) => { event.preventDefault(); setOver(true); },
-    onDragLeave: () => setOver(false),
-    onDrop: (event: DragEvent) => { event.preventDefault(); setOver(false); if (!disabled) load(event.dataTransfer.files[0]); },
+    onDragOver: (event: ReactDragEvent) => {
+      if (!hasFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = disabled ? 'none' : 'copy';
+      setOver(true);
+    },
+    onDragLeave: (event: ReactDragEvent) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+    },
+    onDrop: (event: ReactDragEvent) => {
+      if (!hasFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOver(false);
+      if (!disabled) load(event.dataTransfer.files[0]);
+    },
   };
   const choose = () => picker.current?.click();
 
-  return <div className="std-paste">
+  return <div className={'std-paste' + (over ? ' is-over' : '')} {...dropProps}>
     <div className="std-paste-head">
       <span className="std-paste-label">{label}</span>
       <span>{lines ? `${lines.toLocaleString()}줄` : '비어 있음'}</span>
     </div>
-    {file && sheet ? <div className="std-file" {...dropProps}>
+    {file && sheet ? <div className="std-file">
       <FileSpreadsheet size={18} aria-hidden="true" />
       <b>{file.data.filename}</b>
       {file.data.sheets.length > 1
@@ -141,7 +185,7 @@ export function PasteBox({ label, hint, value, onChange, placeholder, shape, dis
         {reading ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <Upload size={15} aria-hidden="true" />}다른 파일</button>
       <button type="button" className="button-quiet" disabled={disabled} onClick={() => { setFile(null); onChange(''); }}>지우기</button>
     </div>
-      : mode === 'file' ? <div className={'std-drop' + (over ? ' is-over' : '')} {...dropProps}>
+      : mode === 'file' ? <div className="std-drop">
         <FileSpreadsheet size={26} aria-hidden="true" />
         <div><b>Excel 파일을 여기에 끌어 놓거나 고르세요.</b>
           <p>.xlsx·.csv. 시트가 여럿이면 올린 뒤 고릅니다. 파일은 읽기만 하고 서버에 남기지 않습니다.</p></div>
@@ -149,7 +193,7 @@ export function PasteBox({ label, hint, value, onChange, placeholder, shape, dis
           {reading ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <Upload size={15} aria-hidden="true" />}Excel 파일 고르기</button>
       </div>
         : <textarea id={id} aria-label={label} value={value} spellCheck={false} placeholder={placeholder} rows={value ? 4 : 7} disabled={disabled}
-          aria-describedby={`${id}-hint`} onChange={event => onChange(event.target.value)} {...dropProps} />}
+          aria-describedby={`${id}-hint`} onChange={event => onChange(event.target.value)} />}
     <input ref={picker} type="file" className="std-file-input" accept=".xlsx,.xlsm,.csv,.tsv,.txt" tabIndex={-1} aria-label={`${label} 파일`}
       onChange={event => load(event.target.files?.[0])} />
     <p id={`${id}-hint`} className="std-paste-hint">

@@ -1,12 +1,12 @@
-import { useId, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { ClipboardCopy, FileSpreadsheet, LoaderCircle, Play, SpellCheck } from 'lucide-react';
 import { Segmented } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import { abbreviate, downloadXlsx, interpret, stamp, toTsv } from './api';
 import type { ColumnResult, ColumnRow, ColumnStatus, NameResult, NameRow, XlsxSheet } from './api';
-import { Chip, copyText, DictionaryStrip, Guide, newWordHeaders, newWordRows, NewWords, PasteBox, Pieces, useDictionary } from './shared';
-import type { ShapeChoice } from './shared';
+import { Chip, copyText, DictionaryStrip, Guide, newWordHeaders, newWordRows, NewWords, PasteBox, Pieces, useDictionary, useFileDrop } from './shared';
+import type { Incoming, ShapeChoice } from './shared';
 import './standards.css';
 
 type Mode = 'abbreviate' | 'interpret';
@@ -144,6 +144,8 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
   const [shown, setShown] = useState(PAGE);
   const [picks, setPicks] = useState<Record<number, number>>({});
   const [copied, setCopied] = useState('');
+  const [incoming, setIncoming] = useState<Incoming>(null);
+  useFileDrop(active, useCallback((file: File) => setIncoming({ file }), []));
 
   const ready = !!dictionary?.words;
   const result = mode === 'abbreviate' ? names : columns;
@@ -206,7 +208,7 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
     }
   }
 
-  const changeMode = (next: Mode) => { setMode(next); setFilter('all'); setShown(PAGE); setError(''); setCopied(''); };
+  const changeMode = (next: Mode) => { setMode(next); setIncoming(null); setFilter('all'); setShown(PAGE); setError(''); setCopied(''); };
   const total = result ? result.rows.filter(row => mode === 'abbreviate' ? !(row as NameRow).codes.includes('empty') : (row as ColumnRow).status !== 'empty').length : 0;
   const filtered = !result ? 0 : mode === 'abbreviate' && names
     ? names.rows.filter(row => filter === 'all' || tone(row, names) === filter || row.codes.includes(filter)).length
@@ -239,7 +241,7 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
           ? '한글명을 표준단어로 가장 적은 조각으로 나누고, 단어의 영문약어명을 밑줄로 잇습니다.'
           : '컬럼명을 밑줄·대소문자로 나누고, 붙여 쓴 약어는 단어 사전으로 나눠 한글 후보와 표준 용어를 찾습니다.'}</p>
       </div>
-      <PasteBox key={mode} label={mode === 'abbreviate' ? '한글명' : '컬럼명'} value={texts[mode]} placeholder={PLACEHOLDER[mode]}
+      <PasteBox key={mode} label={mode === 'abbreviate' ? '한글명' : '컬럼명'} value={texts[mode]} placeholder={PLACEHOLDER[mode]} incoming={incoming}
         onChange={text => setTexts(prev => ({ ...prev, [mode]: text }))}
         hint={mode === 'abbreviate'
           ? 'Excel에서 한글명 열을 복사해 붙여 넣으세요. 머리글과 기존 영문약어 열이 함께 있어도 됩니다. 빈 줄도 결과에 남아 원래 줄에 맞춰 붙여 넣을 수 있습니다.'

@@ -13,7 +13,7 @@ type View = 'dictionary' | 'termcheck' | 'naming';
 const VIEWS: View[] = ['dictionary', 'termcheck', 'naming'];
 const DESCRIPTIONS: Record<View, string> = {
   dictionary: '먼저 단어·용어 사전을 넣습니다. 이 서버의 사전을 모두 함께 쓰고, 용어 점검과 영문 약어는 이 사전으로만 계산합니다(모델을 부르지 않음).',
-  termcheck: '용어 사전 시트를 그대로 붙여 넣으면 단어 사전과 맞춰 틀린 줄을 짚고, 빈 칸을 채운 Excel을 돌려줍니다.',
+  termcheck: '용어 사전 Excel 파일을 올리면 단어 사전과 맞춰 틀린 줄을 짚고, 빈 칸을 채운 Excel을 돌려줍니다.',
   naming: '새 한글명에 붙일 영문 약어를 만들거나, 원천 컬럼명을 한글로 풉니다. 결과는 Excel에 다시 붙여 넣거나 내려받습니다.',
 };
 

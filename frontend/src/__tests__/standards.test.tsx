@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import StandardsNaming from '../standards/StandardsNaming';
@@ -194,6 +194,22 @@ describe('데이터 표준 › 표준 사전', () => {
   });
 });
 
+describe('데이터 표준 › 끌어 놓기', () => {
+  it('표준 사전 화면에 파일을 끌어 놓으면 넣기 창이 열리고 그 파일을 읽는다', async () => {
+    const preview = { ...words, label: '', saved_at: null, headers: ['단어', '약어'], has_header: true, header_line: 1, columns: { name: 0, abbr: 1 }, fields: fields.words, sample: [] };
+    const file = { filename: '단어사전.xlsx', selected: 0, sheets: [{ name: 'Sheet1', hidden: false, lines: 2, text: '단어\t약어\n고객\tCUST\n' }] };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/file') ? json(file) : url.endsWith('/preview') ? json(preview)
+      : url.includes('/entries') ? json({ total: 0, matched: 0, entries: [] }) : json(state({ words: null }))));
+    render(<StandardsDictionary active onNavigate={() => {}} />);
+    await screen.findByRole('button', { name: /사전 넣기/ });
+    fireEvent.drop(document.body, { dataTransfer: { files: [new File(['PK'], '단어사전.xlsx')], types: ['Files'] } });
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('단어사전.xlsx')).toBeTruthy();
+    expect(await within(dialog).findByText('항목 14개')).toBeTruthy();
+    expect(within(dialog).getByRole('checkbox', { name: '머리글 줄 있음 (1줄)' })).toBeTruthy();
+  });
+});
+
 describe('데이터 표준 › 함께 쓰기', () => {
   it('다른 사람이 먼저 사전을 바꿨으면 그 이유를 보여 주고 새 판을 읽어, 다시 저장하면 새 판을 기준으로 보낸다', async () => {
     const user = userEvent.setup();
@@ -306,6 +322,26 @@ describe('데이터 표준 › 용어 점검', () => {
     expect(body.columns).toEqual(checked.columns);
     expect(body.filename).toMatch(/^용어점검_\d{8}-\d{4}\.xlsx$/);
     expect(await screen.findByText(/빈 칸만 채우고/)).toBeTruthy();
+  });
+
+  it('Excel 파일을 칸에 끌어 놓아도 읽고, 칸 밖에 놓아도 화면을 떠나지 않고 같은 칸으로 읽는다', async () => {
+    const file = { filename: '사전.xlsx', selected: 0, sheets: [{ name: '용어', hidden: false, lines: 2, text: 'ID\t용어\n1\t고객 번호\n' }] };
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/file') ? json(file) : json(state()));
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    render(<StandardsTerms active onNavigate={() => {}} />);
+    await screen.findByText('a1b2c3d4e5f6');
+    const dropped = (name: string) => ({ dataTransfer: { files: [new File(['PK'], name)], types: ['Files'], dropEffect: 'none' } });
+    const zone = screen.getByText('Excel 파일을 여기에 끌어 놓거나 고르세요.').closest('.std-paste')!;
+    fireEvent.dragOver(zone, dropped('사전.xlsx'));
+    expect(zone.className).toContain('is-over');
+    fireEvent.drop(zone, dropped('사전.xlsx'));
+    expect(await screen.findByText('사전.xlsx')).toBeTruthy();
+    expect(zone.className).not.toContain('is-over');
+    await user.click(screen.getByRole('button', { name: '지우기' }));
+    const outside = fireEvent.drop(document.body, dropped('다른.xlsx'));
+    expect(outside).toBe(false);
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/file'))).toHaveLength(2));
   });
 
   it('단어 사전이 없으면 표준 사전으로 안내하고 점검하지 않는다', async () => {
