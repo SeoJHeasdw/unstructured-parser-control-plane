@@ -1,4 +1,5 @@
 """데이터 표준 공유: 콘솔 하나가 같은 망의 다른 PC에 데이터 표준 화면과 API만 열고, 문서 처리는 이 PC에서만 쓴다."""
+import base64
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -34,6 +35,8 @@ def test_another_pc_gets_only_the_standards_page_and_api(tmp_path, monkeypatch):
         assert other.get("/assets/s.js").status_code == 200
         assert other.get("/api/standards/dictionary").status_code == 200
         assert other.get("/api/standards/folder").status_code == 200
+        upload = {"filename": "단어.csv", "data": base64.b64encode(WORDS.encode()).decode()}
+        assert other.post("/api/standards/file", json=upload, headers={"Origin": "http://testserver"}).json()["sheets"][0]["lines"] == 3
         for path in ("/api/health", "/api/live/documents", "/api/models", "/api/search?q=a", "/api/agent/requests",
                      "/api/folder-import/folders", "/index.html", "/docs", "/openapi.json"):
             assert other.get(path).status_code == 404, path

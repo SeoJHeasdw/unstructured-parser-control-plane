@@ -1,4 +1,5 @@
 """데이터 표준에 올린 Excel·CSV 파일: 시트마다 붙여넣기와 같은 글로 바꾸고, 시트 맨 위 제목 줄 아래의 머리글도 찾는다. 값은 모두 합성이다."""
+import base64
 import io
 import zipfile
 
@@ -116,15 +117,34 @@ def client(tmp_path):
 
 def test_api_reads_an_uploaded_workbook_into_sheets_and_picks_the_first_visible_one(client):
     data = workbook([("빈 시트", ["a"], []), ("단어", ["단어명", "영문약어명"], [["고객", "CUST"], ["번호", "NO"]])])
-    response = client.post("/api/standards/file", files={"file": ("표준사전.xlsx", data, "application/octet-stream")})
+    response = client.post("/api/standards/file", json={"filename": "표준사전.xlsx", "data": base64.b64encode(data).decode()})
     body = response.json()
     assert response.status_code == 200 and body["filename"] == "표준사전.xlsx"
     assert [(sheet["name"], sheet["lines"]) for sheet in body["sheets"]] == [("빈 시트", 1), ("단어", 3)]
     assert body["selected"] == 0 and body["sheets"][1]["text"] == "단어명\t영문약어명\n고객\tCUST\n번호\tNO\n"
     saved = client.put("/api/standards/dictionary/words", json={"text": body["sheets"][1]["text"]})
     assert saved.status_code == 200 and saved.json()["count"] == 2
-    refused = client.post("/api/standards/file", files={"file": ("old.xls", b"\xd0\xcf\x11\xe0" + b"\0" * 10, "application/vnd.ms-excel")})
+    refused = client.post("/api/standards/file", json={"filename": "old.xls", "data": base64.b64encode(b"\xd0\xcf\x11\xe0" + b"\0" * 10).decode()})
     assert refused.status_code == 422 and "xlsx" in refused.json()["detail"]
+
+
+def test_the_upload_is_a_json_text_body_not_a_multipart_file_transfer(client):
+    data = base64.b64encode("단어명,영문약어명\n고객,CUST\n".encode("utf-8-sig")).decode()
+    assert client.post("/api/standards/file", json={"filename": "단어.csv", "data": data}).json()["sheets"][0]["lines"] == 2
+    broken = client.post("/api/standards/file", json={"filename": "단어.csv", "data": "@@not base64@@"})
+    assert broken.status_code == 422 and "풀지 못했습니다" in broken.json()["detail"]
+    multipart = client.post("/api/standards/file", files={"file": ("단어.csv", b"a,b\n")})
+    assert multipart.status_code == 422
+
+
+def test_an_xlsx_that_is_not_a_zip_says_it_may_be_locked_and_shows_its_first_bytes(client):
+    for header in (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", b"DRMHEAD\x00"):
+        with pytest.raises(SheetFileError, match=f"{header.hex(' ')}.*문서 보안"):
+            read_file("표준사전.xlsx", header + b"\0" * 64)
+    with pytest.raises(SheetFileError, match="빈 파일"):
+        read_file("표준사전.xlsx", b"")
+    response = client.post("/api/standards/file", json={"filename": "표준사전.xlsx", "data": base64.b64encode(b"DRMHEAD\x00" * 4).decode()})
+    assert response.status_code == 422 and "문서 보안(DRM)" in response.json()["detail"]
 
 
 def test_the_import_folder_lists_table_files_only_and_never_reads_outside_it(tmp_path):

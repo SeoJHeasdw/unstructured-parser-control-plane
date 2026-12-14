@@ -1,9 +1,11 @@
 """데이터 표준: 표준 사전 넣기·조회, 용어 사전 점검, 한글명 → 영문 약어, 컬럼명 → 한글 후보. 외부 호출 없이 규칙으로만 계산한다."""
+import base64
+import binascii
 import re
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field as Body
 
@@ -97,10 +99,20 @@ def _sheets(filename: str, data: bytes) -> dict:
     return {"filename": filename, "sheets": out, "selected": selected}
 
 
+class SheetUpload(BaseModel):
+    filename: str = Body(..., min_length=1, max_length=255)
+    data: str = Body(..., max_length=(MAX_FILE_BYTES + 2) // 3 * 4)
+    """파일 내용의 base64."""
+
+
 @router.post("/file")
-async def read_sheet_file(file: UploadFile = File(...)):
+def read_sheet_file(body: SheetUpload):
     """올린 xlsx·csv를 시트마다 붙여넣기와 같은 글로 돌려준다. 저장하지 않는다."""
-    return _sheets(file.filename or "", await file.read(MAX_FILE_BYTES + 1))
+    try:
+        data = base64.b64decode(body.data, validate=True)
+    except binascii.Error:
+        raise HTTPException(422, "파일 내용을 풀지 못했습니다. 화면을 새로 고친 뒤 다시 올려 주세요.")
+    return _sheets(body.filename, data)
 
 
 class FolderFile(BaseModel):

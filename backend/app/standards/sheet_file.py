@@ -235,6 +235,11 @@ def read_file(filename: str, data: bytes) -> list[tuple[str, bool, str]]:
     if len(data) > MAX_FILE_BYTES:
         raise SheetFileError(f"파일이 너무 큽니다({MAX_FILE_BYTES // 1024 // 1024}MB까지).")
     suffix = PurePosixPath(filename.replace("\\", "/")).suffix.lower()
+    if suffix in (".xlsx", ".xlsm") and not data.startswith(b"PK"):
+        if not data:
+            raise SheetFileError("빈 파일입니다.")
+        raise SheetFileError(f"xlsx 파일인데 Excel 통합문서 형식(ZIP)이 아닙니다(앞 8바이트 {data[:8].hex(' ')}). 암호나 문서 보안(DRM)이 "
+                             "걸린 파일이면 Excel에서 열어 표를 복사해 붙여 넣어 주세요.")
     if suffix in (".xls", ".xlsb") or data.startswith(b"\xd0\xcf\x11\xe0"):
         raise SheetFileError("이 형식은 읽지 못합니다. Excel에서 'Excel 통합 문서(*.xlsx)'로 다시 저장해 올려 주세요.")
     if suffix in (".xlsx", ".xlsm") or data.startswith(b"PK"):

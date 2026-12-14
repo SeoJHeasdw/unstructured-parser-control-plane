@@ -6,7 +6,7 @@ import StandardsDictionary from '../standards/StandardsDictionary';
 import StandardsShell from '../standards/StandardsShell';
 import StandardsTerms from '../standards/StandardsTerms';
 import { memoryStorage } from './testEnv';
-import { toTsv } from '../standards/api';
+import { readSheetFile, toTsv } from '../standards/api';
 import type { DictionaryState, DictionarySummary, NameResult, NameRow, Piece, TermResult, TermRow } from '../standards/api';
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
@@ -173,7 +173,7 @@ describe('데이터 표준 › 표준 사전', () => {
     await user.upload(within(dialog).getByLabelText('표준 단어 사전 표 파일'), new File(['PK'], '표준사전.xlsx'));
     const upload = fetchMock.mock.calls.find(([url]) => url.endsWith('/file'))!;
     expect(upload[1]?.method).toBe('POST');
-    expect((upload[1]?.body as FormData).get('file')).toBeInstanceOf(File);
+    expect(JSON.parse(String(upload[1]?.body))).toEqual({ filename: '표준사전.xlsx', data: btoa('PK') });
     expect((within(dialog).getByRole('combobox', { name: '시트' }) as HTMLSelectElement).value).toBe('1');
     expect(await within(dialog).findByText('항목 14개')).toBeTruthy();
     expect(within(within(dialog).getByRole('region', { name: '읽은 표 앞부분' })).getByRole('cell', { name: 'CUST' })).toBeTruthy();
@@ -368,6 +368,42 @@ describe('데이터 표준 › 용어 점검', () => {
     render(<StandardsTerms active onNavigate={() => {}} />);
     expect(await screen.findByText('표준 단어 사전을 먼저 넣어 주세요.')).toBeTruthy();
     expect((screen.getByRole('button', { name: '점검하기' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('데이터 표준 › 파일 올리기가 막힐 때', () => {
+  const sheet = new File(['PK'], '사전.xlsx');
+
+  it('파일을 multipart가 아닌 JSON 글로 보내고, 서버 응답이 아니면 어느 단계에서 막혔는지 알린다', async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/file')
+      ? new Response('<html>보안정책에 의거 파일전송이 통제됩니다</html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
+      : json(state()));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(readSheetFile(sheet)).rejects.toThrow('파일을 보냈지만 이 서버의 응답이 아닙니다(HTTP 200, text/html)');
+    const [, init] = fetchMock.mock.calls[0];
+    expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json');
+    expect(JSON.parse(String(init?.body))).toEqual({ filename: '사전.xlsx', data: btoa('PK') });
+  });
+
+  it('전송이 끊기면 서버가 켜져 있는지 따로 물어 전송만 막힌 것인지 가린다', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => { if (url.endsWith('/file')) throw new TypeError('Failed to fetch'); return json(state()); }));
+    await expect(readSheetFile(sheet)).rejects.toThrow('서버는 켜져 있는데 파일 전송만 서버에 닿지 못했습니다');
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    await expect(readSheetFile(sheet)).rejects.toThrow('서버에 연결하지 못했습니다');
+  });
+
+  it('브라우저가 파일을 읽지 못하면 보내지 않고, 서버가 읽지 못한 까닭은 그대로 보인다', async () => {
+    const fetchMock = vi.fn(async () => json({ detail: 'xlsx 파일인데 Excel 통합문서 형식(ZIP)이 아닙니다' }, 422));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(readSheetFile(sheet)).rejects.toThrow('Excel 통합문서 형식(ZIP)이 아닙니다');
+    class Refused {
+      error = new DOMException('blocked', 'NotReadableError');
+      onerror: (() => void) | null = null;
+      readAsDataURL() { setTimeout(() => this.onerror?.()); }
+    }
+    vi.stubGlobal('FileReader', Refused);
+    await expect(readSheetFile(sheet)).rejects.toThrow('브라우저가 이 파일을 읽지 못했습니다(보내기 전)');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

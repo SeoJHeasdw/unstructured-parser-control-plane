@@ -40,7 +40,7 @@
 | `POST /api/standards/abbreviate` (2026-12-14) | `{text, has_header?, columns?, max_length?(1~128, 기본 30), source?: paste\|terms}`. 한글명마다 단어 분해와 영문 약어. `terms`면 저장한 용어 사전 전체 | `200` `{headers, has_header, columns, fields, rows, counts, new_words, max_length, code_labels, needs_person, warnings, dictionary}` | `409` 단어 사전 없음(또는 `terms`인데 용어 사전 없음), `422` 표 오류 |
 | `POST /api/standards/xlsx` (2026-12-14) | `{filename?, sheets:[{name, headers, rows}]}`(시트 1~10개, 행 합계 20만까지). 화면이 만든 표를 xlsx로 돌려준다. 저장하지 않는다 | `200` xlsx(`Content-Disposition`의 `filename*`) | `422` 시트 없음·행 초과 |
 | `GET /api/standards/dictionary/{kind}/xlsx` (2026-12-14) | 저장한 사전 전체(줄·이름·약어 등)와 사전 자체 점검 시트 | `200` xlsx | `404` 모르는 사전·저장한 사전 없음 |
-| `POST /api/standards/file` (2026-12-14) | `multipart/form-data`의 `file` 하나(xlsx·xlsm·csv·tsv·txt, 50MB까지). 시트마다 붙여넣기와 같은 글로 바꿔 돌려준다. 저장하지 않는다(§15 '올린 파일') | `200` `{filename, sheets:[{name, hidden, lines, text}], selected}` | `422` 읽을 수 없는 형식(xls·xlsb 등)·손상·크기 초과·DTD가 든 XML |
+| `POST /api/standards/file` (2026-12-14) | JSON `{filename, data}`. `data`는 파일 내용의 base64다(xlsx·xlsm·csv·tsv·txt, 50MB까지). multipart가 아니다. 시트마다 붙여넣기와 같은 글로 바꿔 돌려준다. 저장하지 않는다(§15 '올린 파일') | `200` `{filename, sheets:[{name, hidden, lines, text}], selected}` | `422` base64가 아님·읽을 수 없는 형식(xls·xlsb 등)·ZIP이 아닌 xlsx(암호·DRM 안내와 앞 8바이트)·손상·크기 초과·DTD가 든 XML |
 | `GET /api/standards/folder` (2026-12-14) | 가져올 폴더와 그 안의 표 파일 목록(§15 '가져올 폴더'). 기본 폴더(`runtime/standards/inbox`)는 없으면 만든다 | `200` `{folders:[{index, path, exists}], files:[{folder, path, name, size, modified}], truncated}` | 없음 |
 | `POST /api/standards/folder/read` (2026-12-14) | `{folder, path}`(폴더 번호와 그 안의 상대 경로). 그 파일을 `file`과 같은 모양으로 읽는다. 저장하지 않는다 | `200` `file`과 같음 | `404` 폴더 밖·없는 파일·표 파일이 아님, `409` 다른 프로그램이 파일을 잡고 있음(Excel에서 열린 채), `422` 읽을 수 없는 형식·크기 초과 |
 | `POST /api/standards/terms/check`, `POST /api/standards/terms/check/xlsx` (2026-12-14) | `{text, has_header?, columns?, max_length?(1~128, 기본 30), filename?}`. 붙여 넣은 용어 사전 시트를 단어 사전과 맞춰 본다(§15 '용어 사전 점검'). `xlsx`는 같은 글을 다시 점검해 붙여 넣은 시트에 빈 칸만 채우고 점검 열을 더한 통합문서(신규 단어 후보 시트 포함) | `200` `{headers, has_header, columns, fields, rows, counts, new_words, code_labels, needs_person, warnings, fills, max_length, dictionary}` / xlsx | `409` 단어 사전 없음, `422` 표 오류 |
@@ -633,10 +633,11 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 ### 올린 파일 (`file`)
 
+- **보내는 모양:** 화면은 파일을 브라우저에서 읽어(`FileReader`) base64 글로 JSON에 담아 보낸다(`api.readSheetFile`). 붙여넣기 요청과 같은 모양이다. 고객사 보안 프로그램이 브라우저의 multipart 파일 전송을 막았다([결정](DECISIONS.md) §2.8). 화면은 실패를 단계로 나눠 알린다: 브라우저가 파일을 읽지 못함(보내기 전), 보냈는데 이 서버의 응답이 아님(HTTP 상태와 형식), 전송이 끊김(그때 `GET /api/standards/dictionary`로 서버가 켜져 있는지 따로 물어 '전송만 막힘'과 '서버에 연결 안 됨'을 가린다), 서버가 읽지 못함(서버의 `detail`).
 - `app/standards/sheet_file.py`가 표준 라이브러리로 읽는다(`--lite`에도 된다). 시트 순서·이름·숨김(`hidden`)을 그대로 돌려주고, `selected`는 글이 있는 첫 숨기지 않은 시트다. 화면은 사전·용어 점검에서 이름에 '단어'·'용어'가 든 시트를 먼저 고른다.
 - 줄은 Excel 행 번호와 맞춘다(중간 빈 행은 빈 줄, 끝의 빈 행·열은 뺀다). 공유 문자열·서식 있는 글(읽는 법 표시 `rPh`는 뺌)·inline 글·불리언·오류 값·수식의 저장된 결과를 쓰고, 수식은 계산하지 않는다. 숫자는 정수면 정수로, 아니면 15자리까지. 날짜 서식(기본 14~22·45~47, 사용자 서식의 y·d)인 칸은 `YYYY-MM-DD`(시각이 있으면 `HH:MM`까지), 1904 날짜 체계도 따른다.
 - 글은 TSV다(칸 안 줄바꿈·탭·큰따옴표는 큰따옴표로 감쌈). 이 글을 그대로 `preview`·`PUT`·`terms/check`·`abbreviate`·`interpret`의 `text`로 보낸다. CSV·TSV·TXT는 UTF-8(BOM)·CP949·UTF-16 순으로 풀어 그대로 돌려준다.
-- 거부: Excel 97-2003(.xls)·바이너리 통합문서(.xlsb)는 'xlsx로 다시 저장'을 안내한다. DTD·엔티티 선언이 든 XML, 압축을 푼 XML 합계 300MB 초과, 글 2천만 자 초과.
+- 거부: Excel 97-2003(.xls)·바이너리 통합문서(.xlsb)는 'xlsx로 다시 저장'을 안내한다. 확장자가 xlsx·xlsm인데 ZIP(`PK`)으로 시작하지 않으면 암호·문서 보안(DRM)일 수 있다고 알리고 앞 8바이트를 16진수로 보인다(어느 보안 제품인지 가리는 데 쓴다). DTD·엔티티 선언이 든 XML, 압축을 푼 XML 합계 300MB 초과, 글 2천만 자 초과.
 
 ### 가져올 폴더 (`folder`)
 

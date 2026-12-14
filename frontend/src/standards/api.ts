@@ -85,10 +85,42 @@ export const abbreviate = (request: PasteRequest & { source?: 'paste' | 'terms';
 export const interpret = (request: PasteRequest) => send<ColumnResult>('/api/standards/interpret', json('POST', request));
 /** 올린 xlsx·csv의 시트마다 붙여넣기와 같은 글. lines는 Excel 행 수(칸 안 줄바꿈은 세지 않음). */
 export type SheetFile = { filename: string; sheets: { name: string; hidden: boolean; lines: number; text: string }[]; selected: number };
-export function readSheetFile(file: File) {
-  const form = new FormData();
-  form.append('file', file);
-  return send<SheetFile>('/api/standards/file', { method: 'POST', body: form });
+const MAX_FILE_MB = 50;
+
+function readBase64(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => { const url = String(reader.result); resolve(url.slice(url.indexOf(',') + 1)); };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+const BLOCKED = '보안 프로그램이 막았을 수 있습니다. 서버 폴더에서 고르거나 Excel에서 복사해 붙여 넣어 주세요.';
+
+/** 고객사 보안 프로그램이 브라우저의 multipart 파일 전송을 막아, 붙여넣기와 같은 JSON 글(base64)로 보낸다. */
+export async function readSheetFile(file: File) {
+  if (file.size > MAX_FILE_MB * 1024 * 1024) throw new Error(`파일이 너무 큽니다(${MAX_FILE_MB}MB까지).`);
+  let data: string;
+  try {
+    data = await readBase64(file);
+  } catch {
+    throw new Error(`브라우저가 이 파일을 읽지 못했습니다(보내기 전). ${BLOCKED}`);
+  }
+  const response = await fetch('/api/standards/file', json('POST', { filename: file.name, data })).catch(() => null);
+  if (response) {
+    const body = await response.json().catch(() => null) as (SheetFile & { detail?: unknown }) | null;
+    if (response.ok && Array.isArray(body?.sheets)) return body!;
+    if (!response.ok && body && 'detail' in body) {
+      throw new RequestError(typeof body.detail === 'string' ? body.detail : '입력 값을 확인해 주세요.', response.status);
+    }
+    const type = response.headers.get('content-type')?.split(';')[0];
+    throw new Error(`파일을 보냈지만 이 서버의 응답이 아닙니다(HTTP ${response.status}${type ? `, ${type}` : ''}). ${BLOCKED}`);
+  }
+  const reachable = await fetch('/api/standards/dictionary').then(next => next.ok, () => false);
+  throw new Error(reachable
+    ? `서버는 켜져 있는데 파일 전송만 서버에 닿지 못했습니다. ${BLOCKED}`
+    : '서버에 연결하지 못했습니다. 사전 PC의 콘솔이 켜져 있는지 확인해 주세요.');
 }
 /** 서버 PC의 가져올 폴더(브라우저 파일 전송이 막힌 PC용)와 그 안의 표 파일. */
 export type FolderListing = {
