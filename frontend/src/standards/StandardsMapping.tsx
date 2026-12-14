@@ -11,13 +11,16 @@ import type { ShapeChoice } from './shared';
 import DocumentReader from './DocumentReader';
 import EntryEditor from './EntryEditor';
 import type { Edit } from './EntryEditor';
-import { Passages, useSources } from './StandardsEvidence';
+import { useSources } from './useSources';
+import { Passages } from './StandardsEvidence';
+import { setupHint, useQueue } from './ai';
 import './standards.css';
 
 type Props = {active: boolean; onNavigate: (route: WorkspaceRoute) => void};
 const PAGE = 80;
 
-function Inspector({row, domain, connected, save, propose, onNavigate}: {
+function Inspector({row, domain, connected, save, propose, onNavigate, queued, processing, allowInference}: {
+  queued?: Advice | string; processing: boolean; allowInference: boolean;
   row: Column; domain: string; connected: boolean; save: (item: Column) => void;
   propose: (item: Column) => void; onNavigate: Props['onNavigate'];
 }) {
@@ -29,13 +32,16 @@ function Inspector({row, domain, connected, save, propose, onNavigate}: {
   const [reading,setReading] = useState<SourceTarget>();
   const [error, setError] = useState('');
   const [generating, setGenerating] = useState(false);
-  const [ai, setAi] = useState(row.basis.startsWith('AI 제안') ? row.name : '');
+  const [ai, setAi] = useState(row.basis.startsWith('AI ') ? row.basis.split(' · ')[0] : '');
+  const [description,setDescription] = useState(row.definition ?? '');
+  const [dismissed,setDismissed] = useState<Advice | string>();
   const ticket = useRef(0);
   async function search(generate = false) {
     const id = ++ticket.current;
     setError(''); setGenerating(generate);
+    if (generate) setDismissed(queued);
     try {
-      const data = await advice(row, domain, hint, korean, generate);
+      const data = await advice(row, domain, hint, korean, generate, allowInference);
       if (id === ticket.current) setResult(data);
     } catch (e) { if (id === ticket.current) setError((e as Error).message); }
     finally { if (id === ticket.current) setGenerating(false); }
@@ -48,10 +54,15 @@ function Inspector({row, domain, connected, save, propose, onNavigate}: {
   function cite(hit: Hit, quote?: string) {
     setTarget({source:hit.source, passage:hit.id, token:row.column, quote}); setCitation(hit.title + ' · ' + hit.location + ' (#' + hit.id + ')' + (quote ? ' “' + quote + '”' : ''));
   }
-  const suggestion = result?.suggestion;
-  const item = {...row, name:result?.name || korean.trim(), abbr:result?.abbr ?? '', basis:(ai ? 'AI 제안 · ' : '') + (result?.basis ?? ''), citation, target, reviewed:true};
+  const pending = queued !== dismissed && !row.reviewed ? queued : undefined;
+  const response = result?.suggestion ? result : typeof pending === 'object' ? pending : undefined;
+  const suggestion = response?.suggestion;
+  const proof = response?.hits.find(h => h.id === suggestion?.id);
+  const infer = allowInference && !!row.sample?.trim();
+  const ready = !!result && (!!result.hits.length || infer);
+  const item = {...row, name:result?.name || korean.trim(), abbr:result?.abbr ?? '', definition:description, basis:(ai ? ai + ' · ' : '') + (result?.basis ?? ''), citation, target, reviewed:true};
   const valid = !!result && !!korean.trim() && !generating;
-  function changeName(name: string) {setKorean(name); setAi('');}
+  function changeName(name: string) {setKorean(name); if (!description) setAi('');}
   return <div className="gov-main gov-inspector">
     <div className="gov-bar"><h3>{[row.schema, row.table, row.column].filter(Boolean).join('.')}</h3>
       <span>{row.datatype}</span>{row.reviewed && <span className="std-code is-ok">검토함</span>}</div>
@@ -59,9 +70,11 @@ function Inspector({row, domain, connected, save, propose, onNavigate}: {
     <div className="gov-form">
       <label>한글 컬럼명<input value={korean} maxLength={200} disabled={generating} placeholder="확인한 이름을 입력하세요" onChange={e => changeName(e.target.value)}/></label>
       <label>영문 컬럼명 · 사전 계산<output>{korean.trim() ? result?.abbr || '약어 확인 필요' : '—'}</output></label>
+      <label className="wide">컬럼 정의<textarea rows={2} value={description} maxLength={500}
+        placeholder="업무에서 이 값이 나타내는 의미" onChange={e => setDescription(e.target.value)}/></label>
     </div>
     <div className="gov-bar">{result?.candidates.map(c => <button key={c} disabled={generating} className="std-chip" onClick={() => changeName(c)}>{c}</button>)}
-      {korean && result && <span>{ai && 'AI 제안 · '}{result.basis}</span>}</div>
+      {korean && result && <span>{ai && ai + ' · '}{result.basis}</span>}</div>
     {citation && <div className="gov-citation">{citation}
       {target && <button className="text-button" onClick={() => setReading(target)}>원문 대조</button>} <button className="text-button" onClick={() => {setCitation(''); setTarget(undefined);}}>해제</button></div>}
     <div className="gov-bar">
@@ -69,25 +82,32 @@ function Inspector({row, domain, connected, save, propose, onNavigate}: {
       <button className="button-secondary" disabled={!valid} onClick={() => propose(item)}>용어 등록 요청</button>
     </div>
     <div className="gov-rule"/>
-    <h3>{domain || '업무'} 근거</h3>
-    {!domain ? <p>업무 영역을 고르면 해당 자료의 원문을 확인할 수 있습니다. <WorkspaceLink className="text-button" to={{page:'evidence'}} onNavigate={onNavigate}>자료 등록하기</WorkspaceLink></p>
-      : <>
-        <div className="gov-bar"><input className="gov-hint" aria-label="추가 검색어" maxLength={200} value={hint} disabled={generating}
-          onChange={e => setHint(e.target.value)} placeholder="검색어 추가 · 업무명, 관련 단어"/>
-          <button className="button-secondary" disabled={!connected || generating || !result?.hits.length} onClick={() => search(true)}>
-            <Sparkles size={15}/>{generating ? '분석 중…' : 'AI 이름 제안'}</button></div>
-        <p>{connected ? '버튼을 누르면 이 컬럼의 정보와 표본 값, 검색된 근거를 연결된 생성 모델에 보냅니다.' : 'AI를 쓰려면 사전 PC의 설정에서 생성 모델을 연결하세요.'}</p>
-      </>}
+    <div className="gov-bar">
+      <h3>{domain || '업무'} 근거</h3>
+      {domain && <input className="gov-hint" aria-label="추가 검색어" maxLength={200} value={hint} disabled={generating}
+        onChange={e => setHint(e.target.value)} placeholder="검색어 추가 · 업무명, 관련 단어"/>}
+      <button className="button-secondary" disabled={!connected || generating || processing || !ready} onClick={() => search(true)}>
+        <Sparkles size={15}/>{generating ? '분석 중…' : 'AI 이름 제안'}</button>
+    </div>
+    {!domain && <p>업무 영역을 고르면 원문과 대조할 수 있습니다. <WorkspaceLink className="text-button" to={{page:'evidence'}} onNavigate={onNavigate}>자료 등록하기</WorkspaceLink></p>}
     {error && <p className="std-error" role="alert">{error}</p>}
-    {suggestion && <div className="gov-suggestion">
-      <strong>AI 제안　{suggestion.name} · {suggestion.abbr || '약어 확인 필요'}</strong>
-      <p>{suggestion.reason}</p><blockquote>“{suggestion.quote}”</blockquote>
-      <button className="text-button" onClick={() => setReading({source:result!.hits.find(h => h.id === suggestion.id)!.source,
-        passage:suggestion.id,quote:suggestion.quote,token:row.column})}>인용 원문 열기</button>
-      <button className="text-button" onClick={() => {
-        setKorean(suggestion.name); setAi(suggestion.name);
-        cite(result!.hits.find(h => h.id === suggestion.id)!, suggestion.quote);
-      }}>이 이름과 근거 선택</button>
+    {typeof pending === 'string' && !error && <p className="std-error">일괄 제안 · {pending}</p>}
+    {suggestion && <div className={'gov-suggestion' + (suggestion.inferred ? ' is-inferred' : '')}>
+      <strong>{suggestion.inferred ? 'AI 표본 추정 · 원문 없음 · 담당자 확인 필요' : 'AI 제안 · 원문 인용'}</strong>
+      <strong>{suggestion.name} · {suggestion.abbr || '약어 확인 필요'}</strong>
+      {suggestion.definition && <p>{suggestion.definition}</p>}
+      <p>{suggestion.reason}</p>
+      {proof && <><blockquote>“{suggestion.quote}”</blockquote>
+        <button className="text-button" onClick={() => setReading({source:proof.source,
+          passage:proof.id,quote:suggestion.quote,token:row.column})}>인용 원문 열기</button></>}
+      <button className="text-button" disabled={!proof && !suggestion.inferred} onClick={() => {
+        setKorean(suggestion.name); setAi(suggestion.inferred ? 'AI 표본 추정' : 'AI 제안');
+        if (suggestion.definition) setDescription(suggestion.definition);
+        if (proof) cite(proof,suggestion.quote);
+        else {setCitation('');setTarget(undefined);}
+        setDismissed(queued);
+        setResult(prev => prev && {...prev,suggestion:null});
+      }}>{suggestion.inferred ? '추정값을 입력란에 넣기' : '이 이름과 근거 선택'}</button>
     </div>}
     {reading && <DocumentReader target={reading} close={() => setReading(undefined)}/>}
     {domain && result && (result.hits.length ? <Passages items={result.hits} select={cite} chosen={target?.passage} token={row.column}/> :
@@ -113,6 +133,7 @@ export default function StandardsMapping({active, onNavigate}: Props) {
   const [revision, setRevision] = useState(0);
   const [page, setPage] = useState(0);
   const [missingOnly,setMissingOnly] = useState(false);
+  const [allowInference,setAllowInference] = useState(false);
   const selected = result?.rows[index];
   const rows = result?.rows ?? [];
   const missing = rows.flatMap((r,i) => r.name && r.abbr ? [] : [i]);
@@ -124,16 +145,30 @@ export default function StandardsMapping({active, onNavigate}: Props) {
   }
   function move(next: number) {setPage(next);setIndex(visible[next*PAGE]);}
   const current = domain || (catalog.domains.length === 1 ? catalog.domains[0] : '');
+  const ai = useQueue<Advice>(JSON.stringify([revision,current]),active);
+  const processing = !!ai.progress;
+  const unfinished = missing.filter(i => !rows[i].reviewed);
+  const eligible = unfinished.filter(i => current || (allowInference && rows[i].sample?.trim()));
+  const remaining = eligible.filter(i => !ai.items[i] || typeof ai.items[i] === 'string');
+  const failures = unfinished.filter(i => typeof ai.items[i] === 'string').length;
+  const proposals = unfinished.filter(i => typeof ai.items[i] === 'object').length;
+  function batch() {
+    ai.run(remaining,1,async ([i]) => {
+      const row = rows[i];
+      return {[i]:await advice(row,current,'',row.name,true,allowInference)};
+    });
+  }
   useEffect(() => {
     if (!domain && catalog.domains.length === 1) setDomain(catalog.domains[0]);
   }, [catalog.domains, domain]);
 
   async function load(shape?: ShapeChoice) {
+    if (processing) return;
     if (rows.some(r => r.reviewed) && !window.confirm('다시 계산하면 검토값이 초기화됩니다. 계속할까요?')) return;
     setBusy(true); setError(''); setMessage('');
     try {
       const data = await mapColumns({text, samples, table, ...shape});
-      setResult(data); setMissingOnly(false); setIndex(0); setPage(0); setRevision(v => v + 1);
+      setResult(data); setAllowInference(false); setMissingOnly(false); setIndex(0); setPage(0); setRevision(v => v + 1);
       if (!data.rows.length) setError('원천 컬럼을 읽지 못했습니다. 열을 확인해 주세요.');
       else setOpen(false);
     } catch (e) { setError((e as Error).message); }
@@ -142,8 +177,8 @@ export default function StandardsMapping({active, onNavigate}: Props) {
   async function download() {
     try {
       await downloadXlsx('컬럼설계_' + stamp() + '.xlsx', [{name:'컬럼 설계',
-        headers:['업무 영역','원천 스키마','원천 테이블','원천 컬럼','자료형','기존 한글명','한글 컬럼명','영문 컬럼명','산출 기준','업무 근거','검토'],
-        rows:rows.map(r => [current,r.schema,r.table,r.column,r.datatype,r.korean,r.name,r.abbr,r.basis,r.citation ?? '',r.reviewed ? '검토함' : '후보'])}]);
+        headers:['업무 영역','원천 스키마','원천 테이블','원천 컬럼','자료형','기존 한글명','한글 컬럼명','영문 컬럼명','산출 기준','업무 근거','검토','컬럼 정의'],
+        rows:rows.map(r => [current,r.schema,r.table,r.column,r.datatype,r.korean,r.name,r.abbr,r.basis,r.citation ?? '',r.reviewed ? '검토함' : '후보',r.definition ?? ''])}]);
     } catch (e) { setError((e as Error).message); }
   }
   function apply(item: Column) {
@@ -167,7 +202,7 @@ export default function StandardsMapping({active, onNavigate}: Props) {
         <label className="std-select">업무 영역<select value={current} onChange={e => {
           if (rows.some(r => r.reviewed) && !window.confirm('영역을 바꾸면 이 표의 검토값과 근거가 초기화됩니다. 계속할까요?')) return;
           setDomain(e.target.value); setMessage(''); if (result && rows.some(r => r.reviewed)) {setResult(undefined);setOpen(true);}
-        }} disabled={busy || !catalog.domains.length}>
+        }} disabled={busy || processing || !catalog.domains.length}>
           {catalog.domains.length > 1 && <option value="">업무 영역 선택</option>}
           {!catalog.domains.length && <option value="">등록한 자료 없음</option>}
           {catalog.domains.map(d => <option key={d} value={d}>{d}</option>)}</select></label>
@@ -179,22 +214,35 @@ export default function StandardsMapping({active, onNavigate}: Props) {
         <div className="gov-bar">
           <Segmented value={input} label="입력 형식" options={[{id:'columns',label:'컬럼 목록'},{id:'samples',label:'조회 결과 행'}]}
             onChange={next => {
-              if (busy || next === input || (rows.some(r => r.reviewed) && !window.confirm('입력 형식을 바꾸면 검토값이 초기화됩니다. 계속할까요?'))) return;
+              if (busy || processing || next === input || (rows.some(r => r.reviewed) && !window.confirm('입력 형식을 바꾸면 검토값이 초기화됩니다. 계속할까요?'))) return;
               setInput(next); setResult(undefined); setMessage(''); setError('');
             }}/>
-          {samples && <label className="std-field">테이블명<input maxLength={200} value={table}
+          {samples && <label className="std-field">테이블명<input maxLength={200} disabled={processing} value={table}
             onChange={e => {setTable(e.target.value); setResult(undefined);}} placeholder="선택 사항"/></label>}
         </div>
         <p className="gov-intro">{samples ? '첫 행에 컬럼명이 있는 조회 결과를 넣으세요. 처음 100행에서 서로 다른 표본 값을 열마다 최대 5개씩 모읍니다.' :
           '원천 컬럼명 한 열만 있어도 시작할 수 있습니다. 테이블명, 자료형, 표본 값이 있으면 함께 넣으세요.'}</p>
         <PasteBox label="원천 목록" value={text} onChange={v => {setText(v); setResult(undefined); setMessage('');}} placeholder={samples ? 'CUST_NO\tAMT\n1001\t2500' : '테이블명\t컬럼명\t표본값\nORDERS\tCUST_NO\t1001, 1002'}
           materials={catalog.sources.filter(s => s.domain === current && ['xlsx','xlsm','csv','tsv'].includes(s.format))}
-          start="file" shape={result} onShape={load} disabled={busy}/>
+          start="file" shape={result} onShape={load} disabled={busy || processing}/>
         <div className="gov-bar">
-          <button className="button-primary" disabled={!text.trim() || busy} onClick={() => load()}>{busy ? '읽는 중…' : '사전으로 이름 찾기'}</button>
-          <span>AI는 한 건씩 선택해 실행합니다. 표본은 사전과 결과 파일에 남기지 않습니다.</span>
+          <button className="button-primary" disabled={!text.trim() || busy || processing} onClick={() => load()}>{busy ? '읽는 중…' : '사전으로 이름 찾기'}</button>
+          <span>사전으로 찾은 후 AI로 이름과 정의를 제안받을 수 있습니다. 표본 열은 결과 파일에 포함하지 않습니다.</span>
         </div>
       </div>
+      {selected && <div className="gov-ai">
+        <div className="gov-bar">
+          <strong><Sparkles size={16}/>AI 한글명·정의</strong>
+          {rows.some(r => r.sample?.trim()) && <label><input type="checkbox" checked={allowInference} disabled={processing}
+            onChange={e => setAllowInference(e.target.checked)}/>원문이 없으면 표본 추정 허용</label>}
+          <span className="std-spacer"/>
+          {processing ? <><span role="status">{ai.progress}</span><button className="button-secondary" onClick={ai.stop}>중지</button></> :
+            <button className="button-secondary" disabled={!catalog.connected || !remaining.length || busy} onClick={batch}>
+              미완성 {remaining.length}건 AI 일괄 제안</button>}
+        </div>
+        <small>{!catalog.connected ? setupHint : 'AI 실행 시 컬럼 정보와 표본 값, 검색된 근거를 한 건씩 보냅니다. 일괄 제안은 검토한 행을 건너뜁니다.'}</small>
+        {(!!proposals || !!failures) && <div role="status">검토할 제안 {proposals}건 · 제안 실패 {failures}건 · 컬럼을 눌러 확인하세요.</div>}
+      </div>}
       {selected && <div className="gov-layout is-mapping">
         <aside className="gov-index" aria-label="컬럼 목록">
           <div className="gov-bar">
@@ -206,15 +254,20 @@ export default function StandardsMapping({active, onNavigate}: Props) {
             {visible.length > PAGE && <><button className="text-button" disabled={!page} onClick={() => move(page-1)}>이전</button>
               <button className="text-button" disabled={(page+1)*PAGE >= visible.length} onClick={() => move(page+1)}>다음</button></>}
           </div>
-          {pageIndices.map(i => rows[i]).map((r,i) => <button key={r.line} aria-pressed={r === selected} onClick={() => {setIndex(pageIndices[i]);setMessage('');}}>
+          {pageIndices.map(i => {
+            const r = rows[i], draft = ai.items[i];
+            return <button key={r.line} aria-pressed={r === selected} onClick={() => {setIndex(i);setMessage('');}}>
             <small>{r.line}{samples ? '열' : '행'} · {r.table || r.schema || r.datatype}</small>
             <strong>{r.column}{r.reviewed && <Check aria-label="검토함" size={15}/>}</strong>
             <span>{r.name || '직접 확인'}{r.abbr && ' · ' + r.abbr}</span>
-          </button>)}
+            {!r.reviewed && draft && <small className="gov-ai-result">{typeof draft === 'string' ? '제안 실패 · 직접 확인' :
+              (draft.suggestion?.inferred ? 'AI 추정 · ' : 'AI 제안 · ') + draft.suggestion?.name}</small>}
+          </button>;})}
         </aside>
         <Inspector key={revision + '-' + current + '-' + index + '-' + selected.column} row={selected} domain={current} connected={catalog.connected}
+          queued={ai.items[index]} processing={processing} allowInference={allowInference}
           onNavigate={onNavigate} save={apply} propose={item => setEdit({mode:'add',base:dictionary.state?.terms?.fingerprint ?? null,
-            entry:{line:1,name:item.name,abbr:item.abbr},label:(item.column + ' · ' + (item.citation || item.basis)).slice(0,120)})}/>
+            entry:{line:1,name:item.name,abbr:item.abbr,description:item.definition},label:(item.column + ' · ' + (item.citation || item.basis)).slice(0,120)})}/>
       </div>}
     </section>
     {edit && <EntryEditor kind="terms" edit={edit} close={() => setEdit(undefined)} done={r => {

@@ -1,0 +1,25 @@
+.gov-ai, .gov-analysis, .gov-ai-note {
+  color: var(--ink-2); font-size: var(--fs-sm); line-height: var(--leading-reading); overflow-wrap: anywhere;
+}
+.gov-ai { background: var(--comparison-surface); border-radius: var(--r-2); padding: 13px 16px; margin-bottom: 16px; }
+.gov-form .gov-ai { margin-bottom: 0; }
+.gov-ai > small, .gov-ai .gov-bar > strong, .gov-ai-answer > strong, .gov-files button.gov-analyze, .gov-index .gov-ai-result {
+  color: var(--comparison-ink); font-size: var(--fs-sm);
+}
+.gov-ai .gov-bar, .gov-analysis .gov-bar { margin-bottom: 5px; }
+.gov-ai .gov-bar > strong, .gov-ai .gov-bar > label, .gov-quote small { display: inline-flex; gap: 7px; align-items: center; }
+.gov-ai .gov-hint { flex: 1 1 240px; }
+.gov-ai .gov-bar input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
+.gov-ai-answer { margin-top: 12px; display: grid; gap: 7px; font-size: var(--fs-md); }
+.gov-analysis h3 { font-size: var(--fs-lg); margin-top: 14px; color: var(--ink-1); }
+.gov-analysis > section, .gov-analysis article, .gov-ai-option, .gov-ai-note { margin-top: 12px; border-top: 1px solid var(--rule); padding-top: 12px; }
+.gov-analysis p { margin: 6px 0; }
+.gov-quote { width: 100%; display: grid; gap: 4px; text-align: left; font: inherit; color: var(--ink-2);
+  background: var(--surface); border: 1px solid var(--rule); border-left: 3px solid var(--evidence-ink); padding: 10px 12px; }
+.gov-quote small { font-size: var(--fs-sm); color: var(--evidence-ink); }
+.gov-quote:hover { background: var(--evidence-surface); }
+.gov-files button.gov-analyze { white-space: nowrap; }
+.gov-ai-option .gov-bar { margin: 0; }
+.gov-ai-note { white-space: normal; }
+.gov-ai .gov-ai-warning, .gov-ai-note.is-warning, .gov-suggestion.is-inferred { color: var(--warn); }
+.gov-suggestion.is-inferred { background: var(--warn-soft); }

@@ -9,11 +9,12 @@ from main import create_app
 
 ROOT = "/api/standards"
 SAMPLES = Path(__file__).resolve().parents[2] / "samples" / "standards"
+SAMPLE = {path.name: path for path in SAMPLES.rglob("*") if path.is_file()}
 STATUS = {"확정": "ok", "확인 필요": "person", "주의": "warn"}
 
 
 def text_of(client, name):
-    response = client.post(f"{ROOT}/file", params={"filename": name}, content=(SAMPLES / name).read_bytes(),
+    response = client.post(f"{ROOT}/file", params={"filename": name}, content=SAMPLE[name].read_bytes(),
                            headers={"content-type": "application/octet-stream"})
     assert response.status_code == 200, response.text
     out = response.json()
@@ -33,7 +34,7 @@ def test_sample_requests_get_the_documented_results(tmp_path, publish_standard):
 
         assert {row["status"] for row in check("2_용어사전.xlsx")} == {"ok"}
         requests = check("3_컬럼용어_신청분.xlsx")
-        lines = (SAMPLES / "3_신청분_기대결과.tsv").read_text(encoding="utf-8-sig").splitlines()[1:]
+        lines = SAMPLE["3_신청분_기대결과.tsv"].read_text(encoding="utf-8-sig").splitlines()[1:]
         expected = {int(line): STATUS[result.split(" · ")[0].split(" (")[0]] for line, _, result in (row.split("\t") for row in lines)}
         assert {row["line"]: row["status"] for row in requests} == expected
         assert Counter(expected.values()) == {"ok": 9, "person": 5, "warn": 12}

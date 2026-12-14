@@ -23,11 +23,11 @@ def default_folder(runtime_dir: Path) -> Path:
     return runtime_dir / "standards" / "inbox"
 
 
-def configured(runtime_dir: Path, setting: str | None = None) -> list[Path]:
-    """DOCOPS_STANDARDS_FOLDERS(; 로 구분)가 있으면 그 폴더들, 없으면 데이터 폴더의 standards/inbox."""
+def configured(runtime_dir: Path, setting: str | None = None, *, files: Path | None = None) -> list[Path]:
+    """DOCOPS_STANDARDS_FOLDERS(; 로 구분)가 있으면 그 폴더들, 없으면 표준 기준 폴더와 데이터 폴더의 standards/inbox."""
     raw = os.environ.get(ENV, "") if setting is None else setting
     paths = [Path(part.strip().strip('"')).expanduser() for part in raw.split(";") if part.strip()]
-    return paths or [default_folder(runtime_dir)]
+    return paths or [*([files] if files else []), default_folder(runtime_dir)]
 
 
 def _visible(name: str) -> bool:

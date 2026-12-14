@@ -1,7 +1,8 @@
 """공유 자료의 원문, 인용 위치와 같은 업무 영역의 연결."""
 from fastapi import HTTPException
 
-from app.standards.evidence import SOURCE, pdf_text
+from app.standards import library
+from app.standards.evidence import IN_FOLDER, SOURCE, pdf_text
 from app.standards.sheet_file import read_file
 from app.standards.table import read_rows
 
@@ -20,9 +21,27 @@ def original(store, source, page=None):
             raise HTTPException(404, "추출한 글만 남은 자료입니다.")
         if page is not None and not 1 <= page <= item["pages"]:
             raise HTTPException(404, "해당 PDF 쪽을 찾을 수 없습니다.")
-        raw = db.execute("SELECT content FROM source_assets WHERE source=?", (source,)).fetchone()[0]
+        path = library.file_of(store, db, source)
+        raw = None if path else db.execute("SELECT content FROM source_assets WHERE source=?", (source,)).fetchone()[0]
+    if path:
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            raise HTTPException(404, "기준 폴더에서 파일을 찾지 못했습니다. 목록을 새로 읽어 주세요.")
     title = item["title"] + (".txt" if item["format"] == "note" else "")
     return title, pdf_text(raw, page) if page else raw
+
+
+def file(store, source, formats):
+    """원본 보기로 그릴 기준 폴더의 파일. formats에 없는 형식은 409."""
+    with store.session() as db:
+        item = metadata(db, source)
+        path = library.file_of(store, db, source)
+    if item["format"] not in formats:
+        raise HTTPException(409, "이 형식은 원본 보기로 그리지 않습니다.")
+    if not path or not path.is_file():
+        raise HTTPException(404, "기준 폴더에서 파일을 찾지 못했습니다. 목록을 새로 읽어 주세요.")
+    return path
 
 
 def preview(store, source, passage):
@@ -68,7 +87,7 @@ def links(store, source, focus=""):
             if len(matches) < 6:
                 matches.append(dict(row))
         result = [{**dict(row), "saved": row["id"] in saved, "matches": related.get(row["id"], [])}
-                  for row in db.execute(SOURCE + " WHERE s.domain=? AND s.id!=? ORDER BY s.id DESC",
+                  for row in db.execute(SOURCE + " WHERE " + IN_FOLDER + " AND s.domain=? AND s.id!=? ORDER BY s.id DESC",
                                         (item["domain"], source))]
     return sorted(result, key=lambda r: (r["saved"], len(r["matches"])), reverse=True)
 

@@ -3,10 +3,13 @@ import { ArrowRight, ClipboardCopy, Plus, Search } from 'lucide-react';
 import { abbreviate, getEntries, interpret } from './api';
 import type { ColumnRow, Entry, NameRow } from './api';
 import { copyText, Pieces } from './shared';
+import EntryEditor from './EntryEditor';
 
-type Props = {forward: boolean; ready: boolean; bulk: (text: string) => void};
+type Props = {base: string | null; forward: boolean; ready: boolean; bulk: (text: string) => void};
 
-export function QuickName({forward, ready, bulk}: Props) {
+export function QuickName({forward, ready, bulk, base}: Props) {
+  const [editing,setEditing] = useState('');
+  const [sent,setSent] = useState<Record<string,number>>({});
   const [value,setValue] = useState('');
   const [query,setQuery] = useState('');
   const [words,setWords] = useState<Entry[]>([]);
@@ -85,9 +88,17 @@ export function QuickName({forward, ready, bulk}: Props) {
         <button className="gov-option" key={i} onClick={() => {setChoice(i);setCopied('');}} aria-pressed={i === choice}>
           <Pieces pieces={item.pieces} direction="name"/><code>{item.abbr}</code></button>) :
         <Pieces pieces={pieces} direction={forward ? 'name' : 'column'}/>}
+      {forward && Array.from(new Set(pieces.filter(p => p.kind === 'unknown').map(p => p.text))).map(text =>
+        <div key={text} className="gov-bar">
+          <strong>{text}</strong>
+          {sent[text] ? <span>등록 요청 #{sent[text]} · 승인 대기</span> :
+            <button className="text-button" onClick={() => setEditing(text)}>기본 단어 추가 · AI 약어 추천</button>}
+        </div>)}
       {!forward && candidates.length > 1 && <div className="std-actions">{candidates.map((c,i) =>
         <button key={i} className="std-chip" onClick={() => {setChoice(i);setCopied('');}}>{c.name}</button>)}</div>}
     </section>}
+    {editing && <EntryEditor kind="words" edit={{mode:'add',base,entry:{line:1,name:editing,abbr:''}}}
+      close={() => setEditing('')} done={r => {setSent(prev => ({...prev,[editing]:r.batch}));setEditing('');}}/>}
     {ready && <section className="gov-word-bank">
       <div className="gov-bar"><h3>사전에서 단어 고르기</h3><span className="std-spacer"/>
         <label className="search-box"><Search size={15}/><input type="search" aria-label="조합할 단어 검색" placeholder="한글명·약어 검색"

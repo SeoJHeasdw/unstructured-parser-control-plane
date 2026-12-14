@@ -171,17 +171,19 @@ def test_the_import_folder_lists_table_files_only_and_never_reads_outside_it(tmp
             resolve([root], folder, path)
     assert configured(tmp_path, f" {root} ; ") == [root]
     assert configured(tmp_path, "") == [tmp_path / "standards" / "inbox"]
+    assert configured(tmp_path, "", files=tmp_path / "표준") == [tmp_path / "표준", tmp_path / "standards" / "inbox"]
 
 
 def test_api_lists_the_default_import_folder_and_reads_a_file_from_it(tmp_path, monkeypatch):
     monkeypatch.delenv("DOCOPS_STANDARDS_FOLDERS", raising=False)
     with TestClient(create_app(Settings(runtime_dir=tmp_path))) as client:
         listed = client.get("/api/standards/folder").json()
-        inbox = tmp_path / "standards" / "inbox"
-        assert listed == {"folders": [{"index": 0, "path": str(inbox), "exists": True}], "files": [], "truncated": False}
+        files, inbox = tmp_path / "standards" / "files", tmp_path / "standards" / "inbox"
+        assert listed == {"folders": [{"index": 0, "path": str(files), "exists": True}, {"index": 1, "path": str(inbox), "exists": True}],
+                          "files": [], "truncated": False}
         (inbox / "단어사전.xlsx").write_bytes(workbook([("단어", ["단어명", "영문약어명"], [["고객", "CUST"]])]))
         [item] = client.get("/api/standards/folder").json()["files"]
-        assert (item["folder"], item["path"], item["name"]) == (0, "단어사전.xlsx", "단어사전.xlsx")
-        read = client.post("/api/standards/folder/read", json={"folder": 0, "path": "단어사전.xlsx"}).json()
+        assert (item["folder"], item["path"], item["name"]) == (1, "단어사전.xlsx", "단어사전.xlsx")
+        read = client.post("/api/standards/folder/read", json={"folder": 1, "path": "단어사전.xlsx"}).json()
         assert read["filename"] == "단어사전.xlsx" and read["sheets"][0]["text"] == "단어명\t영문약어명\n고객\tCUST\n"
         assert client.post("/api/standards/folder/read", json={"folder": 0, "path": "../words.json"}).status_code == 404

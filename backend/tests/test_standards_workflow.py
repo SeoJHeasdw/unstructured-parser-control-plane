@@ -157,7 +157,7 @@ def test_definition_is_a_draft_and_rejects_invalid_quotes(client):
     assert client.post(ROOT + "/definition", json=payload).status_code == 422
     reply["quote"] = "주문을 완료한 고객"
     answer = client.post(ROOT + "/definition", json=payload).json()
-    assert answer["title"] == "메모" and answer["definition"] == reply["definition"]
+    assert answer["title"] == "메모.txt" and answer["definition"] == reply["definition"]
     assert not client.get(ROOT + "/batches").json()
 
 

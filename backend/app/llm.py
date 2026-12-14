@@ -86,6 +86,38 @@ def suggest_boundary(conn: ModelConnection, prompt: str, lines: str, *, max_toke
     return json.loads(text)["choices"][0]["message"]["content"]
 
 
+# 서버마다 받는 추론 끄기 항목이 달라(vLLM chat_template_kwargs, OpenRouter reasoning, Ollama reasoning_effort) 함께 보내고, 거절하면 줄인다.
+NO_THINKING = ({"chat_template_kwargs": {"enable_thinking": False}, "reasoning": {"effort": "none"}, "reasoning_effort": "none"},
+               {"chat_template_kwargs": {"enable_thinking": False}}, {})
+_OPTION_REJECTED = (400, 422, 500, 502)
+_accepted: dict[tuple[str, str], int] = {}
+
+
+class ThinkingOnly(Exception):
+    """출력 한도를 추론에 다 쓰고 답을 내지 않았다."""
+
+
+def answer(conn: ModelConnection, prompt: str, data: str, *, max_tokens: int) -> str:
+    key = (conn.base_url, conn.model_id)
+    variant = _accepted.get(key, 0)
+    while True:
+        body = {"model": conn.model_id, "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": data}],
+                "max_tokens": max_tokens, "temperature": 0, **NO_THINKING[variant]}
+        try:
+            _, text = _call(conn, "POST", "/chat/completions", body)
+        except error.HTTPError as exc:
+            if exc.code in _OPTION_REJECTED and variant < len(NO_THINKING) - 1:
+                variant += 1
+                continue
+            raise
+        _accepted[key] = variant
+        choice = json.loads(text)["choices"][0]
+        content = choice["message"].get("content") or ""
+        if not content.strip() and choice.get("finish_reason") == "length":
+            raise ThinkingOnly()
+        return content
+
+
 def check_chat(conn: ModelConnection) -> dict:
     """짧은 채팅 요청 한 번으로 주소·키·모델 ID를 함께 확인한다."""
     started = time.monotonic()

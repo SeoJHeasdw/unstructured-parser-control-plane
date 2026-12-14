@@ -1,14 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Download, ExternalLink, Link2, Link2Off, Search, X } from 'lucide-react';
 import { workspaceHref } from '../navigation';
-import { Modal } from '../ui';
-import { getLinks, readSource, saveLink, sourcePath } from './governance';
+import { Modal, Segmented } from '../ui';
+import { PdfSource, SourceErrorBoundary, WorksheetSource } from '../compare/SourceViewer';
+import type { Worksheet } from '../compare/SourceViewer';
+import { OriginalFind } from '../compare/originalFind';
+import { getLinks, pageFind, readSource, saveLink, sheetView, sourcePath } from './governance';
 import type { Preview, Related, SourceTarget } from './governance';
 import { savedAt } from './api';
+import '../compare/compare.css';
 import './reader.css';
 
 const BLOCK = 96;
-type View = SourceTarget & {sheet?: number; page?: number; top?: number; left?: number; find?: string};
+type Mode = 'original' | 'text';
+type View = SourceTarget & {sheet?: number; page?: number; top?: number; left?: number; find?: string; mode?: Mode; at?: {sheet?: string; cell: string}};
+const WORKBOOK = ['xlsx', 'xlsm'];
 
 function letter(column: number): string {
   return (column >= 26 ? letter(Math.floor(column / 26) - 1) : '') + String.fromCharCode(65 + column % 26);
@@ -23,7 +29,7 @@ function position(doc: Preview) {
   const start = index >= 0 ? index+1 : Number(span?.[2] || 1);
   const end = index >= 0 ? index+1 : Number(span?.[3] || 0);
   const page = doc.item.pages ? Number.parseInt(loc) || 1 : Math.ceil(start / BLOCK);
-  return {sheet, start, end, page};
+  return {sheet, start, end, page, named: span?.[1]};
 }
 
 export function matchAt(value: string, term: string) {
@@ -38,19 +44,73 @@ export function Highlight({value, term}: {value: string; term: string}) {
   return <>{value.slice(0,index)}<mark>{value.slice(index,index+term.length)}</mark>{value.slice(index+term.length)}</>;
 }
 
-function PreviewPane({doc, current, bookmark}: {doc: Preview; current: View; bookmark: View}) {
+/** 쪽 안 찾기는 한 줄 안에서만 맞으므로 인용의 첫 줄로 칠한다. */
+const firstLine = (text: string) => text.split('\n').map(line => line.trim()).find(Boolean)?.slice(0, 200) ?? '';
+
+function Focus({doc, current}: {doc: Preview; current: View}) {
+  const {focus, item} = doc;
+  if (!focus) return null;
+  return <div className="gov-focus"><strong>{focus.location}</strong>
+    <span>{current.quote || (item.format === 'pdf' ? focus.body : current.token || '인용 구간')}</span></div>;
+}
+
+function SheetOriginal({doc, current, bookmark}: {doc: Preview; current: View; bookmark: View}) {
+  const anchor = position(doc);
+  const id = doc.item.id;
+  const [at, setAt] = useState(() => current.at ?? (doc.focus && anchor.named ? {sheet: anchor.named, cell: 'A' + anchor.start} : {cell: 'A1'}));
+  const [state, setState] = useState<{data?: Worksheet; error?: string}>({});
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let live = true;
+    bookmark.at = at;
+    setState(previous => ({data: previous.data}));
+    sheetView(id, at.sheet, at.cell).then(data => {if (live) setState({data});}, e => {if (live) setState({error: (e as Error).message});});
+    return () => {live = false;};
+  }, [id, at, retry, bookmark]);
+  const media = useMemo(() => (part: string) => sourcePath(id) + '/media?part=' + encodeURIComponent(part), [id]);
+  if (state.error) return <div className="gov-original-note" role="alert"><p>{state.error}</p>
+    <button className="button-secondary" onClick={() => setRetry(n => n + 1)}>다시 시도</button></div>;
+  if (!state.data) return <p className="gov-original-note" role="status">원본 시트를 그리는 중…</p>;
+  return <SourceErrorBoundary key={id}><WorksheetSource key={state.data.sheet + '!' + state.data.cell} data={state.data} scope={'standards:' + id} media={media}
+    onLocation={next => setAt({sheet: next.sheet ?? undefined, cell: next.cell || 'A1'})}/></SourceErrorBoundary>;
+}
+
+function PdfOriginal({doc, current, bookmark}: {doc: Preview; current: View; bookmark: View}) {
+  const id = doc.item.id;
+  const [page, setPage] = useState(current.page ?? position(doc).page);
+  const [find, setFind] = useState(current.find ?? firstLine(current.token || current.quote || ''));
+  const [draft, setDraft] = useState(find);
+  useEffect(() => {Object.assign(bookmark, {page, find});}, [bookmark, page, find]);
+  const marking = useMemo(() => find.trim() ? {query: {text: find.trim(), ignoreSpaces: true}, page: null, occurrence: -1} : null, [find]);
+  return <>
+    <div className="gov-view-tools">
+      <form className="gov-find" onSubmit={e => {e.preventDefault(); setFind(firstLine(draft));}}>
+        <input type="search" aria-label="쪽 안에서 찾아 칠하기" placeholder="쪽 안에서 찾아 칠하기" value={draft} onChange={e => setDraft(e.target.value)}/>
+        <button aria-label="찾아 칠하기"><Search size={15}/></button>
+      </form>
+      {marking && <button className="text-button" onClick={() => {setFind(''); setDraft('');}}>칠하기 끄기</button>}
+      <span className="std-spacer"/><span>{marking ? '찾은 글자를 쪽 그림 위에 칠합니다' : '브라우저 PDF 보기'}</span>
+    </div>
+    <div className="gov-original compare-source-expanded">
+      <OriginalFind.Provider value={marking}>
+        <PdfSource href={sourcePath(id) + '/original?inline=true'} page={page} expanded={false} pages={doc.item.pages || undefined}
+          onPage={next => setPage(Math.min(Math.max(1, next), doc.item.pages || next))}
+          pageImage={number => sourcePath(id) + '/pages/' + number} findOnPage={(number, query, signal) => pageFind(id, number, query, signal)}/>
+      </OriginalFind.Provider>
+    </div>
+  </>;
+}
+
+function TextPane({doc, current, bookmark}: {doc: Preview; current: View; bookmark: View}) {
   const anchor = position(doc);
   const [sheet, setSheet] = useState(current.sheet ?? anchor.sheet);
   const [page, setPage] = useState(current.page ?? anchor.page);
   const [find, setFind] = useState(current.find ?? current.quote ?? current.token ?? '');
-  const [failed, setFailed] = useState(false);
-  const [zoom, setZoom] = useState(false);
   const area = useRef<HTMLDivElement>(null);
   const {item, focus} = doc;
   const rows = doc.sheets[sheet]?.rows ?? [];
-  const pdf = item.format === 'pdf';
   const grid = ['xlsx','xlsm','csv','tsv'].includes(item.format);
-  const pages = item.pages || Math.max(1, Math.ceil(rows.length / BLOCK));
+  const pages = Math.max(1, Math.ceil(rows.length / BLOCK));
   const offset = (page - 1) * BLOCK;
   const visible = rows.slice(offset, offset + BLOCK);
   const width = Math.max(0,...visible.map(r => r.length));
@@ -78,7 +138,7 @@ function PreviewPane({doc, current, bookmark}: {doc: Preview; current: View; boo
   }, [sheet, page, match]);
 
   function jump(next: number) {
-    setPage(next); setFailed(false); setMatch(undefined); setMissing(false);
+    setPage(next); setMatch(undefined); setMissing(false);
   }
   function locate() {
     if (!needle) return;
@@ -93,46 +153,61 @@ function PreviewPane({doc, current, bookmark}: {doc: Preview; current: View; boo
     }
     setMissing(true);
   }
-  return <div className="gov-preview">
-    {focus && <div className="gov-focus"><strong>{focus.location}</strong>
-      <span>{current.quote || (pdf ? focus.body : current.token || '인용 구간')}</span></div>}
+  return <>
     <div className="gov-view-tools">
       {doc.sheets.length > 1 ? <select aria-label="시트 선택" value={sheet} onChange={e => {setSheet(Number(e.target.value));jump(1);}}>
         {doc.sheets.map((s,i) => <option key={i} value={i}>{s.name}</option>)}</select> : grid && <strong>{doc.sheets[0]?.name}</strong>}
-      {!pdf && <form onSubmit={e => {e.preventDefault(); locate();}} className="gov-find">
+      <form onSubmit={e => {e.preventDefault(); locate();}} className="gov-find">
         <input type="search" aria-label="문서 안에서 찾기" placeholder={grid ? '시트에서 찾기' : '문서 안에서 찾기'} value={find}
           onChange={e => {setFind(e.target.value);bookmark.find=e.target.value;setMatch(undefined);setMissing(false);}}/>
         <button aria-label="다음 일치 위치" disabled={!needle}><Search size={15}/></button>
-      </form>}
+      </form>
       {missing && <span role="status">일치 없음</span>}
-      {pdf && <button className="text-button" onClick={() => setZoom(!zoom)}>{zoom ? '너비 맞춤' : '크게 보기'}</button>}
       <span className="std-spacer"/>
       {pages > 1 && <button className="button-quiet" aria-label="이전 쪽" disabled={page === 1} onClick={() => jump(page-1)}><ChevronLeft size={15}/></button>}
-      {pdf ? <form className="gov-page-jump" onSubmit={e => {
-        e.preventDefault();
-        jump(Number(new FormData(e.currentTarget).get('page')));
-      }}><input key={page} type="number" aria-label="PDF 쪽" name="page" defaultValue={page} min={1} max={pages} required/> / {pages}쪽
-        <button className="text-button" type="submit">이동</button></form> : <span>{(rows.length ? (offset+1) + '–' + (offset+visible.length) + ' / ' : '') + rows.length.toLocaleString() + (grid ? '행' : '줄')}</span>}
+      <span>{(rows.length ? (offset+1) + '–' + (offset+visible.length) + ' / ' : '') + rows.length.toLocaleString() + (grid ? '행' : '줄')}</span>
       {pages > 1 && <button className="button-quiet" aria-label="다음 쪽" disabled={page === pages} onClick={() => jump(page+1)}><ChevronRight size={15}/></button>}
     </div>
     <div className="gov-sheet-view" ref={area} tabIndex={0} aria-label="자료 본문"
       onScroll={e => {bookmark.top=e.currentTarget.scrollTop; bookmark.left=e.currentTarget.scrollLeft;}}>
-      {pdf ? failed ? <p role="alert" className="std-error">쪽을 표시할 수 없습니다. 원본을 내려받아 확인하세요.</p> :
-        <img key={page} className={zoom ? 'is-large' : ''} src={sourcePath(item.id) + '/pages/' + page} alt={item.title + ' ' + page + '쪽'} onError={() => setFailed(true)}/> :
-        <table className={grid ? 'gov-sheet-grid' : 'gov-sheet-lines'}>
-          {grid && <thead><tr><th>#</th>{Array.from({length:width},(_,i) => <th key={i}>{letter(i)}</th>)}</tr></thead>}
-          <tbody>{visible.map((row,i) => {
-            const line = offset+i+1;
-            const cited = item.format === 'excerpt' ? row[1] === focus?.body : sheet === anchor.sheet && line >= anchor.start && line <= anchor.end;
-            return <tr key={line} className={cited ? 'is-cited' : ''} data-match={match === line-1 || undefined}>
-              <th scope="row">{line}</th>
-              {row.map((value,j) => <td key={j}><Highlight value={value} term={find.trim()}/></td>)}
-            </tr>;
-          })}</tbody>
-        </table>}
+      <table className={grid ? 'gov-sheet-grid' : 'gov-sheet-lines'}>
+        {grid && <thead><tr><th>#</th>{Array.from({length:width},(_,i) => <th key={i}>{letter(i)}</th>)}</tr></thead>}
+        <tbody>{visible.map((row,i) => {
+          const line = offset+i+1;
+          const cited = item.format === 'excerpt' ? row[1] === focus?.body : sheet === anchor.sheet && line >= anchor.start && line <= anchor.end;
+          return <tr key={line} className={cited ? 'is-cited' : ''} data-match={match === line-1 || undefined}>
+            <th scope="row">{line}</th>
+            {row.map((value,j) => <td key={j}><Highlight value={value} term={find.trim()}/></td>)}
+          </tr>;
+        })}</tbody>
+      </table>
     </div>
-    <small className="gov-view-caption">{item.format === 'excerpt' ? '추출한 글만 남은 자료입니다. 같은 파일을 영역 최상위에 다시 등록하면 원본을 연결할 수 있습니다.' :
-      !item.size ? '글자 층이 없어 검색되지 않습니다. 추출한 글을 자료로 추가하고 직접 연결하세요.' : grid ? '저장된 셀 값 기준입니다. 서식·그림·수식은 원본 파일에서 확인하세요.' : savedAt(item.created) + ' 등록'}</small>
+  </>;
+}
+
+function caption(item: Preview['item'], mode: Mode) {
+  if (item.format === 'excerpt') return '추출한 글만 남은 자료입니다. 기준 폴더에 같은 파일을 넣으면 원본으로 볼 수 있습니다.';
+  if (item.format === 'pdf') return !item.size ? '글자 층이 없어 검색되지 않습니다. 추출한 글을 자료로 추가하고 직접 연결하세요.' : '원문과 대조의 원본 보기와 같은 그림입니다. 검색·AI는 이 PDF의 글자 층을 읽습니다.';
+  if (WORKBOOK.includes(item.format)) return mode === 'original' ? 'Excel 서식·병합·숨김·도형을 재현한 원본입니다. 검색·AI가 읽는 셀 값은 ‘읽은 글’에서 봅니다.'
+    : '검색·AI가 읽는 저장된 셀 값입니다(보이는 시트만). 서식·그림은 ‘원본 문서’에서 봅니다.';
+  return ['csv','tsv'].includes(item.format) ? '파일의 칸 값 그대로입니다.' : savedAt(item.created) + ' 저장';
+}
+
+function SourcePane({doc, current, bookmark}: {doc: Preview; current: View; bookmark: View}) {
+  const {item} = doc;
+  const workbook = WORKBOOK.includes(item.format);
+  const [mode, setMode] = useState<Mode>(current.mode ?? 'original');
+  useEffect(() => {bookmark.mode = mode;}, [bookmark, mode]);
+  return <div className="gov-preview">
+    <Focus doc={doc} current={current}/>
+    {workbook && <div className="gov-source-switch">
+      <Segmented value={mode} label="보기" onChange={setMode} options={[{id:'original',label:'원본 문서'},{id:'text',label:'읽은 글'}]}/>
+      <small>{mode === 'original' ? item.format.toUpperCase() + ' · 서식·도형 재현' : '검색·AI가 읽는 셀 값 · 인용 행 표시'}</small>
+    </div>}
+    {item.format === 'pdf' ? <PdfOriginal doc={doc} current={current} bookmark={bookmark}/>
+      : workbook && mode === 'original' ? <div className="gov-original compare-source-expanded"><SheetOriginal doc={doc} current={current} bookmark={bookmark}/></div>
+      : <TextPane doc={doc} current={current} bookmark={bookmark}/>}
+    <small className="gov-view-caption">{caption(item, workbook ? mode : 'text')}</small>
   </div>;
 }
 
@@ -224,7 +299,7 @@ export default function DocumentReader({target, close, changed}: {target: Source
     </div>}>
     {error ? <p role="alert" className="std-error">{error}</p> : !doc ? <p className="std-none" role="status">자료를 여는 중입니다.</p> :
       <div className="gov-reader">
-        <PreviewPane doc={doc} current={current} bookmark={bookmark.current}/>
+        <SourcePane doc={doc} current={current} bookmark={bookmark.current}/>
         <Connections source={current.source} token={current.token} open={next => move(index+1,next)} changed={() => {dirty.current=true;}}/>
       </div>}
   </Modal>;

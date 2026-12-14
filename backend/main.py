@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from app.config import Settings
-from app.llm import suggest_boundary
+from app import llm, original_view
 from app.connection_store import ConnectionStore
 from app.middleware import LocalRequestGuard, RuntimeHeader
 from app.routers.agent import router as agent_router
@@ -20,6 +20,7 @@ from app.routers.standards import router as standards_router
 from app.routers.vectordb import router as vectordb_router
 from app.service import DocumentService
 from app.standards.guard import SharedGate, parse_allow
+from app.standards.assist import ThinkingOnly as StandardsCutOff
 from app.standards.store import StandardsStore
 
 
@@ -40,15 +41,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Unstructured Data Console Local API", version="0.4.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.connection_store = store
-    app.state.standards = StandardsStore(settings.runtime_dir)
+    app.state.standards = StandardsStore(settings.runtime_dir, settings.standards_files)
 
     def standards_chat():
         conn = next((c for c in store.chat_connections(settings.models) if c.configured), None)
-        if conn:
-            return lambda prompt, data: suggest_boundary(conn, prompt, data, max_tokens=512)
-        return None
+        if not conn:
+            return None
+
+        def chat(prompt, data):
+            try:
+                return llm.answer(conn, prompt, data, max_tokens=1536)
+            except llm.ThinkingOnly as exc:
+                raise StandardsCutOff() from exc
+        return chat
 
     app.state.standards_chat = standards_chat
+    app.state.standards_viewer = original_view
     app.add_middleware(LocalRequestGuard, max_upload_bytes=settings.max_upload_bytes)
     app.add_middleware(RuntimeHeader, runtime_id=settings.runtime_id)
     if settings.standards_share:  # 맨 바깥에 둔다.

@@ -1,5 +1,4 @@
 """업무 영역별로 구분하는 근거 자료와 출처 검색."""
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -10,7 +9,6 @@ from fastapi import HTTPException
 
 from app.standards.sheet_file import SheetFileError, read_file
 from app.standards.table import TableError, read_rows
-from app.standards.workflow import now
 
 
 def pdf_text(data, page=None):
@@ -61,19 +59,10 @@ def directory(folder):
     if not folder:
         return ""
     parts = [part.strip() for part in folder.split("/")]
-    if len(parts) > 12 or any(not part or len(part) > 100 or part.startswith(".") or
-                             re.search(r'[\\:\x00-\x1f]', part) for part in parts):
+    if len(parts) > 12 or any(not part or len(part) > 100 or part.startswith(".") or part.endswith(".") or
+                             re.search(r'[<>:"|?*\\\x00-\x1f]', part) for part in parts):
         raise HTTPException(422, "업무 폴더에는 상대 이름을 /로 나눠 적어 주세요. 12단계까지 가능합니다.")
     return "/".join(parts)
-
-
-def add_file(store, domain, title, data, folder, allow_scan=False):
-    if re.search(r'[/\\:\x00-\x1f]', title) or title.startswith((".", "~$")):
-        raise HTTPException(422, "파일 이름을 확인해 주세요.")
-    title = title.strip()
-    parts = sections(title, data)
-    return register(store, domain, title, parts, folder=folder, data=data,
-                    image_only=allow_scan and title.lower().endswith(".pdf") and bool(parts))
 
 
 IDENTIFIER = re.compile(r"(?<![a-zA-Z0-9_])[A-Z][A-Z0-9_]{3,79}(?![a-zA-Z0-9_])")
@@ -92,59 +81,17 @@ def index_keys(db, source):
                    ((source, token, passage) for token, passage in keys.items()))
 
 
-def register(store, domain, title, parts, *, folder="", data=None, image_only=False):
-    domain, title = domain.strip(), title.strip()
-    if not domain or not title:
-        raise HTTPException(422, "업무 영역과 자료 이름을 적어 주세요.")
-    snippets, size, empty = [], 0, 0
-    for location, value in parts:
-        text = value.strip()
-        if not text:
-            empty += 1
-            continue
-        size += len(text)
-        if size > 5_000_000:
-            raise HTTPException(422, "자료 한 건은 500만 자까지입니다. 파일을 나눠 주세요.")
-        for start in range(0, len(text), 720):
-            snippets.append((location, text[start:start+800]))
-            if start + 800 >= len(text):
-                break
-    if not snippets and not image_only:
-        raise HTTPException(422, "읽을 글자가 없습니다. 스캔 자료는 OCR로 추출한 텍스트를 올려 주세요.")
-    folder = directory(folder)
-    kind = Path(title).suffix.lower()[1:] if data is not None else "note"
-    raw = data if data is not None else parts[0][1].encode()
-    digest = hashlib.sha256(json.dumps([folder, kind], ensure_ascii=False).encode() + raw).hexdigest()
-    with store.session(write=True) as db:
-        legacy = hashlib.sha256(json.dumps(snippets, ensure_ascii=False).encode()).hexdigest()
-        existing = db.execute("""SELECT id FROM sources WHERE domain=? AND title=?
-            AND (digest=? OR (digest=? AND ?='' AND id NOT IN (SELECT source FROM source_assets)))""",
-            (domain, title, digest, legacy, folder)).fetchone()
-        if existing:
-            source = existing["id"]
-            if db.execute("SELECT 1 FROM source_assets WHERE source=?", (source,)).fetchone():
-                return {"id": source, "duplicate": True, "size": size, "empty": empty}
-            db.execute("UPDATE sources SET digest=? WHERE id=?", (digest, source))
-        else:
-            source = db.execute("INSERT INTO sources(domain,title,created,digest,size) VALUES(?,?,?,?,?)",
-                                (domain, title, now(), digest, size)).lastrowid
-            db.executemany("INSERT INTO passages(source,location,body) VALUES(?,?,?)",
-                           ((source, loc, text) for loc, text in snippets))
-        db.execute("INSERT INTO source_assets VALUES(?,?,?,?,?)",
-                   (source, folder, kind, raw, len(parts) if kind == "pdf" else 0))
-        index_keys(db, source)
-    return {"id": source, "duplicate": False, "size": size, "empty": empty}
-
-
 SOURCE = """SELECT s.id,s.domain,s.title,s.created,s.size,coalesce(a.folder,'') AS folder,
             coalesce(a.format,'excerpt') AS format,coalesce(a.pages,0) AS pages,
-            (SELECT count(*) FROM source_links WHERE first=s.id OR second=s.id) AS links
-            FROM sources s LEFT JOIN source_assets a ON s.id=a.source"""
+            (SELECT count(*) FROM source_links WHERE first=s.id OR second=s.id) AS links,
+            coalesce(f.bytes,0) AS bytes,coalesce(f.error,'') AS error
+            FROM sources s LEFT JOIN source_assets a ON s.id=a.source LEFT JOIN source_files f ON f.source=s.id"""
+IN_FOLDER = "s.id IN (SELECT source FROM source_files)"
 
 
 def catalog(store):
     with store.session() as db:
-        return [dict(row) for row in db.execute(SOURCE + " ORDER BY s.id DESC")]
+        return [dict(row) for row in db.execute(SOURCE + " WHERE " + IN_FOLDER + " ORDER BY s.id DESC")]
 
 
 def search(store, domain, query, source=None, limit=6):
@@ -153,7 +100,7 @@ def search(store, domain, query, source=None, limit=6):
         return []
     scores = " + ".join("CASE WHEN instr(replace(lower(p.body),' ',''),?) THEN ? ELSE 0 END" for _ in tokens) or "1"
     params = [val for token in tokens for val in (token, min(len(token), 15))]
-    condition = "s.domain=?"
+    condition = IN_FOLDER + " AND s.domain=?"
     params.append(domain.strip())
     if source:
         condition += " AND s.id=?"

@@ -4,7 +4,10 @@ import { Modal } from '../ui';
 import { rememberName, rememberedName, toTsv } from './api';
 import type { Entry, Kind } from './api';
 import { actions, definition, kinds, propose } from './governance';
-import { useSources } from './StandardsEvidence';
+import { useSources } from './useSources';
+import { Sparkles } from 'lucide-react';
+import { wordIdeas, setupHint } from './ai';
+import type { Option } from './ai';
 import type { Action, Draft, Receipt } from './governance';
 
 export const labels = {
@@ -31,13 +34,21 @@ export default function EntryEditor({ kind, edit, close, done }: {
   const [scope, setScope] = useState('');
   const [reading,setReading] = useState(false);
   const [draft, setDraft] = useState<Draft>();
-  const [generating, setGenerating] = useState(false);
+  const [request, setRequest] = useState<'word'|'definition'>();
+  const [options,setOptions] = useState<Option[]>([]);
+  const generating = !!request;
+  async function recommend() {
+    setRequest('word');setError('');setOptions([]);
+    try {setOptions((await wordIdeas(values.name,values.description)).options);}
+    catch(e) {setError((e as Error).message);}
+    finally {setRequest(undefined);}
+  }
   const area = scope || (catalog.domains.length === 1 ? catalog.domains[0] : '');
   async function suggest() {
-    setGenerating(true); setDraft(undefined); setError('');
+    setRequest('definition'); setDraft(undefined); setError('');
     try { setDraft(await definition(values.name, values.abbr, area)); }
     catch (e) {setError((e as Error).message);}
-    finally {setGenerating(false);}
+    finally {setRequest(undefined);}
   }
   async function submit() {
     setBusy(true); setError('');
@@ -58,22 +69,37 @@ export default function EntryEditor({ kind, edit, close, done }: {
     <fieldset className="gov-form" disabled={generating || busy}>
       {remove ? <p className="std-note is-warn">‘{values.name}’ ({values.abbr}) 삭제를 요청합니다. 연결된 용어는 함께 삭제되지 않습니다.</p>
         : fields.map(key => <label key={key} className={key === 'description' ? 'wide' : ''}>{labels[key]}{key === 'name' && ' *'}
-          {key === 'description' ? <textarea rows={3} value={values[key]} onChange={e => setValues({...values, [key]: e.target.value})}/>
-          : <input value={values[key]} onChange={e => {setValues({...values, [key]: e.target.value});setDraft(undefined);}}
+          {key === 'description' ? <textarea rows={3} value={values[key]} onChange={e => {setOptions([]);setValues({...values, [key]: e.target.value});}}/>
+          : <input value={values[key]} onChange={e => {if (key === 'name') setOptions([]);setValues({...values, [key]: e.target.value});setDraft(undefined);}}
             placeholder={key === 'words' ? '고객+번호' : key === 'abbr' ? (kind === 'words' ? 'CUST' : 'CUST_NO') :
               key === 'synonyms' || key === 'forbidden' ? '쉼표로 구분' : undefined}/>}</label>)}
+      {!remove && kind === 'words' && <section className="wide gov-ai">
+        <div className="gov-bar">
+          <button className="button-secondary" disabled={!catalog.connected || !values.name.trim()} onClick={recommend}>
+            <Sparkles size={15}/>{request === 'word' ? '추천 중…' : 'AI 영문명·약어 추천'}</button>
+          <span>{catalog.connected ? '한글명과 정의, 승인된 표기 예시를 참고합니다.' : setupHint}</span>
+        </div>
+        {options.map(option => <div className="gov-ai-option" key={option.abbr}>
+          <div className="gov-bar"><strong>{option.abbr}</strong>{option.english}<span className="std-spacer"/>
+            <button className="text-button" onClick={() => {
+              setValues({...values,abbr:option.abbr,english:option.english});setOptions([]);setDraft(undefined);
+            }}>입력란에 넣기</button></div>
+          {option.reason && <p>{option.reason}</p>}
+          {!!option.used.length && <p className="gov-ai-warning">같은 약어 사용 중 · {option.used.join(', ')}</p>}
+        </div>)}
+      </section>}
       {!remove && catalog.domains.length > 0 && <div className="wide">
         <div className="gov-bar"><select aria-label="정의 근거 영역" value={area} onChange={e => {setScope(e.target.value);setDraft(undefined);}}>
           {catalog.domains.length > 1 && <option value="">업무 영역 선택</option>}
           {catalog.domains.map(d => <option key={d}>{d}</option>)}</select>
           <button className="button-secondary" disabled={!area || !values.name.trim() || !catalog.connected} onClick={suggest}>
-            {generating ? '작성 중…' : 'AI 정의 초안'}</button>
+            {request === 'definition' ? '작성 중…' : 'AI 정의 초안'}</button>
           <span>{catalog.connected ? '이름, 약어와 업무 근거를 모델에 보냅니다.' : '생성 모델 연결이 필요합니다.'}</span>
         </div>
         {draft && <div className="gov-suggestion"><strong>{draft.definition}</strong><p>“{draft.quote}”</p>
           <span>{draft.title} · {draft.location}</span><button className="text-button" onClick={() => setReading(true)}>인용 원문 열기</button>
           <button className="text-button" onClick={() => {
-            setValues({...values, description:draft.definition});
+            setValues({...values, description:draft.definition});setOptions([]);
             setReason(('AI 초안 #' + draft.id + ' · ' + draft.title + ' · ' + draft.location + ' ' + reason).slice(0,120));
             setDraft(undefined);
           }}>정의에 넣기</button></div>}

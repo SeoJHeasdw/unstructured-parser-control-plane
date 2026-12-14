@@ -1,0 +1,297 @@
+"""업무 자료의 기준 폴더. 디스크의 파일이 원본이고 SQLite는 검색·인용용 색인이다.
+
+기준 폴더의 업무자료/<영역>/<폴더>/<파일>을 읽는다. 폴더 설명은 그 폴더의 .설명.txt에 둔다.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import threading
+
+from fastapi import HTTPException
+
+from app.standards.evidence import directory, index_keys, sections
+
+NOTE = ".설명.txt"
+SUFFIXES = (".xlsx", ".xlsm", ".pdf", ".txt", ".md", ".csv", ".tsv")
+# 폴더를 지울 때 함께 지워도 되는 것: 설명과 운영체제가 남기는 표식 파일.
+DISPOSABLE = {NOTE, ".DS_Store", "Thumbs.db", "desktop.ini"}
+MAX_FILES = 5000
+MAX_DEPTH = 13
+_syncing = threading.Lock()
+
+
+def _visible(name: str) -> bool:
+    return not name.startswith((".", "~$"))
+
+
+def area(domain: str) -> str:
+    name = directory(domain)
+    if not name or "/" in name:
+        raise HTTPException(422, "업무 영역은 폴더 이름 하나로 적어 주세요.")
+    return name
+
+
+def place(store, domain: str, path: str = "") -> Path:
+    target = store.library.joinpath(area(domain), *filter(None, directory(path).split("/")))
+    base = store.library.resolve()
+    if target.resolve() != base and base not in target.resolve().parents:
+        raise HTTPException(422, "업무 자료 폴더 밖에는 쓸 수 없습니다.")
+    return target
+
+
+def file_name(name: str) -> str:
+    name = name.strip()
+    if not name or re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or name.startswith((".", "~$")) or name.endswith((".", " ")):
+        raise HTTPException(422, "파일 이름을 확인해 주세요.")
+    return name
+
+
+def scan(store) -> dict[str, tuple[int, float]]:
+    found: dict[str, tuple[int, float]] = {}
+    base = store.library
+    if not base.is_dir():
+        return found
+    for folder, names, files in os.walk(base):
+        rel = Path(folder).relative_to(base)
+        names[:] = sorted(n for n in names if _visible(n)) if len(rel.parts) < MAX_DEPTH else []
+        if not rel.parts:
+            continue
+        for name in sorted(files):
+            if not _visible(name) or Path(name).suffix.lower() not in SUFFIXES:
+                continue
+            try:
+                stat = (Path(folder) / name).stat()
+            except OSError:
+                continue
+            found[(rel / name).as_posix()] = (stat.st_size, stat.st_mtime)
+            if len(found) >= MAX_FILES:
+                return found
+    return found
+
+
+def _snippets(parts):
+    snippets, size, empty = [], 0, 0
+    for location, value in parts:
+        text = value.strip()
+        if not text:
+            empty += 1
+            continue
+        size += len(text)
+        for start in range(0, len(text), 720):
+            snippets.append((location, text[start:start+800]))
+            if start + 800 >= len(text):
+                break
+    return snippets, size, empty
+
+
+def _read(rel: str, data: bytes):
+    title = rel.rsplit("/", 1)[-1]
+    try:
+        parts = sections(title, data)
+    except HTTPException as exc:
+        return [], str(exc.detail)
+    snippets, size, _ = _snippets(parts)
+    if size > 5_000_000:
+        return [], "자료 한 건은 500만 자까지 읽습니다. 파일을 나눠 주세요."
+    return parts, "" if snippets or title.lower().endswith(".pdf") else "읽을 글자가 없습니다."
+
+
+def _forget(db, sources):
+    for source in sources:
+        for sql in ("DELETE FROM source_keys WHERE source=?", "DELETE FROM passages WHERE source=?",
+                    "DELETE FROM source_links WHERE first=? OR second=?", "DELETE FROM source_assets WHERE source=?",
+                    "DELETE FROM source_files WHERE source=?", "DELETE FROM sources WHERE id=?"):
+            db.execute(sql, (source,) * sql.count("?"))
+
+
+def _index(store, rel: str, data: bytes, mtime: float, parts, error: str) -> int:
+    segments = rel.split("/")
+    domain, folder, title = segments[0], "/".join(segments[1:-1]), segments[-1]
+    kind = Path(title).suffix.lower()[1:]
+    snippets, size, _ = _snippets(parts)
+    digest = hashlib.sha256(rel.encode() + b"\0" + data).hexdigest()
+    changed = datetime.fromtimestamp(mtime, timezone.utc).isoformat(timespec="seconds")
+    pages = len(parts) if kind == "pdf" else 0
+    with store.session(write=True) as db:
+        row = db.execute("SELECT source FROM source_files WHERE path=?", (rel,)).fetchone()
+        if row:
+            source = row[0]
+            db.execute("DELETE FROM source_keys WHERE source=?", (source,))
+            db.execute("DELETE FROM passages WHERE source=?", (source,))
+            db.execute("UPDATE sources SET domain=?,title=?,created=?,digest=?,size=? WHERE id=?",
+                       (domain, title, changed, digest, size, source))
+            db.execute("UPDATE source_assets SET folder=?,format=?,pages=? WHERE source=?", (folder, kind, pages, source))
+            db.execute("UPDATE source_files SET bytes=?,mtime=?,error=? WHERE source=?", (len(data), mtime, error, source))
+        else:
+            source = db.execute("INSERT INTO sources(domain,title,created,digest,size) VALUES(?,?,?,?,?)",
+                                (domain, title, changed, digest, size)).lastrowid
+            db.execute("INSERT INTO source_assets VALUES(?,?,?,?,?)", (source, folder, kind, b"", pages))
+            db.execute("INSERT INTO source_files(source,path,bytes,mtime,error) VALUES(?,?,?,?,?)",
+                       (source, rel, len(data), mtime, error))
+        db.executemany("INSERT INTO passages(source,location,body) VALUES(?,?,?)",
+                       ((source, loc, text) for loc, text in snippets))
+        index_keys(db, source)
+    return source
+
+
+def sync(store) -> None:
+    """기준 폴더와 색인을 맞춘다. 새로 생기거나 크기·수정 시각이 바뀐 파일만 다시 읽는다."""
+    with _syncing:
+        found = scan(store)
+        with store.session() as db:
+            known = {r["path"]: (r["source"], r["bytes"], r["mtime"]) for r in db.execute("SELECT * FROM source_files")}
+        gone = [source for path, (source, _, _) in known.items() if path not in found]
+        if gone:
+            with store.session(write=True) as db:
+                _forget(db, gone)
+        for rel, (size, mtime) in found.items():
+            if rel in known and known[rel][1:] == (size, mtime):
+                continue
+            try:
+                data = (store.library / rel).read_bytes()
+            except OSError:
+                continue
+            parts, error = _read(rel, data)
+            _index(store, rel, data, mtime, parts, error)
+
+
+def file_of(store, db, source: int) -> Path | None:
+    row = db.execute("SELECT path FROM source_files WHERE source=?", (source,)).fetchone()
+    return store.library / row[0] if row else None
+
+
+def _unique(folder: Path, name: str, data: bytes) -> tuple[Path, bool]:
+    target = folder / name
+    stem, suffix = Path(name).stem, Path(name).suffix
+    count = 1
+    while target.exists():
+        if target.is_file() and target.read_bytes() == data:
+            return target, True
+        count += 1
+        target = folder / f"{stem} ({count}){suffix}"
+    return target, False
+
+
+def _write(target: Path, data: bytes) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_name(".~" + target.name)
+    temp.write_bytes(data)
+    os.replace(temp, target)
+
+
+def save(store, domain: str, folder: str, title: str, data: bytes, *, allow_scan=False) -> dict:
+    title = file_name(title)
+    if Path(title).suffix.lower() not in SUFFIXES:
+        raise HTTPException(422, "PDF, Excel, CSV, TSV, TXT, MD만 읽을 수 있습니다.")
+    parts = sections(title, data)
+    snippets, size, empty = _snippets(parts)
+    if size > 5_000_000:
+        raise HTTPException(422, "자료 한 건은 500만 자까지입니다. 파일을 나눠 주세요.")
+    if not snippets and not (allow_scan and title.lower().endswith(".pdf") and parts):
+        raise HTTPException(422, "읽을 글자가 없습니다. 스캔 자료는 OCR로 추출한 텍스트를 올려 주세요.")
+    target, duplicate = _unique(place(store, domain, folder), title, data)
+    with _syncing:
+        if not duplicate:
+            _write(target, data)
+        rel = target.relative_to(store.library).as_posix()
+        with store.session() as db:
+            row = db.execute("SELECT source FROM source_files WHERE path=?", (rel,)).fetchone()
+        source = row[0] if row and duplicate else _index(store, rel, data, target.stat().st_mtime, parts, "")
+    return {"id": source, "duplicate": duplicate, "size": size, "empty": empty, "path": rel}
+
+
+def save_note(store, domain: str, folder: str, title: str, text: str) -> dict:
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title.strip()).strip(" .") or "메모"
+    return save(store, domain, folder, name if name.lower().endswith(".txt") else name + ".txt",
+                text.replace("\r\n", "\n").encode("utf-8"))
+
+
+def _note(folder: Path) -> str:
+    try:
+        return " ".join((folder / NOTE).read_text(encoding="utf-8-sig").split())[:300]
+    except (OSError, UnicodeError):
+        return ""
+
+
+def folders(store) -> list[dict]:
+    out = []
+    base = store.library
+    if not base.is_dir():
+        return out
+    for folder, names, _ in os.walk(base):
+        rel = Path(folder).relative_to(base)
+        names[:] = sorted(n for n in names if _visible(n)) if len(rel.parts) < MAX_DEPTH else []
+        if rel.parts:
+            out.append({"domain": rel.parts[0], "path": "/".join(rel.parts[1:]), "note": _note(Path(folder))})
+    return out
+
+
+def save_folder(store, domain: str, path: str, note: str) -> dict:
+    target = place(store, domain, path)
+    target.mkdir(parents=True, exist_ok=True)
+    note = " ".join(note.split())
+    if note:
+        (target / NOTE).write_text(note + "\n", encoding="utf-8")
+    else:
+        (target / NOTE).unlink(missing_ok=True)
+    return {"domain": area(domain), "path": directory(path), "note": note}
+
+
+def remove_folder(store, domain: str, path: str) -> dict:
+    target = place(store, domain, path)
+    if not target.is_dir():
+        raise HTTPException(404, "폴더가 없습니다.")
+    for _, _, files in os.walk(target):
+        if any(name not in DISPOSABLE for name in files):
+            raise HTTPException(409, "파일이 들어 있는 폴더는 지울 수 없습니다. 빈 폴더만 지웁니다.")
+    removed = sum(1 for _ in os.walk(target))
+    shutil.rmtree(target)
+    return {"removed": removed}
+
+
+def save_result(store, filename: str, data: bytes) -> str:
+    target, duplicate = _unique(store.results, file_name(filename), data)
+    if not duplicate:
+        _write(target, data)
+    return target.relative_to(store.files).as_posix()
+
+
+def places(store, sources) -> dict:
+    """자료마다 폴더/파일 경로와, 영역부터 그 폴더까지 적어 둔 설명."""
+    ids = sorted(set(sources))
+    if not ids:
+        return {}
+    with store.session() as db:
+        rows = db.execute(f"""SELECT s.id,s.domain,s.title,coalesce(a.folder,'') AS folder FROM sources s
+                    LEFT JOIN source_assets a ON a.source=s.id WHERE s.id IN ({",".join("?" * len(ids))})""", ids).fetchall()
+    notes = {(f["domain"], f["path"]): f["note"] for f in folders(store) if f["note"]}
+    out = {}
+    for row in rows:
+        parts = row["folder"].split("/") if row["folder"] else []
+        chain = [("", row["domain"]), *(("/".join(parts[:i+1]), parts[i]) for i in range(len(parts)))]
+        described = [f"{name}: {notes[(row['domain'], path)]}" for path, name in chain if (row["domain"], path) in notes]
+        out[row["id"]] = {"자료": "/".join([*parts, row["title"]]), **({"폴더 설명": " > ".join(described)[:400]} if described else {})}
+    return out
+
+
+def area_map(store, domain: str, limit: int = 40) -> list[str]:
+    """한 업무 영역의 폴더 지도: 폴더마다 자료 수와 설명."""
+    with store.session() as db:
+        used = db.execute("""SELECT coalesce(a.folder,'') AS folder, count(*) AS n FROM sources s
+                    JOIN source_files f ON f.source=s.id LEFT JOIN source_assets a ON a.source=s.id
+                    WHERE s.domain=? GROUP BY 1""", (domain,)).fetchall()
+    notes = {f["path"]: f["note"] for f in folders(store) if f["domain"] == domain}
+    counts = {"": 0}
+    for row in used:
+        parts = row["folder"].split("/") if row["folder"] else []
+        for i in range(len(parts) + 1):
+            key = "/".join(parts[:i])
+            counts[key] = counts.get(key, 0) + row["n"]
+    paths = sorted(set(counts) | set(notes))
+    return [f"{path or domain} · {counts.get(path, 0)}건" + (f" · {notes[path]}" if notes.get(path) else "") for path in paths][:limit]
+

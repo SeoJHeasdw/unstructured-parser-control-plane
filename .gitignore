@@ -17,3 +17,20 @@ infra/milvus-dev/volumes/
 bench-data/
 
 /OpenCode/
+
+# 데이터 표준 기준 폴더(samples/standards)에는 합성 표본만 커밋한다. 올린 업무 자료·결과 Excel은 커밋하지 않는다.
+/samples/standards/**
+!/samples/standards/**/
+!/samples/standards/README.md
+!/samples/standards/사전/1_단어사전.xlsx
+!/samples/standards/사전/2_용어사전.xlsx
+!/samples/standards/신청/3_컬럼용어_신청분.xlsx
+!/samples/standards/신청/3_신청분_기대결과.tsv
+!/samples/standards/업무자료/설비관리/.설명.txt
+!/samples/standards/업무자료/설비관리/설계/.설명.txt
+!/samples/standards/업무자료/설비관리/설계/원천/.설명.txt
+!/samples/standards/업무자료/설비관리/설계/원천/4_원천컬럼.xlsx
+!/samples/standards/업무자료/설비관리/인터뷰/.설명.txt
+!/samples/standards/업무자료/설비관리/인터뷰/5_업무메모.txt
+!/samples/standards/업무자료/설비관리/정의서/.설명.txt
+!/samples/standards/업무자료/설비관리/코드/.설명.txt

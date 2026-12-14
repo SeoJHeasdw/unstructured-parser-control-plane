@@ -1,20 +1,17 @@
 """Local storage and single-worker processing orchestration."""
 from collections import OrderedDict
 import hashlib
-import io
 import json
 import logging
 import os
 import time
 from pathlib import Path
-import posixpath
 from queue import Empty, Full, Queue
 import re
 import shutil
 import tempfile
 import threading
 from uuid import uuid4
-import zipfile
 
 from fastapi import UploadFile
 from app.adapters.base import ParserError, UnsupportedFormat
@@ -28,9 +25,7 @@ from app.formats import IMAGE_FORMATS, extension_of
 from app.notices import codes_of
 from app.parsing import INTERNAL_ERROR, WORK_PREFIX, ParseEngine
 from app.repository import DocumentRepository, now, result_name
-from app.source_preview import worksheet_preview
-from app.xlsx_view import MAX_MEDIA_BYTES, MEDIA_TYPES
-from app import chunk_index, qc, run_plan, search
+from app import chunk_index, original_view, qc, run_plan, search
 from app.chunk_qc import MAX_FINDINGS as MAX_CHUNK_FINDINGS, annotate as annotate_chunks
 from app.chunking import ChunkingError
 from app.run_plan import RunPlan, source_dialect
@@ -588,70 +583,40 @@ class DocumentService:
 
     def source_page(self, doc_id: str, page: int) -> tuple[bytes, int]:
         """PDF 원본 한 쪽(1부터)을 PNG로. (PNG, 쪽 수)"""
-        from app.pdf_find import PageOutOfRange, render_page
         path = self._pdf_original(doc_id)
         try:
-            return render_page(path, page)
-        except PageOutOfRange as exc:
+            return original_view.page(path, page)
+        except original_view.ViewError as exc:
             raise Conflict(str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001 — 암호·손상 PDF, pypdfium2 없음
-            raise Conflict("PDF 원본 쪽을 그릴 수 없습니다(암호·손상).") from exc
 
     def source_page_find(self, doc_id: str, page: int, needle: str, ignore_spaces: bool = False) -> dict:
         """PDF 원본 한 쪽에서 찾은 글자의 상자(그 쪽 그림에 대한 비율). 원본 글자 찾기와 같은 기준이다."""
-        from app.pdf_find import PageOutOfRange, find_on_page
         path = self._pdf_original(doc_id)
         try:
-            return find_on_page(path, page, needle, ignore_spaces)
-        except PageOutOfRange as exc:
+            return original_view.find(path, page, needle, ignore_spaces)
+        except original_view.ViewError as exc:
             raise Conflict(str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001 — 암호·손상 PDF, pypdfium2 없음
-            raise Conflict("PDF 원본 쪽의 글자 층을 읽을 수 없습니다(암호·손상).") from exc
 
     def source_media(self, doc_id: str, part: str) -> tuple[bytes, str]:
-        """통합문서 안 그림 한 장(원본 보기의 셀 위 그림·칸 안 그림): (바이트, 형식). TIFF는 브라우저가 그리도록 PNG로 바꾼다."""
+        """통합문서 안 그림 한 장(원본 보기의 셀 위 그림·칸 안 그림): (바이트, 형식)."""
         doc, path = self.original(doc_id)
         if doc["format"] not in WORKBOOKS:
             raise Conflict("통합문서 원본이 아닙니다.")
-        kind = MEDIA_TYPES.get(posixpath.splitext(part)[1].lstrip(".").lower())
-        if kind is None or not part.startswith("xl/") or ".." in part.split("/"):
-            raise Conflict("화면에 그릴 수 있는 그림 형식이 아닙니다.")
         try:
-            check_archive(path)
-            with zipfile.ZipFile(path) as archive:
-                info = archive.getinfo(part)
-                if info.file_size > MAX_MEDIA_BYTES:
-                    raise Conflict("그림이 화면에 그리는 크기 한도를 넘습니다. 원본 다운로드로 확인하세요.")
-                data = archive.read(info)
-        except KeyError as exc:
-            raise Conflict("통합문서에 그 그림이 없습니다.") from exc
-        except (ParserError, OSError, zipfile.BadZipFile) as exc:
-            raise Conflict("저장된 원본을 읽을 수 없습니다.") from exc
-        if kind != "image/tiff":
-            return data, kind
-        from app.adapters.ocr import MAX_FRAME_PIXELS, _png
-        try:
-            from PIL import Image
-            with Image.open(io.BytesIO(data), formats=["TIFF"]) as image:
-                if image.width * image.height > MAX_FRAME_PIXELS:
-                    raise Conflict("그림 해상도가 화면에 그리는 한도를 넘습니다. 원본 다운로드로 확인하세요.")
-                return _png(image.copy()), "image/png"
-        except Conflict:
-            raise
-        except Exception as exc:  # noqa: BLE001 — 손상된 그림
-            raise Conflict("그림을 읽을 수 없습니다.") from exc
+            return original_view.media(path, part)
+        except original_view.ViewError as exc:
+            raise Conflict(str(exc)) from exc
 
     def source_preview(self, doc_id: str, sheet: str | None, cell: str) -> dict:
         doc, path = self.original(doc_id)
         try:
             if doc["format"] in WORKBOOKS:
-                check_archive(path)
-                return worksheet_preview(path, sheet, cell)
+                return original_view.sheet(path, sheet, cell)
             if doc["format"] in TEXT_FORMATS:
                 text = self.parsers.text.read_source(path, limit=60_001)
                 return {"kind": "text", "text": text[:60_000], "truncated": len(text) > 60_000}
-        except ImportError as exc:
-            raise Conflict("워크시트 미리보기에 필요한 선택 의존성이 설치되어 있지 않습니다.") from exc
+        except original_view.ViewError as exc:
+            raise Conflict(str(exc)) from exc
         except (ParserError, OSError) as exc:
             raise Conflict(str(exc) if isinstance(exc, ParserError) else "저장된 원본을 읽을 수 없습니다.") from exc
         raise Conflict("이 형식은 원본 파일로 열어 확인할 수 있습니다.")

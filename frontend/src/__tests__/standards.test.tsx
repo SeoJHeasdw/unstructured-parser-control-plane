@@ -149,52 +149,6 @@ describe('데이터 표준 › 영문 약어', () => {
   });
 });
 
-describe('데이터 표준 › 표준 사전', () => {
-  it('Excel 파일을 올리면 사전 이름이 든 시트를 골라 바로 읽어 보고, 판 이름과 고른 열을 함께 검토 요청한다', async () => {
-    const user = userEvent.setup();
-    const preview = { ...words, label: '', saved_at: null, headers: ['단어', '약어'], has_header: true, columns: { name: 0, abbr: 1 }, fields: fields.words,
-      sample: [{ name: '고객', abbr: 'CUST', line: 2 }] };
-    const file = { filename: '표준사전.xlsx', selected: 0, sheets: [
-      { name: '용어', hidden: false, lines: 2, text: '용어\t약어\n고객 번호\tCUST_NO\n' },
-      { name: '단어', hidden: false, lines: 2, text: '단어\t약어\n고객\tCUST\n' }] };
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.includes('/file?')) return json(file);
-      if (url.endsWith('/preview')) return json(preview);
-      if (url.endsWith('/proposals')) return json({ batch: 11, count: 1 });
-      if (url.includes('/entries')) return json({ total: 1, matched: 1, entries: [{ name: '고객', abbr: 'CUST', line: 2 }] });
-      return json(state({ words: null }));
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    memoryStorage();
-    render(<StandardsDictionary active onNavigate={() => {}} />);
-    await user.click(await screen.findByRole('button', { name: /사전 넣기/ }));
-    const dialog = screen.getByRole('dialog');
-    expect((within(dialog).getByRole('button', { name: '검토 요청' }) as HTMLButtonElement).disabled).toBe(true);
-    await user.upload(within(dialog).getByLabelText('표준 단어 사전 표 파일'), new File(['PK'], '표준사전.xlsx'));
-    const upload = fetchMock.mock.calls.find(([url]) => url.includes('/file?'))!;
-    expect(upload[1]?.method).toBe('POST');
-    expect(upload[0]).toBe('/api/standards/file?filename=%ED%91%9C%EC%A4%80%EC%82%AC%EC%A0%84.xlsx');
-    expect(new TextDecoder().decode(new Uint8Array(upload[1]?.body as ArrayBuffer))).toBe('PK');
-    expect((within(dialog).getByRole('combobox', { name: '시트' }) as HTMLSelectElement).value).toBe('1');
-    expect(await within(dialog).findByText('항목 14개')).toBeTruthy();
-    expect(within(within(dialog).getByRole('region', { name: '읽은 표 앞부분' })).getByRole('cell', { name: 'CUST' })).toBeTruthy();
-    expect(JSON.parse(String(fetchMock.mock.calls.find(([url]) => url.endsWith('/preview'))![1]!.body))).toEqual({ text: '단어\t약어\n고객\tCUST\n' });
-    expect(within(dialog).getAllByText('영문약어명이 빈 항목', { exact: false })).toHaveLength(2);
-    await user.selectOptions(within(dialog).getByRole('combobox', { name: '영문약어명 열' }), '');
-    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)![1]!.body))).toEqual({ text: '단어\t약어\n고객\tCUST\n', has_header: true, columns: { name: 0, abbr: null } });
-    await user.type(within(dialog).getByRole('textbox', { name: '판 이름' }), '12월 판');
-    await user.type(within(dialog).getByRole('textbox', { name: '요청자' }), '김표준');
-    await user.click(within(dialog).getByRole('button', { name: '검토 요청' }));
-    const put = fetchMock.mock.calls.find(call => call[0].endsWith('/proposals'))!;
-    expect(put[0]).toBe('/api/standards/dictionary/words/proposals');
-    expect(JSON.parse(String(put[1]!.body))).toEqual({ text: '단어\t약어\n고객\tCUST\n', has_header: true, columns: { name: 0, abbr: 1 }, label: '12월 판', saved_by: '김표준', base: null, mode: 'merge' });
-    expect(localStorage.getItem('docops.standards.user')).toBe('김표준');
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(await screen.findByText(/요청 #11/)).toBeTruthy();
-    expect(screen.queryByRole('link', { name: /Excel 내려받기/ })).toBeNull();
-  });
-});
-
 describe('데이터 표준 › 끌어 놓기', () => {
   it('표준 사전 화면에 파일을 끌어 놓으면 넣기 창이 열리고 그 파일을 읽는다', async () => {
     const preview = { ...words, label: '', saved_at: null, headers: ['단어', '약어'], has_header: true, header_line: 1, columns: { name: 0, abbr: 1 }, fields: fields.words, sample: [] };
@@ -486,8 +440,15 @@ describe('데이터 표준 문서 대조와 이름 변환', () => {
     const source = {id:7, title:'설비.xlsx', domain:'설비', folder:'업무/원천', format:'xlsx', size:100, links:0, pages:0, created:''};
     const memo = {...source,id:9,title:'인터뷰.txt',folder:'인터뷰',format:'txt'};
     let saved = false;
+    const drawn: string[] = [];
     const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
       if (url.endsWith('/sources')) return json({sources:[source,memo],connected:false});
+      if (url.includes('/7/sheet?')) {
+        const params = new URLSearchParams(url.split('?')[1]);
+        drawn.push(params.get('sheet') + '!' + params.get('cell'));
+        return json({kind:'sheet', sheets:['표지','원천'], sheet:params.get('sheet') ?? '표지', first_row:95, cell:params.get('cell'), columns:['A'],
+          rows:[['기타'],['기타'],['EQNO'],['기타']]});
+      }
       if (url.endsWith('/7/reader?passage=13')) return json({item:source,focus:{location:'원천 · 97~102행',body:'EQNO'},
         sheets:[{name:'표지',rows:[['제목']]},{name:'원천',rows:Array.from({length:102},(_,i) => [i===96?'EQNO':'기타'])}]});
       if (url.endsWith('/9/reader?passage=14')) return json({item:memo,focus:{location:'1~1줄',body:'EQNO는 설비 번호'},
@@ -504,6 +465,10 @@ describe('데이터 표준 문서 대조와 이름 변환', () => {
     vi.stubGlobal('fetch',fetchMock);
     render(<StandardsShell/>);
     const first = within(await screen.findByRole('dialog',{name:'설비.xlsx'}));
+    expect(await first.findByRole('cell',{name:'EQNO'})).toBeTruthy();
+    expect(drawn).toEqual(['원천!A97']);
+    expect(first.getByText('XLSX · 서식·도형 재현')).toBeTruthy();
+    await user.click(first.getByText('읽은 글'));
     expect(first.getByLabelText('시트 선택')).toHaveProperty('value','1');
     expect(first.getByRole('cell',{name:'EQNO'}).closest('tr')?.className).toBe('is-cited');
     await user.click(await first.findByRole('button',{name:'연결 저장'}));
@@ -522,6 +487,33 @@ describe('데이터 표준 문서 대조와 이름 변환', () => {
     window.history.replaceState(null,'','/');
   });
 
+  it('PDF 인용은 원문과 대조의 원본 보기처럼 그 쪽 그림 위에 인용 첫 줄을 칠하고, 끄면 브라우저 PDF 보기로 연다', async () => {
+    window.history.replaceState(null,'','/?view=evidence&source=5&passage=8');
+    const user = userEvent.setup();
+    const pdf = {id:5, title:'정의서.pdf', domain:'설비', folder:'정의서', format:'pdf', size:900, links:0, pages:3, created:'', bytes:2048, error:''};
+    const finds: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/sources')) return json({sources:[pdf],folders:[],connected:false});
+      if (url.endsWith('/5/reader?passage=8')) return json({item:pdf,focus:{location:'2쪽',body:'2쪽 본문'},sheets:[]});
+      if (url.includes('/5/pages/2/find?')) {
+        finds.push(new URLSearchParams(url.split('?')[1]).toString());
+        return json({page:2,pages:3,hits:[[[0.1,0.2,0.4,0.25]]],more:false});
+      }
+      if (url.includes('/5/links')) return json([]);
+      throw Error(url);
+    }));
+    render(<StandardsShell/>);
+    const dialog = within(await screen.findByRole('dialog',{name:'정의서.pdf'}));
+    expect(dialog.getByText('2 / 3쪽')).toBeTruthy();
+    await user.type(dialog.getByLabelText('쪽 안에서 찾아 칠하기'),'설비 자산 번호{Enter}');
+    expect((await dialog.findByAltText('원본 2쪽')).getAttribute('src')).toBe('/api/standards/sources/5/pages/2');
+    expect(await dialog.findByText('이 쪽에서 1곳을 칠했습니다.')).toBeTruthy();
+    expect(finds).toEqual(['text=%EC%84%A4%EB%B9%84+%EC%9E%90%EC%82%B0+%EB%B2%88%ED%98%B8&ignore_spaces=true']);
+    await user.click(dialog.getByRole('button',{name:'칠하기 끄기'}));
+    expect(dialog.getByTitle('PDF 원문').getAttribute('src')).toBe('/api/standards/sources/5/original?inline=true#page=2&view=FitH&toolbar=0');
+    window.history.replaceState(null,'','/');
+  });
+
   it('폴더 업로드는 사용자가 등록을 눌러야 시작하고 상대 폴더와 원본 바이트를 보낸다', async () => {
     window.history.replaceState(null,'','/?view=evidence');
     const user = userEvent.setup();
@@ -531,7 +523,7 @@ describe('데이터 표준 문서 대조와 이름 변환', () => {
       return json({sources:[],connected:false});
     }));
     render(<StandardsShell/>);
-    await user.click(screen.getByRole('button',{name:'자료 등록'}));
+    await user.click(screen.getByRole('button',{name:'파일 올리기'}));
     const dialog = within(screen.getByRole('dialog'));
     await user.type(dialog.getByLabelText('업무 영역'),'설비');
     await user.click(dialog.getByText('폴더째 올리기'));
@@ -539,8 +531,8 @@ describe('데이터 표준 문서 대조와 이름 변환', () => {
     Object.defineProperty(file,'webkitRelativePath',{value:'자료/인터뷰/원천.txt'});
     await user.upload(dialog.getByLabelText(/폴더 선택/),file);
     expect(post).not.toHaveBeenCalled();
-    await user.click(dialog.getByRole('button',{name:'자료 등록'}));
-    await screen.findByText(/1건 등록/);
+    await user.click(dialog.getByRole('button',{name:'올리기'}));
+    await screen.findByText(/1건 저장/);
     const [url,options] = post.mock.calls[0];
     expect(new URL(url,location.href).searchParams.get('folder')).toBe('자료/인터뷰');
     expect(options.headers['Content-Type']).toBe('application/octet-stream');

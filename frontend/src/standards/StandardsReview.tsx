@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Inbox, RefreshCw, Search } from 'lucide-react';
+import { Check, Inbox, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { Modal } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
@@ -7,6 +7,8 @@ import { savedAt } from './api';
 import { labels } from './EntryEditor';
 import { actions, decide, getBatches, getChanges, kinds } from './governance';
 import type { Batch, Change, Decision } from './governance';
+import { inspect, modelStatus, setupHint, useQueue } from './ai';
+import type { Opinion } from './ai';
 import './standards.css';
 
 const PAGE = 50;
@@ -19,6 +21,16 @@ function Delta({ item }: { item: Change }) {
       {item.before && <del>{a || '비어 있음'}</del>}{item.before && item.after && <span> → </span>}
       {item.after && <ins>{b || '비우기'}</ins>}</div>;
   })}{item.warnings.map(text => <span key={text} className="std-code is-warn">{text}</span>)}</div>;
+}
+
+function ReviewNote({opinion}: {opinion?: Opinion | string}) {
+  if (!opinion) return null;
+  if (typeof opinion === 'string') return <p className="std-error">{opinion}</p>;
+  const match = opinion.comparison;
+  return <div className={'gov-ai-note' + (opinion.attention ? ' is-warning' : '')}>
+    <strong>AI 검토{opinion.attention && ' · 확인 필요'}</strong> {opinion.note}
+    {match && <small>사전 대조 · {[match.name, match.abbr, match.domain, match.description].filter(Boolean).join(' · ')}</small>}
+  </div>;
 }
 
 function ReviewDialog({ batch, selection, close, done }: {
@@ -76,7 +88,22 @@ export default function StandardsReview({ history = false, initialQuery = '', on
   const [message, setMessage] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [dialog, setDialog] = useState<'all' | 'selected'>();
+  const [configured,setConfigured] = useState(false);
   const batch = batches.find(i => i.id === id) ?? batches[0];
+
+  const ai = useQueue<Opinion>(JSON.stringify([batch?.id,page,query,action,refresh,history]));
+  function review() {
+    ai.run(selection,5,async ids => {
+      const data = await inspect(ids);
+      return Object.fromEntries(data.reviews.map(item => [item.id,item]));
+    });
+  }
+  useEffect(() => {
+    if (history) return;
+    let live = true;
+    modelStatus().then(data => {if (live) setConfigured(data.configured);}, () => {if (live) setConfigured(false);});
+    return () => {live = false;};
+  }, [history,refresh]);
 
   useEffect(() => {
     if (history) return;
@@ -138,6 +165,15 @@ export default function StandardsReview({ history = false, initialQuery = '', on
                 className={'std-chip' + (action === a ? ' is-on' : '')} onClick={() => {setAction(a); setPage(0);}}>
                 {a === '' ? '전체' : a === 'warning' ? '주의' : actions[a]}</button>)}
             </div>
+            {!history && <div className="gov-ai">
+              <div className="gov-bar">
+                <button className="button-secondary" disabled={!configured || !selection.length || !!ai.progress} onClick={review}>
+                  <Sparkles size={15}/>선택 {selection.length}건 AI 검토</button>
+                {ai.progress && <><span role="status">{ai.progress}</span><button className="text-button" onClick={ai.stop}>중지</button></>}
+                {!ai.progress && <span>유사어 · 중복 · 정의 충돌 · 도메인 불일치</span>}
+              </div>
+              <small>{configured ? '선택한 후보를 최대 5개씩 사전 항목과 대조합니다. 의견은 변경 내용 아래에 표시됩니다.' : setupHint}</small>
+            </div>}
             {list && (list.items.length ? <div className="std-table-wrap gov-scroll"><table className="std-table">
               <thead><tr>{!history && <th><input type="checkbox" aria-label="현재 페이지 모두 선택" checked={selection.length === list.items.length}
                 onChange={e => setSelection(e.target.checked ? list.items.map(i => i.id) : [])}/></th>}
@@ -146,7 +182,7 @@ export default function StandardsReview({ history = false, initialQuery = '', on
                 {!history && <td><input type="checkbox" aria-label={i.name + ' 선택'} checked={selection.includes(i.id)}
                   onChange={e => setSelection(e.target.checked ? [...selection,i.id] : selection.filter(x => x !== i.id))}/></td>}
                 <td><b>{i.name}</b><small>{kinds[i.kind]} · {actions[i.action]}</small></td>
-                <td><Delta item={i}/></td>
+                <td><Delta item={i}/>{!history && <ReviewNote opinion={ai.items[i.id]}/>}</td>
                 {history && <><td>#{i.batch} · {i.author}<small>{savedAt(i.submitted)}</small><small>{i.label}</small></td>
                   <td><span className={'std-code ' + (i.status === 'approved' ? 'is-ok' : 'is-person')}>{i.status === 'approved' ? '승인' : '반려'}</span> {i.reviewer}
                     <small>{savedAt(i.decided)}</small>{i.note && <small>{i.note}</small>}{i.fingerprint && <small>판 {i.fingerprint}</small>}</td></>}

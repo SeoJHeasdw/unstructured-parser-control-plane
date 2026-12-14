@@ -1,0 +1,66 @@
+import { useEffect, useRef, useState } from 'react';
+import { json, send, RequestError } from './api';
+import type { Entry, Kind } from './api';
+import { sourcePath } from './governance';
+import type { Hit } from './governance';
+import './ai.css';
+
+export const setupHint = '생성 모델 미설정 · 사전 PC의 설정 → 모델 연결에서 등록하세요.';
+export type Citation = Omit<Hit, 'body'> & { quote: string };
+export type Answer = { answer: string; citations: Citation[]; searched: number };
+export type Concept = { kind: Kind; name: string; definition: string; known: boolean; citation: Citation };
+type Range = { offset: number; end: number; total: number };
+export type Analysis = Range & { topic: string; summary: string; citation: Citation; concepts: Concept[] };
+export type Relations = Range & { links: {left: Citation; right: Citation; reason: string}[] };
+export type Option = { english: string; abbr: string; reason: string; used: string[] };
+export type Opinion = { id: number; note: string; attention: boolean; comparison: Pick<Entry, 'name'|'abbr'|'description'|'domain'> | null };
+export const ask = (domain: string, question: string) =>
+  send<Answer>('/api/standards/ai/question', json('POST', { domain, question }));
+export const analyze = (id: number, offset: number) =>
+  send<Analysis>(sourcePath(id) + '/analysis?offset=' + offset, { method: 'POST' });
+export const compare = (id: number, offset: number) =>
+  send<Relations>(sourcePath(id) + '/relations?offset=' + offset, { method: 'POST' });
+export const wordIdeas = (name: string, definition: string) =>
+  send<{options: Option[]}>('/api/standards/ai/word', json('POST', { name, definition }));
+export const inspect = (ids: number[]) =>
+  send<{reviews: Opinion[]}>('/api/standards/ai/review', json('POST', { ids }));
+export const modelStatus = () => send<{configured: boolean}>('/api/standards/ai/status');
+
+export function useQueue<T>(scope: string, active = true) {
+  const [items, setItems] = useState<Record<number,T | string>>({});
+  const [progress, setProgress] = useState('');
+  const current = useRef<{stop: boolean} | null>(null);
+  useEffect(() => {
+    setItems({}); setProgress('');
+    return () => {current.current = null;};
+  }, [scope]);
+  useEffect(() => {
+    if (!active && current.current) current.current.stop = true;
+  },[active]);
+  async function run(ids: number[], size: number, request: (ids: number[]) => Promise<Record<number,T>>) {
+    if (current.current || !ids.length) return;
+    const job = {stop:false};
+    current.current = job;
+    for (let i = 0; i < ids.length; i += size) {
+      if (current.current !== job || job.stop) break;
+      setProgress(i + ' / ' + ids.length + '건 완료');
+      const part = ids.slice(i, i+size);
+      let results: Record<number,T> = {};
+      let message = '검토 의견을 받지 못했습니다. 다시 요청해 주세요.';
+      try {results = await request(part);}
+      catch (e) {
+        message = (e as Error).message;
+        if (!(e instanceof RequestError) || e.status !== 422) job.stop = true;
+      }
+      if (current.current === job) {
+        const update = Object.fromEntries(part.map(id => [id, results[id] ?? message]));
+        setItems(prev => ({...prev,...update}));
+      }
+    }
+    if (current.current === job) {current.current = null; setProgress('');}
+  }
+  function stop() {
+    if (current.current) {current.current.stop = true; setProgress('현재 요청 후 중지합니다.');}
+  }
+  return {items, run, progress, stop};
+}

@@ -234,7 +234,7 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
         <button className="button-secondary" disabled={busy} onClick={() => {setBulk(!bulk);setIncoming(null);}}>
           <FileSpreadsheet size={15}/>{bulk ? '한 건씩 변환' : 'Excel · 여러 건 한 번에'}</button>
       </div>
-      {!bulk ? <QuickName key={mode + nowWords + dictionary?.terms?.fingerprint} ready={ready} forward={mode === 'abbreviate'}
+      {!bulk ? <QuickName base={nowWords} key={mode + nowWords + dictionary?.terms?.fingerprint} ready={ready} forward={mode === 'abbreviate'}
         bulk={text => {setTexts(prev => ({...prev,[mode]:text}));setBulk(true);}}/> : <>
       <Guide steps={mode === 'abbreviate' ? [
         <>Excel에서 <b>한글명 열</b>을 복사해 붙여 넣습니다. 기존 영문 약어 열을 옆에 함께 복사하면 같은지 비교합니다.</>,

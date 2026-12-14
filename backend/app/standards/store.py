@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS source_keys(
     PRIMARY KEY(source,token)
 );
 CREATE INDEX IF NOT EXISTS shared_key ON source_keys(token,source);
+CREATE TABLE IF NOT EXISTS source_files(
+    source INTEGER PRIMARY KEY REFERENCES sources, path TEXT NOT NULL UNIQUE, bytes INTEGER NOT NULL,
+    mtime REAL NOT NULL, error TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -77,9 +81,12 @@ def summary(kind: str, items: list[Word | Term], issues: list[Issue], *, headers
 
 
 class StandardsStore:
-    def __init__(self, runtime_dir: Path):
+    def __init__(self, runtime_dir: Path, files: Path | None = None):
         self.root = runtime_dir / "standards"
-        self.folders = configured(runtime_dir)
+        self.files = Path(files) if files else self.root / "files"
+        self.library = self.files / "업무자료"
+        self.results = self.files / "결과"
+        self.folders = configured(runtime_dir, files=self.files)
         self.default_folder = default_folder(runtime_dir)
         self.database = self.root / "governance.sqlite3"
         self._cache = {}

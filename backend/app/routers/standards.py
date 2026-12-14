@@ -4,12 +4,12 @@ import secrets
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Path as Segment, Query, Request
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field as Body
 
-from app.standards import naming, term_check, workflow, evidence, columns, reader
+from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library
 from app.standards.dictionary import ISSUES, KINDS, to_dict
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import MAX_FILE_BYTES, SheetFileError, read_file
@@ -135,8 +135,9 @@ class FolderFile(BaseModel):
 def folder_files(request: Request):
     """서버 PC의 가져올 폴더에 있는 표 파일. 브라우저 파일 전송이 막힌 PC는 여기에 넣은 파일을 고른다."""
     store = _store(request)
-    if store.default_folder in store.folders:
-        store.default_folder.mkdir(parents=True, exist_ok=True)
+    for folder in (store.files, store.default_folder):
+        if folder in store.folders:
+            folder.mkdir(parents=True, exist_ok=True)
     files, truncated = listing(store.folders)
     return {"folders": [{"index": index, "path": str(path), "exists": path.is_dir()} for index, path in enumerate(store.folders)],
             "files": files, "truncated": truncated}
@@ -287,7 +288,7 @@ def check_terms_xlsx(request: Request, body: TermCheck):
         sheets.append(("신규 단어 후보", ["사전에 없는 말", "나온 줄 수", "예시 용어", "나온 줄"],
                        [[item["text"], item["count"], ", ".join(item["names"]), ", ".join(map(str, item["lines"])) + (" …" if item["count"] > len(item["lines"]) else "")]
                         for item in found]))
-    return _download(workbook(sheets), body.filename)
+    return _download(request, workbook(sheets), body.filename)
 
 
 @router.post("/interpret")
@@ -310,19 +311,25 @@ def interpret(request: Request, body: Pasted):
             "dictionary": _versions(store)}
 
 
-def _download(data: bytes, filename: str) -> Response:
-    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", filename).strip() or "데이터표준"
+def _download(request: Request, data: bytes, filename: str) -> Response:
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", filename).strip(" .") or "데이터표준"
     name = name if name.lower().endswith(".xlsx") else name + ".xlsx"
     ascii_name = "".join(char if char.isascii() and (char.isalnum() or char in "-_.") else "_" for char in name)
-    return Response(data, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"})
+    headers = {"Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}",
+               "Access-Control-Expose-Headers": "X-Standards-Saved"}
+    try:
+        headers["X-Standards-Saved"] = quote(library.save_result(_store(request), name, data))
+    except (OSError, HTTPException):
+        pass
+    return Response(data, media_type=XLSX, headers=headers)
 
 
 @router.post("/xlsx")
-def to_xlsx(body: Workbook):
-    """화면이 만든 표(시트·머리글·행)를 Excel 통합문서로 돌려준다. 저장하지 않는다."""
+def to_xlsx(request: Request, body: Workbook):
+    """화면이 만든 표(시트·머리글·행)를 Excel 통합문서로 돌려준다. 기준 폴더의 결과에도 저장한다."""
     if sum(len(sheet.rows) for sheet in body.sheets) > MAX_XLSX_ROWS:
         raise HTTPException(422, f"한 번에 {MAX_XLSX_ROWS:,}행까지 내려받을 수 있습니다.")
-    return _download(workbook([(sheet.name, sheet.headers, sheet.rows) for sheet in body.sheets]), body.filename)
+    return _download(request, workbook([(sheet.name, sheet.headers, sheet.rows) for sheet in body.sheets]), body.filename)
 
 
 @router.get("/dictionary/{kind}/xlsx")
@@ -341,7 +348,7 @@ def dictionary_xlsx(request: Request, kind: str):
         sheets.append(("사전 자체 점검", ["줄", "이름", "문제", "내용"],
                        [[issue["line"], issue["name"], ISSUES.get(issue["code"], issue["code"]), issue["detail"]] for issue in data["issues"]]))
     suffix = f"_{data['label']}" if data.get("label") else ""
-    return _download(workbook(sheets), f"{KIND_LABELS[kind].replace(' ', '')}{suffix}_{data['fingerprint']}.xlsx")
+    return _download(request, workbook(sheets), f"{KIND_LABELS[kind].replace(' ', '')}{suffix}_{data['fingerprint']}.xlsx")
 
 
 class Note(BaseModel):
@@ -360,16 +367,36 @@ class Advice(BaseModel):
     hint: str = Body("", max_length=200)
     korean: str = Body("", max_length=200)
     generate: bool = False
+    allow_inference: bool = False
+
+
+class FolderNote(BaseModel):
+    domain: str = Body(..., min_length=1, max_length=80)
+    path: str = Body("", max_length=500)
+    note: str = Body("", max_length=300)
 
 
 @router.get("/sources")
 def sources(request: Request):
-    return {"sources": evidence.catalog(_store(request)), "connected": bool(request.app.state.standards_chat())}
+    store = _store(request)
+    library.sync(store)
+    return {"sources": evidence.catalog(store), "folders": library.folders(store), "root": str(store.library),
+            "connected": bool(request.app.state.standards_chat())}
+
+
+@router.post("/folders")
+def save_folder(request: Request, body: FolderNote):
+    return library.save_folder(_store(request), body.domain, body.path, body.note)
+
+
+@router.delete("/folders")
+def remove_folder(request: Request, domain: str = Query(..., min_length=1, max_length=80), path: str = Query("", max_length=500)):
+    return library.remove_folder(_store(request), domain, path)
 
 
 @router.post("/sources/note")
 def add_note(request: Request, body: Note):
-    return evidence.register(_store(request), body.domain, body.title, [("인터뷰 메모", body.text)], folder=body.folder)
+    return library.save_note(_store(request), body.domain, body.folder, body.title, body.text)
 
 
 @router.post("/sources/file")
@@ -377,7 +404,7 @@ async def add_file(request: Request, filename: str = Query(..., min_length=1, ma
                    domain: str = Query(..., min_length=1, max_length=80), folder: str = Query("", max_length=500),
                    allow_scan: bool = False):
     data = await _raw_file(request)
-    return await run_in_threadpool(evidence.add_file, _store(request), domain, filename, data, folder, allow_scan)
+    return await run_in_threadpool(lambda: library.save(_store(request), domain, folder, filename, data, allow_scan=allow_scan))
 
 
 @router.get("/sources/{source}/reader")
@@ -386,17 +413,59 @@ def source_reader(request: Request, source: int, passage: int | None = Query(Non
 
 
 @router.get("/sources/{source}/original")
-def source_file(request: Request, source: int):
+def source_file(request: Request, source: int, inline: bool = Query(False)):
     title, data = reader.original(_store(request), source)
-    return Response(data, media_type="application/octet-stream", headers={
-        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(title, safe=""),
-        "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+    pdf = inline and title.lower().endswith(".pdf")
+    headers = {"Content-Disposition": ("inline" if pdf else "attachment") + "; filename*=UTF-8''" + quote(title, safe=""),
+               "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
+    if pdf:
+        headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+    return Response(data, media_type="application/pdf" if pdf else "application/octet-stream", headers=headers)
 
 
 @router.get("/sources/{source}/pages/{page}")
 def source_page(request: Request, source: int, page: int):
     _, image = reader.original(_store(request), source, page)
     return Response(image, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+def _viewer(request: Request):
+    viewer = getattr(request.app.state, "standards_viewer", None)
+    if viewer is None:
+        raise HTTPException(404, "이 서버에서는 원본 보기를 쓸 수 없습니다.")
+    return viewer
+
+
+def _drawn(call):
+    try:
+        return call()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/sources/{source}/sheet")
+def source_sheet(request: Request, source: int, sheet: str | None = Query(None, max_length=31),
+                 cell: str = Query("A1", max_length=10)):
+    viewer = _viewer(request)
+    path = reader.file(_store(request), source, ("xlsx", "xlsm"))
+    return _drawn(lambda: viewer.sheet(path, sheet, cell))
+
+
+@router.get("/sources/{source}/media")
+def source_media(request: Request, source: int, part: str = Query(..., min_length=4, max_length=300)):
+    viewer = _viewer(request)
+    path = reader.file(_store(request), source, ("xlsx", "xlsm"))
+    data, kind = _drawn(lambda: viewer.media(path, part))
+    return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff",
+                                                    "Cross-Origin-Resource-Policy": "same-origin"})
+
+
+@router.get("/sources/{source}/pages/{page}/find")
+def source_page_find(request: Request, source: int, page: int = Segment(..., ge=1, le=100_000),
+                     text: str = Query(..., max_length=200), ignore_spaces: bool = Query(False)):
+    viewer = _viewer(request)
+    path = reader.file(_store(request), source, ("pdf",))
+    return _drawn(lambda: viewer.find(path, page, text, ignore_spaces))
 
 
 @router.get("/sources/{source}/links")
@@ -451,3 +520,48 @@ class Definition(BaseModel):
 @router.post("/definition")
 def definition(request: Request, body: Definition):
     return columns.definition(_store(request), body, request.app.state.standards_chat())
+
+
+class Question(BaseModel):
+    domain: str = Body(..., min_length=1, max_length=80)
+    question: str = Body(..., min_length=1, max_length=500)
+    source: int | None = Body(None, ge=1)
+
+
+class WordIdea(BaseModel):
+    name: str = Body(..., min_length=1, max_length=200)
+    definition: str = Body("", max_length=1000)
+
+
+class Inspection(BaseModel):
+    ids: list[int] = Body(..., min_length=1, max_length=5)
+
+
+@router.get("/ai/status")
+def ai_status(request: Request):
+    return {"configured": bool(request.app.state.standards_chat())}
+
+
+@router.post("/ai/question")
+def ask_question(request: Request, body: Question):
+    return assist.question(_store(request), body, request.app.state.standards_chat())
+
+
+@router.post("/sources/{source}/analysis")
+def analyze_document(request: Request, source: int, offset: int = Query(0, ge=0, le=5_000_000)):
+    return assist.document(_store(request), source, offset, request.app.state.standards_chat())
+
+
+@router.post("/sources/{source}/relations")
+def related_documents(request: Request, source: int, offset: int = Query(0, ge=0, le=5_000_000)):
+    return assist.relations(_store(request), source, offset, request.app.state.standards_chat())
+
+
+@router.post("/ai/word")
+def word_ideas(request: Request, body: WordIdea):
+    return assist.abbreviation(_store(request), body, request.app.state.standards_chat())
+
+
+@router.post("/ai/review")
+def inspect_changes(request: Request, body: Inspection):
+    return assist.review(_store(request), body.ids, request.app.state.standards_chat())

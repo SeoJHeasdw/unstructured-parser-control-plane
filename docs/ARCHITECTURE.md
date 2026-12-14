@@ -26,8 +26,8 @@ Unstructured Data Console는 계속 추가되는 여러 원천의 다양한 파�
 | 검색 › 임베딩 평가 | 후보 모델 × 청킹 조합의 정답 문서·구절 적중률, 속도, 저장 용량 | 사용자가 실행할 때만 임베딩 모델 호출. 결과는 메모리, 벡터는 로컬 캐시 |
 | 데이터 표준 › 영문 약어 (2026-12-14) | 붙여 넣은 한글명을 표준단어로 나눠 영문 약어를 만들고 기존 약어와 비교, 컬럼명을 약어로 나눠 한글 후보와 표준 용어 찾기, 신규 단어 후보, 결과를 TSV로 복사하거나 xlsx로 내려받기 | 외부 호출 없음. 넣은 사전의 규칙으로만 계산 |
 | 데이터 표준 › 용어 점검 (2026-12-14) | 용어 사전 시트를 그대로 붙여 넣어 단어 조합을 단어 사전과 맞춰 보고(약어·LEN·영문명 불일치, 사전에 없는 단어, 중복, 승인된 용어 사전과 겹치는 이름·약어), 빈 칸(단어 조합·LEN·구성 단어 ID·정의)만 채운 xlsx를 받기 | 외부 호출 없음. 붙여 넣은 칸의 값은 바꾸지 않는다 |
-| 데이터 표준 › 표준 사전·후보 검토·변경 이력 | 기본 단어·컬럼 용어 편집과 Excel 변경 요청, 부분·일괄 승인과 반려, 변경 전후 | 키를 검증한 승인만 반영. 사전 PC의 SQLite 사용 |
-| 데이터 표준 › 업무 자료·컬럼 설계 | 업무 영역별 원본과 폴더, 인용 위치와 문서 연결, 원천 목록·표본 행 해석, 한글명·정의 초안, Excel 내보내기 | 입력한 자료만 사용. 생성 모델은 버튼으로 호출 |
+| 데이터 표준 › 표준 사전·후보 검토·변경 이력 | 기본 단어·컬럼 용어 편집과 Excel 변경 요청, 부분·일괄 승인과 반려, 변경 전후, AI 영문명·약어 추천과 선택 후보 AI 검토(유사어·중복·정의 충돌) | 키를 검증한 승인만 반영. 사전 PC의 SQLite 사용. AI 의견은 저장하지 않음 |
+| 데이터 표준 › 업무 자료·컬럼 설계 | 기준 폴더(`samples/standards`)의 업무 영역별 원본 파일과 폴더·설명(`.설명.txt`)을 허용 폴더 가져오기와 같은 목록으로, 파일은 원문과 대조의 원본 보기로, 인용 위치와 문서 연결, 업무 자료 질문, 문서 요약·사전 후보·연결 추천, 원천 목록·표본 행 해석, 한글명·정의 초안과 미완성 컬럼 일괄 제안(표본 추정은 따로 표시), Excel 내보내기 | 입력한 자료만 사용. 생성 모델은 버튼으로 호출하고 서버가 인용을 확인. 폴더 경로·설명을 근거와 함께 보냄 |
 | 같은 망의 데이터 표준 (콘솔, 2026-12-14) | 콘솔이 같은 망의 다른 PC에 데이터 표준 화면만 표준 전용 셸(`standards.html`)로 연다(기본 켬, `DOCOPS_STANDARDS_SHARE=0`이면 끔). 파일은 본문 그대로(`application/octet-stream`) 올리고, 그래도 막힌 PC는 사전 PC의 가져올 폴더에서 고르거나 붙여 넣는다 | 다른 PC에는 문서 처리 화면·API가 404다. 서버를 따로 띄우지 않는다 |
 | 검색 › 벡터 DB | Milvus 데이터베이스·컬렉션·파티션, 스키마·인덱스, 청크 원문과 문서 단위 다시 읽기, 임베딩한 문서의 의미 검색 | 컬렉션 탐색은 읽기 전용. 로컬과 Milvus의 실제 검색 대상은 예시와 분리 |
 | 검색 › 검색 설계 참고 | 실제 검색 흐름과 다음 작업, 에이전트 연동과 품질 평가의 협의 항목 | 브라우저에서 문서나 모델에 접근하지 않고 설계 지도와 단계 설명을 표시 |
@@ -104,7 +104,7 @@ flowchart LR
 | `frontend/src/ChunkBench.tsx`, `EmbeddingEval.tsx`, `retrieval/shared.tsx`, `api/retrieval.ts` | 청킹 비교, 임베딩 평가 실행·폴링·결과 행렬, 공유 툴팁·사이드 패널·프리셋 저장 | 청킹·평가 계산은 백엔드. 프리셋은 브라우저 저장값 |
 | `frontend/src/VectorDbWorkspace.tsx`, `vectordb/*`, `api/vectordb.ts` | 벡터 DB 트리·청크 표·스키마·상세 패널 | 조회와 의미 검색은 백엔드 API를 통해 실행 |
 | `app.css`, `shell.css`, 화면별 `*.css` | 앱 셸과 화면별 스타일 | 색·간격·타이포그래피 토큰과 컴포넌트 범위를 통일 |
-| `frontend/src/standards/*`, `frontend/standards.html` (2026-12-14) | 데이터 표준 화면(표준 사전·후보 검토·업무 자료·컬럼 설계), 쓰는 순서 안내·붙여넣기 칸·열 고르기·단어 조각·신규 단어 후보, 표준 API 요청. 콘솔 안에서는 사이드바 '데이터 표준'으로, 같은 망의 다른 PC에서는 따로 빌드한 진입점(`standards/main.tsx` → `StandardsShell`)으로 연다 | 문서 처리 화면과 앱 셸 CSS·`ui/`만 함께 쓴다 |
+| `frontend/src/standards/*`, `frontend/standards.html` (2026-12-14) | 데이터 표준 화면(표준 사전·후보 검토·업무 자료·컬럼 설계), 쓰는 순서 안내·붙여넣기 칸·열 고르기·단어 조각·신규 단어 후보, 표준 API 요청. 콘솔 안에서는 사이드바 '데이터 표준'으로, 같은 망의 다른 PC에서는 따로 빌드한 진입점(`standards/main.tsx` → `StandardsShell`)으로 연다 | 문서 처리 화면과는 앱 셸 CSS·`ui/`, 원문과 대조의 원본 보기(`compare/SourceViewer`·`originalFind`·`compare.css`), 허용 폴더 목록 모양(`folderImport.css`)만 함께 쓴다(`standards-boundary.test.ts`). 원본 데이터는 표준 API로 받는다 |
 | `frontend/src/__tests__/` | 프론트 상호작용 검증 | 원천 위치·참조·실패 등 의미 있는 행동을 검증 |
 
 문서별 화면과 공통 표시 요소가 분리됐다. 일부 영역에는 여전히 화면 표시와 요청·상태 처리가 함께 있다. **캡슐화의 목표는 단순 파일 쪼개기가 아니라 API·도메인 규칙·UI의 변경 이유를 분리하는 것**이다. 전역 상태는 공유가 필요한 항목에 한정하고, 작업 탭에서 유지해야 할 필터·선택 상태와 페이지 종료 시 초기화할 상태를 명시적으로 구분한다.
@@ -131,8 +131,8 @@ flowchart LR
 | `backend/app/agent/`, `backend/docops.py` | 작업 에이전트 도구(2026-11-24, 2026-11-26 검수 보조로 바뀜): OpenCode용 stdio MCP 서버와 CLI. 실행 중인 콘솔 API를 HTTP로 부르는 클라이언트이며 저장소를 직접 열지 않는다. 파싱 외에 원본 읽기·자동 대조·검수 요청 올리기·사람 판정 읽기. 묶음 진행·D번호·호출 기록은 `runtime/agent/`, 검수 요청은 서버 DB([작업 에이전트 도구](AGENT_TOOLS.md)) | 2단계 청킹·평가, 3단계 Milvus 적재(승인), 4단계 검색(읽기 전용 묶음으로 분리) |
 | `backend/app/source_text.py`, `verify.py`, `verify_rules/`, `routers/reviews.py` | (2026-11-26) 원본 글자를 파서와 별개로 읽기(PDF 글자 층·Office XML·셀 값·텍스트·메일), 결과와 자동 대조해 의심 지점(S번호) 고르기(형식별 규칙은 `verify_rules/`, `verify.py`는 규칙 순서·판정 근거, 확정은 `qc.finalize`, 2026-12-10), 사람이 판정하는 검수 요청(V번호) 저장 | 실제 고객 문서로 대조 기준 다듬기, 표 구조·읽는 순서 대조, 그림 원본을 보는 모델 연결 |
 | `backend/app/qc.py`, `pdf_layers.py`, `xlsx_charts.py`, `chunk_qc.py`, `adapters/eml.py` | (2026-11-27) 자동 대조 원장의 규칙 버전·finding ID·우선순위·판정 상태(검수 필요·판정 불가·통과 후보, 기록 모드), PDF 그림 위 숨은 글자 층 관찰과 PDFium 직렬화 잠금, 통합문서 차트 표시값(numCache)과 참조 셀, 청크에 실행·원본 영역·미판정 의심점 잇기, EML 본문·첨부 목록. 원장 저장은 `repository.py`(`qc_runs`·`qc_findings`), 계산 시점은 `service.py`(파싱 직후 같은 작업자, 없으면 조회 때) | 형식군별 운영 승인(현장 표본·위험 상한), 숨은 층 영역 OCR 재판독, 표 헤더 계보, PDF 변환 프로세스 격리 |
-| `backend/app/standards/`, `routers/standards.py` | 사전 규칙과 Excel, SQLite 보관(store), 승인·이력(workflow), 영역별 자료(evidence, pdf_text), 컬럼·정의 초안(columns), 독립 stdio 서버(mcp) | 문서 처리 모듈과 서로 가져오지 않는다. main.py가 설정에서 첫 유효 생성 모델 호출 함수를 주입한다. 자료와 사전은 runtime/standards 아래에 둔다 |
-| `app/standards/guard.py` (`SharedGate`), `launch_local.py` (2026-12-14) | 콘솔의 맨 바깥 미들웨어. 이 PC가 아닌 요청에는 `/`(표준 화면)·`/assets`·`/api/standards`만 열고, 허용 IP·대역, 바꾸는 요청의 Origin, 본문 크기를 본다. 실행기는 공유가 켜져 있으면 `0.0.0.0`에서 받고 같은 망 주소를 찍는다 | 접속 범위만 정한다. 사전 승인 키는 표준 API에서 검사한다 |
+| `backend/app/standards/`, `routers/standards.py` | 사전 규칙과 Excel, SQLite 보관(store), 승인·이력(workflow), 영역별 자료(evidence, pdf_text), 기준 폴더 파일·폴더 동기화(library), 컬럼·정의 초안(columns), AI 보조(assist), 독립 stdio 서버(mcp) | 문서 처리 모듈과 서로 가져오지 않는다. main.py가 설정에서 첫 유효 생성 모델 호출 함수와 원본 보기 함수(`app/original_view.py`: 시트·통합문서 그림·PDF 쪽 찾기, 파일 경로만 받음)를 주입한다. 사전·색인·이력은 runtime/standards, 업무 자료 원본·폴더 설명·내려받은 결과는 기준 폴더(`DOCOPS_STANDARDS_ROOT`, 기본 `samples/standards`)에 둔다 |
+| `app/standards/guard.py` (`SharedGate`), `launch_local.py` (2026-12-14) | 콘솔의 맨 바깥 미들웨어. 이 PC가 아닌 요청에는 `/`(표준 화면)·`/assets`·`/api/standards`만 열고, 허용 IP·대역, 바꾸는 요청의 Origin, 본문 크기를 본다. 실행기는 공유가 켜져 있으면 `0.0.0.0`에서 받고 같은 망 주소를 찍는다(`127.0.0.1`의 같은 포트가 차 있으면 다음 포트) | 접속 범위만 정한다. 사전 승인 키는 표준 API에서 검사한다 |
 | `backend/app/middleware.py` | 로컬 API의 Origin 및 요청 크기 제한, 모든 응답의 저장소 표식(`x-docops-runtime`) | 인증·인가의 대체가 아님. 배포 경계와 운영 보안은 별도 설계 |
 | `mock-data/vectordb-example.json` | Milvus를 연결하지 않았을 때 벡터 DB 화면의 예시 컬렉션 | 실제 데이터와 별개로 유지 |
 | `.env.example` | 향후 게이트웨이 설정 이름 예시 | 서버 전용 설정 로딩과 비밀 관리. 실제 값은 저장소에 넣지 않음 |

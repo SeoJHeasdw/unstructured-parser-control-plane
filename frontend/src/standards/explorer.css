@@ -1,0 +1,47 @@
+/* 업무 자료 목록: 허용 폴더에서 가져오기(folderImport.css의 fi-*)와 같은 목록에 데이터 표준만의 열을 더한다. */
+.std-library { flex: none; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--surface); overflow: hidden; }
+.std-library .fi-list { flex: none; min-height: 0; max-height: none; overflow: visible; }
+.std-library .fi-grid { grid-template-columns: minmax(0, 1fr) 140px minmax(130px, 190px) 104px; padding: 0 16px 0 24px; }
+.std-library .fi-file { cursor: default; }
+.std-library .fi-name small.is-empty { color: var(--ink-4, var(--ink-3)); }
+.std-library .fi-state svg { flex: none; }
+.std-library .fi-primary, .lib-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; white-space: nowrap; }
+.lib-btn { padding: 0 12px; font-size: 12.5px; font-weight: 650; }
+.lib-note { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 9px 24px; border-bottom: 1px solid var(--rule);
+  background: var(--surface-2); color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.6; overflow-wrap: anywhere; }
+.lib-note .is-empty { color: var(--ink-3); }
+.lib-note .text-button { display: inline-flex; align-items: center; gap: 5px; }
+.lib-name { display: block; max-width: 100%; overflow: hidden; padding: 0; border: 0; background: none; color: var(--ink-1);
+  font: inherit; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; text-underline-offset: 3px; }
+.lib-go { display: flex; justify-content: flex-end; }
+.lib-go .gov-analyze { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border: 0; border-radius: var(--r-1);
+  background: transparent; color: var(--comparison-ink); font: inherit; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.lib-go .gov-analyze:disabled { color: var(--ink-3); cursor: default; }
+.lib-empty { justify-content: space-between; flex-wrap: wrap; }
+.ex-glyph { display: inline-grid; width: 30px; height: 32px; flex: none; place-items: center; border-radius: var(--r-1); background: #f0f3f2; color: #4c6168; }
+.ex-glyph.is-sheet { color: var(--ok); }
+.lib-guide { width: min(860px, 100%); margin-top: 18px; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--surface); text-align: left; overflow: hidden; }
+.lib-guide-head { display: grid; gap: 2px; padding: 12px 24px; border-bottom: 1px solid var(--rule); background: var(--surface-2); font-size: var(--fs-sm); }
+.lib-guide-head strong { color: var(--ink-1); font-size: var(--fs-md); }
+.lib-guide .fi-list { min-height: 0; overflow: visible; }
+.lib-guide .fi-grid { grid-template-columns: minmax(0, 1fr) 170px minmax(0, 1.1fr); padding: 0 24px; }
+.lib-guide .fi-folder { cursor: default; }
+.lib-hint { display: inline-flex; align-items: center; gap: 5px; }
+.lib-desc { color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.5; }
+.lib-guide-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 24px; border-top: 1px solid var(--rule); }
+.lib-area > span { color: var(--ink-2); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+.lib-guide .std-error { margin: 0 24px 12px; }
+.ex-hits { margin-top: 18px; }
+@media (hover:hover) and (pointer:fine) {
+  .std-library .fi-folder:hover, .lib-guide .fi-folder:hover { background: var(--surface-2); }
+  .std-library .fi-file:hover { background: var(--surface-2); }
+  .lib-name:hover { text-decoration: underline; }
+  .lib-go .gov-analyze:hover:not(:disabled) { background: var(--comparison-surface); }
+  .std-library .fi-icon:hover { background: var(--surface-2); }
+}
+@media (max-width: 760px) {
+  .std-library .fi-grid { grid-template-columns: minmax(0, 1fr) auto; padding: 4px 12px; }
+  .std-library .fi-head span:nth-child(2), .std-library .fi-head span:nth-child(3), .std-library .fi-size, .std-library .fi-states { display: none; }
+  .lib-guide .fi-grid { grid-template-columns: minmax(0, 1fr); }
+  .lib-guide .fi-head span:not(:first-child), .lib-guide .fi-size { display: none; }
+}

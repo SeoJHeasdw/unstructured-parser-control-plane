@@ -96,6 +96,14 @@ def tree_files(top, suffixes=None):
             yield path
 
 
+STANDARD_SAMPLES = (
+    "README.md", "사전/1_단어사전.xlsx", "사전/2_용어사전.xlsx", "신청/3_컬럼용어_신청분.xlsx", "신청/3_신청분_기대결과.tsv",
+    "업무자료/설비관리/.설명.txt", "업무자료/설비관리/설계/.설명.txt", "업무자료/설비관리/설계/원천/.설명.txt",
+    "업무자료/설비관리/설계/원천/4_원천컬럼.xlsx", "업무자료/설비관리/인터뷰/.설명.txt", "업무자료/설비관리/인터뷰/5_업무메모.txt",
+    "업무자료/설비관리/정의서/.설명.txt", "업무자료/설비관리/코드/.설명.txt",
+)
+
+
 def source_files():
     fixed = (
         "setup.cmd", "run.cmd", "reset.cmd", "setup.sh", "run.sh", "reset.sh", "opencode-workspace/AGENTS.md", ".env.example", "README.md", "AGENTS.md", ".gitattributes", ".gitignore",
@@ -113,6 +121,8 @@ def source_files():
     yield from tree_files(FRONTEND / "dist")
     yield from tree_files(ROOT / "docs", {".md"})
     yield from tree_files(ROOT / "mock-data", {".json"})
+    # 데이터 표준 기준 폴더의 합성 표본(.gitignore가 허용한 것만). 그 폴더에 올린 자료·결과는 넣지 않는다.
+    yield from (ROOT / "samples" / "standards" / name for name in STANDARD_SAMPLES)
     for phase in (1, 2, 3):
         sample = ROOT / "samples" / "generated" / f"corpus_phase{phase}.zip"
         if sample.is_file():

@@ -83,8 +83,17 @@ def running_port(runtime_dir, ports, runtime_id):
     return None
 
 
+def loopback_taken(port):
+    # macOS·Windows let a wildcard bind succeed beside a program already holding 127.0.0.1 on that port; the browser would reach it.
+    with socket.socket() as probe:
+        probe.settimeout(0.2)
+        return probe.connect_ex((HOST, port)) == 0
+
+
 def reserve_listener(ports, host=HOST):
     for port in ports:
+        if host != HOST and loopback_taken(port):
+            continue
         listener = socket.socket()
         try:
             # Exclusive binds on Windows. On POSIX, allow immediate restarts after shutdown.
@@ -182,7 +191,7 @@ def launch(requested_port, browser):
             print(f"[setup] {requested_port}번 포트가 사용 중이어서 {port}번 포트로 실행합니다.")
         print(f"\nUnstructured Data Console - {url}", flush=True)
         if share:
-            print(share_banner(port, host, discover_addresses(), allow, configured(runtime_dir)), flush=True)
+            print(share_banner(port, host, discover_addresses(), allow, configured(runtime_dir, files=settings.standards_files)), flush=True)
         print("Stop: Ctrl+C\n", flush=True)
         # 저장소 표식(x-docops-runtime)은 앱이 모든 응답에 붙인다(app.middleware.RuntimeHeader).
         config = uvicorn.Config("main:app", host=host, port=port)  # sets up Uvicorn's loggers, so filter after it

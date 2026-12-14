@@ -53,6 +53,8 @@ class Settings:
     standards_share: bool = False
     standards_allow: str = ""
     standards_host: str = "0.0.0.0"
+    # 데이터 표준의 기준 폴더(업무자료·사전·결과). 비우면 데이터 폴더의 standards/files.
+    standards_files: Path | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -77,7 +79,8 @@ class Settings:
                    image_description=os.environ.get("DOCOPS_IMAGE_DESCRIPTION", "0").strip().lower() in ("1", "true", "yes", "on"),
                    standards_share=os.environ.get("DOCOPS_STANDARDS_SHARE", "1").strip().lower() not in ("0", "false", "no", "off"),
                    standards_allow=os.environ.get("DOCOPS_STANDARDS_ALLOW", ""),
-                   standards_host=os.environ.get("DOCOPS_STANDARDS_HOST", "").strip() or "0.0.0.0")
+                   standards_host=os.environ.get("DOCOPS_STANDARDS_HOST", "").strip() or "0.0.0.0",
+                   standards_files=Path(os.environ.get("DOCOPS_STANDARDS_ROOT", "").strip() or _PROJECT / "samples" / "standards").expanduser().resolve())
 
     @property
     def runtime_id(self) -> str:

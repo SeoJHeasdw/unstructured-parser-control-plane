@@ -6,7 +6,20 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "standards"
-OUT.mkdir(parents=True, exist_ok=True)
+AREA = OUT / "업무자료" / "설비관리"
+FOLDER_NOTES = {
+    AREA: "생산 설비의 자산 등록과 정비 작업",
+    AREA / "설계": "시스템 설계 산출물",
+    AREA / "설계" / "원천": "원천 테이블·컬럼 목록과 표본 값. 컬럼명이 처음 나오는 곳",
+    AREA / "인터뷰": "담당자 구두 설명. 확정 전이라 정의서와 다르면 확인",
+    AREA / "정의서": "확정된 업무 정의서·규정. 가장 믿을 만한 설명",
+    AREA / "코드": "코드값의 뜻(A=사용, I=미사용 같은 표)",
+}
+for folder, note in FOLDER_NOTES.items():
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / ".설명.txt").write_text(note + "\n", encoding="utf-8")
+(OUT / "사전").mkdir(exist_ok=True)
+(OUT / "신청").mkdir(exist_ok=True)
 
 # 단어 | 약어 | 영문명 | 이음동의어 | 금칙어 | 정의
 WORD_TABLE = """
@@ -235,15 +248,16 @@ def save(filename, sheet, header, rows, widths):
         page.column_dimensions[chr(ord("A") + index)].width = width
     page.freeze_panes = "A2"
     page.auto_filter.ref = page.dimensions
+    (OUT / filename).parent.mkdir(parents=True, exist_ok=True)
     book.save(OUT / filename)
 
 
 TERM_WIDTHS = [10, 30, 34, 6, 8, 44, 34, 80, 10, 10, 14, 26]
-save("1_단어사전.xlsx", "단어사전", ["단어 ID", "단어명", "영문약어명", "영문명", "이음동의어", "금칙어", "단어 정의"],
+save("사전/1_단어사전.xlsx", "단어사전", ["단어 ID", "단어명", "영문약어명", "영문명", "이음동의어", "금칙어", "단어 정의"],
      [[w["id"], w["name"], w["abbr"], w["english"], w["synonyms"], w["forbidden"], w["definition"]] for w in WORDS.values()],
      [10, 14, 12, 20, 14, 10, 52])
-save("2_용어사전.xlsx", "용어사전", TERM_HEADER, terms, TERM_WIDTHS)
-save("3_컬럼용어_신청분.xlsx", "컬럼용어", TERM_HEADER, requests, TERM_WIDTHS)
+save("사전/2_용어사전.xlsx", "용어사전", TERM_HEADER, terms, TERM_WIDTHS)
+save("신청/3_컬럼용어_신청분.xlsx", "컬럼용어", TERM_HEADER, requests, TERM_WIDTHS)
 
 # 테이블 | 컬럼 | 자료형 | 표본
 SOURCE = [line.split("|") for line in """
@@ -262,9 +276,9 @@ WORK_REQUEST|WRK_PLAN_STRT_DTM|DATETIME|2026-10-01 09:00
 WORK_REQUEST|WKPRIOR|NUMBER(2)|1 · 2 · 3
 WORK_REQUEST|EQUIP_XYZ_FLG|CHAR(1)|Y · N
 """.strip().splitlines()]
-save("4_원천컬럼.xlsx", "원천컬럼", ["테이블명", "컬럼명", "자료형", "표본값"], SOURCE, [14, 24, 16, 34])
+save("업무자료/설비관리/설계/원천/4_원천컬럼.xlsx", "원천컬럼", ["테이블명", "컬럼명", "자료형", "표본값"], SOURCE, [14, 24, 16, 34])
 
-(OUT / "5_업무메모.txt").write_text("""설비관리 인터뷰 메모 (합성 자료)
+(AREA / "인터뷰" / "5_업무메모.txt").write_text("""설비관리 인터뷰 메모 (합성 자료)
 
 EQUIPMENT 테이블의 EQNO는 설비 자산 번호이며 설비관리 시스템에서 설비 자산을 처음 등록할 때 순차 부여한다.
 EQUIPMENT 테이블의 UPPER_EQNO는 상위 설비 자산 참조 번호이며 같은 테이블의 EQNO를 가리킨다.
@@ -272,7 +286,7 @@ EQUIPMENT 테이블의 MFR_SERNO는 설비 제조업체 일련 번호이며 제�
 WORK_REQUEST 테이블의 WKPRIOR는 작업지시 우선 순위이며 숫자가 작을수록 먼저 처리한다.
 """, encoding="utf-8")
 
-(OUT / "3_신청분_기대결과.tsv").write_text(
+(OUT / "신청" / "3_신청분_기대결과.tsv").write_text(
     "줄\t용어\t기대 결과\n" + "".join(f"{i}\t{row[0]}\t{expected}\n" for i, (row, expected) in enumerate(REQUESTS, 2)),
     encoding="utf-8-sig")
 
