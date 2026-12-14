@@ -12,6 +12,7 @@ import time
 
 from app.filelock import try_lock, unlock
 from app.standards.dictionary import ISSUES, KINDS, Issue, Term, Word, from_dict, to_dict
+from app.standards.folder import configured, default_folder
 from app.standards.naming import Lexicon
 
 SCHEMA = 1
@@ -78,6 +79,8 @@ def _replace(source: Path, target: Path) -> None:
 class StandardsStore:
     def __init__(self, runtime_dir: Path):
         self.root = runtime_dir / "standards"
+        self.folders = configured(runtime_dir)
+        self.default_folder = default_folder(runtime_dir)
         self.lock = threading.Lock()
         self._cache: dict[str, tuple[tuple[int, int], dict]] = {}
 

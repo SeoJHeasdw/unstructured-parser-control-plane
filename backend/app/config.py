@@ -50,6 +50,9 @@ class Settings:
     max_csv_output_bytes: int = 100 * 1024 * 1024
     ocr_enabled: bool = True
     ocr_model_dir: Path | None = None
+    standards_share: bool = False
+    standards_allow: str = ""
+    standards_host: str = "0.0.0.0"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -71,7 +74,10 @@ class Settings:
                    qc_reverify=os.environ.get("DOCOPS_QC_REVERIFY", "1").strip().lower() not in ("0", "false", "no", "off"),
                    chunk_index=os.environ.get("DOCOPS_CHUNK_INDEX", "1").strip().lower() not in ("0", "false", "no", "off"),
                    xlsx_hidden="include" if os.environ.get("DOCOPS_XLSX_HIDDEN", "").strip().lower() == "include" else "exclude",
-                   image_description=os.environ.get("DOCOPS_IMAGE_DESCRIPTION", "0").strip().lower() in ("1", "true", "yes", "on"))
+                   image_description=os.environ.get("DOCOPS_IMAGE_DESCRIPTION", "0").strip().lower() in ("1", "true", "yes", "on"),
+                   standards_share=os.environ.get("DOCOPS_STANDARDS_SHARE", "1").strip().lower() not in ("0", "false", "no", "off"),
+                   standards_allow=os.environ.get("DOCOPS_STANDARDS_ALLOW", ""),
+                   standards_host=os.environ.get("DOCOPS_STANDARDS_HOST", "").strip() or "0.0.0.0")
 
     @property
     def runtime_id(self) -> str:

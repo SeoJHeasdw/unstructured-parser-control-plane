@@ -90,6 +90,13 @@ export function readSheetFile(file: File) {
   form.append('file', file);
   return send<SheetFile>('/api/standards/file', { method: 'POST', body: form });
 }
+/** 서버 PC의 가져올 폴더(브라우저 파일 전송이 막힌 PC용)와 그 안의 표 파일. */
+export type FolderListing = {
+  folders: { index: number; path: string; exists: boolean }[];
+  files: { folder: number; path: string; name: string; size: number; modified: string }[]; truncated: boolean;
+};
+export const getFolderFiles = () => send<FolderListing>('/api/standards/folder');
+export const readFolderFile = (folder: number, path: string) => send<SheetFile>('/api/standards/folder/read', json('POST', { folder, path }));
 export const checkTerms = (request: TermRequest) => send<TermResult>('/api/standards/terms/check', json('POST', request));
 
 export type XlsxSheet = { name: string; headers: string[]; rows: (string | number | null)[][] };

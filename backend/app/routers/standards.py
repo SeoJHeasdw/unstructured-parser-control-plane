@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field as Body
 
 from app.standards import naming, term_check
 from app.standards.dictionary import ISSUES, KINDS, to_dict
+from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import MAX_FILE_BYTES, SheetFileError, read_file
 from app.standards.store import Busy, Conflict, StandardsStore, saved_at_text, summary
 from app.standards.table import Field, TableError, read_pasted, read_rows
@@ -86,17 +87,51 @@ def _shape(pasted, fields) -> dict:
             "fields": _fields(fields)}
 
 
-@router.post("/file")
-async def read_sheet_file(file: UploadFile = File(...)):
-    """올린 xlsx·csv를 시트마다 붙여넣기와 같은 글로 돌려준다. 저장하지 않는다."""
-    data = await file.read(MAX_FILE_BYTES + 1)
+def _sheets(filename: str, data: bytes) -> dict:
     try:
-        sheets = read_file(file.filename or "", data)
+        sheets = read_file(filename, data)
         out = [{"name": name, "hidden": hidden, "lines": len(read_rows(text)), "text": text} for name, hidden, text in sheets]
     except (SheetFileError, TableError) as exc:
         raise HTTPException(422, str(exc))
     selected = next((index for index, sheet in enumerate(out) if not sheet["hidden"] and sheet["text"].strip()), 0)
-    return {"filename": file.filename or "", "sheets": out, "selected": selected}
+    return {"filename": filename, "sheets": out, "selected": selected}
+
+
+@router.post("/file")
+async def read_sheet_file(file: UploadFile = File(...)):
+    """올린 xlsx·csv를 시트마다 붙여넣기와 같은 글로 돌려준다. 저장하지 않는다."""
+    return _sheets(file.filename or "", await file.read(MAX_FILE_BYTES + 1))
+
+
+class FolderFile(BaseModel):
+    folder: int = Body(..., ge=0)
+    path: str = Body(..., min_length=1, max_length=1000)
+
+
+@router.get("/folder")
+def folder_files(request: Request):
+    """서버 PC의 가져올 폴더에 있는 표 파일. 브라우저 파일 전송이 막힌 PC는 여기에 넣은 파일을 고른다."""
+    store = _store(request)
+    if store.default_folder in store.folders:
+        store.default_folder.mkdir(parents=True, exist_ok=True)
+    files, truncated = listing(store.folders)
+    return {"folders": [{"index": index, "path": str(path), "exists": path.is_dir()} for index, path in enumerate(store.folders)],
+            "files": files, "truncated": truncated}
+
+
+@router.post("/folder/read")
+def read_folder_file(request: Request, body: FolderFile):
+    """가져올 폴더의 파일 하나를 시트마다 글로 돌려준다(/file과 같은 모양). 파일은 바꾸지 않는다."""
+    try:
+        path = resolve(_store(request).folders, body.folder, body.path)
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise HTTPException(422, f"파일이 너무 큽니다({MAX_FILE_BYTES // 1024 // 1024}MB까지).")
+        data = path.read_bytes()
+    except FolderError as exc:
+        raise HTTPException(404, str(exc))
+    except PermissionError:
+        raise HTTPException(409, "파일을 열 수 없습니다. 다른 프로그램이 잠갔는지 확인해 주세요.")
+    return _sheets(path.name, data)
 
 
 @router.get("/dictionary")

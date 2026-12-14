@@ -18,6 +18,7 @@ from app.routers.search import router as search_router
 from app.routers.standards import router as standards_router
 from app.routers.vectordb import router as vectordb_router
 from app.service import DocumentService
+from app.standards.guard import SharedGate, parse_allow
 from app.standards.store import StandardsStore
 
 
@@ -41,6 +42,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.standards = StandardsStore(settings.runtime_dir)
     app.add_middleware(LocalRequestGuard, max_upload_bytes=settings.max_upload_bytes)
     app.add_middleware(RuntimeHeader, runtime_id=settings.runtime_id)
+    if settings.standards_share:  # 맨 바깥에 둔다.
+        app.add_middleware(SharedGate, page=settings.static_dir / "standards.html" if settings.static_dir else None,
+                           allow=parse_allow(settings.standards_allow), max_body_bytes=settings.max_upload_bytes)
     app.include_router(live_summary_router)
     app.include_router(live_router)
     app.include_router(reviews_router)

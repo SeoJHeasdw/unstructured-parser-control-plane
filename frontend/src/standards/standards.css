@@ -154,7 +154,27 @@ a.button-secondary { text-decoration: none; }
   background: var(--surface-2); color: var(--ink-3); font-size: var(--fs-sm); }
 .std-file > svg { color: var(--ok); flex: none; }
 .std-file > b { color: var(--ink-1); word-break: break-all; }
-.std-file-input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.std-file-native { display: block; margin-top: 10px; color: var(--ink-3); font-size: var(--fs-sm); }
+.std-file-native::file-selector-button { margin-right: 10px; min-height: var(--control-height, 34px); padding: 0 14px; border: 0; border-radius: var(--r-1);
+  background: var(--accent); color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+.std-file-native:disabled::file-selector-button { opacity: .6; cursor: default; }
+.std-reading { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--ink-3); font-size: var(--fs-xs); }
+.std-folder { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--surface-2); }
+.std-folder-head { display: flex; align-items: flex-start; gap: 12px; color: var(--accent); }
+.std-folder-head > div { flex: 1; min-width: 0; }
+.std-folder-head b { color: var(--ink-1); font-size: var(--fs-md); }
+.std-folder-head p { margin-top: 3px; color: var(--ink-3); font-size: var(--fs-xs); line-height: var(--leading-ui); }
+.std-folder-paths { list-style: none; margin: 6px 0 0; padding: 0; color: var(--ink-2); font-size: var(--fs-xs); }
+.std-folder-paths li { display: flex; gap: 6px; align-items: baseline; word-break: break-all; }
+.std-folder-paths em { color: var(--bad); font-style: normal; }
+.std-folder-files { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; border: 1px solid var(--rule); border-radius: var(--r-1); background: var(--surface); }
+.std-folder-files li + li { border-top: 1px solid var(--surface-3); }
+.std-folder-files button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; border: 0; background: none; color: var(--ink-2); text-align: left; font-size: var(--fs-sm); }
+.std-folder-files button:hover:not(:disabled) { background: var(--accent-soft); }
+.std-folder-files button svg { color: var(--ok); flex: none; }
+.std-folder-files button b { flex: 1; min-width: 0; color: var(--ink-1); font-weight: 600; word-break: break-all; }
+.std-folder-files button small { color: var(--ink-4); font-size: var(--fs-xs); white-space: nowrap; }
+.std-folder-files .std-blank { padding: 6px 12px; font-size: var(--fs-xs); }
 .std-paste-hint .text-button { font-size: inherit; padding: 0; }
 
 .std-grid-wrap { max-height: 220px; overflow: auto; border: 1px solid var(--rule); border-radius: var(--r-1); background: var(--surface); }

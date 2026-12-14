@@ -125,3 +125,34 @@ def test_api_reads_an_uploaded_workbook_into_sheets_and_picks_the_first_visible_
     assert saved.status_code == 200 and saved.json()["count"] == 2
     refused = client.post("/api/standards/file", files={"file": ("old.xls", b"\xd0\xcf\x11\xe0" + b"\0" * 10, "application/vnd.ms-excel")})
     assert refused.status_code == 422 and "xlsx" in refused.json()["detail"]
+
+
+def test_the_import_folder_lists_table_files_only_and_never_reads_outside_it(tmp_path):
+    from app.standards.folder import FolderError, configured, listing, resolve
+    root = tmp_path / "가져올 폴더"
+    (root / "12월" / "깊이" / "더 깊이").mkdir(parents=True)
+    for name in ("용어사전.xlsx", "~$용어사전.xlsx", ".숨김.xlsx", "메모.docx", "12월/단어.csv", "12월/깊이/x.xlsx", "12월/깊이/더 깊이/y.xlsx"):
+        (root / name).write_bytes(b"x")
+    (tmp_path / "밖.xlsx").write_bytes(b"x")
+    files, truncated = listing([root])
+    assert [item["path"] for item in files] == ["용어사전.xlsx", "12월/단어.csv", "12월/깊이/x.xlsx"] and not truncated
+    assert resolve([root], 0, "12월/단어.csv") == (root / "12월" / "단어.csv").resolve()
+    for folder, path in ((0, "../밖.xlsx"), (0, "~$용어사전.xlsx"), (0, "메모.docx"), (0, "없음.xlsx"), (1, "용어사전.xlsx")):
+        with pytest.raises(FolderError):
+            resolve([root], folder, path)
+    assert configured(tmp_path, f" {root} ; ") == [root]
+    assert configured(tmp_path, "") == [tmp_path / "standards" / "inbox"]
+
+
+def test_api_lists_the_default_import_folder_and_reads_a_file_from_it(tmp_path, monkeypatch):
+    monkeypatch.delenv("DOCOPS_STANDARDS_FOLDERS", raising=False)
+    with TestClient(create_app(Settings(runtime_dir=tmp_path))) as client:
+        listed = client.get("/api/standards/folder").json()
+        inbox = tmp_path / "standards" / "inbox"
+        assert listed == {"folders": [{"index": 0, "path": str(inbox), "exists": True}], "files": [], "truncated": False}
+        (inbox / "단어사전.xlsx").write_bytes(workbook([("단어", ["단어명", "영문약어명"], [["고객", "CUST"]])]))
+        [item] = client.get("/api/standards/folder").json()["files"]
+        assert (item["folder"], item["path"], item["name"]) == (0, "단어사전.xlsx", "단어사전.xlsx")
+        read = client.post("/api/standards/folder/read", json={"folder": 0, "path": "단어사전.xlsx"}).json()
+        assert read["filename"] == "단어사전.xlsx" and read["sheets"][0]["text"] == "단어명\t영문약어명\n고객\tCUST\n"
+        assert client.post("/api/standards/folder/read", json={"folder": 0, "path": "../words.json"}).status_code == 404

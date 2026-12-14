@@ -41,6 +41,8 @@
 | `POST /api/standards/xlsx` (2026-12-14) | `{filename?, sheets:[{name, headers, rows}]}`(시트 1~10개, 행 합계 20만까지). 화면이 만든 표를 xlsx로 돌려준다. 저장하지 않는다 | `200` xlsx(`Content-Disposition`의 `filename*`) | `422` 시트 없음·행 초과 |
 | `GET /api/standards/dictionary/{kind}/xlsx` (2026-12-14) | 저장한 사전 전체(줄·이름·약어 등)와 사전 자체 점검 시트 | `200` xlsx | `404` 모르는 사전·저장한 사전 없음 |
 | `POST /api/standards/file` (2026-12-14) | `multipart/form-data`의 `file` 하나(xlsx·xlsm·csv·tsv·txt, 50MB까지). 시트마다 붙여넣기와 같은 글로 바꿔 돌려준다. 저장하지 않는다(§15 '올린 파일') | `200` `{filename, sheets:[{name, hidden, lines, text}], selected}` | `422` 읽을 수 없는 형식(xls·xlsb 등)·손상·크기 초과·DTD가 든 XML |
+| `GET /api/standards/folder` (2026-12-14) | 가져올 폴더와 그 안의 표 파일 목록(§15 '가져올 폴더'). 기본 폴더(`runtime/standards/inbox`)는 없으면 만든다 | `200` `{folders:[{index, path, exists}], files:[{folder, path, name, size, modified}], truncated}` | 없음 |
+| `POST /api/standards/folder/read` (2026-12-14) | `{folder, path}`(폴더 번호와 그 안의 상대 경로). 그 파일을 `file`과 같은 모양으로 읽는다. 저장하지 않는다 | `200` `file`과 같음 | `404` 폴더 밖·없는 파일·표 파일이 아님, `409` 다른 프로그램이 파일을 잡고 있음(Excel에서 열린 채), `422` 읽을 수 없는 형식·크기 초과 |
 | `POST /api/standards/terms/check`, `POST /api/standards/terms/check/xlsx` (2026-12-14) | `{text, has_header?, columns?, max_length?(1~128, 기본 30), filename?}`. 붙여 넣은 용어 사전 시트를 단어 사전과 맞춰 본다(§15 '용어 사전 점검'). `xlsx`는 같은 글을 다시 점검해 붙여 넣은 시트에 빈 칸만 채우고 점검 열을 더한 통합문서(신규 단어 후보 시트 포함) | `200` `{headers, has_header, columns, fields, rows, counts, new_words, code_labels, needs_person, warnings, fills, max_length, dictionary}` / xlsx | `409` 단어 사전 없음, `422` 표 오류 |
 | `POST /api/standards/interpret` (2026-12-14) | `{text, has_header?, columns?}`. 컬럼명마다 약어 분해, 한글 후보, 표준 용어 | `200` `{headers, has_header, columns, fields, rows, counts, code_labels, dictionary}` | `409` 단어 사전 없음, `422` 표 오류 |
 | `GET /api/search/status` (2026-12-11) | 색인 상태 `{documents, failed, chunks, pending, engine, indexing:{state, total, done, failed}}`. `documents`는 청크 묶음이 있는 문서, `pending`은 지금 전략으로 아직 나누지 않은 최신 성공 실행 | `200` | — |
@@ -341,7 +343,7 @@ Docling 실행 시 `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`을 설정하며 
 
 ## 8. 로컬 요청 보호와 한계
 
-- 개발 실행은 `127.0.0.1` 바인딩을 전제로 한다. `Origin` 헤더가 있는 `/api/live/` 요청은 scheme이 HTTP(S)이고 hostname이 `localhost`, `127.0.0.1`, `::1`인 경우만 허용한다. **Origin 헤더가 없는 요청은 통과**한다. 이 검사는 인증·인가가 아니다.
+- 문서 처리는 이 PC(루프백)의 요청만 받는다. `run`은 데이터 표준 공유 때문에 `0.0.0.0`에서 받지만 다른 PC의 요청은 `SharedGate`가 데이터 표준만 통과시킨다(§15, 끄면 `127.0.0.1` 바인딩). `Origin` 헤더가 있는 `/api/live/` 요청은 scheme이 HTTP(S)이고 hostname이 `localhost`, `127.0.0.1`, `::1`인 경우만 허용한다. **Origin 헤더가 없는 요청은 통과**한다. 이 검사는 인증·인가가 아니다.
 - 업로드의 최종 경로는 서버 생성 ID 기반이고, 원본 파일명은 표시 메타데이터로만 사용한다. 임시/최종 파일은 서버 생성 이름을 사용한다. 예외 로그에는 원문·파일명·예외 상세를 출력하지 않도록 한다.
 - `fcntl` 기반 잠금과 로컬 파일시스템·SQLite를 사용하는 현재 구현은 단일 프로세스 실행을 전제한다. 다중 서버, 공유 배포, Windows, 네트워크 파일시스템, 보안 격리 환경의 지원 여부는 별도로 검증해야 한다.
 - 허용 폴더 가져오기(`/api/live/import`)도 `/api/live/` 아래라 같은 Origin 검사를 받는다. 경로는 허용 폴더 기준 상대 경로만 받고, `..`·절대 경로·드라이브 문자·`:`를 거부한다. 링크·정션은 실제 경로로 풀어 허용 폴더 밖이면 목록에서도 빼고 가져오지도 않는다. `.`·`$`·`~$`로 시작하는 이름과 `__MACOSX`, `thumbs.db`·`desktop.ini`는 숨긴다. 목록에는 파일 이름·크기·수정 시각만 나가고 내용은 가져올 때 서버가 읽는다. 호스트 헤더를 검사하지 않으므로 DNS 재바인딩에 대한 보호는 다른 `/api/live/` 경로와 같은 수준이다(인증 없음).
@@ -605,7 +607,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 ### 저장
 
 - `runtime/standards/words.json`, `terms.json`(`schema: 1`). 요약 필드와 `entries`를 둔다. 넣을 때마다 통째로 바꾸고 이전 판은 남기지 않는다. `reset`은 지우지 않는다.
-- `saved_by`는 화면에서 적은 저장하는 사람(로그인 아님), `saved_from`은 요청을 보낸 주소다. 쓰기는 `runtime/standards/save.lock`을 잡고 하나씩 한다(콘솔과 표준 서버가 함께 켜져 있어도). 판 확인(`base`)은 이 잠금 안에서 한다.
+- `saved_by`는 화면에서 적은 저장하는 사람(로그인 아님), `saved_from`은 요청을 보낸 주소다. 쓰기는 `runtime/standards/save.lock`을 잡고 하나씩 한다(같은 망의 여러 PC가 함께 저장해도). 판 확인(`base`)은 이 잠금 안에서 한다.
 - `fingerprint`: 줄 번호와 빈 값을 뺀 항목 내용의 SHA-256 앞 12자리. 같은 사전을 넣은 PC끼리 같고, 읽는 열이 늘어도 그 열이 비어 있으면 같다.
 - `issues`는 앞 500건, `issue_counts`는 전체 건수다.
 
@@ -636,6 +638,11 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - 글은 TSV다(칸 안 줄바꿈·탭·큰따옴표는 큰따옴표로 감쌈). 이 글을 그대로 `preview`·`PUT`·`terms/check`·`abbreviate`·`interpret`의 `text`로 보낸다. CSV·TSV·TXT는 UTF-8(BOM)·CP949·UTF-16 순으로 풀어 그대로 돌려준다.
 - 거부: Excel 97-2003(.xls)·바이너리 통합문서(.xlsb)는 'xlsx로 다시 저장'을 안내한다. DTD·엔티티 선언이 든 XML, 압축을 푼 XML 합계 300MB 초과, 글 2천만 자 초과.
 
+### 가져올 폴더 (`folder`)
+
+- 브라우저의 파일 전송을 보안 프로그램이 막는 PC용이다. 서버(사전 PC)가 자기 디스크의 폴더를 읽는다. 폴더는 `DOCOPS_STANDARDS_FOLDERS`(`;`로 여럿, 공유 폴더 경로도 됨)이고, 비우면 데이터 폴더의 `standards/inbox`다. 화면에서 경로를 받지 않는다.
+- 목록은 xlsx·xlsm·csv·tsv·txt만, 하위 폴더 두 단계까지, 500개까지다(넘으면 `truncated`). `.`·`~$`로 시작하는 이름은 숨긴다. 읽기는 폴더 번호와 상대 경로를 받아 실제 경로로 풀고(링크 포함) 폴더 밖이면 `404`다. 크기 한도와 읽기는 `file`과 같다.
+
 ### 용어 사전 점검 (`terms/check`)
 
 - 필드는 `terms` 필드에 `length` 단어 수(LEN), `word_ids` 구성 단어 ID, `word_definitions` 구성 단어 정의를 더한 것이다. 머리글이 `ID·용어·단어 조합·LEN·유형·영문명·약어·용어 설명·…·구성 단어 ID·구성 단어 정의`인 시트는 고르지 않아도 모두 맞는다. 다른 열(유형·발생 빈도 등)은 읽지 않고 결과 시트에 그대로 남긴다.
@@ -652,12 +659,14 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - 후보 `candidates[].evidence`: `term_abbr`(용어의 영문약어명이 컬럼명과 같음), `term_name`(풀어 쓴 한글명이 용어명과 같음, 용어 약어가 다르면 `term_differs`), `words`(단어로만 풀림), `partial`(일부만 풀림).
 - `status`: `term`(맞는 표준 용어가 하나), `words`, `ambiguous`(약어 하나가 여러 단어이거나 용어가 여럿), `partial`, `unknown`, `empty`.
 
-### 같은 망에 여는 표준 서버 (`run --standards`)
+### 같은 망에 데이터 표준만 열기 (콘솔, `SharedGate`)
 
-- `backend/standards_server.py`가 표준 라우터(`/api/standards/*`), `GET /api/health`(`{status: "ok", mode: "standards"}`), 화면 빌드의 `standards.html`(`/`)과 `/assets`만 싣는다. 문서 처리 API(`/api/live/*` 등)와 콘솔 화면은 없다(404).
-- 기본 `0.0.0.0:8800`. `DOCOPS_STANDARDS_HOST`로 듣는 주소를 바꾼다. 포트가 쓰이고 있으면 다음 번호로 넘어가지 않고 멈춘다. 켜져 있는 동안 데이터 폴더의 `standards-server.lock`을 잡는다(setup이 멈추고, 같은 데이터 폴더로 두 번 켜지지 않는다).
-- `app/standards/guard.py`: `DOCOPS_STANDARDS_ALLOW`(IP·CIDR, 쉼표·세미콜론·줄바꿈 구분)가 있으면 그 주소와 이 PC(루프백)만 받고 나머지는 `403`. 비우면 모두 받는다. `GET`·`HEAD`·`OPTIONS`가 아닌 요청은 `Origin`이 없거나 이 서버와 같을 때만 받고 아니면 `403`. 본문은 `max_upload_bytes`까지이고 넘으면 `413`. 잘못된 허용 목록이면 서버가 시작하지 않는다.
-- 로그인·권한이 아니다. 같은 망에서 허용된 누구나 사전을 바꿀 수 있다.
+- 콘솔(`run`, `launch_local.py`)은 기본으로 `0.0.0.0`에서 받는다(`DOCOPS_STANDARDS_HOST`로 바꿈). `.env`의 `DOCOPS_STANDARDS_SHARE=0`(`false`·`no`·`off`)이면 `127.0.0.1`에서만 받고 아래 관문을 달지 않는다. 포트는 콘솔과 같다(8000부터 빈 번호). 실행 창에 같은 망 주소(IPv4, 루프백·169.254 제외)·허용 목록·가져올 폴더를 찍는다. `Settings()`를 직접 만든 앱은 공유를 끈다.
+- `app/standards/guard.py`의 `SharedGate`가 맨 바깥 미들웨어다. 클라이언트가 루프백이면 그대로 지나간다(콘솔 전체). 아니면:
+  - `DOCOPS_STANDARDS_ALLOW`(IP·CIDR, 쉼표·세미콜론·줄바꿈 구분)가 있고 그 안이 아니면 `403`. 비우면 모두 받는다. 잘못된 허용 목록이면 콘솔이 시작하지 않는다.
+  - 경로는 `/`(GET·HEAD, 화면 빌드의 `standards.html`), `/assets/*`, `/api/standards`·`/api/standards/*`만 받고 나머지(`/api/live/*`·`/api/health`·`/docs`·`/index.html` 등)는 `404`. HTTP가 아닌 연결(웹소켓)은 `403`.
+  - `GET`·`HEAD`·`OPTIONS`가 아닌 요청은 `Origin`이 없거나 요청의 `Host`와 같을 때만 받고 아니면 `403`. 본문은 `max_upload_bytes`까지이고 넘으면 `413`.
+- 로그인·권한이 아니다. 같은 망에서 허용된 누구나 사전을 바꿀 수 있다. `run --standards`(따로 띄우던 표준 서버)는 없어졌고 안내를 내고 멈춘다.
 
 ### Excel 내려받기
 

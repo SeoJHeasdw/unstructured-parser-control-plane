@@ -332,16 +332,35 @@ describe('데이터 표준 › 용어 점검', () => {
     render(<StandardsTerms active onNavigate={() => {}} />);
     await screen.findByText('a1b2c3d4e5f6');
     const dropped = (name: string) => ({ dataTransfer: { files: [new File(['PK'], name)], types: ['Files'], dropEffect: 'none' } });
-    const zone = screen.getByText('Excel 파일을 여기에 끌어 놓거나 고르세요.').closest('.std-paste')!;
+    const zone = screen.getByText('Excel 파일을 고르거나 여기에 끌어 놓으세요.').closest('.std-paste')!;
     fireEvent.dragOver(zone, dropped('사전.xlsx'));
     expect(zone.className).toContain('is-over');
     fireEvent.drop(zone, dropped('사전.xlsx'));
     expect(await screen.findByText('사전.xlsx')).toBeTruthy();
     expect(zone.className).not.toContain('is-over');
-    await user.click(screen.getByRole('button', { name: '지우기' }));
+    await user.click(screen.getByRole('button', { name: '다른 파일' }));
     const outside = fireEvent.drop(document.body, dropped('다른.xlsx'));
     expect(outside).toBe(false);
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/file'))).toHaveLength(2));
+  });
+
+  it('파일 전송이 막힌 PC는 서버 폴더의 파일을 골라 읽는다', async () => {
+    const listing = { folders: [{ index: 0, path: 'C:\\data\\standards\\inbox', exists: true }], truncated: false,
+      files: [{ folder: 0, path: '12월/용어사전.xlsx', name: '용어사전.xlsx', size: 20480, modified: '2026-12-14T06:00:00+00:00' }] };
+    const file = { filename: '용어사전.xlsx', selected: 0, sheets: [{ name: '용어', hidden: false, lines: 2, text: 'ID\t용어\n1\t고객 번호\n' }] };
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/folder') ? json(listing) : url.endsWith('/folder/read') ? json(file) : json(state()));
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    render(<StandardsTerms active onNavigate={() => {}} />);
+    await screen.findByText('a1b2c3d4e5f6');
+    expect(document.querySelector('.std-paste-hint')?.textContent).toContain('서버 폴더에서 고르기 또는 Excel에서 복사해 붙여 넣기');
+    await user.click(screen.getByRole('button', { name: '서버 폴더에서 고르기' }));
+    const folder = await screen.findByRole('region', { name: '서버 폴더의 파일' });
+    expect(within(folder).getByText('C:\\data\\standards\\inbox')).toBeTruthy();
+    await user.click(await within(folder).findByRole('button', { name: /12월\/용어사전.xlsx/ }));
+    expect(await screen.findByText('용어사전.xlsx')).toBeTruthy();
+    const read = fetchMock.mock.calls.find(([url]) => url.endsWith('/folder/read'))!;
+    expect(JSON.parse(String(read[1]!.body))).toEqual({ folder: 0, path: '12월/용어사전.xlsx' });
   });
 
   it('단어 사전이 없으면 표준 사전으로 안내하고 점검하지 않는다', async () => {

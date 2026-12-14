@@ -21,7 +21,7 @@
   - 파서는 결국 파이썬 코드로 배포한다. LibreOffice 같은 외부 프로그램보다 순수 파이썬을 먼저 쓴다.
   - 원본 보기는 충실도가 먼저다(원본에 보이는 것이 다, 같게). 시트 이동 같은 조작 편의는 나중이다.
   - 다음 작업의 순서는 일정(SI 회차)이 아니라 코드와 현장 사실(측정, 미지원 형식, 고객사 피드백)로 정한다.
-  - 데이터 표준 도구는 `backend/app/standards/`·`/api/standards`·`frontend/src/standards/`에 두고 문서 처리와 서로 가져오지 않는다. 이름 규칙은 사전으로 계산하고 모델 프롬프트에 기대는 정도를 최대한 낮춘다. 표준 사전은 요청 부서가 만든 것을 받고, 원천 DB 정보는 Excel·붙여넣기로 받는다(운영 DB와 잇지 않는다). 여럿이 쓸 때는 `run --standards`(`backend/standards_server.py`)로 표준만 같은 망에 열고, 문서 처리 화면·API는 망에 열지 않는다.
+  - 데이터 표준 도구는 `backend/app/standards/`·`/api/standards`·`frontend/src/standards/`에 두고 문서 처리와 서로 가져오지 않는다. 이름 규칙은 사전으로 계산하고 모델 프롬프트에 기대는 정도를 최대한 낮춘다. 표준 사전은 요청 부서가 만든 것을 받고, 원천 DB 정보는 Excel·붙여넣기로 받는다(운영 DB와 잇지 않는다). 콘솔은 같은 망의 다른 PC에 데이터 표준 화면·API만 연다(`app/standards/guard.py`의 `SharedGate`, 기본 켬, 서버를 따로 띄우지 않는다). 문서 처리 화면·API는 망에 열지 않는다.
   - 저장소 옆 `../sbl_parser`·`../wdi-pipeline`(git 밖 배포 코드)은 나중 일이다. 먼저 제안하지 않는다. 콘솔 변경이 그것을 깨뜨릴 때만 알린다(그 일꾼이 `app.consumer`, `app.chunking.run_strategy`, `app.embedding.embed_batch`를 쓴다). 손댈 때는 사용자 확인을 받고 원본 대조와 백업을 먼저 한다.
 
 ## 파서 문제를 받았을 때

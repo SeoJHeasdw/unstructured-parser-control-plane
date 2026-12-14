@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 비정형 관리 콘솔 실행 (macOS·Linux·Git Bash). 처음과 코드 업데이트 뒤에는 ./setup.sh
 #   ./run.sh [port] [--no-browser]       자세한 옵션: ./run.sh --help
-#   ./run.sh --standards [port]          데이터 표준만 같은 망에 여는 서버(기본 8800)
+#   .env에 DOCOPS_STANDARDS_SHARE=1 이면 같은 콘솔이 데이터 표준만 같은 망에 연다
 # 로직은 모두 scripts/console.py 에 있다. 이 파일은 backend/.venv 의 Python으로 그것을 부른다.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"

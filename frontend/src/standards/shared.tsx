@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { DragEvent as ReactDragEvent, ReactNode } from 'react';
-import { BookA, ClipboardCopy, FileSpreadsheet, LoaderCircle, Upload } from 'lucide-react';
+import { BookA, ClipboardCopy, FileSpreadsheet, FolderOpen, LoaderCircle, RefreshCw } from 'lucide-react';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
-import { getDictionary, readSheetFile, savedAt } from './api';
-import type { Columns, DictionaryState, Kind, NewWord, Piece, Shape, SheetFile } from './api';
+import { getDictionary, getFolderFiles, readFolderFile, readSheetFile, savedAt } from './api';
+import type { Columns, DictionaryState, FolderListing, Kind, NewWord, Piece, Shape, SheetFile } from './api';
 
 export type ShapeChoice = { has_header: boolean | null; columns: Columns | null };
 
@@ -107,6 +107,36 @@ export function useFileDrop(active: boolean, onFile?: (file: File) => void) {
  * 표를 넣는 칸. Excel 파일을 올리면(끌어 놓기·고르기) 서버가 시트마다 글로 바꿔 주고, 올릴 수 없는 PC는 복사해 붙여 넣는다.
  * 넣은 표는 앞부분을 표로 보여 주고, 서버가 읽은 머리글·열은 아래에서 바꾼다.
  */
+function FolderPicker({ disabled, onPick }: { disabled?: boolean; onPick: (folder: number, path: string) => void }) {
+  const [listing, setListing] = useState<FolderListing | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const refresh = useCallback(() => {
+    setLoading(true); setError('');
+    getFolderFiles().then(setListing, (e: Error) => setError(e.message)).finally(() => setLoading(false));
+  }, []);
+  useEffect(() => { refresh(); }, [refresh]);
+  const many = (listing?.folders.length ?? 0) > 1;
+  return <div className="std-folder" role="region" aria-label="서버 폴더의 파일">
+    <div className="std-folder-head">
+      <FolderOpen size={20} aria-hidden="true" />
+      <div><b>서버 PC의 가져올 폴더</b>
+        <p>이 폴더에 Excel 파일을 넣으면 아래에 보입니다. 보안 프로그램이 브라우저의 파일 전송을 막는 PC에서 씁니다.</p>
+        {listing && <ul className="std-folder-paths">{listing.folders.map(folder => <li key={folder.index}>
+          {many && <span>{folder.index + 1}</span>}<code>{folder.path}</code>{!folder.exists && <em> 없음</em>}</li>)}</ul>}</div>
+      <button type="button" className="button-secondary" disabled={loading} onClick={refresh}>
+        {loading ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}새로 읽기</button>
+    </div>
+    {error && <p className="std-error" role="alert">{error}</p>}
+    {listing && (listing.files.length ? <ul className="std-folder-files">{listing.files.map(item =>
+      <li key={`${item.folder}/${item.path}`}><button type="button" disabled={disabled} onClick={() => onPick(item.folder, item.path)}>
+        <FileSpreadsheet size={16} aria-hidden="true" /><b>{many ? `${item.folder + 1} · ` : ''}{item.path}</b>
+        <small>{savedAt(item.modified)} · {Math.max(1, Math.round(item.size / 1024)).toLocaleString()}KB</small></button></li>)}
+      {listing.truncated && <li className="std-blank">앞 500개만 보입니다.</li>}</ul>
+      : <p className="std-none">폴더에 표 파일(.xlsx·.csv)이 없습니다. 파일을 넣고 새로 읽어 주세요.</p>)}
+  </div>;
+}
+
 export function PasteBox({ label, hint, value, onChange, placeholder, shape, disabled, onShape, start = 'paste', prefer, incoming }: {
   label: string; hint?: ReactNode; value: string; onChange: (text: string) => void; placeholder: string;
   shape?: Shape | null; disabled?: boolean; onShape: (choice: ShapeChoice) => void; start?: 'file' | 'paste'; prefer?: string;
@@ -114,8 +144,7 @@ export function PasteBox({ label, hint, value, onChange, placeholder, shape, dis
   incoming?: Incoming;
 }) {
   const id = useId();
-  const picker = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState(start);
+  const [mode, setMode] = useState<'file' | 'paste' | 'folder'>(start);
   const [file, setFile] = useState<{ data: SheetFile; sheet: number } | null>(null);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState('');
@@ -126,23 +155,21 @@ export function PasteBox({ label, hint, value, onChange, placeholder, shape, dis
 
   useEffect(() => { if (!value) setFile(current => current && current.data.sheets[current.sheet]?.text ? null : current); }, [value]);
 
-  async function load(chosen: File | undefined) {
-    if (!chosen) return;
+  async function read(get: () => Promise<SheetFile>) {
     setReading(true); setError('');
     try {
-      const data = await readSheetFile(chosen);
+      const data = await get();
       const preferred = prefer ? data.sheets.findIndex(item => !item.hidden && item.name.includes(prefer) && item.text.trim()) : -1;
       const index = preferred >= 0 ? preferred : data.selected;
       setFile({ data, sheet: index });
-      setMode('file');
       onChange(data.sheets[index]?.text ?? '');
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setReading(false);
-      if (picker.current) picker.current.value = '';
     }
   }
+  const load = (chosen: File | undefined) => { if (chosen) read(() => readSheetFile(chosen)); };
   useEffect(() => { if (incoming && !disabled) load(incoming.file); }, [incoming]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dropProps = {
@@ -163,7 +190,9 @@ export function PasteBox({ label, hint, value, onChange, placeholder, shape, dis
       if (!disabled) load(event.dataTransfer.files[0]);
     },
   };
-  const choose = () => picker.current?.click();
+  const ways = [['file', 'Excel 파일 올리기'], ['folder', '서버 폴더에서 고르기'], ['paste', 'Excel에서 복사해 붙여 넣기']] as const;
+  const others = (current: 'file' | 'paste' | 'folder') => ways.filter(([way]) => way !== current).map(([way, text], index) =>
+    <Fragment key={way}>{index > 0 && ' 또는 '}<button type="button" className="text-button" onClick={() => setMode(way)}>{text}</button></Fragment>);
 
   return <div className={'std-paste' + (over ? ' is-over' : '')} {...dropProps}>
     <div className="std-paste-head">
@@ -181,25 +210,21 @@ export function PasteBox({ label, hint, value, onChange, placeholder, shape, dis
         }}>{file.data.sheets.map((item, index) => <option key={index} value={index}>{item.name}{item.hidden ? ' (숨긴 시트)' : ''} · {item.lines.toLocaleString()}줄</option>)}</select></label>
         : <span>시트 {sheet.name}</span>}
       <span className="std-spacer" />
-      <button type="button" className="button-secondary" disabled={disabled || reading} onClick={choose}>
-        {reading ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <Upload size={15} aria-hidden="true" />}다른 파일</button>
-      <button type="button" className="button-quiet" disabled={disabled} onClick={() => { setFile(null); onChange(''); }}>지우기</button>
+      <button type="button" className="button-secondary" disabled={disabled || reading} onClick={() => { setFile(null); onChange(''); }}>다른 파일</button>
     </div>
       : mode === 'file' ? <div className="std-drop">
         <FileSpreadsheet size={26} aria-hidden="true" />
-        <div><b>Excel 파일을 여기에 끌어 놓거나 고르세요.</b>
-          <p>.xlsx·.csv. 시트가 여럿이면 올린 뒤 고릅니다. 파일은 읽기만 하고 서버에 남기지 않습니다.</p></div>
-        <button type="button" className="button-primary" disabled={disabled || reading} onClick={choose}>
-          {reading ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <Upload size={15} aria-hidden="true" />}Excel 파일 고르기</button>
+        <div><b>Excel 파일을 고르거나 여기에 끌어 놓으세요.</b>
+          <p>.xlsx·.csv. 시트가 여럿이면 올린 뒤 고릅니다. 파일은 읽기만 하고 서버에 남기지 않습니다.</p>
+          <input type="file" className="std-file-native" accept=".xlsx,.xlsm,.csv,.tsv,.txt" aria-label={`${label} 파일`} disabled={disabled || reading}
+            onChange={event => { load(event.target.files?.[0]); event.target.value = ''; }} />
+          {reading && <span className="std-reading"><LoaderCircle size={15} className="ui-spin" aria-hidden="true" />읽는 중</span>}</div>
       </div>
-        : <textarea id={id} aria-label={label} value={value} spellCheck={false} placeholder={placeholder} rows={value ? 4 : 7} disabled={disabled}
-          aria-describedby={`${id}-hint`} onChange={event => onChange(event.target.value)} />}
-    <input ref={picker} type="file" className="std-file-input" accept=".xlsx,.xlsm,.csv,.tsv,.txt" tabIndex={-1} aria-label={`${label} 파일`}
-      onChange={event => load(event.target.files?.[0])} />
+        : mode === 'folder' ? <FolderPicker disabled={disabled || reading} onPick={(folder, path) => read(() => readFolderFile(folder, path))} />
+          : <textarea id={id} aria-label={label} value={value} spellCheck={false} placeholder={placeholder} rows={value ? 4 : 7} disabled={disabled}
+            aria-describedby={`${id}-hint`} onChange={event => onChange(event.target.value)} />}
     <p id={`${id}-hint`} className="std-paste-hint">
-      {!file && (mode === 'file'
-        ? <>파일을 올릴 수 없는 PC는 <button type="button" className="text-button" onClick={() => setMode('paste')}>Excel에서 복사해 붙여 넣기</button>. </>
-        : <><button type="button" className="text-button" onClick={() => setMode('file')}>Excel 파일로 올리기</button> · Excel에서 머리글까지 복사해 붙여 넣어도 됩니다. </>)}
+      {!file && <>{mode === 'file' ? '파일 전송이 막힌 PC는 ' : '다른 방법: '}{others(mode)}. </>}
       {hint}</p>
     {error && <p className="std-error" role="alert">{error}</p>}
     {value.trim() && <SheetGrid text={value} headerLine={shape?.has_header ? shape.header_line ?? 1 : null} />}

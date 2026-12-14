@@ -25,7 +25,8 @@ def project(tmp_path, monkeypatch):
     (backend / "requirements-docling.lock.txt").write_text("-r requirements.lock.txt\ndocling==2.0\n", encoding="utf-8")
     (frontend / "package-lock.json").write_text("{}\n", encoding="utf-8")
     (frontend / "src" / "main.tsx").write_text("export {}\n", encoding="utf-8")
-    (frontend / "dist" / "index.html").write_text('<script src="/assets/app.js"></script>', encoding="utf-8")
+    for page in ("index.html", "standards.html"):
+        (frontend / "dist" / page).write_text('<script src="/assets/app.js"></script>', encoding="utf-8")
     (frontend / "dist" / "assets" / "app.js").write_text("", encoding="utf-8")
     python = backend / ".venv" / ("Scripts/python.exe" if console.WINDOWS else "bin/python")
     python.parent.mkdir(parents=True)
@@ -56,7 +57,8 @@ def fake_npm(monkeypatch):
             dist = console.FRONTEND / "dist"
             shutil.rmtree(dist)
             (dist / "assets").mkdir(parents=True)
-            (dist / "index.html").write_text('<script src="/assets/new.js"></script>', encoding="utf-8")
+            for page in ("index.html", "standards.html"):
+                (dist / page).write_text('<script src="/assets/new.js"></script>', encoding="utf-8")
             (dist / "assets" / "new.js").write_text("", encoding="utf-8")
     monkeypatch.setattr(console, "npm_command", lambda: ["npm"])
     monkeypatch.setattr(console, "run", run)
@@ -82,9 +84,10 @@ def test_old_setup_flags_are_gone(flag):
 
 def test_run_takes_port_and_no_browser_only():
     args = console.parse_args(["run", "8010", "--no-browser"])
-    assert (args.command, args.port, args.no_browser, args.standards) == ("run", 8010, True, False)
+    assert (args.command, args.port, args.no_browser) == ("run", 8010, True)
     assert console.parse_args(["run"]).port == 8000
-    assert (console.parse_args(["run", "--standards"]).port, console.parse_args(["run", "8810", "--standards"]).port) == (8800, 8810)
+    with pytest.raises(console.SetupError, match="run.cmd 만"):
+        console.parse_args(["run", "--standards"])
     with pytest.raises(console.SetupError, match="setup"):
         console.parse_args(["run", "--lite"])
 
@@ -290,7 +293,7 @@ def test_run_only_mentions_stale_files(project, monkeypatch, capsys):
         def wait(self):
             return 0
     monkeypatch.setattr(console.subprocess, "Popen", lambda *a, **k: Process())
-    assert console.start(type("Args", (), {"port": 8000, "no_browser": True, "standards": False})()) == 0
+    assert console.start(type("Args", (), {"port": 8000, "no_browser": True})()) == 0
     assert "낡은 소스 파일 1개" in capsys.readouterr().out
 
 
@@ -376,16 +379,15 @@ def test_run_shows_build_time(project, monkeypatch, capsys):
     assert "[run] 화면 빌드: " in capsys.readouterr().out
 
 
-def test_run_standards_starts_the_shared_server_and_needs_its_page(project, monkeypatch, capsys):
+def test_sharing_standards_is_on_by_default_and_needs_the_standards_page(project, monkeypatch, capsys):
+    (console.FRONTEND / "dist" / "standards.html").unlink()
     record(full=True)
     started = []
     monkeypatch.setattr(console.subprocess, "Popen", lambda command, **k: started.append(command) or type("P", (), {"wait": lambda self: 0})())
+    monkeypatch.delenv("DOCOPS_STANDARDS_SHARE", raising=False)
     with pytest.raises(console.SetupError, match="standards.html"):
-        console.start(console.parse_args(["run", "--standards", "--no-browser"]))
-    (console.FRONTEND / "dist" / "standards.html").write_text('<script src="/assets/app.js"></script>', encoding="utf-8")
-    record(full=True)
-    assert console.start(console.parse_args(["run", "--standards", "--no-browser"])) == 0
-    assert started[-1][1:] == ["standards_server.py", "8800", "0"]
+        console.start(console.parse_args(["run", "--no-browser"]))
+    (console.ROOT / ".env").write_text("DOCOPS_STANDARDS_SHARE=0\n", encoding="utf-8")
     assert console.start(console.parse_args(["run", "--no-browser"])) == 0
     assert started[-1][1:] == ["launch_local.py", "8000", "0"]
 

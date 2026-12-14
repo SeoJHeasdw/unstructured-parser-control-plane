@@ -18,11 +18,11 @@ if not "%RESULT%"=="0" if "%~1"=="" pause
 exit /b %RESULT%
 
 :help
-echo Usage: run.cmd [port] [--no-browser] [--standards]
+echo Usage: run.cmd [port] [--no-browser]
 echo   port          first port to try, default 8000. The next free port is used if it is busy.
 echo   --no-browser  do not open the browser
-echo   --standards   share only the data standards screens on this network, default port 8800.
-echo                 Other PCs open http://THIS-PC-IP:8800/ in a browser. Document processing stays local.
+echo To share only the data standards screens on this network, put DOCOPS_STANDARDS_SHARE=1 in .env.
+echo   Other PCs open http://THIS-PC-IP:8000/ in a browser. Document processing stays on this PC.
 echo Stop the server with Ctrl+C. Run setup.cmd first, and again after updating the code.
 popd
 exit /b 0

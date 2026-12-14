@@ -1,10 +1,13 @@
-"""데이터 표준 공유 서버의 요청 보호: 허용 IP, 다른 사이트에서 온 쓰기, 요청 크기. 인증을 대신하지 않는다."""
+"""같은 망의 다른 PC가 콘솔에 들어올 때의 관문: 데이터 표준 화면과 /api/standards만 열고 나머지는 닫는다.
+
+이 PC(루프백)의 요청은 그대로 지나간다. 허용 IP, 다른 사이트에서 온 쓰기, 요청 크기를 본다. 인증을 대신하지 않는다."""
 from __future__ import annotations
 
 import ipaddress
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse
 
 READS = {"GET", "HEAD", "OPTIONS"}
 
@@ -25,7 +28,7 @@ def parse_allow(text: str) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Networ
 
 def allowed(host: str, networks) -> bool:
     """허용 목록이 비었거나, 이 PC 자신(루프백)이거나, 목록 안이면 허용."""
-    if not networks:
+    if not networks or loopback(host):
         return True
     try:
         address = ipaddress.ip_address(host)
@@ -33,7 +36,7 @@ def allowed(host: str, networks) -> bool:
         return False
     if address.version == 6 and address.ipv4_mapped:
         address = address.ipv4_mapped
-    return address.is_loopback or any(address in network for network in networks)
+    return any(address in network for network in networks)
 
 
 def same_origin(origin: str, host: str) -> bool:
@@ -44,30 +47,60 @@ def same_origin(origin: str, host: str) -> bool:
     return parsed.scheme in {"http", "https"} and bool(host) and parsed.netloc.lower() == host.lower()
 
 
-class StandardsGuard:
-    def __init__(self, app, allow=(), max_body_bytes: int = 100 * 1024 * 1024):
+def loopback(host: str) -> bool:
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if address.version == 6 and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return address.is_loopback
+
+
+def _shared_path(path: str) -> bool:
+    return path in ("/", "/api/standards") or path.startswith(("/assets/", "/api/standards/"))
+
+
+class SharedGate:
+    """다른 PC에는 데이터 표준만 연다. page는 그 PC가 '/'에서 받을 화면(standards.html)이다."""
+
+    def __init__(self, app, page: Path | None = None, allow=(), max_body_bytes: int = 100 * 1024 * 1024):
         self.app = app
+        self.page = page
         self.allow = tuple(allow)
         self.max_body_bytes = max_body_bytes
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
+        if scope["type"] == "lifespan":
             return await self.app(scope, receive, send)
         client = scope.get("client")
-        if not allowed(client[0] if client else "", self.allow):
-            return await JSONResponse({"detail": "이 PC는 데이터 표준 서버의 허용 목록에 없습니다."}, status_code=403)(scope, receive, send)
-        if scope["method"] in READS:
+        host = client[0] if client else ""
+        if loopback(host):
+            return await self.app(scope, receive, send)
+        refuse = lambda status, detail: JSONResponse({"detail": detail}, status_code=status)(scope, receive, send)
+        if scope["type"] != "http":
+            return await refuse(403, "이 PC에서만 쓸 수 있습니다.")
+        if not allowed(host, self.allow):
+            return await refuse(403, "이 PC는 데이터 표준 공유의 허용 목록에 없습니다.")
+        path, method = scope["path"], scope["method"]
+        if not _shared_path(path):
+            return await refuse(404, "다른 PC에서는 데이터 표준만 쓸 수 있습니다.")
+        if path == "/":
+            if method not in ("GET", "HEAD") or self.page is None or not self.page.is_file():
+                return await refuse(404, "데이터 표준 화면이 없습니다. 콘솔 PC에서 setup을 다시 실행하세요.")
+            return await FileResponse(self.page, headers={"Cache-Control": "no-cache"})(scope, receive, send)
+        if method in READS:
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers", []))
         origin = headers.get(b"origin", b"").decode("latin-1")
         if origin and not same_origin(origin, unquote(headers.get(b"host", b"").decode("latin-1"))):
-            return await JSONResponse({"detail": "이 서버의 화면에서만 바꿀 수 있습니다."}, status_code=403)(scope, receive, send)
+            return await refuse(403, "이 화면에서만 바꿀 수 있습니다.")
         length = headers.get(b"content-length")
         try:
             if length is not None and int(length) > self.max_body_bytes:
-                return await JSONResponse({"detail": "요청이 너무 큽니다."}, status_code=413)(scope, receive, send)
+                return await refuse(413, "요청이 너무 큽니다.")
         except ValueError:
-            return await JSONResponse({"detail": "요청 크기를 확인할 수 없습니다."}, status_code=400)(scope, receive, send)
+            return await refuse(400, "요청 크기를 확인할 수 없습니다.")
         total = 0
 
         async def limited():
