@@ -158,7 +158,7 @@ describe('데이터 표준 › 표준 사전', () => {
       { name: '용어', hidden: false, lines: 2, text: '용어\t약어\n고객 번호\tCUST_NO\n' },
       { name: '단어', hidden: false, lines: 2, text: '단어\t약어\n고객\tCUST\n' }] };
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith('/file')) return json(file);
+      if (url.includes('/file?')) return json(file);
       if (url.endsWith('/preview')) return json(preview);
       if (init?.method === 'PUT') return json({ ...words, label: '12월 판', count: 1 });
       if (url.includes('/entries')) return json({ total: 1, matched: 1, entries: [{ name: '고객', abbr: 'CUST', line: 2 }] });
@@ -171,9 +171,10 @@ describe('데이터 표준 › 표준 사전', () => {
     const dialog = screen.getByRole('dialog');
     expect((within(dialog).getByRole('button', { name: '저장' }) as HTMLButtonElement).disabled).toBe(true);
     await user.upload(within(dialog).getByLabelText('표준 단어 사전 표 파일'), new File(['PK'], '표준사전.xlsx'));
-    const upload = fetchMock.mock.calls.find(([url]) => url.endsWith('/file'))!;
+    const upload = fetchMock.mock.calls.find(([url]) => url.includes('/file?'))!;
     expect(upload[1]?.method).toBe('POST');
-    expect(JSON.parse(String(upload[1]?.body))).toEqual({ filename: '표준사전.xlsx', data: btoa('PK') });
+    expect(upload[0]).toBe('/api/standards/file?filename=%ED%91%9C%EC%A4%80%EC%82%AC%EC%A0%84.xlsx');
+    expect(new TextDecoder().decode(new Uint8Array(upload[1]?.body as ArrayBuffer))).toBe('PK');
     expect((within(dialog).getByRole('combobox', { name: '시트' }) as HTMLSelectElement).value).toBe('1');
     expect(await within(dialog).findByText('항목 14개')).toBeTruthy();
     expect(within(within(dialog).getByRole('region', { name: '읽은 표 앞부분' })).getByRole('cell', { name: 'CUST' })).toBeTruthy();
@@ -198,7 +199,7 @@ describe('데이터 표준 › 끌어 놓기', () => {
   it('표준 사전 화면에 파일을 끌어 놓으면 넣기 창이 열리고 그 파일을 읽는다', async () => {
     const preview = { ...words, label: '', saved_at: null, headers: ['단어', '약어'], has_header: true, header_line: 1, columns: { name: 0, abbr: 1 }, fields: fields.words, sample: [] };
     const file = { filename: '단어사전.xlsx', selected: 0, sheets: [{ name: 'Sheet1', hidden: false, lines: 2, text: '단어\t약어\n고객\tCUST\n' }] };
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/file') ? json(file) : url.endsWith('/preview') ? json(preview)
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/file?') ? json(file) : url.endsWith('/preview') ? json(preview)
       : url.includes('/entries') ? json({ total: 0, matched: 0, entries: [] }) : json(state({ words: null }))));
     render(<StandardsDictionary active onNavigate={() => {}} />);
     await screen.findByRole('button', { name: /사전 넣기/ });
@@ -295,7 +296,7 @@ describe('데이터 표준 › 용어 점검', () => {
     const file = { filename: '사전.xlsx', selected: 0, sheets: [{ name: '단어', hidden: false, lines: 2, text: '단어\t약어\n고객\tCUST\n' },
       { name: '용어 정리', hidden: false, lines: 2, text: sheet }] };
     const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/terms/check/xlsx') ? new Response('PK')
-      : url.endsWith('/terms/check') ? json(checked) : url.endsWith('/file') ? json(file) : json(state()));
+      : url.endsWith('/terms/check') ? json(checked) : url.includes('/file?') ? json(file) : json(state()));
     vi.stubGlobal('fetch', fetchMock);
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:x') });
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
@@ -326,7 +327,7 @@ describe('데이터 표준 › 용어 점검', () => {
 
   it('Excel 파일을 칸에 끌어 놓아도 읽고, 칸 밖에 놓아도 화면을 떠나지 않고 같은 칸으로 읽는다', async () => {
     const file = { filename: '사전.xlsx', selected: 0, sheets: [{ name: '용어', hidden: false, lines: 2, text: 'ID\t용어\n1\t고객 번호\n' }] };
-    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/file') ? json(file) : json(state()));
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.includes('/file?') ? json(file) : json(state()));
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
     render(<StandardsTerms active onNavigate={() => {}} />);
@@ -341,7 +342,7 @@ describe('데이터 표준 › 용어 점검', () => {
     await user.click(screen.getByRole('button', { name: '다른 파일' }));
     const outside = fireEvent.drop(document.body, dropped('다른.xlsx'));
     expect(outside).toBe(false);
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/file'))).toHaveLength(2));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.includes('/file?'))).toHaveLength(2));
   });
 
   it('파일 전송이 막힌 PC는 서버 폴더의 파일을 골라 읽는다', async () => {
@@ -374,19 +375,20 @@ describe('데이터 표준 › 용어 점검', () => {
 describe('데이터 표준 › 파일 올리기가 막힐 때', () => {
   const sheet = new File(['PK'], '사전.xlsx');
 
-  it('파일을 multipart가 아닌 JSON 글로 보내고, 서버 응답이 아니면 어느 단계에서 막혔는지 알린다', async () => {
-    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/file')
+  it('파일 바이트를 multipart가 아닌 본문 그대로 보내고, 서버 응답이 아니면 어느 단계에서 막혔는지 알린다', async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.includes('/file?')
       ? new Response('<html>보안정책에 의거 파일전송이 통제됩니다</html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
       : json(state()));
     vi.stubGlobal('fetch', fetchMock);
     await expect(readSheetFile(sheet)).rejects.toThrow('파일을 보냈지만 이 서버의 응답이 아닙니다(HTTP 200, text/html)');
-    const [, init] = fetchMock.mock.calls[0];
-    expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json');
-    expect(JSON.parse(String(init?.body))).toEqual({ filename: '사전.xlsx', data: btoa('PK') });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`/api/standards/file?filename=${encodeURIComponent('사전.xlsx')}`);
+    expect(new Headers(init?.headers).get('Content-Type')).toBe('application/octet-stream');
+    expect(new TextDecoder().decode(new Uint8Array(init?.body as ArrayBuffer))).toBe('PK');
   });
 
   it('전송이 끊기면 서버가 켜져 있는지 따로 물어 전송만 막힌 것인지 가린다', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => { if (url.endsWith('/file')) throw new TypeError('Failed to fetch'); return json(state()); }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => { if (url.includes('/file?')) throw new TypeError('Failed to fetch'); return json(state()); }));
     await expect(readSheetFile(sheet)).rejects.toThrow('서버는 켜져 있는데 파일 전송만 서버에 닿지 못했습니다');
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
     await expect(readSheetFile(sheet)).rejects.toThrow('서버에 연결하지 못했습니다');
@@ -399,7 +401,7 @@ describe('데이터 표준 › 파일 올리기가 막힐 때', () => {
     class Refused {
       error = new DOMException('blocked', 'NotReadableError');
       onerror: (() => void) | null = null;
-      readAsDataURL() { setTimeout(() => this.onerror?.()); }
+      readAsArrayBuffer() { setTimeout(() => this.onerror?.()); }
     }
     vi.stubGlobal('FileReader', Refused);
     await expect(readSheetFile(sheet)).rejects.toThrow('브라우저가 이 파일을 읽지 못했습니다(보내기 전)');

@@ -87,27 +87,28 @@ export const interpret = (request: PasteRequest) => send<ColumnResult>('/api/sta
 export type SheetFile = { filename: string; sheets: { name: string; hidden: boolean; lines: number; text: string }[]; selected: number };
 const MAX_FILE_MB = 50;
 
-function readBase64(file: File) {
-  return new Promise<string>((resolve, reject) => {
+function readBytes(file: File) {
+  return new Promise<ArrayBuffer>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => { const url = String(reader.result); resolve(url.slice(url.indexOf(',') + 1)); };
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
     reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
+    reader.readAsArrayBuffer(file);
   });
 }
 
 const BLOCKED = '보안 프로그램이 막았을 수 있습니다. 서버 폴더에서 고르거나 Excel에서 복사해 붙여 넣어 주세요.';
 
-/** 고객사 보안 프로그램이 브라우저의 multipart 파일 전송을 막아, 붙여넣기와 같은 JSON 글(base64)로 보낸다. */
+/** 고객사 보안 프로그램이 브라우저의 multipart 파일 전송을 막고, 파일 바이트를 본문 그대로 보내는 것은 통과시킨다. */
 export async function readSheetFile(file: File) {
   if (file.size > MAX_FILE_MB * 1024 * 1024) throw new Error(`파일이 너무 큽니다(${MAX_FILE_MB}MB까지).`);
-  let data: string;
+  let data: ArrayBuffer;
   try {
-    data = await readBase64(file);
+    data = await readBytes(file);
   } catch {
     throw new Error(`브라우저가 이 파일을 읽지 못했습니다(보내기 전). ${BLOCKED}`);
   }
-  const response = await fetch('/api/standards/file', json('POST', { filename: file.name, data })).catch(() => null);
+  const response = await fetch(`/api/standards/file?${new URLSearchParams({ filename: file.name })}`,
+    { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: data }).catch(() => null);
   if (response) {
     const body = await response.json().catch(() => null) as (SheetFile & { detail?: unknown }) | null;
     if (response.ok && Array.isArray(body?.sheets)) return body!;

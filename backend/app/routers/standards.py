@@ -1,6 +1,4 @@
 """데이터 표준: 표준 사전 넣기·조회, 용어 사전 점검, 한글명 → 영문 약어, 컬럼명 → 한글 후보. 외부 호출 없이 규칙으로만 계산한다."""
-import base64
-import binascii
 import re
 from typing import Literal
 from urllib.parse import quote
@@ -99,20 +97,17 @@ def _sheets(filename: str, data: bytes) -> dict:
     return {"filename": filename, "sheets": out, "selected": selected}
 
 
-class SheetUpload(BaseModel):
-    filename: str = Body(..., min_length=1, max_length=255)
-    data: str = Body(..., max_length=(MAX_FILE_BYTES + 2) // 3 * 4)
-    """파일 내용의 base64."""
-
-
 @router.post("/file")
-def read_sheet_file(body: SheetUpload):
-    """올린 xlsx·csv를 시트마다 붙여넣기와 같은 글로 돌려준다. 저장하지 않는다."""
-    try:
-        data = base64.b64decode(body.data, validate=True)
-    except binascii.Error:
-        raise HTTPException(422, "파일 내용을 풀지 못했습니다. 화면을 새로 고친 뒤 다시 올려 주세요.")
-    return _sheets(body.filename, data)
+async def read_sheet_file(request: Request, filename: str = Query(..., min_length=1, max_length=255)):
+    """본문의 파일 바이트(application/octet-stream)를 시트마다 붙여넣기와 같은 글로 돌려준다. 저장하지 않는다."""
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/octet-stream":
+        raise HTTPException(415, "파일 내용을 그대로(application/octet-stream) 보내 주세요.")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_FILE_BYTES:
+            raise HTTPException(422, f"파일이 너무 큽니다({MAX_FILE_BYTES // 1024 // 1024}MB까지).")
+    return _sheets(filename, bytes(data))
 
 
 class FolderFile(BaseModel):

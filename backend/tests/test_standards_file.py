@@ -1,5 +1,4 @@
 """데이터 표준에 올린 Excel·CSV 파일: 시트마다 붙여넣기와 같은 글로 바꾸고, 시트 맨 위 제목 줄 아래의 머리글도 찾는다. 값은 모두 합성이다."""
-import base64
 import io
 import zipfile
 
@@ -109,6 +108,10 @@ def test_a_single_column_value_that_looks_like_a_header_is_not_taken_as_one():
     assert not pasted.has_header and [line for line, _ in pasted.rows] == [1, 2, 3]
 
 
+def upload(client, filename: str, data: bytes):
+    return client.post("/api/standards/file", params={"filename": filename}, content=data, headers={"Content-Type": "application/octet-stream"})
+
+
 @pytest.fixture
 def client(tmp_path):
     with TestClient(create_app(Settings(runtime_dir=tmp_path))) as instance:
@@ -117,24 +120,30 @@ def client(tmp_path):
 
 def test_api_reads_an_uploaded_workbook_into_sheets_and_picks_the_first_visible_one(client):
     data = workbook([("빈 시트", ["a"], []), ("단어", ["단어명", "영문약어명"], [["고객", "CUST"], ["번호", "NO"]])])
-    response = client.post("/api/standards/file", json={"filename": "표준사전.xlsx", "data": base64.b64encode(data).decode()})
+    response = upload(client, "표준사전.xlsx", data)
     body = response.json()
     assert response.status_code == 200 and body["filename"] == "표준사전.xlsx"
     assert [(sheet["name"], sheet["lines"]) for sheet in body["sheets"]] == [("빈 시트", 1), ("단어", 3)]
     assert body["selected"] == 0 and body["sheets"][1]["text"] == "단어명\t영문약어명\n고객\tCUST\n번호\tNO\n"
     saved = client.put("/api/standards/dictionary/words", json={"text": body["sheets"][1]["text"]})
     assert saved.status_code == 200 and saved.json()["count"] == 2
-    refused = client.post("/api/standards/file", json={"filename": "old.xls", "data": base64.b64encode(b"\xd0\xcf\x11\xe0" + b"\0" * 10).decode()})
+    refused = upload(client, "old.xls", b"\xd0\xcf\x11\xe0" + b"\0" * 10)
     assert refused.status_code == 422 and "xlsx" in refused.json()["detail"]
 
 
-def test_the_upload_is_a_json_text_body_not_a_multipart_file_transfer(client):
-    data = base64.b64encode("단어명,영문약어명\n고객,CUST\n".encode("utf-8-sig")).decode()
-    assert client.post("/api/standards/file", json={"filename": "단어.csv", "data": data}).json()["sheets"][0]["lines"] == 2
-    broken = client.post("/api/standards/file", json={"filename": "단어.csv", "data": "@@not base64@@"})
-    assert broken.status_code == 422 and "풀지 못했습니다" in broken.json()["detail"]
-    multipart = client.post("/api/standards/file", files={"file": ("단어.csv", b"a,b\n")})
-    assert multipart.status_code == 422
+def test_the_upload_is_the_raw_file_body_not_a_multipart_or_json_transfer(client):
+    response = upload(client, "단어 목록.csv", "단어명,영문약어명\n고객,CUST\n".encode("utf-8-sig"))
+    assert response.json()["filename"] == "단어 목록.csv" and response.json()["sheets"][0]["lines"] == 2
+    assert client.post("/api/standards/file", params={"filename": "단어.csv"}, files={"file": ("단어.csv", b"a,b\n")}).status_code == 415
+    assert client.post("/api/standards/file", params={"filename": "단어.csv"}, json={"data": "YSxi"}).status_code == 415
+    assert client.post("/api/standards/file", content=b"a,b\n", headers={"Content-Type": "application/octet-stream"}).status_code == 422
+
+
+def test_an_upload_over_the_size_limit_is_refused_while_reading(client, monkeypatch):
+    import app.routers.standards as router
+    monkeypatch.setattr(router, "MAX_FILE_BYTES", 10)
+    response = upload(client, "큰.csv", b"a,b\n" * 10)
+    assert response.status_code == 422 and "너무 큽니다" in response.json()["detail"]
 
 
 def test_an_xlsx_that_is_not_a_zip_says_it_may_be_locked_and_shows_its_first_bytes(client):
@@ -143,7 +152,7 @@ def test_an_xlsx_that_is_not_a_zip_says_it_may_be_locked_and_shows_its_first_byt
             read_file("표준사전.xlsx", header + b"\0" * 64)
     with pytest.raises(SheetFileError, match="빈 파일"):
         read_file("표준사전.xlsx", b"")
-    response = client.post("/api/standards/file", json={"filename": "표준사전.xlsx", "data": base64.b64encode(b"DRMHEAD\x00" * 4).decode()})
+    response = upload(client, "표준사전.xlsx", b"DRMHEAD\x00" * 4)
     assert response.status_code == 422 and "문서 보안(DRM)" in response.json()["detail"]
 
 
