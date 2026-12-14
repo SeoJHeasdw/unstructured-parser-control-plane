@@ -1,5 +1,6 @@
 import { useCallback, useId, useState } from 'react';
 import { ClipboardCopy, FileSpreadsheet, LoaderCircle, Play, SpellCheck } from 'lucide-react';
+import { QuickName } from './QuickName';
 import { Segmented } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
@@ -133,6 +134,7 @@ function ColumnTable({ result, filter, shown }: { result: ColumnResult; filter: 
 export default function StandardsNaming({ active, onNavigate }: { active: boolean; onNavigate: (route: WorkspaceRoute) => void }) {
   const { state: dictionary, error: loadError } = useDictionary(active);
   const [mode, setMode] = useState<Mode>('abbreviate');
+  const [bulk,setBulk] = useState(false);
   const [texts, setTexts] = useState<Record<Mode, string>>({ abbreviate: '', interpret: '' });
   const [ran, setRan] = useState<Record<Mode, string | null>>({ abbreviate: null, interpret: null });
   const [maxLength, setMaxLength] = useState('30');
@@ -145,9 +147,9 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
   const [picks, setPicks] = useState<Record<number, number>>({});
   const [copied, setCopied] = useState('');
   const [incoming, setIncoming] = useState<Incoming>(null);
-  useFileDrop(active, useCallback((file: File) => setIncoming({ file }), []));
+  useFileDrop(active, useCallback((file: File) => {setBulk(true);setIncoming({ file });}, []));
 
-  const ready = !!dictionary?.words;
+  const ready = !!dictionary?.words?.count;
   const result = mode === 'abbreviate' ? names : columns;
   const stale = result && ran[mode] !== null && ran[mode] !== texts[mode];
   const usedWords = result?.dictionary.words ?? null;
@@ -220,11 +222,20 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
     {dictionary && !ready && <section className="std-empty" aria-label="표준 단어 사전 없음">
       <SpellCheck size={20} aria-hidden="true" />
       <div><b>표준 단어 사전을 먼저 넣어 주세요.</b>
-        <p>약어는 단어 사전의 영문약어명을 이어 만듭니다. 요청 부서에서 받은 사전 시트를 Excel에서 머리글까지 복사해 표준 사전 화면에 붙여 넣으면 됩니다.</p></div>
+        <p>약어는 단어 사전의 영문약어명을 이어 만듭니다. 표준 사전의 기본 단어에서 Excel로 요청하고 관리자가 승인하면 사용할 수 있습니다.</p></div>
       <WorkspaceLink className="button-primary" to={{ page: 'dictionary' }} onNavigate={onNavigate}>표준 사전 넣기</WorkspaceLink>
     </section>}
 
     <section className="panel std-input" aria-label="입력">
+      <div className="std-input-head">
+        <Segmented label="계산 방향" value={mode} onChange={changeMode}
+          options={[{ id: 'abbreviate', label: '한글명 → 영문 약어' }, { id: 'interpret', label: '컬럼명 → 한글 후보' }]} />
+        <span className="std-spacer"/>
+        <button className="button-secondary" disabled={busy} onClick={() => {setBulk(!bulk);setIncoming(null);}}>
+          <FileSpreadsheet size={15}/>{bulk ? '한 건씩 변환' : 'Excel · 여러 건 한 번에'}</button>
+      </div>
+      {!bulk ? <QuickName key={mode + nowWords + dictionary?.terms?.fingerprint} ready={ready} forward={mode === 'abbreviate'}
+        bulk={text => {setTexts(prev => ({...prev,[mode]:text}));setBulk(true);}}/> : <>
       <Guide steps={mode === 'abbreviate' ? [
         <>Excel에서 <b>한글명 열</b>을 복사해 붙여 넣습니다. 기존 영문 약어 열을 옆에 함께 복사하면 같은지 비교합니다.</>,
         <><b>약어 만들기</b>를 누릅니다. 사전에 없는 말이나 나누는 방법이 여럿인 줄은 '확인 필요'로 모입니다.</>,
@@ -234,13 +245,6 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
         <><b>한글 후보 찾기</b>를 누릅니다. 약어를 단어 사전으로 풀고, 맞는 표준 용어가 있으면 함께 보입니다.</>,
         <><b>한글명 열 복사</b>로 원래 표 옆에 붙이거나 <b>Excel 내려받기</b>로 받습니다.</>,
       ]} />
-      <div className="std-input-head">
-        <Segmented label="계산 방향" value={mode} onChange={changeMode}
-          options={[{ id: 'abbreviate', label: '한글명 → 영문 약어' }, { id: 'interpret', label: '컬럼명 → 한글 후보' }]} />
-        <p>{mode === 'abbreviate'
-          ? '한글명을 표준단어로 가장 적은 조각으로 나누고, 단어의 영문약어명을 밑줄로 잇습니다.'
-          : '컬럼명을 밑줄·대소문자로 나누고, 붙여 쓴 약어는 단어 사전으로 나눠 한글 후보와 표준 용어를 찾습니다.'}</p>
-      </div>
       <PasteBox key={mode} label={mode === 'abbreviate' ? '한글명' : '컬럼명'} value={texts[mode]} placeholder={PLACEHOLDER[mode]} incoming={incoming}
         onChange={text => setTexts(prev => ({ ...prev, [mode]: text }))}
         hint={mode === 'abbreviate'
@@ -261,12 +265,13 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
           {mode === 'abbreviate' ? '약어 만들기' : '한글 후보 찾기'}</button>
       </div>
       {error && <p className="std-error" role="alert">{error}</p>}
+      </>}
     </section>
 
-    {mode === 'abbreviate' && names && names.new_words.length > 0 &&
-      <NewWords words={names.new_words} example="예시 한글명" onCopy={() => copy('new_words')} onDownload={() => download('new_words')} />}
+    {bulk && mode === 'abbreviate' && names && names.new_words.length > 0 &&
+      <NewWords base={nowWords} words={names.new_words} example="예시 한글명" onCopy={() => copy('new_words')} onDownload={() => download('new_words')} />}
 
-    {result && <section className="panel std-result" aria-label="결과">
+    {bulk && result && <section className="panel std-result" aria-label="결과">
       <div className="std-result-head">
         <div className="std-chips" role="group" aria-label="결과 거르기">
           {mode === 'abbreviate' && names ? <>

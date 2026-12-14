@@ -332,3 +332,5 @@
     display: flex; flex-direction: column; flex: 1; min-height: 0;
   }
 }
+
+.shell-nav-caption { display: block; padding: 1px 10px 4px; color: var(--ink-3); font-size: var(--type-meta); letter-spacing: .015em; }

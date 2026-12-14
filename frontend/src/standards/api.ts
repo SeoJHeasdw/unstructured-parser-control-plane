@@ -52,7 +52,7 @@ export class RequestError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-async function send<T>(url: string, init?: RequestInit): Promise<T> {
+export async function send<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init).catch(() => null);
   if (!response) throw new Error('로컬 서버에 연결하지 못했습니다.');
   const body = await response.json().catch(() => null) as (T & { detail?: unknown }) | null;
@@ -63,16 +63,12 @@ async function send<T>(url: string, init?: RequestInit): Promise<T> {
   if (body === null) throw new Error('응답 형식을 확인할 수 없습니다.');
   return body;
 }
-const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+export const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const getDictionary = () => send<DictionaryState>('/api/standards/dictionary');
 export const getEntries = (kind: Kind, q: string, offset = 0, limit = 200) =>
   send<{ total: number; matched: number; entries: Entry[] }>(`/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`);
 export const previewDictionary = (kind: Kind, request: PasteRequest) => send<Preview>(`/api/standards/dictionary/${kind}/preview`, json('POST', request));
-/** base: 보고 있던 지금 판의 지문(없으면 null). 다른 사람이 먼저 바꿨으면 서버가 409로 거절한다. */
-export const saveDictionary = (kind: Kind, request: PasteRequest & { label: string; saved_by: string; base: string | null }) =>
-  send<DictionarySummary>(`/api/standards/dictionary/${kind}`, json('PUT', request));
-
 const USER_KEY = 'docops.standards.user';
 /** 사전을 저장한 사람으로 남길 이름. 이 브라우저에만 기억한다. */
 export function rememberedName() {
@@ -87,7 +83,7 @@ export const interpret = (request: PasteRequest) => send<ColumnResult>('/api/sta
 export type SheetFile = { filename: string; sheets: { name: string; hidden: boolean; lines: number; text: string }[]; selected: number };
 const MAX_FILE_MB = 50;
 
-function readBytes(file: File) {
+export function readBytes(file: File) {
   return new Promise<ArrayBuffer>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as ArrayBuffer);

@@ -72,10 +72,11 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
   const [incoming, setIncoming] = useState<Incoming>(null);
   useFileDrop(active, useCallback((file: File) => setIncoming({ file }), []));
 
-  const ready = !!dictionary?.words;
+  const ready = !!dictionary?.words?.count;
   const stale = !!result && ran !== text;
   const nowWords = dictionary?.words?.fingerprint ?? null;
-  const outdated = !!(result && dictionary && result.dictionary.words !== nowWords);
+  const outdated = !!(result && dictionary && (result.dictionary.words !== nowWords
+    || result.dictionary.terms !== (dictionary.terms?.fingerprint ?? null)));
   const filtered = result ? result.rows.filter(row => matches(row, filter)).length : 0;
 
   async function run(choice?: ShapeChoice) {
@@ -128,14 +129,14 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
     {dictionary && !ready && <section className="std-empty" aria-label="표준 단어 사전 없음">
       <SpellCheck size={20} aria-hidden="true" />
       <div><b>표준 단어 사전을 먼저 넣어 주세요.</b>
-        <p>용어의 단어 조합을 단어 사전의 약어·영문명·정의와 맞춰 봅니다. 단어 사전 시트를 Excel에서 머리글까지 복사해 표준 사전 화면에 붙여 넣으면 됩니다.</p></div>
+        <p>용어의 단어 조합을 단어 사전의 약어·영문명·정의와 맞춰 봅니다. 기본 단어를 등록하고 관리자가 승인하면 점검할 수 있습니다.</p></div>
       <WorkspaceLink className="button-primary" to={{ page: 'dictionary' }} onNavigate={onNavigate}>표준 사전 넣기</WorkspaceLink>
     </section>}
 
     <section className="panel std-input" aria-label="입력">
       <Guide steps={[
         <>용어 사전 <b>Excel 파일</b>을 올립니다(시트가 여럿이면 고릅니다). 열 순서나 이름이 조금 달라도 됩니다.</>,
-        <><b>점검하기</b>를 누릅니다. 단어 조합을 단어 사전과 맞춰 약어·LEN·영문명이 다른 줄, 사전에 없는 단어, 중복을 짚습니다.</>,
+        <><b>점검하기</b>를 누릅니다. 단어 조합을 단어 사전과 맞춰 약어·LEN·영문명이 다른 줄, 사전에 없는 단어, 중복, 승인된 용어 사전에 이미 있는 용어·약어를 짚습니다.</>,
         <><b>Excel 내려받기</b>는 붙여 넣은 시트 그대로에 <b>빈 칸만</b>(단어 조합·LEN·구성 단어 ID·구성 단어 정의) 채우고 맨 뒤에 점검 열을 더한 파일입니다.</>,
       ]} />
       <PasteBox label="용어 사전 시트" value={text} placeholder={PLACEHOLDER} onChange={setText} disabled={busy} start="file" prefer="용어" incoming={incoming}
@@ -153,7 +154,7 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
     </section>
 
     {result && result.new_words.length > 0 &&
-      <NewWords words={result.new_words} example="예시 용어" onCopy={() => newWords('copy')} onDownload={() => newWords('download')} />}
+      <NewWords base={nowWords} words={result.new_words} example="예시 용어" onCopy={() => newWords('copy')} onDownload={() => newWords('download')} />}
 
     {result && <section className="panel std-result" aria-label="결과">
       <div className="std-result-head">
@@ -176,7 +177,7 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
       <p className="std-note">붙여 넣은 칸의 값은 바꾸지 않습니다. 사전과 다른 값은 고치지 않고 점검 내용에 적습니다. 단어를 확정하지 못한 줄은 채우지 않습니다.</p>
       {message && <p className="std-note" role="status">{message}</p>}
       {stale && <p className="std-note is-warn" role="status">붙여 넣은 글이 바뀌었습니다. 다시 점검하면 결과가 바뀝니다.</p>}
-      {outdated && <p className="std-note is-warn" role="status">이 결과를 만든 뒤 단어 사전이 바뀌었습니다(판 {result.dictionary.words ?? '없음'} → {nowWords ?? '없음'}). 다시 점검해 주세요.</p>}
+      {outdated && <p className="std-note is-warn" role="status">이 결과를 만든 뒤 단어 사전이나 용어 사전이 바뀌었습니다. 다시 점검해 주세요.</p>}
       <TermTable result={result} filter={filter} shown={shown} />
       {filtered > shown && <div className="std-more"><button type="button" className="button-secondary" onClick={() => setShown(shown + PAGE)}>
         {Math.min(PAGE, filtered - shown).toLocaleString()}줄 더 보기</button><span>{shown.toLocaleString()} / {filtered.toLocaleString()}줄</span></div>}

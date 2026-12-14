@@ -63,23 +63,22 @@ def test_sharing_is_on_by_default_and_can_be_turned_off(tmp_path, monkeypatch):
         assert client.get("/").text == "콘솔"
 
 
-def test_writes_from_another_site_are_refused_but_the_shared_page_can_write(tmp_path, monkeypatch):
+def test_writes_from_another_site_are_refused_but_the_shared_page_can_write(publish_standard, tmp_path, monkeypatch):
     with TestClient(shared_app(tmp_path, monkeypatch), client=OTHER_PC, base_url="http://10.0.0.5:8000") as other:
-        evil = other.put("/api/standards/dictionary/words", json={"text": WORDS}, headers={"Origin": "http://evil.example"})
+        evil = other.post("/api/standards/dictionary/words/proposals", json={"text": WORDS}, headers={"Origin": "http://evil.example"})
         assert evil.status_code == 403
-        mine = other.put("/api/standards/dictionary/words", json={"text": WORDS, "saved_by": "김표준"},
-                         headers={"Origin": "http://10.0.0.5:8000"})
-        assert mine.status_code == 200 and mine.json()["saved_by"] == "김표준" and mine.json()["saved_from"] == "10.20.30.9"
+        mine = publish_standard(other, "words", WORDS, headers={"Origin": "http://10.0.0.5:8000"})
+        assert mine["saved_by"] == "김표준" and mine["saved_from"] == "10.20.30.9"
         assert other.get("/api/standards/dictionary", headers={"Origin": "http://evil.example"}).status_code == 200
 
 
-def test_a_save_based_on_an_old_version_is_refused(tmp_path, monkeypatch):
+def test_a_save_based_on_an_old_version_is_refused(publish_standard, tmp_path, monkeypatch):
     with TestClient(shared_app(tmp_path, monkeypatch), client=OTHER_PC) as other:
-        first = other.put("/api/standards/dictionary/words", json={"text": WORDS, "base": None, "saved_by": "가"}).json()
-        late = other.put("/api/standards/dictionary/words", json={"text": WORDS + "명\tNM\n", "base": None, "saved_by": "나"})
-        assert late.status_code == 409 and first["fingerprint"] in late.json()["detail"] and "가" in late.json()["detail"]
-        second = other.put("/api/standards/dictionary/words", json={"text": WORDS + "명\tNM\n", "base": first["fingerprint"]})
-        assert second.status_code == 200 and second.json()["count"] == 3
+        first = publish_standard(other, "words", WORDS)
+        late = other.post("/api/standards/dictionary/words/proposals", json={"text": WORDS + "명\tNM\n", "base": None, "saved_by": "나"})
+        assert late.status_code == 409 and first["fingerprint"] in late.json()["detail"] and "김표준" in late.json()["detail"]
+        second = publish_standard(other, "words", WORDS + "명\tNM\n", base=first["fingerprint"])
+        assert second["count"] == 3
 
 
 def test_allow_list_lets_in_listed_pcs_and_this_pc_only(tmp_path, monkeypatch):

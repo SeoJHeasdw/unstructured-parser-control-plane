@@ -118,8 +118,11 @@ def build_words(pasted: Pasted) -> tuple[list[Word], list[Issue]]:
         if word.abbr:
             by_abbr[word.abbr].append(word)
     for abbr, group in by_abbr.items():
+        names_in_group = ", ".join(item.name for item in group[:12])
+        if len(group) > 12:
+            names_in_group += f" 외 {len(group) - 12}개"
         for word in group[1:]:
-            issues.append(Issue(word.line, "shared_abbr", word.name, f"{abbr}: {', '.join(item.name for item in group)}"))
+            issues.append(Issue(word.line, "shared_abbr", word.name, f"{abbr}: {names_in_group}"))
     names = {name_key(word.name): word for word in words}
     for word in words:
         for alias in (*word.synonyms, *word.forbidden):

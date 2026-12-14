@@ -150,7 +150,7 @@ describe('데이터 표준 › 영문 약어', () => {
 });
 
 describe('데이터 표준 › 표준 사전', () => {
-  it('Excel 파일을 올리면 사전 이름이 든 시트를 골라 바로 읽어 보고, 판 이름과 고른 열을 함께 저장한다', async () => {
+  it('Excel 파일을 올리면 사전 이름이 든 시트를 골라 바로 읽어 보고, 판 이름과 고른 열을 함께 검토 요청한다', async () => {
     const user = userEvent.setup();
     const preview = { ...words, label: '', saved_at: null, headers: ['단어', '약어'], has_header: true, columns: { name: 0, abbr: 1 }, fields: fields.words,
       sample: [{ name: '고객', abbr: 'CUST', line: 2 }] };
@@ -160,7 +160,7 @@ describe('데이터 표준 › 표준 사전', () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.includes('/file?')) return json(file);
       if (url.endsWith('/preview')) return json(preview);
-      if (init?.method === 'PUT') return json({ ...words, label: '12월 판', count: 1 });
+      if (url.endsWith('/proposals')) return json({ batch: 11, count: 1 });
       if (url.includes('/entries')) return json({ total: 1, matched: 1, entries: [{ name: '고객', abbr: 'CUST', line: 2 }] });
       return json(state({ words: null }));
     });
@@ -169,7 +169,7 @@ describe('데이터 표준 › 표준 사전', () => {
     render(<StandardsDictionary active onNavigate={() => {}} />);
     await user.click(await screen.findByRole('button', { name: /사전 넣기/ }));
     const dialog = screen.getByRole('dialog');
-    expect((within(dialog).getByRole('button', { name: '저장' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(dialog).getByRole('button', { name: '검토 요청' }) as HTMLButtonElement).disabled).toBe(true);
     await user.upload(within(dialog).getByLabelText('표준 단어 사전 표 파일'), new File(['PK'], '표준사전.xlsx'));
     const upload = fetchMock.mock.calls.find(([url]) => url.includes('/file?'))!;
     expect(upload[1]?.method).toBe('POST');
@@ -183,15 +183,15 @@ describe('데이터 표준 › 표준 사전', () => {
     await user.selectOptions(within(dialog).getByRole('combobox', { name: '영문약어명 열' }), '');
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)![1]!.body))).toEqual({ text: '단어\t약어\n고객\tCUST\n', has_header: true, columns: { name: 0, abbr: null } });
     await user.type(within(dialog).getByRole('textbox', { name: '판 이름' }), '12월 판');
-    await user.type(within(dialog).getByRole('textbox', { name: '저장하는 사람' }), '김표준');
-    await user.click(within(dialog).getByRole('button', { name: '저장' }));
-    const put = fetchMock.mock.calls.find(call => call[1]?.method === 'PUT')!;
-    expect(put[0]).toBe('/api/standards/dictionary/words');
-    expect(JSON.parse(String(put[1]!.body))).toEqual({ text: '단어\t약어\n고객\tCUST\n', has_header: true, columns: { name: 0, abbr: 1 }, label: '12월 판', saved_by: '김표준', base: null });
+    await user.type(within(dialog).getByRole('textbox', { name: '요청자' }), '김표준');
+    await user.click(within(dialog).getByRole('button', { name: '검토 요청' }));
+    const put = fetchMock.mock.calls.find(call => call[0].endsWith('/proposals'))!;
+    expect(put[0]).toBe('/api/standards/dictionary/words/proposals');
+    expect(JSON.parse(String(put[1]!.body))).toEqual({ text: '단어\t약어\n고객\tCUST\n', has_header: true, columns: { name: 0, abbr: 1 }, label: '12월 판', saved_by: '김표준', base: null, mode: 'merge' });
     expect(localStorage.getItem('docops.standards.user')).toBe('김표준');
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(await screen.findByRole('cell', { name: 'CUST' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: /Excel 내려받기/ }).getAttribute('href')).toBe('/api/standards/dictionary/words/xlsx');
+    expect(await screen.findByText(/요청 #11/)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Excel 내려받기/ })).toBeNull();
   });
 });
 
@@ -220,46 +220,50 @@ describe('데이터 표준 › 함께 쓰기', () => {
     const puts: Record<string, unknown>[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith('/preview')) return json({ ...words, headers: ['단어', '약어'], has_header: true, columns: { name: 0, abbr: 1 }, fields: fields.words, sample: [] });
-      if (init?.method === 'PUT') {
-        const body = JSON.parse(String(init.body));
+      if (url.endsWith('/proposals')) {
+        const body = JSON.parse(String(init?.body));
         puts.push(body);
         if (body.base !== current.fingerprint) return json({ detail: '다른 사람이 먼저 표준 단어 사전을 바꿨습니다(판 ffffffffffff, 가). 화면을 새로 읽은 뒤 다시 저장해 주세요.' }, 409);
-        return json({ ...words, fingerprint: '111111111111', saved_by: body.saved_by });
+        return json({ batch: 12, count: 1 });
       }
       if (url.includes('/entries')) return json({ total: 0, matched: 0, entries: [] });
       return json(state({ words: current }));
     }));
     render(<StandardsDictionary active onNavigate={() => {}} />);
-    await user.click(await screen.findByRole('button', { name: /새 판으로 바꾸기/ }));
+    await user.click(await screen.findByRole('button', { name: /Excel 일괄 요청/ }));
     current = theirs;
     const dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Excel에서 복사해 붙여 넣기' }));
     await user.click(within(dialog).getByLabelText('표준 단어 사전 표'));
     await user.paste('단어\t약어\n고객\tCUST');
     await within(dialog).findByText('항목 14개');
-    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+    await user.click(within(dialog).getByRole('button', { name: '검토 요청' }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain('다른 사람이 먼저');
     expect(puts[0]).toMatchObject({ base: 'a1b2c3d4e5f6', saved_by: '나' });
     expect(await within(dialog).findByText(/판 ffffffffffff, 가 저장/)).toBeTruthy();
-    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+    await user.click(within(dialog).getByRole('button', { name: '검토 요청' }));
     expect(puts[1]).toMatchObject({ base: 'ffffffffffff' });
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('공유 서버 화면은 표준 사전·용어 점검·영문 약어 세 탭을 쓰는 순서대로 두고, 처음에는 표준 사전을 연다', async () => {
+  it('공유 화면은 업무별 사이드바와 관련 탭만 제공하고 표준 사전에서 시작한다', async () => {
     window.history.replaceState(null, '', '/');
     vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/entries') ? json({ total: 0, matched: 0, entries: [] }) : json(state())));
     const user = userEvent.setup();
     render(<StandardsShell />);
     const tabs = screen.getByRole('navigation', { name: '데이터 표준 화면' });
-    expect(within(tabs).getAllByRole('link').map(link => link.textContent)).toEqual(['표준 사전', '용어 점검', '영문 약어']);
-    expect(within(tabs).getByRole('link', { name: '표준 사전' }).getAttribute('aria-current')).toBe('page');
+    const menu = screen.getByRole('navigation', { name: '데이터 표준 메뉴' });
+    expect(within(menu).getAllByRole('link').map(link => link.textContent)).toEqual(['표준 사전', '후보 검토', '업무 자료', '컬럼 설계']);
+    expect(within(tabs).getAllByRole('link').map(link => link.textContent)).toEqual(['사전 관리','용어 점검']);
+    expect(within(tabs).getByRole('link', { name: '사전 관리' }).getAttribute('aria-current')).toBe('page');
     expect(await screen.findByRole('region', { name: '표준 단어 사전' })).toBeTruthy();
-    expect(screen.getByRole('list', { name: '쓰는 순서' }).textContent).toContain('Excel 파일');
+    expect(screen.getByRole('group', { name: '사전 선택' }).textContent).toContain('고객 + 번호 → CUST_NO');
     expect(screen.queryByText('문서함')).toBeNull();
-    await user.click(within(tabs).getByRole('link', { name: '영문 약어' }));
+    await user.click(within(menu).getByRole('link', {name:'컬럼 설계'}));
+    await user.click(within(tabs).getByRole('link', { name: '이름 변환' }));
     expect(window.location.search).toBe('?view=naming');
     expect(await screen.findByRole('button', { name: '약어 만들기' })).toBeTruthy();
+    await user.click(within(menu).getByRole('link', {name:'표준 사전'}));
     await user.click(within(tabs).getByRole('link', { name: '용어 점검' }));
     expect(window.location.search).toBe('?view=termcheck');
     expect(await screen.findByRole('button', { name: '점검하기' })).toBeTruthy();
@@ -412,5 +416,169 @@ describe('데이터 표준 › 파일 올리기가 막힐 때', () => {
 describe('Excel로 돌려보낼 TSV', () => {
   it('탭·줄바꿈·큰따옴표가 든 칸만 Excel처럼 감싼다', () => {
     expect(toTsv([['a', 'b\tc'], ['줄\n바꿈', '"인용"']])).toBe('a\t"b\tc"\r\n"줄\n바꿈"\t"""인용"""');
+  });
+});
+
+describe('거버넌스 협업', () => {
+  it('검토자가 선택한 후보만 키와 함께 보내고 관리자 키를 기억하지 않는다', async () => {
+    window.history.replaceState(null, '', '/?view=candidates');
+    const user = userEvent.setup();
+    const storage = memoryStorage();
+    const batch = {id: 42, kind:'words', count:2, additions:2, edits:0, deletions:0, warnings:0, author:'신청자', label:'묶음'};
+    const items = ['고객','번호'].map((name, i) => ({id:i+1, kind:'words', name, action:'add', before:null, after:{name}, warnings:[]}));
+    const fetchMock = vi.fn(async (url:string, init?: RequestInit) => {
+      if (url.endsWith('/batches')) return json([batch]);
+      if (url.includes('/changes?')) return json({total:2,items});
+      if (url.endsWith('/review') && init?.method === 'POST') return json({count:1});
+      return json({});
+    });
+    vi.stubGlobal('fetch',fetchMock);
+    render(<StandardsShell/>);
+    await user.click(await screen.findByLabelText('번호 선택'));
+    await user.click(screen.getByRole('button',{name:'선택 1건 처리'}));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.type(dialog.getByLabelText('관리자 이름'),'검토자');
+    await user.type(dialog.getByLabelText('관리자 키'),'test-key');
+    expect((dialog.getByRole('button',{name:'반려'}) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(dialog.getByRole('button',{name:'승인하고 반영'}));
+    expect(await screen.findByText(/1건을 승인했습니다/)).toBeTruthy();
+    const review = fetchMock.mock.calls.find(([url]) => url.endsWith('/review'))![1]!;
+    expect(review.headers).toMatchObject({'X-Standards-Key':'test-key'});
+    expect(JSON.parse(String(review.body))).toEqual({batch:42, ids:[2], reviewer:'검토자', note:'', decision:'approved'});
+    expect([...storage.values()]).not.toContain('test-key');
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('선택한 컬럼의 표본은 AI 버튼을 누를 때만 생성 모델 요청에 포함한다', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null,'','/?view=mapping');
+    const requests: Record<string, unknown>[] = [];
+    const row = {line:1,column:'CUST_NO',name:'고객번호',abbr:'CUST_NO',basis:'단어 조합',sample:'TEST_VALUE',candidates:[]};
+    vi.stubGlobal('fetch',vi.fn(async (url:string, init?:RequestInit) => {
+      if (url.endsWith('/sources')) return json({sources:[{domain:'판매'}],connected:true});
+      if (url.endsWith('/columns')) return json({rows:[row],headers:null});
+      if (url.endsWith('/advice')) {
+        const input = JSON.parse(String(init?.body));
+        requests.push(input);
+        return json({...row,hits:[{id:1,body:'고객번호',location:'2쪽',title:'설명서'}],
+          suggestion:input.generate ? {...row,id:1,quote:'고객번호',reason:'식별자'} : null});
+      }
+      return json(state());
+    }));
+    render(<StandardsShell/>);
+    await user.click(await screen.findByRole('button',{name:'Excel에서 복사해 붙여 넣기'}));
+    await user.type(screen.getByLabelText('원천 목록'),'CUST_NO');
+    await user.click(screen.getByRole('button',{name:'사전으로 이름 찾기'}));
+    await screen.findByText('설명서');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({sample:'',generate:false});
+    await user.click(screen.getByRole('button',{name:'AI 이름 제안'}));
+    expect(await screen.findByRole('button',{name:'이 이름과 근거 선택'})).toBeTruthy();
+    expect(requests[1]).toMatchObject({sample:'TEST_VALUE',generate:true,domain:'판매'});
+    window.history.replaceState(null,'','/');
+  });
+});
+
+describe('데이터 표준 문서 대조와 이름 변환', () => {
+  it('근거 주소를 열면 인용 행으로 가고, 같은 식별자를 눌러 연결 문서와 원래 시트 사이를 이동한다', async () => {
+    window.history.replaceState(null,'','/?view=evidence&source=7&passage=13');
+    const user = userEvent.setup();
+    const source = {id:7, title:'설비.xlsx', domain:'설비', folder:'업무/원천', format:'xlsx', size:100, links:0, pages:0, created:''};
+    const memo = {...source,id:9,title:'인터뷰.txt',folder:'인터뷰',format:'txt'};
+    let saved = false;
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.endsWith('/sources')) return json({sources:[source,memo],connected:false});
+      if (url.endsWith('/7/reader?passage=13')) return json({item:source,focus:{location:'원천 · 97~102행',body:'EQNO'},
+        sheets:[{name:'표지',rows:[['제목']]},{name:'원천',rows:Array.from({length:102},(_,i) => [i===96?'EQNO':'기타'])}]});
+      if (url.endsWith('/9/reader?passage=14')) return json({item:memo,focus:{location:'1~1줄',body:'EQNO는 설비 번호'},
+        sheets:[{name:'인터뷰',rows:[['EQNO는 설비 번호']]}]});
+      if (url.endsWith('/7/links') && options?.method === 'POST') {
+        expect(JSON.parse(String(options.body))).toEqual({target:9,enabled:true});
+        saved = true;
+        return json({saved});
+      }
+      if (url.includes('/7/links?')) return json([{...memo,saved,matches:[{token:'EQNO',passage:14,location:'1~1줄'}]}]);
+      if (url.includes('/9/links?')) return json([{...source,saved,matches:[]}]);
+      throw Error(url);
+    });
+    vi.stubGlobal('fetch',fetchMock);
+    render(<StandardsShell/>);
+    const first = within(await screen.findByRole('dialog',{name:'설비.xlsx'}));
+    expect(first.getByLabelText('시트 선택')).toHaveProperty('value','1');
+    expect(first.getByRole('cell',{name:'EQNO'}).closest('tr')?.className).toBe('is-cited');
+    await user.click(await first.findByRole('button',{name:'연결 저장'}));
+    await first.findByRole('button',{name:'연결 해제'});
+    await user.click(first.getByRole('button',{name:'EQNO'}));
+    const second = within(await screen.findByRole('dialog',{name:'인터뷰.txt'}));
+    expect(second.getByRole('link',{name:'새 탭에서 원문 열기'}).getAttribute('href')).toBe('/?view=evidence&source=9&passage=14');
+    expect(second.getByRole('link',{name:'원본 내려받기'}).getAttribute('href')).toBe('/api/standards/sources/9/original');
+    expect(second.getByRole('table').textContent).toContain('EQNO는 설비 번호');
+    await user.click(second.getByRole('button',{name:'이전 문서'}));
+    expect(await screen.findByRole('dialog',{name:'설비.xlsx'})).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText('자료 본문'));
+    await user.keyboard('{Escape}');
+    expect(window.location.search).toBe('?view=evidence');
+    expect(screen.getByRole('button',{name:'설비.xlsx'})).toBeTruthy();
+    window.history.replaceState(null,'','/');
+  });
+
+  it('폴더 업로드는 사용자가 등록을 눌러야 시작하고 상대 폴더와 원본 바이트를 보낸다', async () => {
+    window.history.replaceState(null,'','/?view=evidence');
+    const user = userEvent.setup();
+    const post = vi.fn();
+    vi.stubGlobal('fetch',vi.fn(async (url:string,init?:RequestInit) => {
+      if (init?.method === 'POST') {post(url,init);return json({duplicate:false,size:4,empty:0});}
+      return json({sources:[],connected:false});
+    }));
+    render(<StandardsShell/>);
+    await user.click(screen.getByRole('button',{name:'자료 등록'}));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.type(dialog.getByLabelText('업무 영역'),'설비');
+    await user.click(dialog.getByText('폴더째 올리기'));
+    const file = new File(['EQNO'],'원천.txt');
+    Object.defineProperty(file,'webkitRelativePath',{value:'자료/인터뷰/원천.txt'});
+    await user.upload(dialog.getByLabelText(/폴더 선택/),file);
+    expect(post).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('button',{name:'자료 등록'}));
+    await screen.findByText(/1건 등록/);
+    const [url,options] = post.mock.calls[0];
+    expect(new URL(url,location.href).searchParams.get('folder')).toBe('자료/인터뷰');
+    expect(options.headers['Content-Type']).toBe('application/octet-stream');
+    expect(new TextDecoder().decode(options.body)).toBe('EQNO');
+    window.history.replaceState(null,'','/');
+  });
+
+  it('사전 행의 이력 버튼으로 이름을 검색하고 전체 보기로 전환할 수 있다', async () => {
+    const user = userEvent.setup();
+    const navigate = vi.fn();
+    vi.stubGlobal('fetch',vi.fn(async (url: string) => url.includes('/entries') ?
+      json({entries:[{line:2,name:'고객',abbr:'CUST'}],matched:1,total:1}) : url.includes('/changes?') ?
+      json({total:0,items:[]}) : json(state())));
+    render(<StandardsDictionary active onNavigate={navigate}/>);
+    await user.click(await screen.findByRole('button',{name:'고객 이력'}));
+    const dialog = within(screen.getByRole('dialog',{name:'변경 이력'}));
+    expect(dialog.getByLabelText('변경 항목 검색')).toHaveProperty('value','고객');
+    await user.click(dialog.getByRole('link',{name:'전체 화면'}));
+    expect(navigate).toHaveBeenCalledWith({page:'changes'});
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('사전에서 단어를 눌러 한글명을 이어 붙이고 계산한 약어를 복사한다', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch',vi.fn(async (url: string,init?:RequestInit) => {
+      if (url.includes('/entries')) return json({entries:[{line:2,name:'고객',abbr:'CUST'},{line:3,name:'번호',abbr:'NO'}]});
+      if (url.endsWith('/abbreviate')) {
+        const {text,has_header} = JSON.parse(String(init!.body));
+        expect(has_header).toBe(false);
+        return json({...named,rows:text === '고객 번호' ? [named.rows[0]] : [row(1,'고객','CUST',[piece('고객','CUST')])]});
+      }
+      return json(state());
+    }));
+    render(<StandardsNaming active onNavigate={() => {}}/>);
+    await user.click(await screen.findByRole('button',{name:/고객.*CUST/}));
+    await user.click(screen.getByRole('button',{name:/번호.*NO/}));
+    expect(screen.getByLabelText('한글명')).toHaveProperty('value','고객 번호');
+    await user.click(await screen.findByRole('button',{name:'결과 복사'}));
+    expect(await navigator.clipboard.readText()).toBe('CUST_NO');
   });
 });

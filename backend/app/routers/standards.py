@@ -1,17 +1,19 @@
-"""데이터 표준: 표준 사전 넣기·조회, 용어 사전 점검, 한글명 → 영문 약어, 컬럼명 → 한글 후보. 외부 호출 없이 규칙으로만 계산한다."""
+"""데이터 표준: 표준 사전 넣기·조회, 용어 사전 점검, 한글명 → 영문 약어, 컬럼명 → 한글 후보. 업무 근거 검색과 컬럼 제안."""
 import re
+import secrets
 from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field as Body
 
-from app.standards import naming, term_check
+from app.standards import naming, term_check, workflow, evidence, columns, reader
 from app.standards.dictionary import ISSUES, KINDS, to_dict
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import MAX_FILE_BYTES, SheetFileError, read_file
-from app.standards.store import Busy, Conflict, StandardsStore, saved_at_text, summary
+from app.standards.store import StandardsStore, summary
 from app.standards.table import Field, TableError, read_pasted, read_rows
 from app.standards.xlsx import workbook
 
@@ -33,11 +35,21 @@ class Pasted(BaseModel):
     columns: dict[str, int | None] | None = None
 
 
-class SaveDictionary(Pasted):
-    label: str = Body("", max_length=80)
-    saved_by: str = Body("", max_length=40)
-    base: str | None = None
-    """화면이 보고 있던 지금 판의 지문(없으면 null). 주면 그 판일 때만 바꾼다."""
+class Proposal(Pasted):
+    label: str = Body("", max_length=120)
+    saved_by: str = Body(..., min_length=1, max_length=40)
+    base: str | None
+    mode: Literal["add", "edit", "delete", "merge", "replace"] = "merge"
+    original: str = Body("", max_length=1000)
+
+
+class Review(BaseModel):
+    batch: int = Body(..., ge=1)
+    reviewer: str = Body(..., min_length=1, max_length=40)
+    decision: Literal["approved", "rejected"]
+    note: str = Body("", max_length=500)
+    ids: list[int] = Body(default_factory=list, max_length=500)
+    all_pending: int | None = Body(None, ge=1)
 
 
 class Sheet(BaseModel):
@@ -100,6 +112,10 @@ def _sheets(filename: str, data: bytes) -> dict:
 @router.post("/file")
 async def read_sheet_file(request: Request, filename: str = Query(..., min_length=1, max_length=255)):
     """본문의 파일 바이트(application/octet-stream)를 시트마다 붙여넣기와 같은 글로 돌려준다. 저장하지 않는다."""
+    return await run_in_threadpool(_sheets, filename, await _raw_file(request))
+
+
+async def _raw_file(request):
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/octet-stream":
         raise HTTPException(415, "파일 내용을 그대로(application/octet-stream) 보내 주세요.")
     data = bytearray()
@@ -107,7 +123,7 @@ async def read_sheet_file(request: Request, filename: str = Query(..., min_lengt
         data += chunk
         if len(data) > MAX_FILE_BYTES:
             raise HTTPException(422, f"파일이 너무 큽니다({MAX_FILE_BYTES // 1024 // 1024}MB까지).")
-    return _sheets(filename, bytes(data))
+    return bytes(data)
 
 
 class FolderFile(BaseModel):
@@ -171,25 +187,32 @@ def preview(kind: str, body: Pasted):
             "sample": [to_dict(item) for item in items[:20]]}
 
 
-@router.put("/dictionary/{kind}")
-def save(request: Request, kind: str, body: SaveDictionary):
-    """붙여 넣은 사전으로 지금 사전을 통째로 바꾼다."""
-    fields, build, _ = KINDS[_kind(kind)]
-    pasted = _read(body, fields)
-    items, issues = build(pasted)
-    if not items:
-        raise HTTPException(422, "저장할 항목이 없습니다. 이름 열을 확인해 주세요.")
-    checked = {"base": body.base} if "base" in body.model_fields_set else {}
-    try:
-        return _store(request).save(kind, items, issues, headers=pasted.headers, columns=pasted.columns, label=body.label.strip(),
-                                    saved_by=body.saved_by.strip(), saved_from=request.client.host if request.client else "", **checked)
-    except Conflict as exc:
-        current = exc.current or {}
-        who = ", ".join(part for part in (current.get("saved_by"), saved_at_text(current.get("saved_at"))) if part)
-        raise HTTPException(409, f"다른 사람이 먼저 {KIND_LABELS[kind]}을 바꿨습니다(판 {current.get('fingerprint') or '없음'}"
-                                 f"{', ' + who if who else ''}). 화면을 새로 읽은 뒤 다시 저장해 주세요.")
-    except Busy:
-        raise HTTPException(503, "다른 저장이 아직 끝나지 않았습니다. 잠시 뒤 다시 저장해 주세요.")
+@router.post("/dictionary/{kind}/proposals")
+def propose(request: Request, kind: str, body: Proposal):
+    fields = KINDS[_kind(kind)][0]
+    pasted = None if body.mode == "delete" else _read(body, fields)
+    return workflow.propose(_store(request), kind, body, pasted, request.client.host if request.client else "")
+
+
+@router.get("/batches")
+def batches(request: Request):
+    return workflow.batches(_store(request))
+
+
+@router.get("/changes")
+def changes(request: Request, status: Literal["pending", "history"] = "pending", batch: int | None = None,
+            q: str = Query("", max_length=200), offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
+            action: Literal["", "add", "edit", "delete", "warning"] = ""):
+    return workflow.change_list(_store(request), status, batch, q, offset, limit, action)
+
+
+@router.post("/review")
+def review(request: Request, body: Review):
+    store = _store(request)
+    key = request.headers.get("X-Standards-Key", "")
+    if not key or not secrets.compare_digest(key.encode(), store.admin_key().encode()):
+        raise HTTPException(403, "관리자 키가 맞지 않습니다.")
+    return workflow.review(store, body, request.client.host if request.client else "")
 
 
 def _versions(store: StandardsStore) -> dict:
@@ -319,3 +342,112 @@ def dictionary_xlsx(request: Request, kind: str):
                        [[issue["line"], issue["name"], ISSUES.get(issue["code"], issue["code"]), issue["detail"]] for issue in data["issues"]]))
     suffix = f"_{data['label']}" if data.get("label") else ""
     return _download(workbook(sheets), f"{KIND_LABELS[kind].replace(' ', '')}{suffix}_{data['fingerprint']}.xlsx")
+
+
+class Note(BaseModel):
+    folder: str = Body("", max_length=500)
+    title: str = Body(..., min_length=1, max_length=255)
+    domain: str = Body(..., min_length=1, max_length=80)
+    text: str = Body(..., min_length=1, max_length=200_000)
+
+
+class Advice(BaseModel):
+    column: str = Body(..., min_length=1, max_length=200)
+    table: str = Body("", max_length=500)
+    domain: str = Body("", max_length=80)
+    sample: str = Body("", max_length=1000)
+    datatype: str = Body("", max_length=200)
+    hint: str = Body("", max_length=200)
+    korean: str = Body("", max_length=200)
+    generate: bool = False
+
+
+@router.get("/sources")
+def sources(request: Request):
+    return {"sources": evidence.catalog(_store(request)), "connected": bool(request.app.state.standards_chat())}
+
+
+@router.post("/sources/note")
+def add_note(request: Request, body: Note):
+    return evidence.register(_store(request), body.domain, body.title, [("인터뷰 메모", body.text)], folder=body.folder)
+
+
+@router.post("/sources/file")
+async def add_file(request: Request, filename: str = Query(..., min_length=1, max_length=255),
+                   domain: str = Query(..., min_length=1, max_length=80), folder: str = Query("", max_length=500),
+                   allow_scan: bool = False):
+    data = await _raw_file(request)
+    return await run_in_threadpool(evidence.add_file, _store(request), domain, filename, data, folder, allow_scan)
+
+
+@router.get("/sources/{source}/reader")
+def source_reader(request: Request, source: int, passage: int | None = Query(None, ge=1)):
+    return reader.preview(_store(request), source, passage)
+
+
+@router.get("/sources/{source}/original")
+def source_file(request: Request, source: int):
+    title, data = reader.original(_store(request), source)
+    return Response(data, media_type="application/octet-stream", headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(title, safe=""),
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+
+@router.get("/sources/{source}/pages/{page}")
+def source_page(request: Request, source: int, page: int):
+    _, image = reader.original(_store(request), source, page)
+    return Response(image, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/sources/{source}/links")
+def linked_sources(request: Request, source: int, focus: str = Query("", max_length=200)):
+    return reader.links(_store(request), source, focus)
+
+
+class SourceLink(BaseModel):
+    target: int = Body(..., ge=1)
+    enabled: bool
+
+
+@router.post("/sources/{source}/links")
+def link_sources(request: Request, source: int, body: SourceLink):
+    return reader.connect(_store(request), source, body.target, body.enabled)
+
+
+@router.get("/evidence")
+def search_evidence(request: Request, domain: str = Query(..., min_length=1, max_length=80),
+                    q: str = Query("", max_length=250), source: int | None = None):
+    return evidence.search(_store(request), domain, q, source, limit=20)
+
+
+class ColumnInput(Pasted):
+    samples: bool = False
+    table: str = Body("", max_length=200)
+
+
+@router.post("/columns")
+def map_columns(request: Request, body: ColumnInput):
+    if body.samples:
+        try:
+            rows = columns.from_samples(_store(request), read_rows(body.text), body.table)
+        except TableError as exc:
+            raise HTTPException(422, str(exc))
+        return {"headers": None, "columns": None, "fields": [], "has_header": True, "header_line": 1, "rows": rows}
+    pasted = _read(body, columns.FIELDS)
+    return {**_shape(pasted, columns.FIELDS), "rows": columns.mapping(_store(request), pasted)}
+
+
+@router.post("/advice")
+def advice(request: Request, body: Advice):
+    return columns.advise(_store(request), body, request.app.state.standards_chat() if body.generate else None)
+
+
+class Definition(BaseModel):
+    domain: str = Body(..., min_length=1, max_length=80)
+    name: str = Body(..., min_length=1, max_length=200)
+    abbr: str = Body("", max_length=200)
+
+
+@router.post("/definition")
+def definition(request: Request, body: Definition):
+    return columns.definition(_store(request), body, request.app.state.standards_chat())

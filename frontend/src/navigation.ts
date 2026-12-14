@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BookA, BookOpen, Bot, CaseUpper, Database, FolderOpen, ListChecks, Scissors, Search, Settings2, ShieldCheck, SlidersHorizontal, SpellCheck, Workflow } from 'lucide-react';
+import { FileSearch, Columns3, History, BookA, BookOpen, Bot, CaseUpper, Database, FolderOpen, ListChecks, Scissors, Search, Settings2, ShieldCheck, SlidersHorizontal, SpellCheck, Workflow } from 'lucide-react';
 
 export const destinations = {
   live: { label: '문서함', group: '문서', icon: FolderOpen, description: '파일 업로드와 파싱, 추출 결과 검수', alias: '실제 파일 처리' },
@@ -12,9 +12,13 @@ export const destinations = {
   embedding: { label: '임베딩 평가', group: '검색', icon: ListChecks, description: '질문별 검색 정확도와 모델 입력 한도를 비교합니다.', alias: '검색 품질 평가 적중률' },
   vectordb: { label: '벡터 DB', group: '검색', icon: Database, description: '저장한 청크를 의미로 검색하고 Milvus 컬렉션과 파티션을 조회합니다.', alias: 'Milvus 컬렉션 파티션' },
   'search-design': { label: '검색 설계 참고', group: '검색', icon: BookOpen, description: '현재 검색 흐름, 다음 작업과 에이전트 연동에서 정할 사항을 봅니다.', alias: '검색 계획 검색 파이프라인 로드맵 하이브리드 리랭커' },
-  dictionary: { label: '표준 사전', group: '데이터 표준', icon: BookA, description: '요청 부서가 준 표준 단어·용어 사전 Excel 파일을 넣어 저장하고 사전 자체를 점검합니다. 다른 데이터 표준 화면은 이 사전으로 계산합니다.', alias: '데이터 표준 거버넌스 표준 단어 사전 표준 용어 사전 단어 사전 용어 사전 영문약어명 이음동의어 금칙어 도메인 판 지문 단어 ID 단어 정의' },
+  dictionary: { label: '표준 사전', group: '데이터 표준', icon: BookA, description: '기본 단어와 컬럼 용어를 찾고 변경을 요청합니다.', alias: '데이터 표준 거버넌스 표준 단어 사전 표준 용어 사전 단어 사전 용어 사전 영문약어명 이음동의어 금칙어 도메인 판 지문 단어 ID 단어 정의' },
+  candidates: { label: '후보 검토', group: '데이터 표준', icon: ListChecks, description: '추가·수정·삭제 요청의 변경 전후를 비교하고 관리자가 승인하거나 반려합니다.', alias: '승인 대기 관리 검수' },
+  changes: { label: '변경 이력', group: '데이터 표준', icon: History, description: '누가 무엇을 요청하고 처리했는지 확인합니다.', alias: '사전 수정 이력 반려 승인' },
+  evidence: { label: '업무 자료', group: '데이터 표준', icon: FileSearch, description: '업무 영역별로 파일과 인터뷰를 모아 컬럼의 의미를 찾습니다.', alias: '맥락 근거 문서 인터뷰 도메인' },
+  mapping: { label: '컬럼 설계', group: '데이터 표준', icon: Columns3, description: '원천 컬럼과 표본 값을 바탕으로 한글명과 영문명을 검토합니다.', alias: '매핑 원천 DB 모델 AI 맥락 DM DW' },
   termcheck: { label: '용어 점검', group: '데이터 표준', icon: SpellCheck, description: '용어 사전 Excel 파일을 올려 단어 사전과 맞춰 보고, 빈 칸(단어 조합·LEN·구성 단어 ID·정의)을 채운 Excel을 받습니다.', alias: '데이터 표준 거버넌스 용어 사전 점검 용어 검증 단어 조합 LEN 구성 단어 ID 구성 단어 정의 약어 불일치 영문명 중복 용어 빈 칸 채우기' },
-  naming: { label: '영문 약어', group: '데이터 표준', icon: CaseUpper, description: '한글명을 표준단어로 나눠 영문 약어를 만들고, 컬럼명을 한글 후보와 표준 용어로 풉니다.', alias: '데이터 표준 거버넌스 표준화 영문명 영문 약어 물리명 논리명 컬럼명 한글명 단어 분해 표준 용어 약어 생성 명명 규칙' },
+  naming: { label: '이름 변환', group: '데이터 표준', icon: CaseUpper, description: '한글명을 표준단어로 나눠 영문 약어를 만들고, 컬럼명을 한글 후보와 표준 용어로 풉니다.', alias: '데이터 표준 거버넌스 표준화 영문명 영문 약어 물리명 논리명 컬럼명 한글명 단어 분해 표준 용어 약어 생성 명명 규칙' },
   models: { label: '모델 연결', group: '설정', icon: Settings2, description: '게이트웨이 설정과 모델 응답을 확인합니다.', alias: '설정' },
   parsing: { label: '파싱 설정', group: '설정', icon: SlidersHorizontal, description: '숨김·접힘·메모·메일 대체 본문처럼 문서마다 답이 갈리는 처리의 기본값을 정합니다.', alias: '설정 파싱 옵션 숨긴 행 열 시트 슬라이드 필터 그룹 접기 가린 글자 덮개 CropBox 숨김 글자 변경 추적 Word 메모 댓글 발표자 메모 details 접힌 상세 메일 본문 HTML 텍스트 그림 설명 기본값' },
 } as const;
@@ -24,9 +28,16 @@ export type ReviewMode = 'source' | 'runs';
 /** 원문 대조를 열 때 짚을 곳: 원본의 쪽(PDF)·슬라이드(PPTX)·시트·셀, 결과 줄, 검수 요청(V번호)·자동 대조 지점(S번호), 실행. */
 export type ReviewFocus = { page?: number; sheet?: string; cell?: string; line?: number; check?: string; run?: string };
 /** policy: 파싱 설정에서 짚을 항목 키, edge: 엣지 케이스에서 펼칠 항목 ID. */
-export type WorkspaceRoute = { page: Page; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; modelTab?: 'chat' | 'embed'; vectorTab?:'semantic' };
+export type WorkspaceRoute = { page: Page; source?: number; passage?: number; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; modelTab?: 'chat' | 'embed'; vectorTab?:'semantic' };
 /** 사이드바 한 항목 아래 탭으로 묶은 화면 */
-export const sections: readonly (readonly Page[])[] = [['search', 'embedding', 'vectordb', 'search-design'], ['dictionary', 'termcheck', 'naming'], ['models', 'parsing'], ['chunks', 'chunking']];
+export const standardPages = ['dictionary', 'candidates', 'changes', 'evidence', 'mapping', 'termcheck', 'naming'] as const;
+export const standardMenu = ['dictionary','candidates','evidence','mapping'] as const;
+export function standardHome(page: Page) {
+  if (page === 'changes' || page === 'termcheck') return 'dictionary';
+  if (page === 'naming') return 'mapping';
+  return page;
+}
+export const sections: readonly (readonly Page[])[] = [['search', 'embedding', 'vectordb', 'search-design'], ['dictionary','termcheck'], ['mapping','naming'], ['models', 'parsing'], ['chunks', 'chunking']];
 export const sectionOf = (page: Page) => sections.find(pages => pages.includes(page));
 
 const positive = (value: string | null) => {
@@ -51,6 +62,11 @@ function readRoute(): WorkspaceRoute {
   const requested = params.get('view') ?? '';
   if (requested && !Object.hasOwn(destinations, requested)) return { page: 'live' };
   const page = requested ? requested as Page : 'live';
+  if (page === 'evidence') {
+    const source = Number(params.get('source')), passage = Number(params.get('passage'));
+    return {page, source: Number.isSafeInteger(source) && source > 0 ? source : undefined,
+      passage: Number.isSafeInteger(passage) && passage > 0 ? passage : undefined};
+  }
   const doc = params.get('doc') || undefined;
   const tab = params.get('tab'), review = params.get('review');
   if (page === 'models' && (tab === 'chat' || tab === 'embed')) return {page, doc, modelTab:tab};
@@ -67,8 +83,12 @@ function readRoute(): WorkspaceRoute {
 
 export function workspaceHref(route: WorkspaceRoute) {
   const url = new URL(window.location.href);
-  for (const key of ['view', 'doc', 'tab', 'review', 'format', 'sample', 'page', 'sheet', 'cell', 'line', 'check', 'run', 'policy', 'edge']) url.searchParams.delete(key);
+  for (const key of ['view', 'source', 'passage', 'doc', 'tab', 'review', 'format', 'sample', 'page', 'sheet', 'cell', 'line', 'check', 'run', 'policy', 'edge']) url.searchParams.delete(key);
   url.searchParams.set('view', route.page);
+  if (route.page === 'evidence' && route.source) {
+    url.searchParams.set('source', String(route.source));
+    if (route.passage) url.searchParams.set('passage', String(route.passage));
+  }
   if (route.doc) url.searchParams.set('doc', route.doc);
   if (route.format !== undefined) url.searchParams.set('format', route.format);
   if (route.sample) url.searchParams.set('sample', route.sample);

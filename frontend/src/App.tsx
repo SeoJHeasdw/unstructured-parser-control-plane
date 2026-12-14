@@ -8,7 +8,7 @@ import { WorkspaceFinder } from './WorkspaceFinder';
 import type { FinderItem } from './WorkspaceFinder';
 import { ResetGuide } from './ResetGuide';
 import { Modal, PageHeader, TooltipLayer } from './ui';
-import { destinations, sectionOf, useWorkspaceRoute, workspaceHref } from './navigation';
+import { destinations, sectionOf, standardHome, standardMenu, useWorkspaceRoute, workspaceHref } from './navigation';
 import type { ChunkTransfer, Preset } from './api/retrieval';
 import type { Page, WorkspaceRoute } from './navigation';
 
@@ -24,6 +24,9 @@ const VectorDbWorkspace = lazy(() => import('./VectorDbWorkspace'));
 const AgentActivity = lazy(() => import('./AgentActivity'));
 const ParseSettings = lazy(() => import('./ParseSettings'));
 const EdgeCases = lazy(() => import('./EdgeCases'));
+const StandardsReview = lazy(() => import('./standards/StandardsReview'));
+const StandardsEvidence = lazy(() => import('./standards/StandardsEvidence'));
+const StandardsMapping = lazy(() => import('./standards/StandardsMapping'));
 const StandardsNaming = lazy(() => import('./standards/StandardsNaming'));
 const StandardsDictionary = lazy(() => import('./standards/StandardsDictionary'));
 const StandardsTerms = lazy(() => import('./standards/StandardsTerms'));
@@ -42,7 +45,11 @@ const pageDescriptions: Partial<Record<Page, string>> = {
   parsing: '선택한 값은 자동으로 저장되며, 새로 파싱하는 문서부터 적용됩니다.',
   parsers: '파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.',
   agent: '에이전트가 검수를 요청한 곳을 원문과 대조하고, 문서별 작업과 호출 기록을 확인하세요.',
-  dictionary: '먼저 요청 부서가 준 단어·용어 사전을 넣습니다. 용어 점검과 영문 약어는 이 사전으로만 계산하고 모델을 부르지 않습니다.',
+  dictionary: destinations.dictionary.description,
+  changes: destinations.changes.description,
+  candidates: destinations.candidates.description,
+  evidence: destinations.evidence.description,
+  mapping: destinations.mapping.description,
   termcheck: '용어 사전 Excel 파일을 올리면 단어 사전과 맞춰 틀린 줄을 짚고, 빈 칸을 채운 Excel을 돌려줍니다.',
   naming: '새 한글명에 붙일 영문 약어를 만들거나, 원천 컬럼명을 한글로 풉니다. 결과는 Excel에 다시 붙여 넣거나 내려받습니다.',
 };
@@ -152,7 +159,7 @@ export default function App() {
   }
   function openRoute(next: WorkspaceRoute) {
     setMobileMenu(false); setFinderOpen(false);
-    focusContent.current = true;
+    focusContent.current = active !== 'evidence' || next.page !== 'evidence';
     go(next);
   }
   function link(event: MouseEvent<HTMLAnchorElement>, page: Page) {
@@ -174,7 +181,8 @@ export default function App() {
     <hr className="shell-nav-rule" />
     {navLink('search', '검색', Search, info.group === '검색', expanded)}
     <hr className="shell-nav-rule" />
-    {navLink('dictionary', '데이터 표준', destinations.dictionary.icon, info.group === '데이터 표준', expanded)}
+    {expanded && <strong className="shell-nav-caption">데이터 표준</strong>}
+    {standardMenu.map(page => <div key={page}>{navLink(page, destinations[page].label, destinations[page].icon, standardHome(active) === page, expanded)}</div>)}
   </nav>;
   const settingsNav = (expanded: boolean) => <nav className="shell-nav-foot" aria-label="설정 메뉴">
     {navLink('models', '설정', Settings2, info.group === '설정', expanded)}
@@ -208,14 +216,14 @@ export default function App() {
       </div></header>
       <div id="workspace-content" ref={content} tabIndex={-1} className={'shell-content' + (reviewing ? ' is-review' : chunking ? ' is-chunking' : '')}>
         {active !== 'live' && active !== 'edgecases' && <PageHeader
-          title={chunking ? '청킹' : section ? info.group : info.label}
-          description={pageDescriptions[active]}
+          title={chunking ? '청킹' : section && info.group === '데이터 표준' ? destinations[standardHome(active)].label : section ? info.group : info.label}
+          description={info.group === '데이터 표준' ? info.description : pageDescriptions[active]}
           actions={active === 'models' && route.modelTab && route.doc &&
             <WorkspaceLink className="text-button" to={{page:'chunks',doc:route.doc}} onNavigate={openRoute}>← 청크 작업으로 돌아가기</WorkspaceLink>}
           navigation={section && <nav className="section-nav" aria-label={(chunking ? '청킹' : info.group) + ' 화면'}>
             {section.map(page => <WorkspaceLink key={page} to={chunking ? {page, doc:route.doc ?? workDoc} : {page}}
               onNavigate={openRoute} aria-current={active === page ? 'page' : undefined}>
-              {page === 'chunking' ? '전략 비교' : destinations[page].label}
+              {page === 'chunking' ? '전략 비교' : page === 'dictionary' ? '사전 관리' : page === 'mapping' ? '원천 컬럼 검토' : destinations[page].label}
             </WorkspaceLink>)}
           </nav>}/>}
         {keep('live', <LiveWorkspace active={active === 'live'} route={route} onRoute={changeLive} onNavigate={openRoute} onUploadStateChange={setUploading}/>)}
@@ -231,6 +239,10 @@ export default function App() {
         {keep('models', <ModelWorkspace requestedTab={active === 'models' ? route.modelTab : undefined}/>)}
         {keep('parsing', <ParseSettings active={active === 'parsing'} focus={route.policy} onNavigate={go}/>)}
         {keep('edgecases', <EdgeCases active={active === 'edgecases'} focus={route.edge} onNavigate={go}/>, destinations.edgecases.label)}
+        {active === 'candidates' && <Suspense fallback={<p role="status">검토 내역을 불러오는 중입니다.</p>}><StandardsReview onNavigate={openRoute}/></Suspense>}
+        {active === 'changes' && <Suspense fallback={<p role="status">검토 내역을 불러오는 중입니다.</p>}><StandardsReview history onNavigate={openRoute}/></Suspense>}
+        {keep('evidence', <StandardsEvidence route={route} active={active === 'evidence'} onNavigate={openRoute}/>)}
+        {keep('mapping', <StandardsMapping active={active === 'mapping'} onNavigate={openRoute}/>)}
         {keep('naming', <StandardsNaming active={active === 'naming'} onNavigate={openRoute}/>)}
         {keep('dictionary', <StandardsDictionary active={active === 'dictionary'} onNavigate={openRoute}/>)}
         {keep('termcheck', <StandardsTerms active={active === 'termcheck'} onNavigate={openRoute}/>)}

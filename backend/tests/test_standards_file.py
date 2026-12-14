@@ -118,15 +118,15 @@ def client(tmp_path):
         yield instance
 
 
-def test_api_reads_an_uploaded_workbook_into_sheets_and_picks_the_first_visible_one(client):
+def test_api_reads_an_uploaded_workbook_into_sheets_and_picks_the_first_visible_one(publish_standard, client):
     data = workbook([("빈 시트", ["a"], []), ("단어", ["단어명", "영문약어명"], [["고객", "CUST"], ["번호", "NO"]])])
     response = upload(client, "표준사전.xlsx", data)
     body = response.json()
     assert response.status_code == 200 and body["filename"] == "표준사전.xlsx"
     assert [(sheet["name"], sheet["lines"]) for sheet in body["sheets"]] == [("빈 시트", 1), ("단어", 3)]
     assert body["selected"] == 0 and body["sheets"][1]["text"] == "단어명\t영문약어명\n고객\tCUST\n번호\tNO\n"
-    saved = client.put("/api/standards/dictionary/words", json={"text": body["sheets"][1]["text"]})
-    assert saved.status_code == 200 and saved.json()["count"] == 2
+    saved = publish_standard(client, "words", body["sheets"][1]["text"])
+    assert saved["count"] == 2
     refused = upload(client, "old.xls", b"\xd0\xcf\x11\xe0" + b"\0" * 10)
     assert refused.status_code == 422 and "xlsx" in refused.json()["detail"]
 

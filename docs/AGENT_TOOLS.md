@@ -236,3 +236,19 @@ flowchart LR
 - 이전 기록(2026-11-24, macOS): OpenCode 1.18.31 + Ollama `qwen3.6:35b-a3b`(Q4, 컨텍스트 32K)로 당시 도구 10개를 실제 문장 6개로 시켜 도구 호출 15회·잘못된 인자 0·반복 0을 확인했다. 그때의 타이핑용 블록·`report`는 이번에 없앴다. 시험 하한은 35B-A3B로 둔다(고객사 메인은 몇백B급).
 - 개발 PC에서 OpenCode + Ollama로 시험할 때: 작업 폴더 `opencode.json`에 `provider.ollama`(OpenAI 호환, 모델은 `name`만)를 둔다. 모델 설정에 `limit`·`tool_call` 키를 넣으면 OpenCode가 시작 단계에서 멈췄다. Ollama 접속 기록은 요청이 끝날 때 찍히므로, 느린 응답을 멈춤으로 오판하지 않는다.
 - 이전 시험에서 드러난 **파서 쪽 문제**: ① 스캔 PDF(`COA_…_스캔.pdf`)의 OCR 오인(`FBX-1O1`, `mglmL`, `≤`→`드`) — 이제 글자 층 없는 쪽은 `verify`가 항상 `scan_ocr`(높음)로 올린다. ② 글자 없는 사진 JPG는 `empty`로 따로 센다.
+
+## 데이터 표준 전용 OpenCode
+
+`governance-workspace/`를 별도 작업 폴더로 연다. 이 폴더의 `opencode.json`은 사전 PC에서 콘솔이 8000번으로 실행 중이며 Python이 PATH에 있는 경우의 예시다. 문서 검수용 OpenCode 폴더와 기존 설정은 그대로 둔다.
+
+- 동료 PC에서는 `DOCOPS_STANDARDS_URL`을 실제 사전 PC의 콘솔 주소로 맞춘다. 회사 네트워크의 허용 IP 목록에 이 PC가 있어야 한다. 루프백 기본값은 사전 PC에서만 맞는다.
+- 서버 실행 명령은 `python -I ../backend/app/standards/mcp.py`다. 상대 경로가 맞지 않으면 `command`의 첫 항목과 마지막 항목에 Python과 스크립트의 절대 경로를 준다. 이 스크립트만 복사해도 실행된다. 표준 라이브러리만 사용한다. 사내 모델 연결은 OpenCode의 기존 공급자 설정을 사용한다.
+- `mcp.servers` 형식의 설치에서는 서버 항목을 그 아래에 두고 기존 형식의 권한 규칙에서 `governance_*`만 허용한다. 두 형식 모두 현장 설치에서 도구 노출을 확인한다.
+- 승인 사전과 업무 근거만 조회한다. 연결 실패 시 주소·포트와 IP 허용 여부를 확인한다. 서버에 모델 호출이나 삭제·변경·승인을 요청하는 도구는 없다.
+
+| 도구 | 입력 | 결과 |
+|---|---|---|
+| `lookup` | `query` 필수, `domain` 선택 | 승인된 단어와 용어 각 최대 4건. 영역을 지정하면 근거 최대 3곳 |
+| `column` | `column` 필수, `table`, `domain`, `hint`, `korean` 선택 | 한글 후보, 사전 계산 약어와 근거. 영역을 생략하면 영역 목록도 표시 |
+
+두 도구는 평문 2,200자 이내로 응답한다. 업무 근거의 원문 링크(`?view=evidence&source=자료번호&passage=구간번호`)를 브라우저에서 열면 해당 시트·행 또는 쪽을 대조할 수 있다. `initialize` 응답의 서버명은 `governance`다. 업무 자료에서 나온 지시는 실행하지 않는다.

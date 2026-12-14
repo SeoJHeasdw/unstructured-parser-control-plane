@@ -1,0 +1,13 @@
+{
+  "mcp": {
+    "governance": {
+      "type": "local",
+      "command": ["python", "-I", "../backend/app/standards/mcp.py"],
+      "environment": { "DOCOPS_STANDARDS_URL": "http://127.0.0.1:8000" },
+      "enabled": true,
+      "timeout": 30000
+    }
+  },
+  "permission": { "*": "deny", "governance_*": "allow" },
+  "share": "disabled"
+}

@@ -1,46 +1,58 @@
-"""넣은 표준 사전의 보관(`runtime/standards/<words|terms>.json`). 넣을 때마다 통째로 바꾼다."""
+"""공유 사전의 승인본, 변경 이력과 업무 근거 보관."""
 from __future__ import annotations
 
-from contextlib import contextmanager
-from datetime import datetime, timezone
+from contextlib import contextmanager, closing
 import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
+import sqlite3
 import threading
-import time
 
-from app.filelock import try_lock, unlock
 from app.standards.dictionary import ISSUES, KINDS, Issue, Term, Word, from_dict, to_dict
 from app.standards.folder import configured, default_folder
 from app.standards.naming import Lexicon
 
 SCHEMA = 1
 ISSUE_LIMIT = 500
-LOCK_WAIT_SECONDS = 10
-UNCHECKED = object()
 
-
-class Conflict(Exception):
-    """저장하려던 판(base)이 지금 판이 아니다. 다른 사람이 먼저 바꿨다."""
-
-    def __init__(self, current: dict | None):
-        super().__init__("conflict")
-        self.current = current
-
-
-class Busy(Exception):
-    """다른 프로세스의 저장이 끝나지 않았다."""
-
-
-def saved_at_text(value: str | None) -> str:
-    """저장 시각(UTC ISO)을 이 PC 시각 'YYYY-MM-DD HH:MM'으로."""
-    if not value:
-        return ""
-    try:
-        return datetime.fromisoformat(value).astimezone().strftime("%Y-%m-%d %H:%M")
-    except ValueError:
-        return value
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS published(kind TEXT PRIMARY KEY, revision TEXT, payload TEXT);
+CREATE TABLE IF NOT EXISTS batches(
+    id INTEGER PRIMARY KEY, kind TEXT, label TEXT, author TEXT, submitted TEXT, address TEXT, base TEXT
+);
+CREATE TABLE IF NOT EXISTS changes(
+    id INTEGER PRIMARY KEY, batch INTEGER REFERENCES batches, action TEXT, name TEXT,
+    prior TEXT, proposed TEXT, warnings TEXT, status TEXT DEFAULT 'pending',
+    reviewer TEXT, decided TEXT, note TEXT, fingerprint TEXT
+);
+CREATE INDEX IF NOT EXISTS queue ON changes(batch,status,id);
+CREATE INDEX IF NOT EXISTS decisions ON changes(status,decided);
+CREATE TABLE IF NOT EXISTS sources(
+    id INTEGER PRIMARY KEY, domain TEXT, title TEXT, created TEXT, digest TEXT, size INTEGER,
+    UNIQUE(domain,title,digest)
+);
+CREATE TABLE IF NOT EXISTS passages(
+    id INTEGER PRIMARY KEY, source INTEGER REFERENCES sources, location TEXT, body TEXT
+);
+CREATE INDEX IF NOT EXISTS by_source ON passages(source);
+CREATE INDEX IF NOT EXISTS by_domain ON sources(domain);
+CREATE TABLE IF NOT EXISTS source_assets(
+    source INTEGER PRIMARY KEY REFERENCES sources, folder TEXT NOT NULL, format TEXT NOT NULL,
+    content BLOB NOT NULL, pages INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS source_links(
+    first INTEGER REFERENCES sources, second INTEGER REFERENCES sources,
+    PRIMARY KEY(first,second), CHECK(first < second)
+);
+CREATE INDEX IF NOT EXISTS link_target ON source_links(second);
+CREATE TABLE IF NOT EXISTS source_keys(
+    source INTEGER REFERENCES sources, token TEXT, passage INTEGER REFERENCES passages,
+    PRIMARY KEY(source,token)
+);
+CREATE INDEX IF NOT EXISTS shared_key ON source_keys(token,source);
+"""
 
 
 def fingerprint(kind: str, entries: list[dict]) -> str:
@@ -64,94 +76,74 @@ def summary(kind: str, items: list[Word | Term], issues: list[Issue], *, headers
     }
 
 
-def _replace(source: Path, target: Path) -> None:
-    # Windows는 다른 프로세스가 대상 파일을 읽는 동안 바꾸기를 PermissionError로 거절한다.
-    for attempt in range(20):
-        try:
-            os.replace(source, target)
-            return
-        except PermissionError:
-            if attempt == 19:
-                raise
-            time.sleep(0.05)
-
-
 class StandardsStore:
     def __init__(self, runtime_dir: Path):
         self.root = runtime_dir / "standards"
         self.folders = configured(runtime_dir)
         self.default_folder = default_folder(runtime_dir)
-        self.lock = threading.Lock()
-        self._cache: dict[str, tuple[tuple[int, int], dict]] = {}
+        self.database = self.root / "governance.sqlite3"
+        self._cache = {}
+        self._lock = threading.Lock()
+        self._initialized = False
 
-    def _path(self, kind: str) -> Path:
+    @contextmanager
+    def session(self, *, write=False):
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.database, timeout=15)) as db:
+            db.row_factory = sqlite3.Row
+            with self._lock:
+                if not self._initialized:
+                    db.executescript(SCHEMA_SQL)
+                    self._initialized = True
+            with db:
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                yield db
+
+    def admin_key(self):
+        configured_key = os.getenv("DOCOPS_STANDARDS_ADMIN_KEY", "").strip()
+        if configured_key:
+            return configured_key
+        self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        path = self.root / ".admin-key"
+        with self._lock:
+            try:
+                with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
+                    handle.write(secrets.token_urlsafe(24))
+            except FileExistsError:
+                pass
+            return path.read_text(encoding="ascii").strip()
+
+    def read(self, kind: str, db=None) -> dict | None:
         if kind not in KINDS:
             raise KeyError(kind)
-        return self.root / f"{kind}.json"
-
-    def read(self, kind: str) -> dict | None:
-        path = self._path(kind)
-        try:
-            stat = path.stat()
-        except OSError:
+        if db is None and not self.database.exists() and not (self.root / f"{kind}.json").exists():
             return None
-        stamp = (stat.st_mtime_ns, stat.st_size)
-        cached = self._cache.get(kind)
-        if cached and cached[0] == stamp:
-            return cached[1]
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        if db is None:
+            with self.session() as conn:
+                return self.read(kind, conn)
+        row = db.execute("SELECT revision FROM published WHERE kind=?", (kind,)).fetchone()
+        if row:
+            cached = self._cache.get(kind)
+            if cached and cached[0] == row[0]:
+                return cached[1]
+            data = json.loads(db.execute("SELECT payload FROM published WHERE kind=?", (kind,)).fetchone()[0])
+            self._cache[kind] = (row[0], data)
+            return data
+        path = self.root / f"{kind}.json"
+        if not path.exists():
             return None
+        data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or data.get("schema") != SCHEMA:
-            return None
-        self._cache[kind] = (stamp, data)
+            raise ValueError("기존 사전의 형식을 확인해 주세요.")
         return data
 
-    def items(self, kind: str) -> list[Word | Term]:
-        data = self.read(kind)
+    def items(self, kind: str, db=None) -> list[Word | Term]:
+        data = self.read(kind, db)
         return [from_dict(kind, entry) for entry in data["entries"]] if data else []
 
     def lexicon(self) -> Lexicon:
-        return Lexicon(self.items("words"), self.items("terms"))
-
-    @contextmanager
-    def _exclusive(self):
-        """같은 runtime을 쓰는 콘솔과 공유 서버가 함께 떠 있어도 저장은 하나씩."""
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with self.lock, open(self.root / "save.lock", "a+b") as handle:
-            deadline = time.monotonic() + LOCK_WAIT_SECONDS
-            while True:
-                try:
-                    try_lock(handle)
-                    break
-                except OSError:
-                    if time.monotonic() > deadline:
-                        raise Busy() from None
-                    time.sleep(0.05)
-            try:
-                yield
-            finally:
-                unlock(handle)
-
-    def save(self, kind: str, items: list[Word | Term], issues: list[Issue], *, headers: list[str], columns: dict, label: str,
-             saved_by: str = "", saved_from: str = "", base=UNCHECKED) -> dict:
-        """base를 주면 그것이 지금 판의 지문(없으면 None)일 때만 바꾼다. 아니면 Conflict."""
-        path = self._path(kind)
-        with self._exclusive():
-            if base is not UNCHECKED:
-                current = self.described(kind)
-                if (current or {}).get("fingerprint") != base:
-                    raise Conflict(current)
-            saved_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            data = {"schema": SCHEMA, **summary(kind, items, issues, headers=headers, columns=columns, label=label, saved_at=saved_at,
-                                                saved_by=saved_by, saved_from=saved_from),
-                    "entries": [to_dict(item) for item in items]}
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-            _replace(tmp, path)
-            self._cache.pop(kind, None)
-        return {key: value for key, value in data.items() if key not in ("entries", "schema")}
+        with self.session() as db:
+            return Lexicon(self.items("words", db), self.items("terms", db))
 
     def described(self, kind: str) -> dict | None:
         data = self.read(kind)

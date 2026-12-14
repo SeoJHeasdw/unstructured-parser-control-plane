@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app.config import Settings
-from app.standards.dictionary import WORD_FIELDS, build_words
+from app.standards.dictionary import WORD_FIELDS, Term, build_words
 from app.standards.naming import Lexicon
 from app.standards.table import read_pasted
 from app.standards.term_check import CHECK_FIELDS, check, sheet
@@ -89,6 +89,41 @@ def test_an_abbreviation_used_by_two_different_terms_is_flagged_on_both():
     assert rows[0]["notes"] == ["약어 CUST_NO가 3줄과 같음"]
 
 
+REGISTERED = [Term("고객번호", "CUST_NO", id="T1"), Term("계약 일자", "CTRT_DT", id="T2")]
+
+
+def check_registered(*rows: str) -> list[dict]:
+    words = build_words(read_pasted(WORDS, WORD_FIELDS))[0]
+    return check(read_pasted(term_sheet(*rows), CHECK_FIELDS), Lexicon(words, REGISTERED))
+
+
+def test_a_requested_term_that_is_already_registered_is_flagged():
+    rows = check_registered(
+        "R1\t고객 번호\t\t\t\t\tCUST_NO\t\t\t\t\t",
+        "R2\t계약 날짜\t\t\t\t\t\t\t\t\t\t",
+        "\t계약 일자\t\t\t\t\tCTRT_DT\t\t\t\t\t",
+    )
+    assert rows[0]["codes"] == ["registered_name"] and rows[0]["status"] == "warn"
+    assert rows[0]["notes"] == ["승인된 용어 사전에 있음: 고객번호 (약어 CUST_NO)"]
+    assert "registered_name" in rows[1]["codes"] and "registered_name" in rows[2]["codes"]
+    assert not any("registered_abbr" in row["codes"] for row in rows)
+
+
+def test_an_abbreviation_owned_by_another_registered_term_is_flagged():
+    rows = check_registered(
+        "R1\t고객 일자\t\t\t\t\tCUST_NO\t\t\t\t\t",
+        "R2\t계약 번호\t\t\t\t\tCTRT_NO\t\t\t\t\t",
+    )
+    assert rows[0]["codes"] == ["abbr_differs", "registered_abbr"]
+    assert rows[0]["notes"][-1] == "약어 CUST_NO는 승인된 용어 고객번호가 씀"
+    assert rows[1]["codes"] == []
+
+
+def test_checking_the_registered_dictionary_sheet_again_does_not_flag_itself():
+    rows = check_registered("T1\t고객 번호\t\t\t\t\tCUST_NO\t\t\t\t\t", "T2\t계약 일자\t\t\t\t\tCTRT_DT\t\t\t\t\t")
+    assert [row["codes"] for row in rows] == [[], []]
+
+
 def test_only_blank_cells_are_filled_and_what_was_given_stays():
     _, rows = run(term_sheet(
         "1\t계약 일자\t계약+일자\t3\t\t\tCTRT_DT\t\t\t\tW99\t",
@@ -142,10 +177,10 @@ def client(tmp_path):
         yield instance
 
 
-def test_api_checks_a_pasted_term_sheet_and_returns_the_filled_workbook(client):
+def test_api_checks_a_pasted_term_sheet_and_returns_the_filled_workbook(publish_standard, client):
     text = term_sheet("1\t고객 등급\t고객+등급\t2\t\t\tCUST_GRD\t\t\t\t\t", "2\t계약번호\t\t\t\t\t\t\t\t\t\t")
     assert client.post("/api/standards/terms/check", json={"text": text}).status_code == 409
-    assert client.put("/api/standards/dictionary/words", json={"text": WORDS}).status_code == 200
+    publish_standard(client, "words", WORDS)
     result = client.post("/api/standards/terms/check", json={"text": text}).json()
     assert result["columns"]["word_definitions"] == 11 and [row["status"] for row in result["rows"]] == ["person", "warn"]
     assert result["counts"]["filled"] == 1 and [item["text"] for item in result["new_words"]] == ["등급"]

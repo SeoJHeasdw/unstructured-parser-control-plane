@@ -1,4 +1,4 @@
-"""용어 사전 점검: 용어마다 단어 조합을 단어 사전과 맞춰 보고, 빈 칸(단어 조합·단어 수·구성 단어 ID·구성 단어 정의)을 채운다.
+"""용어 사전 점검: 용어마다 단어 조합을 단어 사전과, 이름·약어를 승인된 용어 사전과 맞춰 보고, 빈 칸(단어 조합·단어 수·구성 단어 ID·구성 단어 정의)을 채운다.
 
 붙여 넣은 칸의 값은 바꾸지 않는다. 단어 사전과 다른 값은 점검 내용으로만 알린다.
 """
@@ -23,7 +23,7 @@ COMBO = re.compile(r"\s*[+＋]\s*")
 NUMBER = re.compile(r"0|[1-9][0-9]{0,14}")
 
 NEEDS_PERSON = ("missing_name", "unknown_word", "combo_mismatch", "ambiguous", "no_abbr")
-WARNINGS = ("abbr_differs", "length_differs", "english_differs", "missing_abbr", "forbidden", "duplicate_name", "duplicate_abbr", "too_long")
+WARNINGS = ("abbr_differs", "length_differs", "english_differs", "missing_abbr", "forbidden", "duplicate_name", "duplicate_abbr", "registered_name", "registered_abbr", "too_long")
 CODES = {
     "missing_name": "용어가 빈 줄",
     "unknown_word": "단어 사전에 없는 단어",
@@ -37,6 +37,8 @@ CODES = {
     "forbidden": "금칙어를 씀",
     "duplicate_name": "같은 용어가 다시 나옴",
     "duplicate_abbr": "다른 용어와 약어가 같음",
+    "registered_name": "이미 등록된 용어",
+    "registered_abbr": "약어가 기존 용어와 겹침",
     "too_long": "약어 길이 한도 넘음",
     "synonym": "이음동의어를 씀",
     "split": "단어 조합 한 칸을 여러 단어로 나눔",
@@ -89,7 +91,7 @@ def _plain(text: str) -> str:
 def check_one(pasted: Pasted, line: int, cells: list[str], lexicon: Lexicon, max_length: int = DEFAULT_MAX_LENGTH) -> dict:
     cell = lambda key: pasted.cell(cells, key)
     name, combo = cell("name"), cell("words")
-    row: dict = {"line": line, "name": name, "standard_name": "", "words_given": combo, "pieces": [], "words": "", "length_given": cell("length"), "length": 0,
+    row: dict = {"line": line, "id": cell("id"), "name": name, "standard_name": "", "words_given": combo, "pieces": [], "words": "", "length_given": cell("length"), "length": 0,
                  "abbr_given": cell("abbr").upper(), "abbr": "", "abbr_diff": [], "english_given": cell("english"), "english": "",
                  "word_ids": "", "word_definitions": "", "fill": {}, "codes": [], "notes": []}
     if not any(value.strip() for value in cells):
@@ -194,6 +196,23 @@ def mark_duplicates(rows: list[dict]) -> None:
             rows[index]["notes"].append(f"약어 {abbr}가 {', '.join(map(str, others[:10]))}{' …' if len(others) > 10 else ''}줄과 같음")
 
 
+def mark_registered(rows: list[dict], lexicon: Lexicon) -> None:
+    """승인된 용어 사전에 이미 있는 용어와, 다른 용어가 쓰는 약어. 용어 ID와 이름이 둘 다 같으면 사전 시트를 다시 점검하는 자기 줄이다."""
+    for row in rows:
+        if not row.get("standard_name"):
+            continue
+        keys = (name_key(row["name"]), row["standard_name"])
+        found = next((lexicon.terms_by_name[key] for key in keys if key in lexicon.terms_by_name), None)
+        if found and not (row["id"] and found.id == row["id"] and name_key(found.name) in keys):
+            row["codes"].append("registered_name")
+            row["notes"].append(f"승인된 용어 사전에 있음: {found.name}" + (f" (약어 {found.abbr})" if found.abbr else ""))
+        abbr = row["abbr_given"] or row["abbr"]
+        others = [term.name for term in lexicon.terms_by_abbr.get(abbr, ()) if name_key(term.name) not in keys]
+        if others:
+            row["codes"].append("registered_abbr")
+            row["notes"].append(f"약어 {abbr}는 승인된 용어 {', '.join(others[:5])}{' …' if len(others) > 5 else ''}가 씀")
+
+
 def status(row: dict) -> str:
     if "empty" in row["codes"]:
         return "empty"
@@ -207,6 +226,7 @@ def status(row: dict) -> str:
 def check(pasted: Pasted, lexicon: Lexicon, max_length: int = DEFAULT_MAX_LENGTH) -> list[dict]:
     rows = [check_one(pasted, line, cells, lexicon, max_length) for line, cells in pasted.rows]
     mark_duplicates(rows)
+    mark_registered(rows, lexicon)
     for row in rows:
         row["status"] = status(row)
     return rows

@@ -36,7 +36,12 @@
 | `GET /api/search?q=&limit=` (2026-12-11) | 저장 청크의 키워드 검색(§14). `{query, marks, terms, engine: fts5\|scan, results:[{doc_id, name, seq, format, index, line, regions, run_id, is_stale, chunk, score, exact, exact_total, matched, same:[{doc_id, name, seq, format, index, line, regions, run_id, same_file}]}]}`. `chunk`은 저장 청크 모양에 걸린 검수 지점(`qc`·`flags`)을 읽을 때 붙인 것. `limit` 1~50(기본 10) | `200` | `400` 빈 질문, `422` `limit` 범위 밖 |
 | `GET /api/standards/dictionary` (2026-12-14) | 넣은 표준 사전 요약 `{words, terms, fields, labels, issue_labels}`. 사전마다 `{kind, label, saved_at, saved_by, saved_from, count, fingerprint, headers, columns, issue_counts, issue_labels, issues}` 또는 `null`(§15) | `200` | 없음 |
 | `GET /api/standards/dictionary/{kind}/entries?q=&offset=&limit=` (2026-12-14) | `kind`는 `words`·`terms`. `{total, matched, entries}`. `q`는 낱말마다 이름·약어·영문명 등에 모두 들어 있어야 맞는다 | `200` | `404` 모르는 사전 |
-| `POST /api/standards/dictionary/{kind}/preview`, `PUT /api/standards/dictionary/{kind}` (2026-12-14) | `{text, has_header?, columns?, label?}`. 붙여 넣은 표를 읽어 본다(저장 없음) / 지금 사전을 통째로 바꾼다. `PUT`은 `saved_by?`(40자까지)와 `base?`(화면이 읽은 판의 `fingerprint`, 사전이 없었으면 `null`)를 더 받는다. `base`를 주면 지금 판과 같을 때만 저장한다 | `200` 요약(미리 보기는 `headers, has_header, columns, fields, sample` 더함) | `404` 모르는 사전, `409` 다른 사람이 먼저 바꿈(`base`가 지금 판이 아님, 메시지에 지금 판·저장한 사람·시각), `422` 빈 표·없는 열·항목 없음·크기 초과, `503` 다른 저장이 10초 넘게 끝나지 않음 |
+| `POST /api/standards/dictionary/{kind}/preview` | 표와 선택한 열을 점검 | `200` 요약과 앞 20개 | `422` 잘못된 표 |
+| `POST /api/standards/dictionary/{kind}/proposals` | 변경 요청. 직접 저장 PUT 제거 | `200` batch, count, counts | `409` 판 충돌, `422` 변경 없음 등 |
+| `GET /api/standards/batches`, `GET /api/standards/changes` | 대기 묶음, 후보 및 이력 | `200` | `422` 잘못된 필터 |
+| `POST /api/standards/review` | 관리자 승인·반려 | `200` count, fingerprint | `403` 키 불일치, `409` 동시 변경 |
+| `GET /api/standards/sources`, `POST /api/standards/sources/file`, `POST /api/standards/sources/note`, `GET /api/standards/evidence` | 자료 목록과 연결 여부, 파일·메모 등록, 업무 영역 검색 | `200` | `415` 본문 형식, `422` 자료 오류 |
+| `POST /api/standards/columns`, `POST /api/standards/advice`, `POST /api/standards/definition` | 컬럼 표, 후보와 근거, 정의 제안 | `200` | `409` 모델 미연결, `422` 자료·인용 오류, `502` 모델 호출 오류 |
 | `POST /api/standards/abbreviate` (2026-12-14) | `{text, has_header?, columns?, max_length?(1~128, 기본 30), source?: paste\|terms}`. 한글명마다 단어 분해와 영문 약어. `terms`면 저장한 용어 사전 전체 | `200` `{headers, has_header, columns, fields, rows, counts, new_words, max_length, code_labels, needs_person, warnings, dictionary}` | `409` 단어 사전 없음(또는 `terms`인데 용어 사전 없음), `422` 표 오류 |
 | `POST /api/standards/xlsx` (2026-12-14) | `{filename?, sheets:[{name, headers, rows}]}`(시트 1~10개, 행 합계 20만까지). 화면이 만든 표를 xlsx로 돌려준다. 저장하지 않는다 | `200` xlsx(`Content-Disposition`의 `filename*`) | `422` 시트 없음·행 초과 |
 | `GET /api/standards/dictionary/{kind}/xlsx` (2026-12-14) | 저장한 사전 전체(줄·이름·약어 등)와 사전 자체 점검 시트 | `200` xlsx | `404` 모르는 사전·저장한 사전 없음 |
@@ -602,12 +607,13 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 ## 15. 데이터 표준 (2026-12-14)
 
-거버넌스팀이 쓰는 따로 가는 구역이다([결정](DECISIONS.md) §2.8). 외부 호출 없이 넣은 사전의 규칙으로만 계산한다. 코드는 `backend/app/standards/`, 시험은 `tests/test_standards.py`·`frontend/src/__tests__/standards.test.tsx`.
+거버넌스팀이 쓰는 따로 가는 구역이다([결정](DECISIONS.md) §2.8). 명명 규칙은 승인된 사전으로 계산하고 한글명과 정의 제안에만 생성 모델을 쓴다. 코드는 `backend/app/standards/`, 시험은 `tests/test_standards.py`·`frontend/src/__tests__/standards.test.tsx`.
 
 ### 저장
 
-- `runtime/standards/words.json`, `terms.json`(`schema: 1`). 요약 필드와 `entries`를 둔다. 넣을 때마다 통째로 바꾸고 이전 판은 남기지 않는다. `reset`은 지우지 않는다.
-- `saved_by`는 화면에서 적은 저장하는 사람(로그인 아님), `saved_from`은 요청을 보낸 주소다. 쓰기는 `runtime/standards/save.lock`을 잡고 하나씩 한다(같은 망의 여러 PC가 함께 저장해도). 판 확인(`base`)은 이 잠금 안에서 한다.
+- `runtime/standards/governance.sqlite3`의 published는 승인본, batches와 changes는 요청과 처리 이력, sources와 passages는 등록 자료와 출처다. 기존 words.json과 terms.json은 해당 사전의 첫 승인 전까지 읽고 보존한다. reset은 이 폴더를 지우지 않는다.
+- 요청은 표와 `saved_by`, `base`(없으면 null), 선택 사항인 `label`, `mode`, `original`을 받는다. 기본 merge는 공백을 뺀 한글명 기준으로 빈 칸과 누락 항목을 보존한다. replace는 누락 항목을 삭제 후보로 만들고 이름 누락·중복 줄이 있으면 거절한다. add·edit·delete는 한 항목이며 edit·delete는 원래 이름을 지정한다. 업로드에서 ID와 도메인은 속성이고 식별 키가 아니다.
+- changes는 status=pending 또는 history, batch, q, action(add·edit·delete·warning), offset, limit(기본 50, 최대 500)으로 조회한다. review는 X-Standards-Key 헤더와 batch, ids 또는 all_pending(남은 건수), decision(approved·rejected), reviewer, note(반려 시 필수)를 받는다. SQLite 쓰기 트랜잭션에서 현재 대기 상태와 승인 대상의 기존 행을 재검사한다. 충돌 시 전체 선택을 롤백한다. 승인한 사람과 주소가 saved_by와 saved_from이다. 승인 키는 환경변수 또는 사전 PC의 .admin-key에서 읽는다.
 - `fingerprint`: 줄 번호와 빈 값을 뺀 항목 내용의 SHA-256 앞 12자리. 같은 사전을 넣은 PC끼리 같고, 읽는 열이 늘어도 그 열이 비어 있으면 같다.
 - `issues`는 앞 500건, `issue_counts`는 전체 건수다.
 
@@ -636,8 +642,8 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - **보내는 모양:** 화면은 파일을 브라우저에서 메모리로 읽은 뒤(`FileReader.readAsArrayBuffer`) 그 바이트를 본문 그대로 보낸다(`application/octet-stream`, 파일 이름은 주소의 `filename`, `api.readSheetFile`). 고객사 보안 프로그램이 브라우저의 multipart 파일 전송을 막고, 날 바이트 본문은 통과시켰다([결정](DECISIONS.md) §2.8). 서버는 본문을 읽는 동안 50MB를 넘으면 멈춘다. 화면은 실패를 단계로 나눠 알린다: 브라우저가 파일을 읽지 못함(보내기 전), 보냈는데 이 서버의 응답이 아님(HTTP 상태와 형식), 전송이 끊김(그때 `GET /api/standards/dictionary`로 서버가 켜져 있는지 따로 물어 '전송만 막힘'과 '서버에 연결 안 됨'을 가린다), 서버가 읽지 못함(서버의 `detail`).
 - `app/standards/sheet_file.py`가 표준 라이브러리로 읽는다(`--lite`에도 된다). 시트 순서·이름·숨김(`hidden`)을 그대로 돌려주고, `selected`는 글이 있는 첫 숨기지 않은 시트다. 화면은 사전·용어 점검에서 이름에 '단어'·'용어'가 든 시트를 먼저 고른다.
 - 줄은 Excel 행 번호와 맞춘다(중간 빈 행은 빈 줄, 끝의 빈 행·열은 뺀다). 공유 문자열·서식 있는 글(읽는 법 표시 `rPh`는 뺌)·inline 글·불리언·오류 값·수식의 저장된 결과를 쓰고, 수식은 계산하지 않는다. 숫자는 정수면 정수로, 아니면 15자리까지. 날짜 서식(기본 14~22·45~47, 사용자 서식의 y·d)인 칸은 `YYYY-MM-DD`(시각이 있으면 `HH:MM`까지), 1904 날짜 체계도 따른다.
-- 글은 TSV다(칸 안 줄바꿈·탭·큰따옴표는 큰따옴표로 감쌈). 이 글을 그대로 `preview`·`PUT`·`terms/check`·`abbreviate`·`interpret`의 `text`로 보낸다. CSV·TSV·TXT는 UTF-8(BOM)·CP949·UTF-16 순으로 풀어 그대로 돌려준다.
-- 거부: Excel 97-2003(.xls)·바이너리 통합문서(.xlsb)는 'xlsx로 다시 저장'을 안내한다. 확장자가 xlsx·xlsm인데 ZIP(`PK`)으로 시작하지 않으면 암호·문서 보안(DRM)일 수 있다고 알리고 앞 8바이트를 16진수로 보인다(어느 보안 제품인지 가리는 데 쓴다). DTD·엔티티 선언이 든 XML, 압축을 푼 XML 합계 300MB 초과, 글 2천만 자 초과.
+- 글은 TSV다(칸 안 줄바꿈·탭·큰따옴표는 큰따옴표로 감쌈). 이 글을 그대로 `preview`·`proposals`·`terms/check`·`abbreviate`·`interpret`의 `text`로 보낸다. CSV·TSV·TXT는 UTF-8(BOM)·CP949·UTF-16 순으로 풀어 그대로 돌려준다.
+- 거부: Excel 97-2003(.xls)·바이너리 통합문서(.xlsb)는 'xlsx로 다시 저장'을 안내한다. 확장자가 xlsx·xlsm인데 ZIP(`PK`)으로 시작하지 않으면 암호·문서 보안(DRM)일 수 있다고 알리고 앞 8바이트를 16진수로 보인다(어느 보안 제품인지 가리는 데 쓴다). DTD·엔티티 선언이 든 XML, 압축을 푼 XML 합계 300MB 초과, 글 2천만 자 초과. 시트의 값 범위는 10만 행·16,384열·500만 칸까지다.
 
 ### 가져올 폴더 (`folder`)
 
@@ -649,7 +655,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - 필드는 `terms` 필드에 `length` 단어 수(LEN), `word_ids` 구성 단어 ID, `word_definitions` 구성 단어 정의를 더한 것이다. 머리글이 `ID·용어·단어 조합·LEN·유형·영문명·약어·용어 설명·…·구성 단어 ID·구성 단어 정의`인 시트는 고르지 않아도 모두 맞는다. 다른 열(유형·발생 빈도 등)은 읽지 않고 결과 시트에 그대로 남긴다.
 - 단어: `단어 조합`이 있으면 `+`로 나눈 칸마다, 없으면 용어를 띄어쓰기마다 단어 사전으로 나눈다(영문 약어와 같은 나누기). 한 칸이 여러 단어면 나누고 `split`(안내)을 단다.
 - 행: `{line, name, standard_name, words_given, pieces, words, length_given, length, abbr_given, abbr, abbr_diff:[{word, given, expected}], english_given, english, word_ids, word_definitions, fill, codes, notes, status: ok|person|warn|empty}`. `abbr`·`english`는 단어 약어·영문명을 이은 값, `word_ids`는 단어 ID를 `+`로 이은 값(모든 단어에 ID가 있을 때), `word_definitions`는 `단어: 정의` 줄들이다. `notes`는 사람이 읽는 점검 내용이다.
-- `codes`: 사람 확인 `missing_name`·`unknown_word`·`combo_mismatch`(단어 조합을 이은 것이 용어와 다름)·`ambiguous`·`no_abbr`, 주의 `abbr_differs`(약어 마디 수가 같으면 다른 마디를 `abbr_diff`로)·`length_differs`·`english_differs`(대소문자·띄어쓰기 무시)·`missing_abbr`(약어 열이 있는데 빈 칸)·`forbidden`·`duplicate_name`·`duplicate_abbr`·`too_long`, 안내 `synonym`·`split`. 중복은 이음동의어·금칙어를 표준단어로 바꾼 이름으로 비교한다.
+- `codes`: 사람 확인 `missing_name`·`unknown_word`·`combo_mismatch`(단어 조합을 이은 것이 용어와 다름)·`ambiguous`·`no_abbr`, 주의 `abbr_differs`(약어 마디 수가 같으면 다른 마디를 `abbr_diff`로)·`length_differs`·`english_differs`(대소문자·띄어쓰기 무시)·`registered_name`(승인된 용어 사전에 같은 이름. 이음동의어·금칙어를 바꾼 이름도 본다. 줄의 ID와 이름이 그 항목과 같으면 자기 줄이라 빼며, 사전 시트를 다시 점검할 때 그렇다)·`registered_abbr`(적은 약어, 비었으면 사전으로 만든 약어를 승인된 다른 용어가 씀)·`missing_abbr`(약어 열이 있는데 빈 칸)·`forbidden`·`duplicate_name`·`duplicate_abbr`·`too_long`, 안내 `synonym`·`split`. 중복은 이음동의어·금칙어를 표준단어로 바꾼 이름으로 비교한다.
 - 단어를 확정하지 못한 줄(사람 확인의 `unknown_word`·`ambiguous`·`combo_mismatch`)은 단어로 만든 약어·영문명·ID·정의를 비우고, 그 값과 비교하지 않으며, 채우지도 않는다.
 - `fill`: 단어를 확정한 줄에서 **비어 있는 칸만** 채울 값(`words`·`length`·`word_ids`·`word_definitions`). 붙여 넣은 값은 사전과 달라도 바꾸지 않고 `notes`에만 적는다. `counts.filled`는 채울 칸이 있는 줄 수다.
 - 결과 시트(`xlsx`): 붙여 넣은 시트의 열·줄 그대로(빈 줄 포함)에 `fill`을 넣고, 채울 열이 시트에 없으면 끝에 그 열을 더한다(채울 값이 하나도 없으면 더하지 않음). 그 뒤에 `점검 상태·점검 내용·사전으로 만든 약어·사전으로 만든 영문명`을 더한다. 앞자리 0이 없는 정수 칸은 숫자로, 나머지는 붙여 넣은 글 그대로 쓴다. 신규 단어 후보가 있으면 둘째 시트에 담는다.
@@ -667,10 +673,20 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
   - `DOCOPS_STANDARDS_ALLOW`(IP·CIDR, 쉼표·세미콜론·줄바꿈 구분)가 있고 그 안이 아니면 `403`. 비우면 모두 받는다. 잘못된 허용 목록이면 콘솔이 시작하지 않는다.
   - 경로는 `/`(GET·HEAD, 화면 빌드의 `standards.html`), `/assets/*`, `/api/standards`·`/api/standards/*`만 받고 나머지(`/api/live/*`·`/api/health`·`/docs`·`/index.html` 등)는 `404`. HTTP가 아닌 연결(웹소켓)은 `403`.
   - `GET`·`HEAD`·`OPTIONS`가 아닌 요청은 `Origin`이 없거나 요청의 `Host`와 같을 때만 받고 아니면 `403`. 본문은 `max_upload_bytes`까지이고 넘으면 `413`.
-- 로그인·권한이 아니다. 같은 망에서 허용된 누구나 사전을 바꿀 수 있다. `run --standards`(따로 띄우던 표준 서버)는 없어졌고 안내를 내고 멈춘다.
+- 로그인·권한이 아니다. 허용된 누구나 자료를 읽고 등록하거나 사전 변경을 요청할 수 있다. 사전 반영은 관리자 키가 필요하다. `run --standards`(따로 띄우던 표준 서버)는 없어졌고 안내를 내고 멈춘다.
 
 ### Excel 내려받기
 
 - `app/standards/xlsx.py`가 표준 라이브러리로 쓴다. 칸은 inline 글 또는 정수다(수식 없음). 첫 행은 굵은 머리글이고 틀 고정과 필터를 건다. 열 너비는 글자 폭(한글 2)으로 잡고 60에서 자른다. 한 칸은 32,767자까지, XML에 쓸 수 없는 제어 글자는 뺀다. 시트 이름은 금지 글자를 빼고 31자로 자르며 겹치면 ` (2)`를 붙인다.
 - 화면의 결과 시트는 빈 줄을 '빈 줄'로 남겨 붙여 넣은 줄과 1:1이다. 열: 약어 결과 `줄·한글명·표준 한글명·영문 약어·길이·기존 약어·기존 약어 출처·단어 분해·상태`, 신규 단어 후보 `사전에 없는 말·나온 줄 수·예시 한글명·나온 줄`, 한글 후보 `줄·컬럼명·한글 후보·표준 용어·용어 영문약어명·도메인·상태·근거`.
 
+
+### 업무 자료와 컬럼 설계
+
+- `sources/file?filename=…&domain=…`은 50MB까지 바이트 본문으로 받는다. PDF는 pypdfium2가 설치되어 있으면 별도 프로세스에서 글자 층만 읽는다. 2천 쪽, 40초 한도다. XLSX·XLSM·CSV·TSV는 시트와 행, TXT·MD는 줄을 남긴다. 한 파일의 추출문은 500만 자까지다. `sources/note`는 domain, title, text를 받는다. 파일·메모 모두 선택 필드 `folder`를 받는다. 슬래시로 나눈 상대 폴더를 12단계까지 허용한다. 이름당 100자, 전체 500자까지다. 파일 요청은 쿼리, 메모 요청은 JSON이다. 업무 자료 화면은 `allow_scan=true`를 보내 글자가 없는 PDF도 원본 대조용으로 등록한다. 생략하면 글자가 없는 파일은 422다. OCR을 실행하지 않는다.
+- `GET sources`의 각 항목에는 `folder, format, pages, links`가 있다. 등록할 때 `governance.sqlite3`의 `source_assets`에 원본 바이트, 파일 형식, 폴더와 PDF 쪽 수를 저장한다. 영역·이름·폴더·형식·바이트가 같은 중복은 기존 ID를 돌려준다. 본문만 남은 과거 자료는 `excerpt`로 표시하고 같은 영역·이름·추출 내용의 파일을 최상위에 다시 올리면 기존 ID를 유지한다. 단순 검사·사전 입력용 `file`은 원본을 저장하지 않는다.
+- `GET sources/{id}/reader?passage=…`는 자료 정보와 보이는 시트의 셀 값 또는 텍스트 줄을 돌려준다. 인용 번호를 주면 해당 자료의 구간인지 검증하고 위치와 글을 함께 준다. `GET sources/{id}/pages/{page}`는 1부터 시작하는 PDF 쪽을 별도 프로세스에서 PNG로 그린다. `GET sources/{id}/original`은 첨부 파일 원본, 직접 쓴 메모는 UTF-8 텍스트다. 추출본에 원본이 없거나 자료·쪽을 찾지 못하면 404다.
+- `GET sources/{id}/links?focus=…`는 같은 영역의 다른 자료에 저장한 연결 여부와 공통 식별자·근거 번호를 붙인다. 영문 대문자로 시작해 대문자·숫자·밑줄로 이뤄진 4~80자 코드 중 일반 자료형 등을 제외하고 앞 2만 개 안팎의 첫 구간을 색인한다. 일치 결과 상위 5천 건에서 상대 문서당 최대 6개를 보인다. `focus`는 우선 표시할 코드다. `POST sources/{id}/links`로 `{target, enabled}`를 보내면 양방향 연결을 저장하거나 해제한다. 같은 자료 또는 다른 영역은 422다. 연결 해제는 원본과 검색 결과에 영향을 주지 않는다.
+- `evidence?domain=…&q=…&source=…`는 같은 영역에서 검색어가 들어 있는 글을 최대 20개 반환한다. 자료 번호를 지정하면 해당 자료로 좁힌다. 검색어가 없으면 선택한 자료의 앞부분을 본다. 업무 영역은 접근 권한이나 용어의 데이터 도메인이 아니다.
+- `columns`는 원천 컬럼 목록 또는 samples=true인 조회 결과 표를 받는다. 후자는 첫 행이 컬럼명이며 처음 100행의 서로 다른 값 최대 5개를 보여 준다. 표본과 편집 중인 매핑은 저장하지 않는다.
+- `advice`는 column, table, datatype, domain, korean, hint로 후보와 근거를 찾는다. generate=true일 때만 sample과 근거를 모델에 보낸다. `definition`은 domain, name, abbr로 정의를 제안한다. 두 경로 모두 모델에 보낸 최대 6개 구간 중 실제 ID와 일치하는 인용문을 검사한다. 사전과 이력은 바꾸지 않는다. 생성 모델은 사전 PC의 첫 번째 설정 완료 연결이다.

@@ -1,9 +1,12 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { DragEvent as ReactDragEvent, ReactNode } from 'react';
 import { BookA, ClipboardCopy, FileSpreadsheet, FolderOpen, LoaderCircle, RefreshCw } from 'lucide-react';
+import EntryEditor from './EntryEditor';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
-import { getDictionary, getFolderFiles, readFolderFile, readSheetFile, savedAt } from './api';
+import { readSource } from './governance';
+import type { Source } from './governance';
+import { toTsv, getDictionary, getFolderFiles, readFolderFile, readSheetFile, savedAt } from './api';
 import type { Columns, DictionaryState, FolderListing, Kind, NewWord, Piece, Shape, SheetFile } from './api';
 
 export type ShapeChoice = { has_header: boolean | null; columns: Columns | null };
@@ -137,11 +140,11 @@ function FolderPicker({ disabled, onPick }: { disabled?: boolean; onPick: (folde
   </div>;
 }
 
-export function PasteBox({ label, hint, value, onChange, placeholder, shape, disabled, onShape, start = 'paste', prefer, incoming }: {
+export function PasteBox({ label, hint, value, onChange, placeholder, shape, disabled, onShape, start = 'paste', prefer, incoming, materials }: {
   label: string; hint?: ReactNode; value: string; onChange: (text: string) => void; placeholder: string;
   shape?: Shape | null; disabled?: boolean; onShape: (choice: ShapeChoice) => void; start?: 'file' | 'paste'; prefer?: string;
   /** 화면의 다른 곳에 끌어 놓은 파일. 바뀔 때마다 읽는다. */
-  incoming?: Incoming;
+  incoming?: Incoming; materials?: Source[];
 }) {
   const id = useId();
   const [mode, setMode] = useState<'file' | 'paste' | 'folder'>(start);
@@ -199,6 +202,19 @@ export function PasteBox({ label, hint, value, onChange, placeholder, shape, dis
       <span className="std-paste-label">{label}</span>
       <span>{lines ? `${lines.toLocaleString()}줄` : '비어 있음'}</span>
     </div>
+    {!file && !!materials?.length && <label className="std-select gov-source-picker">업무 자료에서 가져오기
+      <select disabled={reading || disabled} value="" onChange={event => {
+        const source = Number(event.target.value);
+        if (source) read(async () => {
+          const doc = await readSource({source});
+          const sheets = doc.sheets.map(s => ({name:s.name,hidden:false,lines:s.rows.length,text:toTsv(s.rows)}));
+          return {filename:doc.item.title,sheets,selected:Math.max(0,sheets.findIndex(item => item.text.trim()))};
+        });
+      }}>
+        <option value="">등록된 표 선택</option>
+        {materials.map(item => <option key={item.id} value={item.id}>{[item.folder,item.title].filter(Boolean).join('/')} · #{item.id}</option>)}
+      </select>
+    </label>}
     {file && sheet ? <div className="std-file">
       <FileSpreadsheet size={18} aria-hidden="true" />
       <b>{file.data.filename}</b>
@@ -309,8 +325,10 @@ export function newWordRows(words: NewWord[]): (string | number)[][] {
 }
 
 /** 단어 사전에 없는 말. 사전에 없는 말이 이어지면 경계를 알 수 없어 한 후보다. */
-export function NewWords({ words, example, onCopy, onDownload }: { words: NewWord[]; example: string; onCopy: () => void; onDownload: () => void }) {
+export function NewWords({ words, example, onCopy, onDownload, base }: { base: string | null; words: NewWord[]; example: string; onCopy: () => void; onDownload: () => void }) {
   const [all, setAll] = useState(false);
+  const [word, setWord] = useState('');
+  const [receipt, setReceipt] = useState('');
   const shown = all ? words : words.slice(0, 8);
   return <section className="panel std-newwords" aria-label="신규 단어 후보">
     <div className="std-newwords-head">
@@ -322,14 +340,18 @@ export function NewWords({ words, example, onCopy, onDownload }: { words: NewWor
       </div>
     </div>
     <div className="std-table-wrap"><table className="std-table is-compact">
-      <thead><tr>{newWordHeaders(example).map(header => <th key={header} scope="col">{header}</th>)}</tr></thead>
+      <thead><tr>{newWordHeaders(example).map(header => <th key={header} scope="col">{header}</th>)}<th scope="col">사전 요청</th></tr></thead>
       <tbody>{shown.map(word => <tr key={word.text}>
         <td><b className="std-unknown-word">{word.text}</b></td>
         <td className="std-line">{word.count.toLocaleString()}</td>
         <td className="std-wrap">{word.names.join(', ')}{word.count > word.names.length && <span className="std-blank"> 외</span>}</td>
         <td className="std-line">{word.lines.slice(0, 10).join(', ')}{word.count > 10 && ' …'}</td>
+        <td><button className="text-button" onClick={() => setWord(word.text)}>단어 추가 요청</button></td>
       </tr>)}</tbody>
     </table></div>
+    {receipt && <p className="gov-success" role="status">{receipt}</p>}
+    {word && <EntryEditor kind="words" edit={{mode:'add',base,entry:{name:word,line:1,abbr:''}}}
+      close={() => setWord('')} done={r => {setReceipt(word + ' · 후보 검토에 요청 #' + r.batch + '을 보냈습니다.');setWord('');}}/>}
     {words.length > 8 && <div className="std-more"><button type="button" className="button-secondary" aria-expanded={all} onClick={() => setAll(!all)}>
       {all ? '앞 8개만 보기' : `모두 보기 (${words.length.toLocaleString()})`}</button></div>}
   </section>;

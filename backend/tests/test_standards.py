@@ -201,14 +201,14 @@ def client(tmp_path):
         yield instance
 
 
-def test_api_previews_saves_and_uses_the_dictionary(client, tmp_path):
+def test_api_previews_saves_and_uses_the_dictionary(publish_standard, client, tmp_path):
     assert client.post("/api/standards/abbreviate", json={"text": "고객번호"}).status_code == 409
     preview = client.post("/api/standards/dictionary/words/preview", json={"text": WORDS}).json()
     assert preview["count"] == 14 and preview["has_header"] and preview["columns"]["abbr"] == 1 and len(preview["sample"]) == 14
     assert not (tmp_path / "standards").exists()
-    saved = client.put("/api/standards/dictionary/words", json={"text": WORDS, "label": "합성 판"}).json()
+    saved = publish_standard(client, "words", WORDS, "합성 판")
     assert saved["count"] == 14 and saved["fingerprint"] == preview["fingerprint"] and saved["label"] == "합성 판"
-    client.put("/api/standards/dictionary/terms", json={"text": TERMS})
+    publish_standard(client, "terms", TERMS)
     summary = client.get("/api/standards/dictionary").json()
     assert summary["words"]["fingerprint"] == saved["fingerprint"] and summary["terms"]["count"] == 2
     assert client.get("/api/standards/dictionary/words/entries", params={"q": "cust"}).json()["matched"] == 1
@@ -232,7 +232,7 @@ def test_api_previews_saves_and_uses_the_dictionary(client, tmp_path):
     assert client.get("/api/standards/dictionary/terms/xlsx").status_code == 200
     assert client.post("/api/standards/xlsx", json={"sheets": []}).status_code == 422
 
-    assert client.put("/api/standards/dictionary/words", json={"text": "단어명\n"}).status_code == 422
+    assert client.post("/api/standards/dictionary/words/proposals", json={"text": "단어명\n", "saved_by": "나", "base": saved["fingerprint"]}).status_code == 422
     assert client.post("/api/standards/abbreviate", json={"text": "가\t나", "columns": {"name": 9}}).status_code == 422
     assert client.get("/api/standards/dictionary/other/entries").status_code == 404
     assert client.get("/api/standards/dictionary").json()["words"]["count"] == 14

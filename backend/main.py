@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from app.config import Settings
+from app.llm import suggest_boundary
 from app.connection_store import ConnectionStore
 from app.middleware import LocalRequestGuard, RuntimeHeader
 from app.routers.agent import router as agent_router
@@ -40,6 +41,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.connection_store = store
     app.state.standards = StandardsStore(settings.runtime_dir)
+
+    def standards_chat():
+        conn = next((c for c in store.chat_connections(settings.models) if c.configured), None)
+        if conn:
+            return lambda prompt, data: suggest_boundary(conn, prompt, data, max_tokens=512)
+        return None
+
+    app.state.standards_chat = standards_chat
     app.add_middleware(LocalRequestGuard, max_upload_bytes=settings.max_upload_bytes)
     app.add_middleware(RuntimeHeader, runtime_id=settings.runtime_id)
     if settings.standards_share:  # 맨 바깥에 둔다.

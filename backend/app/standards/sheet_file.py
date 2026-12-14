@@ -181,6 +181,8 @@ def _sheet_rows(root: ET.Element, shared: list[str], dates: list[bool], epoch: d
         return []
     last = max((index for index, cells in rows.items() if cells), default=-1)
     width = max((max(cells) + 1 for cells in rows.values() if cells), default=0)
+    if last >= 100_000 or width > 16_384 or (last + 1) * width > 5_000_000:
+        raise SheetFileError("시트의 행·열 범위가 너무 넓습니다. 필요한 범위만 복사해 올려 주세요.")
     return [[rows.get(index, {}).get(column, "") for column in range(width)] for index in range(last + 1)]
 
 
