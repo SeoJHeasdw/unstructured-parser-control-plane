@@ -660,7 +660,7 @@ RESET_ITEMS = (
 )
 RESET_MARKERS = ("server.lock", "documents.sqlite3")
 TRASH_PREFIX = ".reset-"
-KEPT = ("모델 연결 설정(runtime/settings), .env, OpenCode 작업 폴더 설정, "
+KEPT = ("모델 연결 설정(runtime/settings), 데이터 표준 사전(runtime/standards), .env, OpenCode 작업 폴더 설정, "
         "설치(backend/.venv·화면 빌드·PDF 모델), 허용 폴더·samples 의 원래 파일")
 
 

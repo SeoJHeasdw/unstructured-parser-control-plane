@@ -13,6 +13,7 @@ export const RESET_REMOVED: [string, string][] = [
 ];
 const KEPT = [
   '모델 연결·파싱 설정과 .env',
+  '데이터 표준 사전',
   '허용 폴더·samples의 원래 파일',
   'OpenCode 작업 폴더 설정',
   '설치(.venv·화면 빌드·PDF 모델)',

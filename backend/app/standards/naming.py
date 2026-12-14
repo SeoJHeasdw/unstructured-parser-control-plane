@@ -1,0 +1,283 @@
+"""이름 규칙. 정방향: 한글명을 표준단어로 나눠 단어 영문약어를 잇는다. 역방향: 컬럼명을 약어로 나눠 한글 후보와 표준 용어를 찾는다.
+
+나누기는 사전에 없는 글자 수, 조각 수, 표준단어가 아닌 말(이음동의어·금칙어) 수 순으로 가장 작은 것을 고르고,
+같은 값이 여럿이면 모두 돌려 사람이 고르게 한다.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+from itertools import islice, product
+import re
+import unicodedata
+
+from app.standards.dictionary import Term, Word, name_key
+from app.standards.table import Field
+
+SEPARATOR = "_"
+# Oracle 12.1까지의 식별자 한도(30바이트). 12.2부터 128, PostgreSQL은 63.
+DEFAULT_MAX_LENGTH = 30
+MAX_OPTIONS = 8
+
+NEEDS_PERSON = ("unknown_word", "ambiguous", "no_abbr")
+WARNINGS = ("forbidden", "differs", "duplicate", "too_long")
+CODES = {
+    "unknown_word": "사전에 없는 단어",
+    "ambiguous": "나누는 방법이 여럿",
+    "no_abbr": "약어가 빈 단어",
+    "forbidden": "금칙어를 표준단어로 바꿈",
+    "differs": "기존 약어와 다름",
+    "duplicate": "다른 한글명과 약어가 같음",
+    "too_long": "길이 한도 넘음",
+    "synonym": "이음동의어를 표준단어로 바꿈",
+    "joined": "붙여 쓴 약어를 나눔",
+    "term_differs": "표준 용어의 약어와 다름",
+}
+
+
+NAME_FIELDS = (
+    Field("name", "한글명", ("표준용어명", "용어명", "한글명", "논리명", "속성명", "컬럼한글명", "한글컬럼명", "항목명", "단어명"), required=True),
+    Field("given", "기존 영문약어", ("용어영문약어명", "영문약어명", "영문약어", "컬럼명", "물리명", "영문컬럼명", "약어")),
+)
+COLUMN_FIELDS = (
+    Field("column", "컬럼명", ("컬럼명", "물리컬럼명", "물리명", "영문컬럼명", "columnname", "컬럼", "필드명", "영문약어명"), required=True),
+)
+
+
+@dataclass(frozen=True)
+class Piece:
+    text: str
+    kind: str
+    """word · synonym · forbidden · digits · unknown"""
+    word: Word | None = None
+
+    @property
+    def abbr(self) -> str:
+        return self.word.abbr if self.word else self.text if self.kind == "digits" else ""
+
+    def to_dict(self) -> dict:
+        return {"text": self.text, "kind": self.kind, "name": self.word.name if self.word else "", "abbr": self.abbr}
+
+
+class Lexicon:
+    def __init__(self, words: list[Word], terms: list[Term] = ()):
+        names: dict[str, list[tuple[Word, str]]] = defaultdict(list)
+        for word in words:
+            names[name_key(word.name)].append((word, "word"))
+        for word in words:
+            for kind, aliases in (("synonym", word.synonyms), ("forbidden", word.forbidden)):
+                for alias in aliases:
+                    key = name_key(alias)
+                    if key and not any(entry_kind == "word" for _, entry_kind in names[key]):
+                        names[key].append((word, kind))
+        self.names = dict(names)
+        self.longest_name = max(map(len, self.names), default=1)
+        abbrs: dict[str, list[tuple[Word, str]]] = defaultdict(list)
+        for word in words:
+            if word.abbr:
+                abbrs[word.abbr].append((word, "word"))
+        self.abbrs = dict(abbrs)
+        self.longest_abbr = max(map(len, self.abbrs), default=1)
+        self.terms_by_name = {}
+        self.terms_by_abbr: dict[str, list[Term]] = defaultdict(list)
+        for term in terms:
+            self.terms_by_name.setdefault(name_key(term.name), term)
+            if term.abbr:
+                self.terms_by_abbr[term.abbr].append(term)
+
+
+def _merge_unknown(path: tuple[Piece, ...]) -> tuple[Piece, ...]:
+    out: list[Piece] = []
+    for piece in path:
+        if piece.kind == "unknown" and out and out[-1].kind == "unknown":
+            out[-1] = Piece(out[-1].text + piece.text, "unknown")
+        else:
+            out.append(piece)
+    return tuple(out)
+
+
+def _identity(path: tuple[Piece, ...]) -> tuple:
+    return tuple((piece.text, piece.kind, piece.word.name if piece.word else "") for piece in path)
+
+
+def segment(text: str, table: dict[str, list[tuple[Word, str]]], longest: int) -> list[tuple[Piece, ...]]:
+    """가장 좋은 나누기들. 숫자는 이어진 만큼 한 조각이다."""
+    n = len(text)
+    best: list[tuple[tuple[int, int, int], list[tuple[Piece, ...]]] | None] = [None] * (n + 1)
+    best[0] = ((0, 0, 0), [()])
+
+    def relax(end: int, cost: tuple[int, int, int], paths: list[tuple[Piece, ...]]):
+        current = best[end]
+        if current is None or cost < current[0]:
+            best[end] = (cost, paths[:MAX_OPTIONS])
+        elif cost == current[0]:
+            known = {_identity(_merge_unknown(path)) for path in current[1]}
+            merged = current[1] + [path for path in paths if _identity(_merge_unknown(path)) not in known]
+            best[end] = (cost, merged[:MAX_OPTIONS])
+
+    for start in range(n):
+        if best[start] is None:
+            continue
+        (unknown, pieces, odd), paths = best[start]
+        if text[start].isascii() and text[start].isdigit():
+            if start == 0 or not text[start - 1].isdigit():
+                end = start
+                while end < n and text[end].isascii() and text[end].isdigit():
+                    end += 1
+                relax(end, (unknown, pieces + 1, odd), [path + (Piece(text[start:end], "digits"),) for path in paths])
+        for end in range(start + 1, min(n, start + longest) + 1):
+            for word, kind in table.get(text[start:end], ()):
+                relax(end, (unknown, pieces + 1, odd + (kind != "word")), [path + (Piece(text[start:end], kind, word),) for path in paths])
+        relax(start + 1, (unknown + 1, pieces, odd), [path + (Piece(text[start], "unknown"),) for path in paths])
+    seen, out = set(), []
+    for path in best[n][1] if best[n] else [()]:
+        merged = _merge_unknown(path)
+        if _identity(merged) not in seen:
+            seen.add(_identity(merged))
+            out.append(merged)
+    return out
+
+
+def _combine(chunks: list[list[tuple[Piece, ...]]]) -> list[tuple[Piece, ...]]:
+    return [sum(choice, ()) for choice in islice(product(*chunks), MAX_OPTIONS)]
+
+
+def join_abbr(pieces: tuple[Piece, ...]) -> str:
+    """숫자 조각은 앞 약어에 붙인다(주소1 → ADDR1). 모르는 단어나 빈 약어가 있으면 빈 값."""
+    if not pieces or any(piece.kind == "unknown" or not piece.abbr for piece in pieces):
+        return ""
+    out = ""
+    for piece in pieces:
+        out += piece.abbr if piece.kind == "digits" and out else (SEPARATOR if out else "") + piece.abbr
+    return out
+
+
+def standard_name(pieces: tuple[Piece, ...]) -> str:
+    """이음동의어·금칙어를 표준단어로 바꾼 한글명."""
+    return "".join(piece.word.name if piece.word else piece.text for piece in pieces)
+
+
+def _split_name(name: str) -> list[str]:
+    return [chunk for chunk in re.split(r"[\s_]+", unicodedata.normalize("NFC", name).upper()) if chunk]
+
+
+def abbreviate_one(name: str, lexicon: Lexicon, *, given: str = "", max_length: int = DEFAULT_MAX_LENGTH) -> dict:
+    """한 한글명의 영문 약어. given이 비면 용어 사전의 약어와 비교한다."""
+    row: dict = {"name": name.strip(), "given": given.strip().upper(), "given_source": "input" if given.strip() else None,
+                 "abbr": "", "standard_name": "", "length": 0, "pieces": [], "options": [], "codes": [], "term": None}
+    if not row["name"]:
+        row["codes"] = ["empty"]
+        return row
+    term = lexicon.terms_by_name.get(name_key(row["name"]))
+    if term:
+        row["term"] = {"name": term.name, "abbr": term.abbr, "domain": term.domain}
+        if not row["given"] and term.abbr:
+            row["given"], row["given_source"] = term.abbr, "terms"
+    chunks = _split_name(row["name"])
+    if not chunks:
+        row["codes"] = ["empty"]
+        return row
+    options = _combine([segment(chunk, lexicon.names, lexicon.longest_name) for chunk in chunks])
+    distinct: dict[str, tuple[Piece, ...]] = {}
+    for option in options:
+        distinct.setdefault(join_abbr(option) or repr(_identity(option)), option)
+    chosen = options[0]
+    row["pieces"] = [piece.to_dict() for piece in chosen]
+    row["abbr"] = join_abbr(chosen)
+    row["standard_name"] = standard_name(chosen)
+    row["length"] = len(row["abbr"])
+    codes = []
+    if any(piece.kind == "unknown" for piece in chosen):
+        codes.append("unknown_word")
+    if len(distinct) > 1:
+        codes.append("ambiguous")
+        row["options"] = [{"abbr": join_abbr(option), "pieces": [piece.to_dict() for piece in option]} for option in distinct.values()]
+    if any(piece.word is not None and not piece.word.abbr for piece in chosen):
+        codes.append("no_abbr")
+    if any(piece.kind == "forbidden" for piece in chosen):
+        codes.append("forbidden")
+    if any(piece.kind == "synonym" for piece in chosen):
+        codes.append("synonym")
+    if row["abbr"] and row["length"] > max_length:
+        codes.append("too_long")
+    if row["abbr"] and row["given"] and row["given"] != row["abbr"]:
+        codes.append("differs")
+    row["codes"] = codes
+    return row
+
+
+def mark_duplicates(rows: list[dict]) -> None:
+    """표준단어로 바꾼 한글명이 다른데 약어가 같으면 서로의 줄 번호(line)를 남긴다."""
+    groups: dict[str, list[int]] = defaultdict(list)
+    for index, row in enumerate(rows):
+        if row["abbr"]:
+            groups[row["abbr"]].append(index)
+    key = lambda index: name_key(rows[index]["standard_name"])
+    for indexes in groups.values():
+        if len({key(index) for index in indexes}) < 2:
+            continue
+        for index in indexes:
+            others = [rows[other]["line"] for other in indexes if key(other) != key(index)]
+            rows[index]["codes"].append("duplicate")
+            rows[index]["duplicate_of"] = others[:20]
+
+
+def _column_tokens(column: str) -> tuple[str, list[str]]:
+    raw = column.strip().strip('"`[]')
+    if "." in raw:
+        raw = raw.rsplit(".", 1)[1]
+    if re.search(r"[a-z]", raw) and re.search(r"[A-Z]", raw):
+        raw = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", SEPARATOR, raw)
+    tokens = [token for token in re.split(r"[_\s\-]+", raw.upper()) if token]
+    return SEPARATOR.join(tokens), tokens
+
+
+def interpret_one(column: str, lexicon: Lexicon) -> dict:
+    """컬럼명 하나를 약어로 나눠 한글 후보를 만들고, 표준 용어(약어가 같거나 한글명이 같은 것)를 찾는다."""
+    normalized, tokens = _column_tokens(column)
+    row: dict = {"column": column.strip(), "normalized": normalized, "pieces": [], "candidates": [], "codes": [], "status": "empty"}
+    if not tokens:
+        return row
+    per_token = [segment(token, lexicon.abbrs, lexicon.longest_abbr) for token in tokens]
+    options = _combine(per_token)
+    chosen = options[0]
+    row["pieces"] = [piece.to_dict() for piece in chosen]
+    codes = []
+    if any(sum(piece.kind == "word" for piece in paths[0]) > 1 for paths in per_token):
+        codes.append("joined")
+    if len(options) > 1:
+        codes.append("ambiguous")
+    candidates, seen_terms = [], set()
+    for term in lexicon.terms_by_abbr.get(normalized, ()):
+        seen_terms.add(term.name)
+        candidates.append({"name": term.name, "pieces": [], "term": {"name": term.name, "abbr": term.abbr, "domain": term.domain}, "evidence": "term_abbr"})
+    for option in options:
+        known = [piece for piece in option if piece.kind != "unknown"]
+        if not known:
+            continue
+        name = standard_name(option)
+        term = lexicon.terms_by_name.get(name_key(name)) if len(known) == len(option) else None
+        if term and term.name in seen_terms:
+            continue
+        if term:
+            seen_terms.add(term.name)
+        candidates.append({"name": name, "pieces": [piece.to_dict() for piece in option],
+                           "term": {"name": term.name, "abbr": term.abbr, "domain": term.domain} if term else None,
+                           "evidence": "term_name" if term else "words" if len(known) == len(option) else "partial"})
+    row["candidates"] = candidates
+    if any(candidate["evidence"] == "term_name" and candidate["term"]["abbr"] and candidate["term"]["abbr"] != normalized for candidate in candidates):
+        codes.append("term_differs")
+    unknown = any(piece.kind == "unknown" for piece in chosen)
+    if unknown:
+        codes.append("unknown_word")
+    names = {candidate["name"] for candidate in candidates}
+    if any(candidate["term"] for candidate in candidates):
+        row["status"] = "term" if len({candidate["term"]["name"] for candidate in candidates if candidate["term"]}) == 1 else "ambiguous"
+    elif not candidates:
+        row["status"] = "unknown"
+    elif unknown:
+        row["status"] = "partial"
+    else:
+        row["status"] = "words" if len(names) == 1 else "ambiguous"
+    row["codes"] = codes
+    return row

@@ -39,7 +39,7 @@ describe('콘솔 셸',()=>{
     const dialog = within(screen.getByRole('dialog', { name: '화면 찾기' }));
     const search = dialog.getByRole('combobox', { name: '화면 검색' });
     expect(dialog.getAllByRole('group').map(group => group.getAttribute('aria-labelledby') && document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent))
-      .toEqual(['문서', '문서 처리', '검색', '설정']);
+      .toEqual(['문서', '문서 처리', '검색', '데이터 표준', '설정']);
     await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
     expect(document.getElementById(search.getAttribute('aria-activedescendant')!)?.textContent).toContain('청크 작업');
     const embedding = dialog.getAllByRole('option').find(option => option.textContent?.includes('임베딩 평가'))!;

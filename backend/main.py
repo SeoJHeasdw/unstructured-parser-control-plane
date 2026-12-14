@@ -15,8 +15,10 @@ from app.routers.models import router as models_router
 from app.routers.retrieval import MAX_PARALLEL_STRATEGIES, router as retrieval_router
 from app.routers.reviews import router as reviews_router
 from app.routers.search import router as search_router
+from app.routers.standards import router as standards_router
 from app.routers.vectordb import router as vectordb_router
 from app.service import DocumentService
+from app.standards.store import StandardsStore
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -36,6 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Unstructured Data Console Local API", version="0.4.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.connection_store = store
+    app.state.standards = StandardsStore(settings.runtime_dir)
     app.add_middleware(LocalRequestGuard, max_upload_bytes=settings.max_upload_bytes)
     app.add_middleware(RuntimeHeader, runtime_id=settings.runtime_id)
     app.include_router(live_summary_router)
@@ -48,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(search_router)
     app.include_router(vectordb_router)
     app.include_router(agent_router)
+    app.include_router(standards_router)
 
     @app.get("/api/health")
     def health():

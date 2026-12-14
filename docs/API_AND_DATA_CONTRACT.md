@@ -34,6 +34,11 @@
 | `POST /api/live/documents/{id}/chunks` (2026-12-11) | 최신 성공 실행을 지금 전략으로 다시 나눈다(파싱은 다시 하지 않는다). 나누지 못하면 `state: failed`와 이유 | `200`, 위와 같은 모양 | `404` 문서 없음, `409` 성공한 파싱 없음 |
 | `GET /api/live/chunk-settings`, `PUT /api/live/chunk-settings` (2026-12-11) | 저장 청크 전략 `{strategy:{kind, name, params}, label, origin: saved\|default, key, default, default_label, indexing:{state, total, done, failed}}`. `PUT` 바디 `{strategy: {kind, params} \| null}`(null은 기본 전략). 바꾸면 모든 문서를 새 전략으로 다시 나눈다 | `200` | `422` 쓸 수 없는 전략(의미 기반 등)·`strategy` 없음 |
 | `GET /api/search?q=&limit=` (2026-12-11) | 저장 청크의 키워드 검색(§14). `{query, marks, terms, engine: fts5\|scan, results:[{doc_id, name, seq, format, index, line, regions, run_id, is_stale, chunk, score, exact, exact_total, matched, same:[{doc_id, name, seq, format, index, line, regions, run_id, same_file}]}]}`. `chunk`은 저장 청크 모양에 걸린 검수 지점(`qc`·`flags`)을 읽을 때 붙인 것. `limit` 1~50(기본 10) | `200` | `400` 빈 질문, `422` `limit` 범위 밖 |
+| `GET /api/standards/dictionary` (2026-12-14) | 넣은 표준 사전 요약 `{words, terms, fields, labels, issue_labels}`. 사전마다 `{kind, label, saved_at, count, fingerprint, headers, columns, issue_counts, issue_labels, issues}` 또는 `null`(§15) | `200` | 없음 |
+| `GET /api/standards/dictionary/{kind}/entries?q=&offset=&limit=` (2026-12-14) | `kind`는 `words`·`terms`. `{total, matched, entries}`. `q`는 낱말마다 이름·약어·영문명 등에 모두 들어 있어야 맞는다 | `200` | `404` 모르는 사전 |
+| `POST /api/standards/dictionary/{kind}/preview`, `PUT /api/standards/dictionary/{kind}` (2026-12-14) | `{text, has_header?, columns?, label?}`. 붙여 넣은 표를 읽어 본다(저장 없음) / 지금 사전을 통째로 바꾼다 | `200` 요약(미리 보기는 `headers, has_header, columns, fields, sample` 더함) | `404` 모르는 사전, `422` 빈 표·없는 열·항목 없음·크기 초과 |
+| `POST /api/standards/abbreviate` (2026-12-14) | `{text, has_header?, columns?, max_length?(1~128, 기본 30), source?: paste\|terms}`. 한글명마다 단어 분해와 영문 약어. `terms`면 저장한 용어 사전 전체 | `200` `{headers, has_header, columns, fields, rows, counts, max_length, code_labels, needs_person, warnings, dictionary}` | `409` 단어 사전 없음(또는 `terms`인데 용어 사전 없음), `422` 표 오류 |
+| `POST /api/standards/interpret` (2026-12-14) | `{text, has_header?, columns?}`. 컬럼명마다 약어 분해, 한글 후보, 표준 용어 | `200` `{headers, has_header, columns, fields, rows, counts, code_labels, dictionary}` | `409` 단어 사전 없음, `422` 표 오류 |
 | `GET /api/search/status` (2026-12-11) | 색인 상태 `{documents, failed, chunks, pending, engine, indexing:{state, total, done, failed}}`. `documents`는 청크 묶음이 있는 문서, `pending`은 지금 전략으로 아직 나누지 않은 최신 성공 실행 | `200` | — |
 | `POST /api/search/evaluate` (2026-12-11) | 임베딩 평가의 평가 질문(`runtime/retrieval/questions.json`)으로 키워드 검색을 잰다. 외부 호출 없음. `{total, questions:[{id, question, doc_id, answer, kind, doc, span, phrase_found, top}], skipped:{no_document, not_indexed}, span_questions, phrase_missing, doc, span, by_kind}`. `doc`·`span`은 임베딩 평가와 같은 지표(Hit@1·3·5·10, MRR@10, nDCG@10, 질문별은 `rank` 포함) | `200` | `409` 저장된 질문을 읽을 수 없음 |
 | `GET /api/live/documents/{id}/runs` | 같은 원본의 성공 실행 이력. 실행마다 파서·버전·OCR 여부와 처리 시간 `duration_ms`(2026-11-17부터 기록, 이전 실행은 `null`) | `200`, `{ "runs": [...] }` | `404` 문서 없음 |
@@ -588,3 +593,37 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - **검수 지점과 이전 성공본:** 결과마다 걸린 검수 지점을 읽을 때 붙인다(§13과 같다). 문서가 다시 파싱 중이거나 마지막 파싱이 실패했으면 `is_stale: true`(이전 성공 실행으로 찾은 것).
 - **FTS5가 없을 때:** `engine: scan`. 저장 청크를 모두 읽어 같은 조각과 BM25(k1 1.2, b 0.75)로 줄 세운다. 순서 규칙은 같고 문서가 많으면 느리다.
 - **평가(`POST /api/search/evaluate`):** 임베딩 평가와 같은 질문·같은 잣대다. 관련 청크는 정답 문서의 청크(정답 문서 기준), 거기에 정답 문구(`phrase_in`, 숫자 경계를 본다)까지 든 청크(정답 구절 기준)이고, 정답 문구가 문서 청크 어디에도 없으면 정답 구절 0점으로 센다. 접힌 묶음은 그 안에 정답 문서가 있으면 맞힌 것으로 본다. 예시 문서(`sample:`)·없는 문서를 가리킨 질문과 아직 나누지 않은 문서의 질문은 빼고 `skipped`에 센다. 대상은 색인된 모든 문서라서 임베딩 평가(고른 문서만)와 후보 수가 다르다.
+
+## 15. 데이터 표준 (2026-12-14)
+
+거버넌스팀이 쓰는 따로 가는 구역이다([결정](DECISIONS.md) §2.8). 외부 호출 없이 넣은 사전의 규칙으로만 계산한다. 코드는 `backend/app/standards/`, 시험은 `tests/test_standards.py`·`frontend/src/__tests__/standards.test.tsx`.
+
+### 저장
+
+- `runtime/standards/words.json`, `terms.json`(`schema: 1`). 요약 필드와 `entries`를 둔다. 넣을 때마다 통째로 바꾸고 이전 판은 남기지 않는다. `reset`은 지우지 않는다.
+- `fingerprint`: 줄 번호를 뺀 항목 내용의 SHA-256 앞 12자리. 같은 사전을 넣은 PC끼리 같다.
+- `issues`는 앞 500건, `issue_counts`는 전체 건수다.
+
+### 붙여 넣은 표
+
+- 탭이 있으면 TSV, 없으면 줄마다 쉼표 수가 같을 때만 CSV, 그 밖에는 한 줄에 한 칸이다. Excel이 큰따옴표로 감싼 칸(칸 안 줄바꿈·탭)은 한 칸이다. 한 번에 2천만 자·10만 행까지.
+- 머리글은 별칭과 같은 칸을 먼저, 별칭을 품은 칸(`한글 용어명(논리)`)을 다음에 본다. 첫 줄의 어떤 칸이라도 맞으면 머리글로 본다. 필수 열을 못 찾으면 남은 첫 열을 쓴다. `has_header`·`columns`를 주면 그대로 쓴다(`columns`는 `{필드: 열 번호|null}`).
+- 결과 `rows`는 머리글 다음 줄부터 붙여 넣은 순서다. 빈 줄도 남기고(`codes: ["empty"]`, `status: "empty"`), `line`은 붙여 넣은 글의 줄 번호다.
+
+| 사전 | 필드(별칭 예) | 자체 점검 `issues[].code` |
+|---|---|---|
+| `words` | `name` 표준단어명(필수), `abbr` 영문약어명, `english` 영문명, `synonyms` 이음동의어, `forbidden` 금칙어(쉼표·세미콜론으로 여럿) | `missing_name`, `missing_abbr`, `abbr_format`(영문 대문자·숫자), `duplicate_name`(첫 줄을 씀), `repeated`, `shared_abbr`, `alias_is_word` |
+| `terms` | `name` 표준용어명(필수), `abbr` 용어영문약어명, `domain` 도메인명, `description` 설명 | `missing_name`, `missing_abbr`, `abbr_format`(밑줄 허용), `duplicate_name`, `repeated` |
+
+### 한글명 → 영문 약어 (`abbreviate`)
+
+- 띄어쓰기·밑줄은 나누는 자리다. 그 안은 단어 사전(이름·이음동의어·금칙어, 띄어쓰기 무시·로마자 대문자)으로 나누고, 사전에 없는 글자 수 → 조각 수 → 표준단어가 아닌 말의 수가 가장 작은 나누기를 고른다. 이어진 숫자는 한 조각이고 앞 약어에 붙는다.
+- 행: `{line, name, given, given_source: input|terms|null, abbr, standard_name, length, pieces:[{text, kind: word|synonym|forbidden|digits|unknown, name, abbr}], options, codes, term, duplicate_of?}`. `given`은 붙여 넣은 기존 약어 열, 없으면 용어 사전에서 같은 이름의 약어다. `options`는 결과가 다른 나누기가 둘 이상일 때만(최대 8개).
+- `codes`: 사람 확인 `unknown_word`(약어 비움)·`ambiguous`·`no_abbr`, 주의 `forbidden`·`differs`·`duplicate`(이음동의어를 바꾼 한글명이 다른데 약어가 같음)·`too_long`, 안내 `synonym`. `counts`는 `total, ok, person, warn`과 코드별 수다.
+
+### 컬럼명 → 한글 후보 (`interpret`)
+
+- `TABLE.COLUMN`이면 점 뒤만 본다. 대소문자가 섞이면 소문자 → 대문자 자리에서 나눈다(`custNo`). 밑줄·공백·하이픈으로 나눈 조각마다 약어 사전으로 나누어 붙여 쓴 약어도 푼다(`CUSTNM` → `CUST`+`NM`, `joined`).
+- 후보 `candidates[].evidence`: `term_abbr`(용어의 영문약어명이 컬럼명과 같음), `term_name`(풀어 쓴 한글명이 용어명과 같음, 용어 약어가 다르면 `term_differs`), `words`(단어로만 풀림), `partial`(일부만 풀림).
+- `status`: `term`(맞는 표준 용어가 하나), `words`, `ambiguous`(약어 하나가 여러 단어이거나 용어가 여럿), `partial`, `unknown`, `empty`.
+
