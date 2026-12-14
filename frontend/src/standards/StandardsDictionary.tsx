@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ClipboardPaste, LoaderCircle, Search } from 'lucide-react';
+import { ChevronDown, ClipboardPaste, FileSpreadsheet, LoaderCircle, Search } from 'lucide-react';
 import { Modal, Segmented } from '../ui';
 import type { WorkspaceRoute } from '../navigation';
-import { getDictionary, getEntries, previewDictionary, saveDictionary, savedAt } from './api';
+import { dictionaryXlsx, getDictionary, getEntries, previewDictionary, saveDictionary, savedAt } from './api';
 import type { DictionaryState, DictionarySummary, Entry, Kind, Preview } from './api';
 import { DictionaryStrip, PasteBox } from './shared';
 import type { ShapeChoice } from './shared';
@@ -143,6 +143,8 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
           <span data-tip="같은 사전을 넣은 PC끼리 같은 값이 나옵니다">판 <code>{summary.fingerprint}</code></span>
           {summary.saved_at && <span>{savedAt(summary.saved_at)} 저장</span>}
         </> : <span>아직 넣지 않았습니다</span>}</div>
+        {summary && <a className="button-secondary" href={dictionaryXlsx(kind)} download data-tip="사전 전체와 사전 자체 점검을 시트로 나눠 담습니다">
+          <FileSpreadsheet size={15} aria-hidden="true" />Excel 내려받기</a>}
         <button type="button" className={summary ? 'button-secondary' : 'button-primary'} onClick={() => setImporting(true)}>
           <ClipboardPaste size={15} aria-hidden="true" />{summary ? '붙여 넣어 바꾸기' : '붙여 넣어 넣기'}</button>
       </div>

@@ -129,6 +129,14 @@
 .std-dialog-foot { display: flex; align-items: center; gap: 8px; width: 100%; }
 .std-dialog-foot .std-error { margin: 0; }
 
+.std-newwords { padding: var(--panel-padding); }
+.std-newwords-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.std-newwords-head h2 { font-size: var(--type-section); color: var(--ink-1); }
+.std-newwords-head h2 b { margin-left: 4px; color: var(--bad); }
+.std-newwords-head p { margin-top: 4px; color: var(--ink-3); font-size: var(--fs-sm); line-height: var(--leading-ui); }
+.std-unknown-word { color: var(--bad) !important; }
+a.button-secondary { text-decoration: none; }
+
 @media (max-width: 740px) {
   .std-strip .text-button { margin-left: 0; }
   .std-result-head { flex-direction: column; }

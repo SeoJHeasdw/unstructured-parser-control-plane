@@ -1,14 +1,18 @@
 """데이터 표준 도구: 붙여 넣은 표 읽기, 사전 검사, 한글명 → 영문 약어, 컬럼명 → 한글 후보, API, 문서 처리와의 경계."""
 import ast
+import io
 from pathlib import Path
+import xml.etree.ElementTree as ET
+import zipfile
 
 from fastapi.testclient import TestClient
 import pytest
 
 from app.config import Settings
 from app.standards.dictionary import TERM_FIELDS, WORD_FIELDS, build_terms, build_words
-from app.standards.naming import COLUMN_FIELDS, NAME_FIELDS, Lexicon, abbreviate_one, interpret_one, mark_duplicates
+from app.standards.naming import COLUMN_FIELDS, NAME_FIELDS, Lexicon, abbreviate_one, interpret_one, mark_duplicates, new_words
 from app.standards.table import TableError, read_pasted, read_rows
+from app.standards.xlsx import column, sheet_names, workbook
 from main import create_app
 
 APP = Path(__file__).resolve().parents[1] / "app"
@@ -155,6 +159,42 @@ def test_an_abbreviation_shared_by_two_words_gives_both_candidates():
     assert row["status"] == "ambiguous" and sorted(candidate["name"] for candidate in row["candidates"]) == ["고객넘버", "고객번호"]
 
 
+def test_unknown_pieces_become_new_word_candidates_by_how_often_they_appear():
+    rows = abbreviate("고객등급코드", "고객계약번호", "고객등급", "주소1", "가입경로", "계약등급")
+    assert [(item["text"], item["count"], item["names"], item["lines"]) for item in new_words(rows)] == [
+        ("등급", 2, ["고객등급코드", "고객등급"], [1, 3]), ("계약", 1, ["고객계약번호"], [2]), ("경로", 1, ["가입경로"], [5]),
+        ("계약등급", 1, ["계약등급"], [6])]  # 사전에 없는 말이 이어지면 경계를 알 수 없어 한 후보다
+
+
+SHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+
+
+def _cells(data: bytes, part: str = "xl/worksheets/sheet1.xml") -> dict[str, str]:
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        root = ET.fromstring(archive.read(part))
+    return {cell.get("r"): "".join(cell.itertext()) for cell in root.iter(f"{SHEET}c")}
+
+
+def test_workbook_keeps_text_as_text_and_numbers_as_numbers():
+    data = workbook([("약어 결과", ["줄", "한글명", "영문 약어"], [[2, "고객번호", "CUST_NO"], [3, "=SUM(A1)", None], [4, "줄\n바꿈 \x01<&>", "X" * 40000]])])
+    cells = _cells(data)
+    assert cells["A1"] == "줄" and cells["A2"] == "2" and cells["B3"] == "=SUM(A1)" and "C3" not in cells
+    assert cells["B4"] == "줄\n바꿈 <&>" and len(cells["C4"]) == 32_767
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        sheet = archive.read("xl/worksheets/sheet1.xml").decode()
+    assert '<c r="A2"><v>2</v></c>' in sheet and "<f>" not in sheet and 'state="frozen"' in sheet and 'autoFilter ref="A1:C4"' in sheet
+    assert [column(index) for index in (0, 25, 26, 701, 702)] == ["A", "Z", "AA", "ZZ", "AAA"]
+    assert sheet_names(["a/b", "A B", "가" * 40, "가" * 40]) == ["a b", "A B (2)", "가" * 31, "가" * 27 + " (2)"]
+
+
+def test_workbook_opens_in_openpyxl_like_excel_would():
+    openpyxl = pytest.importorskip("openpyxl")
+    book = openpyxl.load_workbook(io.BytesIO(workbook([("결과", ["줄", "한글명"], [[2, "고객번호"]]), ("신규 단어 후보", ["후보"], [["등급"]])])))
+    assert book.sheetnames == ["결과", "신규 단어 후보"]
+    assert [[cell.value for cell in row] for row in book["결과"].iter_rows()] == [["줄", "한글명"], [2, "고객번호"]]
+    assert book["결과"].freeze_panes == "A2" and book["결과"]["A1"].font.b
+
+
 @pytest.fixture
 def client(tmp_path):
     with TestClient(create_app(Settings(runtime_dir=tmp_path))) as instance:
@@ -181,6 +221,16 @@ def test_api_previews_saves_and_uses_the_dictionary(client, tmp_path):
     assert [(row["name"], row["given_source"], row["codes"]) for row in whole["rows"]] == [("고객번호", "input", []), ("고객명", "input", [])]
     columns = client.post("/api/standards/interpret", json={"text": "COLUMN_NAME\nCUST_NO\nZZZ"}).json()
     assert columns["has_header"] and [row["status"] for row in columns["rows"]] == ["term", "unknown"]
+
+    assert [item["text"] for item in result["new_words"]] == ["등급"]
+    download = client.post("/api/standards/xlsx", json={"filename": "약어/결과", "sheets": [{"name": "결과", "headers": ["한글명"], "rows": [["고객번호"], [None]]}]})
+    assert download.status_code == 200 and download.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert "filename*=UTF-8''%EC%95%BD%EC%96%B4_%EA%B2%B0%EA%B3%BC.xlsx" in download.headers["content-disposition"]
+    assert _cells(download.content)["A2"] == "고객번호"
+    words_xlsx = client.get("/api/standards/dictionary/words/xlsx")
+    assert words_xlsx.status_code == 200 and _cells(words_xlsx.content)["B2"] == "고객"
+    assert client.get("/api/standards/dictionary/terms/xlsx").status_code == 200
+    assert client.post("/api/standards/xlsx", json={"sheets": []}).status_code == 422
 
     assert client.put("/api/standards/dictionary/words", json={"text": "단어명\n"}).status_code == 422
     assert client.post("/api/standards/abbreviate", json={"text": "가\t나", "columns": {"name": 9}}).status_code == 422

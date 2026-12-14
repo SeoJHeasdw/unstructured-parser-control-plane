@@ -1,10 +1,10 @@
 import { useEffect, useId, useState } from 'react';
-import { ClipboardCopy, LoaderCircle, Play, SpellCheck } from 'lucide-react';
+import { ClipboardCopy, FileSpreadsheet, LoaderCircle, Play, SpellCheck } from 'lucide-react';
 import { Segmented } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
-import { abbreviate, getDictionary, interpret, toTsv } from './api';
-import type { ColumnResult, ColumnRow, ColumnStatus, DictionaryState, NameResult, NameRow } from './api';
+import { abbreviate, downloadXlsx, getDictionary, interpret, stamp, toTsv } from './api';
+import type { ColumnResult, ColumnRow, ColumnStatus, DictionaryState, NameResult, NameRow, XlsxSheet } from './api';
 import { copyText, DictionaryStrip, PasteBox, Pieces } from './shared';
 import type { ShapeChoice } from './shared';
 import './standards.css';
@@ -39,6 +39,65 @@ function finalAbbr(row: NameRow, picks: Record<number, number>) {
 function columnName(row: ColumnRow) {
   if (row.status === 'term') return row.candidates.find(candidate => candidate.term)?.term?.name ?? '';
   return row.status === 'words' ? row.candidates[0]?.name ?? '' : '';
+}
+
+type Cell = string | number | null;
+const NAME_HEADERS = ['줄', '한글명', '표준 한글명', '영문 약어', '길이', '기존 약어', '기존 약어 출처', '단어 분해', '상태'];
+const NEW_WORD_HEADERS = ['사전에 없는 말', '나온 줄 수', '예시 한글명', '나온 줄'];
+const COLUMN_HEADERS = ['줄', '컬럼명', '한글 후보', '표준 용어', '용어 영문약어명', '도메인', '상태', '근거'];
+
+/** 결과 표. keepEmpty면 빈 줄도 남겨 붙여 넣은 줄과 1:1로 맞춘다. */
+function nameRows(result: NameResult, picks: Record<number, number>, keepEmpty: boolean): Cell[][] {
+  return result.rows.filter(row => keepEmpty || !row.codes.includes('empty')).map(row => {
+    if (row.codes.includes('empty')) return [row.line, '', '', '', null, '', '', '', '빈 줄'];
+    const abbr = finalAbbr(row, picks);
+    const pieces = row.codes.includes('ambiguous') && picks[row.line] !== undefined ? row.options[picks[row.line]].pieces : row.pieces;
+    return [row.line, row.name, row.standard_name, abbr, abbr ? abbr.length : null, row.given,
+      row.given_source === 'terms' ? '용어 사전' : row.given_source === 'input' ? '붙여 넣은 열' : '',
+      pieces.map(piece => `${piece.kind === 'synonym' || piece.kind === 'forbidden' ? piece.name : piece.text}(${piece.abbr || '?'})`).join(' + '),
+      row.codes.length ? row.codes.map(code => result.code_labels[code] ?? code).join(', ') : '확정'];
+  });
+}
+
+function newWordRows(result: NameResult): Cell[][] {
+  return result.new_words.map(word => [word.text, word.count, word.names.join(', '), word.lines.join(', ') + (word.count > word.lines.length ? ' …' : '')]);
+}
+
+function columnRows(result: ColumnResult, keepEmpty: boolean): Cell[][] {
+  return result.rows.filter(row => keepEmpty || row.status !== 'empty').map(row => {
+    if (row.status === 'empty') return [row.line, '', '', '', '', '', '빈 줄', ''];
+    const term = row.candidates.find(candidate => candidate.term)?.term;
+    return [row.line, row.column, row.candidates.map(candidate => candidate.name).join(' / '), term?.name ?? '', term?.abbr ?? '', term?.domain ?? '',
+      [STATUS[row.status], ...row.codes.filter(code => code === 'joined' || code === 'term_differs').map(code => result.code_labels[code] ?? code)].join(', '),
+      row.candidates.map(candidate => EVIDENCE[candidate.evidence]).join(' / ')];
+  });
+}
+
+function NewWords({ result, onCopy, onDownload }: { result: NameResult; onCopy: () => void; onDownload: () => void }) {
+  const [all, setAll] = useState(false);
+  const words = result.new_words;
+  const shown = all ? words : words.slice(0, 8);
+  return <section className="panel std-newwords" aria-label="신규 단어 후보">
+    <div className="std-newwords-head">
+      <div><h2>신규 단어 후보 <b>{words.length.toLocaleString()}</b></h2>
+        <p>표준 단어 사전에 없는 말입니다. 사전에 없는 말이 이어지면 경계를 알 수 없어 한 후보로 묶습니다. 신규 단어 신청에 쓰세요.</p></div>
+      <div className="std-copy">
+        <button type="button" className="button-secondary" onClick={onCopy}><ClipboardCopy size={15} aria-hidden="true" />후보 표 복사</button>
+        <button type="button" className="button-secondary" onClick={onDownload}><FileSpreadsheet size={15} aria-hidden="true" />후보 Excel</button>
+      </div>
+    </div>
+    <div className="std-table-wrap"><table className="std-table is-compact">
+      <thead><tr>{NEW_WORD_HEADERS.map(header => <th key={header} scope="col">{header}</th>)}</tr></thead>
+      <tbody>{shown.map(word => <tr key={word.text}>
+        <td><b className="std-unknown-word">{word.text}</b></td>
+        <td className="std-line">{word.count.toLocaleString()}</td>
+        <td className="std-wrap">{word.names.join(', ')}{word.count > word.names.length && <span className="std-blank"> 외</span>}</td>
+        <td className="std-line">{word.lines.slice(0, 10).join(', ')}{word.count > 10 && ' …'}</td>
+      </tr>)}</tbody>
+    </table></div>
+    {words.length > 8 && <div className="std-more"><button type="button" className="button-secondary" aria-expanded={all} onClick={() => setAll(!all)}>
+      {all ? '앞 8개만 보기' : `모두 보기 (${words.length.toLocaleString()})`}</button></div>}
+  </section>;
 }
 
 function Chip({ active, onClick, label, count, kind }: { active: boolean; onClick: () => void; label: string; count: number; kind?: string }) {
@@ -156,26 +215,37 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
     }
   }
 
-  async function copy(kind: 'column' | 'table') {
+  async function copy(kind: 'column' | 'table' | 'new_words') {
     let text = '';
     if (mode === 'abbreviate' && names) {
       text = kind === 'column' ? names.rows.map(row => finalAbbr(row, picks)).join('\r\n')
-        : toTsv([['줄', '한글명', '표준 한글명', '영문 약어', '길이', '기존 약어', '단어 분해', '상태'], ...names.rows.filter(row => !row.codes.includes('empty')).map(row => {
-          const abbr = finalAbbr(row, picks);
-          const pieces = row.codes.includes('ambiguous') && picks[row.line] !== undefined ? row.options[picks[row.line]].pieces : row.pieces;
-          return [String(row.line), row.name, row.standard_name, abbr, abbr ? String(abbr.length) : '', row.given,
-            pieces.map(piece => `${piece.kind === 'synonym' || piece.kind === 'forbidden' ? piece.name : piece.text}(${piece.abbr || '?'})`).join(' + '),
-            row.codes.length ? row.codes.map(code => names.code_labels[code] ?? code).join(', ') : '확정'];
-        })]);
+        : kind === 'new_words' ? toTsv([NEW_WORD_HEADERS, ...newWordRows(names)]) : toTsv([NAME_HEADERS, ...nameRows(names, picks, false)]);
     } else if (mode === 'interpret' && columns) {
-      text = kind === 'column' ? columns.rows.map(columnName).join('\r\n')
-        : toTsv([['줄', '컬럼명', '한글 후보', '표준 용어', '용어 영문약어명', '도메인', '상태', '근거'], ...columns.rows.filter(row => row.status !== 'empty').map(row => {
-          const term = row.candidates.find(candidate => candidate.term)?.term;
-          return [String(row.line), row.column, row.candidates.map(candidate => candidate.name).join(' / '), term?.name ?? '', term?.abbr ?? '', term?.domain ?? '',
-            STATUS[row.status as Exclude<ColumnStatus, 'empty'>], row.candidates.map(candidate => EVIDENCE[candidate.evidence]).join(' / ')];
-        })]);
+      text = kind === 'column' ? columns.rows.map(columnName).join('\r\n') : toTsv([COLUMN_HEADERS, ...columnRows(columns, false)]);
     }
     setCopied(await copyText(text) ? (kind === 'column' ? '한 열을 복사했습니다. 원래 표의 첫 데이터 줄 옆에 붙여 넣으세요.' : '표를 머리글과 함께 복사했습니다.') : '복사하지 못했습니다. 브라우저의 클립보드 권한을 확인해 주세요.');
+  }
+
+  async function download(kind: 'result' | 'new_words') {
+    let sheets: XlsxSheet[] = [];
+    let filename = '';
+    if (mode === 'abbreviate' && names) {
+      const candidates: XlsxSheet = { name: '신규 단어 후보', headers: NEW_WORD_HEADERS, rows: newWordRows(names) };
+      sheets = kind === 'new_words' ? [candidates]
+        : [{ name: '약어 결과', headers: NAME_HEADERS, rows: nameRows(names, picks, true) }, ...(names.new_words.length ? [candidates] : [])];
+      filename = `${kind === 'new_words' ? '신규단어후보' : '영문약어'}_${stamp()}.xlsx`;
+    } else if (mode === 'interpret' && columns) {
+      sheets = [{ name: '한글 후보', headers: COLUMN_HEADERS, rows: columnRows(columns, true) }];
+      filename = `한글후보_${stamp()}.xlsx`;
+    }
+    if (!sheets.length) return;
+    setCopied('');
+    try {
+      await downloadXlsx(filename, sheets);
+      setCopied(`${filename}을 내려받았습니다.${kind === 'result' ? ' 빈 줄도 남겨 붙여 넣은 줄과 같은 순서입니다.' : ''}`);
+    } catch (e) {
+      setCopied(`내려받지 못했습니다: ${(e as Error).message}`);
+    }
   }
 
   const changeMode = (next: Mode) => { setMode(next); setFilter('all'); setShown(PAGE); setError(''); setCopied(''); };
@@ -224,6 +294,9 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
       {error && <p className="std-error" role="alert">{error}</p>}
     </section>
 
+    {mode === 'abbreviate' && names && names.new_words.length > 0 &&
+      <NewWords result={names} onCopy={() => copy('new_words')} onDownload={() => download('new_words')} />}
+
     {result && <section className="panel std-result" aria-label="결과">
       <div className="std-result-head">
         <div className="std-chips" role="group" aria-label="결과 거르기">
@@ -246,6 +319,9 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
             data-tip={mode === 'abbreviate' ? '붙여 넣은 줄 순서대로 영문 약어만(확정하지 못한 줄은 빈칸)' : '붙여 넣은 줄 순서대로 한글명만(표준 용어 또는 하나로 풀린 것)'}>
             <ClipboardCopy size={15} aria-hidden="true" />{mode === 'abbreviate' ? '약어 열 복사' : '한글명 열 복사'}</button>
           <button type="button" className="button-secondary" onClick={() => copy('table')}><ClipboardCopy size={15} aria-hidden="true" />표로 복사</button>
+          <button type="button" className="button-secondary" onClick={() => download('result')}
+            data-tip={mode === 'abbreviate' && names?.new_words.length ? '결과와 신규 단어 후보를 시트로 나눠 담습니다' : undefined}>
+            <FileSpreadsheet size={15} aria-hidden="true" />Excel 내려받기</button>
         </div>
       </div>
       {copied && <p className="std-note" role="status">{copied}</p>}

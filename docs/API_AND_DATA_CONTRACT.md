@@ -37,7 +37,9 @@
 | `GET /api/standards/dictionary` (2026-12-14) | 넣은 표준 사전 요약 `{words, terms, fields, labels, issue_labels}`. 사전마다 `{kind, label, saved_at, count, fingerprint, headers, columns, issue_counts, issue_labels, issues}` 또는 `null`(§15) | `200` | 없음 |
 | `GET /api/standards/dictionary/{kind}/entries?q=&offset=&limit=` (2026-12-14) | `kind`는 `words`·`terms`. `{total, matched, entries}`. `q`는 낱말마다 이름·약어·영문명 등에 모두 들어 있어야 맞는다 | `200` | `404` 모르는 사전 |
 | `POST /api/standards/dictionary/{kind}/preview`, `PUT /api/standards/dictionary/{kind}` (2026-12-14) | `{text, has_header?, columns?, label?}`. 붙여 넣은 표를 읽어 본다(저장 없음) / 지금 사전을 통째로 바꾼다 | `200` 요약(미리 보기는 `headers, has_header, columns, fields, sample` 더함) | `404` 모르는 사전, `422` 빈 표·없는 열·항목 없음·크기 초과 |
-| `POST /api/standards/abbreviate` (2026-12-14) | `{text, has_header?, columns?, max_length?(1~128, 기본 30), source?: paste\|terms}`. 한글명마다 단어 분해와 영문 약어. `terms`면 저장한 용어 사전 전체 | `200` `{headers, has_header, columns, fields, rows, counts, max_length, code_labels, needs_person, warnings, dictionary}` | `409` 단어 사전 없음(또는 `terms`인데 용어 사전 없음), `422` 표 오류 |
+| `POST /api/standards/abbreviate` (2026-12-14) | `{text, has_header?, columns?, max_length?(1~128, 기본 30), source?: paste\|terms}`. 한글명마다 단어 분해와 영문 약어. `terms`면 저장한 용어 사전 전체 | `200` `{headers, has_header, columns, fields, rows, counts, new_words, max_length, code_labels, needs_person, warnings, dictionary}` | `409` 단어 사전 없음(또는 `terms`인데 용어 사전 없음), `422` 표 오류 |
+| `POST /api/standards/xlsx` (2026-12-14) | `{filename?, sheets:[{name, headers, rows}]}`(시트 1~10개, 행 합계 20만까지). 화면이 만든 표를 xlsx로 돌려준다. 저장하지 않는다 | `200` xlsx(`Content-Disposition`의 `filename*`) | `422` 시트 없음·행 초과 |
+| `GET /api/standards/dictionary/{kind}/xlsx` (2026-12-14) | 저장한 사전 전체(줄·이름·약어 등)와 사전 자체 점검 시트 | `200` xlsx | `404` 모르는 사전·저장한 사전 없음 |
 | `POST /api/standards/interpret` (2026-12-14) | `{text, has_header?, columns?}`. 컬럼명마다 약어 분해, 한글 후보, 표준 용어 | `200` `{headers, has_header, columns, fields, rows, counts, code_labels, dictionary}` | `409` 단어 사전 없음, `422` 표 오류 |
 | `GET /api/search/status` (2026-12-11) | 색인 상태 `{documents, failed, chunks, pending, engine, indexing:{state, total, done, failed}}`. `documents`는 청크 묶음이 있는 문서, `pending`은 지금 전략으로 아직 나누지 않은 최신 성공 실행 | `200` | — |
 | `POST /api/search/evaluate` (2026-12-11) | 임베딩 평가의 평가 질문(`runtime/retrieval/questions.json`)으로 키워드 검색을 잰다. 외부 호출 없음. `{total, questions:[{id, question, doc_id, answer, kind, doc, span, phrase_found, top}], skipped:{no_document, not_indexed}, span_questions, phrase_missing, doc, span, by_kind}`. `doc`·`span`은 임베딩 평가와 같은 지표(Hit@1·3·5·10, MRR@10, nDCG@10, 질문별은 `rank` 포함) | `200` | `409` 저장된 질문을 읽을 수 없음 |
@@ -621,9 +623,16 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - 행: `{line, name, given, given_source: input|terms|null, abbr, standard_name, length, pieces:[{text, kind: word|synonym|forbidden|digits|unknown, name, abbr}], options, codes, term, duplicate_of?}`. `given`은 붙여 넣은 기존 약어 열, 없으면 용어 사전에서 같은 이름의 약어다. `options`는 결과가 다른 나누기가 둘 이상일 때만(최대 8개).
 - `codes`: 사람 확인 `unknown_word`(약어 비움)·`ambiguous`·`no_abbr`, 주의 `forbidden`·`differs`·`duplicate`(이음동의어를 바꾼 한글명이 다른데 약어가 같음)·`too_long`, 안내 `synonym`. `counts`는 `total, ok, person, warn`과 코드별 수다.
 
+- `new_words`: 사전에 없는 조각(`kind: unknown`)을 모은 신규 단어 후보 `[{text, count, names(앞 5개), lines(앞 50개)}]`. `count`는 그 조각이 나온 줄 수이고, 많은 순·먼저 나온 순이다. 사전에 없는 말이 이어지면 한 조각이라 한 후보다.
+
 ### 컬럼명 → 한글 후보 (`interpret`)
 
 - `TABLE.COLUMN`이면 점 뒤만 본다. 대소문자가 섞이면 소문자 → 대문자 자리에서 나눈다(`custNo`). 밑줄·공백·하이픈으로 나눈 조각마다 약어 사전으로 나누어 붙여 쓴 약어도 푼다(`CUSTNM` → `CUST`+`NM`, `joined`).
 - 후보 `candidates[].evidence`: `term_abbr`(용어의 영문약어명이 컬럼명과 같음), `term_name`(풀어 쓴 한글명이 용어명과 같음, 용어 약어가 다르면 `term_differs`), `words`(단어로만 풀림), `partial`(일부만 풀림).
 - `status`: `term`(맞는 표준 용어가 하나), `words`, `ambiguous`(약어 하나가 여러 단어이거나 용어가 여럿), `partial`, `unknown`, `empty`.
+
+### Excel 내려받기
+
+- `app/standards/xlsx.py`가 표준 라이브러리로 쓴다. 칸은 inline 글 또는 정수다(수식 없음). 첫 행은 굵은 머리글이고 틀 고정과 필터를 건다. 열 너비는 글자 폭(한글 2)으로 잡고 60에서 자른다. 한 칸은 32,767자까지, XML에 쓸 수 없는 제어 글자는 뺀다. 시트 이름은 금지 글자를 빼고 31자로 자르며 겹치면 ` (2)`를 붙인다.
+- 화면의 결과 시트는 빈 줄을 '빈 줄'로 남겨 붙여 넣은 줄과 1:1이다. 열: 약어 결과 `줄·한글명·표준 한글명·영문 약어·길이·기존 약어·기존 약어 출처·단어 분해·상태`, 신규 단어 후보 `사전에 없는 말·나온 줄 수·예시 한글명·나온 줄`, 한글 후보 `줄·컬럼명·한글 후보·표준 용어·용어 영문약어명·도메인·상태·근거`.
 

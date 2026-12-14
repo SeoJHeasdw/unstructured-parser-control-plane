@@ -1,16 +1,26 @@
 """데이터 표준: 표준 사전 넣기·조회, 한글명 → 영문 약어, 컬럼명 → 한글 후보. 외부 호출 없이 규칙으로만 계산한다."""
+import re
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field as Body
 
 from app.standards import naming
 from app.standards.dictionary import ISSUES, KINDS, to_dict
 from app.standards.store import StandardsStore, summary
 from app.standards.table import Field, TableError, read_pasted
+from app.standards.xlsx import workbook
 
 router = APIRouter(prefix="/api/standards", tags=["data standards"])
 KIND_LABELS = {"words": "표준 단어 사전", "terms": "표준 용어 사전"}
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MAX_XLSX_ROWS = 200_000
+ENTRY_COLUMNS = {
+    "words": (("line", "줄"), ("name", "표준단어명"), ("abbr", "영문약어명"), ("english", "영문명"), ("synonyms", "이음동의어"), ("forbidden", "금칙어")),
+    "terms": (("line", "줄"), ("name", "표준용어명"), ("abbr", "영문약어명"), ("domain", "도메인명"), ("description", "설명")),
+}
 
 
 class Pasted(BaseModel):
@@ -21,6 +31,17 @@ class Pasted(BaseModel):
 
 class SaveDictionary(Pasted):
     label: str = Body("", max_length=80)
+
+
+class Sheet(BaseModel):
+    name: str = Body(..., max_length=100)
+    headers: list[str] = Body(..., max_length=100)
+    rows: list[list[str | int | None]]
+
+
+class Workbook(BaseModel):
+    sheets: list[Sheet] = Body(..., min_length=1, max_length=10)
+    filename: str = Body("데이터표준.xlsx", max_length=120)
 
 
 class Abbreviate(Pasted):
@@ -134,7 +155,7 @@ def abbreviate(request: Request, body: Abbreviate):
             counts["warn"] += 1
         else:
             counts["ok"] += 1
-    return {**shape, "rows": rows, "counts": counts, "max_length": body.max_length, "code_labels": naming.CODES,
+    return {**shape, "rows": rows, "counts": counts, "new_words": naming.new_words(rows), "max_length": body.max_length, "code_labels": naming.CODES,
             "needs_person": list(naming.NEEDS_PERSON), "warnings": list(naming.WARNINGS), "dictionary": _versions(store)}
 
 
@@ -156,3 +177,36 @@ def interpret(request: Request, body: Pasted):
             counts[result["status"]] = counts.get(result["status"], 0) + 1
     return {**_shape(pasted, naming.COLUMN_FIELDS), "rows": rows, "counts": counts, "code_labels": naming.CODES,
             "dictionary": _versions(store)}
+
+
+def _download(data: bytes, filename: str) -> Response:
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", filename).strip() or "데이터표준"
+    name = name if name.lower().endswith(".xlsx") else name + ".xlsx"
+    ascii_name = "".join(char if char.isascii() and (char.isalnum() or char in "-_.") else "_" for char in name)
+    return Response(data, media_type=XLSX, headers={"Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"})
+
+
+@router.post("/xlsx")
+def to_xlsx(body: Workbook):
+    """화면이 만든 표(시트·머리글·행)를 Excel 통합문서로 돌려준다. 저장하지 않는다."""
+    if sum(len(sheet.rows) for sheet in body.sheets) > MAX_XLSX_ROWS:
+        raise HTTPException(422, f"한 번에 {MAX_XLSX_ROWS:,}행까지 내려받을 수 있습니다.")
+    return _download(workbook([(sheet.name, sheet.headers, sheet.rows) for sheet in body.sheets]), body.filename)
+
+
+@router.get("/dictionary/{kind}/xlsx")
+def dictionary_xlsx(request: Request, kind: str):
+    """저장한 사전 전체와 사전 자체 점검을 Excel로."""
+    data = _store(request).read(_kind(kind))
+    if not data:
+        raise HTTPException(404, "저장한 사전이 없습니다.")
+    columns = ENTRY_COLUMNS[kind]
+    def value(entry: dict, key: str):
+        item = entry.get(key, "")
+        return ", ".join(item) if isinstance(item, list) else item
+    sheets = [(KIND_LABELS[kind], [label for _, label in columns], [[value(entry, key) for key, _ in columns] for entry in data["entries"]])]
+    if data["issues"]:
+        sheets.append(("사전 자체 점검", ["줄", "이름", "문제", "내용"],
+                       [[issue["line"], issue["name"], ISSUES.get(issue["code"], issue["code"]), issue["detail"]] for issue in data["issues"]]))
+    suffix = f"_{data['label']}" if data.get("label") else ""
+    return _download(workbook(sheets), f"{KIND_LABELS[kind].replace(' ', '')}{suffix}_{data['fingerprint']}.xlsx")

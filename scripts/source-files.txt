@@ -89,6 +89,7 @@ backend/app/standards/dictionary.py
 backend/app/standards/naming.py
 backend/app/standards/store.py
 backend/app/standards/table.py
+backend/app/standards/xlsx.py
 backend/app/structure.py
 backend/app/text_encoding.py
 backend/app/textnorm.py

@@ -222,6 +222,24 @@ def mark_duplicates(rows: list[dict]) -> None:
             rows[index]["duplicate_of"] = others[:20]
 
 
+def new_words(rows: list[dict]) -> list[dict]:
+    """사전에 없는 조각을 신규 단어 후보로 모은다. 나온 줄이 많은 순, 같으면 먼저 나온 순."""
+    found: dict[str, dict] = {}
+    for row in rows:
+        seen: set[str] = set()
+        for piece in row["pieces"]:
+            if piece["kind"] != "unknown" or piece["text"] in seen:
+                continue
+            seen.add(piece["text"])
+            item = found.setdefault(piece["text"], {"text": piece["text"], "count": 0, "names": [], "lines": []})
+            item["count"] += 1
+            if len(item["names"]) < 5 and row["name"] not in item["names"]:
+                item["names"].append(row["name"])
+            if len(item["lines"]) < 50:
+                item["lines"].append(row["line"])
+    return sorted(found.values(), key=lambda item: (-item["count"], item["lines"][0]))
+
+
 def _column_tokens(column: str) -> tuple[str, list[str]]:
     raw = column.strip().strip('"`[]')
     if "." in raw:

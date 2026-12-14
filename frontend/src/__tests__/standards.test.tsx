@@ -31,7 +31,7 @@ const named: NameResult = {
       options: [{ abbr: 'GA_NADA', pieces: [piece('가', 'GA'), piece('나다', 'NADA')] }, { abbr: 'GANA_DA', pieces: [piece('가나', 'GANA'), piece('다', 'DA')] }] }),
     row(5, '고객등급', '', [piece('고객', 'CUST'), piece('등급', '', 'unknown', '')], ['unknown_word']),
   ],
-  counts: { total: 3, ok: 1, person: 2, warn: 0, ambiguous: 1, unknown_word: 1 }, max_length: 30,
+  counts: { total: 3, ok: 1, person: 2, warn: 0, ambiguous: 1, unknown_word: 1 }, new_words: [{ text: '등급', count: 1, names: ['고객등급'], lines: [5] }], max_length: 30,
   code_labels: { unknown_word: '사전에 없는 단어', ambiguous: '나누는 방법이 여럿' }, needs_person: ['unknown_word', 'ambiguous', 'no_abbr'],
   warnings: ['forbidden', 'differs', 'duplicate', 'too_long'], dictionary: { words: 'a1b2c3d4e5f6', terms: null },
 };
@@ -57,7 +57,7 @@ describe('데이터 표준 › 영문 약어', () => {
     await user.paste('용어명\n고객번호\n\n가나다\n고객등급');
     await user.click(screen.getByRole('button', { name: '약어 만들기' }));
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)![1]!.body))).toEqual({ text: '용어명\n고객번호\n\n가나다\n고객등급', max_length: 30 });
-    const table = await screen.findByRole('table');
+    const table = within(await screen.findByRole('region', { name: '결과' })).getByRole('table');
     expect(within(table).getByText('CUST_NO')).toBeTruthy();
     expect(within(table).getByText('선택 필요')).toBeTruthy();
     expect(within(table).getByText('만들 수 없음')).toBeTruthy();
@@ -71,9 +71,41 @@ describe('데이터 표준 › 영문 약어', () => {
     expect(await navigator.clipboard.readText()).toBe('CUST_NO\r\n\r\nGANA_DA\r\n');
 
     await user.click(screen.getByRole('button', { name: /확인 필요/ }));
-    expect(within(screen.getByRole('table')).queryByText('CUST_NO')).toBeNull();
+    expect(within(within(screen.getByRole('region', { name: '결과' })).getByRole('table')).queryByText('CUST_NO')).toBeNull();
     await user.type(screen.getByLabelText('한글명'), 'x');
     expect(screen.getByText(/붙여 넣은 글이 바뀌었습니다/)).toBeTruthy();
+  });
+
+  it('사전에 없는 말을 신규 단어 후보로 보여 주고, 결과와 후보를 Excel 시트로 내려받는다', async () => {
+    const user = userEvent.setup();
+    const saved: { name: string; blob: Blob }[] = [];
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: (blob: Blob) => { saved.push({ name: '', blob }); return 'blob:x'; } });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () => {} });
+    const clicked: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { clicked.push(this.download); });
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/abbreviate') ? json(named)
+      : url.endsWith('/xlsx') ? new Response('PK', { status: 200 }) : json(state()));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<StandardsNaming active onNavigate={() => {}} />);
+    await screen.findByText('a1b2c3d4e5f6');
+    await user.click(screen.getByLabelText('한글명'));
+    await user.paste('용어명\n고객번호');
+    await user.click(screen.getByRole('button', { name: '약어 만들기' }));
+    const panel = await screen.findByRole('region', { name: '신규 단어 후보' });
+    expect(within(panel).getByRole('cell', { name: '등급' })).toBeTruthy();
+    await user.click(within(panel).getByRole('button', { name: /후보 표 복사/ }));
+    expect(await navigator.clipboard.readText()).toBe('사전에 없는 말\t나온 줄 수\t예시 한글명\t나온 줄\r\n등급\t1\t고객등급\t5');
+
+    await user.click(screen.getByRole('button', { name: /Excel 내려받기/ }));
+    const call = fetchMock.mock.calls.find(([url]) => url === '/api/standards/xlsx')!;
+    const body = JSON.parse(String(call[1]!.body));
+    expect(body.sheets.map((sheet: { name: string }) => sheet.name)).toEqual(['약어 결과', '신규 단어 후보']);
+    expect(body.sheets[0].rows.map((row: unknown[]) => row[3])).toEqual(['CUST_NO', '', '', '']);
+    expect(body.sheets[0].rows[1]).toEqual([3, '', '', '', null, '', '', '', '빈 줄']);
+    expect(await screen.findByText(/내려받았습니다/)).toBeTruthy();
+    expect(clicked[0]).toMatch(/^영문약어_\d{8}-\d{4}\.xlsx$/);
+    expect(saved).toHaveLength(1);
+    vi.restoreAllMocks();
   });
 
   it('머리글·열을 바꾸면 그 선택으로 다시 계산한다', async () => {
@@ -144,6 +176,7 @@ describe('데이터 표준 › 표준 사전', () => {
     expect(JSON.parse(String(put[1]!.body))).toEqual({ text: '단어\t약어\n고객\tCUST', has_header: true, columns: { name: 0, abbr: 1 }, label: '12월 판' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(await screen.findByRole('cell', { name: 'CUST' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Excel 내려받기/ }).getAttribute('href')).toBe('/api/standards/dictionary/words/xlsx');
   });
 });
 
