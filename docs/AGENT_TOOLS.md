@@ -176,7 +176,7 @@ flowchart LR
 | `ocr-repeat` | OCR 모델의 반복 폭주를 잘라냄 | `adapters/ocr.REPEAT_WARNING` |
 | `ocr-cut` | OCR 모델의 답이 출력 한도에서 끊김(그 쪽·그림의 뒷부분이 빠졌을 수 있음) | `adapters/ocr.TRUNCATED_WARNING` |
 | `ocr-general` | 문서 OCR 전용이 아닌 범용 비전 모델로 읽음(값을 지어낼 수 있음) | `adapters/ocr.GENERAL_WARNING` |
-| `ocr-limit` | PDF 큰 그림이 OCR 한도(문서당 40개)를 넘어 일부는 읽지 않음 | PDF 어댑터 |
+| `ocr-limit` | PDF의 큰 그림 일부를 읽지 않음(회전한 쪽이거나 크기를 정할 수 없음) | PDF 어댑터 |
 | `ocr-off` | OCR 모델이 연결되지 않아 스캔·그림 쪽 글자를 읽지 않음 | `parsing.PDF_OCR_WARNING` |
 | `empty-pg` | 글자·표가 없는 PDF 쪽(`doc`에서 쪽 번호) | Docling·pdf-text 어댑터 |
 | `pic-skip` | PDF 쪽의 큰 그림 속 글자를 OCR 모델 미연결로 읽지 않음 | pdf-text 어댑터 |
