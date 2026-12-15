@@ -30,6 +30,39 @@ describe('공통 화면 부품', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '열기' }));
   });
 
+  it('팝업의 입력칸에서 Enter를 누르면 주 버튼이 눌리고, 글상자는 Ctrl+Enter로만 눌린다', async () => {
+    const user = userEvent.setup(); const save = vi.fn(); const discard = vi.fn();
+    render(<Modal open submitOnEnter onClose={() => {}} title="저장" footer={<><button className="button-primary gov-danger" onClick={discard}>버리기</button>
+      <button className="button-primary" onClick={save}>저장</button></>}>
+      <input aria-label="이름" /><textarea aria-label="의견" />
+    </Modal>);
+    await user.type(screen.getByRole('textbox', { name: '이름' }), '가{Enter}');
+    expect(save).toHaveBeenCalledTimes(1);
+    await user.type(screen.getByRole('textbox', { name: '의견' }), '줄{Enter}');
+    expect(save).toHaveBeenCalledTimes(1);
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(discard).not.toHaveBeenCalled();
+  });
+
+  it('submitOnEnter가 없는 팝업은 입력칸의 Enter로 아무것도 누르지 않는다', async () => {
+    const user = userEvent.setup(); const run = vi.fn();
+    render(<Modal open onClose={() => {}} title="가져오기" footer={<button className="button-primary" onClick={run}>가져오기</button>}>
+      <input aria-label="검색" />
+    </Modal>);
+    await user.type(screen.getByRole('textbox', { name: '검색' }), '문서{Enter}');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('주 버튼이 꺼져 있으면 Enter로 누르지 않는다', async () => {
+    const user = userEvent.setup(); const save = vi.fn();
+    render(<Modal open submitOnEnter onClose={() => {}} title="저장" footer={<button className="button-primary" disabled onClick={save}>저장</button>}>
+      <input aria-label="이름" />
+    </Modal>);
+    await user.type(screen.getByRole('textbox', { name: '이름' }), '{Enter}');
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('팝업 안에서 Tab은 밖으로 나가지 않는다', async () => {
     const user = userEvent.setup();
     render(<ModalHarness />);

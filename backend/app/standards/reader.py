@@ -59,7 +59,7 @@ def preview(store, source, passage):
             rows = [[row["location"], row["body"]] for row in db.execute(
                 "SELECT location,body FROM passages WHERE source=? ORDER BY id", (source,))]
             sheets.append({"name": "추출 구간", "rows": rows})
-    if kind not in ("pdf", "excerpt"):
+    if kind not in ("pdf", "excerpt") and "." + kind not in library.KEPT:
         title, raw = original(store, source)
         if kind == "note":
             sheets.append({"name": "메모", "rows": [[line] for line in raw.decode().splitlines()]})

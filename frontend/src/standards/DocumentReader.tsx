@@ -7,6 +7,7 @@ import { Modal, Segmented } from '../ui';
 import { PdfSource, SourceErrorBoundary, WorksheetSource } from '../compare/SourceViewer';
 import type { Worksheet } from '../compare/SourceViewer';
 import { OriginalFind } from '../compare/originalFind';
+import { IMAGE_FORMATS, KEPT_FORMATS } from './formats';
 import { getLinks, pageFind, readSource, saveLink, sheetView, sourcePath } from './governance';
 import type { Preview, Related, SourceTarget } from './governance';
 import { savedAt } from './api';
@@ -226,8 +227,17 @@ function TextPane({doc, current, bookmark}: {doc: Preview; current: View; bookma
   </>;
 }
 
+function KeptOriginal({item}: {item: Preview['item']}) {
+  const image = IMAGE_FORMATS.includes(item.format);
+  return <div className="gov-original compare-source-expanded gov-kept">
+    {image ? <img src={sourcePath(item.id) + '/original?inline=true'} alt={item.title}/>
+      : <p className="gov-original-note">{item.format.toUpperCase()} 파일은 화면에서 미리 보지 않습니다. 위의 ‘원본 내려받기’로 열어 보세요.</p>}
+  </div>;
+}
+
 function caption(item: Preview['item'], mode: Mode) {
   if (item.format === 'excerpt') return '추출한 글만 남은 자료입니다. 기준 폴더에 같은 파일을 넣으면 원본으로 볼 수 있습니다.';
+  if (KEPT_FORMATS.includes(item.format)) return '글자를 읽지 않고 원본만 보관한 자료입니다. 검색·AI에서는 빠집니다. 내용이 필요하면 글을 인터뷰 메모로 추가하세요.';
   if (item.format === 'pdf') return !item.size ? '글자 층이 없어 검색되지 않습니다. 추출한 글을 자료로 추가하고 직접 연결하세요.' : '원문과 대조의 원본 보기와 같은 그림입니다. 검색·AI는 이 PDF의 글자 층을 읽습니다.';
   if (WORKBOOK.includes(item.format)) return mode === 'original' ? 'Excel 서식·병합·숨김·도형을 재현한 원본입니다. 검색·AI가 읽는 셀 값은 ‘읽은 글’에서 봅니다.'
     : '검색·AI가 읽는 저장된 셀 값입니다(보이는 시트만). 서식·그림은 ‘원본 문서’에서 봅니다.';
@@ -245,7 +255,8 @@ function SourcePane({doc, current, bookmark}: {doc: Preview; current: View; book
       <Segmented value={mode} label="보기" onChange={setMode} options={[{id:'original',label:'원본 문서'},{id:'text',label:'읽은 글'}]}/>
       <small>{mode === 'original' ? item.format.toUpperCase() + ' · 서식·도형 재현' : '검색·AI가 읽는 셀 값 · 인용 행 표시'}</small>
     </div>}
-    {item.format === 'pdf' ? <PdfOriginal doc={doc} current={current} bookmark={bookmark}/>
+    {KEPT_FORMATS.includes(item.format) ? <KeptOriginal item={item}/>
+      : item.format === 'pdf' ? <PdfOriginal doc={doc} current={current} bookmark={bookmark}/>
       : workbook && mode === 'original' ? <div className="gov-original compare-source-expanded"><SheetOriginal doc={doc} current={current} bookmark={bookmark}/></div>
       : <TextPane doc={doc} current={current} bookmark={bookmark}/>}
     <small className="gov-view-caption">{caption(item, workbook ? mode : 'text')}</small>

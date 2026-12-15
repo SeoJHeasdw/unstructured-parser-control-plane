@@ -27,6 +27,14 @@ export function decide(key: string, request: Decision) {
   return send<{count: number}>('/api/standards/review', { ...options, headers: { ...options.headers, 'X-Standards-Key': key.trim() } });
 }
 
+export const moveSource = (id: number, domain: string, folder: string) =>
+  send<{id: number; path: string; moved: boolean}>('/api/standards/sources/' + id + '/move', json('POST', {domain, folder}));
+export const copySource = (id: number, domain: string, folder: string) =>
+  send<{id: number; path: string}>('/api/standards/sources/' + id + '/copy', json('POST', {domain, folder}));
+export const moveFolder = (domain: string, path: string, to_domain: string, to_path: string) =>
+  send<{domain: string; path: string; moved: boolean}>('/api/standards/folders/move', json('POST', {domain, path, to_domain, to_path}));
+export const removeSource = (id: number) => send<{removed: number}>('/api/standards/sources/' + id, {method: 'DELETE'});
+
 export type Source = { folder: string; format: string; pages: number; links: number; id: number; title: string; domain: string; created: string; size: number; bytes: number; error: string };
 export type Hit = { id: number; source: number; title: string; location: string; body: string };
 type Registration = { id: number; duplicate: boolean; size: number; empty: number; error?: string };

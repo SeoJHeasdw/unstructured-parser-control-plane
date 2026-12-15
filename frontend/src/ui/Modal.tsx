@@ -19,15 +19,19 @@ type Props = {
   /** 본문 여백 없이 채움(목록 + 상세 배치용) */
   flush?: boolean;
   initialFocus?: RefObject<HTMLElement | null>;
+  /** 입력 후 확정하는 팝업에서만 켠다. 글자 입력칸의 Enter(글상자는 Ctrl/⌘+Enter)가 아래쪽 주 버튼을 누른다. */
+  submitOnEnter?: boolean;
   children: ReactNode;
 };
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const PRIMARY = ['.button-primary:not(.gov-danger)', '.is-primary', '.fi-primary'].map(name => '.ui-dialog-foot button' + name).join(',');
+const TEXT_INPUT = /^(text|password|search|email|url|tel)?$/;
 let openCount = 0;
 let bodyOverflow = '';
 
 /** 가운데 팝업. Escape·바깥 클릭·X로 닫고, 닫으면 연 자리로 초점을 돌려준다. */
-export function Modal({ open, onClose, title, subtitle, size = 'md', extra, tabs, footer, flush, initialFocus, children }: Props) {
+export function Modal({ open, onClose, title, subtitle, size = 'md', extra, tabs, footer, flush, initialFocus, submitOnEnter, children }: Props) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -58,6 +62,14 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', extra, tabs
       event.preventDefault();
       event.stopPropagation();
       closeRef.current();
+      return;
+    }
+    if (submitOnEnter && event.key === 'Enter' && !event.defaultPrevented && !event.nativeEvent.isComposing && !event.shiftKey && !event.altKey) {
+      const field = event.target;
+      const single = field instanceof HTMLInputElement && TEXT_INPUT.test(field.type) && !field.closest('form');
+      const multi = field instanceof HTMLTextAreaElement && (event.ctrlKey || event.metaKey);
+      const primary = single || multi ? dialogRef.current?.querySelector<HTMLButtonElement>(PRIMARY) : null;
+      if (primary && !primary.disabled) { event.preventDefault(); primary.click(); }
       return;
     }
     if (event.key !== 'Tab' || !dialogRef.current) return;

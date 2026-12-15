@@ -13,7 +13,7 @@
 .lib-note .text-button { display: inline-flex; align-items: center; gap: 5px; }
 .lib-name { display: block; max-width: 100%; overflow: hidden; padding: 0; border: 0; background: none; color: var(--ink-1);
   font: inherit; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; text-underline-offset: 3px; }
-.lib-go { display: flex; justify-content: flex-end; }
+.lib-go { display: flex; justify-content: flex-end; align-items: center; gap: 4px; }
 .lib-go .gov-analyze { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border: 0; border-radius: var(--r-1);
   background: transparent; color: var(--comparison-ink); font: inherit; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; cursor: pointer; }
 .lib-go .gov-analyze:disabled { color: var(--ink-3); cursor: default; }
@@ -48,7 +48,7 @@
 .lib-shell { display: grid; grid-template-columns: clamp(224px,21%,310px) minmax(0,1fr); min-height: 390px; border: 1px solid #d5dfdf; border-radius: 12px; background: #f4f7f7; }
 .lib-shell .std-library { min-width: 0; border: 0; border-left: 1px solid #d5dfdf; border-radius: 0 12px 12px 0; }
 .lib-shell .fi-row-tools { flex-wrap: wrap; }
-.lib-shell .fi-grid { grid-template-columns: minmax(0,1fr) minmax(94px,14%) minmax(78px,14%) 181px; padding: 0 14px; }
+.lib-shell .fi-grid { grid-template-columns: minmax(0,1fr) minmax(94px,14%) minmax(78px,14%) 224px; padding: 0 14px; }
 .lib-shell .fi-file { min-height: 64px; }
 .lib-shell .fi-where code { min-width: 0; text-overflow: ellipsis; }
 .lib-shell .fi-name { gap: 10px; }
@@ -115,3 +115,22 @@
   .lib-pair { flex: 1 1 100%; flex-wrap: wrap; }
   .lib-compare .button-primary { margin-left: auto; }
 }
+
+/* 폴더 메뉴와 끌어다 놓기 */
+.rel-tree header button { padding: 4px; min-height: 0; }
+.rel-tree .rel-hint { margin: 10px 6px 2px; font-size: 12px; line-height: 1.5; color: #536a78; }
+.rel-tree li > div.is-drop, .std-library .fi-folder.is-drop { background: #dceee9; outline: 2px dashed #217976; outline-offset: -2px; }
+.std-library.is-drop { outline: 2px dashed #217976; outline-offset: -3px; background: #f1f8f6; }
+.tree-menu { position: fixed; z-index: 1200; min-width: 196px; padding: 5px; display: flex; flex-direction: column; background: #fff; border: 1px solid #c9d6d6; border-radius: 9px; box-shadow: 0 10px 28px rgba(20, 45, 55, .22); }
+.tree-menu small { padding: 4px 9px 6px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #536a78; border-bottom: 1px solid #e3ebeb; margin-bottom: 3px; }
+.tree-menu button { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 0; border-radius: 6px; background: transparent; color: #25384a; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.tree-menu button:hover, .tree-menu button:focus-visible { background: #e4ecec; outline: none; }
+.tree-menu svg { color: #5d7480; }
+
+/* 선택·잘라내기 */
+.lib-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 14px; border-bottom: 1px solid #d5dfdf; background: #f1f8f6; font-size: 13px; }
+.lib-bar button { display: inline-flex; align-items: center; gap: 4px; }
+.lib-shell .fi-file.is-marked { background: #e1efec; box-shadow: inset 3px 0 0 #217976; }
+.lib-shell .fi-file.is-cut { opacity: .5; }
+.lib-shell .fi-file:focus { outline: none; }
+.lib-shell .fi-file[draggable=true] { cursor: default; }

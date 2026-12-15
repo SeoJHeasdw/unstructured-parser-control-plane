@@ -17,7 +17,11 @@ from fastapi import HTTPException
 from app.standards.evidence import directory, index_keys, sections
 
 NOTE = ".설명.txt"
-SUFFIXES = (".xlsx", ".xlsm", ".pdf", ".txt", ".md", ".csv", ".tsv")
+READ = (".xlsx", ".xlsm", ".pdf", ".txt", ".md", ".csv", ".tsv")
+# 글자를 읽지 않고 원본만 보관하는 형식(검색·AI에서는 빠진다).
+KEPT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".docx", ".doc", ".pptx", ".ppt", ".xls", ".hwp", ".hwpx")
+IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp"}
+SUFFIXES = READ + KEPT
 # 폴더를 지울 때 함께 지워도 되는 것: 설명과 운영체제가 남기는 표식 파일.
 DISPOSABLE = {NOTE, ".DS_Store", "Thumbs.db", "desktop.ini"}
 MAX_FILES = 5000
@@ -91,6 +95,8 @@ def _snippets(parts):
 
 def _read(rel: str, data: bytes):
     title = rel.rsplit("/", 1)[-1]
+    if Path(title).suffix.lower() in KEPT:
+        return [], ""
     try:
         parts = sections(title, data)
     except HTTPException as exc:
@@ -186,7 +192,7 @@ def save(store, domain: str, folder: str, title: str, data: bytes) -> dict:
     """글자를 못 읽는 파일(DRM·암호·빈 시트·스캔)도 원본은 저장하고 이유를 error로 남긴다."""
     title = file_name(title)
     if Path(title).suffix.lower() not in SUFFIXES:
-        raise HTTPException(422, "PDF, Excel, CSV, TSV, TXT, MD만 읽을 수 있습니다.")
+        raise HTTPException(422, "PDF, Excel, CSV, TSV, TXT, MD와 원본 보관용 Word·PowerPoint·한글·이미지만 올릴 수 있습니다.")
     parts, error = _read(title, data)
     _, size, empty = _snippets(parts)
     target, duplicate = _unique(place(store, domain, folder), title, data)
@@ -247,6 +253,120 @@ def remove_folder(store, domain: str, path: str) -> dict:
     removed = sum(1 for _ in os.walk(target))
     shutil.rmtree(target)
     return {"removed": removed}
+
+
+def _row(db, source: int):
+    row = db.execute("SELECT f.path,s.digest FROM source_files f JOIN sources s ON s.id=f.source WHERE f.source=?", (source,)).fetchone()
+    if not row:
+        raise HTTPException(404, "자료를 찾지 못했습니다. 목록을 새로 읽어 주세요.")
+    return row
+
+
+def _rekey(store, db, old: str, new: str) -> None:
+    """디스크에서 old 경로(파일 또는 폴더)를 new로 옮긴 뒤 색인의 경로·영역·digest와 고정한 근거를 맞춘다."""
+    rows = db.execute("SELECT f.source,f.path,s.digest FROM source_files f JOIN sources s ON s.id=f.source "
+                      "WHERE f.path=? OR substr(f.path,1,?)=?", (old, len(old) + 1, old + "/")).fetchall()
+    for row in rows:
+        rel = new + row["path"][len(old):]
+        parts = rel.split("/")
+        digest = hashlib.sha256(rel.encode() + b"\0" + (store.library / rel).read_bytes()).hexdigest()
+        db.execute("UPDATE sources SET domain=?,digest=? WHERE id=?", (parts[0], digest, row["source"]))
+        db.execute("UPDATE source_assets SET folder=? WHERE source=?", ("/".join(parts[1:-1]), row["source"]))
+        db.execute("UPDATE source_files SET path=? WHERE source=?", (rel, row["source"]))
+        db.execute("UPDATE OR IGNORE term_evidence SET digest=? WHERE digest=?", (digest, row["digest"]))
+
+
+def _relocate(store, old: Path, target: Path) -> None:
+    try:
+        os.replace(old, target)
+    except OSError as exc:
+        raise HTTPException(409, "다른 프로그램이 쓰고 있어 옮기지 못했습니다. 닫은 뒤 다시 시도해 주세요.") from exc
+    try:
+        with store.session(write=True) as db:
+            _rekey(store, db, old.relative_to(store.library).as_posix(), target.relative_to(store.library).as_posix())
+    except Exception:
+        os.replace(target, old)
+        raise
+
+
+def move_file(store, source: int, domain: str, folder: str) -> dict:
+    """파일을 다른 폴더로 옮긴다. 자료 번호는 그대로라 문서 연결과 고정한 근거가 유지된다."""
+    with _syncing:
+        with store.session() as db:
+            row = _row(db, source)
+        old = store.library / row["path"]
+        target_dir = place(store, domain, folder)
+        if not old.is_file():
+            raise HTTPException(404, "원본 파일이 없습니다. 목록을 새로 읽어 주세요.")
+        if not target_dir.is_dir():
+            raise HTTPException(404, "옮길 폴더가 없습니다.")
+        target = target_dir / old.name
+        rel = target.relative_to(store.library).as_posix()
+        if target == old:
+            return {"id": source, "path": rel, "moved": False}
+        if target.exists():
+            raise HTTPException(409, "그 폴더에 같은 이름의 파일이 이미 있습니다.")
+        _relocate(store, old, target)
+    return {"id": source, "path": rel, "moved": True}
+
+
+def copy_file(store, source: int, domain: str, folder: str) -> dict:
+    """파일을 다른 폴더(같은 폴더도 가능)에 복사한다. 같은 이름이 있으면 `이름 (2)`로 쓴다."""
+    with _syncing:
+        with store.session() as db:
+            row = _row(db, source)
+        old = store.library / row["path"]
+        target_dir = place(store, domain, folder)
+        if not old.is_file():
+            raise HTTPException(404, "원본 파일이 없습니다. 목록을 새로 읽어 주세요.")
+        if not target_dir.is_dir():
+            raise HTTPException(404, "복사할 폴더가 없습니다.")
+        data = old.read_bytes()
+        target, count = target_dir / old.name, 1
+        while target.exists():
+            count += 1
+            target = target_dir / f"{old.stem} ({count}){old.suffix}"
+        _write(target, data)
+        rel = target.relative_to(store.library).as_posix()
+        parts, error = _read(rel, data)
+        created = _index(store, rel, data, target.stat().st_mtime, parts, error)
+    return {"id": created, "path": rel}
+
+
+def move_folder(store, domain: str, path: str, to_domain: str, to_path: str) -> dict:
+    """폴더(또는 업무 영역)를 새 경로로 옮기거나 이름을 바꾼다. 안의 파일은 자료 번호를 유지한다."""
+    old, target = place(store, domain, path), place(store, to_domain, to_path)
+    if not directory(path) and directory(to_path):
+        raise HTTPException(422, "업무 영역은 폴더 안으로 옮길 수 없습니다. 이름만 바꿀 수 있습니다.")
+    if not old.is_dir():
+        raise HTTPException(404, "폴더가 없습니다.")
+    if target == old:
+        return {"domain": area(to_domain), "path": directory(to_path), "moved": False}
+    if old in target.parents:
+        raise HTTPException(422, "폴더를 자기 아래로 옮길 수 없습니다.")
+    if not target.parent.is_dir():
+        raise HTTPException(404, "옮길 위치의 폴더가 없습니다.")
+    if target.exists():
+        raise HTTPException(409, "그 위치에 같은 이름의 폴더가 이미 있습니다.")
+    depth = len(target.relative_to(store.library).parts) - len(old.relative_to(store.library).parts)
+    deepest = max((len(Path(root).relative_to(old).parts) for root, _, _ in os.walk(old)), default=0)
+    if len(old.relative_to(store.library).parts) + deepest + depth > MAX_DEPTH:
+        raise HTTPException(422, "폴더가 너무 깊어집니다. 12단계까지 가능합니다.")
+    with _syncing:
+        _relocate(store, old, target)
+    return {"domain": area(to_domain), "path": directory(to_path), "moved": True}
+
+
+def remove_file(store, source: int) -> dict:
+    """파일과 색인, 그 파일에 대한 문서 연결과 고정한 근거를 함께 지운다."""
+    with _syncing:
+        with store.session() as db:
+            row = _row(db, source)
+        (store.library / row["path"]).unlink(missing_ok=True)
+        with store.session(write=True) as db:
+            db.execute("DELETE FROM term_evidence WHERE digest=?", (row["digest"],))
+            _forget(db, [source])
+    return {"removed": 1}
 
 
 def save_result(store, filename: str, data: bytes) -> str:

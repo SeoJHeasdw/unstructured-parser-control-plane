@@ -245,6 +245,7 @@ frontend/src/__tests__/chunk-workspace.test.tsx
 frontend/src/__tests__/compare-metrics.test.tsx
 frontend/src/__tests__/compare.test.tsx
 frontend/src/__tests__/document-chunks.test.tsx
+frontend/src/__tests__/drop-files.test.ts
 frontend/src/__tests__/edge-cases.test.tsx
 frontend/src/__tests__/embedding-eval.test.tsx
 frontend/src/__tests__/folder-import.test.tsx
@@ -357,6 +358,7 @@ frontend/src/shell.css
 frontend/src/standards/DefinitionCleanup.tsx
 frontend/src/standards/DocumentReader.tsx
 frontend/src/standards/EntryEditor.tsx
+frontend/src/standards/FileActions.tsx
 frontend/src/standards/FolderMap.tsx
 frontend/src/standards/ImpactPreview.tsx
 frontend/src/standards/LibraryTree.tsx
@@ -373,11 +375,14 @@ frontend/src/standards/StandardsReview.tsx
 frontend/src/standards/StandardsShell.tsx
 frontend/src/standards/StandardsTerms.tsx
 frontend/src/standards/TermControls.tsx
+frontend/src/standards/TreeMenu.tsx
 frontend/src/standards/ai.css
 frontend/src/standards/ai.ts
 frontend/src/standards/api.ts
 frontend/src/standards/catalog.css
+frontend/src/standards/dropFiles.ts
 frontend/src/standards/explorer.css
+frontend/src/standards/formats.ts
 frontend/src/standards/governance.ts
 frontend/src/standards/main.tsx
 frontend/src/standards/reader.css

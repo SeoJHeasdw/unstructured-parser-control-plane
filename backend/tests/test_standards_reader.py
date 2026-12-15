@@ -90,7 +90,7 @@ def test_files_put_in_the_folder_are_indexed_reread_and_forgotten(client, tmp_pa
     folder.mkdir(parents=True)
     (folder / "메모.txt").write_text("EQNO는 설비 자산 번호", encoding="utf-8")
     (folder / "~$잠금.xlsx").write_bytes(b"x")
-    (folder.parent / "그림.png").write_bytes(b"x")
+    (folder.parent / "프로그램.exe").write_bytes(b"x")
     (LIBRARY(tmp_path) / "영역 밖.txt").write_text("EQNO", encoding="utf-8")
     [item] = client.get(ROOT).json()["sources"]
     assert (item["domain"], item["folder"], item["title"], item["error"]) == ("설비관리", "인터뷰", "메모.txt", "")
@@ -103,6 +103,89 @@ def test_files_put_in_the_folder_are_indexed_reread_and_forgotten(client, tmp_pa
     assert client.get("/api/standards/evidence", params={"domain": "설비관리", "q": "WKPRIOR"}).json()
     (folder / "메모.txt").unlink()
     assert [s["title"] for s in client.get(ROOT).json()["sources"]] == ["깨짐.xlsx"]
+
+
+def test_a_moved_file_keeps_its_id_links_and_pinned_evidence_and_a_deleted_one_leaves_nothing(client, tmp_path):
+    sheet = upload(client, "4_원천컬럼.xlsx", "원천/정의서")
+    note = upload(client, "5_업무메모.txt", "인터뷰")
+    assert client.post(f"{ROOT}/{sheet}/links", json={"target": note, "enabled": True}).is_success
+    (LIBRARY(tmp_path) / "설비관리" / "코드").mkdir()
+    (LIBRARY(tmp_path) / "기타").mkdir()
+    url = f"{ROOT}/{sheet}/move"
+    assert client.post(url, json={"domain": "설비관리", "folder": "코드"}).json()["moved"]
+    listed = {s["id"]: s for s in client.get(ROOT).json()["sources"]}
+    assert (listed[sheet]["domain"], listed[sheet]["folder"], listed[sheet]["links"]) == ("설비관리", "코드", 1)
+    assert (LIBRARY(tmp_path) / "설비관리" / "코드" / "4_원천컬럼.xlsx").is_file()
+    assert not (LIBRARY(tmp_path) / "설비관리" / "원천" / "정의서" / "4_원천컬럼.xlsx").exists()
+    assert client.get(f"{ROOT}/{sheet}/original").content == SAMPLE["4_원천컬럼.xlsx"].read_bytes()
+    assert not client.post(url, json={"domain": "설비관리", "folder": "코드"}).json()["moved"]
+    assert client.post(url, json={"domain": "기타", "folder": ""}).is_success
+    assert client.get(ROOT).json()["sources"] and {s["id"]: s["domain"] for s in client.get(ROOT).json()["sources"]}[sheet] == "기타"
+    assert upload(client, "4_원천컬럼.xlsx", "코드") != sheet
+    assert client.post(url, json={"domain": "설비관리", "folder": "코드"}).status_code == 409
+    assert client.post(url, json={"domain": "설비관리", "folder": "없는폴더"}).status_code == 404
+    assert client.post(url, json={"domain": "../밖", "folder": ""}).status_code == 422
+    assert client.post(f"{ROOT}/9999/move", json={"domain": "기타", "folder": ""}).status_code == 404
+
+    assert client.delete(f"{ROOT}/{note}").json() == {"removed": 1}
+    assert note not in {s["id"] for s in client.get(ROOT).json()["sources"]}
+    assert not (LIBRARY(tmp_path) / "설비관리" / "인터뷰" / "5_업무메모.txt").exists()
+    assert client.get(f"{ROOT}/{sheet}/links").status_code == 200
+    assert client.get(f"{ROOT}/{sheet}/reader").json()["item"]["links"] == 0
+    assert client.delete(f"{ROOT}/{note}").status_code == 404
+    assert {s["id"] for s in client.get(ROOT).json()["sources"]} >= {sheet}
+
+
+def test_copies_get_their_own_id_and_folders_move_or_rename_with_every_file_inside(client, tmp_path):
+    sheet = upload(client, "4_원천컬럼.xlsx", "원천/정의서")
+    note = upload(client, "5_업무메모.txt", "원천/정의서/부록")
+    assert client.post(f"{ROOT}/{sheet}/links", json={"target": note, "enabled": True}).is_success
+    library = LIBRARY(tmp_path)
+    (library / "설비관리" / "코드").mkdir()
+    twice = [client.post(f"{ROOT}/{sheet}/copy", json={"domain": "설비관리", "folder": "원천/정의서"}) for _ in range(2)]
+    assert [r.json()["path"] for r in twice] == ["설비관리/원천/정의서/4_원천컬럼 (2).xlsx", "설비관리/원천/정의서/4_원천컬럼 (3).xlsx"]
+    copied = twice[0].json()["id"]
+    assert copied not in (sheet, note) and client.get(f"{ROOT}/{copied}/reader").json()["sheets"][0]["rows"]
+    assert client.post(f"{ROOT}/{sheet}/copy", json={"domain": "설비관리", "folder": "없음"}).status_code == 404
+
+    move = "/api/standards/folders/move"
+    assert client.post(move, json={"domain": "설비관리", "path": "원천", "to_domain": "설비관리", "to_path": "코드/원천"}).json()["moved"]
+    listed = {s["id"]: s for s in client.get(ROOT).json()["sources"]}
+    assert (listed[sheet]["folder"], listed[note]["folder"], listed[sheet]["links"]) == ("코드/원천/정의서", "코드/원천/정의서/부록", 1)
+    assert not (library / "설비관리" / "원천").exists()
+    assert client.get(f"{ROOT}/{note}/original").content == SAMPLE["5_업무메모.txt"].read_bytes()
+    assert client.post(move, json={"domain": "설비관리", "path": "코드", "to_domain": "설비관리", "to_path": "코드/원천/새"}).status_code == 422
+    assert client.post(move, json={"domain": "설비관리", "path": "코드/원천", "to_domain": "설비관리", "to_path": "코드/원천"}).json()["moved"] is False
+    (library / "설비관리" / "기존").mkdir()
+    assert client.post(move, json={"domain": "설비관리", "path": "코드", "to_domain": "설비관리", "to_path": "기존"}).status_code == 409
+    assert client.post(move, json={"domain": "설비관리", "path": "코드", "to_domain": "설비관리", "to_path": "없음/하위"}).status_code == 404
+    assert client.post(move, json={"domain": "설비관리", "path": "", "to_domain": "설비", "to_path": "아래"}).status_code == 422
+    assert client.post(move, json={"domain": "설비관리", "path": "", "to_domain": "설비", "to_path": ""}).json()["moved"]
+    listed = {s["id"]: s for s in client.get(ROOT).json()["sources"]}
+    assert (listed[sheet]["domain"], listed[sheet]["folder"]) == ("설비", "코드/원천/정의서")
+    assert upload(client, "4_원천컬럼.xlsx", "코드/원천/정의서", domain="설비") == sheet
+
+
+def test_word_hangul_and_image_files_are_kept_as_originals_without_being_read(client, tmp_path):
+    names = {"설명서.docx": b"PK-docx", "발표.pptx": b"PK-pptx", "공문.hwp": b"hwp", "예전.xls": b"xls", "현장.JPG": b"\xff\xd8\xff-jpeg", "도면.png": b"\x89PNG-bytes"}
+    ids = {}
+    for name, data in names.items():
+        response = client.post(ROOT + "/file", params={"filename": name, "domain": "설비관리", "folder": "원본"}, content=data, headers=HEADERS)
+        assert response.status_code == 200, (name, response.text)
+        assert response.json()["error"] == "" and response.json()["size"] == 0
+        ids[name] = response.json()["id"]
+    assert client.post(ROOT + "/file", params={"filename": "프로그램.exe", "domain": "설비관리"}, content=b"x", headers=HEADERS).status_code == 422
+    listed = {s["title"]: s for s in client.get(ROOT).json()["sources"]}
+    assert {listed[n]["format"] for n in names} == {"docx", "pptx", "hwp", "xls", "jpg", "png"}
+    assert all(listed[n]["size"] == 0 and not listed[n]["error"] for n in names)
+    assert client.get(f"{ROOT}/{ids['설명서.docx']}/reader").json()["sheets"] == []
+    assert client.get(f"{ROOT}/{ids['설명서.docx']}/original").content == b"PK-docx"
+    shown = client.get(f"{ROOT}/{ids['도면.png']}/original", params={"inline": "true"})
+    assert shown.headers["content-type"] == "image/png" and shown.headers["content-disposition"].startswith("inline")
+    assert "sandbox" in shown.headers["content-security-policy"]
+    assert client.get(f"{ROOT}/{ids['설명서.docx']}/original", params={"inline": "true"}).headers["content-disposition"].startswith("attachment")
+    assert client.post(f"{ROOT}/{ids['설명서.docx']}/move", json={"domain": "설비관리", "folder": ""}).json()["moved"]
+    assert client.get("/api/standards/evidence", params={"domain": "설비관리", "q": "docx"}).json() == []
 
 
 def test_workbooks_are_also_saved_in_the_results_folder(client, tmp_path):

@@ -132,7 +132,7 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
     }
   }
 
-  return <Modal open size="lg" title={`${label} 넣기`} onClose={onClose}
+  return <Modal open submitOnEnter size="lg" title={`${label} 넣기`} onClose={onClose}
     subtitle={current ? `현재 사전(${current.count.toLocaleString()}개, 판 ${current.fingerprint}${current.saved_by ? `, ${current.saved_by} 저장` : ''})과 비교해 바뀐 항목만 검토합니다.` : '승인 관리에서 처리한 뒤 사전에 반영됩니다.'}
     footer={<div className="std-dialog-foot">
       {error && <p className="std-error" role="alert">{error}</p>}

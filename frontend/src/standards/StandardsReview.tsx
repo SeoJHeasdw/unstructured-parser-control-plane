@@ -88,11 +88,11 @@ function ReviewDialog({ batch, selection, close, done }: {
     setBusy(true); setError('');
     try {
       await decide(key, {...target, reviewer, decision, note, impact:impact?.version, replacements});
-      done('요청 #' + batch.id + ' · ' + count + '건을 ' + (decision === 'approved' ? '승인했습니다.' : '반려했습니다.'));
+      done('요청 #' + batch.id + ' · ' + count.toLocaleString() + '건을 ' + (decision === 'approved' ? '승인했습니다.' : '반려했습니다.'));
     } catch (e) { setError((e as Error).message); setBusy(false); }
   }
   if (trace) return <RelationExplorer start={trace} close={() => setTrace(undefined)}/>;
-  return <Modal open size="lg" title={selection?.length === 1 ? selection[0].name + ' · ' + actions[selection[0].action] + ' 검토' : (selection ? '선택한 ' : '묶음 전체 ') + count.toLocaleString() + '건 처리'}
+  return <Modal open size="lg" submitOnEnter title={selection?.length === 1 ? selection[0].name + ' · ' + actions[selection[0].action] + ' 검토' : (selection ? '선택한 ' : '묶음 전체 ') + count.toLocaleString() + '건 처리'}
     subtitle={'요청 #' + batch.id + ' · ' + kinds[batch.kind] + ' · ' + batch.author + ' 요청' + (batch.label ? ' · ' + batch.label : '')}
     onClose={() => !busy && close()} footer={<div className="std-dialog-foot">
       <span role="status" className="std-dialog-status">{busy ? '처리 중…' : missing ? '대체 규격 '+missing+'건 선택 필요' :
@@ -194,7 +194,8 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const rows = list?.items ?? [];
   const selected = rows.filter(item => selection.includes(item.id));
   const byId = new Map(batches.map(batch => [batch.id,batch]));
-  const group = id && byId.get(id);
+  const group = history ? undefined : id ? byId.get(id) : batches.length === 1 ? batches[0] : undefined;
+  const filtered = !!query || !!action || !!selection.length;
   const selectedBatch = byId.get(selected[0]?.batch);
   const oneBatch = rows.length > 0 && rows.every(row => row.batch === rows[0].batch);
   const total = batches.reduce((sum,b) => sum+b.count,0);
@@ -217,8 +218,10 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       </div>
       {list && (history || action || query) && <span>{list.total.toLocaleString()}건</span>}
       <span className="std-spacer"/>
-      {group && !query && !action && !selection.length && group.count > 1 &&
-        <button className="button-secondary" disabled={!list} onClick={() => setDialog({batch:group,selection:null})}>묶음 전체 처리</button>}
+      {!history && !group && batches.length > 1 && !filtered && <small className="std-blank">요청을 고르면 그 요청을 한 번에 처리할 수 있습니다.</small>}
+      {group && !filtered && group.count > 1 &&
+        <button className="button-primary" disabled={!list} onClick={() => setDialog({batch:group,selection:null})}>
+          요청 #{group.id} 전체 {group.count.toLocaleString()}건 처리</button>}
       <button className="button-quiet" aria-label="새로고침" data-tip="새로고침" onClick={reload}><RefreshCw size={15}/></button>
     </div>
     {selectedBatch && <div className="review-selection">

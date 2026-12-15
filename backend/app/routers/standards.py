@@ -437,6 +437,18 @@ class FolderNote(BaseModel):
     note: str = Body("", max_length=300)
 
 
+class SourceMove(BaseModel):
+    domain: str = Body(..., min_length=1, max_length=80)
+    folder: str = Body("", max_length=500)
+
+
+class FolderMove(BaseModel):
+    domain: str = Body(..., min_length=1, max_length=80)
+    path: str = Body("", max_length=500)
+    to_domain: str = Body(..., min_length=1, max_length=80)
+    to_path: str = Body("", max_length=500)
+
+
 class TermEvidence(BaseModel):
     line: int = Body(..., ge=1)
     version: str = Body(..., min_length=1)
@@ -476,6 +488,11 @@ def remove_folder(request: Request, domain: str = Query(..., min_length=1, max_l
     return library.remove_folder(_store(request), domain, path)
 
 
+@router.post("/folders/move")
+def move_folder(request: Request, body: FolderMove):
+    return library.move_folder(_store(request), body.domain, body.path, body.to_domain, body.to_path)
+
+
 @router.post("/sources/note")
 def add_note(request: Request, body: Note):
     return library.save_note(_store(request), body.domain, body.folder, body.title, body.text)
@@ -488,6 +505,21 @@ async def add_file(request: Request, filename: str = Query(..., min_length=1, ma
     return await run_in_threadpool(lambda: library.save(_store(request), domain, folder, filename, data))
 
 
+@router.post("/sources/{source}/move")
+def move_source(request: Request, source: int, body: SourceMove):
+    return library.move_file(_store(request), source, body.domain, body.folder)
+
+
+@router.post("/sources/{source}/copy")
+def copy_source(request: Request, source: int, body: SourceMove):
+    return library.copy_file(_store(request), source, body.domain, body.folder)
+
+
+@router.delete("/sources/{source}")
+def remove_source(request: Request, source: int):
+    return library.remove_file(_store(request), source)
+
+
 @router.get("/sources/{source}/reader")
 def source_reader(request: Request, source: int, passage: int | None = Query(None, ge=1)):
     return reader.preview(_store(request), source, passage)
@@ -497,11 +529,14 @@ def source_reader(request: Request, source: int, passage: int | None = Query(Non
 def source_file(request: Request, source: int, inline: bool = Query(False)):
     title, data = reader.original(_store(request), source)
     pdf = inline and title.lower().endswith(".pdf")
-    headers = {"Content-Disposition": ("inline" if pdf else "attachment") + "; filename*=UTF-8''" + quote(title, safe=""),
+    image = next((media for suffix, media in library.IMAGES.items() if title.lower().endswith(suffix)), None) if inline else None
+    headers = {"Content-Disposition": ("inline" if pdf or image else "attachment") + "; filename*=UTF-8''" + quote(title, safe=""),
                "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
     if pdf:
         headers["Content-Security-Policy"] = "frame-ancestors 'self'"
-    return Response(data, media_type="application/pdf" if pdf else "application/octet-stream", headers=headers)
+    elif image:
+        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return Response(data, media_type="application/pdf" if pdf else image or "application/octet-stream", headers=headers)
 
 
 @router.get("/sources/{source}/pages/{page}")

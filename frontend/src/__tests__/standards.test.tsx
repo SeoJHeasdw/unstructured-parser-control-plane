@@ -409,6 +409,32 @@ describe('거버넌스 협업', () => {
     window.history.replaceState(null, '', '/');
   });
 
+  it('요청이 하나면 목록에서 바로 전체를 처리하고 관리자 키 칸에서 Enter로 승인한다', async () => {
+    window.history.replaceState(null, '', '/?view=candidates');
+    const user = userEvent.setup();
+    const batch = {id: 7, kind:'terms', count:3329, additions:3329, edits:0, deletions:0, warnings:0, author:'신청자', label:'일괄'};
+    const items = [{id:1, batch:7, kind:'terms', name:'고객', action:'add', before:null, after:{name:'고객'}, warnings:[]}];
+    const fetchMock = vi.fn(async (url:string, init?: RequestInit) => {
+      if (url.endsWith('/batches')) return json([batch]);
+      if (url.includes('/changes?')) return json({total:3329,items});
+      if (url.endsWith('/review/impact')) return json({terms:[],domains:[],choices:{},version:'v1'});
+      if (url.endsWith('/review') && init?.method === 'POST') return json({count:3329});
+      return json({});
+    });
+    vi.stubGlobal('fetch',fetchMock);
+    render(<StandardsShell/>);
+    await user.click(await screen.findByRole('button',{name:'요청 #7 전체 3,329건 처리'}));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.type(dialog.getByLabelText('관리자 이름'),'검토자');
+    await user.type(dialog.getByLabelText('관리자 키'),'test-key');
+    await waitFor(() => expect((dialog.getByRole('button',{name:'승인하고 반영'}) as HTMLButtonElement).disabled).toBe(false));
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText(/3,329건을 승인했습니다/)).toBeTruthy();
+    const review = fetchMock.mock.calls.find(([url]) => url.endsWith('/review'))![1]!;
+    expect(JSON.parse(String(review.body))).toMatchObject({batch:7, all_pending:3329, decision:'approved'});
+    window.history.replaceState(null, '', '/');
+  });
+
   it('선택한 컬럼의 표본은 AI 버튼을 누를 때만 생성 모델 요청에 포함한다', async () => {
     const user = userEvent.setup();
     window.history.replaceState(null,'','/?view=mapping');

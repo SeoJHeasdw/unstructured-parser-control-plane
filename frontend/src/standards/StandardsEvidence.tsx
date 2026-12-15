@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react';
 import RelationExplorer from './RelationExplorer';
 import LibraryTree from './LibraryTree';
-import { Network, ArrowUp, ArrowLeftRight, Columns2, ChevronRight, CircleAlert, FileSpreadsheet, FileText, Folder, FolderPlus, HardDrive, Info, Link2, Pencil, RefreshCw, Search, Sparkles, Upload, X } from 'lucide-react';
+import { Network, ArrowUp, ClipboardPaste, Copy, FileImage, FolderOpen, MoreHorizontal, MoveRight, Scissors, Trash2, ArrowLeftRight, Columns2, ChevronRight, CircleAlert, FileSpreadsheet, FileText, Folder, FolderPlus, HardDrive, Info, Link2, Pencil, RefreshCw, Search, Sparkles, Upload, X } from 'lucide-react';
 import { Modal, Segmented } from '../ui';
 import type { WorkspaceRoute } from '../navigation';
-import { evidence, upload, note } from './governance';
+import { copySource, evidence, moveFolder, moveSource, note, removeSource, saveFolder, upload } from './governance';
+import { collect, draggedFolder, draggedSources, dragFolder, dragSources, skippedText, useDropZone } from './dropFiles';
+import type { FolderRef } from './dropFiles';
+import { DeleteDialog, PlaceDialog, RenameDialog, placeText } from './FileActions';
+import TreeMenu from './TreeMenu';
+import { IMAGE_FORMATS, UPLOAD_ACCEPT, UPLOAD_PATTERN } from './formats';
+import type { MenuAt } from './TreeMenu';
+import type { DropTarget } from './LibraryTree';
 import type { Source, Hit, SourceTarget } from './governance';
 import DocumentReader, {Highlight, matchAt} from './DocumentReader';
 import { useSources } from './useSources';
@@ -60,7 +67,7 @@ function Register({ domains, initial, path, places, close, done }: {path: string
     if (failed.length || unread.length) setErrors([report, ...failed, ...unread]);
     else done(domain.trim(), folder.trim(), report);
   }
-  return <Modal open title="파일 올리기" subtitle="기준 폴더의 업무자료/영역/폴더에 파일로 저장합니다. 접속 가능한 팀원 모두가 원본을 내려받을 수 있으니 숨긴 시트 등 공유할 수 없는 내용은 먼저 제거하세요." onClose={() => !busy && close()}
+  return <Modal open submitOnEnter title="파일 올리기" subtitle="기준 폴더의 업무자료/영역/폴더에 파일로 저장합니다. 접속 가능한 팀원 모두가 원본을 내려받을 수 있으니 숨긴 시트 등 공유할 수 없는 내용은 먼저 제거하세요." onClose={() => !busy && close()}
     footer={<div className="std-dialog-foot"><span role="status">{progress}</span><span className="std-spacer"/>
       <button className="button-quiet" disabled={busy} onClick={close}>닫기</button>
       <button className="button-primary" onClick={submit} disabled={busy || !domain.trim() || (mode !== 'note' ? !files.length : !title.trim() || !text.trim())}>올리기</button></div>}>
@@ -74,11 +81,11 @@ function Register({ domains, initial, path, places, close, done }: {path: string
       <div className="wide"><Segmented value={mode} label="자료 종류" onChange={next => {setMode(next); setFiles([]);}} options={[{id:'file',label:'파일'},{id:'folder',label:'폴더째 올리기'},{id:'note',label:'인터뷰 메모'}]}/></div>
       {mode !== 'note' ? <>
         <label className="wide"><span>{mode === 'file' ? '파일 선택 · 여러 개 가능' : '폴더 선택 · 하위 경로 유지'}</span>
-          <input key={mode} type="file" required multiple accept=".xlsx,.xlsm,.pdf,.txt,.md,.csv,.tsv"
+          <input key={mode} type="file" required multiple accept={UPLOAD_ACCEPT}
             ref={el => {if(el && mode === 'folder') el.setAttribute('webkitdirectory','');}}
             onChange={e => setFiles(Array.from(e.target.files ?? []).filter(f => !f.name.startsWith('~$') && !f.name.startsWith('.')
-              && /\.(xlsx|xlsm|pdf|txt|md|csv|tsv)$/i.test(f.name) && !f.webkitRelativePath?.split('/').some(s => s.startsWith('.'))))}/></label>
-        <p className="wide">Excel, PDF, CSV, TSV, TXT, MD만 등록합니다. 보이는 시트와 PDF 글자 층을 검색합니다. 스캔 PDF는 원본만 보관하며 OCR은 실행하지 않습니다.</p>
+              && UPLOAD_PATTERN.test(f.name) && !f.webkitRelativePath?.split('/').some(s => s.startsWith('.'))))}/></label>
+        <p className="wide">Excel, PDF, CSV, TSV, TXT, MD는 글을 읽어 검색합니다(보이는 시트와 PDF 글자 층). Word·PowerPoint·한글·구형 Excel·이미지와 스캔 PDF는 원본만 보관하며 검색·AI에서는 빠집니다. OCR은 실행하지 않습니다.</p>
         {files.length > 0 && <details className="wide gov-file-list"><summary>등록할 파일 {files.length}개 확인</summary>{files.map((f,i) => <p key={i}>{f.webkitRelativePath || f.name}</p>)}</details>}
       </> : <>
         <label><span>출처 · 파일 이름</span><input required value={title} maxLength={251} placeholder="예) 정비팀 1차 인터뷰" onChange={e => {
@@ -104,7 +111,7 @@ function size(bytes: number) {
 
 function Glyph({format}: {format: string}) {
   return <span className={'ex-glyph' + (SHEETS.includes(format) ? ' is-sheet' : '')} aria-hidden="true">
-    {SHEETS.includes(format) ? <FileSpreadsheet size={22} strokeWidth={1.6}/> : <FileText size={22} strokeWidth={1.6}/>}</span>;
+    {SHEETS.includes(format) ? <FileSpreadsheet size={22} strokeWidth={1.6}/> : IMAGE_FORMATS.includes(format) ? <FileImage size={22} strokeWidth={1.6}/> : <FileText size={22} strokeWidth={1.6}/>}</span>;
 }
 
 const changed = new Intl.DateTimeFormat('ko-KR', {year:'2-digit', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false});
@@ -133,6 +140,15 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
   const [adding,setAdding] = useState(false);
   const [editing,setEditing] = useState<FolderEdit>();
   const [hits,setHits] = useState<Hit[]>();
+  const [menu,setMenu] = useState<MenuAt>();
+  const [moving,setMoving] = useState<Source[]>();
+  const [deleting,setDeleting] = useState<Source[]>();
+  const [folderMoving,setFolderMoving] = useState<FolderRef>();
+  const [renaming,setRenaming] = useState<FolderRef>();
+  const [marked,setMarked] = useState<number[]>([]);
+  const [anchor,setAnchor] = useState<number>();
+  const [clip,setClip] = useState<{mode:'copy'|'cut'; ids: number[]} | {mode:'cut'; folder: FolderRef}>();
+  const [uploading,setUploading] = useState(false);
   const [error,setError] = useState('');
   const [message,setMessage] = useState('');
   const target = paired ? {source:ids[0]} : route.source ? {source:route.source,passage:route.passage} : undefined;
@@ -165,7 +181,7 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
     return () => {live=false;window.clearTimeout(timer);};
   }, [current,query,catalog.sources,active]);
   function close() {setAdding(false);catalog.reload();}
-  function choose(d: string, path: string) {setDomain(d);setFolder(path);setQuery('');setMessage('');}
+  function choose(d: string, path: string) {setDomain(d);setFolder(path);setQuery('');setMessage('');setMarked([]);}
   function shaped(d: string, path: string, text: string, removed = false) {
     const edit = editing;
     setEditing(undefined);catalog.reload();
@@ -173,6 +189,166 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
     else if (removed) choose(path ? d : '', path.split('/').slice(0,-1).join('/'));
     else choose(d, path);
     setMessage(text);
+  }
+  async function dropped(place: DropTarget, transfer: DataTransfer) {
+    const ids = draggedSources(transfer), folder = draggedFolder(transfer);
+    if (ids.length || folder) {
+      if (!place.domain) setMessage('업무 영역 또는 그 안의 폴더 위에 놓아 주세요.');
+      else if (ids.length) void carry('move',ids,place);
+      else if (inside(place,folder!)) setMessage('폴더를 자기 아래로 옮길 수 없습니다.');
+      else moveFolderInto(folder!,place).catch(e => setMessage((e as Error).message));
+      return;
+    }
+    const found = collect(transfer);
+    if (uploading) return;
+    setUploading(true);setMessage('');
+    const route = (dir: string): FolderRef => {
+      if (place.domain) return {domain:place.domain,path:[place.path,dir].filter(Boolean).join('/')};
+      const [area,...rest] = dir.split('/');
+      return {domain:area,path:rest.join('/')};
+    };
+    try {
+      const {files:items,folders:made,skipped} = await found;
+      const rejected = skipped.length ? ' · 올릴 수 없는 형식 ' + skipped.length + '개 제외(' + skippedText(skipped) + ')' : '';
+      if (!items.length && !made.length) {
+        setMessage('올릴 수 있는 파일이 없습니다. Excel, PDF, CSV, TSV, TXT, MD, Word, PowerPoint, 한글, 이미지만 등록합니다.' + (skipped.length ? ' 제외한 파일: ' + skippedText(skipped) : ''));
+        return;
+      }
+      const failed: string[] = [];
+      let duplicates = 0, created = 0;
+      for (const dir of made) {
+        const spot = route(dir);
+        if (catalog.domains.includes(spot.domain) && places(spot.domain).some(row => row.path === spot.path)) continue;
+        try {await saveFolder(spot.domain,spot.path,'');created++;} catch (e) {failed.push(dir + ' · ' + (e as Error).message);}
+      }
+      for (const [index,{file,dir}] of items.entries()) {
+        setMessage((index + 1) + ' / ' + items.length + ' 올리는 중 · ' + file.name);
+        const spot = route(dir);
+        try {
+          if (!spot.domain) throw new Error('업무 영역(폴더) 안에 놓아 주세요.');
+          const result = await upload(spot.domain, file, spot.path);
+          if (result.duplicate) duplicates++;
+        } catch (e) {failed.push(file.name + ' · ' + (e as Error).message);}
+      }
+      catalog.reload();
+      if (place.domain) choose(place.domain,place.path);
+      const saved = items.length - failed.filter(text => items.some(item => text.startsWith(item.file.name + ' · '))).length - duplicates;
+      setMessage((placeText(place) || '업무자료') + '에 ' + saved + '건 올렸습니다' + (created ? ' · 폴더 ' + created + '개 만듦' : '')
+        + (duplicates ? ' · 같은 파일 ' + duplicates + '건 건너뜀' : '') + rejected
+        + (failed.length ? ' · 실패 ' + failed.length + '건: ' + failed.slice(0,3).join(', ') : '.'));
+    } catch (e) {setMessage('끌어다 놓은 파일을 읽지 못했습니다: ' + (e as Error).message);}
+    finally {setUploading(false);}
+  }
+  const drop = useDropZone<DropTarget>(dropped);
+  function openMenu(domain: string, row: MapRow | null, event: React.MouseEvent) {
+    event.preventDefault();event.stopPropagation();
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const keyboard = !event.clientX && !event.clientY;
+    const at = {x: keyboard ? box.left + 16 : event.clientX, y: keyboard ? box.bottom : event.clientY};
+    if (!row) {
+      setMenu({...at, title:'업무자료', items:[{label:'새 업무 영역', icon:<FolderPlus size={15}/>, run:() => setEditing({domain:'',path:'',note:'',count:0,create:true})}]});
+      return;
+    }
+    const path = row.path, title = [domain,path].filter(Boolean).join(' / ');
+    const edit = {domain,path,note:row.note,count:row.count};
+    const folder = {domain,path};
+    setMenu({...at, title, items:[
+      {label:'새 하위 폴더', icon:<FolderPlus size={15}/>, run:() => setEditing({...edit,note:'',create:true})},
+      {label:'여기에 파일 올리기', icon:<Upload size={15}/>, run:() => {choose(domain,path);setAdding(true);}},
+      {label:'폴더 열기', icon:<FolderOpen size={15}/>, run:() => choose(domain,path)},
+      {label:'설명 고치기', icon:<Pencil size={15}/>, run:() => setEditing(edit)},
+      ...(clip ? [{label:'여기에 붙여넣기', icon:<ClipboardPaste size={15}/>, run:() => void paste(folder)}] : []),
+      ...(path ? [{label:'폴더 잘라내기', icon:<Scissors size={15}/>, run:() => setClip({mode:'cut',folder})},
+        {label:'다른 폴더로 옮기기', icon:<MoveRight size={15}/>, run:() => setFolderMoving(folder)}] : []),
+      {label:'이름 바꾸기', icon:<Pencil size={15}/>, run:() => setRenaming(folder)},
+      ...(!row.count ? [{label:'빈 폴더 지우기', icon:<Trash2 size={15}/>, run:() => setEditing(edit)}] : []),
+    ]});
+  }
+  function spot(event: React.MouseEvent) {
+    event.preventDefault();event.stopPropagation();
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    return !event.clientX && !event.clientY ? {x: box.left + 16, y: box.bottom} : {x: event.clientX, y: event.clientY};
+  }
+  function openFileMenu(file: Source, event: React.MouseEvent) {
+    const items = markedFiles.some(f => f.id === file.id) ? markedFiles : [file];
+    const count = items.length > 1 ? ' (' + items.length + '개)' : '';
+    setMenu({...spot(event), title: items.length > 1 ? '파일 ' + items.length + '개' : file.title, items:[
+      {label:'열기', icon:<FileText size={15}/>, run:() => onNavigate({page:'evidence',source:file.id})},
+      {label:'복사' + count, icon:<Copy size={15}/>, run:() => setClip({mode:'copy',ids:items.map(f => f.id)})},
+      {label:'잘라내기' + count, icon:<Scissors size={15}/>, run:() => setClip({mode:'cut',ids:items.map(f => f.id)})},
+      ...(clip && current ? [{label:'붙여넣기', icon:<ClipboardPaste size={15}/>, run:() => void pasteHere()}] : []),
+      {label:'다른 폴더로 옮기기' + count, icon:<MoveRight size={15}/>, run:() => setMoving(items)},
+      {label:'지우기' + count, icon:<Trash2 size={15}/>, run:() => setDeleting(items)},
+    ]});
+  }
+  const sourceOf = (id: number) => catalog.sources.find(s => s.id === id);
+  const markedFiles = marked.flatMap(id => sourceOf(id) ?? []);
+  const dragOf = (id: number) => dragSources(markedFiles.length > 1 && marked.includes(id) ? marked : [id]);
+  const allPlaces: FolderRef[] = catalog.domains.flatMap(d => places(d).map(r => ({domain:d,path:r.path})));
+  const inside = (place: FolderRef, parent: FolderRef) => place.domain === parent.domain && (place.path === parent.path || place.path.startsWith(parent.path + '/'));
+  async function carry(mode: 'move' | 'copy', ids: number[], place: FolderRef) {
+    const items = ids.flatMap(id => sourceOf(id) ?? []);
+    const where = placeText(place), target = mode === 'move' ? where + '(으)로' : where + '에', verb = mode === 'move' ? '옮겼습니다' : '복사했습니다';
+    let done = 0, same = 0;
+    const failed: string[] = [];
+    for (const file of items) {
+      try {
+        const result = mode === 'move' ? await moveSource(file.id,place.domain,place.path) : await copySource(file.id,place.domain,place.path);
+        if ('moved' in result && !result.moved) same++; else done++;
+      } catch (e) {failed.push(file.title + ' · ' + (e as Error).message);}
+    }
+    catalog.reload();setMarked([]);
+    const head = !done && !same ? '파일을 ' + (mode === 'move' ? '옮기지' : '복사하지') + ' 못했습니다'
+      : !done ? (items.length === 1 ? items[0].title + ' 파일은' : '선택한 파일은') + ' 이미 ' + where + '에 있습니다'
+      : items.length === 1 && !same && !failed.length ? items[0].title + ' 파일을 ' + target + ' ' + verb
+      : '파일 ' + done + '개를 ' + target + ' ' + verb + (same ? ' · 이미 있던 ' + same + '개 제외' : '');
+    setMessage(head + (failed.length ? ' · 실패 ' + failed.length + '건: ' + failed.slice(0,3).join(', ') : '') + '.');
+  }
+  async function erase(items: Source[]) {
+    let done = 0;
+    const failed: string[] = [];
+    for (const file of items) {
+      try {await removeSource(file.id);done++;} catch (e) {failed.push(file.title + ' · ' + (e as Error).message);}
+    }
+    catalog.reload();setMarked([]);
+    setMessage((items.length === 1 && !failed.length ? items[0].title + ' 파일을 지웠습니다' : '파일 ' + done + '개를 지웠습니다')
+      + (failed.length ? ' · 실패 ' + failed.length + '건: ' + failed.slice(0,3).join(', ') : '') + '.');
+  }
+  async function shift(from: FolderRef, to: FolderRef, text: string) {
+    const result = await moveFolder(from.domain,from.path,to.domain,to.path);
+    catalog.reload();
+    if (result.moved && current === from.domain && (!from.path || at === from.path || at.startsWith(from.path + '/'))) choose(to.domain,to.path + at.slice(from.path.length));
+    setMessage(result.moved ? text : placeText(from) + ' 폴더는 이미 그 위치에 있습니다.');
+  }
+  const moveFolderInto = (from: FolderRef, parent: FolderRef) =>
+    shift(from,{domain:parent.domain,path:[parent.path,from.path.split('/').pop()].filter(Boolean).join('/')},placeText(from) + ' 폴더를 ' + placeText(parent) + '(으)로 옮겼습니다.');
+  const pasteHere = () => current ? paste({domain:current,path:at}) : undefined;
+  async function paste(place: FolderRef) {
+    if (!clip) return;
+    try {
+      if ('folder' in clip) await moveFolderInto(clip.folder,place);
+      else await carry(clip.mode === 'cut' ? 'move' : 'copy',clip.ids,place);
+      if (clip.mode === 'cut') setClip(undefined);
+    } catch (e) {setMessage((e as Error).message);}
+  }
+  function mark(file: Source, event: React.MouseEvent) {
+    if ((event.target as HTMLElement).closest('button,input,a,label,select')) return;
+    const index = files.findIndex(f => f.id === file.id), from = files.findIndex(f => f.id === anchor);
+    if (event.shiftKey && from >= 0) setMarked(files.slice(Math.min(from,index),Math.max(from,index) + 1).map(f => f.id));
+    else if (event.metaKey || event.ctrlKey) {setMarked(marked.includes(file.id) ? marked.filter(id => id !== file.id) : [...marked,file.id]);setAnchor(file.id);}
+    else {setMarked([file.id]);setAnchor(file.id);}
+  }
+  function shortcuts(event: React.KeyboardEvent<HTMLElement>) {
+    const target = event.target as HTMLElement;
+    if (!event.currentTarget.contains(target) || target.closest('input,textarea,select,[contenteditable]') || window.getSelection()?.toString()) return;
+    const mod = event.ctrlKey || event.metaKey, key = event.key.toLowerCase();
+    const focused = sourceOf(Number(target.closest('[data-source]')?.getAttribute('data-source')));
+    const picks = markedFiles.length ? markedFiles : focused ? [focused] : [];
+    if (mod && key === 'a' && current) {event.preventDefault();setMarked(files.map(f => f.id));}
+    else if (mod && (key === 'c' || key === 'x') && picks.length) {event.preventDefault();setClip({mode:key === 'c' ? 'copy' : 'cut',ids:picks.map(f => f.id)});}
+    else if (mod && key === 'v' && clip && current) {event.preventDefault();void pasteHere();}
+    else if (picks.length && (event.key === 'Delete' || (mod && (key === 'd' || key === 'backspace')))) {event.preventDefault();setDeleting(picks);}
+    else if (event.key === 'Escape' && (clip || marked.length)) {if (clip) setClip(undefined);else setMarked([]);}
   }
   const crumbs = current ? [{label:current, path:''}, ...(at ? at.split('/').map((name,i,all) => ({label:name, path:all.slice(0,i+1).join('/')})) : [])] : [];
   const where = [current, at].filter(Boolean).join(' / ');
@@ -182,10 +358,12 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
     {message && <p className="gov-success" role="status">{message}</p>}
     {(catalog.error || error) && <p className="std-error" role="alert">{catalog.error || error}</p>}
     <AskDocuments key={current} domain={current} connected={catalog.connected} changed={catalog.reload}/>
-    <div className={empty ? '' : 'lib-shell'}>
+    <div className={empty ? '' : 'lib-shell'} onKeyDown={shortcuts}>
     {!empty && <LibraryTree domains={catalog.domains} folders={catalog.folders} sources={catalog.sources} current={current} at={at}
-      choose={choose} open={source => onNavigate({page:'evidence',source})} check={file => check(file,true)}/>}
-    <section className="fi-root std-library" aria-label="업무 자료 폴더">
+      choose={choose} open={source => onNavigate({page:'evidence',source})} check={file => check(file,true)}
+      menu={openMenu} fileMenu={openFileMenu} drag={dragOf} drop={drop} create={() => setEditing({domain:current,path:at,note:'',count:0,create:true})}/>}
+    <section className={'fi-root std-library' + (drop.over === 'here' ? ' is-drop' : '')} aria-label="업무 자료 폴더"
+      {...drop.bind('here',{domain:current,path:at})}>
       <div className="fi-where">
         <HardDrive size={16} aria-hidden="true"/>
         <code title={catalog.root}>{catalog.root?.split(/[\\/]/).slice(-2).join(' / ') || '업무자료'}</code>
@@ -214,6 +392,20 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
         <button className="text-button" onClick={() => setEditing({domain:current,path:at,note:here?.note ?? '',count:here?.count ?? 0})}>
           <Pencil size={13}/>{here?.note ? '설명 고치기' : '설명 적기'}</button>
       </div>}
+      {(markedFiles.length > 0 || clip) && <div className="lib-bar" role="group" aria-label="선택한 자료">
+        {markedFiles.length > 0 && <>
+          <b>{markedFiles.length}개 선택</b>
+          <button className="text-button" onClick={() => setClip({mode:'copy',ids:marked})}><Copy size={14}/>복사</button>
+          <button className="text-button" onClick={() => setClip({mode:'cut',ids:marked})}><Scissors size={14}/>잘라내기</button>
+          <button className="text-button" onClick={() => setMoving(markedFiles)}><MoveRight size={14}/>옮기기</button>
+          <button className="text-button" onClick={() => setDeleting(markedFiles)}><Trash2 size={14}/>지우기</button>
+          <button className="text-button" onClick={() => setMarked([])}>선택 해제</button></>}
+        <span className="std-spacer"/>
+        {clip && <>
+          <span role="status">{'folder' in clip ? '잘라낸 폴더 ' + placeText(clip.folder) : (clip.mode === 'cut' ? '잘라낸' : '복사한') + ' 파일 ' + clip.ids.length + '개'}</span>
+          <button className="button-secondary lib-btn" disabled={!current} onClick={() => void pasteHere()}><ClipboardPaste size={14}/>여기에 붙여넣기</button>
+          <button className="text-button" onClick={() => setClip(undefined)}>비우기</button></>}
+      </div>}
       {catalog.sources.length > 1 && <div className="lib-compare" data-count={picked.length} role="group" aria-label="문서 비교">
         <div className="lib-pair" aria-live="polite">
           {picked.map((file,index) => <span key={file.id}>
@@ -237,13 +429,19 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
         <div className="fi-head fi-grid"><span>이름</span><span>크기</span><span>상태</span><span/></div>
         {current && !deep && !q && <button type="button" className="fi-folder fi-grid" onClick={up}>
           <span className="fi-name"><ArrowUp size={16} aria-hidden="true"/><b>상위 폴더</b></span><span/><span/><span/></button>}
-        {folders.map(r => <button type="button" key={r.path || r.name} className="fi-folder fi-grid" onClick={() => current ? choose(current, r.path) : choose(r.name, '')}
-          aria-label={(current ? '폴더 ' : '업무 영역 ') + r.name}>
+        {folders.map(r => <button type="button" key={r.path || r.name} onClick={() => current ? choose(current, r.path) : choose(r.name, '')}
+          aria-label={(current ? '폴더 ' : '업무 영역 ') + r.name}
+          className={'fi-folder fi-grid' + (drop.over === 'row:' + r.path + r.name ? ' is-drop' : '')}
+          onContextMenu={event => openMenu(current || r.name, current ? r : {...r,path:''}, event)}
+          {...(current && r.path ? dragFolder({domain:current,path:r.path}) : {})}
+          {...drop.bind('row:' + r.path + r.name, current ? {domain:current,path:r.path} : {domain:r.name,path:''})}>
           <span className="fi-name"><Folder size={16} aria-hidden="true"/><span><b>{r.name}</b><small className={r.note ? '' : 'is-empty'}>{r.note || '설명 없음'}</small></span></span>
           <span className="fi-size">{r.count ? '자료 ' + r.count + '건' : '비어 있음'}</span>
           <span/>
           <span className="fi-open">열기<ChevronRight size={14} aria-hidden="true"/></span></button>)}
-        {files.map(s => <div key={s.id} className="fi-file fi-grid" data-picked={ids.includes(s.id) || undefined}>
+        {files.map(s => <div key={s.id} className={'fi-file fi-grid' + (marked.includes(s.id) ? ' is-marked' : '') + (clip && 'ids' in clip && clip.mode === 'cut' && clip.ids.includes(s.id) ? ' is-cut' : '')}
+          data-picked={ids.includes(s.id) || undefined} data-source={s.id} tabIndex={-1}
+          onClick={event => mark(s,event)} onContextMenu={event => openFileMenu(s,event)} {...dragOf(s.id)}>
           <span className="fi-name">{catalog.sources.length > 1 && check(s)}<Glyph format={s.format}/><span>
             <button className="lib-name" onClick={() => onNavigate({page:'evidence',source:s.id})} aria-label={s.title} title={s.title}>{s.title}</button>
             <small>{sub(s) && <>{sub(s)} · </>}#{s.id}{when(s.created) && ' · ' + when(s.created)}</small></span></span>
@@ -254,7 +452,8 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
             {!!s.links && <span className="fi-state is-known"><Link2 size={12} aria-hidden="true"/>연결 {s.links}건</span>}
           </span>
           <span className="lib-go"><button className="rel-launch" aria-label={s.title+' 관련 용어'} onClick={() => setTrace(s.id)}><Network size={15}/>관련 용어</button>
-            <button className="gov-analyze" aria-label={s.title + ' AI 분석'} disabled={!!s.error} onClick={() => setAnalysis(s)}><Sparkles size={15}/>AI 분석</button></span>
+            <button className="gov-analyze" aria-label={s.title + ' AI 분석'} disabled={!!s.error} onClick={() => setAnalysis(s)}><Sparkles size={15}/>AI 분석</button>
+            <button className="fi-icon" aria-label={s.title + ' 더보기'} data-tip="복사·옮기기·지우기" onClick={event => openFileMenu(s,event)}><MoreHorizontal size={15}/></button></span>
         </div>)}
         {!folders.length && !files.length && <div className="fi-placeholder lib-empty">
           <span>{q ? '이름이 맞는 항목이 없습니다.' : !current ? '업무 영역이 없습니다.' : at ? '빈 폴더입니다.' + (here?.note ? ' 넣을 자료: ' + here.note : '') : '아직 자료가 없습니다.'}</span>
@@ -272,6 +471,24 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
       close={() => paired ? setComparing(false) : onNavigate({page:'evidence'})} changed={catalog.reload}/>}
     {active && analysis && <SourceAnalysis doc={analysis} connected={catalog.connected} changed={catalog.reload}
       others={documents.filter(d => d.id !== analysis.id && d.size).length} close={() => setAnalysis(undefined)}/>}
+    {menu && <TreeMenu menu={menu} close={() => setMenu(undefined)}/>}
+    {moving && <PlaceDialog title="다른 폴더로 옮기기" action="옮기기" places={allPlaces}
+      subtitle={moving.length > 1 ? '파일 ' + moving.length + '개' : moving[0].title + ' · 지금 ' + placeText({domain:moving[0].domain,path:moving[0].folder})}
+      here={moving.length === 1 ? {domain:moving[0].domain,path:moving[0].folder} : undefined} close={() => setMoving(undefined)}
+      pick={async place => {const ids = moving.map(f => f.id);setMoving(undefined);await carry('move',ids,place);}}/>}
+    {deleting && <DeleteDialog files={deleting} close={() => setDeleting(undefined)} confirm={async () => {await erase(deleting);setDeleting(undefined);}}/>}
+    {folderMoving && <PlaceDialog title="폴더 옮기기" action="옮기기" subtitle={placeText(folderMoving)}
+      places={allPlaces.filter(place => !inside(place,folderMoving))}
+      here={{domain:folderMoving.domain,path:folderMoving.path.split('/').slice(0,-1).join('/')}} close={() => setFolderMoving(undefined)}
+      pick={async place => {await moveFolderInto(folderMoving,place);setFolderMoving(undefined);}}/>}
+    {renaming && <RenameDialog title={renaming.path ? '폴더 이름 바꾸기' : '업무 영역 이름 바꾸기'} subtitle={placeText(renaming)}
+      initial={renaming.path ? renaming.path.split('/').pop()! : renaming.domain} close={() => setRenaming(undefined)}
+      save={async name => {
+        const parent = renaming.path.split('/').slice(0,-1);
+        await shift(renaming,renaming.path ? {domain:renaming.domain,path:[...parent,name].join('/')} : {domain:name,path:''},
+          placeText(renaming) + ' 이름을 ' + name + '(으)로 바꿨습니다.');
+        setRenaming(undefined);
+      }}/>}
     {editing && <FolderEditor edit={editing} close={() => setEditing(undefined)} done={shaped}/>}
     {adding && <Register domains={catalog.domains} initial={current} path={at} places={places} close={close} done={(d,f,m) => {
       choose(d,f.split('/').map(v => v.trim()).filter(Boolean).join('/'));setMessage(m);close();

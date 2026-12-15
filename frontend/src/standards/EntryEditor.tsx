@@ -175,6 +175,6 @@ export default function EntryEditor({ kind, edit, close, done }: {
       <label>요청 사유<input placeholder="예) 두 시스템의 표기 통일" maxLength={120} value={reason} onChange={e => setReason(e.target.value)} /></label>
 
     </fieldset>);
-  return <Modal open size={kind === 'terms' ? 'lg' : undefined} title={kinds[kind] + ' ' + (edit.mode === 'add' ? '신청' : actions[edit.mode] + ' 요청')} onClose={cancel}
+  return <Modal open submitOnEnter size={kind === 'terms' ? 'lg' : undefined} title={kinds[kind] + ' ' + (edit.mode === 'add' ? '신청' : actions[edit.mode] + ' 요청')} onClose={cancel}
     subtitle={edit.seed?.name && edit.label ? '원본에서 선택한 글을 가져왔습니다. * 필수 입력' : edit.seed ? '단어 조합과 영문 표기를 가져왔습니다. 새 용어의 원천과 규격, 설명을 입력하세요.' : '* 필수 입력 · 검토를 거쳐 승인된 내용만 사전에 반영됩니다.'} footer={footer}>{form}</Modal>;
 }

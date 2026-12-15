@@ -101,7 +101,7 @@ export function FolderEditor({edit, close, done}: {edit: FolderEdit; close: () =
     finally {setBusy(false);}
   }
   const title = edit.create ? (area ? '새 업무 영역' : '새 폴더') : edit.path ? '폴더 설명' : '업무 영역 설명';
-  return <Modal open size="sm" title={title} subtitle={edit.create ? (area ? '기준 폴더의 업무자료 아래에 만듭니다.' : '위치: ' + where) : where}
+  return <Modal open size="sm" submitOnEnter title={title} subtitle={edit.create ? (area ? '기준 폴더의 업무자료 아래에 만듭니다.' : '위치: ' + where) : where}
     onClose={() => !busy && close()}
     footer={<div className="std-dialog-foot">
       {!edit.create && !edit.count && <button className="button-quiet" disabled={busy} onClick={() => confirm ? run('remove') : setConfirm(true)}><Trash2 size={15}/>{confirm ? '삭제 확인' : '빈 폴더 지우기'}</button>}
