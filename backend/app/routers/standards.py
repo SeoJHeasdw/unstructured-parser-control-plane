@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field as Body
 
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
-from app.standards import practice, relations, designs
+from app.standards import practice, relations, designs, column_filters
 from app.standards.dictionary import ISSUES, KINDS, build_words, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
@@ -207,15 +207,25 @@ def compose(request: Request, name: str = Query("", max_length=300), words: str 
                 "domains": [domain_label(d) for d in book.domains.values() if last == name_key(d["name"])]}
 
 
+def _entry_value(field, entry):
+    values = entry.get(field, "")
+    if field == "sources":
+        return ", ".join(map(source_path, values))
+    return ", ".join(values) if isinstance(values, list) else "" if values is None else str(values)
+
+
 @router.get("/dictionary/{kind}/entries")
 def entries(request: Request, kind: str, q: str = Query("", max_length=200), offset: int = Query(0, ge=0),
-            limit: int = Query(200, ge=1, le=1000), system: str = Query("", max_length=200), incomplete: bool = False):
+            limit: int = Query(200, ge=1, le=1000), system: str = Query("", max_length=200), incomplete: bool = False,
+            column_filter: str = "", facet: str = "", value_q: str = Query("", max_length=200)):
+    fields = {field: lambda row, field=field: _entry_value(field, row) for field, _ in ENTRY_COLUMNS[_kind(kind)]}
+    criteria = column_filters.read(column_filter, fields, facet)
+    criteria.pop(facet, None)
     store = _store(request)
-    _kind(kind)
     with store.session() as db:
         data = store.read(kind, db)
         if not data:
-            return {"total": 0, "matched": 0, "entries": []}
+            return {"values": [], "partial": False} if facet else {"total": 0, "matched": 0, "entries": []}
         terms = q.lower().split()
         wanted = name_key(system)
         systems = Counter()
@@ -234,7 +244,10 @@ def entries(request: Request, kind: str, q: str = Query("", max_length=200), off
                                 for k, v in entry.items() if k != "line").lower()
                 if not all(term in text for term in terms):
                     continue
-            matched.append(entry)
+            if column_filters.matches(entry, fields, criteria):
+                matched.append(entry)
+        if facet:
+            return column_filters.options((fields[facet](row) for row in matched), value_q)
         page = matched[offset:offset + limit]
         if kind == "terms" and page:
             book = links.catalog(store, db)
@@ -312,8 +325,9 @@ def pending_items(request: Request, batch: int):
 @router.get("/changes")
 def changes(request: Request, status: Literal["pending", "history"] = "pending", batch: int | None = None,
             q: str = Query("", max_length=200), offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
-            action: Literal["", "add", "edit", "delete", "warning"] = "", kind: Literal["", "terms", "words", "domains"] = ""):
-    return workflow.change_list(_store(request), status, batch, q, offset, limit, action, kind)
+            action: Literal["", "add", "edit", "delete", "warning"] = "", kind: Literal["", "terms", "words", "domains"] = "",
+            column_filter: str = "", facet: str = "", value_q: str = Query("", max_length=200)):
+    return workflow.change_list(_store(request), status, batch, q, offset, limit, action, kind, column_filter, facet, value_q)
 
 
 @router.post("/dictionary/{kind}/inspect")
@@ -708,6 +722,7 @@ def map_columns(request: Request, body: ColumnInput):
 
 
 class Filters(BaseModel):
+    column_filter: str = ""
     q: str = Body("", max_length=200)
     state: Literal["", "ready", "missing", "ai", "reviewed", "linked", "pending", "approved", "rejected"] = ""
     system: str = ""
@@ -759,8 +774,8 @@ def designs_list(request: Request):
 
 @router.get("/designs/{design}")
 def design_page(request: Request, design: int, filters: Filters = Depends(), offset: int = Query(0, ge=0),
-                limit: int = Query(designs.PAGE, ge=1, le=200)):
-    return designs.page(_store(request), design, offset, limit, **filters.model_dump())
+                limit: int = Query(designs.PAGE, ge=1, le=200), facet: str = "", value_q: str = Query("", max_length=200)):
+    return designs.page(_store(request), design, offset, limit, facet=facet, value_q=value_q, **filters.model_dump())
 
 
 @router.patch("/designs/{design}")

@@ -1,5 +1,5 @@
 import { useUpdates } from './sync';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RelationExplorer from './RelationExplorer';
 import type { Point } from './RelationExplorer';
 import { Network, History, Maximize2, Plus, ArrowRight, BookOpen, Pencil, Trash2, ChevronDown, ClipboardPaste, FileSpreadsheet, LoaderCircle, Search } from 'lucide-react';
@@ -8,11 +8,14 @@ import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import DefinitionCleanup from './DefinitionCleanup';
 import { TermDetails } from './TermControls';
-import { send, sourcePathText, dictionaryXlsx, getEntries, previewDictionary, rememberedName, rememberName, RequestError, savedAt } from './api';
+import { send, sourcePathText, dictionaryXlsx, getEntries, getEntryChoices, previewDictionary, rememberedName, rememberName, RequestError, savedAt } from './api';
 import type { DictionarySummary, Entry, Kind, Preview } from './api';
 import { PasteBox, useDictionary, useFileDrop } from './shared';
 import type { Incoming, ShapeChoice } from './shared';
 import StandardsReview from './StandardsReview';
+import ColumnFilter, { FilterSummary } from './ColumnFilter';
+import { encodeRules } from './columnFilters';
+import type { ColumnRules, FilterSource } from './columnFilters';
 import { DictionaryCell, EditBar, useCellEdits, cell } from './DictionaryCells';
 import EntryEditor from './EntryEditor';
 import type { Edit } from './EntryEditor';
@@ -35,7 +38,7 @@ const PLACEHOLDER: Record<Kind, string> = {
   terms: 'ID\t용어\t단어 조합\t영문명\t약어\t도메인\t원천 매핑\t용어 설명\n1\t고객 번호\t고객+번호\tCustomer Number\tCUST_NO\t번호 V10\tSHOP.ORD.CUSTOMER_NO\t고객을 식별하는 번호',
 };
 
-function EntryTable({ kind, entries, edit, history, duplicate, explore, edits }: { edits?:ReturnType<typeof useCellEdits>; explore?: (row:Entry, path?:string)=>void; duplicate?: (entry:Entry) => void; history?: (value: string) => void; kind: Kind; entries: Entry[]; edit?: (entry: Entry, remove: boolean) => void }) {
+function EntryTable({ kind, entries, edit, history, duplicate, explore, edits, filters }: { filters?: FilterSource; edits?:ReturnType<typeof useCellEdits>; explore?: (row:Entry, path?:string)=>void; duplicate?: (entry:Entry) => void; history?: (value: string) => void; kind: Kind; entries: Entry[]; edit?: (entry: Entry, remove: boolean) => void }) {
   const [expanded,setExpanded] = useState<number[]>([]);
   const term = kind === 'terms';
   const detailLabel = term ? '사용처·근거' : '사용 용어';
@@ -45,7 +48,7 @@ function EntryTable({ kind, entries, edit, history, duplicate, explore, edits }:
   };
   const columns = COLUMNS[kind].filter(column => !!edits || term || column.key === 'classifier' || column.key === 'name' || column.key === 'abbr' || entries.some(entry => cell(entry, column.key)));
   return <div className="std-table-wrap"><table className="std-table is-compact">
-    <thead><tr>{!edit && <th scope="col">줄</th>}{columns.map(column => <th key={column.key} scope="col">{column.label}</th>)}
+    <thead><tr>{!edit && <th scope="col">줄</th>}{columns.map(column => <th key={column.key} scope="col">{column.label}<ColumnFilter column={column.key} label={column.label} source={filters}/></th>)}
       {edit && <th scope="col">탐색 · 변경 요청</th>}</tr></thead>
     <tbody>{entries.map(entry => <Fragment key={entry.line}><tr>
       {!edit && <td className="std-line">{entry.line}</td>}
@@ -205,6 +208,8 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
   const [systems,setSystems] = useState<Record<string,number>>({});
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(PAGE);
+  const [rules, setRules] = useState<ColumnRules>({});
+  const columnFilter = encodeRules(rules);
   const [list, setList] = useState<{ total: number; matched: number; entries: Entry[] } | null>(null);
   const [issuesOpen, setIssuesOpen] = useState(false);
   const [incoming, setIncoming] = useState<Incoming>(null);
@@ -221,16 +226,20 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
     setList(null);
     let live = true;
     const timer = window.setTimeout(() => {
-      getEntries(kind, query, limit - PAGE, PAGE, system).then(next => {
+      getEntries(kind, query, limit - PAGE, PAGE, system, columnFilter).then(next => {
         if (!live) return;
         setError(''); setList(next);
         setSystems({...next.systems,'?':next.incomplete ?? 0});
       }, (e: Error) => { if (live) setError(e.message); });
     }, query ? 200 : 0);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [kind, query, limit, version, system]);
+  }, [kind, query, limit, version, system, columnFilter]);
 
-  const changeKind = (next: Kind) => { setKind(next); setQuery(''); setSystem(''); setLimit(PAGE); setIssuesOpen(false); };
+  const changeKind = (next: Kind) => { setKind(next); setQuery(''); setSystem(''); setLimit(PAGE); setIssuesOpen(false); setRules({}); };
+  const filters = useMemo<FilterSource>(() => ({
+    rules, change: next => { setRules(next); setLimit(PAGE); },
+    choices: (column, valueQuery) => getEntryChoices(kind, query, system, columnFilter, column, valueQuery),
+  }), [rules, kind, query, system, columnFilter]);
 
   return <div className="std-page">
     {(loadError || error) && <p className="std-error" role="alert">{loadError || error}</p>}
@@ -263,7 +272,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
             {Object.keys(systems).filter(k => k !== '?').sort().map(k => <option key={k} value={k}>{k} · {systems[k]}</option>)}
             <option value="?">미연결·시스템 누락 · {systems['?'] ?? 0}</option>
           </select>}
-          {list && (query || system) && <span>{list.matched.toLocaleString()} / {list.total.toLocaleString()}개</span>}
+          {list && (query || system || columnFilter) && <span>{list.matched.toLocaleString()} / {list.total.toLocaleString()}개</span>}
         </>}
         <span className="std-spacer"/>
         {summary && <a className="button-quiet" href={dictionaryXlsx(kind)} download aria-label="Excel 내려받기" data-tip="승인된 사전 Excel 내려받기"><FileSpreadsheet size={16}/></a>}
@@ -290,7 +299,8 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
           <li key={index}><span className="std-line">{issue.line}줄</span><b>{issue.name || '(이름 없음)'}</b>{summary.issue_labels[issue.code]}{issue.detail && <small>{issue.detail}</small>}</li>)}
           {Object.values(summary.issue_counts).reduce((a, b) => a + b, 0) > summary.issues.length && <li className="std-blank">앞 {summary.issues.length}건만 보입니다.</li>}</ul>}
         {!edits.draft && <div className="dict-hint">셀을 두 번 클릭하거나 F2로 편집하세요. Enter로 확정하고 Tab으로 이동합니다. 수정한 셀은 모아서 신청할 수 있습니다.</div>}
-        {list && (list.entries.length ? <EntryTable key={kind} edits={edits} kind={kind} entries={list.entries} history={setHistory}
+        <FilterSummary rules={rules} labels={Object.fromEntries(COLUMNS[kind].map(column => [column.key, column.label]))} change={next => filters.change(next)}/>
+        {list && (list.entries.length ? <EntryTable key={kind} filters={filters} edits={edits} kind={kind} entries={list.entries} history={setHistory}
           explore={(entry,path) => setTrace({kind:path ? 'origin' : kind, line:path ? 0 : entry.line, path, version:summary.fingerprint})}
           duplicate={({name,words,abbr,english}) => setEdit({mode:'add',seed:{name,words,abbr,english},base:summary.fingerprint})}
           edit={(entry, remove) =>

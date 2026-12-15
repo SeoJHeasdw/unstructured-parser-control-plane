@@ -10,6 +10,7 @@ import secrets
 import sqlite3
 import threading
 
+from app.standards.column_filters import setup as register_filters
 from app.standards.dictionary import ISSUES, KINDS, Domain, Issue, Term, Word, from_dict, to_dict
 from app.standards.folder import configured, default_folder
 from app.standards.naming import Lexicon
@@ -125,6 +126,7 @@ class StandardsStore:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.database, timeout=15)) as db:
             db.row_factory = sqlite3.Row
+            register_filters(db)
             with self._lock:
                 if not self._initialized:
                     db.executescript(SCHEMA_SQL)

@@ -3,18 +3,21 @@ import type { KeyboardEvent, ClipboardEvent } from 'react';
 import { BookOpen, Check, Sparkles } from 'lucide-react';
 import { send } from './api';
 import { previewRows } from './shared';
+import ColumnFilter from './ColumnFilter';
+import type { FilterSource } from './columnFilters';
 import { canSubmit, locked, states } from './designs';
 import type { Row, Edit } from './designs';
 
 const fields = ['name','definition','abbr','domain','system','table'] as const;
 const labels = ['용어','용어 설명','영문 컬럼명 / 약어','도메인','원천 시스템','원천 테이블'];
+export const extraColumns = [['words','단어 조합'],['basis','추천 근거'],['datatype','자료형'],['schema','스키마'],['korean','기존 한글명']] as const;
 type Cell = {line:number; version:number; col:number; original:string; value:string};
 type Props = {
   rows:Row[]; selected:number[]; disabled:boolean;
   select:(ids:number[])=>void; detail:(row:Row)=>void; editing:(active:boolean)=>void;
-  save:(items:Edit[])=>Promise<boolean>; error:(text:string)=>void;
+  save:(items:Edit[])=>Promise<boolean>; error:(text:string)=>void; filters?:FilterSource;
 };
-export default function DesignGrid({rows,selected,disabled,select,detail,editing,save,error}:Props) {
+export default function DesignGrid({rows,selected,disabled,select,detail,editing,save,error,filters}:Props) {
   const listId = useId();
   const grid = useRef<HTMLTableElement>(null);
   const [cell,setCell] = useState<Cell>();
@@ -76,8 +79,10 @@ export default function DesignGrid({rows,selected,disabled,select,detail,editing
     <datalist id={listId}>{domains.map(d=><option key={d} value={d}/>)}</datalist>
     <table className="design-grid" ref={grid}>
       <thead><tr><th><input type="checkbox" aria-label="현재 페이지 선택" checked={all} disabled={disabled || !onPage.length || !!cell}
-        onChange={()=>select(all ? [] : onPage)}/></th><th>행</th><th>원천 컬럼</th><th>상태</th>
-        {labels.map(label=><th key={label}>{label}</th>)}<th>단어 조합</th><th>추천 근거</th><th>자료형</th><th>스키마</th><th>기존 한글명</th></tr></thead>
+        onChange={()=>select(all ? [] : onPage)}/></th><th>행</th><th>원천 컬럼<ColumnFilter column="column" label="원천 컬럼" source={filters}/></th>
+        <th>상태<ColumnFilter column="state" label="상태" source={filters} text={false} show={value=>states[value as keyof typeof states] ?? value}/></th>
+        {labels.map((label,j)=><th key={label}>{label}<ColumnFilter column={fields[j]} label={label} source={filters}/></th>)}
+        {extraColumns.map(([key,label])=><th key={key}>{label}<ColumnFilter column={key} label={label} source={filters}/></th>)}</tr></thead>
       <tbody>{rows.map((row,i)=>{
         const chosen=selected.includes(row.line), draft=row.draft;
         return <tr key={row.line} className={chosen?'marked':''}>

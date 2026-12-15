@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, FileSpreadsheet, Plus, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import { Modal } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
@@ -7,7 +7,10 @@ import { rememberedName, rememberName, RequestError, savedAt } from './api';
 import type { Column, SourceTarget } from './governance';
 import ColumnInspector from './ColumnInspector';
 import DocumentReader from './DocumentReader';
-import DesignGrid from './DesignGrid';
+import DesignGrid, { extraColumns } from './DesignGrid';
+import ColumnFilter, { FilterSummary } from './ColumnFilter';
+import { decodeRules, encodeRules } from './columnFilters';
+import type { FilterSource } from './columnFilters';
 import DesignImport from './DesignImport';
 import * as api from './designs';
 import type { Design, Edit, Filter, Page, Row } from './designs';
@@ -18,6 +21,8 @@ import './standards.css';
 import './designs.css';
 
 type Props = {active:boolean; onNavigate:(route: WorkspaceRoute)=>void};
+const DESIGN_LABELS:Record<string,string> = {column:'원천 컬럼', state:'상태', name:'용어', definition:'용어 설명', abbr:'영문 컬럼명 / 약어', domain:'도메인',
+  system:'원천 시스템', table:'원천 테이블', ...Object.fromEntries(extraColumns)};
 
 export default function StandardsMapping({active,onNavigate}:Props) {
   const catalog = useSources(active);
@@ -103,6 +108,10 @@ export default function StandardsMapping({active,onNavigate}:Props) {
   }
   function reload() {setRefresh(n=>n+1);}
   function change(patch:Partial<Filter>) {setPage(0);setSelection([]);setFilter({...filter,...patch});}
+  const rules = useMemo(()=>decodeRules(filter.column_filter),[filter.column_filter]);
+  const filters = useMemo<FilterSource|undefined>(()=>id ? {rules,
+    change:next=>{setPage(0);setSelection([]);setFilter(now=>({...now,column_filter:encodeRules(next)}));},
+    choices:(column,valueQuery)=>api.choices(id,filter,column,valueQuery)} : undefined,[id,rules,filter]);
   async function save(edits:Edit[]) {
     if (!id || busy) return false;
     clear();setBusy(true);
@@ -220,7 +229,9 @@ export default function StandardsMapping({active,onNavigate}:Props) {
       </div>
       {progress && <div className="design-progress"><Transfer value={{stage:progress.done+' / '+progress.total+'건 처리',percent:Math.floor(progress.done*100/progress.total)}}/>
         <button className="button-secondary" onClick={()=>{stop.current=true;}}>중지</button></div>}
-      {data.rows.length ? <DesignGrid key={[sheet.id,page,filter.q,filter.state,filter.system].join('|')} rows={data.rows} selected={selection}
+      <FilterSummary rules={rules} labels={DESIGN_LABELS} show={(column,value)=>column==='state'?api.states[value as Row['state']] ?? value:value}
+        change={next=>filters?.change(next)}/>
+      {data.rows.length ? <DesignGrid key={[sheet.id,page,filter.q,filter.state,filter.system,filter.column_filter].join('|')} filters={filters} rows={data.rows} selected={selection}
         select={setSelection} disabled={loading || busy} editing={setCell} save={save} error={setError} detail={row=>{clear();setDetail(row);}}/> :
         <p className="std-none">조건에 맞는 컬럼이 없습니다. <button className="text-button" onClick={()=>change(api.emptyFilter)}>필터 지우기</button></p>}
       <div className="design-footer">

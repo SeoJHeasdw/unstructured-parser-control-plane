@@ -1,5 +1,5 @@
 import { useUpdates } from './sync';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Check, Network, CircleAlert, ChevronDown, Inbox, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { Modal } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
@@ -9,7 +9,10 @@ import type { Point } from './RelationExplorer';
 import ImpactPreview from './ImpactPreview';
 import { practice, savedAt, sourcePathText, send } from './api';
 import { labels } from './EntryEditor';
-import { actions, decide, getImpact, getBatches, getChanges, kinds } from './governance';
+import { actions, decide, getImpact, getBatches, getChanges, getChangeChoices, kinds } from './governance';
+import ColumnFilter, { FilterSummary } from './ColumnFilter';
+import { encodeRules } from './columnFilters';
+import type { ColumnRules, FilterSource } from './columnFilters';
 import type { Batch, Change, Decision, Impact } from './governance';
 import { inspect, modelStatus, useQueue, setupHint } from './ai';
 import type { Opinion } from './ai';
@@ -17,6 +20,9 @@ import './standards.css';
 import './catalog.css';
 
 const PAGE = 50;
+const REVIEW_LABELS = {action: '변경', name: '대상', content: '변경 내용', author: '요청자', status: '처리 결과'};
+const reviewValue = (column: string, value: string) => column === 'action' ? actions[value as keyof typeof actions] ?? value :
+  column === 'status' ? value === 'approved' ? '승인' : value === 'rejected' ? '반려' : value : value;
 
 function fieldValue(entry: Change['before'], key: keyof typeof labels) {
   if (key === 'sources') return entry?.sources?.map(sourcePathText).join(', ') || '';
@@ -211,6 +217,8 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const [kind,setKind] = useState('');
   const [updates,setUpdates] = useState(false);
   const [action, setAction] = useState('');
+  const [rules, setRules] = useState<ColumnRules>({});
+  const columnFilter = encodeRules(rules);
   const [refresh, setRefresh] = useState(0);
   const [selection, setSelection] = useState<number[]>([]);
   const [expanded, setExpanded] = useState<number>();
@@ -219,7 +227,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const [message, setMessage] = useState('');
   const [dialog, setDialog] = useState<{batch:Batch; selection: Change[] | null}>();
   const [configured,setConfigured] = useState(false);
-  const ai = useQueue<Opinion>(JSON.stringify([id,page,query,action,refresh,history,kind]));
+  const ai = useQueue<Opinion>(JSON.stringify([id,page,query,action,refresh,history,kind,columnFilter]));
   useUpdates(true, 'requests', () => {
     if (selection.length || dialog || expanded || ai.progress || Object.keys(ai.items).length) setUpdates(true);
     else setRefresh(v => v+1);
@@ -237,11 +245,21 @@ export default function StandardsReview({ history = false, initialQuery = '', in
     return () => {live = false;};
   }, [history,refresh]);
 
+  function listParams(from: number) {
+    const params = new URLSearchParams({status: history ? 'history' : 'pending', offset: String(from * PAGE), q: query, action, kind});
+    if (!history && id) params.set('batch', String(id));
+    if (columnFilter) params.set('column_filter', columnFilter);
+    return params;
+  }
+  const filters = useMemo<FilterSource>(() => ({
+    rules, change: next => {setRules(next); setPage(0);},
+    choices: (column, valueQuery) => getChangeChoices(listParams(0), column, valueQuery),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [rules, history, query, action, kind, id, columnFilter]);
   useEffect(() => {
     let live = true;
     setList(null); setSelection([]); setExpanded(undefined); setError('');
-    const params = new URLSearchParams({status: history ? 'history' : 'pending', offset: String(page * PAGE), q: query, action, kind});
-    if (!history && id) params.set('batch', String(id));
+    const params = listParams(page);
     const timer = window.setTimeout(() => {
       Promise.all([getChanges(params),history ? [] : getBatches()]).then(([rows,groups]) => {
         if (!live) return;
@@ -253,7 +271,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       }, e => {if (live) setError(e.message);});
     }, query ? 180 : 0);
     return () => {live = false; window.clearTimeout(timer);};
-  }, [id, history, page, query, action, refresh, kind]);
+  }, [id, history, page, query, action, refresh, kind, columnFilter]);
 
   function reload() {
     setUpdates(false); setPage(0); setRefresh(v => v+1);
@@ -263,7 +281,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const byId = new Map(batches.map(batch => [batch.id,batch]));
   const matchingBatches=batches.filter(b=>!kind||b.kind===kind);
   const group = history ? undefined : id ? byId.get(id) : matchingBatches.length === 1 ? matchingBatches[0] : undefined;
-  const filtered = (!!kind && !id) || !!query || !!action || !!selection.length;
+  const filtered = (!!kind && !id) || !!query || !!action || !!columnFilter || !!selection.length;
   const selectedBatch = byId.get(selected[0]?.batch);
   const oneBatch = rows.length > 0 && rows.every(row => row.batch === rows[0].batch);
   const total = matchingBatches.reduce((sum,b) => sum+b.count,0);
@@ -288,7 +306,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
         {(['','add','edit','delete','warning'] as const).map(a => <button key={a} aria-pressed={action === a}
           onClick={() => {setAction(a); setPage(0);}}>{a === '' ? '전체' : a === 'warning' ? '주의' : actions[a]}</button>)}
       </div>
-      {list && (history || action || query) && <span>{list.total.toLocaleString()}건</span>}
+      {list && (history || action || query || columnFilter) && <span>{list.total.toLocaleString()}건</span>}
       <span className="std-spacer"/>
       {!history && !group && batches.length > 1 && !filtered && <small className="std-blank">요청을 고르면 그 요청을 한 번에 처리할 수 있습니다.</small>}
       {group && !filtered && group.count > 1 &&
@@ -311,14 +329,19 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       <button className="button-primary" onClick={() => setDialog({batch:selectedBatch,selection:selected})}>선택 {selection.length}건 처리</button>
     </div>}
 
+    <FilterSummary rules={rules} labels={REVIEW_LABELS} show={reviewValue} change={next => filters.change(next)}/>
     {!list && !error && <span className="std-blank" role="status">불러오는 중…</span>}
     {list && !rows.length && (!history && !total ? <div className="gov-empty"><Inbox size={24}/><h3>승인 대기 중인 요청이 없습니다</h3>
       <WorkspaceLink className="text-button" to={{page:'dictionary'}} onNavigate={onNavigate}>표준 사전 열기</WorkspaceLink></div> :
-      <p className="std-none">{history && !query && !action ? '아직 처리한 요청이 없습니다.' : '조건에 맞는 항목이 없습니다.'}</p>)}
+      <p className="std-none">{history && !query && !action && !columnFilter ? '아직 처리한 요청이 없습니다.' : '조건에 맞는 항목이 없습니다.'}</p>)}
     {!!rows.length && <div className="std-table-wrap review-scroll"><table className="std-table review-table">
       <thead><tr>{!history && <th>{oneBatch ? <input type="checkbox" aria-label="현재 페이지 모두 선택"
         checked={selection.length === rows.length} onChange={e => setSelection(e.target.checked ? rows.map(i => i.id) : [])}/> : '선택'}</th>}
-        <th>변경</th><th>대상</th><th>변경 내용 · 원천</th><th>확인 사항</th><th>요청자</th><th>{history ? '처리 결과' : '처리'}</th></tr></thead>
+        <th>변경<ColumnFilter column="action" label="변경" source={filters} show={value => actions[value as keyof typeof actions] ?? value}/></th>
+        <th>대상<ColumnFilter column="name" label="대상" source={filters}/></th>
+        <th>변경 내용 · 원천<ColumnFilter column="content" label="변경 내용" source={filters} choices={false}/></th><th>확인 사항</th>
+        <th>요청자<ColumnFilter column="author" label="요청자" source={filters}/></th>
+        <th>{history ? '처리 결과' : '처리'}{history && <ColumnFilter column="status" label="처리 결과" source={filters} text={false} show={value => value === 'approved' ? '승인' : value === 'rejected' ? '반려' : value}/>}</th></tr></thead>
       <tbody>{rows.map(i => {
         const batch = byId.get(i.batch);
         const entry = i.after ?? i.before;

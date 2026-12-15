@@ -1,3 +1,4 @@
+import type { Choices } from './columnFilters';
 export const practice = new URLSearchParams(window.location.search).get('practice') === '1';
 export function standardsUrl(url: string) {
   const root = '/api/standards/';
@@ -76,8 +77,13 @@ export async function send<T>(url: string, init?: RequestInit): Promise<T> {
 export const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const getDictionary = () => send<DictionaryState>('/api/standards/dictionary');
-export const getEntries = (kind: Kind, q: string, offset = 0, limit = 200, system = '') =>
-  send<{ total: number; matched: number; entries: Entry[]; systems?: Record<string,number>; incomplete?: number }>(`/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ q, offset: String(offset), limit: String(limit), ...(system === '?' ? {incomplete:'true'} : system ? {system} : {}) })}`);
+const entryParams = (q: string, system: string, columnFilter: string) =>
+  new URLSearchParams({ q, ...(system === '?' ? {incomplete:'true'} : system ? {system} : {}), ...(columnFilter ? {column_filter:columnFilter} : {}) });
+export const getEntries = (kind: Kind, q: string, offset = 0, limit = 200, system = '', columnFilter = '') =>
+  send<{ total: number; matched: number; entries: Entry[]; systems?: Record<string,number>; incomplete?: number }>(
+    `/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ ...Object.fromEntries(entryParams(q, system, columnFilter)), offset: String(offset), limit: String(limit) })}`);
+export const getEntryChoices = (kind: Kind, q: string, system: string, columnFilter: string, facet: string, valueQuery: string) =>
+  send<Choices>(`/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ ...Object.fromEntries(entryParams(q, system, columnFilter)), facet, value_q: valueQuery })}`);
 export const previewDictionary = (kind: Kind, request: PasteRequest) => send<Preview>(`/api/standards/dictionary/${kind}/preview`, json('POST', request));
 const USER_KEY = practice ? 'docops.practice.user' : 'docops.standards.user';
 /** 사전을 저장한 사람으로 남길 이름. 이 브라우저에만 기억한다. */

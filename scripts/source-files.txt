@@ -87,6 +87,7 @@ backend/app/source_preview.py
 backend/app/source_text.py
 backend/app/standards/__init__.py
 backend/app/standards/assist.py
+backend/app/standards/column_filters.py
 backend/app/standards/columns.py
 backend/app/standards/designs.py
 backend/app/standards/dictionary.py
@@ -195,6 +196,7 @@ backend/tests/test_source_page_find.py
 backend/tests/test_standards.py
 backend/tests/test_standards_ai.py
 backend/tests/test_standards_catalog.py
+backend/tests/test_standards_column_filters.py
 backend/tests/test_standards_designs.py
 backend/tests/test_standards_file.py
 backend/tests/test_standards_reader.py
@@ -267,6 +269,7 @@ frontend/src/__tests__/source-fallbacks.test.tsx
 frontend/src/__tests__/spinner-motion.test.ts
 frontend/src/__tests__/standards-ai.test.tsx
 frontend/src/__tests__/standards-boundary.test.ts
+frontend/src/__tests__/standards-column-filters.test.tsx
 frontend/src/__tests__/standards-designs.test.tsx
 frontend/src/__tests__/standards.test.tsx
 frontend/src/__tests__/status-badge.test.tsx
@@ -358,6 +361,7 @@ frontend/src/retrieval/shared.tsx
 frontend/src/search.css
 frontend/src/searchPipeline.css
 frontend/src/shell.css
+frontend/src/standards/ColumnFilter.tsx
 frontend/src/standards/ColumnInspector.tsx
 frontend/src/standards/DefinitionCleanup.tsx
 frontend/src/standards/DesignGrid.tsx
@@ -388,6 +392,8 @@ frontend/src/standards/ai.css
 frontend/src/standards/ai.ts
 frontend/src/standards/api.ts
 frontend/src/standards/catalog.css
+frontend/src/standards/columnFilter.css
+frontend/src/standards/columnFilters.ts
 frontend/src/standards/designs.css
 frontend/src/standards/designs.ts
 frontend/src/standards/dropFiles.ts

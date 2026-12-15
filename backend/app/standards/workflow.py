@@ -7,7 +7,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from app.standards import links
+from app.standards import column_filters, links
 from app.standards.dictionary import KINDS, ISSUES, name_key, to_dict, identity, source_path, from_dict
 from app.standards.import_sheet import prepare
 from app.standards.store import SCHEMA, summary
@@ -161,7 +161,16 @@ def batches(store):
         return [dict(row) for row in rows]
 
 
-def change_list(store, status, batch, q, offset, limit, action, kind=""):
+CHANGE_COLUMNS = {
+    "action": "c.action", "kind": "b.kind", "name": "c.name", "author": "b.author", "label": "b.label",
+    "batch": "b.id", "reviewer": "coalesce(c.reviewer,'')", "status": "c.status",
+    "content": "c.prior || ' ' || c.proposed",
+}
+
+
+def change_list(store, status, batch, q, offset, limit, action, kind="", column_filter="", facet="", value_q=""):
+    criteria = column_filters.read(column_filter, CHANGE_COLUMNS, facet)
+    criteria.pop(facet, None)
     condition = ["c.status='pending'" if status == "pending" else "c.status!='pending'"]
     params = []
     if batch:
@@ -178,9 +187,13 @@ def change_list(store, status, batch, q, offset, limit, action, kind=""):
     if q.strip():
         condition.append("instr(lower(c.name || ' ' || b.label || ' ' || b.author || ' ' || coalesce(c.reviewer,'') || ' ' || c.prior || ' ' || c.proposed),lower(?))>0")
         params.append(q.strip())
-    source = " FROM changes c JOIN batches b ON c.batch=b.id WHERE " + " AND ".join(condition)
+    parts, values = column_filters.conditions(criteria, CHANGE_COLUMNS)
+    source = " FROM changes c JOIN batches b ON c.batch=b.id WHERE " + " AND ".join(condition + parts)
+    params += values
     order = "c.id" if status == "pending" else "c.decided DESC,c.id DESC"
     with store.session() as db:
+        if facet:
+            return column_filters.sql_options(db, CHANGE_COLUMNS[facet], source, params, value_q)
         total = db.execute("SELECT count(*)" + source, params).fetchone()[0]
         rows = db.execute("SELECT c.*,b.kind,b.author,b.submitted,b.label" + source + f" ORDER BY {order} LIMIT ? OFFSET ?",
                           (*params, limit, offset))

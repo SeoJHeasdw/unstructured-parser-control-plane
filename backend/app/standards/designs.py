@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
-from app.standards import columns, links, workflow
+from app.standards import column_filters, columns, links, workflow
 from app.standards.dictionary import TERM_ABBR, Term, domain_label, name_key, source_path, to_dict
 from app.standards.workflow import encode
 
@@ -103,7 +103,23 @@ def create(store, body, rows):
     return {**page(store, design), "samples": samples}
 
 
-def where(design, q="", state="", system="", table=""):
+def shown(key):
+    """작업표가 셀에 보이는 값. AI 초안이 있으면 초안 값."""
+    stored = f"json_extract(r.payload,'$.{key}')"
+    if key in DRAFTED:
+        return f"CASE WHEN json_extract(r.payload,'$.draft') IS NOT NULL THEN json_extract(r.payload,'$.draft.{key}') ELSE {stored} END"
+    return stored
+
+
+DRAFTED = {"name", "definition", "abbr", "domain", "words", "basis"}
+COLUMNS = {key: shown(key) for key in ("column", "name", "definition", "abbr", "domain", "words", "basis",
+                                      "datatype", "schema", "korean")}
+COLUMNS |= {"line": "r.line", "state": "r.state", "system": "r.system", "table": "r.tbl"}
+
+
+def where(design, q="", state="", system="", table="", column_filter="", facet=""):
+    criteria = column_filters.read(column_filter, COLUMNS, facet)
+    criteria.pop(facet, None)
     sql, params = "r.design=?", [design]
     for field, value in (("state", state), ("system", system), ("tbl", table)):
         if value:
@@ -112,7 +128,8 @@ def where(design, q="", state="", system="", table=""):
     for word in q.casefold().split():
         sql += " AND instr(r.search,?)>0"
         params.append(word)
-    return sql, params
+    parts, values = column_filters.conditions(criteria, COLUMNS)
+    return " AND ".join([sql, *parts]), params + values
 
 
 def unpack(item):
@@ -123,10 +140,12 @@ def unpack(item):
 SELECT = """SELECT r.*,c.batch,c.note FROM design_rows r LEFT JOIN changes c ON c.id=r.change_id WHERE """
 
 
-def page(store, design, offset=0, limit=PAGE, **filters):
-    sql, params = where(design, **filters)
+def page(store, design, offset=0, limit=PAGE, facet="", value_q="", **filters):
+    sql, params = where(design, facet=facet, **filters)
     with store.session() as db:
         info = metadata(db, design)
+        if facet:
+            return column_filters.sql_options(db, COLUMNS[facet], f" FROM design_rows r WHERE {sql}", params, value_q)
         counts = dict(db.execute("SELECT state,count(*) FROM design_rows WHERE design=? GROUP BY state", (design,)))
         systems = dict(db.execute("SELECT system,count(*) FROM design_rows WHERE design=? AND system!='' GROUP BY system", (design,)))
         matched, ready = db.execute("SELECT count(*),sum(r.state IN ('ready','reviewed')) FROM design_rows r WHERE " + sql, params).fetchone()

@@ -1,3 +1,4 @@
+import type { Choices } from './columnFilters';
 import { json, send, readBytes, sendBytes, standardsUrl } from './api';
 import type { Entry, Kind, Report, PasteRequest } from './api';
 import type { PageFind } from '../api/live';
@@ -22,6 +23,8 @@ export type Decision = { impact?: string; replacements?: Record<number, string>;
 export const getImpact = (body: Pick<Decision,'batch'|'ids'|'all_pending'>) => send<Impact>('/api/standards/review/impact', json('POST', body));
 export const getBatches = () => send<Batch[]>('/api/standards/batches');
 export const getChanges = (params: URLSearchParams) => send<{total: number; items: Change[]}>('/api/standards/changes?' + params);
+export const getChangeChoices = (params: URLSearchParams, facet: string, valueQuery: string) =>
+  send<Choices>('/api/standards/changes?' + new URLSearchParams([...params, ['facet', facet], ['value_q', valueQuery]]));
 export function decide(key: string, request: Decision) {
   const options = json('POST', request);
   return send<{count: number}>('/api/standards/review', { ...options, headers: { ...options.headers, 'X-Standards-Key': key.trim() } });
