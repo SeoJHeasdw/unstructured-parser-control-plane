@@ -79,6 +79,7 @@ export type FolderEdit = {domain: string; path: string; note: string; count: num
 
 export function FolderEditor({edit, close, done}: {edit: FolderEdit; close: () => void; done: (domain: string, path: string, message: string, removed?: boolean) => void}) {
   const area = !edit.domain;
+  const [confirm,setConfirm] = useState(false);
   const [name, setName] = useState('');
   const [note, setNote] = useState(edit.create ? '' : edit.note);
   const [busy, setBusy] = useState(false);
@@ -103,12 +104,13 @@ export function FolderEditor({edit, close, done}: {edit: FolderEdit; close: () =
   return <Modal open size="sm" title={title} subtitle={edit.create ? (area ? '기준 폴더의 업무자료 아래에 만듭니다.' : '위치: ' + where) : where}
     onClose={() => !busy && close()}
     footer={<div className="std-dialog-foot">
-      {!edit.create && !edit.count && <button className="button-quiet" disabled={busy} onClick={() => run('remove')}><Trash2 size={15}/>빈 폴더 지우기</button>}
+      {!edit.create && !edit.count && <button className="button-quiet" disabled={busy} onClick={() => confirm ? run('remove') : setConfirm(true)}><Trash2 size={15}/>{confirm ? '삭제 확인' : '빈 폴더 지우기'}</button>}
       <span className="std-spacer"/>
       <button className="button-quiet" disabled={busy} onClick={close}>닫기</button>
       <button className="button-primary" disabled={busy || !domain || (edit.create && !name.trim())} onClick={() => run('save')}>{edit.create ? '만들기' : '저장'}</button></div>}>
     <fieldset className="gov-form" disabled={busy}>
-      {edit.create && <label className="wide">{area ? '업무 영역 이름' : '폴더 이름'}<input value={name} maxLength={area ? 80 : 100}
+      {confirm && <p className="wide std-note is-warn" role="alert">‘{where}’ 폴더와 설명이 지워집니다. 유지하려면 닫기를 누르세요.</p>}
+      {edit.create && <label className="wide"><span>{area ? '업무 영역 이름' : '폴더 이름'}</span><input required value={name} maxLength={area ? 80 : 100}
         placeholder={area ? '예: 설비관리' : '예: 정의서'} onChange={e => setName(e.target.value)}/></label>}
       <label className="wide">설명 · 이 폴더에 넣을 자료와 그 성격<textarea rows={3} value={note} maxLength={300}
         placeholder="예: 담당자 구두 설명. 확정 전이라 정의서와 다르면 확인" onChange={e => setNote(e.target.value)}/></label>

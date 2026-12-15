@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field as Body
 
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
-from app.standards import practice
+from app.standards import practice, relations
 from app.standards.dictionary import ISSUES, KINDS, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
@@ -435,6 +435,27 @@ class FolderNote(BaseModel):
     domain: str = Body(..., min_length=1, max_length=80)
     path: str = Body("", max_length=500)
     note: str = Body("", max_length=300)
+
+
+class TermEvidence(BaseModel):
+    line: int = Body(..., ge=1)
+    version: str = Body(..., min_length=1)
+    source: int = Body(..., ge=1)
+    digest: str = Body(..., min_length=1)
+    passage: int = Body(..., ge=1)
+    quote: str = Body(..., min_length=1)
+    enabled: bool
+
+
+@router.get("/relations")
+def explore(request: Request, kind: Literal["terms", "domains", "words", "origin", "source"],
+            line: int = 0, path: str = "", version: str = ""):
+    return relations.explore(_store(request), kind, line, path, version)
+
+
+@router.post("/relations/evidence")
+def pin_evidence(request: Request, body: TermEvidence):
+    return relations.pin(_store(request), body)
 
 
 @router.get("/sources")

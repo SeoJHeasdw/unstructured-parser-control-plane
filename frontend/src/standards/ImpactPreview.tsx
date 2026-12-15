@@ -1,10 +1,12 @@
+import { Network } from 'lucide-react';
 import { useState } from 'react';
 import { sourcePathText } from './api';
 import type { Impact } from './governance';
 
 type Replacements = Record<number,string>;
 
-export default function ImpactPreview({impact, selected, change}: {
+export default function ImpactPreview({impact, selected, change, explore}: {
+  explore:(line:number)=>void;
   impact:Impact; selected:Replacements; change:(next:Replacements)=>void;
 }) {
   const [shown,setShown] = useState(20);
@@ -25,11 +27,12 @@ export default function ImpactPreview({impact, selected, change}: {
     <div className="gov-impact-list">
       {terms.slice(0,shown).map(({before,after,group}) => <div key={before.line}>
         <strong>{before.name}{before.name !== after.name && ' → ' + after.name}</strong>
+        {impact.versions?.terms && <button className="rel-launch" onClick={() => explore(before.line)}><Network size={15}/>원천·근거 확인</button>}
         <small>{before.id} {before.sources?.map(sourcePathText).join(' · ')}</small>
         {(['abbr','english','words','domain'] as const).map(key => before[key] !== after[key] && (key !== 'domain' || !group) &&
           <span key={key}>{before[key] || '미지정'} → {after[key] || '비우기'}</span>)}
-        {group && <label>{group} 대체 규격
-          <select value={selected[before.line] || ''} onChange={e => change({...selected,[before.line]:e.target.value})}>
+        {group && <label><span>{group} 대체 규격</span>
+          <select required value={selected[before.line] || ''} onChange={e => change({...selected,[before.line]:e.target.value})}>
             <option value="">규격 선택</option>{choices[group].map(v => <option key={v}>{v}</option>)}
           </select></label>}
       </div>)}

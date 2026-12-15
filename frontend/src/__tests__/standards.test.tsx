@@ -735,3 +735,144 @@ it('승인 대기에서 서로 다른 신청을 한 표로 비교하고 한 묶�
   expect(await screen.findByRole('dialog',{name:/번호 · 삭제 검토/})).toBeTruthy();
   window.history.replaceState(null,'','/');
 });
+
+it('관계 탐색에서 동명 항목을 구분하고 적용 규격에서 이전 용어로 돌아온다', async () => {
+  const {default: Explorer} = await import('../standards/RelationExplorer');
+  const user = userEvent.setup();
+  const term = {kind:'terms',line:2,label:'고장 코드',version:'t1',meta:'MNT',entry:{name:'고장 코드',id:'F001',line:2}};
+  const domain = {kind:'domains',line:9,label:'코드 V8',version:'d1',via:'적용 도메인',meta:''};
+  vi.stubGlobal('fetch',vi.fn(async (url:string) => {
+    if (url.endsWith('/sources')) return json({sources:[],connected:false});
+    if (url.includes('kind=domains')) {
+      expect(url).toContain('version=d1');
+      return json({focus:domain,nodes:[{...term,via:'사용 용어'}],hits:[]});
+    }
+    return json({focus:term,nodes:[domain,{...term,line:4,meta:'LAB',via:'동명 용어',description:'시험 중단 사유'}],hits:[]});
+  }));
+  render(<Explorer start={{kind:'terms',line:2}} close={vi.fn()}/>);
+  expect(await screen.findByText(/시험 중단 사유/)).toBeTruthy();
+  await user.click(screen.getByRole('button',{name:'적용 도메인 코드 V8'}));
+  expect(await screen.findByText('변경 영향 범위')).toBeTruthy();
+  await user.click(screen.getByRole('button',{name:'이전 관계'}));
+  await user.click(await screen.findByRole('button',{name:'수정 요청'}));
+  const id = await screen.findByRole('textbox',{name:/용어 ID/});
+  expect(id).toHaveProperty('readOnly',true);
+  expect(screen.getByLabelText('용어명 *')).toHaveProperty('required',true);
+  await user.click(screen.getByRole('button',{name:'ID 수정 허용'}));
+  await user.type(id,'3');
+  await user.click(screen.getByRole('button',{name:'취소'}));
+  await user.click(screen.getByRole('button',{name:'계속 작성'}));
+  expect(screen.getByRole('textbox',{name:/용어 ID/})).toHaveProperty('value','F0013');
+});
+
+it('나란히 보기에서 MD의 원천 경로에 맞는 엑셀 행과 열을 강조하고 다른 일치 위치로 옮긴다', async () => {
+  const {default: Reader} = await import('../standards/DocumentReader');
+  const user = userEvent.setup();
+  const md = {id:10,title:'인터뷰.md',format:'md',domain:'정비',folder:'현장',created:'',pages:0};
+  const sheet = {...md,id:11,title:'정의서.xlsx',format:'xlsx'};
+  const quote = '설비의 **MNT.REPAIR.FAULT_CD**를 확인';
+  const rows = [['시스템','테이블','컬럼'],['MNT','INSPECTION','FAULT_CD'],['MNT','REPAIR','FAULT_CD']];
+  vi.stubGlobal('fetch',vi.fn(async (url:string) => {
+    if (url.endsWith('/10/reader')) return json({item:md,focus:null,sheets:[{name:'본문',rows:[['# 정비'],[quote],['MNT.INSPECTION.FAULT_CD 점검 결과']]}]});
+    if (url.includes('/10/links?')) return json([{...sheet,matches:[{token:'FAULT_CD',passage:4,location:'원천 · 1~3행',origin_location:'1~2줄'}]}]);
+    if (url.endsWith('/11/reader?passage=4')) return json({item:sheet,focus:{location:'원천 · 1~3행',body:''},sheets:[{name:'원천',rows}]});
+    if (url.includes('/11/sheet?')) return json({kind:'sheet',sheets:['원천'],sheet:'원천',columns:['A','B','C'],rows,first_row:1,
+      cell:new URLSearchParams(url.split('?')[1]).get('cell')});
+    throw Error(url);
+  }));
+  render(<Reader target={{source:10}} close={vi.fn()}/>);
+  await user.click(await screen.findByRole('button',{name:'정의서.xlsx 나란히 보기'}));
+  const cell = await screen.findByLabelText('원본 셀 주소');
+  expect(cell).toHaveProperty('value','C3');
+  expect(screen.getByLabelText('기준').querySelector('.is-cited mark')?.textContent).toBe('FAULT_CD');
+  expect(screen.getByLabelText('비교').querySelectorAll('td[data-spotlight]')).toHaveLength(3);
+  expect(screen.getByLabelText('기준').textContent).toContain('2줄');
+  await user.click(screen.getByRole('button',{name:'기준 다음 위치'}));
+  await waitFor(()=>expect(screen.getByLabelText('원본 셀 주소')).toHaveProperty('value','C2'));
+  await user.click(screen.getByRole('button',{name:'기준 이전 위치'}));
+  await waitFor(()=>expect(screen.getByLabelText('원본 셀 주소')).toHaveProperty('value','C3'));
+  await user.click(screen.getByRole('button',{name:'비교 다음 위치'}));
+  await waitFor(()=>expect(screen.getByLabelText('원본 셀 주소')).toHaveProperty('value','C2'));
+  await user.click(screen.getByRole('button',{name:'비교 닫기'}));
+  await user.click(screen.getByRole('button',{name:'Markdown 원문'}));
+  expect(screen.getByText(quote)).toBeTruthy();
+});
+
+it('폴더가 다른 미연결 문서를 먼저 비교하고 화면에서 선택한 쌍만 연결하거나 해제한다', async () => {
+  window.history.replaceState(null,'','/?view=evidence');
+  const user = userEvent.setup();
+  const memo = {id:1,title:'인수인계.txt',format:'txt',domain:'설비',folder:'',created:'',size:50,pages:0};
+  const note = {...memo,id:2,title:'점검.md',format:'md',folder:'현장'};
+  const extra = {...memo,id:3,title:'제외.txt'};
+  const files = [memo,note,extra];
+  const writes:unknown[] = [];
+  let saved = false;
+  vi.stubGlobal('fetch',vi.fn(async (url:string,options?:RequestInit) => {
+    if (url.endsWith('/sources')) return json({sources:files,connected:false});
+    if (url.endsWith('/1/links') && options?.method === 'POST') {
+      const body = JSON.parse(String(options.body));
+      writes.push(body);
+      if (writes.length === 1) return json({detail:'다시 저장해 주세요.'},409);
+      saved = body.enabled;
+      return json({saved});
+    }
+    if (url.includes('/1/links?')) return json([{...note,saved,matches:[]},{...extra,saved:false,matches:[]}]);
+    const item = files.find(i => url.endsWith('/'+i.id+'/reader'));
+    if (item) return json({item,focus:null,sheets:[{name:'본문',rows:[[item.title+'의 내용']]}]});
+    throw Error(url);
+  }));
+  render(<StandardsShell/>);
+  const click = async (name:string) => user.click(await screen.findByRole('button',{name}));
+  await user.click(await screen.findByLabelText('인수인계.txt 비교 선택'));
+  expect(screen.getByRole('button',{name:'나란히 보기'})).toHaveProperty('disabled',true);
+  await click('폴더 모두 펼치기');
+  await user.click(screen.getByLabelText('트리에서 점검.md 비교 선택'));
+  expect(screen.getByLabelText('제외.txt 비교 선택')).toHaveProperty('disabled',true);
+  await click('나란히 보기');
+  expect((await screen.findByLabelText('비교')).textContent).toContain('점검.md의 내용');
+  const left = within(screen.getByLabelText('기준'));
+  await user.type(left.getByLabelText('문서 안에서 찾기'),'인수');
+  await click('비교 자료 변경');
+  await user.keyboard('{Escape}');
+  expect(screen.getByLabelText('비교').textContent).toContain('점검.md의 내용');
+  await click('비교 자료 변경');
+  await click('제외.txt 나란히 보기');
+  expect(screen.getByLabelText('제외.txt 비교 선택')).toHaveProperty('checked',true);
+  expect(screen.getByLabelText('트리에서 점검.md 비교 선택')).toHaveProperty('checked',false);
+  expect((await screen.findByLabelText('비교')).textContent).toContain('제외.txt의 내용');
+  expect(within(screen.getByLabelText('기준')).getByLabelText('문서 안에서 찾기')).toHaveProperty('value','인수');
+  await click('비교 닫기');
+  await user.click(screen.getByRole('button',{name:/미연결 2/}));
+  await user.type(screen.getByLabelText('비교할 문서 검색'),'현장');
+  expect(screen.queryByRole('button',{name:'제외.txt 나란히 보기'})).toBeNull();
+  await click('점검.md 나란히 보기');
+  expect(writes).toEqual([]);
+  await click('두 문서 연결');
+  await screen.findByRole('alert');
+  await click('두 문서 연결');
+  await screen.findByText('연결됨');
+  await click('비교 닫기');
+  await click('점검.md 나란히 보기');
+  await click('연결 해제');
+  await screen.findByRole('button',{name:'두 문서 연결'});
+  expect(writes).toEqual([{target:2,enabled:true},{target:2,enabled:true},{target:2,enabled:false}]);
+  await user.keyboard('{Escape}');
+  await click('선택 해제');
+  expect(screen.getByLabelText('인수인계.txt 비교 선택')).toHaveProperty('checked',false);
+  window.history.replaceState(null,'','/');
+});
+
+it('업무 영역이 다른 원본은 나란히 읽되 연결 저장을 제안하지 않는다', async () => {
+  const {default: Reader} = await import('../standards/DocumentReader');
+  const first = {id:1,title:'인수.txt',format:'txt',domain:'운영',folder:'',created:'',pages:0};
+  const second = {...first,id:2,title:'기록.txt',domain:'인사'};
+  vi.stubGlobal('fetch',vi.fn(async (url:string) => {
+    if (url.includes('/1/links?')) return json([]);
+    const item = url.endsWith('/1/reader') ? first : second;
+    return json({item,focus:null,sheets:[{name:'본문',rows:[[item.domain]]}]});
+  }));
+  render(<Reader target={{source:1}} compareWith={{source:2}} close={vi.fn()}/>);
+  expect((await screen.findByLabelText('비교')).textContent).toContain('인사');
+  expect(screen.getByText(/다른 업무 영역의 문서와는 비교만/)).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'두 문서 연결'})).toBeNull();
+});

@@ -183,7 +183,8 @@ function rotated(look: CellLook | undefined): CSSProperties | undefined {
   return { display: 'inline-block', transform: `rotate(${look.rotate <= 90 ? -look.rotate : look.rotate - 90}deg)` };
 }
 
-export function WorksheetSource({ data, onLocation, scope = '', media }: {
+export function WorksheetSource({ data, onLocation, scope = '', media, spotlight }: {
+  spotlight?: string;
   data: Worksheet; onLocation: (location: ReviewLocation) => void; scope?: string;
   /** 통합문서 안 그림 주소(셀 위 그림·칸 안 그림). 없으면 그림 자리만 표시한다 */
   media?: (part: string) => string;
@@ -416,7 +417,7 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
       <table ref={tableRef} className={shown ? 'is-sized' : undefined}
         style={shown || sheetFont ? { width: tableWidth, ...sheetFont, ...(excel && data.line ? { '--xl-line': data.line } : {}) } as CSSProperties : undefined}>
       {shown && <colgroup><col style={{ width: ROW_HEADER_PX }} />{shown.map((width, index) => <col key={data.columns[index]} style={{ width }} />)}</colgroup>}
-      <thead><tr><td />{data.columns.map((column, index) => <th key={column} scope="col"
+      <thead><tr><td />{data.columns.map((column, index) => <th key={column} scope="col" data-spotlight={spotlight === column || undefined}
         className={hiddenCols[index] ? (folded(index) ? 'is-hidden is-folded' : 'is-hidden') : undefined}
         aria-label={`${column}${hiddenCols[index] ? '숨김' : ''}`} data-tip={folded(index) ? `${column}열은 Excel에서 숨긴 열입니다` : undefined}>
         {folded(index) ? null : <>{column}{hiddenCols[index] && <small>숨김</small>}</>}
@@ -459,7 +460,8 @@ export function WorksheetSource({ data, onLocation, scope = '', media }: {
             ...cellBorders(index, col, [span?.[0] ?? 1, span?.[1] ?? 1], lookAt, size, gridlines) } as CSSProperties : align;
           const tip = [span && (span[2] ? `병합 ${span[2]}` : `병합 ${span[0]}×${span[1]}칸`), formula && `수식 ${formula.formula}${formula.uncached ? ' · 저장된 계산값 없음(Excel에서 열면 계산됨)' : ''}`,
             note && `메모: ${note}`].filter(Boolean).join(' · ');
-          return <td key={data.columns[col]} className={classes || undefined} rowSpan={span?.[0]} colSpan={span?.[1]} style={style}
+          return <td key={data.columns[col]} data-spotlight={spotlight === data.columns[col] || undefined}
+            className={classes || undefined} rowSpan={span?.[0]} colSpan={span?.[1]} style={style}
             data-tip={tip || undefined} aria-description={formula ? `수식 ${formula.formula}` : note ? `메모 ${note}` : undefined}>
             {bar && <DataBarMark bar={bar} />}{icon && <IconMark set={icon.set} index={icon.index} />}
             {bar || icon || button ? <span className="xl-over">{content}</span> : content}{button && <FilterButton />}

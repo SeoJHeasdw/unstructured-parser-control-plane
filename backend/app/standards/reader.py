@@ -77,11 +77,12 @@ def links(store, source, focus=""):
         saved = {row[0] for row in db.execute("""SELECT second FROM source_links WHERE first=?
             UNION ALL SELECT first FROM source_links WHERE second=?""", (source, source))}
         related = {}
-        for row in db.execute("""SELECT k.source AS target,k.token,k.passage,p.location
+        for row in db.execute("""SELECT k.source AS target,k.token,k.passage,p.location,base.location AS origin_location
                 FROM source_keys a JOIN source_keys k ON k.token=a.token
                 JOIN sources s ON s.id=k.source JOIN passages p ON p.id=k.passage
+                JOIN passages base ON base.id=a.passage
                 WHERE a.source=? AND k.source!=? AND s.domain=?
-                ORDER BY k.token=? DESC, instr(k.token,'_')>0 DESC, length(k.token) DESC, k.token LIMIT 5000""",
+                ORDER BY k.token=? DESC, instr(k.token,'_')>0 DESC, a.passage, instr(base.body,k.token), length(k.token) DESC, k.token LIMIT 5000""",
                 (source, source, item["domain"], focus.upper())):
             matches = related.setdefault(row["target"], [])
             if len(matches) < 6:

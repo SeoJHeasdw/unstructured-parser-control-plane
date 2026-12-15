@@ -1,4 +1,4 @@
-"""합성 Excel만 복사해 별도의 승인본과 신청 내역을 준비한다."""
+"""합성 자료를 복사해 별도의 승인본과 신청 내역을 준비한다."""
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
@@ -65,9 +65,29 @@ def _seed(store):
             mode="edit", original=domains["번호 V25"])
 
 
+NOTES = {"09_정비인터뷰.md": "설비관리/인터뷰/정비", "10_시험메모.txt": "설비관리/시험/메모"}
+
+
+def _add_notes(store):
+    marker = store.root / ".practice-notes"
+    if marker.exists():
+        return
+    for name, folder in NOTES.items():
+        src = SAMPLES / "실습" / name
+        dst = store.library / folder / name
+        if not src.is_file():
+            return
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            with dst.open("xb") as out:
+                out.write(src.read_bytes())
+    marker.touch()
+
+
 def prepare(store: PracticeStore):
     with LOCK:
         if store.database.is_file():
+            _add_notes(store)
             return
         if not available():
             raise HTTPException(404, "실습용 Excel을 찾지 못했습니다.")
@@ -77,4 +97,5 @@ def prepare(store: PracticeStore):
         with TemporaryDirectory(dir=store.root.parent) as folder:
             staging = PracticeStore(Path(folder))
             _seed(staging)
+            _add_notes(staging)
             staging.root.rename(store.root)

@@ -1,5 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { History, Maximize2, Plus, ArrowRight, BookOpen, Pencil, Trash2, ChevronDown, ClipboardPaste, FileSpreadsheet, LoaderCircle, Search } from 'lucide-react';
+import RelationExplorer from './RelationExplorer';
+import type { Point } from './RelationExplorer';
+import { Network, History, Maximize2, Plus, ArrowRight, BookOpen, Pencil, Trash2, ChevronDown, ClipboardPaste, FileSpreadsheet, LoaderCircle, Search } from 'lucide-react';
 import { Modal } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
@@ -37,9 +39,10 @@ function cell(entry: Entry, key: keyof Entry) {
   return Array.isArray(value) ? value.join(', ') : value === undefined || value === '' ? '' : String(value);
 }
 
-function EntryTable({ kind, entries, edit, history, duplicate }: { duplicate?: (entry:Entry) => void; history?: (value: string) => void; kind: Kind; entries: Entry[]; edit?: (entry: Entry, remove: boolean) => void }) {
+function EntryTable({ kind, entries, edit, history, duplicate, explore }: { explore?: (row:Entry, path?:string)=>void; duplicate?: (entry:Entry) => void; history?: (value: string) => void; kind: Kind; entries: Entry[]; edit?: (entry: Entry, remove: boolean) => void }) {
   const [expanded,setExpanded] = useState<number[]>([]);
   const term = kind === 'terms';
+  const detailLabel = term ? '사용처·근거' : '사용 용어';
   const rowName = (entry:Entry) => {
     const context = kind === 'domains' ? entry.domain : entry.id || entry.sources?.map(sourcePathText).join(', ');
     return [entry.name,context].filter(Boolean).join(' ');
@@ -47,7 +50,7 @@ function EntryTable({ kind, entries, edit, history, duplicate }: { duplicate?: (
   const columns = COLUMNS[kind].filter(column => term || column.key === 'classifier' || column.key === 'name' || column.key === 'abbr' || entries.some(entry => cell(entry, column.key)));
   return <div className="std-table-wrap"><table className="std-table is-compact">
     <thead><tr>{!edit && <th scope="col">줄</th>}{columns.map(column => <th key={column.key} scope="col">{column.label}</th>)}
-      {edit && <th scope="col">변경 요청</th>}</tr></thead>
+      {edit && <th scope="col">탐색 · 변경 요청</th>}</tr></thead>
     <tbody>{entries.map(entry => <Fragment key={entry.line}><tr>
       {!edit && <td className="std-line">{entry.line}</td>}
       {columns.map(column => <td key={column.key} className={column.key === 'description' ? 'std-wrap' : undefined}>
@@ -58,10 +61,11 @@ function EntryTable({ kind, entries, edit, history, duplicate }: { duplicate?: (
           {(entry.id || !!entry.checks?.length) && <small className="catalog-id">{entry.id}
             {!!entry.checks?.length && <span data-tip={entry.checks.join(' · ')}>확인 {entry.checks.length}건</span>}</small>}</>
         : column.key === 'sources' ? entry.sources?.length ? <div className="gov-paths">
-          {entry.sources.slice(0,2).map(row => <code key={sourcePathText(row)}>{!row.system && <span className="std-code is-warn">시스템 미상</span>} {sourcePathText(row)}</code>)}
+          {entry.sources.slice(0,2).map(row => <code key={sourcePathText(row)}>{!row.system && <span className="std-code is-warn">시스템 미상</span>} {explore ? <button className="rel-path" onClick={() => explore(entry,sourcePathText(row))}>{sourcePathText(row)}</button> : sourcePathText(row)}</code>)}
           {entry.sources.length > 2 && <small>외 {entry.sources.length-2}건</small>}</div> : <span className="std-blank">미연결</span>
         : cell(entry, column.key) ? column.code ? <code>{cell(entry, column.key)}</code> : cell(entry, column.key) : <span className="std-blank">—</span>}</td>)}
       {edit && <td><div className="gov-row-actions">
+        {explore && <button className="rel-launch" aria-label={rowName(entry)+' '+detailLabel} onClick={() => explore(entry)}><Network size={16}/>{detailLabel}</button>}
         <button aria-label={rowName(entry) + ' 수정'} className="text-button" onClick={() => edit(entry, false)}><Pencil size={14}/> 수정</button>
         {history && <button className="text-button" data-tip="이 이름으로 변경 이력 검색" aria-label={rowName(entry) + ' 이력'} onClick={() => history(entry.name)}><History size={15}/></button>}
         <button aria-label={rowName(entry) + ' 삭제'} className="button-quiet" onClick={() => edit(entry, true)}><Trash2 size={15}/></button>
@@ -153,7 +157,7 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
         <label className="std-field"><span>판 이름</span>
           <input value={name} maxLength={80} placeholder="예: 받은 날짜나 판 번호" onChange={event => setName(event.target.value)} /></label>
         <label className="std-field"><span>요청자</span>
-          <input value={by} maxLength={40} placeholder="이름" onChange={event => setBy(event.target.value)}
+          <input required value={by} maxLength={40} placeholder="이름" onChange={event => setBy(event.target.value)}
             data-tip="변경 이력에 함께 남습니다. 이 브라우저에 기억합니다." /></label>
       </div>
       {preview && <div className={'std-preview' + (fresh ? '' : ' is-stale')} aria-label="읽어 본 결과">
@@ -174,6 +178,7 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
 }
 
 export default function StandardsDictionary({ active, onNavigate }: { active: boolean; onNavigate: (route: WorkspaceRoute) => void }) {
+  const [trace,setTrace] = useState<Point>();
   const { state, error: loadError, reload } = useDictionary(active);
   const [error, setError] = useState('');
   const [edit, setEdit] = useState<Edit | null>(null);
@@ -193,7 +198,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
     let live = true;
     getBatches().then(rows => { if (live && Array.isArray(rows)) setPending(rows.reduce((sum, row) => sum + row.count, 0)); }, () => {});
     return () => { live = false; };
-  }, [active, state, receipt]);
+  }, [active, state, receipt, trace]);
   function done(result: Receipt) {
     setImporting(false); setIncoming(null); setEdit(null); setReceipt(result);
   }
@@ -210,8 +215,9 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
   const summary = state?.[kind] ?? null;
   const label = state?.labels?.[kind] ?? (kind === 'words' ? '표준 단어 사전' : kind === 'domains' ? '도메인 사전' : '표준 용어 사전');
 
+  const version = summary?.fingerprint;
   useEffect(() => {
-    if (!summary) { setList(null); return; }
+    if (!version) { setList(null); return; }
     setList(null);
     let live = true;
     const timer = window.setTimeout(() => {
@@ -222,7 +228,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
       }, (e: Error) => { if (live) setError(e.message); });
     }, query ? 200 : 0);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [kind, query, limit, summary, system]);
+  }, [kind, query, limit, version, system]);
 
   const changeKind = (next: Kind) => { setKind(next); setQuery(''); setSystem(''); setLimit(PAGE); setIssuesOpen(false); };
 
@@ -280,6 +286,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
           <li key={index}><span className="std-line">{issue.line}줄</span><b>{issue.name || '(이름 없음)'}</b>{summary.issue_labels[issue.code]}{issue.detail && <small>{issue.detail}</small>}</li>)}
           {Object.values(summary.issue_counts).reduce((a, b) => a + b, 0) > summary.issues.length && <li className="std-blank">앞 {summary.issues.length}건만 보입니다.</li>}</ul>}
         {list && (list.entries.length ? <EntryTable kind={kind} entries={list.entries} history={setHistory}
+          explore={(entry,path) => setTrace({kind:path ? 'origin' : kind, line:path ? 0 : entry.line, path, version:summary.fingerprint})}
           duplicate={({name,words,abbr,english}) => setEdit({mode:'add',seed:{name,words,abbr,english},base:summary.fingerprint})}
           edit={(entry, remove) =>
           setEdit({entry, mode:remove ? 'delete':'edit', base:summary.fingerprint})} /> : <p className="std-none">맞는 항목이 없습니다.</p>)}
@@ -299,6 +306,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
         <Maximize2 size={15}/>전체 화면</WorkspaceLink>}>
       <StandardsReview history initialQuery={history} onNavigate={onNavigate}/>
     </Modal>}
+    {active && trace && <RelationExplorer start={trace} close={() => setTrace(undefined)}/>}
     {active && edit && <EntryEditor kind={kind} edit={edit} close={() => setEdit(null)} done={done}/>}
     {active && importing && <ImportDialog kind={kind} label={label} current={summary} incoming={incoming} onClose={() => { setImporting(false); setIncoming(null); }}
       onSaved={done}

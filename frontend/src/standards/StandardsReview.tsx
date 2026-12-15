@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useState } from 'react';
-import { Check, ChevronDown, Inbox, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { Check, Network, CircleAlert, ChevronDown, Inbox, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { Modal } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
+import RelationExplorer from './RelationExplorer';
+import type { Point } from './RelationExplorer';
 import ImpactPreview from './ImpactPreview';
 import { practice, savedAt, sourcePathText } from './api';
 import { labels } from './EntryEditor';
@@ -59,6 +61,7 @@ function ReviewNote({opinion}: {opinion?: Opinion | string}) {
 function ReviewDialog({ batch, selection, close, done }: {
   batch: Batch; selection: Change[] | null; close: () => void; done: (message: string) => void;
 }) {
+  const [trace,setTrace] = useState<Point>();
   const [reviewer, setReviewer] = useState(practice ? '실습 검토자' : '');
   const [key, setKey] = useState(practice ? 'practice' : '');
   const [note, setNote] = useState('');
@@ -88,30 +91,36 @@ function ReviewDialog({ batch, selection, close, done }: {
       done('요청 #' + batch.id + ' · ' + count + '건을 ' + (decision === 'approved' ? '승인했습니다.' : '반려했습니다.'));
     } catch (e) { setError((e as Error).message); setBusy(false); }
   }
+  if (trace) return <RelationExplorer start={trace} close={() => setTrace(undefined)}/>;
   return <Modal open size="lg" title={selection?.length === 1 ? selection[0].name + ' · ' + actions[selection[0].action] + ' 검토' : (selection ? '선택한 ' : '묶음 전체 ') + count.toLocaleString() + '건 처리'}
     subtitle={'요청 #' + batch.id + ' · ' + kinds[batch.kind] + ' · ' + batch.author + ' 요청' + (batch.label ? ' · ' + batch.label : '')}
     onClose={() => !busy && close()} footer={<div className="std-dialog-foot">
+      <span role="status" className="std-dialog-status">{busy ? '처리 중…' : missing ? '대체 규격 '+missing+'건 선택 필요' :
+        disabled ? '관리자 정보를 입력하세요.' : !note.trim() ? '반려하려면 검토 의견을 입력하세요.' : '검토 의견을 이력에 남깁니다.'}</span>
       <button className="button-quiet" disabled={busy} onClick={close}>취소</button><span className="std-spacer"/>
       <button className="button-secondary" disabled={disabled || !note.trim()} onClick={() => submit('rejected')}>반려</button>
       <button className="button-primary" disabled={disabled || !impact || !!missing} onClick={() => submit('approved')}><Check size={16}/>승인하고 반영</button>
     </div>}>
     <div className="gov-form">
+      {!!deletes && <p className="wide std-note is-warn"><CircleAlert size={16}/> 승인하면 사전에서 {deletes}건이 삭제됩니다. 아래에서 연결된 용어와 대체 규격을 확인하세요.</p>}
       {selection ? <div className="wide review-diffs">
         {selection.map(item => <div key={item.id}>
           {selection.length > 1 && <strong>{item.name} · {actions[item.action]}</strong>}
           {item.action === 'edit' && item.kind === 'terms' && <small className="review-source">
             {item.after?.id} {item.after?.sources?.map(sourcePathText).join(' · ')}</small>}
+          {item.before && impact?.versions?.[item.kind] && <button className="rel-launch" onClick={() =>
+            setTrace({kind:item.kind,line:item.before!.line,version:impact.versions?.[item.kind]})}><Network size={15}/>{item.kind === 'terms' ? '승인본 사용처·근거' : '승인본 사용 용어'}</button>}
           <Delta item={item}/>
         </div>)}
       </div> : <p className={'wide std-note' + (deletes || warnings ? ' is-warn' : '')}>
         다른 페이지를 포함해 이 요청 전체를 처리합니다. 삭제 {deletes}건 · 주의 {warnings}건</p>}
       {blocked ? <p className="std-error wide" role="alert">{blocked}</p> : !impact ? <p className="wide">연결된 용어 확인 중…</p> :
-        <ImpactPreview impact={impact} selected={replacements} change={setReplacements}/>}
+        <ImpactPreview impact={impact} explore={line => setTrace({kind:'terms',line,version:impact.versions?.terms})} selected={replacements} change={setReplacements}/>}
       {!!missing && <p className="wide std-note is-warn">대체 규격을 선택하지 않은 용어가 {missing}건 있습니다.</p>}
-      <label>관리자 이름<input value={reviewer} maxLength={40} onChange={e => setReviewer(e.target.value)}/></label>
-      {practice ? <p>실습 사전에만 반영됩니다.</p> : <label>관리자 키<input type="password" autoComplete="off"
+      <label><span>관리자 이름</span><input required placeholder="검토 이력에 남을 이름" value={reviewer} maxLength={40} onChange={e => setReviewer(e.target.value)}/></label>
+      {practice ? <p>실습 사전에만 반영됩니다.</p> : <label><span>관리자 키</span><input required type="password" autoComplete="off"
         placeholder="사전 PC의 .admin-key 또는 지정한 키" value={key} onChange={e => setKey(e.target.value)}/></label>}
-      <label className="wide">검토 의견 · 반려 시 필수<textarea rows={3} maxLength={500} value={note} onChange={e => setNote(e.target.value)}/></label>
+      <label className="wide"><span>검토 의견 · 반려 시 필수<em className="gov-required"> *</em></span><textarea placeholder="반려 시 수정할 항목과 판단 근거를 적어 주세요." rows={3} maxLength={500} value={note} onChange={e => setNote(e.target.value)}/></label>
       {error && <p className="std-error wide" role="alert">{error}</p>}
     </div>
   </Modal>;

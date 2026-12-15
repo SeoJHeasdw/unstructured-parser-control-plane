@@ -202,7 +202,7 @@ def save(store, domain: str, folder: str, title: str, data: bytes) -> dict:
 
 def save_note(store, domain: str, folder: str, title: str, text: str) -> dict:
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title.strip()).strip(" .") or "메모"
-    return save(store, domain, folder, name if name.lower().endswith(".txt") else name + ".txt",
+    return save(store, domain, folder, name if name.lower().endswith((".txt", ".md")) else name + ".txt",
                 text.replace("\r\n", "\n").encode("utf-8"))
 
 

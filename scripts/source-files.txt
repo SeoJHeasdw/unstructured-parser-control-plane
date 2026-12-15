@@ -99,6 +99,7 @@ backend/app/standards/naming.py
 backend/app/standards/pdf_text.py
 backend/app/standards/practice.py
 backend/app/standards/reader.py
+backend/app/standards/relations.py
 backend/app/standards/sheet_file.py
 backend/app/standards/store.py
 backend/app/standards/table.py
@@ -358,7 +359,11 @@ frontend/src/standards/DocumentReader.tsx
 frontend/src/standards/EntryEditor.tsx
 frontend/src/standards/FolderMap.tsx
 frontend/src/standards/ImpactPreview.tsx
+frontend/src/standards/LibraryTree.tsx
 frontend/src/standards/QuickName.tsx
+frontend/src/standards/RecordActions.tsx
+frontend/src/standards/RelationDetails.tsx
+frontend/src/standards/RelationExplorer.tsx
 frontend/src/standards/SourceAI.tsx
 frontend/src/standards/StandardsDictionary.tsx
 frontend/src/standards/StandardsEvidence.tsx
@@ -376,6 +381,7 @@ frontend/src/standards/explorer.css
 frontend/src/standards/governance.ts
 frontend/src/standards/main.tsx
 frontend/src/standards/reader.css
+frontend/src/standards/relations.css
 frontend/src/standards/shared.tsx
 frontend/src/standards/standards.css
 frontend/src/standards/useSources.ts

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowUp, ChevronRight, CircleAlert, FileSpreadsheet, FileText, Folder, FolderPlus, HardDrive, Info, Link2, Pencil, RefreshCw, Search, Sparkles, Upload, X } from 'lucide-react';
+import RelationExplorer from './RelationExplorer';
+import LibraryTree from './LibraryTree';
+import { Network, ArrowUp, ArrowLeftRight, Columns2, ChevronRight, CircleAlert, FileSpreadsheet, FileText, Folder, FolderPlus, HardDrive, Info, Link2, Pencil, RefreshCw, Search, Sparkles, Upload, X } from 'lucide-react';
 import { Modal, Segmented } from '../ui';
 import type { WorkspaceRoute } from '../navigation';
 import { evidence, upload, note } from './governance';
@@ -30,6 +32,7 @@ function Register({ domains, initial, path, places, close, done }: {path: string
   const [folder,setFolder] = useState(path);
   const [domain, setDomain] = useState(initial);
   const [files, setFiles] = useState<File[]>([]);
+  const [extension,setExtension] = useState('.txt');
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const [progress, setProgress] = useState('');
@@ -45,7 +48,7 @@ function Register({ domains, initial, path, places, close, done }: {path: string
       setProgress((index + 1) + ' / ' + items.length + ' 읽는 중');
       try {
         const relative = file?.webkitRelativePath?.split('/').slice(0,-1).join('/');
-        const result = file ? await upload(domain.trim(), file, [folder.trim(),relative].filter(Boolean).join('/')) : await note(domain.trim(), title.trim(), text, folder.trim());
+        const result = file ? await upload(domain.trim(), file, [folder.trim(),relative].filter(Boolean).join('/')) : await note(domain.trim(), title.trim().replace(/\.(txt|md)$/i,'')+extension, text, folder.trim());
         if (result.duplicate) duplicates++;
         empty += result.empty;
         if (result.error) unread.push((file?.name ?? title) + ' · 원본은 저장, 글자는 못 읽음: ' + result.error);
@@ -62,7 +65,7 @@ function Register({ domains, initial, path, places, close, done }: {path: string
       <button className="button-quiet" disabled={busy} onClick={close}>닫기</button>
       <button className="button-primary" onClick={submit} disabled={busy || !domain.trim() || (mode !== 'note' ? !files.length : !title.trim() || !text.trim())}>올리기</button></div>}>
     <fieldset className="gov-form" disabled={busy}>
-      <label>업무 영역<input list="gov-domains" maxLength={80} value={domain} placeholder="기존 영역을 고르거나 새로 입력하세요" onChange={e => setDomain(e.target.value)}/></label>
+      <label><span>업무 영역</span><input required list="gov-domains" maxLength={80} value={domain} placeholder="기존 영역을 고르거나 새로 입력하세요" onChange={e => setDomain(e.target.value)}/></label>
       <label>저장할 폴더<input list="gov-register-folders" maxLength={500} value={folder} placeholder="예: 원천/정의서 (비우면 최상위)" onChange={e => setFolder(e.target.value)}/></label>
       <datalist id="gov-domains">{domains.map(d => <option key={d} value={d}/>)}</datalist>
       <datalist id="gov-register-folders">{known.filter(r => r.path).map(r => <option key={r.path} value={r.path}>{r.note}</option>)}</datalist>
@@ -70,16 +73,22 @@ function Register({ domains, initial, path, places, close, done }: {path: string
         : '새 폴더로 만들어집니다.'}</p>
       <div className="wide"><Segmented value={mode} label="자료 종류" onChange={next => {setMode(next); setFiles([]);}} options={[{id:'file',label:'파일'},{id:'folder',label:'폴더째 올리기'},{id:'note',label:'인터뷰 메모'}]}/></div>
       {mode !== 'note' ? <>
-        <label className="wide">{mode === 'file' ? '파일 선택 · 여러 개 가능' : '폴더 선택 · 하위 경로 유지'}
-          <input key={mode} type="file" multiple accept=".xlsx,.xlsm,.pdf,.txt,.md,.csv,.tsv"
+        <label className="wide"><span>{mode === 'file' ? '파일 선택 · 여러 개 가능' : '폴더 선택 · 하위 경로 유지'}</span>
+          <input key={mode} type="file" required multiple accept=".xlsx,.xlsm,.pdf,.txt,.md,.csv,.tsv"
             ref={el => {if(el && mode === 'folder') el.setAttribute('webkitdirectory','');}}
             onChange={e => setFiles(Array.from(e.target.files ?? []).filter(f => !f.name.startsWith('~$') && !f.name.startsWith('.')
               && /\.(xlsx|xlsm|pdf|txt|md|csv|tsv)$/i.test(f.name) && !f.webkitRelativePath?.split('/').some(s => s.startsWith('.'))))}/></label>
         <p className="wide">Excel, PDF, CSV, TSV, TXT, MD만 등록합니다. 보이는 시트와 PDF 글자 층을 검색합니다. 스캔 PDF는 원본만 보관하며 OCR은 실행하지 않습니다.</p>
         {files.length > 0 && <details className="wide gov-file-list"><summary>등록할 파일 {files.length}개 확인</summary>{files.map((f,i) => <p key={i}>{f.webkitRelativePath || f.name}</p>)}</details>}
       </> : <>
-        <label className="wide">출처 · 파일 이름<input value={title} maxLength={255} placeholder="회의 이름, 날짜 또는 문서명 (.txt로 저장)" onChange={e => setTitle(e.target.value)}/></label>
-        <label className="wide">인터뷰 내용<textarea rows={7} maxLength={200000} value={text} onChange={e => setText(e.target.value)}/></label>
+        <label><span>출처 · 파일 이름</span><input required value={title} maxLength={251} placeholder="예) 정비팀 1차 인터뷰" onChange={e => {
+          setTitle(e.target.value);
+          const suffix = /\.(txt|md)$/i.exec(e.target.value)?.[0];
+          if (suffix) setExtension(suffix.toLowerCase());
+        }}/></label>
+        <label>저장 형식<select value={extension} onChange={e => {setExtension(e.target.value);setTitle(title.replace(/\.(txt|md)$/i,''));}}>
+          <option value=".txt">일반 메모 (.txt)</option><option value=".md">Markdown (.md)</option></select></label>
+        <label className="wide"><span>인터뷰 내용</span><textarea required rows={8} placeholder={extension === '.md' ? '# 인터뷰 주제\n\n## 확인한 내용\n- 업무 규칙과 관련 컬럼' : '업무 메모를 입력하세요. 시스템.테이블.컬럼을 함께 적으면 사전에서 찾을 수 있습니다.'} maxLength={200000} value={text} onChange={e => setText(e.target.value)}/></label>
       </>}
       {errors.length > 0 && <div role="alert" className="std-error wide">{errors.map((m,i) => <p key={i}>{m}</p>)}</div>}
     </fieldset>
@@ -107,13 +116,26 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
   const [folder,setFolder] = useState('');
   const [query,setQuery] = useState('');
   const [deep,setDeep] = useState(false);
+  const [selection,setSelection] = useState<number[]>([]);
+  const [comparing,setComparing] = useState(false);
+  const picked = selection.flatMap(id => catalog.sources.find(s => s.id === id) ?? []);
+  const ids = picked.map(s => s.id);
+  const paired = comparing && picked.length === 2 && !route.source;
+  function check(file: Source, tree = false) {
+    const checked = ids.includes(file.id);
+    return <input type="checkbox" className="lib-pick" checked={checked} disabled={!checked && ids.length === 2}
+      title={checked ? '비교 선택 해제' : ids.length === 2 ? '선택한 파일을 하나 해제하세요' : '나란히 볼 파일 선택'}
+      aria-label={(tree ? '트리에서 ' : '') + file.title + ' 비교 선택'}
+      onChange={() => setSelection(checked ? ids.filter(id => id !== file.id) : [...ids,file.id])}/>;
+  }
+  const [trace,setTrace] = useState<number>();
   const [analysis,setAnalysis] = useState<Source>();
   const [adding,setAdding] = useState(false);
   const [editing,setEditing] = useState<FolderEdit>();
   const [hits,setHits] = useState<Hit[]>();
   const [error,setError] = useState('');
   const [message,setMessage] = useState('');
-  const target = route.source ? {source:route.source,passage:route.passage} : undefined;
+  const target = paired ? {source:ids[0]} : route.source ? {source:route.source,passage:route.passage} : undefined;
   useEffect(() => {
     const item = catalog.sources.find(i => i.id === route.source);
     if (item) {setDomain(item.domain);setFolder(item.folder);}
@@ -160,10 +182,13 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
     {message && <p className="gov-success" role="status">{message}</p>}
     {(catalog.error || error) && <p className="std-error" role="alert">{catalog.error || error}</p>}
     <AskDocuments key={current} domain={current} connected={catalog.connected} changed={catalog.reload}/>
+    <div className={empty ? '' : 'lib-shell'}>
+    {!empty && <LibraryTree domains={catalog.domains} folders={catalog.folders} sources={catalog.sources} current={current} at={at}
+      choose={choose} open={source => onNavigate({page:'evidence',source})} check={file => check(file,true)}/>}
     <section className="fi-root std-library" aria-label="업무 자료 폴더">
       <div className="fi-where">
         <HardDrive size={16} aria-hidden="true"/>
-        <code title={catalog.root}>{catalog.root || '업무자료'}</code>
+        <code title={catalog.root}>{catalog.root?.split(/[\\/]/).slice(-2).join(' / ') || '업무자료'}</code>
         <span className="fi-setting" data-tip="기준 폴더는 .env의 DOCOPS_STANDARDS_ROOT로 정합니다(비우면 프로젝트의 samples/standards). 바꾼 뒤 run을 다시 실행하세요. 탐색기에서 넣거나 지운 파일은 새로고침하면 반영됩니다.">
           <Info size={14} aria-hidden="true"/>기준 폴더 · 탐색기와 같은 파일</span>
       </div>
@@ -189,6 +214,21 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
         <button className="text-button" onClick={() => setEditing({domain:current,path:at,note:here?.note ?? '',count:here?.count ?? 0})}>
           <Pencil size={13}/>{here?.note ? '설명 고치기' : '설명 적기'}</button>
       </div>}
+      {catalog.sources.length > 1 && <div className="lib-compare" data-count={picked.length} role="group" aria-label="문서 비교">
+        <div className="lib-pair" aria-live="polite">
+          {picked.map((file,index) => <span key={file.id}>
+            {index === 1 && <button className="button-quiet" aria-label="기준과 비교 순서 바꾸기" title="좌우 바꾸기" onClick={() => setSelection([ids[1],ids[0]])}><ArrowLeftRight size={15}/></button>}
+            <button className="lib-chip" title={[file.domain,file.folder,file.title].filter(Boolean).join('/')}
+              aria-label={file.title+' 비교 선택 해제'} onClick={() => setSelection(ids.filter(id => id !== file.id))}>
+              <b>{index ? '비교' : '기준'}</b><span>{file.title}</span><X size={14}/></button>
+          </span>)}
+          {!picked.length ? <span>트리나 목록에서 파일 두 개를 체크해 비교하세요.</span>
+            : picked.length === 1 && <span>다른 폴더에서도 한 개 더 고를 수 있어요.</span>}
+        </div>
+        {picked.length === 2 && <button className="text-button" onClick={() => setSelection([])}>선택 해제</button>}
+        <button className="button-primary" aria-label="나란히 보기" disabled={picked.length !== 2} onClick={() => setComparing(true)}>
+          <Columns2 size={16}/>나란히 보기 <small>{picked.length}/2</small></button>
+      </div>}
       {empty ? <div className="fi-empty"><Folder size={26} strokeWidth={1.5} aria-hidden="true"/><h3>같은 업무의 문서를 함께 올리세요</h3>
         <p>원천 정의서와 인터뷰에 같은 컬럼명이 있으면 서로 오가며 확인할 수 있습니다.</p>
         <p>폴더를 선택하면 하위 폴더 구조를 유지합니다. 메모는 직접 적어도 됩니다.</p>
@@ -203,8 +243,8 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
           <span className="fi-size">{r.count ? '자료 ' + r.count + '건' : '비어 있음'}</span>
           <span/>
           <span className="fi-open">열기<ChevronRight size={14} aria-hidden="true"/></span></button>)}
-        {files.map(s => <div key={s.id} className="fi-file fi-grid">
-          <span className="fi-name"><Glyph format={s.format}/><span>
+        {files.map(s => <div key={s.id} className="fi-file fi-grid" data-picked={ids.includes(s.id) || undefined}>
+          <span className="fi-name">{catalog.sources.length > 1 && check(s)}<Glyph format={s.format}/><span>
             <button className="lib-name" onClick={() => onNavigate({page:'evidence',source:s.id})} aria-label={s.title} title={s.title}>{s.title}</button>
             <small>{sub(s) && <>{sub(s)} · </>}#{s.id}{when(s.created) && ' · ' + when(s.created)}</small></span></span>
           <span className="fi-size">{s.format.toUpperCase()}{s.bytes ? ' · ' + size(s.bytes) : ''}</span>
@@ -213,7 +253,8 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
               : !s.size && <span className="fi-state is-off" data-tip="글자 층이 없어 검색·AI에서 빠집니다. 원본은 볼 수 있습니다.">원본만</span>}
             {!!s.links && <span className="fi-state is-known"><Link2 size={12} aria-hidden="true"/>연결 {s.links}건</span>}
           </span>
-          <span className="lib-go"><button className="gov-analyze" aria-label={s.title + ' AI 분석'} disabled={!!s.error} onClick={() => setAnalysis(s)}><Sparkles size={15}/>AI 분석</button></span>
+          <span className="lib-go"><button className="rel-launch" aria-label={s.title+' 관련 용어'} onClick={() => setTrace(s.id)}><Network size={15}/>관련 용어</button>
+            <button className="gov-analyze" aria-label={s.title + ' AI 분석'} disabled={!!s.error} onClick={() => setAnalysis(s)}><Sparkles size={15}/>AI 분석</button></span>
         </div>)}
         {!folders.length && !files.length && <div className="fi-placeholder lib-empty">
           <span>{q ? '이름이 맞는 항목이 없습니다.' : !current ? '업무 영역이 없습니다.' : at ? '빈 폴더입니다.' + (here?.note ? ' 넣을 자료: ' + here.note : '') : '아직 자료가 없습니다.'}</span>
@@ -221,9 +262,14 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
         </div>}
       </div>}
     </section>
+    </div>
+    {active && trace && <RelationExplorer start={{kind:'source',line:trace}} close={() => {setTrace(undefined);catalog.reload();}}/>}
     {hits && <section className="ex-hits"><h3 className="gov-hits-title">본문 검색 <small>{where} 아래 · 최대 20개 구간</small></h3>
       {hits.length ? <Passages items={hits} token={query} changed={catalog.reload}/> : <p className="std-none">일치하는 본문이 없습니다. 두 글자 이상 입력하세요.</p>}</section>}
-    {active && target && <DocumentReader key={target.source + '-' + target.passage} target={target} close={() => onNavigate({page:'evidence'})} changed={catalog.reload}/>}
+    {active && target && !trace && <DocumentReader onExplore={setTrace} key={paired ? 'pair' : target.source + '-' + target.passage} target={target}
+      compareWith={paired ? {source:ids[1]} : undefined}
+      onCompare={paired ? setSelection : undefined}
+      close={() => paired ? setComparing(false) : onNavigate({page:'evidence'})} changed={catalog.reload}/>}
     {active && analysis && <SourceAnalysis doc={analysis} connected={catalog.connected} changed={catalog.reload}
       others={documents.filter(d => d.id !== analysis.id && d.size).length} close={() => setAnalysis(undefined)}/>}
     {editing && <FolderEditor edit={editing} close={() => setEditing(undefined)} done={shaped}/>}

@@ -217,7 +217,10 @@ def preview_changes(store, db, batch, rows):
 
 def preview_review(store, body):
     with store.session() as db:
-        return preview_changes(store, db, *selection(db, body))[2]
+        batch, rows = selection(db, body)
+        result = preview_changes(store, db, batch, rows)[2]
+        result["versions"] = {kind: (store.read(kind, db) or {}).get("fingerprint") for kind in {batch["kind"], "terms"}}
+        return result
 
 
 def publish(db, kind, existing, label, reviewer, address, decided):

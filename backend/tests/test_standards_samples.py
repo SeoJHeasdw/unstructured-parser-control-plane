@@ -60,7 +60,7 @@ def test_practice_uses_real_workflow_and_stays_separate(tmp_path, monkeypatch):
         assert client.get(base + "/dictionary/terms/xlsx").content.startswith(b"PK")
         files = client.get(base + "/folder").json()
         assert len(files["folders"]) == 1 and "standards-practice" in files["folders"][0]["path"]
-        assert {r["title"] for r in client.get(base + "/sources").json()["sources"]} == {"06_원천.xlsx", "07_고장분류.txt"}
+        assert {r["title"] for r in client.get(base + "/sources").json()["sources"]} == {"06_원천.xlsx", "07_고장분류.txt", "09_정비인터뷰.md", "10_시험메모.txt"}
         items = client.get(base + "/dictionary/terms/entries", params={"q": "고장 코드"}).json()["entries"]
         items = [r for r in items if r["name"] == "고장 코드"]
         assert [len(r["sources"]) for r in items] == [2, 1]
@@ -87,3 +87,53 @@ def test_practice_uses_real_workflow_and_stays_separate(tmp_path, monkeypatch):
         assert other.get(ROOT + "/dictionary").json()["practice_available"]
         assert other.post(base + "/start").status_code == 200
         assert other.get(base + "/dictionary").status_code == 200
+
+
+def test_practice_relations_are_bidirectional_and_grounded(tmp_path):
+    base = ROOT + "/practice"
+    with TestClient(create_app(Settings(runtime_dir=tmp_path))) as client:
+        assert client.post(base + "/start").is_success
+
+        def graph(kind, line, **kwargs):
+            result = client.get(base + "/relations", params=dict(kind=kind, line=line, **kwargs))
+            assert result.is_success, result.text
+            return result.json()
+
+        term = graph("terms", 2)
+        assert {n["kind"] for n in term["nodes"]} == {"terms", "words", "domains", "source", "origin"}
+        assert any(n["via"] == "동명 용어" and "LAB." in n["meta"] for n in term["nodes"])
+        domain = next(n for n in term["nodes"] if n["kind"] == "domains")
+        uses = graph("domains", domain["line"])
+        assert sum(n["kind"] == "terms" for n in uses["nodes"]) == 3
+        source = next(n["line"] for n in term["nodes"] if n["label"].endswith(".md"))
+        related = client.get(f"{base}/sources/{source}/links").json()
+        sheet = next(d for d in related if d["title"].endswith(".xlsx"))
+        assert sheet["matches"][0]["token"] == "FAULT_CD"
+        assert sheet["matches"][0]["origin_location"] == "9~16줄"
+        assert not any("ERR_CD" in h["quote"] for h in term["hits"])
+        assert any("FAULT_CD" in h["quote"] and h["title"].endswith(".xlsx") for h in term["hits"])
+        hit = next(h for h in term["hits"] if h["title"].endswith(".md") and "REPAIR." in h["quote"])
+        origin = graph("origin", 0, path="MNT.REPAIR.FAULT_CD")
+        assert any(n["via"] == "같은 테이블" for n in graph("origin", 0, path="MNT.EQUIPMENT.EQNO")["nodes"])
+        assert all("REPAIR" in h["quote"] or h["rank"] >= 3 for h in origin["hits"])
+        pin = {k: hit[k] for k in ("source", "passage", "digest", "quote")}
+        pin.update(line=2, version=term["focus"]["version"], enabled=True)
+        url = base + "/relations/evidence"
+        for field in ("version", "quote", "digest"):
+            assert client.post(url, json={**pin, field: "틀린 값"}).status_code == 409
+        assert client.post(url, json=pin).is_success
+        assert graph("terms", 2)["hits"][0]["saved"]
+        reverse = graph("source", hit["source"])
+        assert [n["line"] for n in reverse["nodes"] if n["via"] == "직접 연결"] == [2]
+        assert client.post(url, json={**pin, "enabled": False}).is_success
+        assert not any(h["saved"] for h in graph("terms", 2)["hits"])
+        assert client.post(url, json=pin).is_success
+        path = next(tmp_path.rglob(hit["title"]))
+        path.write_text("새 정비 기준 MNT.REPAIR.FAULT_CD", encoding="utf-8")
+        assert not any(h["saved"] for h in graph("terms", 2)["hits"])
+        assert client.post(url, json=pin).status_code == 409
+        note = {"domain":"설비관리", "folder":"인터뷰", "title":"현장.md", "text":"# 오늘의 확인\nMNT.REPAIR.FAULT_CD"}
+        response = client.post(base + "/sources/note", json=note)
+        assert response.is_success
+        assert any(h["title"] == "현장.md" for h in graph("terms", 2)["hits"])
+        assert client.get(ROOT + "/relations", params={"kind": "terms", "line": 2}).status_code == 409

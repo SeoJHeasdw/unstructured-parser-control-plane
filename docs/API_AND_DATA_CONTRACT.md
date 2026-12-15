@@ -41,8 +41,10 @@
 | `GET /api/standards/batches`, `GET /api/standards/changes` | 대기 묶음, 후보 및 이력 | `200` | `422` 잘못된 필터 |
 | `GET /api/standards/dictionary/compose?name=&words=` | 조합 또는 용어명으로 승인 단어와 규격 조회 | `200` 이름, 단어 조합, 약어, 영문명, 미등록 단어, 분류어 여부와 규격 | `422` 입력 길이 초과 |
 | `POST /api/standards/dictionary/{kind}/inspect?offset=` | 사용자가 선택한 정의 10행씩 AI 검토 | `200` cleanups, next | `409` 모델 미설정, `422` 형식 오류 |
-| `POST /api/standards/review/impact` | 승인과 같은 batch 및 ids 또는 all_pending으로 영향 조회 | `200` version, terms, domains, choices | `409` 기존 행·참조 충돌 |
+| `POST /api/standards/review/impact` | 승인과 같은 batch 및 ids 또는 all_pending으로 영향 조회 | `200` version, terms, domains, choices, versions(현재 사전별 지문) | `409` 기존 행·참조 충돌 |
 | `POST /api/standards/review` | 관리자 승인·반려 | `200` count, fingerprint | `403` 키 불일치, `409` 동시 변경 |
+| `GET /api/standards/relations` | `kind`(words, domains, terms, origin, source), `line`(사전 행 또는 자료 번호), `path`(원천 경로), `version`(현재 사전 또는 자료 지문) | `200` focus, nodes, hits | `404` 항목 없음, `409` 판본 변경 |
+| `POST /api/standards/relations/evidence` | 용어 행과 지문, 자료의 인용 위치와 문장을 확인하고 직접 연결·해제 | `200` enabled | `409` 사전·문서 변경 또는 인용 불일치 |
 | `GET /api/standards/sources`, `POST /api/standards/sources/file`, `POST /api/standards/sources/note`, `GET /api/standards/evidence` | 기준 폴더를 다시 읽은 자료 목록(`sources`)·폴더와 설명(`folders`)·업무자료 경로(`root`)·모델 연결 여부, 파일·메모를 기준 폴더에 저장, 업무 영역 검색 | `200` | `415` 본문 형식, `422` 자료 오류 |
 | `POST /api/standards/folders`, `DELETE /api/standards/folders?domain=&path=` (2026-12-15) | 기준 폴더에 폴더 만들기·설명 저장(`{domain, path, note}`, 있으면 설명만 바꿈), 파일이 없는 폴더 지우기(하위 폴더 포함) | `200` `{domain, path, note}` / `{removed}` | `404` 없는 폴더, `409` 파일이 든 폴더, `422` 경로 형식 |
 | `POST /api/standards/columns`, `POST /api/standards/advice`, `POST /api/standards/definition` | 컬럼 표, 후보와 근거, 정의 제안 | `200` | `409` 모델 미연결, `422` 자료·인용 오류, `502` 모델 호출 오류 |
@@ -620,9 +622,15 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - `fingerprint`: 줄 번호와 빈 값을 뺀 항목 내용의 SHA-256 앞 12자리. 같은 사전을 넣은 PC끼리 같고, 읽는 열이 늘어도 그 열이 비어 있으면 같다.
 - `issues`는 앞 500건, `issue_counts`는 전체 건수다.
 
+### 관계 탐색과 직접 연결
+
+- `focus`는 선택한 항목이다. `nodes`의 각 이웃에는 종류·표시명·관계(`via`)와 다음 조회에 쓸 행 또는 경로·지문이 있다. 승인된 단어 조합과 분류어 규격은 승인 영향 분석과 같은 규칙을 쓴다. 원천과 문서에서 사전으로 돌아갈 때도 용어명만으로 행을 합치지 않는다.
+- `hits`에는 자료 번호, 구간 번호·위치, 파일 지문, 해당 구간의 한 줄, 일치한 글자와 근거 종류, 용어 행 및 직접 연결 여부가 있다. 원천 경로와 테이블·컬럼 일치를 먼저 보이고 단독 컬럼·약어·용어명은 후보로 취급한다. `source`를 조회하면 그 자료에 나타난 용어와 직접 연결한 자료를 준다.
+- 연결 요청은 `{line,version,source,digest,passage,quote,enabled}`다. 서버에서 자료 색인을 맞춘 뒤 승인 사전 지문, 파일 지문, 자료·구간과 인용 줄을 확인한다. `term_evidence`에 용어 식별자, 파일 경로와 내용을 묶은 지문, 구간 위치와 인용 줄의 SHA-256을 보관한다. 사전 승인과 자료 간 연결(`source_links`)은 독립적이다. 파일이나 용어 식별자가 달라진 경우 예전 연결을 새 대상에 붙이지 않는다.
+
 ### 실습 사전과 승인 대기 조회
 
-- `GET /api/standards/dictionary`의 `practice_available`은 사전 PC에서 합성 파일이 준비된 경우에만 참이다. `POST /api/standards/practice/start`를 누르면 합성 Excel만 복사해 별도 폴더에 사전과 대기 요청을 만든다. 준비가 끝나야 폴더를 옮기며 기존 실습 사전은 다시 쓰지 않는다.
+- `GET /api/standards/dictionary`의 `practice_available`은 일반 사전에서 합성 파일이 준비된 경우에 참이다. `POST /api/standards/practice/start`를 누르면 합성 Excel과 MD·TXT 파일을 복사해 별도 폴더에 사전과 대기 요청을 만든다. 준비가 끝나야 폴더를 옮기며 기존 실습 사전은 다시 쓰지 않는다. 이전 실습에는 최초 한 번 비어 있는 경로에 추가 인터뷰와 시험 메모만 복사한다.
 - 실습 화면은 `/?view=dictionary&practice=1`에서 열린다. 실습 요청은 파일 입출력과 원본을 포함해 `/api/standards/practice/…`로 보낸다. 같은 표준 라우터에 전용 저장소와 모델 미연결 상태를 전달한다. 준비 전에는 409가 돌아온다. 공유 사전의 키와 허용 폴더는 쓰지 않는다. 실습 승인 키는 이 저장소에서만 사용하며 브라우저에 저장하지 않는다.
 - 실습의 파일과 승인 이력은 `runtime/standards-practice/standards`에 저장한다. 용어 점검용 기존 26행 파일과 `samples/standards/실습`의 지정된 합성 파일만 복사한다. 실습의 업무 자료, 결과와 승인 이력도 처음 연 뒤에는 독립적으로 유지한다.
 - 대기 조회에서 `batch`를 생략하면 모든 묶음이 나온다. `q`는 신청 사유도 검색한다. 단어·도메인 수정과 삭제의 `linked_terms`는 현재 승인본에서 해당 단어나 규격을 쓰는 용어 수다. 승인 시 실제로 바뀌는 행은 `review/impact`에서 별도로 계산한다.
@@ -695,8 +703,9 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 ### 업무 자료와 컬럼 설계
 
-- `sources/file?filename=…&domain=…`은 바이트 본문으로 받아(크기 제한 없음) `업무자료/<domain>/<folder>/<filename>`에 파일로 쓴다. 같은 이름에 같은 바이트면 그 자료(`duplicate: true`), 내용이 다르면 `이름 (2).확장자`로 쓴다. 응답에 `path`(업무자료 기준 상대 경로)가 있다. PDF는 pypdfium2가 설치되어 있으면 별도 프로세스에서 글자 층만 읽는다. 쪽 수·글자 수 제한은 없고 10분 안에 읽지 못하면 원본만 보관한다. XLSX·XLSM·CSV·TSV는 시트와 행, TXT·MD는 줄을 남긴다. `sources/note`는 domain, title, text를 받아 `<title>.txt`(UTF-8)로 쓴다(파일 이름에 쓸 수 없는 글자는 `_`). 파일·메모 모두 선택 필드 `folder`를 받는다. 슬래시로 나눈 상대 폴더를 12단계까지 허용한다. 이름당 100자, 전체 500자까지이고 `.`으로 시작하거나 끝나는 이름, `<>:"|?*\\`와 제어 글자는 422다. 업무 영역도 같은 규칙의 이름 하나다. 파일 요청은 쿼리, 메모 요청은 JSON이다. 글자를 읽지 못하는 파일(DRM·암호·빈 시트·스캔·PDF 읽기 한도 초과)도 원본은 저장하고, 응답과 목록의 `error`에 이유를 남긴다(2026-12-15). 탐색기로 넣은 파일과 같다. 거절하는 것은 지원하지 않는 확장자와 쓸 수 없는 파일·폴더 이름뿐이다. OCR을 실행하지 않는다.
+- `sources/file?filename=…&domain=…`은 바이트 본문으로 받아(크기 제한 없음) `업무자료/<domain>/<folder>/<filename>`에 파일로 쓴다. 같은 이름에 같은 바이트면 그 자료(`duplicate: true`), 내용이 다르면 `이름 (2).확장자`로 쓴다. 응답에 `path`(업무자료 기준 상대 경로)가 있다. PDF는 pypdfium2가 설치되어 있으면 별도 프로세스에서 글자 층만 읽는다. 쪽 수·글자 수 제한은 없고 10분 안에 읽지 못하면 원본만 보관한다. XLSX·XLSM·CSV·TSV는 시트와 행, TXT·MD는 줄을 남긴다. `sources/note`는 domain, title, text를 받아 UTF-8 메모로 쓴다. 제목의 .md 또는 .txt 확장자를 유지하고 없으면 .txt를 붙인다(파일 이름에 쓸 수 없는 글자는 `_`). 파일·메모 모두 선택 필드 `folder`를 받는다. 슬래시로 나눈 상대 폴더를 12단계까지 허용한다. 이름당 100자, 전체 500자까지이고 `.`으로 시작하거나 끝나는 이름, `<>:"|?*\\`와 제어 글자는 422다. 업무 영역도 같은 규칙의 이름 하나다. 파일 요청은 쿼리, 메모 요청은 JSON이다. 글자를 읽지 못하는 파일(DRM·암호·빈 시트·스캔·PDF 읽기 한도 초과)도 원본은 저장하고, 응답과 목록의 `error`에 이유를 남긴다(2026-12-15). 탐색기로 넣은 파일과 같다. 거절하는 것은 지원하지 않는 확장자와 쓸 수 없는 파일·폴더 이름뿐이다. OCR을 실행하지 않는다.
 - `GET sources`의 각 항목에는 `folder, format, pages, links, bytes, error`가 있다. `bytes`는 파일 크기, `error`는 읽지 못한 이유(암호 걸린 Excel 등, 그 파일은 목록에만 있고 검색·AI에서 빠진다)다. 기준 폴더에 파일이 있는 자료만 나온다. 예전에 DB에만 넣은 자료는 지우지 않지만 목록·검색·연결 후보에서 빠지고, 번호로 열면 추출문만 보인다(`original`은 404). 단순 검사·사전 입력용 `file`은 원본을 저장하지 않는다.
+- `GET sources/{id}/links`의 matches는 상대 자료의 passage·location과 기준 자료의 origin_location을 함께 준다. 같은 식별자의 양쪽 위치를 찾는 데 사용한다.
 - `GET sources/{id}/reader?passage=…`는 자료 정보와 보이는 시트의 셀 값 또는 텍스트 줄을 돌려준다. 인용 번호를 주면 해당 자료의 구간인지 검증하고 위치와 글을 함께 준다. `GET sources/{id}/pages/{page}`는 1부터 시작하는 PDF 쪽을 별도 프로세스에서 PNG로 그린다. `GET sources/{id}/original`은 기준 폴더의 파일 그대로다(`?inline=true`면 PDF만 `application/pdf`·`inline`·`frame-ancestors 'self'`로 브라우저 PDF 보기에 쓴다). 파일이 사라졌거나 자료·쪽을 찾지 못하면 404다.
 - **원본 보기**(2026-12-15): 원문과 대조의 '원본 문서'와 같은 그림을 표준 API로 준다. `app/original_view.py`(문서 처리 쪽, 파일 경로만 받음)를 `main.py`가 `app.state.standards_viewer`로 넘기고, 표준 라우터는 그것을 부를 뿐 문서 처리 모듈을 가져오지 않는다. `GET sources/{id}/sheet?sheet=&cell=A1`은 xlsx·xlsm 한 시트의 cell 둘레(문서함의 `source-preview`와 같은 모양: 서식·병합·숨김·도형·차트), `GET sources/{id}/media?part=xl/…`은 그 통합문서 안 그림, `GET sources/{id}/pages/{page}/find?text=&ignore_spaces=`는 PDF 그 쪽에서 찾은 글자의 상자(`pages/{page}` 그림에 대한 0~1 비율, 한 줄 안에서만 맞음)다. 형식이 맞지 않거나 그리지 못하면 409(이유 문구), 기준 폴더에 파일이 없으면 404다. 같은 망의 PC도 `/api/standards`라 열린다.
 - `GET sources/{id}/links?focus=…`는 같은 영역의 다른 자료에 저장한 연결 여부와 공통 식별자·근거 번호를 붙인다. 영문 대문자로 시작해 대문자·숫자·밑줄로 이뤄진 4~80자 코드 중 일반 자료형 등을 제외하고 앞 2만 개 안팎의 첫 구간을 색인한다. 일치 결과 상위 5천 건에서 상대 문서당 최대 6개를 보인다. `focus`는 우선 표시할 코드다. `POST sources/{id}/links`로 `{target, enabled}`를 보내면 양방향 연결을 저장하거나 해제한다. 같은 자료 또는 다른 영역은 422다. 연결 해제는 원본과 검색 결과에 영향을 주지 않는다.

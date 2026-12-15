@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS source_assets(
     source INTEGER PRIMARY KEY REFERENCES sources, folder TEXT NOT NULL, format TEXT NOT NULL,
     content BLOB NOT NULL, pages INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS term_evidence(
+    term TEXT, digest TEXT, location TEXT, quote TEXT, PRIMARY KEY(term,digest,location,quote)
+);
+CREATE INDEX IF NOT EXISTS evidence_source ON term_evidence(digest);
 CREATE TABLE IF NOT EXISTS source_links(
     first INTEGER REFERENCES sources, second INTEGER REFERENCES sources,
     PRIMARY KEY(first,second), CHECK(first < second)

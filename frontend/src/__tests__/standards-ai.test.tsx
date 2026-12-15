@@ -224,6 +224,8 @@ it('폴더는 탐색기처럼 들어가고, 새 폴더와 설명을 만들며, �
   await open(u,'정의서');
   await u.click(screen.getByRole('button',{name:'설명 고치기'}));
   await u.click(within(await screen.findByRole('dialog',{name:'폴더 설명'})).getByRole('button',{name:/빈 폴더 지우기/}));
+  expect(screen.getByRole('alert').textContent).toContain('폴더와 설명');
+  await u.click(screen.getByRole('button',{name:'삭제 확인'}));
   expect(await screen.findByText('정의서 폴더를 지웠습니다.')).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole('button',{name:'폴더 정의서'})).toBeNull());
   expect(screen.getByRole('button',{name:'폴더 원천'})).toBeTruthy();

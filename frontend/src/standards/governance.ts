@@ -17,7 +17,7 @@ export type Change = RequestInfo & {
   status: 'pending' | 'approved' | 'rejected'; reviewer: string; decided: string; note: string; fingerprint: string | null;
 };
 export type ImpactRow = {before: Entry; after: Entry; group: string};
-export type Impact = {version: string; choices: Record<string, string[]>; terms: ImpactRow[]; domains: ImpactRow[]};
+export type Impact = {version: string; versions?: Partial<Record<Kind,string>>; choices: Record<string, string[]>; terms: ImpactRow[]; domains: ImpactRow[]};
 export type Decision = { impact?: string; replacements?: Record<number, string>; batch: number; ids?: number[]; all_pending?: number; decision: 'approved' | 'rejected'; reviewer: string; note: string };
 export const getImpact = (body: Pick<Decision,'batch'|'ids'|'all_pending'>) => send<Impact>('/api/standards/review/impact', json('POST', body));
 export const getBatches = () => send<Batch[]>('/api/standards/batches');
@@ -59,7 +59,7 @@ export const definition = (name: string, abbr: string, domain: string) =>
 
 export type SourceTarget = {source: number; passage?: number; token?: string; quote?: string};
 export type Preview = {item: Source; sheets: {name: string; rows: string[][]}[]; focus: Pick<Hit, 'location'|'body'> | null};
-export type Related = Source & {saved: boolean; matches: {token: string; passage: number; location: string}[]};
+export type Related = Source & {saved: boolean; matches: {token: string; passage: number; location: string; origin_location?: string}[]};
 export const sourcePath = (id: number) => standardsUrl('/api/standards/sources/' + id);
 export const readSource = ({source, passage}: SourceTarget) => send<Preview>(sourcePath(source) + '/reader' + (passage ? '?passage=' + passage : ''));
 export const sheetView = (source: number, sheet: string | undefined, cell: string) =>

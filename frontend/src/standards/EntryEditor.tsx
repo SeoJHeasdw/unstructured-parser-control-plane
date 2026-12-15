@@ -7,7 +7,7 @@ import { CompositionFields, OriginFields } from './TermControls';
 import type { Entry, Kind, Origin } from './api';
 import { actions, definition, kinds, propose } from './governance';
 import { useSources } from './useSources';
-import { Sparkles } from 'lucide-react';
+import { AlertTriangle, CircleAlert, LockKeyhole, RotateCcw, Sparkles } from 'lucide-react';
 import { wordIdeas } from './ai';
 import type { Option } from './ai';
 import type { Action, Draft, Receipt } from './governance';
@@ -30,11 +30,31 @@ export default function EntryEditor({ kind, edit, close, done }: {
     const v = (edit.entry ?? edit.seed)?.[key];
     return [key, Array.isArray(v) ? v.join(', ') : v ?? ''];
   })));
+  const [initial] = useState({values,origins});
+  const [unlock,setUnlock] = useState(false);
+  const [discard,setDiscard] = useState(false);
   const [by, setBy] = useState(rememberedName);
   const [reason, setReason] = useState(edit.label ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const remove = edit.mode === 'delete';
+  const changed = fields.filter(k => k === 'sources' ?
+    origins.map(sourcePathText).filter(Boolean).join() !== initial.origins.map(sourcePathText).filter(Boolean).join() :
+    values[k].trim() !== initial.values[k].trim());
+  const dirty = !!changed.length || reason !== (edit.label ?? '');
+  const originError = !remove && kind === 'terms' ? origins.map((row,i) => {
+    if (!sourcePathText(row).trim()) return '';
+    if (Object.values(row).some(v => /[.,;、]/.test(v))) return '원천 '+(i+1)+'행에서 구분 기호를 빼고 한 칸에 한 이름만 적어 주세요.';
+    if (!row.table.trim() || !row.column.trim()) return '원천 '+(i+1)+'행의 '+(!row.table.trim() ? '테이블' : '컬럼')+'을 입력하세요.';
+    return '';
+  }).find(Boolean) : '';
+  const missing = !values.name.trim() ? (kind === 'domains' ? '분류어' : kinds[kind]+'명') :
+    kind === 'domains' && !values.domain.trim() ? '표준도메인' : !by.trim() ? '요청자' : '';
+  const hint = originError || (missing ? '필수 입력 · '+missing : edit.mode === 'edit' && !changed.length ? '수정할 값을 입력하세요.' : '');
+  function cancel() {
+    if (!busy && !discard) dirty ? setDiscard(true) : close();
+    else if (discard) setDiscard(false);
+  }
   const catalog = useSources(!remove && kind !== 'domains');
   const [scope, setScope] = useState('');
   const [reading,setReading] = useState(false);
@@ -59,8 +79,6 @@ export default function EntryEditor({ kind, edit, close, done }: {
     setBusy(true); setError('');
     try {
       const sources = origins.filter(row => sourcePathText(row).trim());
-      if (!remove && kind === 'terms' && sources.some(row => !row.table.trim() || !row.column.trim()
-          || Object.values(row).some(v => /[.,;、]/.test(v)))) throw new Error('원천마다 테이블과 컬럼을 채우고 각 칸의 구분 기호를 빼 주세요.');
       const result = await propose(kind, {mode: edit.mode, original: edit.entry?.name, original_line: edit.entry?.line, label: reason, base: edit.base,
         saved_by: by.trim(), has_header: false, columns: Object.fromEntries(fields.map((key, index) => [key, index])),
         text: remove ? '' : toTsv([fields.map(k => k === 'sources' ? sources.map(sourcePathText).join(', ') : values[k])])});
@@ -70,12 +88,35 @@ export default function EntryEditor({ kind, edit, close, done }: {
   }
   if (reading && draft) return <DocumentReader target={{source:draft.source,passage:draft.id,quote:draft.quote,token:values.abbr}}
     close={() => setReading(false)}/>;
-  const footer = <div className="std-dialog-foot"><span className="std-spacer" /><button className="button-quiet" onClick={close} disabled={busy}>취소</button>
-      <button className="button-primary" disabled={generating || busy || !values.name.trim() || !by.trim() || (kind === 'domains' && !values.domain.trim())}
+  if (discard) return <Modal open size="sm" title="작성 중인 내용을 닫을까요?" onClose={() => setDiscard(false)}
+    footer={<div className="std-dialog-foot"><button className="button-secondary" onClick={() => setDiscard(false)}>계속 작성</button>
+      <button className="button-primary gov-danger" onClick={close}>작성 내용 버리기</button></div>}>
+    <p className="std-note is-warn" role="alert">‘{values.name || kinds[kind]}’ 요청을 아직 보내지 않았습니다. 닫으면 입력한 값과 요청 사유가 사라집니다.</p></Modal>;
+  const footer = <div className="std-dialog-foot">
+      {error ? <div className="std-error" role="alert"><CircleAlert size={16}/>{error}</div> :
+        <span role="status" className={'std-dialog-status'+(originError ? ' is-invalid' : '')}>
+          {originError && <CircleAlert size={15}/>}{busy ? '검토를 요청하고 있습니다…' : hint || (remove ? '승인 시 사전에서 삭제됩니다.' : '승인 후 사전에 반영됩니다.')}</span>}
+      <span className="std-spacer" /><button className="button-quiet" onClick={cancel} disabled={busy}>취소</button>
+      <button className={'button-primary'+(remove ? ' gov-danger' : '')} disabled={generating || busy || !!hint}
         onClick={submit}>{kind === 'terms' && edit.mode === 'add' ? '용어 신청하기' : actions[edit.mode] + ' 요청'}</button></div>;
+  const hints:Partial<Record<Field,string>> = {
+    name:kind === 'terms' ? '예) 고객 번호' : kind === 'domains' ? '예) 명, 코드, 일시' : '예) 고객',
+    abbr:kind === 'words' ? '예) CUST' : '예) CUST_NO', english:kind === 'words' ? '예) Customer' : '예) Customer Number',
+    id:'관리하는 ID가 있으면 입력', domain:'예) V50, C14, DTM23,3', synonyms:'동일한 의미의 단어를 쉼표로 구분', forbidden:'사용을 제한할 표현을 쉼표로 구분',
+  };
   const form = (
-    <fieldset className="gov-form catalog-editor" disabled={generating || busy}>
-      {remove ? <p className="std-note is-warn wide">‘{[values.name,values.domain || values.abbr].filter(Boolean).join(' ')}’ 삭제를 요청합니다.
+    <fieldset className="gov-form catalog-editor" disabled={generating || busy} onChange={() => setError('')}>
+      {edit.mode === 'edit' && <div className="wide gov-edit-state">
+        <span><b>승인본</b> {edit.entry?.name} · {edit.entry?.domain || edit.entry?.abbr}</span>
+        {!!changed.length && <button className="text-button" onClick={() => {
+          setValues(initial.values);setOrigins(initial.origins);setUnlock(false);setDraft(undefined);setOptions([]);setError('');
+        }}><RotateCcw size={14}/> 변경 {changed.length}건 되돌리기</button>}
+        {edit.entry?.id && <button className="text-button" onClick={() => {
+          if (unlock) setValues({...values,id:initial.values.id});
+          setUnlock(!unlock);
+        }}><LockKeyhole size={14}/>{unlock ? '기존 ID로 잠그기' : 'ID 수정 허용'}</button>}
+      </div>}
+      {remove ? <p className="std-note is-warn wide"><AlertTriangle size={17}/> ‘{[values.name,values.domain || values.abbr].filter(Boolean).join(' ')}’ 삭제를 요청합니다.
         {kind === 'domains' && ' 사용 중인 도메인은 승인할 때 용어별 대체 규격을 선택합니다.'}
         {kind === 'words' && ' 사용 중인 단어는 연결을 정리한 뒤 삭제할 수 있습니다.'}
         {kind === 'terms' && edit.entry?.sources?.map(sourcePathText).join(' · ')}</p>
@@ -86,13 +127,17 @@ export default function EntryEditor({ kind, edit, close, done }: {
           const label = key === 'id' ? kinds[kind] + ' ID' : key === 'description' ? (kind === 'terms' ? '용어 설명' : '단어 정의') :
             kind === 'domains' ? key === 'name' ? '분류어' : '표준도메인' : key === 'name' ? kinds[kind] + '명' : labels[key];
           const update = (text:string) => {setOptions([]);setValues({...values,[key]:text});setDraft(undefined);};
-          return <label key={key} className={key === 'description' ? 'wide' : ''}>{label}{(key === 'name' || kind === 'domains') && ' *'}
-            {key === 'description' ? <textarea rows={2} value={values[key]} onChange={e => update(e.target.value)}/>
+          const required = key === 'name' || kind === 'domains';
+          const locked = key === 'id' && !!edit.entry?.id && !unlock;
+          return <label key={key} className={key === 'description' ? 'wide' : ''}>
+            <span>{label}{required && <em className="gov-required"> *</em>}{locked && <small className="gov-read">읽기 전용</small>}</span>
+            {key === 'description' ? <textarea rows={3} placeholder="무엇을 뜻하는지, 어떤 기준으로 구분하는지 입력하세요." value={values[key]} onChange={e => update(e.target.value)}/>
             : key === 'classifier' ? <select value={values[key]} onChange={e => update(e.target.value)}>
               <option value="">미지정</option><option value="Y">Y · 용어 끝에서 규격을 정함</option><option value="N">N · 일반 단어</option></select>
-            : <input value={values[key]} onChange={e => update(e.target.value)}
-              placeholder={kind === 'domains' ? key === 'name' ? '명' : 'V50' : key === 'abbr' ? (kind === 'words' ? 'CUST' : 'CUST_NO') :
-                key === 'synonyms' || key === 'forbidden' ? '쉼표로 구분' : undefined}/>}</label>;
+            : <input value={values[key]} required={required} readOnly={locked} onChange={e => update(e.target.value)}
+              placeholder={hints[key]}/>}
+            {edit.mode === 'edit' && changed.includes(key) && <small className="gov-prior">변경 전 · {initial.values[key] || '비어 있음'}</small>}
+          </label>;
         })}
       {!remove && kind === 'domains' && <p className="wide">분류어 하나에 여러 규격을 등록할 수 있습니다. 규격을 수정하면 연결된 용어도 함께 변경됩니다.</p>}
       {!remove && kind === 'words' && catalog.connected && <section className="wide gov-ai">
@@ -126,10 +171,10 @@ export default function EntryEditor({ kind, edit, close, done }: {
             setDraft(undefined);
           }}>정의에 넣기</button></div>}
       </div>}
-      <label>요청자 *<input maxLength={40} value={by} onChange={e => setBy(e.target.value)} /></label>
-      <label>요청 사유<input maxLength={120} value={reason} onChange={e => setReason(e.target.value)} /></label>
-      {error && <p className="std-error wide" role="alert">{error}</p>}
+      <label><span>요청자<em className="gov-required"> *</em></span><input required placeholder="이력에 남을 이름" maxLength={40} value={by} onChange={e => setBy(e.target.value)} /></label>
+      <label>요청 사유<input placeholder="예) 두 시스템의 표기 통일" maxLength={120} value={reason} onChange={e => setReason(e.target.value)} /></label>
+
     </fieldset>);
-  return <Modal open size={kind === 'terms' ? 'lg' : undefined} title={kinds[kind] + ' ' + (edit.mode === 'add' ? '신청' : actions[edit.mode] + ' 요청')} onClose={() => !busy && close()}
-    subtitle={edit.seed ? '단어 조합과 영문 표기를 가져왔습니다. 새 용어의 원천과 규격, 설명을 입력하세요.' : '승인 후 사전에 반영됩니다.'} footer={footer}>{form}</Modal>;
+  return <Modal open size={kind === 'terms' ? 'lg' : undefined} title={kinds[kind] + ' ' + (edit.mode === 'add' ? '신청' : actions[edit.mode] + ' 요청')} onClose={cancel}
+    subtitle={edit.seed?.name && edit.label ? '원본에서 선택한 글을 가져왔습니다. * 필수 입력' : edit.seed ? '단어 조합과 영문 표기를 가져왔습니다. 새 용어의 원천과 규격, 설명을 입력하세요.' : '* 필수 입력 · 검토를 거쳐 승인된 내용만 사전에 반영됩니다.'} footer={footer}>{form}</Modal>;
 }
