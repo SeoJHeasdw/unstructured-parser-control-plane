@@ -92,9 +92,14 @@ export const interpret = (request: PasteRequest) => send<ColumnResult>('/api/sta
 /** 올린 xlsx·csv의 시트마다 붙여넣기와 같은 글. lines는 Excel 행 수(칸 안 줄바꿈은 세지 않음). */
 export type SheetFile = { filename: string; sheets: { name: string; hidden: boolean; lines: number; text: string }[]; selected: number };
 
-export function readBytes(file: File) {
+export type Progress = {stage: string; percent?: number};
+export type Report = (value: Progress) => void;
+
+export function readBytes(file: File, report?: Report) {
   return new Promise<ArrayBuffer>((resolve, reject) => {
     const reader = new FileReader();
+    report?.({stage:'파일 읽는 중',percent:0});
+    reader.onprogress = e => { if (e.total) report?.({stage:'파일 읽는 중',percent:Math.floor(e.loaded*100/e.total)}); };
     reader.onload = () => resolve(reader.result as ArrayBuffer);
     reader.onerror = () => reject(reader.error);
     reader.readAsArrayBuffer(file);
@@ -104,15 +109,51 @@ export function readBytes(file: File) {
 const BLOCKED = '보안 프로그램이 막았을 수 있습니다. 서버 폴더에서 고르거나 Excel에서 복사해 붙여 넣어 주세요.';
 
 /** 고객사 보안 프로그램이 브라우저의 multipart 파일 전송을 막고, 파일 바이트를 본문 그대로 보내는 것은 통과시킨다. */
-export async function readSheetFile(file: File) {
+export async function sendBytes(url: string, data: ArrayBuffer, report?: Report): Promise<Response | null> {
+  const endpoint = standardsUrl(url);
+  const headers = {'Content-Type': 'application/octet-stream'};
+  if (!report || data.byteLength < 65536) {
+    report?.({stage:'파일 전송 및 서버 처리 중'});
+    return fetch(endpoint, {method:'POST', headers, body:data}).catch(() => null);
+  }
+  return new Promise(resolve => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST',endpoint);
+    xhr.setRequestHeader('Content-Type',headers['Content-Type']);
+    xhr.upload.onprogress = e => report({stage:'파일 전송 중',percent:Math.floor(100*e.loaded/(e.total || data.byteLength))});
+    xhr.upload.onload = () => report({stage:'전송 100% · 서버에서 표 읽는 중'});
+    xhr.onerror = xhr.onabort = xhr.ontimeout = () => resolve(null);
+    xhr.onload = () => resolve(new Response(xhr.responseText,{status:xhr.status,headers:{'Content-Type':xhr.getResponseHeader('Content-Type') || ''}}));
+    report({stage:'파일 전송 중', percent:0});
+    xhr.send(data);
+  });
+}
+
+export async function readSheetFile(file: File, report?: Report) {
   let data: ArrayBuffer;
   try {
-    data = await readBytes(file);
+    data = await readBytes(file,report);
   } catch {
     throw new Error(`브라우저가 이 파일을 읽지 못했습니다(보내기 전). ${BLOCKED}`);
   }
-  const response = await fetch(standardsUrl(`/api/standards/file?${new URLSearchParams({ filename: file.name })}`),
-    { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: data }).catch(() => null);
+  const params=new URLSearchParams({filename:file.name});
+  let timer:number | undefined;
+  if (report && data.byteLength>=65536) {
+    const transfer=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    params.set('transfer',transfer);
+    let fetching=false;
+    timer=window.setInterval(async ()=>{
+      if (fetching) return;
+      fetching=true;
+      try {
+        const result=await send<{stage?:string;percent?:number|null}>('/api/standards/file/progress?transfer='+transfer);
+        if (timer !== undefined && result.stage) report({stage:result.stage,percent:result.percent ?? undefined});
+      } catch {} finally {fetching=false;}
+    },450);
+  }
+  const response = await sendBytes('/api/standards/file?' + params,data,report).finally(()=>{
+    window.clearInterval(timer);timer=undefined;
+  });
   if (response) {
     const body = await response.json().catch(() => null) as (SheetFile & { detail?: unknown }) | null;
     if (response.ok && Array.isArray(body?.sheets)) return body!;

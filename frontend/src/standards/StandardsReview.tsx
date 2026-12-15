@@ -1,3 +1,4 @@
+import { useUpdates } from './sync';
 import { Fragment, useEffect, useState } from 'react';
 import { Check, Network, CircleAlert, ChevronDown, Inbox, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { Modal } from '../ui';
@@ -6,11 +7,11 @@ import type { WorkspaceRoute } from '../navigation';
 import RelationExplorer from './RelationExplorer';
 import type { Point } from './RelationExplorer';
 import ImpactPreview from './ImpactPreview';
-import { practice, savedAt, sourcePathText } from './api';
+import { practice, savedAt, sourcePathText, send } from './api';
 import { labels } from './EntryEditor';
 import { actions, decide, getImpact, getBatches, getChanges, kinds } from './governance';
 import type { Batch, Change, Decision, Impact } from './governance';
-import { inspect, modelStatus, useQueue } from './ai';
+import { inspect, modelStatus, useQueue, setupHint } from './ai';
 import type { Opinion } from './ai';
 import './standards.css';
 import './catalog.css';
@@ -28,6 +29,7 @@ function summary(item: Change) {
   if (item.action === 'edit') {
     const fields = (Object.keys(labels) as (keyof typeof labels)[]).filter(k => fieldValue(item.before,k) !== fieldValue(item.after,k));
     const key = fields[0];
+    if (key === 'sources') return <>원천 {item.before?.sources?.length ?? 0}개 → {item.after?.sources?.length ?? 0}개</>;
     if (key) return <>
       {item.kind === 'domains' && key === 'domain' ? '표준도메인' : labels[key]}{' '}
       <del>{fieldValue(item.before,key) || '미지정'}</del> → <ins>{fieldValue(item.after,key) || '비우기'}</ins>
@@ -42,6 +44,13 @@ function Delta({ item }: { item: Change }) {
   return <div className="gov-delta">{(Object.keys(labels) as (keyof typeof labels)[]).map(key => {
     const a = fieldValue(item.before,key), b = fieldValue(item.after,key);
     if (a === b) return null;
+    if (key === 'sources') {
+      const old = new Set(item.before?.sources?.map(sourcePathText)), next = new Set(item.after?.sources?.map(sourcePathText));
+      const added = item.after?.sources?.filter(r => !old.has(sourcePathText(r))) ?? [];
+      const removed = item.before?.sources?.filter(r => !next.has(sourcePathText(r))) ?? [];
+      return <div key={key}>{!!added.length && <><small>추가</small><OriginList rows={added}/></>}
+        {!!removed.length && <><small>제외</small><OriginList rows={removed}/></>}</div>;
+    }
     return <div key={key}><small>{item.kind === 'domains' ? key === 'name' ? '분류어' : '표준도메인' : labels[key]}</small>
       {item.before && <del>{a || '비어 있음'}</del>}{item.before && item.after && <span> → </span>}
       {item.after && <ins>{b || '비우기'}</ins>}</div>;
@@ -58,7 +67,10 @@ function ReviewNote({opinion}: {opinion?: Opinion | string}) {
   </div>;
 }
 
-function ReviewDialog({ batch, selection, close, done }: {
+type ReviewAI = {configured:boolean; queue:ReturnType<typeof useQueue<Opinion>>; run:(ids:number[])=>Promise<void>};
+
+function ReviewDialog({ batch, selection, close, done, ai }: {
+  ai:ReviewAI;
   batch: Batch; selection: Change[] | null; close: () => void; done: (message: string) => void;
 }) {
   const [trace,setTrace] = useState<Point>();
@@ -67,6 +79,22 @@ function ReviewDialog({ batch, selection, close, done }: {
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [whole,setWhole]=useState<{id:number;name:string}[]>([]);
+  const [running,setRunning]=useState(false);
+  const [opinionPage,setOpinionPage]=useState(0);
+  async function inspectBatch(){
+    if (running || ai.queue.progress) return;
+    setError('');setRunning(true);
+    try {
+      const items=selection ?? await send<{id:number;name:string}[]>('/api/standards/batches/'+batch.id+'/pending');
+      if (!items.length || (!selection && items.length!==batch.count)) {
+        setError('대기 목록이 바뀌었습니다. 새로고침 후 검토하세요.');return;
+      }
+      if (!selection) {setWhole(items);setOpinionPage(0);}
+      await ai.run(items.map(i=>i.id));
+    } catch(e) {setError((e as Error).message);}
+    finally {setRunning(false);}
+  }
   const count = selection?.length ?? batch.count;
   const deletes = selection?.filter(i => i.action === 'delete').length ?? batch.deletions;
   const warnings = selection?.filter(i => i.warnings.length).length ?? batch.warnings;
@@ -102,15 +130,31 @@ function ReviewDialog({ batch, selection, close, done }: {
       <button className="button-primary" disabled={disabled || !impact || !!missing} onClick={() => submit('approved')}><Check size={16}/>승인하고 반영</button>
     </div>}>
     <div className="gov-form">
+      <div className="wide review-ai-tools">
+        <button className="button-secondary" disabled={!ai.configured || busy || !!ai.queue.progress || running} onClick={inspectBatch}>
+          <Sparkles size={15}/>{count===1?'AI 검토':count.toLocaleString()+'건 AI 검토'}</button>
+        {ai.queue.progress ? <><span role="status">{ai.queue.progress}</span>
+          <button className="text-button" onClick={ai.queue.stop}>중지</button></> :
+          <span>{ai.configured?'승인본과 비교해 유사 용어, 약어·정의 충돌, 도메인을 확인합니다.':setupHint}</span>}
+      </div>
+      {!!whole.length && <div className="wide review-diffs">
+        {whole.slice(opinionPage*20,opinionPage*20+20).map(item=><div key={item.id}><b>{item.name}</b>
+          {ai.queue.items[item.id]?<ReviewNote opinion={ai.queue.items[item.id]}/>:<small> · 미검토</small>}</div>)}
+        {whole.length>20 && <div className="gov-bar">
+          <button className="text-button" disabled={!opinionPage} onClick={()=>setOpinionPage(opinionPage-1)}>이전 의견</button>
+          {opinionPage+1} / {Math.ceil(whole.length/20)}
+          <button className="text-button" disabled={(opinionPage+1)*20>=whole.length} onClick={()=>setOpinionPage(opinionPage+1)}>다음 의견</button>
+        </div>}
+      </div>}
       {!!deletes && <p className="wide std-note is-warn"><CircleAlert size={16}/> 승인하면 사전에서 {deletes}건이 삭제됩니다. 아래에서 연결된 용어와 대체 규격을 확인하세요.</p>}
       {selection ? <div className="wide review-diffs">
         {selection.map(item => <div key={item.id}>
           {selection.length > 1 && <strong>{item.name} · {actions[item.action]}</strong>}
-          {item.action === 'edit' && item.kind === 'terms' && <small className="review-source">
-            {item.after?.id} {item.after?.sources?.map(sourcePathText).join(' · ')}</small>}
+          {item.action === 'edit' && !!item.after?.sources?.length && <OriginList rows={item.after.sources}/>}
           {item.before && impact?.versions?.[item.kind] && <button className="rel-launch" onClick={() =>
             setTrace({kind:item.kind,line:item.before!.line,version:impact.versions?.[item.kind]})}><Network size={15}/>{item.kind === 'terms' ? '승인본 사용처·근거' : '승인본 사용 용어'}</button>}
           <Delta item={item}/>
+          <ReviewNote opinion={ai.queue.items[item.id]}/>
         </div>)}
       </div> : <p className={'wide std-note' + (deletes || warnings ? ' is-warn' : '')}>
         다른 페이지를 포함해 이 요청 전체를 처리합니다. 삭제 {deletes}건 · 주의 {warnings}건</p>}
@@ -126,12 +170,29 @@ function ReviewDialog({ batch, selection, close, done }: {
   </Modal>;
 }
 
+function OriginList({rows}: {rows: NonNullable<NonNullable<Change['after']>['sources']>}) {
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
+  const shown = rows.filter(r => sourcePathText(r).toLowerCase().includes(query.toLowerCase()));
+  return <section className="request-origins">
+    <strong>원천 {rows.length.toLocaleString()}개</strong>
+    {rows.length > 5 && <input type="search" aria-label="원천 검색" placeholder="시스템, 테이블, 컬럼" value={query}
+      onChange={e => {setQuery(e.target.value);setPage(0);}}/>}
+    <div><table><thead><tr><th>시스템</th><th>테이블</th><th>컬럼</th></tr></thead>
+      <tbody>{shown.slice(page*50,page*50+50).map(row => <tr key={sourcePathText(row)}>
+        <td>{row.system || '미지정'}</td><td>{row.table}</td><td>{row.column}</td></tr>)}</tbody></table></div>
+    {!shown.length && <p>일치하는 원천이 없습니다.</p>}
+    {shown.length > 50 && <><button disabled={!page} onClick={() => setPage(page-1)}>이전</button>
+      {page+1} / {Math.ceil(shown.length/50)} <button disabled={page*50+50 >= shown.length} onClick={() => setPage(page+1)}>다음</button></>}
+  </section>;
+}
+
 function RequestDetails({item}: {item: Change}) {
   const entry = item.after ?? item.before;
   return <div className="review-context">
     <div><strong>요청 #{item.batch} · {item.author}</strong>
       <p>{item.label || '신청 사유 없음'}</p><small>{savedAt(item.submitted)}</small>
-      {item.action === 'edit' && entry?.sources?.map(source => <code key={sourcePathText(source)}>{sourcePathText(source)}</code>)}
+      {item.action === 'edit' && !!entry?.sources?.length && <OriginList rows={entry.sources}/>}
       {item.action === 'edit' && entry?.description && item.before?.description === entry.description && <p>{entry.description}</p>}
       {item.note && <p>{item.reviewer} · {item.note}</p>}
       {item.fingerprint && <small>판 {item.fingerprint}</small>}
@@ -147,6 +208,8 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const [id, setId] = useState<number | undefined>(initialBatch);
   const [page, setPage] = useState(0);
   const [query, setQuery] = useState(initialQuery);
+  const [kind,setKind] = useState('');
+  const [updates,setUpdates] = useState(false);
   const [action, setAction] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [selection, setSelection] = useState<number[]>([]);
@@ -156,9 +219,13 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const [message, setMessage] = useState('');
   const [dialog, setDialog] = useState<{batch:Batch; selection: Change[] | null}>();
   const [configured,setConfigured] = useState(false);
-  const ai = useQueue<Opinion>(JSON.stringify([id,page,query,action,refresh,history]));
-  function review() {
-    ai.run(selection,5,async ids => {
+  const ai = useQueue<Opinion>(JSON.stringify([id,page,query,action,refresh,history,kind]));
+  useUpdates(true, 'requests', () => {
+    if (selection.length || dialog || expanded || ai.progress || Object.keys(ai.items).length) setUpdates(true);
+    else setRefresh(v => v+1);
+  });
+  function review(targets:number[]) {
+    return ai.run(targets,5,async ids => {
       const data = await inspect(ids);
       return Object.fromEntries(data.reviews.map(item => [item.id,item]));
     });
@@ -173,7 +240,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   useEffect(() => {
     let live = true;
     setList(null); setSelection([]); setExpanded(undefined); setError('');
-    const params = new URLSearchParams({status: history ? 'history' : 'pending', offset: String(page * PAGE), q: query, action});
+    const params = new URLSearchParams({status: history ? 'history' : 'pending', offset: String(page * PAGE), q: query, action, kind});
     if (!history && id) params.set('batch', String(id));
     const timer = window.setTimeout(() => {
       Promise.all([getChanges(params),history ? [] : getBatches()]).then(([rows,groups]) => {
@@ -186,31 +253,36 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       }, e => {if (live) setError(e.message);});
     }, query ? 180 : 0);
     return () => {live = false; window.clearTimeout(timer);};
-  }, [id, history, page, query, action, refresh]);
+  }, [id, history, page, query, action, refresh, kind]);
 
   function reload() {
-    setPage(0); setRefresh(v => v+1);
+    setUpdates(false); setPage(0); setRefresh(v => v+1);
   }
   const rows = list?.items ?? [];
   const selected = rows.filter(item => selection.includes(item.id));
   const byId = new Map(batches.map(batch => [batch.id,batch]));
-  const group = history ? undefined : id ? byId.get(id) : batches.length === 1 ? batches[0] : undefined;
-  const filtered = !!query || !!action || !!selection.length;
+  const matchingBatches=batches.filter(b=>!kind||b.kind===kind);
+  const group = history ? undefined : id ? byId.get(id) : matchingBatches.length === 1 ? matchingBatches[0] : undefined;
+  const filtered = (!!kind && !id) || !!query || !!action || !!selection.length;
   const selectedBatch = byId.get(selected[0]?.batch);
   const oneBatch = rows.length > 0 && rows.every(row => row.batch === rows[0].batch);
-  const total = batches.reduce((sum,b) => sum+b.count,0);
+  const total = matchingBatches.reduce((sum,b) => sum+b.count,0);
   return <div className="std-page review-page">
     {error && <p className="std-error" role="alert">{error}</p>}
     {message && <div className="gov-success" role="status">{message}
       <WorkspaceLink className="text-button" to={{page:'changes'}} onNavigate={onNavigate}>변경 이력 보기</WorkspaceLink>
       <WorkspaceLink className="text-button" to={{page:'dictionary'}} onNavigate={onNavigate}>사전 확인</WorkspaceLink>
       <button className="button-quiet" onClick={() => setMessage('')}>닫기</button></div>}
+    {updates && <div className="std-note">다른 사람이 신청하거나 처리한 항목이 있습니다. <button className="text-button" onClick={reload}>선택 해제 후 새로 읽기</button></div>}
     <div className="review-filters">
+      <select aria-label="신청 대상" value={kind} onChange={e => {setKind(e.target.value);setPage(0);setId(undefined);}}>
+        <option value="">모든 사전</option><option value="terms">용어 신청</option><option value="words">단어 신청</option><option value="domains">도메인 신청</option>
+      </select>
       <label className="search-box"><Search size={15}/><input type="search" aria-label="변경 항목 검색" maxLength={200}
         value={query} placeholder="이름, 약어, 요청자, 사유" onChange={e => {setQuery(e.target.value); setPage(0);}}/></label>
       {!history && <select aria-label="신청 묶음" value={id ?? ''} onChange={e => {setId(Number(e.target.value) || undefined);setPage(0);}}>
         <option value="">전체 요청 · {total}건</option>
-        {batches.map(b => <option key={b.id} value={b.id}>#{b.id} {b.author} · {kinds[b.kind]} {b.count}건 {b.label}</option>)}
+        {batches.filter(b => !kind || b.kind === kind).map(b => <option key={b.id} value={b.id}>#{b.id} {b.author} · {kinds[b.kind]} {b.count}건 {b.label}</option>)}
       </select>}
       <div className="review-types" role="group" aria-label="변경 종류">
         {(['','add','edit','delete','warning'] as const).map(a => <button key={a} aria-pressed={action === a}
@@ -224,15 +296,21 @@ export default function StandardsReview({ history = false, initialQuery = '', in
           요청 #{group.id} 전체 {group.count.toLocaleString()}건 처리</button>}
       <button className="button-quiet" aria-label="새로고침" data-tip="새로고침" onClick={reload}><RefreshCw size={15}/></button>
     </div>
+    {!history && <div className="review-ai-tools">
+      <button className="button-secondary" disabled={!configured || !!ai.progress || (!selected.length&&!oneBatch)}
+        onClick={()=>review(selected.length?selection:rows.map(row=>row.id))}>
+        <Sparkles size={15}/>{selected.length?'선택 '+selected.length+'건 AI 검토':oneBatch?'현재 페이지 '+rows.length+'건 AI 검토':'AI 검토'}</button>
+      <span>{!configured?setupHint:!oneBatch&&!selected.length?'같은 신청 묶음에서 항목을 선택하거나 개별 검토 창에서 실행하세요.':
+        '승인본과 유사한 이름, 약어·정의 충돌, 도메인 불일치를 확인합니다.'}</span>
+      {ai.progress && <><span role="status">{ai.progress}</span><button className="text-button" onClick={ai.stop}>중지</button></>}
+    </div>}
     {selectedBatch && <div className="review-selection">
       <span>요청 #{selectedBatch.id} · {selectedBatch.author}{!oneBatch && ' · 같은 요청끼리 선택 가능'}</span>
       <button className="text-button" onClick={() => setSelection([])}>선택 해제</button>
       <span className="std-spacer"/>
-      {configured && <button className="button-secondary" disabled={!!ai.progress} onClick={review}>
-        <Sparkles size={15}/>선택 {selection.length}건 AI 검토</button>}
       <button className="button-primary" onClick={() => setDialog({batch:selectedBatch,selection:selected})}>선택 {selection.length}건 처리</button>
     </div>}
-    {ai.progress && <div className="gov-bar"><span role="status">{ai.progress}</span><button className="text-button" onClick={ai.stop}>중지</button></div>}
+
     {!list && !error && <span className="std-blank" role="status">불러오는 중…</span>}
     {list && !rows.length && (!history && !total ? <div className="gov-empty"><Inbox size={24}/><h3>승인 대기 중인 요청이 없습니다</h3>
       <WorkspaceLink className="text-button" to={{page:'dictionary'}} onNavigate={onNavigate}>표준 사전 열기</WorkspaceLink></div> :
@@ -257,7 +335,8 @@ export default function StandardsReview({ history = false, initialQuery = '', in
               <ChevronDown size={14}/>{i.name}{i.kind === 'domains' && ' ' + (i.before ?? i.after)?.domain}</button>
               {entry?.id && <small className="review-id">{entry.id}</small>}</td>
             <td><div className="review-summary" data-tip="대상 이름을 눌러 전체 변경 내용 보기">{summary(i)}</div>
-              {!!sources.length && <code>{sourcePathText(sources[0])}{sources.length > 1 && ' 외 ' + (sources.length-1) + '건'}</code>}
+              {!!sources.length && <button className="text-button review-origins" aria-expanded={open} onClick={() => setExpanded(open ? undefined : i.id)}>
+                원천 {sources.length.toLocaleString()}개 · <code>{sourcePathText(sources[0])}</code><ChevronDown size={13}/></button>}
               {!history && <ReviewNote opinion={ai.items[i.id]}/>}</td>
             <td>{!!i.warnings.length && <span className="review-warning">{i.warnings[0]}{i.warnings.length > 1 && ' 외 ' + (i.warnings.length - 1) + '건'}</span>}
               {i.linked_terms != null ? <span className="review-links">연결 용어 {i.linked_terms}건</span> : !i.warnings.length && <span className="std-blank">—</span>}</td>
@@ -276,6 +355,6 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       {page+1} / {Math.ceil(list.total/PAGE)} 페이지
       <button className="button-secondary" disabled={(page+1)*PAGE >= list.total} onClick={() => setPage(page+1)}>다음</button>
       {!history && '페이지를 옮기면 선택이 해제됩니다.'}</div>}
-    {dialog && <ReviewDialog {...dialog} close={() => setDialog(undefined)} done={msg => {setMessage(msg);setDialog(undefined);reload();}}/>}
+    {dialog && <ReviewDialog {...dialog} ai={{configured,queue:ai,run:review}} close={() => setDialog(undefined)} done={msg => {setMessage(msg);setDialog(undefined);reload();}}/>}
   </div>;
 }

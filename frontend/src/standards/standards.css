@@ -394,3 +394,12 @@ a.button-secondary { text-decoration: none; }
   background: none; border: 0; border-bottom: 1px solid var(--rule); color: var(--ink-2); font-size: 14px; cursor: pointer; overflow-wrap: anywhere; }
 .gov-record-option small { grid-column: 1/-1; color: var(--ink-3); font-size: 13px; }
 .gov-record-option:hover { background: #edf6f4; }
+
+.std-transfer { display:flex; gap:10px; align-items:center; color:var(--accent); font-size:var(--fs-sm); padding:6px 0; }
+.std-transfer progress { height:9px; width: min(220px, 30vw); accent-color:var(--accent); }
+.std-shell .shell-nav > div { flex-shrink:0; }
+.shell-nav > div + div > .shell-nav-caption { margin-top:9px; }
+@media(max-width:800px) {
+  .std-shell .shell-nav > div { flex:1 0 auto; }
+  .std-shell .shell-nav-caption { display:none; }
+}

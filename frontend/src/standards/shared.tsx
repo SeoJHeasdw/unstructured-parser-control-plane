@@ -1,3 +1,5 @@
+import { Transfer } from './Transfer';
+import type { Progress } from './api';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { DragEvent as ReactDragEvent, ReactNode } from 'react';
 import { BookA, ClipboardCopy, FileSpreadsheet, FolderOpen, LoaderCircle, RefreshCw } from 'lucide-react';
@@ -34,10 +36,10 @@ export function useDictionary(active: boolean) {
 }
 
 /** 붙여 넣은 글을 표로 앞부분만 읽는다(서버와 같은 규칙: 탭이 있으면 TSV, 큰따옴표로 감싼 칸은 한 칸). */
-export function previewRows(text: string, limit: number): string[][] {
+export function previewRows(text: string, limit: number, format: 'auto' | 'tsv' = 'auto'): string[][] {
   const lines = text.split('\n', 6).filter(line => line.trim());
   const commas = new Set(lines.map(line => line.split(',').length));
-  const delimiter = text.includes('\t') || !(commas.size === 1 && !commas.has(1)) ? '\t' : ',';
+  const delimiter = format === 'tsv' || text.includes('\t') || !(commas.size === 1 && !commas.has(1)) ? '\t' : ',';
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
@@ -140,39 +142,42 @@ function FolderPicker({ disabled, onPick }: { disabled?: boolean; onPick: (folde
   </div>;
 }
 
-export function PasteBox({ label, hint, value, onChange, placeholder, shape, disabled, onShape, start = 'paste', prefer, incoming, materials }: {
-  label: string; hint?: ReactNode; value: string; onChange: (text: string) => void; placeholder: string;
+export function PasteBox({ label, hint, example, value, onChange, placeholder, shape, disabled, onShape, start = 'paste', prefer, incoming, materials, onOrigin }: {
+  label: string; hint?: ReactNode; example?: ReactNode; value: string; onChange: (text: string) => void; placeholder: string;
   shape?: Shape | null; disabled?: boolean; onShape: (choice: ShapeChoice) => void; start?: 'file' | 'paste'; prefer?: string;
   /** 화면의 다른 곳에 끌어 놓은 파일. 바뀔 때마다 읽는다. */
-  incoming?: Incoming; materials?: Source[];
+  incoming?: Incoming; materials?: Source[]; onOrigin?: (name: string, source?: number) => void;
 }) {
   const id = useId();
   const [mode, setMode] = useState<'file' | 'paste' | 'folder'>(start);
-  const [file, setFile] = useState<{ data: SheetFile; sheet: number } | null>(null);
+  const [progress, setProgress] = useState<Progress>();
+  const [file, setFile] = useState<{ data: SheetFile; sheet: number; source?: number } | null>(null);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState('');
   const [over, setOver] = useState(false);
   const headers = shape?.headers;
   const sheet = file?.data.sheets[file.sheet];
-  const lines = sheet ? sheet.lines : value ? value.replace(/\r?\n$/, '').split(/\r?\n/).length : 0;
+  const lines = useMemo(() => sheet ? sheet.lines : value ? value.replace(/\r?\n$/, '').split(/\r?\n/).length : 0,[value,sheet]);
 
   useEffect(() => { if (!value) setFile(current => current && current.data.sheets[current.sheet]?.text ? null : current); }, [value]);
 
-  async function read(get: () => Promise<SheetFile>) {
+  async function read(get: () => Promise<SheetFile>, source?: number) {
+    setProgress({stage:'표 읽는 중'});
     setReading(true); setError('');
     try {
       const data = await get();
       const preferred = prefer ? data.sheets.findIndex(item => !item.hidden && item.name.includes(prefer) && item.text.trim()) : -1;
       const index = preferred >= 0 ? preferred : data.selected;
-      setFile({ data, sheet: index });
+      setFile({ data, sheet: index, source });
+      onOrigin?.(data.filename+' · '+data.sheets[index].name,source);
       onChange(data.sheets[index]?.text ?? '');
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setReading(false);
+      setReading(false); setProgress(undefined);
     }
   }
-  const load = (chosen: File | undefined) => { if (chosen) read(() => readSheetFile(chosen)); };
+  const load = (chosen: File | undefined) => { if (chosen) read(() => readSheetFile(chosen,setProgress)); };
   useEffect(() => { if (incoming && !disabled) load(incoming.file); }, [incoming]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dropProps = {
@@ -190,12 +195,12 @@ export function PasteBox({ label, hint, value, onChange, placeholder, shape, dis
       event.preventDefault();
       event.stopPropagation();
       setOver(false);
-      if (!disabled) load(event.dataTransfer.files[0]);
+      if (!disabled && !reading) load(event.dataTransfer.files[0]);
     },
   };
   const ways = [['file', 'Excel 파일 올리기'], ['folder', '서버 폴더에서 고르기'], ['paste', 'Excel에서 복사해 붙여 넣기']] as const;
   const others = (current: 'file' | 'paste' | 'folder') => ways.filter(([way]) => way !== current).map(([way, text], index) =>
-    <Fragment key={way}>{index > 0 && ' 또는 '}<button type="button" className="text-button" onClick={() => setMode(way)}>{text}</button></Fragment>);
+    <Fragment key={way}>{index > 0 && ' 또는 '}<button type="button" className="text-button" disabled={reading || disabled} onClick={() => {setMode(way);setError('');}}>{text}</button></Fragment>);
 
   return <div className={'std-paste' + (over ? ' is-over' : '')} {...dropProps}>
     <div className="std-paste-head">
@@ -209,7 +214,7 @@ export function PasteBox({ label, hint, value, onChange, placeholder, shape, dis
           const doc = await readSource({source});
           const sheets = doc.sheets.map(s => ({name:s.name,hidden:false,lines:s.rows.length,text:toTsv(s.rows)}));
           return {filename:doc.item.title,sheets,selected:Math.max(0,sheets.findIndex(item => item.text.trim()))};
-        });
+        },source);
       }}>
         <option value="">등록된 표 선택</option>
         {materials.map(item => <option key={item.id} value={item.id}>{[item.folder,item.title].filter(Boolean).join('/')} · #{item.id}</option>)}
@@ -222,11 +227,12 @@ export function PasteBox({ label, hint, value, onChange, placeholder, shape, dis
         ? <label className="std-select"><span>시트</span><select value={file.sheet} disabled={disabled} onChange={event => {
           const index = Number(event.target.value);
           setFile({ ...file, sheet: index });
+          onOrigin?.(file.data.filename+' · '+file.data.sheets[index].name,file.source);
           onChange(file.data.sheets[index].text);
         }}>{file.data.sheets.map((item, index) => <option key={index} value={index}>{item.name}{item.hidden ? ' (숨긴 시트)' : ''} · {item.lines.toLocaleString()}줄</option>)}</select></label>
         : <span>시트 {sheet.name}</span>}
       <span className="std-spacer" />
-      <button type="button" className="button-secondary" disabled={disabled || reading} onClick={() => { setFile(null); onChange(''); }}>다른 파일</button>
+      <button type="button" className="button-secondary" disabled={disabled || reading} onClick={() => { setFile(null); onOrigin?.(''); onChange(''); }}>다른 파일</button>
     </div>
       : mode === 'file' ? <div className="std-drop">
         <FileSpreadsheet size={26} aria-hidden="true" />
@@ -235,14 +241,17 @@ export function PasteBox({ label, hint, value, onChange, placeholder, shape, dis
           <input type="file" className="std-file-native" accept=".xlsx,.xlsm,.csv,.tsv,.txt" aria-label={`${label} 파일`} disabled={disabled || reading}
             onChange={event => { load(event.target.files?.[0]); event.target.value = ''; }} />
           {reading && <span className="std-reading"><LoaderCircle size={15} className="ui-spin" aria-hidden="true" />읽는 중</span>}</div>
+        {!reading && !value && example}
       </div>
         : mode === 'folder' ? <FolderPicker disabled={disabled || reading} onPick={(folder, path) => read(() => readFolderFile(folder, path))} />
           : <textarea id={id} aria-label={label} value={value} spellCheck={false} placeholder={placeholder} rows={value ? 4 : 7} disabled={disabled}
             aria-describedby={`${id}-hint`} onChange={event => onChange(event.target.value)} />}
+    <Transfer value={progress}/>
     <p id={`${id}-hint`} className="std-paste-hint">
       {!file && <>{mode === 'file' ? '파일 전송이 막힌 PC는 ' : '다른 방법: '}{others(mode)}. </>}
       {hint}</p>
     {error && <p className="std-error" role="alert">{error}</p>}
+    {error && !file && mode !== 'paste' && <button className="button-secondary" onClick={() => {setError(''); setMode('paste');}}>Excel에서 복사한 표 붙여넣기</button>}
     {value.trim() && <SheetGrid text={value} headerLine={shape?.has_header ? shape.header_line ?? 1 : null} />}
     {headers && shape?.columns && <div className="std-shape" role="group" aria-label="읽을 열">
       <label className="std-check"><input type="checkbox" checked={!!shape.has_header} disabled={disabled}

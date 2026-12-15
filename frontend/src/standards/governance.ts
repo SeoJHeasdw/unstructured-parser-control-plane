@@ -1,5 +1,5 @@
-import { json, send, readBytes, standardsUrl } from './api';
-import type { Entry, Kind, Shape, PasteRequest } from './api';
+import { json, send, readBytes, sendBytes, standardsUrl } from './api';
+import type { Entry, Kind, Report, PasteRequest } from './api';
 import type { PageFind } from '../api/live';
 import type { Worksheet } from '../compare/SourceViewer';
 import type { FindQuery } from '../compare/textSearch';
@@ -45,21 +45,21 @@ export const saveFolder = (domain: string, path: string, note: string) =>
 export const removeFolder = (domain: string, path: string) =>
   send<{removed: number}>('/api/standards/folders?' + new URLSearchParams({domain, path}), {method: 'DELETE'});
 export const note = (domain: string, title: string, text: string, folder = '') => send<Registration>('/api/standards/sources/note', json('POST', {domain, title, text, folder}));
-export async function upload(domain: string, file: File, folder = '') {
-  return send<Registration>('/api/standards/sources/file?' + new URLSearchParams({ domain, folder, filename: file.name }), {
-    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await readBytes(file),
-  });
+export async function upload(domain: string, file: File, folder = '', report?: Report) {
+  const url = '/api/standards/sources/file?' + new URLSearchParams({ domain, folder, filename: file.name });
+  const response = await sendBytes(url, await readBytes(file,report), report);
+  const result = await response?.json().catch(() => null);
+  if (!response?.ok || !result) throw new Error(typeof result?.detail === 'string' ? result.detail : '파일 전송에 실패했습니다. 서버 연결을 확인하세요.');
+  return result as Registration;
 }
 export const evidence = (domain: string, q: string, source?: number) =>
   send<Hit[]>('/api/standards/evidence?' + new URLSearchParams({ domain, q, ...(source ? {source: String(source)} : {}) }));
 type Name = {name: string; abbr: string; basis: string};
-export type Column = Name & {line: number; system?: string; schema: string; table: string; column: string; korean: string; sample: string; datatype: string; candidates: string[]; citation?: string; target?: SourceTarget; reviewed?: boolean; definition?: string};
-export type Mapping = Shape & { rows: Column[] };
-export type Advice = Name & { candidates: string[]; hits: Hit[]; suggestion: (Name & {reason: string; quote: string; id: number | null; inferred: boolean; definition: string}) | null };
-export const mapColumns = (body: PasteRequest & {samples: boolean; table: string}) => send<Mapping>('/api/standards/columns', json('POST', body));
+export type Column = Name & {source?: number; line: number; system?: string; schema: string; table: string; column: string; korean: string; sample: string; datatype: string; candidates: string[]; citation?: string; target?: SourceTarget; reviewed?: boolean; definition?: string};
+export type Advice = Name & { candidates: string[]; hits: Hit[]; suggestion: (Name & {reason: string; quote: string; id: number | null; inferred: boolean; inference?:string; definition: string}) | null };
 export const advice = (row: Column, domain: string, hint: string, korean: string, generate: boolean, allowInference = false) =>
-  send<Advice>('/api/standards/advice', json('POST', {domain, column: row.column, system: row.system, table: [row.system ? "" : row.schema, row.table].filter(Boolean).join('.'),
-    korean, hint, generate, allow_inference:generate && allowInference, datatype: row.datatype, sample: generate ? row.sample : ''}));
+  send<Advice>('/api/standards/advice', json('POST', {domain, source:row.source, column: row.column, system: row.system, table: [row.system ? "" : row.schema, row.table].filter(Boolean).join('.'),
+    korean, hint, generate, allow_inference:generate && allowInference, allow_name:generate && allowInference && !row.sample, datatype: row.datatype, sample: generate ? row.sample : ''}));
 
 export type Draft = {source: number; definition: string; id: number; title: string; location: string; quote: string};
 export const definition = (name: string, abbr: string, domain: string) =>

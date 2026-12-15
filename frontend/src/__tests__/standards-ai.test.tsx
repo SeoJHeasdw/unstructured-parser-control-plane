@@ -125,18 +125,23 @@ it('선택한 후보만 다섯 건씩 나눠 의견을 붙이며 관리자의 �
 it('일괄 제안에서 완성된 행은 제외하고 표본 추정과 원문을 구분하며 실패한 행만 재요청한다', async () => {
   const u = userEvent.setup();
   const rows = ['X_CODE','Y_CODE','KNOWN'].map((column,i) => ({
-    line:i+1,column,name:i===2?'고객':'',abbr:i===2?'CUST':'',basis:'사전',sample:'C-01',candidates:[]}));
-  const generated: string[] = [];
+    line:i+1,version:1,column,name:i===2?'고객':'',abbr:i===2?'CUST':'',state:i===2?'ready':'missing',basis:'사전',candidates:[]}));
+  const generated: number[] = [];
+  let proposal=false;
   vi.stubGlobal('fetch',vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/sources')) return json({sources:[],connected:true});
-    if (url.endsWith('/columns')) return json({rows,headers:null});
-    if (url.endsWith('/advice')) {
+    if (url.endsWith('/columns') || url.includes('/designs/1?')) return json({
+      design:{id:1,area:'',total:3,revision:1},samples:{1:'C-01',2:'C-02'},counts:{missing:2},systems:{},matched:3,ready:1,
+      rows:rows.map((row,i)=>i===0 && proposal ? {...row,state:'ai',draft:{basis:'AI 표본 추정',name:'고객번호',definition:'거래처 식별 번호'}} : row)});
+    if (url.includes('/targets?')) return json((proposal?[2]:[1,2]).map(line=>({line,version:1})));
+    if (url.endsWith('/suggest')) {
       const data = JSON.parse(String(init?.body));
-      if (!data.generate) return json({name:data.korean,abbr:'',basis:'단어 확인 필요',candidates:[],hits:[],suggestion:null});
-      generated.push(data.column);
+      generated.push(data.line);
       expect(data.allow_inference).toBe(true);
-      if (data.column === 'Y_CODE') return json({detail:'설명 부족'},422);
-      return json({hits:[],candidates:[],suggestion:{inferred:true,name:'고객번호',id:null,definition:'거래처 식별 번호',reason:'코드 형식',abbr:''}});
+      expect(data.sample).toBe('C-0'+data.line);
+      if (data.line===2) return json({detail:'설명 부족'},422);
+      proposal=true;
+      return json({revision:2});
     }
     return json({});
   }));
@@ -144,19 +149,22 @@ it('일괄 제안에서 완성된 행은 제외하고 표본 추정과 원문을
   await click(u,'Excel에서 복사해 붙여 넣기');
   fireEvent.change(screen.getByLabelText('원천 목록'),{target:{value:'X_CODE'}});
   await click(u,'사전으로 이름 찾기');
-  await u.click(await screen.findByLabelText(/표본 추정 허용/));
+  const allow=await screen.findByLabelText(/표본 추정 허용/);
+  await waitFor(()=>expect(allow).toHaveProperty('disabled',false));
+  await u.click(allow);
   expect(generated).toEqual([]);
-  await click(u,'미완성 2건 AI 일괄 제안');
+  await click(u,'검색 결과 AI 제안');
   await screen.findByText(/제안 실패 1건/);
-  expect(generated).toEqual(['X_CODE','Y_CODE']);
+  expect(generated).toEqual([1,2]);
   expect(screen.queryByText('인용 원문 열기')).toBeNull();
-  expect((screen.getByLabelText('한글 컬럼명') as HTMLInputElement).value).toBe('');
-  await click(u,'추정값을 입력란에 넣기');
-  expect((screen.getByLabelText('컬럼 정의') as HTMLTextAreaElement).value).toBe('거래처 식별 번호');
-  await waitFor(() => expect((screen.getByRole('button',{name:'검토값 적용'}) as HTMLButtonElement).disabled).toBe(false));
-  await click(u,'검토값 적용');
-  await click(u,'미완성 1건 AI 일괄 제안');
-  await waitFor(() => expect(generated).toEqual(['X_CODE','Y_CODE','Y_CODE']));
+  await screen.findByText('거래처 식별 번호');
+  await click(u,/X_CODE/);
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText(/AI 표본 추정/)).toBeTruthy();
+  expect(dialog.getByRole('button',{name:'초안 적용'})).toBeTruthy();
+  await u.keyboard('{Escape}');
+  await click(u,'검색 결과 AI 제안');
+  await waitFor(() => expect(generated).toEqual([1,2,2]));
 });
 
 it('빈 자료실에는 예시 폴더 구성을 보여 주고, 누르면 그 구성대로 폴더와 설명을 만든다', async () => {
@@ -447,4 +455,27 @@ it('폴더는 탐색기처럼 들어가고, 새 폴더와 설명을 만들며, �
   await waitFor(() => expect(screen.queryByRole('button',{name:'폴더 정의서'})).toBeNull());
   expect(screen.getByRole('button',{name:'폴더 원천'})).toBeTruthy();
   expect(calls).toEqual(['save 정의서 · 확정된 업무 정의서','remove 정의서']);
+});
+
+it('체크하지 않아도 개별 검토 창에 AI 검토가 보이고 누른 건만 모델에 보낸다',async()=>{
+  const u=userEvent.setup(),calls:number[][]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/ai/status'))return json({configured:true});
+    if(url.endsWith('/batches'))return json([{id:4,count:1,kind:'words',author:'신청자'}]);
+    if(url.includes('/changes?'))return json({total:1,items:[{id:7,batch:4,kind:'words',name:'구매자',action:'add',after:{name:'구매자'},warnings:[]}]});
+    if(url.endsWith('/ai/review')){
+      calls.push(JSON.parse(String(init?.body)).ids);
+      return json({reviews:[{id:7,note:'고객과 정의를 대조하세요',attention:true}]});
+    }
+    if(url.endsWith('/review/impact'))return json({version:'1',terms:[],domains:[],choices:{}});
+    return json({});
+  }));
+  render(<StandardsReview onNavigate={vi.fn()}/>);
+  await click(u,'구매자 검토');
+  const popup=within(screen.getByRole('dialog'));
+  expect(calls).toEqual([]);
+  await u.click(popup.getByRole('button',{name:'AI 검토'}));
+  expect(await popup.findByText(/고객과 정의를 대조하세요/)).toBeTruthy();
+  expect(calls).toEqual([[7]]);
+  expect(popup.getByRole('button',{name:'승인하고 반영'})).toHaveProperty('disabled',true);
 });

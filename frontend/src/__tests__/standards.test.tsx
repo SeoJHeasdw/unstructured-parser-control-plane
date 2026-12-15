@@ -208,9 +208,8 @@ describe('데이터 표준 › 함께 쓰기', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/entries') ? json({ total: 0, matched: 0, entries: [] }) : json(state())));
     const user = userEvent.setup();
     render(<StandardsShell />);
-    const tabs = () => screen.getByRole('navigation', { name: '데이터 표준 화면' });
     const menu = screen.getByRole('navigation', { name: '데이터 표준 메뉴' });
-    expect(within(menu).getAllByRole('link').map(link => link.textContent)).toEqual(['표준 사전', '승인 관리', '업무 자료', '컬럼 설계']);
+    expect(within(menu).getAllByRole('link').map(link => link.textContent)).toEqual(['표준 사전', '업무 자료', '컬럼 설계', '승인 관리']);
     expect(screen.queryByRole('link',{name:'용어 신청'})).toBeNull();
     expect(screen.getByRole('button',{name:'용어 신청'})).toBeTruthy();
     expect(await screen.findByRole('region', { name: '표준 용어 사전' })).toBeTruthy();
@@ -219,7 +218,9 @@ describe('데이터 표준 › 함께 쓰기', () => {
     expect(kinds[0].getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByText('문서함')).toBeNull();
     await user.click(within(menu).getByRole('link', {name:'컬럼 설계'}));
-    await user.click(within(tabs()).getByRole('link', { name: '이름 변환' }));
+    const tabs=within(screen.getByRole('navigation',{name:'데이터 표준 화면'}));
+    expect(tabs.getByRole('link',{name:'원천 컬럼 검토'}).getAttribute('aria-current')).toBe('page');
+    await user.click(tabs.getByRole('link', { name: '이름 변환' }));
     expect(window.location.search).toBe('?view=naming');
     expect(await screen.findByRole('button', { name: '약어 만들기' })).toBeTruthy();
     await user.click(within(menu).getByRole('link', {name:'표준 사전'}));
@@ -441,8 +442,10 @@ describe('거버넌스 협업', () => {
     const requests: Record<string, unknown>[] = [];
     const row = {line:1,column:'CUST_NO',name:'고객번호',abbr:'CUST_NO',basis:'단어 조합',sample:'TEST_VALUE',candidates:[]};
     vi.stubGlobal('fetch',vi.fn(async (url:string, init?:RequestInit) => {
-      if (url.endsWith('/sources')) return json({sources:[{domain:'판매'}],connected:true});
-      if (url.endsWith('/columns')) return json({rows:[row],headers:null});
+      if (url.endsWith('/sources')) return json({sources:[{id:3,domain:'판매',format:'txt',title:'업무'}],connected:true});
+      if (url.endsWith('/columns') || url.includes('/designs/1?')) return json({
+        design:{id:1,area:'판매',total:1,revision:1}, samples:{1:'TEST_VALUE'}, counts:{ready:1},systems:{},matched:1,ready:1,
+        rows:[{...row,version:1,state:'ready'}]});
       if (url.endsWith('/advice')) {
         const input = JSON.parse(String(init?.body));
         requests.push(input);
@@ -455,6 +458,9 @@ describe('거버넌스 협업', () => {
     await user.click(await screen.findByRole('button',{name:'Excel에서 복사해 붙여 넣기'}));
     await user.type(screen.getByLabelText('원천 목록'),'CUST_NO');
     await user.click(screen.getByRole('button',{name:'사전으로 이름 찾기'}));
+    const column = await screen.findByRole('button',{name:/CUST_NO/});
+    await waitFor(()=>expect(column).toHaveProperty('disabled',false));
+    await user.click(column);
     await screen.findByText('설명서');
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({sample:'',generate:false});
@@ -680,9 +686,11 @@ it('같은 이름의 용어를 원천별로 펼치고 구성 단어와 정의를
   render(<StandardsDictionary active onNavigate={()=>{}}/>);
   await screen.findByText('BILL.T.NM');
   await user.click(screen.getAllByRole('button',{name:'고객 명'})[1]);
-  expect(screen.getByText('BILL 정의')).toBeTruthy();
+  const details=within(screen.getByText('대상의 이름').closest('.gov-term-detail') as HTMLElement);
+  expect(details.getByText('BILL 정의')).toBeTruthy();
+  expect(screen.getByLabelText('2행 용어 설명').textContent).toBe('SHOP 정의');
   expect(screen.getByText('대상의 이름')).toBeTruthy();
-  expect(screen.queryByText('SHOP 정의')).toBeNull();
+  expect(details.queryByText('SHOP 정의')).toBeNull();
   await user.click(screen.getByRole('button',{name:'같은 이름으로 새 용어 신청'}));
   const copy = within(screen.getByRole('dialog'));
   expect(copy.getByLabelText('용어명 *')).toHaveProperty('value','고객 명');
@@ -750,7 +758,8 @@ it('승인 대기에서 서로 다른 신청을 한 표로 비교하고 한 묶�
   await screen.findByText('SHOP.ASSETS.EQ_NO');
   expect(screen.getByText('연결 용어 3건')).toBeTruthy();
   expect(screen.queryByText('장비에 부여한 일련번호')).toBeNull();
-  expect(screen.queryByRole('button',{name:/AI 검토/})).toBeNull();
+  expect(screen.getByRole('button',{name:/AI 검토/})).toHaveProperty('disabled',true);
+  expect(screen.getByText(/생성 모델 미설정/)).toBeTruthy();
   expect(screen.queryByRole('button',{name:'묶음 전체 처리'})).toBeNull();
   await user.click(screen.getByRole('button',{name:'설비 번호'}));
   expect(screen.getByText('장비에 부여한 일련번호')).toBeTruthy();
@@ -901,4 +910,42 @@ it('업무 영역이 다른 원본은 나란히 읽되 연결 저장을 제안�
   expect((await screen.findByLabelText('비교')).textContent).toContain('인사');
   expect(screen.getByText(/다른 업무 영역의 문서와는 비교만/)).toBeTruthy();
   expect(screen.queryByRole('button',{name:'두 문서 연결'})).toBeNull();
+});
+
+it('사전에서 셀을 편집한 뒤 사전을 전환해도 수정분이 남고, 명시적으로 신청한 변경분만 보낸다',async()=>{
+  const u=userEvent.setup();
+  const terms={...words,kind:'terms' as const,count:2,issues:[],issue_counts:{}};
+  const entries=[{line:2,name:'고객명',abbr:'CUST_NM',description:'이름'},{line:3,name:'금액',abbr:'AMT'}];
+  const sent:unknown[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.includes('/entries?')) return json({total:2,matched:2,entries});
+    if(url.endsWith('/batches')) return json([]);
+    if(url.endsWith('/proposals')) {sent.push(JSON.parse(String(init?.body)));return json({batch:5,count:2});}
+    return json(state({terms}));
+  }));
+  render(<StandardsDictionary active onNavigate={vi.fn()}/>);
+  await u.dblClick(await screen.findByLabelText('2행 용어 설명'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await u.keyboard('입력 취소{Escape}');
+  expect(screen.queryByText('수정 신청 올리기')).toBeNull();
+  await u.dblClick(screen.getByLabelText('2행 용어 설명'));
+  await u.keyboard('구매자 이름{Enter}');
+  screen.getByLabelText('3행 영문 약어').focus();
+  await u.keyboard('{F2}total_amt{Tab}');
+  expect(screen.getByLabelText('3행 영문 약어').textContent).toBe('TOTAL_AMT');
+  await u.click(screen.getByRole('button',{name:'단어'}));
+  await u.click(screen.getByRole('button',{name:'용어'}));
+  expect((await screen.findByLabelText('2행 용어 설명')).textContent).toBe('구매자 이름');
+  expect(sent).toEqual([]);
+  await u.click(screen.getByRole('button',{name:'수정 신청 올리기'}));
+  const dialog=within(screen.getByRole('dialog'));
+  expect(dialog.getByText('이름')).toBeTruthy();
+  await u.clear(dialog.getByLabelText('요청자'));
+  await u.type(dialog.getByLabelText('요청자'),'설계자');
+  await u.click(dialog.getByRole('button',{name:'2건 수정 신청'}));
+  expect(sent).toEqual([{base:terms.fingerprint,mode:'cells',label:'',saved_by:'설계자',edits:[
+    {line:2,values:{description:'구매자 이름'}},{line:3,values:{abbr:'TOTAL_AMT'}},
+  ]}]);
+  expect(screen.queryByText('수정 신청 올리기')).toBeNull();
+  expect(screen.getByLabelText('2행 용어 설명').textContent).toBe('이름');
 });

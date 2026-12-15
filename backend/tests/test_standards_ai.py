@@ -225,11 +225,11 @@ def test_word_choices_and_review_only_reference_real_entries(client, publish_sta
     reply(client, {"options": [{"english": "Customer", "abbr": "cust"}, {"english": "Number", "abbr": "A_B"}]})
     choices = client.post(ROOT + "/ai/word", json={"name": "거래처", "definition": "구매 계약자"}).json()
     assert choices["options"] == [{"abbr": "CUST", "english": "Customer", "reason": "", "used": ["고객"]}]
-    batch = client.post(ROOT + "/dictionary/words/proposals", json={"text": "단어\t약어\n거래처\tCUST",
+    batch = client.post(ROOT + "/dictionary/words/proposals", json={"text": "단어\t약어\n거래처\tACCT",
                         "base": published["fingerprint"], "saved_by": "작성자"}).json()
     changes = ROOT + f"/changes?batch={batch['batch']}"
     candidate = client.get(changes).json()["items"][0]["id"]
-    calls = reply(client, {"reviews": [{"id": candidate, "note": "약어 중복", "compare": "고객", "attention": True},
+    calls = reply(client, {"reviews": [{"id": candidate, "note": "의미 중복 확인", "compare": "고객", "attention": True},
                                        {"id": 999, "note": "다른 요청"}]})
     url = ROOT + "/ai/review"
     for ids in ([], [candidate, candidate], list(range(6)), [candidate, 999]):

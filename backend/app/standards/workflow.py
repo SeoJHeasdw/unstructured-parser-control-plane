@@ -1,6 +1,7 @@
 """승인 대기 행과 변경 전후 비교."""
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from types import SimpleNamespace
 import json
 import uuid
 
@@ -48,10 +49,6 @@ def compare(kind, existing, pasted, body, book):
     warnings = defaultdict(list)
     for issue in issues:
         warnings[issue.line].append(ISSUES[issue.code])
-    abbrs = defaultdict(set)
-    for key, entry in existing.items():
-        if entry.get("abbr"):
-            abbrs[entry["abbr"]].add(key)
     changes, seen = [], set()
     for item in items:
         after = to_dict(item)
@@ -69,8 +66,6 @@ def compare(kind, existing, pasted, body, book):
             if after == to_dict(from_dict(kind, before)):
                 continue
         notes = warnings[item.line]
-        if kind == "words" and after.get("abbr") and abbrs[after["abbr"]] - {key, prior_key}:
-            notes.append("사전의 다른 이름과 약어가 같습니다")
         if kind == "terms":
             if not before:
                 parts = book.parts(after)
@@ -94,6 +89,35 @@ def compare(kind, existing, pasted, body, book):
     return changes
 
 
+def check_words(entries, changed):
+    names = {name_key(entry["name"]): entry for entry in entries}
+    for field, label in (("english", "영문명"), ("abbr", "영문 약어")):
+        seen = {}
+        for key, item in names.items():
+            value = name_key(item.get(field, ""))
+            if not value:
+                continue
+            other = seen.setdefault(value, key)
+            if other != key and (other in changed or key in changed):
+                raise HTTPException(409, f"‘{names[other]['name']}’과 ‘{item['name']}’의 {label}이 같습니다 · {item[field]}")
+    for key, item in names.items():
+        for field, label in (("synonyms", "이음동의어"), ("forbidden", "금칙어")):
+            for alias in item.get(field, []):
+                other = name_key(alias)
+                if other in names and (key in changed or other in changed):
+                    raise HTTPException(409, f"‘{alias}’은 ‘{item['name']}’의 {label}입니다. 표준 단어로 함께 등록할 수 없습니다.")
+
+
+def validate_word_changes(existing, changes):
+    final = dict(existing)
+    for _, _, before, after, _ in changes:
+        if before:
+            final.pop(name_key(before["name"]), None)
+        if after:
+            final[name_key(after["name"])] = after
+    check_words(final.values(), {name_key(item[3]["name"]) for item in changes if item[3]})
+
+
 def propose(store, kind, body, pasted, address):
     if not body.saved_by.strip():
         raise HTTPException(422, "요청자 이름을 입력해 주세요.")
@@ -102,19 +126,27 @@ def propose(store, kind, body, pasted, address):
         if current.get("fingerprint") != body.base:
             raise HTTPException(409, f"다른 사람이 먼저 사전을 바꿨습니다. 현재 판 {current.get('fingerprint')} · {current.get('saved_by')}. 다시 확인해 주세요.")
         book = links.catalog(store, db) if kind != "words" else None
-        changes = compare(kind, links.index(kind, current), pasted, body, book)
+        existing = links.index(kind, current)
+        changes = (cell_changes(kind, existing, body.edits, book) if body.mode == "cells"
+                   else compare(kind, existing, pasted, body, book))
         if not changes:
             raise HTTPException(422, "승인된 사전과 비교해 달라진 항목이 없습니다.")
-        batch = db.execute("INSERT INTO batches(kind,label,author,submitted,address,base) VALUES(?,?,?,?,?,?)",
-                           (kind, body.label.strip(), body.saved_by.strip(), now(), address, body.base)).lastrowid
-        db.executemany("INSERT INTO changes(batch,action,name,prior,proposed,warnings) VALUES(?,?,?,?,?,?)",
-                       ((batch, action, name, encode(before), encode(after), encode(warnings))
-                        for action, name, before, after, warnings in changes))
-        if book:
-            db.executemany("INSERT INTO bindings(change_id,signature) VALUES(?,?)",
-                           ((row["id"], links.binding(book, kind, json.loads(row["proposed"])))
-                            for row in db.execute("SELECT id,proposed FROM changes WHERE batch=? AND action!='delete'", (batch,))))
-        store.admin_key()
+        if kind == "words":
+            validate_word_changes(existing, changes)
+        return enqueue(store, db, kind, body, address, changes, book)
+
+
+def enqueue(store, db, kind, body, address, changes, book):
+    batch = db.execute("INSERT INTO batches(kind,label,author,submitted,address,base) VALUES(?,?,?,?,?,?)",
+                       (kind, body.label.strip(), body.saved_by.strip(), now(), address, body.base)).lastrowid
+    db.executemany("INSERT INTO changes(batch,action,name,prior,proposed,warnings) VALUES(?,?,?,?,?,?)",
+                   ((batch, action, name, encode(before), encode(after), encode(warnings))
+                    for action, name, before, after, warnings in changes))
+    if book:
+        db.executemany("INSERT INTO bindings(change_id,signature) VALUES(?,?)",
+                       ((row["id"], links.binding(book, kind, json.loads(row["proposed"])))
+                        for row in db.execute("SELECT id,proposed FROM changes WHERE batch=? AND action!='delete'", (batch,))))
+    store.admin_key()
     return {"batch": batch, "count": len(changes), "counts": Counter(row[0] for row in changes)}
 
 
@@ -129,12 +161,15 @@ def batches(store):
         return [dict(row) for row in rows]
 
 
-def change_list(store, status, batch, q, offset, limit, action):
+def change_list(store, status, batch, q, offset, limit, action, kind=""):
     condition = ["c.status='pending'" if status == "pending" else "c.status!='pending'"]
     params = []
     if batch:
         condition.append("b.id=?")
         params.append(batch)
+    if kind:
+        condition.append("b.kind=?")
+        params.append(kind)
     if action == "warning":
         condition.append("c.warnings!='[]'")
     elif action:
@@ -211,6 +246,8 @@ def preview_changes(store, db, batch, rows):
             if row["signature"] and row["signature"] != links.binding(book, kind, after):
                 raise HTTPException(409, f"‘{row['name']}’의 구성 단어나 도메인이 바뀌었습니다. 반려 후 다시 요청하세요.")
     final = modified(store, db, kind, edits)
+    if kind == "words":
+        check_words(final.values(), {name_key(after["name"]) for _, after in edits if after})
     effects, choices, groups = links.plan(store, db, kind, edits, final)
     return final, effects, links.impact(effects, choices, groups)
 
@@ -277,4 +314,39 @@ def review(store, body, address):
         version = approve(store, db, batch, rows, body, reviewer, address, decided) if body.decision == "approved" else None
         db.executemany("UPDATE changes SET status=?,reviewer=?,decided=?,note=?,fingerprint=? WHERE id=?",
                        ((body.decision, reviewer, decided, body.note.strip(), version, row["id"]) for row in rows))
+        db.execute("""UPDATE designs SET revision=revision+1 WHERE id IN (
+            SELECT design FROM design_rows r JOIN changes c ON c.id=r.change_id
+            WHERE c.batch=? AND r.state='pending' AND c.status!='pending')""", (body.batch,))
+        db.execute("""UPDATE design_rows SET state=?,version=version+1 WHERE state='pending'
+            AND change_id IN (SELECT id FROM changes WHERE batch=? AND status=?)""", (body.decision, body.batch, body.decision))
         return {"count": len(rows), "fingerprint": version}
+
+
+def cell_changes(kind, existing, edits, book):
+    by_line = {row["line"]: (key, row) for key, row in existing.items()}
+    if len(by_line) != len(existing) or len({edit.line for edit in edits}) != len(edits):
+        raise HTTPException(409, "수정할 행을 구별할 수 없습니다. 사전을 다시 확인해 주세요.")
+    changes, targets = [], set()
+    for edit in edits:
+        if edit.line not in by_line:
+            raise HTTPException(409, f"{edit.line}행의 승인본이 없습니다. 사전을 다시 확인해 주세요.")
+        key, before = by_line[edit.line]
+        values = to_dict(from_dict(kind, before))
+        values.pop("line")
+        if not edit.values.keys() <= values.keys() - {"id"}:
+            raise HTTPException(422, "수정 가능한 열을 확인하세요. ID 변경은 행 수정에서 신청하세요.")
+        if "sources" in values:
+            values["sources"] = ", ".join(map(source_path, values["sources"]))
+        for field in ("synonyms", "forbidden"):
+            if field in values:
+                values[field] = ", ".join(values[field])
+        values.update(edit.values)
+        pasted = Pasted(list(values), False, {k: i for i, k in enumerate(values)}, [(edit.line, list(values.values()))])
+        body = SimpleNamespace(mode="edit", original=before["name"], original_line=edit.line, prefixes={})
+        for change in compare(kind, {key: before}, pasted, body, book):
+            target = identity(kind, change[3])
+            if target in targets or (key != target and target in existing):
+                raise HTTPException(409, f"{edit.line}행 · 이미 같은 항목이 있습니다.")
+            targets.add(target)
+            changes.append(change)
+    return changes

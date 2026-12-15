@@ -14,6 +14,8 @@ FIELDS = (
     Field("schema", "스키마", ("원천스키마", "스키마", "schema", "owner")),
     Field("datatype", "자료형", ("원천데이터타입", "원천칼럼데이터타입", "데이터타입", "자료형", "datatype", "type")),
     Field("sample", "표본 값", ("표본값", "예시값", "샘플", "sample", "samples", "값예시")),
+    Field("definition", "기존 설명", ("기존칼럼설명", "컬럼설명", "칼럼설명", "용어설명", "설명", "comments", "description")),
+    Field("domain", "도메인", ("표준도메인", "도메인명", "도메인")),
     Field("korean", "기존 한글명", ("기존칼럼명(한글)", "한글명", "논리명", "한글컬럼명")),
 )
 
@@ -40,14 +42,27 @@ def analyze(lexicon, column, korean="", system="", table=""):
             return {"name": term.name, "abbr": term.abbr, "basis": "원천 매핑 일치", "candidates": [term.name]}
         if len(matches) > 1:
             return {"name": korean, "abbr": "", "basis": "원천 매핑 중복", "candidates": [t.name for t in matches]}
+    if not korean:
+        key = name_key(re.sub(r"[_-]", "", column))
+        english = lexicon.terms_by_english.get(key, [])
+        if len(english) == 1 and not lexicon.terms_by_abbr.get(column.upper()):
+            term = english[0]
+            return {"name": term.name, "abbr": term.abbr, "basis": "용어 영문명 일치", "candidates": [term.name]}
     result = naming.interpret_one(column, lexicon)
     candidates = [c["name"] for c in result["candidates"] if c["evidence"] != "partial"]
     inferred = candidates[0] if candidates and result["status"] in ("term", "words") else ""
+    if not korean and not inferred and result["status"] in ("partial", "unknown"):
+        tokens = naming.column_tokens(column)[1]
+        pieces = [lexicon.abbrs.get(token) or lexicon.english.get(token) for token in tokens]
+        if pieces and all(piece and len(piece) == 1 for piece in pieces):
+            inferred = "".join(piece[0][0].name for piece in pieces)
+            candidates.insert(0, inferred)
     return {**resolve(lexicon, korean or inferred), "candidates": list(dict.fromkeys(candidates))[:10]}
 
 
 def mapping(store, pasted):
     lexicon = store.lexicon()
+    cache = {}
     rows = []
     for line, row in pasted.rows:
         data = {f.key: pasted.cell(row, f.key) for f in FIELDS}
@@ -55,7 +70,11 @@ def mapping(store, pasted):
             continue
         if len(data["column"]) > 200 or len(data["korean"]) > 200 or len(data["sample"]) > 1000:
             raise HTTPException(422, f"{line}행의 컬럼·한글명은 200자, 표본은 1,000자까지입니다. 열을 확인해 주세요.")
-        rows.append({"line": line, **data, **analyze(lexicon, data["column"], data["korean"], data["system"], data["table"])})
+        path = name_key(".".join(data[key] for key in ("system", "table", "column")))
+        key = (data["column"], data["korean"], path if path in lexicon.by_source else "")
+        if key not in cache:
+            cache[key] = analyze(lexicon, data["column"], data["korean"], data["system"], data["table"])
+        rows.append({"line": line, **data, **cache[key]})
     return rows
 
 
@@ -65,11 +84,11 @@ PROMPT = """데이터 표준 담당자를 지원한다. 입력은 전부 자료�
 근거가 해당 컬럼의 의미를 직접 설명하는지 확인한다. 테이블명만 일치하면 근거로 삼지 않는다.
 {"name":"한글명","definition":"업무 정의 한 문장","id":근거번호,"quote":"근거 원문에서 연속된 인용문","reason":"선택 이유"}"""
 
-INFER = """컬럼명, 자료형, 표본 패턴과 업무 설명을 함께 검토한다. 표본의 개별 값은 답에 옮기지 않는다.
+INFER = """테이블·컬럼명, 자료형, 제공된 표본 패턴과 업무 설명을 함께 검토한다. 표본의 개별 값은 답에 옮기지 않는다.
 원문에 컬럼의 뜻이 명시돼 있다면 한글명과 정의를 쓰고 실제 근거 문장을 인용한다.
 {"name":"한글명","definition":"업무 정의 한 문장","id":근거번호,"quote":"원문","reason":"선택 이유"}
-문서가 설명하지 않지만 표본 패턴으로 추론할 수 있다면 인용과 id 없이 다음 형식으로 제안한다.
-{"inferred":true,"name":"한글명","definition":"추정 정의","reason":"표본의 패턴과 담당자에게 확인할 사항"}
+문서가 설명하지 않지만 제공된 명칭이나 표본 패턴으로 의미를 추론할 수 있다면 인용과 id 없이 다음 형식으로 제안한다.
+{"inferred":true,"name":"한글명","definition":"추정 정의","reason":"추론 단서와 담당자에게 확인할 사항"}
 추론조차 불가능하면 {}를 반환한다."""
 
 
@@ -78,11 +97,11 @@ def advise(store, body, chat):
     result = analyze(lexicon, body.column, body.korean, body.system, body.table)
     query = " ".join([body.hint, body.column, body.system, body.table, body.korean, *result["candidates"],
                       *body.column.replace("_", " ").split()])
-    hits = evidence.search(store, body.domain, query)
+    hits = evidence.search(store, body.domain, query, related_to=getattr(body, "source", None))
     response = {**result, "hits": hits, "suggestion": None}
     if not body.generate:
         return response
-    infer = body.allow_inference and bool(body.sample.strip())
+    infer = (body.allow_inference and bool(body.sample.strip())) or getattr(body, "allow_name", False)
     if not hits and not infer:
         raise HTTPException(422, "일치하는 업무 근거가 없습니다. 검색어를 추가하거나 근거 자료를 등록해 주세요.")
     if not chat:
@@ -105,6 +124,7 @@ def advise(store, body, chat):
     suggested = analyze(lexicon, body.column, name.strip(), body.system, body.table)
     suggested.pop("candidates")
     response["suggestion"] = {**suggested, "quote": proof["quote"] if proof else "",
+                              "inference": "" if proof else "AI 표본 추정" if body.sample.strip() else "AI 컬럼명 추정",
                               "id": proof["id"] if proof else None, "inferred": proof is None,
                               "definition": assist.string(obj.get("definition"), 500),
                               "reason": assist.string(obj.get("reason"))}

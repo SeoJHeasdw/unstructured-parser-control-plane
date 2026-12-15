@@ -27,6 +27,17 @@ CREATE TABLE IF NOT EXISTS changes(
     prior TEXT, proposed TEXT, warnings TEXT, status TEXT DEFAULT 'pending',
     reviewer TEXT, decided TEXT, note TEXT, fingerprint TEXT
 );
+CREATE TABLE IF NOT EXISTS designs(
+    id INTEGER PRIMARY KEY, label TEXT, area TEXT, source INTEGER, created TEXT, total INTEGER, revision INTEGER DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS design_rows(
+    design INTEGER REFERENCES designs, line INTEGER, version INTEGER DEFAULT 1, payload TEXT, search TEXT,
+    system TEXT, tbl TEXT, state TEXT, change_id INTEGER REFERENCES changes, PRIMARY KEY(design,line)
+);
+CREATE INDEX IF NOT EXISTS design_filter ON design_rows(design,state,line);
+CREATE INDEX IF NOT EXISTS design_change ON design_rows(change_id);
+CREATE TABLE IF NOT EXISTS updates(topic TEXT PRIMARY KEY, version INTEGER DEFAULT 0);
+INSERT OR IGNORE INTO updates(topic) VALUES('sources'),('requests'),('dictionary');
 CREATE TABLE IF NOT EXISTS bindings(change_id INTEGER PRIMARY KEY REFERENCES changes, signature TEXT);
 CREATE INDEX IF NOT EXISTS queue ON changes(batch,status,id);
 CREATE INDEX IF NOT EXISTS decisions ON changes(status,decided);
@@ -62,6 +73,15 @@ CREATE TABLE IF NOT EXISTS source_files(
     mtime REAL NOT NULL, error TEXT NOT NULL DEFAULT ''
 );
 """
+for _topic, _tables in {"sources": ("sources", "source_files", "source_links"),
+                         "requests": ("batches", "changes"), "dictionary": ("published",)}.items():
+    for _table in _tables:
+        for _event in ("INSERT", "UPDATE", "DELETE"):
+            SCHEMA_SQL += f"""
+                CREATE TRIGGER IF NOT EXISTS sync_{_table}_{_event} AFTER {_event} ON {_table}
+                BEGIN UPDATE updates SET version=version+1 WHERE topic='{_topic}'; END;
+            """
+
 
 
 def fingerprint(kind: str, entries: list[dict]) -> str:
@@ -94,7 +114,9 @@ class StandardsStore:
         self.folders = configured(runtime_dir, files=self.files)
         self.default_folder = default_folder(runtime_dir)
         self.database = self.root / "governance.sqlite3"
+        self.transfers = {}
         self._cache = {}
+        self._lexicon = None
         self._lock = threading.Lock()
         self._initialized = False
 
@@ -155,7 +177,13 @@ class StandardsStore:
 
     def lexicon(self) -> Lexicon:
         with self.session() as db:
-            return Lexicon(self.items("words", db), self.items("terms", db))
+            versions = tuple((self.read(kind, db) or {}).get("fingerprint") for kind in ("words", "terms"))
+            cached = self._lexicon
+            if cached and cached[0] == versions:
+                return cached[1]
+            value = Lexicon(self.items("words", db), self.items("terms", db))
+            self._lexicon = (versions, value)
+            return value
 
     def described(self, kind: str) -> dict | None:
         data = self.read(kind)

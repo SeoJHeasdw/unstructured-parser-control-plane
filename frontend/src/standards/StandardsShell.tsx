@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { BookA, ChevronRight } from 'lucide-react';
 import { PageHeader, TooltipLayer } from '../ui';
-import { destinations, useWorkspaceRoute, workspaceHref, sectionOf, standardMenu, standardHome, standardPages as VIEWS } from '../navigation';
+import { destinations, useWorkspaceRoute, workspaceHref, sectionOf, standardGroups, standardMenu, standardHome, standardPages as VIEWS } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
 import { practice } from './api';
 import StandardsNaming from './StandardsNaming';
@@ -46,16 +46,16 @@ export default function StandardsShell() {
       <div className="shell-brand"><span className="shell-mark"><BookA size={20}/></span><div className="shell-brand-text"><strong>데이터 표준</strong></div></div>
       <nav className="shell-nav" aria-label="데이터 표준 메뉴">{standardMenu.map(page => {
         const Icon = destinations[page].icon;
-        return <a key={page} className={'shell-nav-item' + (home === page ? ' is-active' : '')} href={workspaceHref({page})}
+        return <div key={page}>{standardGroups[page] && <strong className="shell-nav-caption">{standardGroups[page]}</strong>}<a className={'shell-nav-item' + (home === page ? ' is-active' : '')} href={workspaceHref({page})}
           onClick={event => link(event, page)} aria-current={home === page ? 'location' : undefined}>
-          <Icon size={19} aria-hidden="true"/><span>{destinations[page].label}</span></a>;
+          <Icon size={19} aria-hidden="true"/><span>{destinations[page].label}</span></a></div>;
       })}</nav>
     </aside>
     <main className="shell-main">
       <header className={practice ? "shell-header is-practice" : "shell-header"}><div className="shell-topbar">
         <span className="shell-breadcrumb">데이터 표준<ChevronRight size={14}/><strong>{destinations[view].label}</strong></span>
         {practice ? <div className="std-practice"><strong>실습 사전 · 합성 자료</strong>
-          <a href="/?view=dictionary">기존 사전으로 돌아가기</a></div> : <span className="std-shared" data-tip="같은 망의 여러 PC가 이 서버의 사전을 함께 씁니다. 다른 사람이 사전을 바꾸면 창으로 돌아올 때 새로 읽습니다.">
+          <a href="/?view=dictionary">기존 사전으로 돌아가기</a></div> : <span className="std-shared" data-tip="같은 망의 여러 PC가 이 서버의 사전을 함께 씁니다. 열려 있는 화면에서 10초마다 변경 여부를 확인합니다.">
           <i aria-hidden="true" />함께 쓰는 사전</span>}
       </div></header>
       <div id="workspace-content" className="shell-content" tabIndex={-1}>

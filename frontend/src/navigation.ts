@@ -13,10 +13,10 @@ export const destinations = {
   vectordb: { label: '벡터 DB', group: '검색', icon: Database, description: '저장한 청크를 의미로 검색하고 Milvus 컬렉션과 파티션을 조회합니다.', alias: 'Milvus 컬렉션 파티션' },
   'search-design': { label: '검색 설계 참고', group: '검색', icon: BookOpen, description: '현재 검색 흐름, 다음 작업과 에이전트 연동에서 정할 사항을 봅니다.', alias: '검색 계획 검색 파이프라인 로드맵 하이브리드 리랭커' },
   dictionary: { label: '표준 사전', group: '데이터 표준', icon: BookA, description: '용어명을 누르면 원천 컬럼과 구성 단어, 도메인을 함께 볼 수 있습니다.', alias: '데이터 표준 거버넌스 용어 신청 표준 단어 사전 표준 용어 사전 단어 사전 용어 사전 영문약어명 이음동의어 금칙어 도메인 판 지문 단어 ID 단어 정의' },
-  candidates: { label: '승인 관리', group: '데이터 표준', icon: ListChecks, description: '대상 이름을 누르면 신청 사유와 변경 전후가 보입니다. 검토를 누르면 함께 바뀌는 용어를 확인할 수 있습니다.', alias: '후보 검토 승인 대기 관리 검수' },
+  candidates: { label: '승인 관리', group: '데이터 표준', icon: ListChecks, description: '용어별 원천과 변경 내용을 확인하고, 선택한 항목이나 신청 묶음을 처리합니다.', alias: '후보 검토 승인 대기 관리 검수' },
   changes: { label: '변경 이력', group: '데이터 표준', icon: History, description: '누가 무엇을 요청하고 처리했는지 확인합니다.', alias: '사전 수정 이력 반려 승인' },
   evidence: { label: '업무 자료', group: '데이터 표준', icon: FileSearch, description: '파일과 인터뷰를 모아 질문하고, 문서별 AI 분석으로 사전 후보와 연결할 자료를 찾습니다.', alias: '맥락 근거 문서 인터뷰 도메인' },
-  mapping: { label: '컬럼 설계', group: '데이터 표준', icon: Columns3, description: '사전에서 이름을 찾고, 미완성 컬럼은 AI가 제안한 한글명과 정의를 원문과 대조합니다.', alias: '매핑 원천 DB 모델 AI 맥락 DM DW' },
+  mapping: { label: '컬럼 설계', group: '데이터 표준', icon: Columns3, description: '원천 컬럼을 표로 불러와 용어와 설명을 다듬고, 선택한 행을 한 번에 신청합니다.', alias: '매핑 원천 DB 모델 AI 맥락 DM DW' },
   termcheck: { label: '용어 점검', group: '데이터 표준', icon: SpellCheck, description: '용어 사전 Excel 파일을 올려 단어 사전과 맞춰 보고, 빈 칸(단어 조합·LEN·구성 단어 ID·정의)을 채운 Excel을 받습니다.', alias: '데이터 표준 거버넌스 용어 사전 점검 용어 검증 단어 조합 LEN 구성 단어 ID 구성 단어 정의 약어 불일치 영문명 중복 용어 빈 칸 채우기' },
   naming: { label: '이름 변환', group: '데이터 표준', icon: CaseUpper, description: '한글명을 표준단어로 나눠 영문 약어를 만들고, 컬럼명을 한글 후보와 표준 용어로 풉니다.', alias: '데이터 표준 거버넌스 표준화 영문명 영문 약어 물리명 논리명 컬럼명 한글명 단어 분해 표준 용어 약어 생성 명명 규칙' },
   models: { label: '모델 연결', group: '설정', icon: Settings2, description: '게이트웨이 설정과 모델 응답을 확인합니다.', alias: '설정' },
@@ -31,7 +31,8 @@ export type ReviewFocus = { page?: number; sheet?: string; cell?: string; line?:
 export type WorkspaceRoute = { page: Page; batch?: number; source?: number; passage?: number; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; modelTab?: 'chat' | 'embed'; vectorTab?:'semantic' };
 /** 사이드바 한 항목 아래 탭으로 묶은 화면 */
 export const standardPages = ['dictionary', 'candidates', 'changes', 'evidence', 'mapping', 'termcheck', 'naming'] as const;
-export const standardMenu = ['dictionary','candidates','evidence','mapping'] as const;
+export const standardMenu = ['dictionary','evidence','mapping','candidates'] as const;
+export const standardGroups = { dictionary: '데이터 표준 · 공통', evidence: '', mapping: '모델링', candidates: '거버넌스' };
 export function standardHome(page: Page) {
   if (page === 'changes') return 'candidates';
   if (page === 'termcheck') return 'dictionary';

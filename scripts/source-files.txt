@@ -88,6 +88,7 @@ backend/app/source_text.py
 backend/app/standards/__init__.py
 backend/app/standards/assist.py
 backend/app/standards/columns.py
+backend/app/standards/designs.py
 backend/app/standards/dictionary.py
 backend/app/standards/evidence.py
 backend/app/standards/folder.py
@@ -194,6 +195,7 @@ backend/tests/test_source_page_find.py
 backend/tests/test_standards.py
 backend/tests/test_standards_ai.py
 backend/tests/test_standards_catalog.py
+backend/tests/test_standards_designs.py
 backend/tests/test_standards_file.py
 backend/tests/test_standards_reader.py
 backend/tests/test_standards_samples.py
@@ -265,6 +267,7 @@ frontend/src/__tests__/source-fallbacks.test.tsx
 frontend/src/__tests__/spinner-motion.test.ts
 frontend/src/__tests__/standards-ai.test.tsx
 frontend/src/__tests__/standards-boundary.test.ts
+frontend/src/__tests__/standards-designs.test.tsx
 frontend/src/__tests__/standards.test.tsx
 frontend/src/__tests__/status-badge.test.tsx
 frontend/src/__tests__/testEnv.ts
@@ -355,7 +358,11 @@ frontend/src/retrieval/shared.tsx
 frontend/src/search.css
 frontend/src/searchPipeline.css
 frontend/src/shell.css
+frontend/src/standards/ColumnInspector.tsx
 frontend/src/standards/DefinitionCleanup.tsx
+frontend/src/standards/DesignGrid.tsx
+frontend/src/standards/DesignImport.tsx
+frontend/src/standards/DictionaryCells.tsx
 frontend/src/standards/DocumentReader.tsx
 frontend/src/standards/EntryEditor.tsx
 frontend/src/standards/FileActions.tsx
@@ -375,11 +382,14 @@ frontend/src/standards/StandardsReview.tsx
 frontend/src/standards/StandardsShell.tsx
 frontend/src/standards/StandardsTerms.tsx
 frontend/src/standards/TermControls.tsx
+frontend/src/standards/Transfer.tsx
 frontend/src/standards/TreeMenu.tsx
 frontend/src/standards/ai.css
 frontend/src/standards/ai.ts
 frontend/src/standards/api.ts
 frontend/src/standards/catalog.css
+frontend/src/standards/designs.css
+frontend/src/standards/designs.ts
 frontend/src/standards/dropFiles.ts
 frontend/src/standards/explorer.css
 frontend/src/standards/formats.ts
@@ -389,6 +399,7 @@ frontend/src/standards/reader.css
 frontend/src/standards/relations.css
 frontend/src/standards/shared.tsx
 frontend/src/standards/standards.css
+frontend/src/standards/sync.ts
 frontend/src/standards/useSources.ts
 frontend/src/ui/HoverMenu.tsx
 frontend/src/ui/ListBox.tsx

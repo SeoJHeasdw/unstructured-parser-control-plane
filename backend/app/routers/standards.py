@@ -11,8 +11,8 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field as Body
 
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
-from app.standards import practice, relations
-from app.standards.dictionary import ISSUES, KINDS, to_dict, source_path, domain_label, name_key
+from app.standards import practice, relations, designs
+from app.standards.dictionary import ISSUES, KINDS, build_words, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
 from app.standards.store import StandardsStore, summary
@@ -38,11 +38,17 @@ class Pasted(BaseModel):
     columns: dict[str, int | None] | None = None
 
 
+class CellEdit(BaseModel):
+    line: int = Body(..., ge=1)
+    values: dict[str, str] = Body(..., min_length=1)
+
+
 class Proposal(Pasted):
+    edits: list[CellEdit] = Body(default_factory=list)
     label: str = Body("", max_length=120)
     saved_by: str = Body(..., min_length=1, max_length=40)
     base: str | None
-    mode: Literal["add", "edit", "delete", "merge", "replace"] = "merge"
+    mode: Literal["add", "edit", "delete", "merge", "replace", "cells"] = "merge"
     prefixes: dict[int, str] = Body(default_factory=dict)
     original_line: int | None = Body(None, ge=1)
     original: str = Body("", max_length=1000)
@@ -109,9 +115,9 @@ def _shape(pasted, fields) -> dict:
             "fields": _fields(fields)}
 
 
-def _sheets(filename: str, data: bytes) -> dict:
+def _sheets(filename: str, data: bytes, progress=None) -> dict:
     try:
-        sheets = read_file(filename, data)
+        sheets = read_file(filename, data, progress)
         out = [{"name": name, "hidden": hidden, "lines": len(read_rows(text)), "text": text} for name, hidden, text in sheets]
     except (SheetFileError, TableError) as exc:
         raise HTTPException(422, str(exc))
@@ -120,9 +126,23 @@ def _sheets(filename: str, data: bytes) -> dict:
 
 
 @router.post("/file")
-async def read_sheet_file(request: Request, filename: str = Query(..., min_length=1, max_length=255)):
+async def read_sheet_file(request: Request, filename: str = Query(..., min_length=1, max_length=255),
+                          transfer: str = Query("", max_length=64)):
     """본문의 파일 바이트(application/octet-stream)를 시트마다 붙여넣기와 같은 글로 돌려준다. 저장하지 않는다."""
-    return await run_in_threadpool(_sheets, filename, await _raw_file(request))
+    transfers = _store(request).transfers
+
+    def progress(stage, done, total):
+        transfers[transfer] = {"stage": stage, "percent": int(100 * done / total) if total else None}
+
+    try:
+        return await run_in_threadpool(_sheets, filename, await _raw_file(request), progress if transfer else None)
+    finally:
+        transfers.pop(transfer, None)
+
+
+@router.get("/file/progress")
+def upload_progress(request: Request, transfer: str = Query(..., min_length=1, max_length=64)):
+    return _store(request).transfers.get(transfer, {})
 
 
 async def _raw_file(request):
@@ -235,10 +255,45 @@ def preview(kind: str, body: Pasted):
             "sample": [to_dict(item) for item in items[:20]], **info}
 
 
+class WordCheck(Pasted):
+    edits: list[CellEdit] = Body(default_factory=list)
+    base: str | None = None
+    original_line: int | None = None
+
+
+@router.post("/dictionary/words/check")
+def check_word(request: Request, body: WordCheck):
+    if body.edits:
+        current = _store(request).read("words") or {}
+        if body.base != current.get("fingerprint"):
+            return {"conflict": "단어 사전이 변경됐습니다. 최신 승인본을 확인하세요."}
+        try:
+            existing = links.index("words", current)
+            changes = workflow.cell_changes("words", existing, body.edits, None)
+            workflow.validate_word_changes(existing, changes)
+        except HTTPException as exc:
+            return {"conflict": exc.detail}
+        return {"conflict": ""}
+    words, _ = build_words(_read(body, KINDS["words"][0]))
+    if len(words) != 1:
+        raise HTTPException(422, "단어 하나를 입력하세요.")
+    item = to_dict(words[0])
+    current = (_store(request).read("words") or {}).get("entries", [])
+    existing = [entry for entry in current if entry["line"] != body.original_line]
+    key = name_key(item["name"])
+    if any(name_key(entry["name"]) == key for entry in existing):
+        return {"conflict": "이미 등록한 단어입니다. 단어 사전에서 수정하세요."}
+    try:
+        workflow.check_words([*existing, item], {key})
+    except HTTPException as exc:
+        return {"conflict": exc.detail}
+    return {"conflict": ""}
+
+
 @router.post("/dictionary/{kind}/proposals")
 def propose(request: Request, kind: str, body: Proposal):
     fields = KINDS[_kind(kind)][0]
-    pasted = None if body.mode == "delete" else _read(body, fields)
+    pasted = None if body.mode in ("delete", "cells") else _read(body, fields)
     return workflow.propose(_store(request), kind, body, pasted, request.client.host if request.client else "")
 
 
@@ -247,11 +302,18 @@ def batches(request: Request):
     return workflow.batches(_store(request))
 
 
+@router.get("/batches/{batch}/pending")
+def pending_items(request: Request, batch: int):
+    with _store(request).session() as db:
+        return [dict(row) for row in db.execute(
+            "SELECT id,name FROM changes WHERE batch=? AND status='pending' ORDER BY id", (batch,))]
+
+
 @router.get("/changes")
 def changes(request: Request, status: Literal["pending", "history"] = "pending", batch: int | None = None,
             q: str = Query("", max_length=200), offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
-            action: Literal["", "add", "edit", "delete", "warning"] = ""):
-    return workflow.change_list(_store(request), status, batch, q, offset, limit, action)
+            action: Literal["", "add", "edit", "delete", "warning"] = "", kind: Literal["", "terms", "words", "domains"] = ""):
+    return workflow.change_list(_store(request), status, batch, q, offset, limit, action, kind)
 
 
 @router.post("/dictionary/{kind}/inspect")
@@ -419,6 +481,7 @@ class Note(BaseModel):
 
 
 class Advice(BaseModel):
+    source: int | None = None
     system: str = Body("", max_length=200)
     column: str = Body(..., min_length=1, max_length=200)
     table: str = Body("", max_length=500)
@@ -429,6 +492,7 @@ class Advice(BaseModel):
     korean: str = Body("", max_length=200)
     generate: bool = False
     allow_inference: bool = False
+    allow_name: bool = False
 
 
 class FolderNote(BaseModel):
@@ -605,9 +669,25 @@ def search_evidence(request: Request, domain: str = Query(..., min_length=1, max
     return evidence.search(_store(request), domain, q, source, limit=20)
 
 
+@router.get("/updates")
+def updates(request: Request):
+    with _store(request).session() as db:
+        return dict(db.execute("SELECT topic,version FROM updates"))
+
+
 class ColumnInput(Pasted):
+    shared: bool = False
+    label: str = Body("", max_length=300)
+    system: str = Body("", max_length=200)
+    source: int | None = None
+    area: str = Body("", max_length=80)
     samples: bool = False
     table: str = Body("", max_length=200)
+
+
+@router.post("/columns/shape")
+def column_shape(body: Pasted):
+    return _shape(_read(body, columns.FIELDS), columns.FIELDS)
 
 
 @router.post("/columns")
@@ -617,9 +697,96 @@ def map_columns(request: Request, body: ColumnInput):
             rows = columns.from_samples(_store(request), read_rows(body.text), body.table)
         except TableError as exc:
             raise HTTPException(422, str(exc))
-        return {"headers": None, "columns": None, "fields": [], "has_header": True, "header_line": 1, "rows": rows}
-    pasted = _read(body, columns.FIELDS)
-    return {**_shape(pasted, columns.FIELDS), "rows": columns.mapping(_store(request), pasted)}
+        shape = {"headers": None, "columns": None, "fields": [], "has_header": True, "header_line": 1}
+    else:
+        pasted = _read(body, columns.FIELDS)
+        shape = _shape(pasted, columns.FIELDS)
+        rows = columns.mapping(_store(request), pasted)
+    if body.shared:
+        return {**shape, **designs.create(_store(request), body, rows)}
+    return {**shape, "rows": rows}
+
+
+class Filters(BaseModel):
+    q: str = Body("", max_length=200)
+    state: Literal["", "ready", "missing", "ai", "reviewed", "linked", "pending", "approved", "rejected"] = ""
+    system: str = ""
+    table: str = ""
+
+
+class RowVersion(BaseModel):
+    line: int
+    version: int
+
+
+class OriginQuote(BaseModel):
+    source: int
+    passage: int
+    quote: str = Body("", max_length=2000)
+
+
+class RowEdit(RowVersion):
+    target: OriginQuote | None = None
+    inference: Literal["", "AI 표본 추정", "AI 컬럼명 추정"] = ""
+    clear_target: bool = False
+    values: dict[str, str] = Body(default_factory=dict)
+    accept: bool = False
+
+
+class EditRows(BaseModel):
+    edits: list[RowEdit] = Body(..., min_length=1, max_length=200)
+
+
+class DraftInput(RowVersion):
+    allow_inference: bool = False
+    allow_name: bool = False
+    sample: str = Body("", max_length=1000)
+
+
+class Application(BaseModel):
+    author: str = Body(..., max_length=40)
+    note: str = Body("", max_length=120)
+    revision: int
+    lines: list[int] = Body(default_factory=list, max_length=500)
+    filters: Filters | None = None
+    count: int | None = None
+
+
+@router.get("/designs")
+def designs_list(request: Request):
+    return designs.listing(_store(request))
+
+
+@router.get("/designs/{design}")
+def design_page(request: Request, design: int, filters: Filters = Depends(), offset: int = Query(0, ge=0),
+                limit: int = Query(designs.PAGE, ge=1, le=200)):
+    return designs.page(_store(request), design, offset, limit, **filters.model_dump())
+
+
+@router.patch("/designs/{design}")
+def design_edit(request: Request, design: int, body: EditRows):
+    return designs.edit(_store(request), design, body.edits)
+
+
+@router.get("/designs/{design}/targets")
+def design_targets(request: Request, design: int, filters: Filters = Depends()):
+    return designs.targets(_store(request), design, **filters.model_dump())
+
+
+@router.post("/designs/{design}/suggest")
+def design_suggest(request: Request, design: int, body: DraftInput):
+    return designs.suggest(_store(request), design, body, request.app.state.standards_chat())
+
+
+@router.post("/designs/{design}/requests")
+def design_request(request: Request, design: int, body: Application):
+    return designs.requests(_store(request), design, body, request.client.host if request.client else "")
+
+
+@router.get("/designs/{design}/xlsx")
+def design_export(request: Request, design: int):
+    label, sheets = designs.export_rows(_store(request), design)
+    return _download(request, workbook(sheets), f"컬럼설계_{design}_{label[:60]}.xlsx")
 
 
 @router.post("/advice")

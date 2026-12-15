@@ -92,7 +92,7 @@ def catalog(store):
         return [dict(row) for row in db.execute(SOURCE + " WHERE " + IN_FOLDER + " ORDER BY s.id DESC")]
 
 
-def search(store, domain, query, source=None, limit=6):
+def search(store, domain, query, source=None, limit=6, related_to=None):
     tokens = list(dict.fromkeys(t.casefold() for t in re.findall(r"[\w]+", query) if len(t) > 1))[:10]
     if not domain.strip() or (not tokens and (not source or query.strip())):
         return []
@@ -103,8 +103,14 @@ def search(store, domain, query, source=None, limit=6):
     if source:
         condition += " AND s.id=?"
         params.append(source)
+    priority = ""
+    if related_to:
+        priority = """CASE WHEN s.id IN (SELECT second FROM source_links WHERE first=?
+                       UNION ALL SELECT first FROM source_links WHERE second=?) THEN 0
+                       WHEN s.id=? THEN 2 ELSE 1 END,"""
+        params.extend([related_to] * 3)
     with store.session() as db:
         rows = db.execute(f"""SELECT p.id,s.title,s.id AS source,p.location,p.body,{scores} AS score
           FROM sources s JOIN passages p ON p.source=s.id WHERE {condition} AND score>0
-          ORDER BY score DESC,s.id DESC,p.id LIMIT ?""", (*params, limit))
+          ORDER BY {priority} score DESC,s.id DESC,p.id LIMIT ?""", (*params, limit))
         return [dict(row) for row in rows]

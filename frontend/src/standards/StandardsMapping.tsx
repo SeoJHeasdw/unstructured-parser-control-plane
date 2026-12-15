@@ -1,278 +1,264 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, FileSpreadsheet, Sparkles } from 'lucide-react';
-import { Segmented } from '../ui';
+import { Check, FileSpreadsheet, Plus, RefreshCw, Search, Sparkles, X } from 'lucide-react';
+import { Modal } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
-import { downloadXlsx, stamp } from './api';
-import { advice, mapColumns } from './governance';
-import type { Advice, Column, Hit, Mapping, SourceTarget } from './governance';
-import { PasteBox, useDictionary } from './shared';
-import type { ShapeChoice } from './shared';
+import { rememberedName, rememberName, RequestError, savedAt } from './api';
+import type { Column, SourceTarget } from './governance';
+import ColumnInspector from './ColumnInspector';
 import DocumentReader from './DocumentReader';
-import EntryEditor from './EntryEditor';
-import type { Edit } from './EntryEditor';
+import DesignGrid from './DesignGrid';
+import DesignImport from './DesignImport';
+import * as api from './designs';
+import type { Design, Edit, Filter, Page, Row } from './designs';
 import { useSources } from './useSources';
-import { Passages } from './StandardsEvidence';
-import { setupHint, useQueue } from './ai';
+import { setupHint } from './ai';
+import { Transfer } from './Transfer';
 import './standards.css';
+import './designs.css';
 
-type Props = {active: boolean; onNavigate: (route: WorkspaceRoute) => void};
-const PAGE = 80;
+type Props = {active:boolean; onNavigate:(route: WorkspaceRoute)=>void};
 
-function Inspector({row, domain, connected, save, propose, onNavigate, queued, processing, allowInference}: {
-  queued?: Advice | string; processing: boolean; allowInference: boolean;
-  row: Column; domain: string; connected: boolean; save: (item: Column) => void;
-  propose: (item: Column) => void; onNavigate: Props['onNavigate'];
-}) {
-  const [korean, setKorean] = useState(row.name);
-  const [hint, setHint] = useState('');
-  const [result, setResult] = useState<Advice>();
-  const [citation, setCitation] = useState(row.citation ?? '');
-  const [target, setTarget] = useState<SourceTarget | undefined>(row.target);
-  const [reading,setReading] = useState<SourceTarget>();
-  const [error, setError] = useState('');
-  const [generating, setGenerating] = useState(false);
-  const [ai, setAi] = useState(row.basis.startsWith('AI ') ? row.basis.split(' · ')[0] : '');
-  const [description,setDescription] = useState(row.definition ?? '');
-  const [dismissed,setDismissed] = useState<Advice | string>();
-  const ticket = useRef(0);
-  async function search(generate = false) {
-    const id = ++ticket.current;
-    setError(''); setGenerating(generate);
-    if (generate) setDismissed(queued);
-    try {
-      const data = await advice(row, domain, hint, korean, generate, allowInference);
-      if (id === ticket.current) setResult(data);
-    } catch (e) { if (id === ticket.current) setError((e as Error).message); }
-    finally { if (id === ticket.current) setGenerating(false); }
-  }
-  useEffect(() => {
-    setResult(undefined);
-    const timer = window.setTimeout(() => search(), 220);
-    return () => { ticket.current++; window.clearTimeout(timer); };
-  }, [korean, hint]);
-  function cite(hit: Hit, quote?: string) {
-    setTarget({source:hit.source, passage:hit.id, token:row.column, quote}); setCitation(hit.title + ' · ' + hit.location + ' (#' + hit.id + ')' + (quote ? ' “' + quote + '”' : ''));
-  }
-  const pending = queued !== dismissed && !row.reviewed ? queued : undefined;
-  const response = result?.suggestion ? result : typeof pending === 'object' ? pending : undefined;
-  const suggestion = response?.suggestion;
-  const proof = response?.hits.find(h => h.id === suggestion?.id);
-  const infer = allowInference && !!row.sample?.trim();
-  const ready = !!result && (!!result.hits.length || infer);
-  const item = {...row, name:result?.name || korean.trim(), abbr:result?.abbr ?? '', definition:description, basis:(ai ? ai + ' · ' : '') + (result?.basis ?? ''), citation, target, reviewed:true};
-  const valid = !!result && !!korean.trim() && !generating;
-  function changeName(name: string) {setKorean(name); if (!description) setAi('');}
-  return <div className="gov-main gov-inspector">
-    <div className="gov-bar"><h3>{[row.system, row.schema, row.table, row.column].filter(Boolean).join('.')}</h3>
-      <span>{row.datatype}</span>{row.reviewed && <span className="std-code is-ok">검토함</span>}</div>
-    {row.sample && <p className="gov-sample">표본 값　{row.sample}</p>}
-    <div className="gov-form">
-      <label>한글 컬럼명<input value={korean} maxLength={200} disabled={generating} placeholder="확인한 이름을 입력하세요" onChange={e => changeName(e.target.value)}/></label>
-      <label>영문 컬럼명 · 사전 계산<output>{korean.trim() ? result?.abbr || '약어 확인 필요' : '—'}</output></label>
-      <label className="wide">컬럼 정의<textarea rows={2} value={description} maxLength={500}
-        placeholder="업무에서 이 값이 나타내는 의미" onChange={e => setDescription(e.target.value)}/></label>
-    </div>
-    <div className="gov-bar">{result?.candidates.map(c => <button key={c} disabled={generating} className="std-chip" onClick={() => changeName(c)}>{c}</button>)}
-      {korean && result && <span>{ai && ai + ' · '}{result.basis}</span>}</div>
-    {citation && <div className="gov-citation">{citation}
-      {target && <button className="text-button" onClick={() => setReading(target)}>원문 대조</button>} <button className="text-button" onClick={() => {setCitation(''); setTarget(undefined);}}>해제</button></div>}
-    <div className="gov-bar">
-      <button className="button-primary" disabled={!valid} onClick={() => save(item)}><Check size={15}/>검토값 적용</button>
-      <button className="button-secondary" disabled={!valid} onClick={() => propose(item)}>용어 등록 요청</button>
-    </div>
-    <div className="gov-rule"/>
-    <div className="gov-bar">
-      <h3>{domain || '업무'} 근거</h3>
-      {domain && <input className="gov-hint" aria-label="추가 검색어" maxLength={200} value={hint} disabled={generating}
-        onChange={e => setHint(e.target.value)} placeholder="검색어 추가 · 업무명, 관련 단어"/>}
-      <button className="button-secondary" disabled={!connected || generating || processing || !ready} onClick={() => search(true)}>
-        <Sparkles size={15}/>{generating ? '분석 중…' : 'AI 이름 제안'}</button>
-    </div>
-    {!domain && <p>업무 영역을 고르면 원문과 대조할 수 있습니다. <WorkspaceLink className="text-button" to={{page:'evidence'}} onNavigate={onNavigate}>자료 등록하기</WorkspaceLink></p>}
-    {error && <p className="std-error" role="alert">{error}</p>}
-    {typeof pending === 'string' && !error && <p className="std-error">일괄 제안 · {pending}</p>}
-    {suggestion && <div className={'gov-suggestion' + (suggestion.inferred ? ' is-inferred' : '')}>
-      <strong>{suggestion.inferred ? 'AI 표본 추정 · 원문 없음 · 담당자 확인 필요' : 'AI 제안 · 원문 인용'}</strong>
-      <strong>{suggestion.name} · {suggestion.abbr || '약어 확인 필요'}</strong>
-      {suggestion.definition && <p>{suggestion.definition}</p>}
-      <p>{suggestion.reason}</p>
-      {proof && <><blockquote>“{suggestion.quote}”</blockquote>
-        <button className="text-button" onClick={() => setReading({source:proof.source,
-          passage:proof.id,quote:suggestion.quote,token:row.column})}>인용 원문 열기</button></>}
-      <button className="text-button" disabled={!proof && !suggestion.inferred} onClick={() => {
-        setKorean(suggestion.name); setAi(suggestion.inferred ? 'AI 표본 추정' : 'AI 제안');
-        if (suggestion.definition) setDescription(suggestion.definition);
-        if (proof) cite(proof,suggestion.quote);
-        else {setCitation('');setTarget(undefined);}
-        setDismissed(queued);
-        setResult(prev => prev && {...prev,suggestion:null});
-      }}>{suggestion.inferred ? '추정값을 입력란에 넣기' : '이 이름과 근거 선택'}</button>
-    </div>}
-    {reading && <DocumentReader target={reading} close={() => setReading(undefined)}/>}
-    {domain && result && (result.hits.length ? <Passages items={result.hits} select={cite} chosen={target?.passage} token={row.column}/> :
-      <p className="std-none">일치하는 근거가 없습니다. 관련 업무명을 검색어에 넣어 보세요.</p>)}
-  </div>;
-}
-
-export default function StandardsMapping({active, onNavigate}: Props) {
+export default function StandardsMapping({active,onNavigate}:Props) {
   const catalog = useSources(active);
-  const dictionary = useDictionary(active);
-  const [input, setInput] = useState<'columns'|'samples'>('columns');
-  const [table, setTable] = useState('');
-  const samples = input === 'samples';
-  const [text, setText] = useState('');
-  const [result, setResult] = useState<Mapping>();
-  const [domain, setDomain] = useState('');
-  const [index, setIndex] = useState(0);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  const [edit, setEdit] = useState<Edit>();
-  const [open, setOpen] = useState(true);
-  const [revision, setRevision] = useState(0);
-  const [page, setPage] = useState(0);
-  const [missingOnly,setMissingOnly] = useState(false);
-  const [allowInference,setAllowInference] = useState(false);
-  const selected = result?.rows[index];
-  const rows = result?.rows ?? [];
-  const missing = rows.flatMap((r,i) => r.name && r.abbr ? [] : [i]);
-  const visible = missingOnly ? missing : rows.map((_,i) => i);
-  const pageIndices = visible.slice(page*PAGE,(page+1)*PAGE);
-  function filterMissing(only: boolean) {
-    const first = only && !missing.includes(index) ? missing[0] : index;
-    setMissingOnly(only);setIndex(first);setPage(Math.floor((only ? missing.indexOf(first) : first)/PAGE));
+  const [sheets,setSheets] = useState<Design[]>([]);
+  const [data,setData] = useState<Page>();
+  const [samples,setSamples] = useState<Record<number,string>>({});
+  const [importing,setImporting] = useState(false);
+  const [filter,setFilter] = useState<Filter>(api.emptyFilter);
+  const [page,setPage] = useState(0);
+  const [refresh,setRefresh] = useState(0);
+  const [selection,setSelection] = useState<number[]>([]);
+  const [loading,setLoading] = useState(false), [busy,setBusy] = useState(false);
+  const [cell,setCell] = useState(false);
+  const [message,setMessage] = useState(''), [error,setError] = useState('');
+  const [batch,setBatch] = useState<number>();
+  const [detail,setDetail] = useState<Row>();
+  const [reading,setReading] = useState<SourceTarget>();
+  const [by,setBy] = useState(rememberedName), [note,setNote] = useState('');
+  const [request,setRequest] = useState<'selected'|'filtered'>();
+  const [allow,setAllow] = useState(false);
+  const [progress,setProgress] = useState<{done:number;total:number}>();
+  const [stale,setStale] = useState(false);
+  const stop = useRef(false);
+  const sheet=data?.design, id=sheet?.id;
+  const locked = busy || !!progress || cell || loading;
+  const current = useRef({sheet,locked,detail,request,importing,selection});
+  current.current = {sheet,locked,detail,request,importing,selection};
+  const selected = (data?.rows ?? []).filter(r=>selection.includes(r.line));
+  const drafts = selected.filter(r=>r.draft);
+  const ready = selected.filter(api.canSubmit);
+  const hasSamples = Object.keys(samples).length > 0;
+  const [wanted,setWanted] = useState<number>();
+  const serial = useRef(0);
+  useEffect(()=>{
+    if (!active) return;
+    let live=true, running=false;
+    async function poll() {
+      if (running || document.hidden) return;
+      running=true;
+      try {
+        const list=await api.list();
+        if (!live || !Array.isArray(list)) return;
+        setSheets(list);
+        const now=current.current;
+        const next=list.find(d=>d.id===now.sheet?.id);
+        if (next && now.sheet && next.revision > now.sheet.revision) {
+          if (now.locked || now.detail || now.request || now.importing || now.selection.length) setStale(true);
+          else setRefresh(n=>n+1);
+        }
+      } catch(e) {if(live)setError((e as Error).message);}
+      finally {running=false;}
+    }
+    poll();
+    const timer=window.setInterval(poll,10000);
+    document.addEventListener('visibilitychange',poll);
+    return ()=>{live=false;stop.current=true;window.clearInterval(timer);document.removeEventListener('visibilitychange',poll);};
+  },[active]);
+  useEffect(()=>{
+    if (!wanted || !active) return;
+    const key=++serial.current;
+    setLoading(true);
+    const timer=window.setTimeout(()=>{
+      api.load(wanted,filter,page).then(result=>{
+        if (key!==serial.current) return;
+        if (page && !result.rows.length) {setPage(0);return;}
+        setData(result);setStale(false);setSelection([]);
+      },e=>{if(key===serial.current)setError(e.message);}).finally(()=>{if(key===serial.current)setLoading(false);});
+    },filter.q ? 180 : 0);
+    return ()=>{serial.current++;window.clearTimeout(timer);};
+  },[active,wanted,filter,page,refresh]);
+  function clear() { setMessage('');setError('');setBatch(undefined); }
+  function reset() {
+    clear();setPage(0);setSelection([]);setFilter(api.emptyFilter);setDetail(undefined);
+    setStale(false);setAllow(false);setImporting(false);setSamples({});
   }
-  function move(next: number) {setPage(next);setIndex(visible[next*PAGE]);}
-  const current = domain || (catalog.domains.length === 1 ? catalog.domains[0] : '');
-  const ai = useQueue<Advice>(JSON.stringify([revision,current]),active);
-  const processing = !!ai.progress;
-  const unfinished = missing.filter(i => !rows[i].reviewed);
-  const eligible = unfinished.filter(i => current || (allowInference && rows[i].sample?.trim()));
-  const remaining = eligible.filter(i => !ai.items[i] || typeof ai.items[i] === 'string');
-  const failures = unfinished.filter(i => typeof ai.items[i] === 'string').length;
-  const proposals = unfinished.filter(i => typeof ai.items[i] === 'object').length;
-  function batch() {
-    ai.run(remaining,1,async ([i]) => {
-      const row = rows[i];
-      return {[i]:await advice(row,current,'',row.name,true,allowInference)};
-    });
+  function switchTo(next:number) {
+    if(next===id && !importing) return;
+    reset();setData(undefined);setWanted(next || undefined);setRefresh(n=>n+1);
   }
-  useEffect(() => {
-    if (!domain && catalog.domains.length === 1) setDomain(catalog.domains[0]);
-  }, [catalog.domains, domain]);
-
-  async function load(shape?: ShapeChoice) {
-    if (processing) return;
-    if (rows.some(r => r.reviewed) && !window.confirm('다시 계산하면 검토값이 초기화됩니다. 계속할까요?')) return;
-    setBusy(true); setError(''); setMessage('');
+  function created(result:Page,values:Record<number,string>) {
+    reset();setData(result);setSamples(values);setWanted(result.design.id);
+    setSheets(prev=>[result.design,...prev.filter(d=>d.id!==result.design.id)]);
+  }
+  function reload() {setRefresh(n=>n+1);}
+  function change(patch:Partial<Filter>) {setPage(0);setSelection([]);setFilter({...filter,...patch});}
+  async function save(edits:Edit[]) {
+    if (!id || busy) return false;
+    clear();setBusy(true);
     try {
-      const data = await mapColumns({text, samples, table, ...shape});
-      setResult(data); setAllowInference(false); setMissingOnly(false); setIndex(0); setPage(0); setRevision(v => v + 1);
-      if (!data.rows.length) setError('원천 컬럼을 읽지 못했습니다. 열을 확인해 주세요.');
-      else setOpen(false);
-    } catch (e) { setError((e as Error).message); }
+      await api.save(id,edits);
+      setDetail(undefined);reload();
+      return true;
+    } catch(e) {setError((e as Error).message);return false;}
     finally {setBusy(false);}
   }
-  async function download() {
+  function applyInspector(item:Column) {
+    if (!detail) return;
+    save([{line:detail.line,version:detail.version,values:{name:item.name,abbr:item.name===detail.name ? detail.abbr : item.abbr,definition:item.definition ?? ''},
+      target:item.target,clear_target:!item.target,inference:item.basis.match(/^AI (표본|컬럼명) 추정/)?.[0]}]);
+  }
+  function accept(rows:Row[]) {
+    save(rows.map(r=>({line:r.line,version:r.version,accept:true})));
+  }
+  async function submit() {
+    if (!sheet || !data || busy) return;
+    setBusy(true);clear();
     try {
-      await downloadXlsx('컬럼설계_' + stamp() + '.xlsx', [{name:'컬럼 설계',
-        headers:['업무 영역','원천 시스템','원천 스키마','원천 테이블','원천 컬럼','자료형','기존 한글명','한글 컬럼명','영문 컬럼명','산출 기준','업무 근거','검토','컬럼 정의'],
-        rows:rows.map(r => [current,r.system ?? "",r.schema,r.table,r.column,r.datatype,r.korean,r.name,r.abbr,r.basis,r.citation ?? '',r.reviewed ? '검토함' : '후보',r.definition ?? ''])}]);
-    } catch (e) { setError((e as Error).message); }
+      const scope=request==='selected' ? {lines:ready.map(r=>r.line)} : {filters:filter,count:data.ready};
+      const result=await api.apply(sheet.id,sheet.revision,by,note,scope);
+      rememberName(by);setBatch(result.batch);setNote('');setRequest(undefined);
+      setMessage('용어 '+result.count.toLocaleString()+'건을 신청했습니다.');reload();
+    } catch(e) {setError((e as Error).message);}
+    finally {setBusy(false);}
   }
-  function apply(item: Column) {
-    setResult(prev => prev && {...prev,rows:prev.rows.map((r,i) => i === index ? item : r)});
-    if (missingOnly && item.name && item.abbr) {
-      if (missing.length === 1) filterMissing(false);
-      else {
-        const next = missing.filter(i => i !== index);
-        const offset = Math.min(next.length-1,missing.indexOf(index));
-        setIndex(next[offset]);setPage(Math.floor(offset/PAGE));
+  async function generate() {
+    if (!sheet || busy) return;
+    stop.current=false;clear();setBusy(true);
+    try {
+      const targets=(await api.targets(sheet.id,filter)).filter(row=>(!selection.length || selection.includes(row.line))
+        && (sheet.area || allow));
+      if (!targets.length) {setMessage('선택한 범위에서 AI로 보완할 미검토 행이 없습니다.');return;}
+      let done=0,failed=0,first='',index=0;
+      setProgress({done,total:targets.length});
+      async function worker() {
+        while (!stop.current && index<targets.length) {
+          const target=targets[index++];
+          try {await api.suggest(sheet!.id,target,samples[target.line] || '',allow);}
+          catch(e) {
+            failed++;
+            first ||= target.line+'행 · '+(e as Error).message;
+            if (!(e instanceof RequestError) || e.status!==422) stop.current=true;
+          }
+          setProgress({done:++done,total:targets.length});
+        }
       }
-    }
-    setMessage(item.column + ' 검토값을 적용했습니다. Excel로 내려받아 보관하세요.');
+      await Promise.all([worker(),worker()]);
+      setMessage((stop.current?'중지 · ':'')+'AI 초안 '+(done-failed)+'건 · 제안 실패 '+failed+'건'+(first?' · '+first:''));
+      reload();
+    } catch(e) {setError((e as Error).message);}
+    finally {setProgress(undefined);setBusy(false);}
   }
-  return <div className="std-page">
-    {(error || catalog.error || dictionary.error) && <p role="alert" className="std-error">{error || catalog.error || dictionary.error}</p>}
-    {message && <p className="gov-success" role="status">{message}</p>}
-    <section className="panel gov-panel">
-      <div className="gov-bar">
-        <h2>원천 컬럼 {result && <small>{rows.length.toLocaleString()}개</small>}</h2>
-        <label className="std-select">업무 영역<select value={current} onChange={e => {
-          if (rows.some(r => r.reviewed) && !window.confirm('영역을 바꾸면 이 표의 검토값과 근거가 초기화됩니다. 계속할까요?')) return;
-          setDomain(e.target.value); setMessage(''); if (result && rows.some(r => r.reviewed)) {setResult(undefined);setOpen(true);}
-        }} disabled={busy || processing || !catalog.domains.length}>
-          {catalog.domains.length > 1 && <option value="">업무 영역 선택</option>}
-          {!catalog.domains.length && <option value="">등록한 자료 없음</option>}
-          {catalog.domains.map(d => <option key={d} value={d}>{d}</option>)}</select></label>
+  const pages=Math.max(1,Math.ceil((data?.matched ?? 0)/api.pageSize));
+  const count=request==='selected'?ready.length:(data?.ready ?? 0);
+  return <div className="std-page design-page">
+    <div className="gov-bar design-top">
+      <h2>공유 작업표</h2>
+      <select aria-label="공유 작업표" value={importing?'':wanted ?? ''} disabled={locked || !!request || !!detail}
+        onChange={e=>switchTo(Number(e.target.value))}>
+        <option value="">{sheets.length?'작업표 선택 · '+sheets.length+'개':'새 작업표'}</option>
+        {sheets.map(d=><option key={d.id} value={d.id}>#{d.id} {d.label} · {d.total.toLocaleString()}행 · {savedAt(d.created)}</option>)}
+      </select>
+      {sheet && !importing && <span>{sheet.area || '사전만 사용'} · {sheet.total.toLocaleString()}행</span>}
+      <span className="std-spacer"/>
+      <span className="design-sync">10초마다 변경 확인</span>
+      {sheet && !importing && <><a className="button-secondary" href={api.excel(sheet.id)}><FileSpreadsheet size={15}/>Excel 내려받기</a>
+        <button className="button-secondary" disabled={locked} onClick={()=>{clear();setImporting(true);}}><Plus size={15}/>새 작업표</button></>}
+    </div>
+    {(error || catalog.error) && !request && !detail && <p className="std-error" role="alert">{error || catalog.error}</p>}
+    {message && <div className="gov-success" role="status">{message}
+      {batch && <WorkspaceLink className="text-button" to={{page:'candidates',batch}} onNavigate={onNavigate}>신청 #{batch} 보기</WorkspaceLink>}
+      <button className="button-quiet" aria-label="알림 닫기" onClick={clear}><X size={15}/></button></div>}
+    {stale && <div className="std-note is-warn">팀원이 이 작업표를 변경했습니다. <button className="text-button" disabled={locked} onClick={reload}>최신 값 불러오기</button></div>}
+    {!data && !wanted && sheets.length>0 && <section className="design-recent" aria-label="최근 작업표">
+      <strong>최근 작업표</strong>
+      {sheets.slice(0,3).map(d=><button key={d.id} onClick={()=>switchTo(d.id)} title={d.label}>
+        <FileSpreadsheet size={15}/><b>{d.label}</b><span>{d.total.toLocaleString()}행 · {savedAt(d.created).slice(5)}</span>
+      </button>)}
+    </section>}
+    {(!data || importing) && (wanted && !importing ? <p role="status">{loading?'작업표 읽는 중…':'작업표를 열지 못했습니다.'}</p> :
+      <DesignImport sources={catalog.sources} domains={catalog.domains} done={created} cancel={id?()=>setImporting(false):undefined}/>)}
+    {data && sheet && !importing && <section className="panel design-sheet">
+      <div className="design-filters">
+        <label className="search-box"><Search size={16}/><input type="search" aria-label="컬럼 검색" value={filter.q}
+          disabled={cell || busy} maxLength={200} placeholder="테이블, 컬럼, 용어, 설명 검색" onChange={e=>change({q:e.target.value})}/></label>
+        <select aria-label="원천 시스템 필터" disabled={cell || busy} value={filter.system} onChange={e=>change({system:e.target.value})}>
+          <option value="">전체 시스템</option>
+          {Object.entries(data.systems).map(([key,n])=><option value={key} key={key}>{key} · {n.toLocaleString()}</option>)}
+        </select>
+        <select aria-label="처리 상태" disabled={cell || busy} value={filter.state} onChange={e=>change({state:e.target.value})}>
+          <option value="">모든 상태</option>
+          {Object.entries(api.states).map(([key,label])=><option key={key} value={key}>{label} · {(data.counts[key as Row['state']] ?? 0).toLocaleString()}</option>)}
+        </select>
+        <button className="button-quiet" aria-label="작업표 새로고침" disabled={locked} onClick={()=>{clear();reload();}}><RefreshCw size={15}/></button>
         <span className="std-spacer"/>
-        {result && <><button className="button-secondary" onClick={() => setOpen(!open)}>{open ? '입력 접기' : '입력과 열 설정'}</button>
-          <button className="button-secondary" disabled={!rows.length || busy} onClick={download}><FileSpreadsheet size={15}/>Excel 내려받기</button></>}
+        {drafts.length>0 && <button className="button-secondary" disabled={locked} onClick={()=>accept(drafts)}><Check size={15}/>초안 {drafts.length}건 적용</button>}
+        <button className="button-secondary" disabled={locked || !catalog.connected || (!sheet.area && !allow)}
+          title={!catalog.connected ? setupHint : '미검토 행 중 용어, 약어 또는 설명이 비어 있는 행만 처리합니다.'} onClick={generate}>
+          <Sparkles size={15}/>{selection.length?'선택 행':'검색 결과'} AI 제안</button>
+        <button className="button-primary" disabled={locked || stale || (selection.length?(!ready.length || !!drafts.length):!data.ready)}
+          onClick={()=>{clear();setRequest(selection.length?'selected':'filtered');}}>
+          {selection.length?'선택 '+ready.length+'건':'신청 가능 '+data.ready.toLocaleString()+'건'} 용어 신청</button>
       </div>
-      <div hidden={!open}>
-        <div className="gov-bar">
-          <Segmented value={input} label="입력 형식" options={[{id:'columns',label:'컬럼 목록'},{id:'samples',label:'조회 결과 행'}]}
-            onChange={next => {
-              if (busy || processing || next === input || (rows.some(r => r.reviewed) && !window.confirm('입력 형식을 바꾸면 검토값이 초기화됩니다. 계속할까요?'))) return;
-              setInput(next); setResult(undefined); setMessage(''); setError('');
-            }}/>
-          {samples && <label className="std-field">테이블명<input maxLength={200} disabled={processing} value={table}
-            onChange={e => {setTable(e.target.value); setResult(undefined);}} placeholder="선택 사항"/></label>}
-        </div>
-        <p className="gov-intro">{samples ? '첫 행에 컬럼명이 있는 조회 결과를 넣으세요. 처음 100행에서 서로 다른 표본 값을 열마다 최대 5개씩 모읍니다.' :
-          '원천 컬럼명 한 열만 있어도 시작할 수 있습니다. 테이블명, 자료형, 표본 값이 있으면 함께 넣으세요.'}</p>
-        <PasteBox label="원천 목록" value={text} onChange={v => {setText(v); setResult(undefined); setMessage('');}} placeholder={samples ? 'CUST_NO\tAMT\n1001\t2500' : '시스템\t테이블명\t컬럼명\t표본값\nSHOP\tORDERS\tCUST_NO\t1001, 1002'}
-          materials={catalog.sources.filter(s => s.domain === current && ['xlsx','xlsm','csv','tsv'].includes(s.format))}
-          start="file" shape={result} onShape={load} disabled={busy || processing}/>
-        <div className="gov-bar">
-          <button className="button-primary" disabled={!text.trim() || busy || processing} onClick={() => load()}>{busy ? '읽는 중…' : '사전으로 이름 찾기'}</button>
-          <span>사전으로 찾은 후 AI로 이름과 정의를 제안받을 수 있습니다. 표본 열은 결과 파일에 포함하지 않습니다.</span>
-        </div>
+      <div className="design-info">
+        <strong>{loading?'조회 중…':data.matched.toLocaleString()+'행'}</strong>
+        {cell ? 'Enter 저장 · Tab 다음 칸 · Esc 취소' : '두 번 클릭 또는 F2로 편집 · Excel 범위 붙여넣기 · 원천 컬럼을 눌러 근거 확인'}
+        <span className="std-spacer"/>
+        {!catalog.connected ? <span>{setupHint}</span> :
+          <label><input type="checkbox" disabled={locked} checked={allow} onChange={e=>setAllow(e.target.checked)}/>
+            원문이 없으면 {hasSamples?'컬럼명·표본 추정 허용':'컬럼명 추정 허용'}</label>}
       </div>
-      {selected && <div className="gov-ai">
-        <div className="gov-bar">
-          <strong><Sparkles size={16}/>AI 한글명·정의</strong>
-          {rows.some(r => r.sample?.trim()) && <label><input type="checkbox" checked={allowInference} disabled={processing}
-            onChange={e => setAllowInference(e.target.checked)}/>원문이 없으면 표본 추정 허용</label>}
-          <span className="std-spacer"/>
-          {processing ? <><span role="status">{ai.progress}</span><button className="button-secondary" onClick={ai.stop}>중지</button></> :
-            <button className="button-secondary" disabled={!catalog.connected || !remaining.length || busy} onClick={batch}>
-              미완성 {remaining.length}건 AI 일괄 제안</button>}
-        </div>
-        <small>{!catalog.connected ? setupHint : 'AI 실행 시 컬럼 정보와 표본 값, 검색된 근거를 한 건씩 보냅니다. 일괄 제안은 검토한 행을 건너뜁니다.'}</small>
-        {(!!proposals || !!failures) && <div role="status">검토할 제안 {proposals}건 · 제안 실패 {failures}건 · 컬럼을 눌러 확인하세요.</div>}
-      </div>}
-      {selected && <div className="gov-layout is-mapping">
-        <aside className="gov-index" aria-label="컬럼 목록">
-          <div className="gov-bar">
-            <button className={'std-chip' + (!missingOnly ? ' is-on' : '')} aria-pressed={!missingOnly} onClick={() => filterMissing(false)}>전체 {rows.length}</button>
-            <button className={'std-chip' + (missingOnly ? ' is-on' : '')} aria-pressed={missingOnly} disabled={!missing.length}
-              onClick={() => filterMissing(true)}>이름 미완성 {missing.length}</button>
-          </div>
-          <div className="gov-bar">검토 {rows.filter(r => r.reviewed).length} / {rows.length}
-            {visible.length > PAGE && <><button className="text-button" disabled={!page} onClick={() => move(page-1)}>이전</button>
-              <button className="text-button" disabled={(page+1)*PAGE >= visible.length} onClick={() => move(page+1)}>다음</button></>}
-          </div>
-          {pageIndices.map(i => {
-            const r = rows[i], draft = ai.items[i];
-            return <button key={r.line} aria-pressed={r === selected} onClick={() => {setIndex(i);setMessage('');}}>
-            <small>{r.line}{samples ? '열' : '행'} · {[r.system,r.table].filter(Boolean).join('.') || r.schema || r.datatype}</small>
-            <strong>{r.column}{r.reviewed && <Check aria-label="검토함" size={15}/>}</strong>
-            <span>{r.name || '직접 확인'}{r.abbr && ' · ' + r.abbr}</span>
-            {!r.reviewed && draft && <small className="gov-ai-result">{typeof draft === 'string' ? '제안 실패 · 직접 확인' :
-              (draft.suggestion?.inferred ? 'AI 추정 · ' : 'AI 제안 · ') + draft.suggestion?.name}</small>}
-          </button>;})}
-        </aside>
-        <Inspector key={revision + '-' + current + '-' + index + '-' + selected.column} row={selected} domain={current} connected={catalog.connected}
-          queued={ai.items[index]} processing={processing} allowInference={allowInference}
-          onNavigate={onNavigate} save={apply} propose={item => setEdit({mode:'add',base:dictionary.state?.terms?.fingerprint ?? null,
-            entry:{line:1,name:item.name,abbr:item.abbr,description:item.definition,
-              sources:[{system:item.system || '',table:item.table || '',column:item.column}]},label:(item.column + ' · ' + (item.citation || item.basis)).slice(0,120)})}/>
-      </div>}
-    </section>
-    {edit && <EntryEditor kind="terms" edit={edit} close={() => setEdit(undefined)} done={r => {
-      setEdit(undefined); setMessage('용어 후보를 보냈습니다. 승인 관리에서 요청 #' + r.batch + '을 확인하세요.');
-    }}/>}
+      {progress && <div className="design-progress"><Transfer value={{stage:progress.done+' / '+progress.total+'건 처리',percent:Math.floor(progress.done*100/progress.total)}}/>
+        <button className="button-secondary" onClick={()=>{stop.current=true;}}>중지</button></div>}
+      {data.rows.length ? <DesignGrid key={[sheet.id,page,filter.q,filter.state,filter.system].join('|')} rows={data.rows} selected={selection}
+        select={setSelection} disabled={loading || busy} editing={setCell} save={save} error={setError} detail={row=>{clear();setDetail(row);}}/> :
+        <p className="std-none">조건에 맞는 컬럼이 없습니다. <button className="text-button" onClick={()=>change(api.emptyFilter)}>필터 지우기</button></p>}
+      <div className="design-footer">
+        {selection.length ? <button className="text-button" disabled={locked} onClick={()=>setSelection([])}>{selection.length}행 선택 해제</button> :
+          <span>페이지당 {api.pageSize}행</span>}
+        {(['missing','ai','pending','rejected'] as const).map(key=>!!data.counts[key] && <button className="text-button" key={key} disabled={locked}
+          onClick={()=>change({state:filter.state===key?'':key})}>{api.states[key]} {data.counts[key]?.toLocaleString()}</button>)}
+        <span className="std-spacer"/>
+        <button className="button-secondary" disabled={locked || !page} onClick={()=>setPage(page-1)}>이전</button>
+        <form key={page} onSubmit={e=>{e.preventDefault();const value=Number(new FormData(e.currentTarget).get('page'));if(value>=1 && value<=pages)setPage(value-1);}}>
+          <input name="page" aria-label="페이지 이동" type="number" required min={1} max={pages} disabled={locked} defaultValue={page+1}/> / {pages.toLocaleString()}</form>
+        <button className="button-secondary" disabled={locked || page+1>=pages} onClick={()=>setPage(page+1)}>다음</button>
+      </div>
+    </section>}
+    {active && request && sheet && <Modal open title="용어 일괄 신청" onClose={()=>{if(!busy)setRequest(undefined);}}
+      footer={<div className="std-dialog-foot"><button className="button-quiet" disabled={busy} onClick={()=>setRequest(undefined)}>취소</button>
+        <button className="button-primary" disabled={busy || !by.trim() || stale} onClick={submit}>{count.toLocaleString()}행 신청하기</button></div>}>
+      <div className="gov-form"><p className="wide">{sheet.label} · {request==='filtered'?'다른 페이지를 포함한 검색 결과 중 신청 가능':'직접 선택한'} {count.toLocaleString()}행입니다.
+        같은 용어·약어·도메인의 원천을 묶어 거버넌스팀에 보냅니다. 기존 용어의 원천과 설명이 바뀔 수 있습니다.</p>
+        <label className="wide">요청자<input maxLength={40} value={by} onChange={e=>setBy(e.target.value)}/></label>
+        <label className="wide">신청 사유<input maxLength={120} value={note} onChange={e=>setNote(e.target.value)}/></label>
+        {(error || stale) && <p className="std-error wide" role="alert">{error || '작업표가 변경됐습니다. 닫고 최신 값을 확인하세요.'}</p>}</div>
+    </Modal>}
+    {active && detail && sheet && <Modal open size="lg" title={detail.column+' · '+api.states[detail.state]} onClose={()=>{if(!busy)setDetail(undefined);}}>
+      {error && <p className="std-error" role="alert">{error}</p>}
+      {detail.note && <p className="std-note">검토 의견 · {detail.note}</p>}
+      {detail.draft ? <div className={'gov-suggestion'+(detail.draft.target?'':' is-inferred')}>
+        <strong>{detail.draft.basis}{!detail.draft.target && ' · 원문 없음 · 담당자 확인 필요'} · {detail.draft.name} / {detail.draft.abbr || '약어 확인 필요'}</strong>
+        <p>{detail.draft.definition}</p><p>{detail.draft.reason}</p>
+        <p>기존 값 · {detail.name} {detail.abbr} {detail.definition}</p>
+        {detail.draft.target && <button className="text-button" onClick={()=>setReading(detail.draft?.target)}>{detail.draft.citation} · 원문 열기</button>}
+        <div className="gov-bar"><button className="button-primary" disabled={busy} onClick={()=>accept([detail])}>초안 적용</button>
+          <button className="button-secondary" disabled={busy} onClick={()=>save([{line:detail.line,version:detail.version,values:{name:detail.name}}])}>기존 값 유지</button></div>
+      </div> : api.locked(detail) ? <div><h3>{detail.name} · {detail.abbr}</h3><p>{detail.definition}</p><p>{detail.citation}</p>
+        <WorkspaceLink className="text-button" to={detail.state==='pending'?{page:'candidates',batch:detail.batch}:{page:'changes'}} onNavigate={route=>{setDetail(undefined);onNavigate(route);}}>신청 내역 보기</WorkspaceLink></div> :
+        <ColumnInspector row={{...detail,source:sheet.source,sample:samples[detail.line] ?? ''}} domain={sheet.area} connected={catalog.connected}
+          processing={busy} allowInference={allow} onNavigate={route=>{setDetail(undefined);onNavigate(route);}} save={applyInspector}/>}
+    </Modal>}
+    {active && reading && <DocumentReader target={reading} close={()=>setReading(undefined)}/>}
   </div>;
 }

@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import DocumentReader from './DocumentReader';
 import { Modal } from '../ui';
 import './catalog.css';
-import { sourcePathText, rememberName, rememberedName, toTsv } from './api';
+import { json, send, sourcePathText, rememberName, rememberedName, toTsv } from './api';
 import { CompositionFields, OriginFields } from './TermControls';
 import type { Entry, Kind, Origin } from './api';
 import { actions, definition, kinds, propose } from './governance';
@@ -37,6 +37,20 @@ export default function EntryEditor({ kind, edit, close, done }: {
   const [reason, setReason] = useState(edit.label ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [conflict,setConflict] = useState('');
+  const wordText = kind === 'words' && edit.mode !== 'delete' && values.name.trim()
+    ? toTsv([['단어','약어','영문명','이음동의어','금칙어'],[values.name,values.abbr,values.english,values.synonyms,values.forbidden]]) : '';
+  const original = edit.mode === 'edit' ? edit.entry?.line : undefined;
+  useEffect(() => {
+    let live = true;
+    setConflict('');
+    if (!wordText) return;
+    const timer=window.setTimeout(()=>{
+      send<{conflict:string}>('/api/standards/dictionary/words/check',json('POST',{text:wordText,original_line:original}))
+        .then(result=>{if(live)setConflict(result.conflict || '');},()=>{});
+    },300);
+    return ()=>{live=false; window.clearTimeout(timer);};
+  },[wordText,original]);
   const remove = edit.mode === 'delete';
   const changed = fields.filter(k => k === 'sources' ?
     origins.map(sourcePathText).filter(Boolean).join() !== initial.origins.map(sourcePathText).filter(Boolean).join() :
@@ -93,11 +107,11 @@ export default function EntryEditor({ kind, edit, close, done }: {
       <button className="button-primary gov-danger" onClick={close}>작성 내용 버리기</button></div>}>
     <p className="std-note is-warn" role="alert">‘{values.name || kinds[kind]}’ 요청을 아직 보내지 않았습니다. 닫으면 입력한 값과 요청 사유가 사라집니다.</p></Modal>;
   const footer = <div className="std-dialog-foot">
-      {error ? <div className="std-error" role="alert"><CircleAlert size={16}/>{error}</div> :
+      {error || conflict ? <div className="std-error" role="alert"><CircleAlert size={16}/>{error || conflict}</div> :
         <span role="status" className={'std-dialog-status'+(originError ? ' is-invalid' : '')}>
           {originError && <CircleAlert size={15}/>}{busy ? '검토를 요청하고 있습니다…' : hint || (remove ? '승인 시 사전에서 삭제됩니다.' : '승인 후 사전에 반영됩니다.')}</span>}
       <span className="std-spacer" /><button className="button-quiet" onClick={cancel} disabled={busy}>취소</button>
-      <button className={'button-primary'+(remove ? ' gov-danger' : '')} disabled={generating || busy || !!hint}
+      <button className={'button-primary'+(remove ? ' gov-danger' : '')} disabled={generating || busy || !!hint || !!conflict}
         onClick={submit}>{kind === 'terms' && edit.mode === 'add' ? '용어 신청하기' : actions[edit.mode] + ' 요청'}</button></div>;
   const hints:Partial<Record<Field,string>> = {
     name:kind === 'terms' ? '예) 고객 번호' : kind === 'domains' ? '예) 명, 코드, 일시' : '예) 고객',

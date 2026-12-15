@@ -1,3 +1,5 @@
+import { Transfer } from './Transfer';
+import type { Progress } from './api';
 import { useEffect, useState } from 'react';
 import RelationExplorer from './RelationExplorer';
 import LibraryTree from './LibraryTree';
@@ -42,6 +44,7 @@ function Register({ domains, initial, path, places, close, done }: {path: string
   const [extension,setExtension] = useState('.txt');
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
+  const [transfer,setTransfer] = useState<Progress>();
   const [progress, setProgress] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const busy = !!progress;
@@ -55,20 +58,20 @@ function Register({ domains, initial, path, places, close, done }: {path: string
       setProgress((index + 1) + ' / ' + items.length + ' 읽는 중');
       try {
         const relative = file?.webkitRelativePath?.split('/').slice(0,-1).join('/');
-        const result = file ? await upload(domain.trim(), file, [folder.trim(),relative].filter(Boolean).join('/')) : await note(domain.trim(), title.trim().replace(/\.(txt|md)$/i,'')+extension, text, folder.trim());
+        const result = file ? await upload(domain.trim(), file, [folder.trim(),relative].filter(Boolean).join('/'),setTransfer) : await note(domain.trim(), title.trim().replace(/\.(txt|md)$/i,'')+extension, text, folder.trim());
         if (result.duplicate) duplicates++;
         empty += result.empty;
         if (result.error) unread.push((file?.name ?? title) + ' · 원본은 저장, 글자는 못 읽음: ' + result.error);
       } catch (e) { failed.push((file?.name ?? title) + ' · ' + (e as Error).message); }
     }
-    setProgress('');
+    setProgress(''); setTransfer(undefined);
     const success = items.length - failed.length;
     const report = (success - duplicates) + '건 저장 · 같은 파일 ' + duplicates + '건 건너뜀' + (empty ? ' · 글자가 없는 쪽 또는 구간 ' + empty + '곳은 원본만 보관' : '');
     if (failed.length || unread.length) setErrors([report, ...failed, ...unread]);
     else done(domain.trim(), folder.trim(), report);
   }
   return <Modal open submitOnEnter title="파일 올리기" subtitle="기준 폴더의 업무자료/영역/폴더에 파일로 저장합니다. 접속 가능한 팀원 모두가 원본을 내려받을 수 있으니 숨긴 시트 등 공유할 수 없는 내용은 먼저 제거하세요." onClose={() => !busy && close()}
-    footer={<div className="std-dialog-foot"><span role="status">{progress}</span><span className="std-spacer"/>
+    footer={<div className="std-dialog-foot"><span role="status">{progress}</span><Transfer value={transfer}/><span className="std-spacer"/>
       <button className="button-quiet" disabled={busy} onClick={close}>닫기</button>
       <button className="button-primary" onClick={submit} disabled={busy || !domain.trim() || (mode !== 'note' ? !files.length : !title.trim() || !text.trim())}>올리기</button></div>}>
     <fieldset className="gov-form" disabled={busy}>
@@ -148,6 +151,7 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
   const [marked,setMarked] = useState<number[]>([]);
   const [anchor,setAnchor] = useState<number>();
   const [clip,setClip] = useState<{mode:'copy'|'cut'; ids: number[]} | {mode:'cut'; folder: FolderRef}>();
+  const [transfer,setTransfer] = useState<Progress>();
   const [uploading,setUploading] = useState(false);
   const [error,setError] = useState('');
   const [message,setMessage] = useState('');
@@ -226,7 +230,7 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
         const spot = route(dir);
         try {
           if (!spot.domain) throw new Error('업무 영역(폴더) 안에 놓아 주세요.');
-          const result = await upload(spot.domain, file, spot.path);
+          const result = await upload(spot.domain, file, spot.path, setTransfer);
           if (result.duplicate) duplicates++;
         } catch (e) {failed.push(file.name + ' · ' + (e as Error).message);}
       }
@@ -237,7 +241,7 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
         + (duplicates ? ' · 같은 파일 ' + duplicates + '건 건너뜀' : '') + rejected
         + (failed.length ? ' · 실패 ' + failed.length + '건: ' + failed.slice(0,3).join(', ') : '.'));
     } catch (e) {setMessage('끌어다 놓은 파일을 읽지 못했습니다: ' + (e as Error).message);}
-    finally {setUploading(false);}
+    finally {setUploading(false);setTransfer(undefined);}
   }
   const drop = useDropZone<DropTarget>(dropped);
   function openMenu(domain: string, row: MapRow | null, event: React.MouseEvent) {
@@ -355,6 +359,7 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
   const up = () => current && at ? choose(current, at.split('/').slice(0,-1).join('/')) : choose('', '');
   const empty = !catalog.domains.length;
   return <div className="std-page">
+    <Transfer value={transfer}/>
     {message && <p className="gov-success" role="status">{message}</p>}
     {(catalog.error || error) && <p className="std-error" role="alert">{catalog.error || error}</p>}
     <AskDocuments key={current} domain={current} connected={catalog.connected} changed={catalog.reload}/>

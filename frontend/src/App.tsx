@@ -8,7 +8,7 @@ import { WorkspaceFinder } from './WorkspaceFinder';
 import type { FinderItem } from './WorkspaceFinder';
 import { ResetGuide } from './ResetGuide';
 import { Modal, PageHeader, TooltipLayer } from './ui';
-import { destinations, sectionOf, standardHome, standardMenu, useWorkspaceRoute, workspaceHref } from './navigation';
+import { destinations, sectionOf, standardHome, standardGroups, standardMenu, useWorkspaceRoute, workspaceHref } from './navigation';
 import type { ChunkTransfer, Preset } from './api/retrieval';
 import type { Page, WorkspaceRoute } from './navigation';
 
@@ -181,8 +181,9 @@ export default function App() {
     <hr className="shell-nav-rule" />
     {navLink('search', '검색', Search, info.group === '검색', expanded)}
     <hr className="shell-nav-rule" />
-    {expanded && <strong className="shell-nav-caption">데이터 표준</strong>}
-    {standardMenu.map(page => <div key={page}>{navLink(page, destinations[page].label, destinations[page].icon, standardHome(active) === page, expanded)}</div>)}
+    {standardMenu.map(page => <div key={page}>
+      {expanded && standardGroups[page] && <strong className="shell-nav-caption">{standardGroups[page]}</strong>}
+      {navLink(page, destinations[page].label, destinations[page].icon, standardHome(active) === page, expanded)}</div>)}
   </nav>;
   const settingsNav = (expanded: boolean) => <nav className="shell-nav-foot" aria-label="설정 메뉴">
     {navLink('models', '설정', Settings2, info.group === '설정', expanded)}

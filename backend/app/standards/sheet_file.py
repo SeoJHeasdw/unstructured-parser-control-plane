@@ -13,6 +13,7 @@ import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 # 기본 날짜 서식 번호(ECMA-376 18.8.30)
 DATE_FORMATS = frozenset(range(14, 23)) | {45, 46, 47}
@@ -64,9 +65,9 @@ class _Package:
     def xml(self, name: str) -> ET.Element | None:
         if name not in self.names:
             return None
-        info = self.archive.getinfo(name)
         data = self.archive.read(name)
-        if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+        check = data.replace(b"\0", b"")
+        if b"<!DOCTYPE" in check or b"<!ENTITY" in check:
             raise SheetFileError("통합문서 안에 읽지 않는 XML 선언이 있습니다.")
         try:
             return ET.fromstring(data)
@@ -136,15 +137,33 @@ def _column(letters: str) -> int:
     return index - 1
 
 
-def _sheet_rows(root: ET.Element, shared: list[str], dates: list[bool], epoch: datetime) -> list[list[str]]:
-    data = _child(root, "sheetData")
-    rows: dict[int, dict[int, str]] = {}
+def _elements(package, path, tag, progress=None):
+    parser = ET.XMLPullParser(events=("end",))
+    tail = b""
+    with package.archive.open(path) as stream:
+        while block := stream.read(65536):
+            check = tail + block.replace(b"\0", b"")
+            if b"<!DOCTYPE" in check or b"<!ENTITY" in check:
+                raise SheetFileError("통합문서 안에 읽지 않는 XML 선언이 있습니다.")
+            tail = check[-12:]
+            parser.feed(block)
+            if progress:
+                progress("공유 문자열 읽는 중" if tag == "si" else "시트 읽는 중", stream.tell(), package.archive.getinfo(path).file_size)
+            for _, element in parser.read_events():
+                if _local(element.tag) == tag:
+                    yield element
+                    element.clear()
+        parser.close()
+
+
+def _sheet_rows(elements, shared: list[str], dates: list[bool], epoch: datetime) -> list[list[str]]:
+    rows = {}
     next_row = 0
-    for row in _children(data, "row") if data is not None else ():
+    for row in elements:
         number = row.get("r")
         index = int(number) - 1 if number and number.isdigit() else next_row
         next_row = index + 1
-        cells = rows.setdefault(index, {})
+        cells = {}
         next_column = 0
         for cell in _children(row, "c"):
             match = CELL_REF.fullmatch(cell.get("r", ""))
@@ -168,25 +187,34 @@ def _sheet_rows(root: ET.Element, shared: list[str], dates: list[bool], epoch: d
                 text = _number(raw, is_date, epoch) if raw else ""
             if text:
                 cells[column] = text
-    if not rows:
-        return []
-    last = max((index for index, cells in rows.items() if cells), default=-1)
-    width = max((max(cells) + 1 for cells in rows.values() if cells), default=0)
-    if last >= 100_000 or width > 16_384 or (last + 1) * width > 5_000_000:
-        raise SheetFileError("시트의 행·열 범위가 너무 넓습니다. 필요한 범위만 복사해 올려 주세요.")
-    return [[rows.get(index, {}).get(column, "") for column in range(width)] for index in range(last + 1)]
+        if cells:
+            if not 0 <= index < 1_048_576 or max(cells) >= 16_384:
+                raise SheetFileError("Excel의 행·열 범위를 벗어나는 셀이 있습니다.")
+            values = [""] * (max(cells) + 1)
+            for column, text in cells.items():
+                values[column] = text
+            rows[index] = values
+    height = max(rows, default=-1) + 1
+    width = max(map(len, rows.values()), default=0)
+    result = [rows.get(i, []) for i in range(height)]
+    if height * width <= 5_000_000:
+        for values in result:
+            values.extend([""] * (width - len(values)))
+    return result
 
 
-def _trim(rows: list[list[str]]) -> list[list[str]]:
-    width = max((max((index + 1 for index, cell in enumerate(row) if cell), default=0) for row in rows), default=0)
-    return [row[:width] for row in rows]
+def read_xlsx(data: bytes, progress=None) -> list[Sheet]:
+    try:
+        return _read_xlsx(data, progress)
+    except (zipfile.BadZipFile, zlib.error, ET.ParseError, EOFError, RuntimeError, OverflowError) as exc:
+        raise SheetFileError("통합문서가 손상됐거나 암호로 보호되어 있습니다. Excel에서 열어 확인한 뒤 표를 복사해 붙여 넣어 주세요.") from exc
 
 
-def read_xlsx(data: bytes) -> list[Sheet]:
+def _read_xlsx(data: bytes, progress) -> list[Sheet]:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
-        raise SheetFileError("xlsx 파일이 아니거나 손상됐습니다.") from exc
+        raise SheetFileError("Excel 파일이 손상됐거나 전송이 끝나지 않았습니다. 다시 올리거나 Excel에서 표를 복사해 붙여 넣어 주세요.") from exc
     with archive:
         package = _Package(archive)
         workbook = package.xml("xl/workbook.xml")
@@ -194,19 +222,18 @@ def read_xlsx(data: bytes) -> list[Sheet]:
             raise SheetFileError("Excel 통합문서(xlsx)가 아닙니다.")
         properties = _child(workbook, "workbookPr")
         epoch = datetime(1904, 1, 1) if properties is not None and properties.get("date1904") in ("1", "true") else datetime(1899, 12, 30)
-        strings = package.xml("xl/sharedStrings.xml")
-        shared = [_rich_text(item) for item in _children(strings, "si")] if strings is not None else []
+        strings = "xl/sharedStrings.xml"
+        shared = [_rich_text(item) for item in _elements(package, strings, "si", progress)] if strings in package.names else []
         dates = _date_styles(package)
         rels = package.rels("xl/workbook.xml")
         sheets_element = _child(workbook, "sheets")
         sheets = []
         for item in _children(sheets_element, "sheet") if sheets_element is not None else ():
             path, kind = rels.get(_attr(item, "id") or "", ("", ""))
-            root = package.xml(path) if kind == "worksheet" else None
-            if root is None:
+            if kind != "worksheet" or path not in package.names:
                 continue
             sheets.append(Sheet(item.get("name", f"시트{len(sheets) + 1}"), item.get("state", "visible") != "visible",
-                                _trim(_sheet_rows(root, shared, dates, epoch))))
+                                _sheet_rows(_elements(package, path, "row", progress), shared, dates, epoch)))
     if not sheets:
         raise SheetFileError("통합문서에 읽을 시트가 없습니다.")
     return sheets
@@ -223,18 +250,23 @@ def _decode(data: bytes) -> str:
     raise SheetFileError("글자 인코딩을 알 수 없습니다. UTF-8 CSV로 저장해 올려 주세요.")
 
 
-def read_file(filename: str, data: bytes) -> list[tuple[str, bool, str]]:
+def read_file(filename: str, data: bytes, progress=None) -> list[tuple[str, bool, str]]:
     """(시트 이름, 숨김, TSV 또는 CSV 글). 글은 붙여넣기와 같은 규칙으로 읽힌다."""
     suffix = PurePosixPath(filename.replace("\\", "/")).suffix.lower()
+    if data.startswith(b"\xef\xbb\xbfPK\x03\x04"):
+        data = data[3:]
     if suffix in (".xlsx", ".xlsm") and not data.startswith(b"PK"):
         if not data:
             raise SheetFileError("빈 파일입니다.")
-        raise SheetFileError(f"xlsx 파일인데 Excel 통합문서 형식(ZIP)이 아닙니다(앞 8바이트 {data[:8].hex(' ')}). 암호나 문서 보안(DRM)이 "
+        raise SheetFileError(f"Excel 통합문서로 읽을 수 없는 파일입니다(앞 8바이트 {data[:8].hex(' ')}). 암호나 문서 보안(DRM)이 "
                              "걸린 파일이면 Excel에서 열어 표를 복사해 붙여 넣어 주세요.")
     if suffix in (".xls", ".xlsb") or data.startswith(b"\xd0\xcf\x11\xe0"):
         raise SheetFileError("이 형식은 읽지 못합니다. Excel에서 'Excel 통합 문서(*.xlsx)'로 다시 저장해 올려 주세요.")
-    if suffix in (".xlsx", ".xlsm") or data.startswith(b"PK"):
-        out = [(sheet.name, sheet.hidden, sheet.text()) for sheet in read_xlsx(data)]
+    if suffix in (".xlsx", ".xlsm") or data.startswith(b"PK\x03\x04"):
+        sheets = read_xlsx(data, progress)
+        if progress:
+            progress("시트 정리 중", 0, 0)
+        out = [(sheet.name, sheet.hidden, sheet.text()) for sheet in sheets]
     elif suffix in (".csv", ".tsv", ".txt", ""):
         out = [(PurePosixPath(filename).stem or "시트1", False, _decode(data))]
     else:

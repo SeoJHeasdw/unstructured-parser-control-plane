@@ -77,11 +77,18 @@ class Lexicon:
             if word.abbr:
                 abbrs[word.abbr].append((word, "word"))
         self.abbrs = dict(abbrs)
+        self.english = defaultdict(list)
+        for word in words:
+            if word.english:
+                self.english[name_key(word.english)].append((word, "word"))
+        self.terms_by_english = defaultdict(list)
         self.longest_abbr = max(map(len, self.abbrs), default=1)
         self.term_groups = defaultdict(list)
         self.by_source = defaultdict(list)
         self.terms_by_abbr: dict[str, list[Term]] = defaultdict(list)
         for term in terms:
+            if term.english:
+                self.terms_by_english[name_key(re.sub(r"[_-]", "", term.english))].append(term)
             self.term_groups[name_key(term.name)].append(term)
             for source in term.sources:
                 self.by_source[name_key(source_path(source))].append(term)
@@ -249,7 +256,7 @@ def new_words(rows: list[dict]) -> list[dict]:
     return sorted(found.values(), key=lambda item: (-item["count"], item["lines"][0]))
 
 
-def _column_tokens(column: str) -> tuple[str, list[str]]:
+def column_tokens(column: str) -> tuple[str, list[str]]:
     raw = column.strip().strip('"`[]')
     if "." in raw:
         raw = raw.rsplit(".", 1)[1]
@@ -261,7 +268,7 @@ def _column_tokens(column: str) -> tuple[str, list[str]]:
 
 def interpret_one(column: str, lexicon: Lexicon) -> dict:
     """컬럼명 하나를 약어로 나눠 한글 후보를 만들고, 표준 용어(약어가 같거나 한글명이 같은 것)를 찾는다."""
-    normalized, tokens = _column_tokens(column)
+    normalized, tokens = column_tokens(column)
     row: dict = {"column": column.strip(), "normalized": normalized, "pieces": [], "candidates": [], "codes": [], "status": "empty"}
     if not tokens:
         return row

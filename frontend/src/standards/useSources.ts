@@ -1,3 +1,4 @@
+import { useUpdates } from './sync';
 import { useEffect, useState } from 'react';
 import { sources } from './governance';
 import type { FolderNote, Source } from './governance';
@@ -8,6 +9,7 @@ export function useSources(active: boolean) {
   const [catalog, setCatalog] = useState<Catalog>({sources:[], folders:[], connected:false});
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
+  useUpdates(active, 'sources', () => setRefresh(v => v+1));
   useEffect(() => {
     if (!active) return;
     let live = true;
