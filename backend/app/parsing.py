@@ -107,7 +107,7 @@ class ParseEngine:
                 raise UnsupportedFormat("이 형식은 본문 파서가 없습니다. 하위 문서·링크는 문서 상세의 '구조·참조'에서 구조 분석으로 볼 수 있습니다"
                                         "(암호·보호 여부는 확인하지 않았습니다).")
             raise UnsupportedFormat("이 파일 형식은 아직 처리 경로가 없습니다.")
-        gate = check_format(path, fmt, self.settings.drm_signatures, self.settings.max_upload_bytes)
+        gate = check_format(path, fmt, self.settings.drm_signatures)
         if not gate.passed:
             raise ParserError(gate.message or "파일 형식을 확인할 수 없습니다.", code=gate.code)
         unify = parse_policy.chosen(options, "symbol_forms") == "unify"

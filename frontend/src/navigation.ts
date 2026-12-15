@@ -12,8 +12,8 @@ export const destinations = {
   embedding: { label: '임베딩 평가', group: '검색', icon: ListChecks, description: '질문별 검색 정확도와 모델 입력 한도를 비교합니다.', alias: '검색 품질 평가 적중률' },
   vectordb: { label: '벡터 DB', group: '검색', icon: Database, description: '저장한 청크를 의미로 검색하고 Milvus 컬렉션과 파티션을 조회합니다.', alias: 'Milvus 컬렉션 파티션' },
   'search-design': { label: '검색 설계 참고', group: '검색', icon: BookOpen, description: '현재 검색 흐름, 다음 작업과 에이전트 연동에서 정할 사항을 봅니다.', alias: '검색 계획 검색 파이프라인 로드맵 하이브리드 리랭커' },
-  dictionary: { label: '표준 사전', group: '데이터 표준', icon: BookA, description: '기본 단어와 컬럼 용어를 관리합니다. 추가·수정할 때 AI로 영문명과 약어, 정의를 제안받을 수 있습니다.', alias: '데이터 표준 거버넌스 표준 단어 사전 표준 용어 사전 단어 사전 용어 사전 영문약어명 이음동의어 금칙어 도메인 판 지문 단어 ID 단어 정의' },
-  candidates: { label: '후보 검토', group: '데이터 표준', icon: ListChecks, description: '후보를 선택해 AI로 중복과 정의 충돌을 점검하세요. 관리자가 변경 전후를 확인하고 승인하거나 반려합니다.', alias: '승인 대기 관리 검수' },
+  dictionary: { label: '표준 사전', group: '데이터 표준', icon: BookA, description: '용어명을 누르면 원천 컬럼과 구성 단어, 도메인을 함께 볼 수 있습니다.', alias: '데이터 표준 거버넌스 용어 신청 표준 단어 사전 표준 용어 사전 단어 사전 용어 사전 영문약어명 이음동의어 금칙어 도메인 판 지문 단어 ID 단어 정의' },
+  candidates: { label: '승인 관리', group: '데이터 표준', icon: ListChecks, description: '대상 이름을 누르면 신청 사유와 변경 전후가 보입니다. 검토를 누르면 함께 바뀌는 용어를 확인할 수 있습니다.', alias: '후보 검토 승인 대기 관리 검수' },
   changes: { label: '변경 이력', group: '데이터 표준', icon: History, description: '누가 무엇을 요청하고 처리했는지 확인합니다.', alias: '사전 수정 이력 반려 승인' },
   evidence: { label: '업무 자료', group: '데이터 표준', icon: FileSearch, description: '파일과 인터뷰를 모아 질문하고, 문서별 AI 분석으로 사전 후보와 연결할 자료를 찾습니다.', alias: '맥락 근거 문서 인터뷰 도메인' },
   mapping: { label: '컬럼 설계', group: '데이터 표준', icon: Columns3, description: '사전에서 이름을 찾고, 미완성 컬럼은 AI가 제안한 한글명과 정의를 원문과 대조합니다.', alias: '매핑 원천 DB 모델 AI 맥락 DM DW' },
@@ -28,16 +28,17 @@ export type ReviewMode = 'source' | 'runs';
 /** 원문 대조를 열 때 짚을 곳: 원본의 쪽(PDF)·슬라이드(PPTX)·시트·셀, 결과 줄, 검수 요청(V번호)·자동 대조 지점(S번호), 실행. */
 export type ReviewFocus = { page?: number; sheet?: string; cell?: string; line?: number; check?: string; run?: string };
 /** policy: 파싱 설정에서 짚을 항목 키, edge: 엣지 케이스에서 펼칠 항목 ID. */
-export type WorkspaceRoute = { page: Page; source?: number; passage?: number; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; modelTab?: 'chat' | 'embed'; vectorTab?:'semantic' };
+export type WorkspaceRoute = { page: Page; batch?: number; source?: number; passage?: number; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; modelTab?: 'chat' | 'embed'; vectorTab?:'semantic' };
 /** 사이드바 한 항목 아래 탭으로 묶은 화면 */
 export const standardPages = ['dictionary', 'candidates', 'changes', 'evidence', 'mapping', 'termcheck', 'naming'] as const;
 export const standardMenu = ['dictionary','candidates','evidence','mapping'] as const;
 export function standardHome(page: Page) {
-  if (page === 'changes' || page === 'termcheck') return 'dictionary';
+  if (page === 'changes') return 'candidates';
+  if (page === 'termcheck') return 'dictionary';
   if (page === 'naming') return 'mapping';
   return page;
 }
-export const sections: readonly (readonly Page[])[] = [['search', 'embedding', 'vectordb', 'search-design'], ['dictionary','termcheck'], ['mapping','naming'], ['models', 'parsing'], ['chunks', 'chunking']];
+export const sections: readonly (readonly Page[])[] = [['search', 'embedding', 'vectordb', 'search-design'], ['candidates','changes'], ['mapping','naming'], ['models', 'parsing'], ['chunks', 'chunking']];
 export const sectionOf = (page: Page) => sections.find(pages => pages.includes(page));
 
 const positive = (value: string | null) => {
@@ -60,8 +61,10 @@ function readFocus(params: URLSearchParams): ReviewFocus | undefined {
 function readRoute(): WorkspaceRoute {
   const params = new URLSearchParams(window.location.search);
   const requested = params.get('view') ?? '';
+  if (requested === 'application') return {page:'dictionary'};
   if (requested && !Object.hasOwn(destinations, requested)) return { page: 'live' };
   const page = requested ? requested as Page : 'live';
+  if (page === 'candidates') return {page, batch:positive(params.get('batch'))};
   if (page === 'evidence') {
     const source = Number(params.get('source')), passage = Number(params.get('passage'));
     return {page, source: Number.isSafeInteger(source) && source > 0 ? source : undefined,
@@ -83,8 +86,9 @@ function readRoute(): WorkspaceRoute {
 
 export function workspaceHref(route: WorkspaceRoute) {
   const url = new URL(window.location.href);
-  for (const key of ['view', 'source', 'passage', 'doc', 'tab', 'review', 'format', 'sample', 'page', 'sheet', 'cell', 'line', 'check', 'run', 'policy', 'edge']) url.searchParams.delete(key);
+  for (const key of ['view', 'batch', 'source', 'passage', 'doc', 'tab', 'review', 'format', 'sample', 'page', 'sheet', 'cell', 'line', 'check', 'run', 'policy', 'edge']) url.searchParams.delete(key);
   url.searchParams.set('view', route.page);
+  if (route.page === 'candidates' && route.batch) url.searchParams.set('batch',String(route.batch));
   if (route.page === 'evidence' && route.source) {
     url.searchParams.set('source', String(route.source));
     if (route.passage) url.searchParams.set('passage', String(route.passage));

@@ -14,11 +14,6 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 
-MAX_FILE_BYTES = 50 * 1024 * 1024
-# 압축을 푼 XML 합계 한도. 사전 시트 수만 행은 수십 MB 안이다.
-MAX_XML_BYTES = 300 * 1024 * 1024
-MAX_SHEETS = 50
-MAX_TEXT_CHARS = 20_000_000
 # 기본 날짜 서식 번호(ECMA-376 18.8.30)
 DATE_FORMATS = frozenset(range(14, 23)) | {45, 46, 47}
 CELL_REF = re.compile(r"([A-Z]+)(\d+)")
@@ -26,7 +21,7 @@ QUOTED = re.compile(r'"[^"]*"|\[[^\]]*\]|\\.')
 
 
 class SheetFileError(ValueError):
-    """읽을 수 없는 파일(형식·크기·손상)."""
+    """읽을 수 없는 파일(형식·손상)."""
 
 
 @dataclass(frozen=True)
@@ -64,16 +59,12 @@ def _attr(element: ET.Element, name: str) -> str | None:
 class _Package:
     def __init__(self, archive: zipfile.ZipFile):
         self.archive = archive
-        self.budget = MAX_XML_BYTES
         self.names = set(archive.namelist())
 
     def xml(self, name: str) -> ET.Element | None:
         if name not in self.names:
             return None
         info = self.archive.getinfo(name)
-        if info.file_size > self.budget:
-            raise SheetFileError("파일이 너무 큽니다. 필요한 시트만 남겨 다시 올려 주세요.")
-        self.budget -= info.file_size
         data = self.archive.read(name)
         if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
             raise SheetFileError("통합문서 안에 읽지 않는 XML 선언이 있습니다.")
@@ -209,7 +200,7 @@ def read_xlsx(data: bytes) -> list[Sheet]:
         rels = package.rels("xl/workbook.xml")
         sheets_element = _child(workbook, "sheets")
         sheets = []
-        for item in _children(sheets_element, "sheet")[:MAX_SHEETS] if sheets_element is not None else ():
+        for item in _children(sheets_element, "sheet") if sheets_element is not None else ():
             path, kind = rels.get(_attr(item, "id") or "", ("", ""))
             root = package.xml(path) if kind == "worksheet" else None
             if root is None:
@@ -234,8 +225,6 @@ def _decode(data: bytes) -> str:
 
 def read_file(filename: str, data: bytes) -> list[tuple[str, bool, str]]:
     """(시트 이름, 숨김, TSV 또는 CSV 글). 글은 붙여넣기와 같은 규칙으로 읽힌다."""
-    if len(data) > MAX_FILE_BYTES:
-        raise SheetFileError(f"파일이 너무 큽니다({MAX_FILE_BYTES // 1024 // 1024}MB까지).")
     suffix = PurePosixPath(filename.replace("\\", "/")).suffix.lower()
     if suffix in (".xlsx", ".xlsm") and not data.startswith(b"PK"):
         if not data:
@@ -250,6 +239,4 @@ def read_file(filename: str, data: bytes) -> list[tuple[str, bool, str]]:
         out = [(PurePosixPath(filename).stem or "시트1", False, _decode(data))]
     else:
         raise SheetFileError("xlsx·csv 파일만 올릴 수 있습니다.")
-    if sum(len(text) for _, _, text in out) > MAX_TEXT_CHARS:
-        raise SheetFileError("파일의 글이 너무 깁니다. 필요한 시트만 남겨 다시 올려 주세요.")
     return out

@@ -32,9 +32,9 @@ export DOCOPS_DOCLING_ARTIFACTS=/path/to/prepared/models
 
 - `GET /api/health`: 서비스와 로컬 처리 제공 상태
 - `GET /api/live/documents`: 실제 로컬 문서 목록
-- `POST /api/live/documents`: `multipart/form-data`의 `file` 필드로 업로드. 업로드는 저장만 수행합니다.
+- `POST /api/live/documents?filename=…`: 파일 바이트를 본문 그대로(`application/octet-stream`) 업로드. 업로드는 저장만 수행합니다.
 - `GET /api/live/documents/{id}`: 처리 상태
-- `POST /api/live/documents/{id}/process`: 처리 요청 접수. 응답은 `202`와 `processing` 상태입니다. `processing`은 실제 처리 중 또는 대기 중을 뜻합니다. 중복 요청은 `409`, 대기열 만석은 `503`입니다.
+- `POST /api/live/documents/{id}/process`: 처리 요청 접수. 응답은 `202`와 `processing` 상태입니다. `processing`은 실제 처리 중 또는 대기 중을 뜻합니다. 중복 요청은 `409`입니다.
 - `GET /api/live/documents/{id}/result`: 마지막 성공 결과와 파서 정보, `is_stale`, `warnings`를 반환합니다. 재처리 중이거나 실패한 경우에도 이전 성공 결과가 있으면 `is_stale: true`로 반환하고, 성공 이력이 없으면 `409`입니다. OCR 없이 처리한 PDF에는 미적용 경고를 남깁니다.
 - `GET /api/live/documents/{id}/history`: 로컬 처리 이력
 - `GET /api/live/documents/{id}/source`: 저장된 원본(PDF는 인라인, 나머지는 첨부). `?view=display`는 원문 보기용으로, DOCX·DOCM의 기호 글꼴 글자만 결과와 같은 유니코드로 바꾼 사본입니다. 내려받기는 늘 원본입니다.
@@ -61,7 +61,7 @@ export DOCOPS_DOCLING_ARTIFACTS=/path/to/prepared/models
 - XLSM은 XLSX와 같은 Docling 워크시트 경로(위치 대조·원본 셀 미리보기·원문 대조 포함)로 읽는다. 매크로는 실행하지 않는다. `app/vba.py`가 `vbaProject.bin`의 모듈 목록과 소스를 읽어([MS-OVBA] 압축 해제) 결과 `warnings`에 모듈·줄 수와 자동 실행 프로시저를 남기고, 구조 분석에 모듈 목록(`stats.macro`)과 매크로 코드 속 경로·URL·문서번호 후보를 넣는다. 코드는 결과 본문에 넣지 않는다. 테스트는 `tests/test_xlsm.py`.
 - 엣지 케이스 회귀 테스트는 `tests/test_edge_cases.py`. Docling 실측 테스트 1개는 Docling이 설치된 가상환경에서만 돈다.
 
-원본, SQLite DB, 결과는 프로젝트의 `runtime/`에 남으며 Git 대상에서 제외됩니다. 파일명은 메타데이터로만 사용하고 실제 경로는 서버가 생성한 ID를 사용합니다. 기본 업로드 한도는 100 MiB이며 표준 텍스트 파서는 100 MiB, CSV는 최대 100만 행입니다. 단일 서버와 전용 단일 파싱 워커를 전제로 하며, 최대 64건의 요청을 추가로 대기합니다. 서버 종료 시 대기 작업은 실패 상태로 기록되며, 갑작스러운 종료로 남은 진행 중 상태는 다음 시작 시 실패 상태로 복구됩니다. 마지막 성공 결과는 재처리 실패나 중단 이후에도 보존합니다. 이 서비스는 운영용 인증·권한 시스템을 포함하지 않습니다.
+원본, SQLite DB, 결과는 프로젝트의 `runtime/`에 남으며 Git 대상에서 제외됩니다. 파일명은 메타데이터로만 사용하고 실제 경로는 서버가 생성한 ID를 사용합니다. 업로드 크기와 CSV 행 수 제한은 없습니다. 단일 서버와 전용 단일 파싱 워커를 전제로 하며, 대기 건수 제한은 없습니다. 서버 종료 시 대기 작업은 실패 상태로 기록되며, 갑작스러운 종료로 남은 진행 중 상태는 다음 시작 시 실패 상태로 복구됩니다. 마지막 성공 결과는 재처리 실패나 중단 이후에도 보존합니다. 이 서비스는 운영용 인증·권한 시스템을 포함하지 않습니다.
 
 ## 테스트
 

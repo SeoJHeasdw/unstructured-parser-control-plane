@@ -112,13 +112,7 @@ class Api:
         return json.loads(raw) if raw else None
 
     def upload(self, file_path: Path, name: str):
-        """브라우저와 같은 multipart로 올린다. 파일 이름은 UTF-8 그대로 보낸다(서버가 NFC로 맞춘다)."""
-        boundary = uuid.uuid4().hex
-        safe = name.replace('"', "%22").replace("\r", " ").replace("\n", " ").encode("utf-8")
-        head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"").encode("ascii") + safe + \
-            b"\"\r\nContent-Type: application/octet-stream\r\n\r\n"
-        tail = f"\r\n--{boundary}--\r\n".encode("ascii")
-        body = head + file_path.read_bytes() + tail
-        status, headers, raw = self._call("POST", "/api/live/documents", body,
-                                          {"Content-Type": f"multipart/form-data; boundary={boundary}"}, timeout=max(self.timeout, 300))
+        """브라우저와 같이 파일 바이트를 본문 그대로 올린다(서버가 이름을 NFC로 맞춘다)."""
+        status, headers, raw = self._call("POST", "/api/live/documents?" + parse.urlencode({"filename": name}), file_path.read_bytes(),
+                                          {"Content-Type": "application/octet-stream"}, timeout=max(self.timeout, 300))
         return json.loads(raw)

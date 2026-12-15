@@ -15,13 +15,11 @@ def pdf_text(data, page=None):
     try:
         result = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("pdf_text.py")),
                                  *([str(page)] if page else [])],
-                                input=data, capture_output=True, timeout=40)
+                                input=data, capture_output=True, timeout=600)
     except subprocess.TimeoutExpired:
-        raise HTTPException(422, "PDF 읽기가 오래 걸립니다. 필요한 쪽만 올려 주세요.")
+        raise HTTPException(422, "PDF 글자를 10분 안에 읽지 못했습니다.")
     if result.returncode == 2:
         raise HTTPException(422, "이 설치에는 PDF 리더가 없습니다. 추출한 TXT나 MD를 올려 주세요.")
-    if result.returncode == 3:
-        raise HTTPException(422, "PDF는 2천 쪽, 500만 자까지 읽습니다.")
     if result.returncode:
         raise HTTPException(422, "PDF를 읽지 못했습니다. 암호나 파일 형식을 확인해 주세요.")
     return result.stdout if page else json.loads(result.stdout)

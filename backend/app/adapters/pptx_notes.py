@@ -12,14 +12,12 @@ from app.format_readers.ooxml import main_part
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
-MAX_PART = 8 * 1024 * 1024
-MAX_SLIDES = 2000
 
 
 def _xml(archive: zipfile.ZipFile, name: str):
     try:
         info = archive.getinfo(name)
-        if info.file_size > MAX_PART or info.flag_bits & 1:
+        if info.flag_bits & 1:
             return None
         return ET.fromstring(archive.read(info))
     except (KeyError, ET.ParseError, OSError):
@@ -48,7 +46,7 @@ def pptx_notes(path) -> dict[int, str]:
         if order is None:
             return notes
         rels = _rels(archive, main)
-        for number, slide in enumerate(order.findall(f"{P}sldId")[:MAX_SLIDES], start=1):
+        for number, slide in enumerate(order.findall(f"{P}sldId"), start=1):
             slide_part = rels.get(slide.get(f"{R}id", ""), ("", ""))[0]
             notes_part = next((target for target, kind in _rels(archive, slide_part).values() if kind == "notesSlide"), None) if slide_part else None
             root = _xml(archive, notes_part) if notes_part else None

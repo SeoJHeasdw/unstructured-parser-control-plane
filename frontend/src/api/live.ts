@@ -292,10 +292,19 @@ export async function getDocumentHistory(id: string, signal: AbortSignal): Promi
  return body.history;
 }
 
+function readBytes(file:File) {
+ return new Promise<ArrayBuffer>((resolve,reject)=>{
+  const reader=new FileReader();
+  reader.onload=()=>resolve(reader.result as ArrayBuffer);
+  reader.onerror=()=>reject(new Error('브라우저가 이 파일을 읽지 못했습니다. 보안 프로그램이 막았거나 파일이 잠겨 있을 수 있습니다.'));
+  reader.readAsArrayBuffer(file);
+ });
+}
+
+/** 고객사 보안 프로그램이 multipart 파일 전송을 막아, 파일 바이트를 본문 그대로 보낸다. */
 export async function uploadLiveDocument(file:File):Promise<LiveDoc> {
- const form=new FormData();
- form.append('file',file);
- return readResponse<LiveDoc>(await fetch(DOCUMENTS_URL,{method:'POST',body:form}));
+ return readResponse<LiveDoc>(await fetch(`${DOCUMENTS_URL}?${new URLSearchParams({filename:file.name})}`,
+  {method:'POST',headers:{'Content-Type':'application/octet-stream'},body:await readBytes(file)}));
 }
 
 export async function getParseSettings(signal?: AbortSignal): Promise<ParsePolicy[]> {
@@ -404,8 +413,8 @@ export async function getLiveStructure(id:string, signal?:AbortSignal):Promise<L
 
 export type ImportRoot = { index: number; path: string; name: string };
 /** setting: 허용 폴더를 정하는 .env 항목 이름 */
-export type ImportRoots = { roots: ImportRoot[]; notes: string[]; default: boolean; setting: string; max_bytes: number };
-export type ImportFileState = 'ready' | 'no_parser' | 'empty' | 'too_large';
+export type ImportRoots = { roots: ImportRoot[]; notes: string[]; default: boolean; setting: string };
+export type ImportFileState = 'ready' | 'no_parser' | 'empty';
 export type ImportExisting = { id: string; seq: number | null; status: string };
 export type ImportFile = { path: string; name: string; format: string; size_bytes: number; modified_at: string; state: ImportFileState; existing: ImportExisting[] };
 export type ImportListing = { root: number; path: string; parent: string | null; recursive: boolean; folders: {name: string; path: string}[]; files: ImportFile[]; truncated: boolean };

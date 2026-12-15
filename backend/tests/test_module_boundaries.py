@@ -13,6 +13,7 @@ from app.adapters.base import ParserError
 from app.config import Settings
 from app.format_readers.ooxml import check_archive
 from main import create_app
+from tests.raw_upload import raw
 
 APP = Path(__file__).resolve().parents[1] / "app"
 # 파서·보충 추출·원본 글자·원본 보기가 함께 쓰는 형식 판독과 그 아래 모듈
@@ -64,7 +65,6 @@ def _package(entries: dict[str, bytes], compress: int = zipfile.ZIP_DEFLATED) ->
     ({"[Content_Types].xml": b"<Types/>", "C:/outside.xml": b"x"}, "unsafe_archive"),
     ({"[Content_Types].xml": b"<Types/>", "/root.xml": b"x"}, "unsafe_archive"),
     ({"[Content_Types].xml": b"<Types/>", "word/zeros.xml": b"\0" * 6_000_000}, "limit_exceeded"),  # 압축 비율
-    ({f"part{index}.xml": b"" for index in range(10_001)}, "limit_exceeded"),                       # 항목 수
 ])
 def test_archive_check_keeps_its_error_codes(tmp_path, entries, code):
     path = tmp_path / "package.docx"
@@ -94,7 +94,7 @@ def test_an_unsafe_office_package_fails_with_the_same_code_through_the_api(tmp_p
         entries = {info.filename: source.read(info) for info in source.infolist()}
     entries["../escape.txt"] = b"x"
     with TestClient(create_app(Settings(runtime_dir=tmp_path / "rt"))) as client:
-        doc = client.post("/api/live/documents", files={"file": ("위험.docx", _package(entries), "application/octet-stream")}).json()
+        doc = client.post("/api/live/documents", **raw("위험.docx", _package(entries))).json()
         assert client.post(f"/api/live/documents/{doc['id']}/process").status_code == 202
         for _ in range(200):
             state = client.get(f"/api/live/documents/{doc['id']}").json()

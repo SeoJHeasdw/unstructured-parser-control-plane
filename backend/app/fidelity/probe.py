@@ -15,7 +15,7 @@ import zipfile
 from urllib.parse import unquote_to_bytes
 
 from app.fidelity.prepare import WordFonts, font_slots
-from app.format_readers.ooxml import MAX_PART, anchor_cell, main_part, q, read_part, read_rels, read_xml, rich_text, typed_target
+from app.format_readers.ooxml import anchor_cell, main_part, q, read_part, read_rels, read_xml, rich_text, typed_target
 from app.notices import notice
 from app.parse_policy import chosen
 from app.textnorm import (LOW_CONTRAST, SYMBOL_PLACEHOLDER, contrast_ratio, is_symbol_font, map_symbol_font_text,
@@ -39,8 +39,6 @@ class Inventory:
         self.symbol_font = {"converted": 0, "unmapped": 0, "examples": []}
         self.scripts = {"converted": 0, "flattened": 0, "examples": []}
         self.items: list[dict] = []
-        self.item_chars = 0
-        self.omitted_items = 0
         self.uncached_formulas = 0
         self.low_contrast: list[dict] = []
         self.hidden: list[dict] = []
@@ -59,11 +57,6 @@ class Inventory:
             bucket["examples"].append(entry)
 
     def add_item(self, item):
-        size = len(item["text"])
-        if len(self.items) >= 20_000 or self.item_chars + size > 16 * 1024**2:
-            self.omitted_items += 1
-            return
-        self.item_chars += size
         self.items.append(item)
 
     def add_picture(self, item: dict, key: bytes, location: str) -> None:
@@ -280,7 +273,7 @@ class _Docx:
     def __init__(self, archive: zipfile.ZipFile, inv: Inventory, part: str):
         self.archive, self.inv = archive, inv
         self.rels = read_rels(archive, part)
-        self.fonts = WordFonts.of(archive, MAX_PART)
+        self.fonts = WordFonts.of(archive)
         self.paragraphs = self.tables = 0
         self.crops: dict | None = None
         self.skip, self.text_tags, self.keep_hidden = _SKIP_W, {q("w", "t")}, False
@@ -822,6 +815,4 @@ def probe(path, extension: str, ocr: PictureOcr | None = None, policies: dict | 
         inv.notes.extend(notice("other", text) for text in ocr.errors)
     if inv.uncached_formulas:
         inv.notes.append(notice("other", f"계산 결과가 저장되지 않은 수식 셀 {inv.uncached_formulas}개가 있습니다. 읽을 수 있는 수식 원문을 보충했습니다."))
-    if inv.omitted_items:
-        inv.notes.append(notice("other", f"보충 텍스트 한도로 원본 요소 {inv.omitted_items}건을 결과에 넣지 못했습니다."))
     return inv.as_dict()

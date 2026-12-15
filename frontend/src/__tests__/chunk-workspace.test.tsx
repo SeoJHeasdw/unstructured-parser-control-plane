@@ -25,7 +25,8 @@ beforeEach(()=>{
   chats=[];
   const documents=[doc,{...doc,name:'B.xlsx',format:'xlsx',id:'b',status:'uploaded'}];
   vi.stubGlobal('fetch',vi.fn(async (url:RequestInfo | URL, options?:RequestInit)=>{
-    const path = String(url);
+    const upload = options?.body instanceof ArrayBuffer;
+    const path = upload ? String(url).split('?')[0] : String(url);
     if (path.startsWith('/api/live/documents?')) {
       const q = new URL(path,'http://localhost').searchParams.get('q') ?? '';
       const list = documents.filter(d=>d.name.includes(q));
@@ -40,7 +41,7 @@ beforeEach(()=>{
     if (path==='/api/live/documents/b/chunks') return response(saved);
     if (path==='/api/retrieval/config') return response({connections:[{key:'embed',configured:true,label:'시험',models:['model']}],chats});
     if (path==='/api/live/documents/d/chunks') return response(saved);
-    const data = options?.body instanceof FormData ? options.body.get('file') : JSON.parse(String(options?.body ?? '{}'));
+    const data = upload ? { name: new URL(String(url),'http://localhost').searchParams.get('filename') } : JSON.parse(String(options?.body ?? '{}'));
     if (path==='/api/retrieval/chunk' && data.summary_only) {
       summaries(data);
       return response({source:{run_id:'r'},results:[{stats:{count:3,chars:{median:65,max:120},tables_total:0}}]});

@@ -379,18 +379,11 @@ def test_run_shows_build_time(project, monkeypatch, capsys):
     assert "[run] 화면 빌드: " in capsys.readouterr().out
 
 
-def test_sharing_standards_is_on_by_default_and_needs_the_standards_page(project, monkeypatch, capsys):
+def test_run_needs_the_practice_page_in_the_build(project, monkeypatch):
     (console.FRONTEND / "dist" / "standards.html").unlink()
     record(full=True)
-    started = []
-    monkeypatch.setattr(console.subprocess, "Popen", lambda command, **k: started.append(command) or type("P", (), {"wait": lambda self: 0})())
-    monkeypatch.delenv("DOCOPS_STANDARDS_SHARE", raising=False)
     with pytest.raises(console.SetupError, match="standards.html"):
         console.start(console.parse_args(["run", "--no-browser"]))
-    (console.ROOT / ".env").write_text("DOCOPS_STANDARDS_SHARE=0\n", encoding="utf-8")
-    assert console.start(console.parse_args(["run", "--no-browser"])) == 0
-    assert started[-1][1:] == ["launch_local.py", "8000", "0"]
-
 
 def test_line_endings_do_not_count_as_changes(project):
     record(full=True)

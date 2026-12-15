@@ -12,7 +12,7 @@ setup  backend/.venv, Python 패키지, 화면 빌드, .env, 자체 점검. 네�
        기록이 없거나 지금 소스와 다른 빌드는 다시 빌드한다.
        소스 폴더에 이번 버전에 없는 낡은 파일(덮어쓰기 복사로 남은 것)이 있으면 마지막 요약에 알린다. 지우지는 않는다.
 run    그 기록들과 지금 코드가 맞는지만 확인하고 서버를 띄운다. 설치하지 않고 네트워크도 쓰지 않는다.
-       콘솔은 같은 망의 다른 PC에 데이터 표준만 연다(launch_local.py). .env의 DOCOPS_STANDARDS_SHARE=0 이면 이 PC에서만 연다.
+       같은 망의 다른 PC도 이 PC의 IP로 접속해 콘솔 전체를 똑같이 쓴다(launch_local.py).
 manifest  (개발자용) 소스 폴더의 파일 목록(scripts/source-files.txt)을 git 기준으로 다시 쓴다. 파일을 더하거나 지우면 실행한다.
 reset  데이터 폴더의 문서·파싱 결과·검수 요청·에이전트 작업 이력을 지운다(RESET_ITEMS). 콘솔이 꺼져 있어야 하고,
        지울 목록을 보여 준 뒤 yes 를 받아야 지운다. 설치, .env, 모델 연결 설정(settings/), 원래 문서 폴더는 남긴다.
@@ -602,11 +602,7 @@ def summary(full, warnings, stale=()):
 
 # ---------------------------------------------------------------- run
 
-def sharing_standards():
-    return (dotenv_value("DOCOPS_STANDARDS_SHARE") or "1").strip().lower() not in {"0", "false", "no", "off"}
-
-
-def check_ready(standards=False):
+def check_ready():
     """setup 기록과 지금 코드가 맞는지 본다. 맞으면 전체 모드 여부를 돌려준다."""
     state = read_state()
     if not venv_python().is_file() or not state:
@@ -627,13 +623,13 @@ def check_ready(standards=False):
             raise SetupError(f"{stale_reason(None)} {again}")
         if drift:
             raise SetupError(f"화면 코드가 바뀌었습니다(코드 업데이트: {changed_files(drift)}). {again}")
-    if standards and not frontend_ready(Path(custom).resolve() if custom else FRONTEND / "dist", "standards.html"):
+    if not frontend_ready(Path(custom).resolve() if custom else FRONTEND / "dist", "standards.html"):
         raise SetupError(f"화면 빌드에 데이터 표준 화면(standards.html)이 없습니다. {again}")
     return full
 
 
 def start(args):
-    full = check_ready(standards=sharing_standards())
+    full = check_ready()
     say("모드: " + ("전체 (Docling)" if full else "lite (Docling 없음: TXT·CSV·MD·LOG만)"), "run")
     stale = stale_sources()
     if stale:
@@ -830,7 +826,7 @@ def reset(args):
 # ---------------------------------------------------------------- 명령줄
 
 SETUP_ONLY = {"--lite", "--offline", "--models", "--fetch-models"}
-SHARE_HOWTO = "콘솔을 실행하면 같은 망의 다른 PC에 데이터 표준만 열립니다. run.cmd 만 실행하세요."
+SHARE_HOWTO = "콘솔을 실행하면 같은 망의 다른 PC에서도 열립니다. run.cmd 만 실행하세요."
 
 
 def parse_args(argv=None):

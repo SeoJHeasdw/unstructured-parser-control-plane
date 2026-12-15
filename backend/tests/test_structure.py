@@ -7,6 +7,7 @@ from app.config import Settings
 from app.structure import Budget, inspect_bytes, summarize
 from main import create_app
 from tests.synthetic_files import cfb, docx, eml, msg, ole_package, pdf_with_attachment, raw_zip, xlsx, zip_bytes
+from tests.raw_upload import raw
 
 
 def walk(node, depth=0):
@@ -113,7 +114,7 @@ def test_limits_stop_deep_nesting_but_still_list_children():
 
 def test_structure_api_is_explicit_and_summarized(tmp_path):
     with TestClient(create_app(Settings(runtime_dir=tmp_path))) as client:
-        doc = client.post("/api/live/documents", files={"file": ("묶음.zip", zip_bytes({"a.txt": "DEV-2026-001".encode(), "b.txt": b"plain"}), "application/zip")}).json()
+        doc = client.post("/api/live/documents", **raw("묶음.zip", zip_bytes({"a.txt": "DEV-2026-001".encode(), "b.txt": b"plain"}))).json()
         assert client.get(f"/api/live/documents/{doc['id']}/structure").status_code == 409
         assert client.get("/api/live/structure-summary").json()["inspected"] == 0
         result = client.post(f"/api/live/documents/{doc['id']}/structure").json()

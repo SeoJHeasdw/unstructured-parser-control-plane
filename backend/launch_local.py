@@ -17,10 +17,10 @@ import uvicorn
 from app.config import Settings
 from app.docling_models import missing_files
 from app.standards.folder import configured
-from app.standards.guard import parse_allow
 
 
 HOST = "127.0.0.1"
+LISTEN = "0.0.0.0"
 RUNTIME_HEADER = "x-docops-runtime"
 PORT_COUNT = 20
 
@@ -90,7 +90,7 @@ def loopback_taken(port):
         return probe.connect_ex((HOST, port)) == 0
 
 
-def reserve_listener(ports, host=HOST):
+def reserve_listener(ports, host=LISTEN):
     for port in ports:
         if host != HOST and loopback_taken(port):
             continue
@@ -139,13 +139,8 @@ def discover_addresses() -> list[str]:
     return lan_addresses(found)
 
 
-def share_banner(port, host, addresses, allow, folders) -> str:
-    lines = ["데이터 표준 공유 켬 (같은 망의 다른 PC는 데이터 표준 화면만 열림, 문서 처리는 이 PC에서만)"]
-    if host in {"0.0.0.0", ""}:
-        lines += [f"  같은 망:    http://{address}:{port}/" for address in addresses] or ["  같은 망:    이 PC의 IPv4 주소를 찾지 못했습니다. ipconfig로 확인하세요."]
-    else:
-        lines.append(f"  듣는 주소:  http://{host}:{port}/")
-    lines.append("  허용 PC:    " + (", ".join(str(network) for network in allow) if allow else "같은 망 전체 (.env의 DOCOPS_STANDARDS_ALLOW로 줄일 수 있음)"))
+def share_banner(port, addresses, folders) -> str:
+    lines = [f"  같은 망:    http://{address}:{port}/" for address in addresses] or ["  같은 망:    이 PC의 IPv4 주소를 찾지 못했습니다. ipconfig로 확인하세요."]
     lines += [f"  가져올 폴더: {path}" for path in folders]
     lines.append("  처음 실행할 때 Windows 방화벽 창이 뜨면 '액세스 허용'을 누르세요.")
     return "\n".join(lines)
@@ -176,25 +171,16 @@ def launch(requested_port, browser):
         print("[안내] PDF 모델 없이 실행합니다: PDF는 글자 층만 읽습니다(표 구조 없음, 스캔 쪽은 OCR 모델 필요). "
               "모델을 넣으려면 huggingface.co 에 접속되는 PC에서 setup --fetch-models 를 실행하거나, "
               "다른 PC에서 만든 모델 ZIP을 setup --models <ZIP 경로> 로 설치하세요.", flush=True)
-    share = settings.standards_share
-    if share:
-        try:
-            allow = parse_allow(settings.standards_allow)
-        except ValueError as exc:
-            print(f"[error] DOCOPS_STANDARDS_ALLOW: {exc}", file=sys.stderr)
-            return 1
-    host = settings.standards_host if share else HOST
-    listener, port = reserve_listener(ports, host)
+    listener, port = reserve_listener(ports)
     with listener:
         url = f"http://{HOST}:{port}/"
         if port != requested_port:
             print(f"[setup] {requested_port}번 포트가 사용 중이어서 {port}번 포트로 실행합니다.")
         print(f"\nUnstructured Data Console - {url}", flush=True)
-        if share:
-            print(share_banner(port, host, discover_addresses(), allow, configured(runtime_dir, files=settings.standards_files)), flush=True)
+        print(share_banner(port, discover_addresses(), configured(runtime_dir, files=settings.standards_files)), flush=True)
         print("Stop: Ctrl+C\n", flush=True)
         # 저장소 표식(x-docops-runtime)은 앱이 모든 응답에 붙인다(app.middleware.RuntimeHeader).
-        config = uvicorn.Config("main:app", host=host, port=port)  # sets up Uvicorn's loggers, so filter after it
+        config = uvicorn.Config("main:app", host=LISTEN, port=port)  # sets up Uvicorn's loggers, so filter after it
         quiet_access_log()
         server = uvicorn.Server(config)
         if browser:

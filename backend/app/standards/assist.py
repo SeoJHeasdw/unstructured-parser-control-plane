@@ -119,7 +119,7 @@ def document(store, source, offset, chat):
         raise HTTPException(422, "분석할 글자가 없습니다. 스캔 자료라면 추출한 글을 등록하세요.")
     result = ask(chat, """자료의 업무 분야와 요지를 정리하고 핵심 개념 4개까지 찾는다.
 요약에는 가장 중요한 근거를 인용한다. 개념의 이름은 각 인용문에 실제로 등장하는 한글 명칭을 쓴다.
-기본 단어는 words, 조합한 컬럼 용어는 terms다. 정의는 업무 맥락을 담아 한 문장으로 쓴다.
+단어는 words, 단어를 조합한 용어는 terms다. 정의는 업무 맥락을 담아 한 문장으로 쓴다.
 {"topic":"업무 분야","summary":"요약","id":번호,"quote":"원문",
 "concepts":[{"kind":"words 또는 terms","name":"명칭","definition":"정의","id":번호,"quote":"원문"}]}""",
                  {"영역": item["domain"], **library.places(store, [source])[source], "근거": excerpts(hits)})
@@ -140,7 +140,7 @@ def document(store, source, offset, chat):
                 or not re.search("[가-힣]", name) or key not in name_key(proof["quote"]) or key in seen):
             continue
         seen.add(key)
-        known = key in lex.names or key in lex.terms_by_name
+        known = key in lex.names or key in lex.term_groups
         concepts.append({"name": name, "kind": kind, "known": known,
                          "definition": string(c.get("definition"), 500), "citation": proof})
     return {"summary": summary, "topic": string(result.get("topic"), 80), "citation": ref, "concepts": concepts,
@@ -193,7 +193,7 @@ def abbreviation(store, body, chat):
     words = store.items("words")
     examples = [{"단어": w.name[:80], "영문명": w.english[:80], "약어": w.abbr[:30]}
                 for w in words[:10] if w.abbr]
-    obj = ask(chat, """신규 기본 단어에 맞는 영문 전체 이름과 영문 약어를 1~3개 추천한다.
+    obj = ask(chat, """신규 단어에 맞는 영문 전체 이름과 영문 약어를 1~3개 추천한다.
 간결한 대문자 약어를 쓰고 기존 사전의 관례를 참고한다. 밑줄은 쓰지 않는다.
 {"options":[{"english":"영문명","abbr":"약어","reason":"추천 이유"}]}""",
               {"단어": name, "정의": body.definition, "기존 표기": examples})
@@ -211,7 +211,7 @@ def abbreviation(store, body, chat):
 
 
 def compact(entry):
-    return {key: str(entry[key])[:160] for key in ("name", "abbr", "english", "description", "domain", "synonyms", "forbidden")
+    return {key: str(entry[key])[:160] for key in ("name", "abbr", "english", "description", "domain", "synonyms", "forbidden", "words", "classifier", "sources")
             if entry and entry.get(key)}
 
 
@@ -221,7 +221,7 @@ def nearby(entry, approved):
         return set(zip(text, text[1:]))
     terms = tokens(entry)
     def score(row):
-        same = bool(entry.get("abbr")) and entry["abbr"] == row["abbr"]
+        same = bool(entry.get("abbr")) and entry["abbr"] == row.get("abbr")
         name = name_key(entry["name"])
         alias = any(name == name_key(s) for s in [row["name"], *row.get("synonyms", []), *row.get("forbidden", [])])
         return (int(alias) + int(same), len(terms & tokens(row)))
@@ -244,7 +244,7 @@ def review(store, ids, chat):
         inputs.append({"id": row["id"], "변경": row["action"], "이전": compact(before), "제안": compact(after),
                        "비교": nearby(after or before, approved)})
     obj = ask(chat, """사전 변경 후보를 승인된 비교 항목, 같은 요청의 다른 후보와 대조한다.
-유사 용어, 중복 의미, 약어·정의 충돌과 도메인 불일치, 삭제 영향을 점검한다. 결정하지 않는다.
+원천 시스템이나 컬럼이 다르면 동명 용어를 허용한다. 유사 용어, 중복 의미, 약어·정의 충돌과 도메인 불일치, 삭제 영향을 점검한다. 결정하지 않는다.
 입력 id마다 검토 의견 한 건을 준다. compare는 해당 비교 목록의 정확한 한글명 또는 빈 문자열이다.
 {"reviews":[{"id":후보번호,"compare":"대조한 항목명","note":"이유와 확인할 점","attention":true}]}""",
               {"종류": rows[0]["kind"], "후보": inputs})
@@ -253,7 +253,8 @@ def review(store, ids, chat):
         current = next((i for i in inputs if str(r.get("id")) == str(i["id"])), None)
         if not current or not string(r.get("note"), 500):
             continue
-        match = next((c for c in current["비교"] if c["name"] == r.get("compare")), None)
+        matches = [c for c in current["비교"] if c["name"] == r.get("compare")]
+        match = matches[0] if len(matches) == 1 else None
         if r.get("compare") and not match:
             continue
         notes[current["id"]] = {"id": current["id"], "note": r["note"].strip(), "comparison": match,

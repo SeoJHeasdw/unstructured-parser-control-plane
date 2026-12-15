@@ -76,7 +76,7 @@ export function QuickName({forward, ready, bulk, base}: Props) {
         {output ? <><output>{output}</output><button className="text-button" onClick={async () => setCopied(await copyText(output) ? '복사했습니다' : '복사 권한을 확인하세요')}>
           <ClipboardCopy size={15}/>{copied || '결과 복사'}</button></>
           : <p>{busy ? '사전에서 찾는 중…' : pieces ? (name?.options.length || candidates.length ? '아래 조합에서 하나를 선택하세요.' : '사전에서 찾지 못한 부분을 확인하세요.') :
-            forward ? '한글명을 적거나 아래 단어를 순서대로 눌러 조합하세요.' : '영문 컬럼을 입력하면 등록된 용어와 기본 단어에서 뜻을 찾습니다.'}</p>}
+            forward ? '한글명을 적거나 아래 단어를 순서대로 눌러 조합하세요.' : '영문 컬럼을 입력하면 등록된 용어와 단어에서 뜻을 찾습니다.'}</p>}
       </section>
     </div>
     {error && <p className="std-error" role="alert">{error}</p>}
@@ -92,10 +92,10 @@ export function QuickName({forward, ready, bulk, base}: Props) {
         <div key={text} className="gov-bar">
           <strong>{text}</strong>
           {sent[text] ? <span>등록 요청 #{sent[text]} · 승인 대기</span> :
-            <button className="text-button" onClick={() => setEditing(text)}>기본 단어 추가 · AI 약어 추천</button>}
+            <button className="text-button" onClick={() => setEditing(text)}>단어 추가 · AI 약어 추천</button>}
         </div>)}
       {!forward && candidates.length > 1 && <div className="std-actions">{candidates.map((c,i) =>
-        <button key={i} className="std-chip" onClick={() => {setChoice(i);setCopied('');}}>{c.name}</button>)}</div>}
+        <button key={i} className="std-chip" onClick={() => {setChoice(i);setCopied('');}}>{c.name} {c.term?.sources?.join(' · ')}</button>)}</div>}
     </section>}
     {editing && <EntryEditor kind="words" edit={{mode:'add',base,entry:{line:1,name:editing,abbr:''}}}
       close={() => setEditing('')} done={r => {setSent(prev => ({...prev,[editing]:r.batch}));setEditing('');}}/>}

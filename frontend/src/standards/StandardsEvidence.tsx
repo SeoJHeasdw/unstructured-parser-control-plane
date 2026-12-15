@@ -39,7 +39,7 @@ function Register({ domains, initial, path, places, close, done }: {path: string
   const place = known.find(r => r.path === folder.split('/').map(v => v.trim()).filter(Boolean).join('/'));
   async function submit() {
     const items = mode !== 'note' ? files : [null];
-    const failed: string[] = [];
+    const failed: string[] = [], unread: string[] = [];
     let duplicates = 0, empty = 0;
     for (const [index,file] of items.entries()) {
       setProgress((index + 1) + ' / ' + items.length + ' 읽는 중');
@@ -48,12 +48,13 @@ function Register({ domains, initial, path, places, close, done }: {path: string
         const result = file ? await upload(domain.trim(), file, [folder.trim(),relative].filter(Boolean).join('/')) : await note(domain.trim(), title.trim(), text, folder.trim());
         if (result.duplicate) duplicates++;
         empty += result.empty;
+        if (result.error) unread.push((file?.name ?? title) + ' · 원본은 저장, 글자는 못 읽음: ' + result.error);
       } catch (e) { failed.push((file?.name ?? title) + ' · ' + (e as Error).message); }
     }
     setProgress('');
     const success = items.length - failed.length;
     const report = (success - duplicates) + '건 저장 · 같은 파일 ' + duplicates + '건 건너뜀' + (empty ? ' · 글자가 없는 쪽 또는 구간 ' + empty + '곳은 원본만 보관' : '');
-    if (failed.length) setErrors([report, ...failed]);
+    if (failed.length || unread.length) setErrors([report, ...failed, ...unread]);
     else done(domain.trim(), folder.trim(), report);
   }
   return <Modal open title="파일 올리기" subtitle="기준 폴더의 업무자료/영역/폴더에 파일로 저장합니다. 접속 가능한 팀원 모두가 원본을 내려받을 수 있으니 숨긴 시트 등 공유할 수 없는 내용은 먼저 제거하세요." onClose={() => !busy && close()}
@@ -74,7 +75,7 @@ function Register({ domains, initial, path, places, close, done }: {path: string
             ref={el => {if(el && mode === 'folder') el.setAttribute('webkitdirectory','');}}
             onChange={e => setFiles(Array.from(e.target.files ?? []).filter(f => !f.name.startsWith('~$') && !f.name.startsWith('.')
               && /\.(xlsx|xlsm|pdf|txt|md|csv|tsv)$/i.test(f.name) && !f.webkitRelativePath?.split('/').some(s => s.startsWith('.'))))}/></label>
-        <p className="wide">Excel, PDF, CSV, TSV, TXT, MD만 등록합니다. 파일당 최대 50MB입니다. 보이는 시트와 PDF 글자 층을 검색합니다. 스캔 PDF는 원본만 보관하며 OCR은 실행하지 않습니다.</p>
+        <p className="wide">Excel, PDF, CSV, TSV, TXT, MD만 등록합니다. 보이는 시트와 PDF 글자 층을 검색합니다. 스캔 PDF는 원본만 보관하며 OCR은 실행하지 않습니다.</p>
         {files.length > 0 && <details className="wide gov-file-list"><summary>등록할 파일 {files.length}개 확인</summary>{files.map((f,i) => <p key={i}>{f.webkitRelativePath || f.name}</p>)}</details>}
       </> : <>
         <label className="wide">출처 · 파일 이름<input value={title} maxLength={255} placeholder="회의 이름, 날짜 또는 문서명 (.txt로 저장)" onChange={e => setTitle(e.target.value)}/></label>

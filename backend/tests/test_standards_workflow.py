@@ -16,7 +16,7 @@ AUTH = {"X-Standards-Key": "synthetic-admin-key"}
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DOCOPS_STANDARDS_ADMIN_KEY", AUTH["X-Standards-Key"])
-    with TestClient(create_app(Settings(runtime_dir=tmp_path, standards_share=True)), client=("10.20.0.2", 5000)) as c:
+    with TestClient(create_app(Settings(runtime_dir=tmp_path)), client=("10.20.0.2", 5000)) as c:
         yield c
 
 
@@ -144,8 +144,20 @@ def test_evidence_pdf_text_and_scan_warning(client):
     assert response.is_success, response.text
     hits = client.get(ROOT + "/evidence", params={"domain": "온라인", "q": "ACCOUNT_NO"}).json()
     assert hits[0]["location"] == "1쪽"
-    scan = client.post(ROOT + "/sources/file", params=params, headers=headers, content=raster_pdf(image=False))
-    assert scan.status_code == 422 and "OCR" in scan.json()["detail"]
+    scan = client.post(ROOT + "/sources/file", params={**params, "filename": "scan.pdf"}, headers=headers, content=raster_pdf(image=False))
+    assert scan.status_code == 200 and scan.json()["size"] == 0
+
+
+@pytest.mark.parametrize("filename,content", [("잠긴 자료.xlsx", b"<## DRM sample ##>" + bytes(64)),
+                                              ("암호.xlsx", bytes.fromhex("d0cf11e0a1b11ae1") + bytes(64)),
+                                              ("빈 메모.txt", b"  \n")])
+def test_a_file_that_cannot_be_read_is_still_stored_with_the_reason(client, filename, content):
+    saved = client.post(ROOT + "/sources/file", params={"domain": "온라인", "filename": filename}, content=content,
+                        headers={"content-type": "application/octet-stream"})
+    assert saved.status_code == 200 and saved.json()["error"]
+    listed = next(s for s in client.get(ROOT + "/sources").json()["sources"] if s["id"] == saved.json()["id"])
+    assert listed["title"] == filename and listed["error"] == saved.json()["error"]
+    assert client.get(f"{ROOT}/sources/{listed['id']}/original").content == content
 
 
 def test_definition_is_a_draft_and_rejects_invalid_quotes(client):

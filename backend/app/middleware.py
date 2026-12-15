@@ -1,45 +1,33 @@
-"""Request limits and loopback-origin protection for local processing."""
+"""Cross-site request protection and the runtime marker header."""
 from urllib.parse import urlsplit
-from fastapi import HTTPException
 from starlette.responses import JSONResponse
 
-class LocalRequestGuard:
-    def __init__(self, app, max_upload_bytes: int):
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def own_origin(origin: str, host: str) -> bool:
+    """이 콘솔을 연 화면에서 온 요청인가. 어느 주소로 접속했든 그 주소의 화면은 통과한다."""
+    try:
+        parsed = urlsplit(origin)
+        if parsed.scheme not in {"http", "https"}:
+            return False
+        return parsed.hostname in LOCAL_HOSTS or (bool(host) and parsed.netloc.lower() == host.lower())
+    except ValueError:
+        return False
+
+
+class OriginGuard:
+    """다른 사이트가 사용자의 브라우저를 빌려 API를 부르지 못하게 한다. 접속한 PC는 가리지 않는다."""
+
+    def __init__(self, app):
         self.app = app
-        # 여유 1 MiB는 multipart 머리말 몫. 정확한 파일 크기는 서비스가 확인한다.
-        self.max_body_bytes = max_upload_bytes + 1024 * 1024
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not scope["path"].startswith(("/api/live/", "/api/models", "/api/agent")):
-            return await self.app(scope, receive, send)
-        headers = dict(scope.get("headers", []))
-        origin = headers.get(b"origin", b"").decode("latin-1")
-        if origin:
-            try:
-                parsed = urlsplit(origin)
-                allowed = parsed.scheme in {"http", "https"} and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
-            except ValueError:
-                allowed = False
-            if not allowed:
-                return await JSONResponse({"detail": "로컬 화면에서만 사용할 수 있습니다."}, status_code=403)(scope, receive, send)
-        if scope["method"] == "POST" and scope["path"] == "/api/live/documents":
-            content_length = headers.get(b"content-length")
-            try:
-                too_large = content_length is not None and int(content_length) > self.max_body_bytes
-            except ValueError:
-                return await JSONResponse({"detail": "요청 크기를 확인할 수 없습니다."}, status_code=400)(scope, receive, send)
-            if too_large:
-                return await JSONResponse({"detail": "업로드 크기 제한을 초과했습니다."}, status_code=413)(scope, receive, send)
-            total = 0
-            async def limited_receive():
-                nonlocal total
-                message = await receive()
-                if message["type"] == "http.request":
-                    total += len(message.get("body", b""))
-                    if total > self.max_body_bytes:
-                        raise HTTPException(413, "업로드 크기 제한을 초과했습니다.")
-                return message
-            return await self.app(scope, limited_receive, send)
+        if scope["type"] == "http" and scope["path"].startswith("/api/"):
+            headers = dict(scope.get("headers", []))
+            origin = headers.get(b"origin", b"").decode("latin-1")
+            if origin and not own_origin(origin, headers.get(b"host", b"").decode("latin-1")):
+                return await JSONResponse({"detail": "콘솔 화면에서만 사용할 수 있습니다."}, status_code=403)(scope, receive, send)
         return await self.app(scope, receive, send)
 
 

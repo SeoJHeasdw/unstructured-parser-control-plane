@@ -21,6 +21,7 @@ from app.verify import verify
 from main import create_app
 from tests import edge_case_files as files
 from tests.synthetic_files import cfb, outlook_message, outlook_msg, vba_project
+from tests.raw_upload import raw
 
 WORD_MAIN = b"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
 WORD_MACRO = b"application/vnd.ms-word.document.macroEnabled.main+xml"
@@ -48,7 +49,7 @@ def client(tmp_path):
 
 
 def processed(client, name, content, timeout=30):
-    doc = client.post("/api/live/documents", files={"file": (name, content, "application/octet-stream")}).json()
+    doc = client.post("/api/live/documents", **raw(name, content)).json()
     assert client.post(f"/api/live/documents/{doc['id']}/process").status_code == 202
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -192,7 +193,7 @@ def test_mht_reads_the_start_part_and_counts_resources(client):
 def test_html_originals_are_never_served_as_pages(client):
     # 원본 HTML의 스크립트가 콘솔과 같은 출처에서 실행되면 로컬 API를 부를 수 있다.
     for name, data in (("점검.htm", b"<script>fetch('/api/live/documents')</script><p>x</p>"), ("보관.mht", mht("<p>x</p>"))):
-        doc = client.post("/api/live/documents", files={"file": (name, data, "text/html")}).json()
+        doc = client.post("/api/live/documents", **raw(name, data)).json()
         response = client.get(f"/api/live/documents/{doc['id']}/source")
         assert response.headers["content-type"] == "application/octet-stream"
         assert response.headers["content-disposition"].startswith("attachment")

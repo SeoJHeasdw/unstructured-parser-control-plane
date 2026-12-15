@@ -15,6 +15,7 @@ from app.verify_rules import finding
 from app.verify_rules.chart import check_chart
 from main import create_app
 from tests.pdf_fixtures import text_pdf
+from tests.raw_upload import raw
 
 pytest.importorskip("pypdfium2")
 
@@ -30,7 +31,7 @@ def test_verdicts_on_repeated_text_stay_with_their_facts_after_the_rules_change(
     monkeypatch.setattr(ParserRegistry, "pdf_models_ready", lambda self: False)
     runtime = tmp_path / "runtime"
     with TestClient(create_app(Settings(runtime_dir=runtime, qc_reverify=False))) as client:
-        doc_id = client.post("/api/live/documents", files={"file": ("압력.pdf", text_pdf(["PRESSURE 17 bar", "TEMP 5 C", "PRESSURE 17 bar"]))}).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw("압력.pdf", text_pdf(["PRESSURE 17 bar", "TEMP 5 C", "PRESSURE 17 bar"]))).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process")
         _wait(client, doc_id)
         run_id = client.get(f"/api/live/documents/{doc_id}/runs").json()["runs"][0]["run_id"]

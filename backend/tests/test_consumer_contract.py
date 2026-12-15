@@ -136,9 +136,6 @@ def test_failures_keep_the_console_codes_and_are_not_compared(tmp_path):
     assert unsupported["qc"]["state"] == "not_run" and unsupported["qc"]["spots"] is None and unsupported["markdown"] is None
     mismatch = consumer.convert(_source(tmp_path, "보고서.docx", "그냥 글".encode("utf-8")), settings)
     assert (mismatch["status"], mismatch["error_code"]) == ("failed", "format_mismatch") and mismatch["qc"]["state"] == "not_run"
-    small = Settings(runtime_dir=tmp_path / "small", max_upload_bytes=4)
-    too_large = consumer.convert(_source(tmp_path, "큰.txt", b"12345"), small)
-    assert (too_large["status"], too_large["error_code"]) == ("failed", "limit_exceeded")
     with pytest.raises(FileNotFoundError):   # 부르는 쪽 파일 문제는 문서 처리 결과가 아니다
         consumer.convert(tmp_path / "없는 파일.txt", settings)
     with pytest.raises(OptionError):          # 콘솔 처리 요청과 같은 옵션 검증

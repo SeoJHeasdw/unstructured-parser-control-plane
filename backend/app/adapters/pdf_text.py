@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 from app.adapters.base import ParsedDocument, ParserError
-from app.adapters.docling import MAX_PICTURES, PICTURE_LABEL, PICTURE_SHARE, RENDER_SCALE, _pdf_pages, ocr_pages, ocr_pictures
+from app.adapters.docling import PICTURE_LABEL, PICTURE_SHARE, RENDER_SCALE, _pdf_pages, ocr_pages, ocr_pictures
 from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING, ModelOcr,
                               description_block, wants_description)
 from app.config import Settings
@@ -54,7 +54,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     except importlib.metadata.PackageNotFoundError:
         version = "unknown"
     ocr = ModelOcr(settings)
-    count = _pdf_pages(path, RENDER_SCALE if ocr.configured else 1.0)
+    count = _pdf_pages(path)
     import pypdfium2.raw as pdfium_raw
     from app.pdf_forms import form_lines
     from app.pdf_layers import observe, removed_warning, visible_text
@@ -160,7 +160,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     if truncated:
         warnings.append(notice("ocr-cut", TRUNCATED_WARNING + "PDF 쪽 " + ", ".join(map(str, sorted(truncated)))))
     if skipped:
-        warnings.append(notice("ocr-limit", f"큰 그림 {skipped}개는 OCR 한도({MAX_PICTURES}개)를 넘었거나 회전한 쪽에 있어 읽지 않았습니다."))
+        warnings.append(notice("ocr-limit", f"회전한 쪽의 큰 그림 {skipped}개는 읽지 않았습니다."))
     if pictures and not ocr.configured:
         total = sum(len(boxes) for boxes in pictures.values())
         warnings.append(notice("pic-skip", "큰 그림이 있는 PDF 쪽: " + ", ".join(map(str, sorted(pictures)))

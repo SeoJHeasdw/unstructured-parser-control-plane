@@ -15,6 +15,7 @@ from app.config import Settings
 from app.repository import LATEST_RUN, _NAMED_RUN, DocumentRepository, now
 from app.service import Conflict
 from main import create_app
+from tests.raw_upload import raw
 
 T = now()
 
@@ -24,7 +25,7 @@ def _start(settings: Settings) -> TestClient:
 
 
 def _upload_and_parse(client, text: str = "첫 판 LOT-1\n") -> tuple[str, str]:
-    doc = client.post("/api/live/documents", files={"file": ("메모.txt", text.encode("utf-8"), "text/plain")}).json()
+    doc = client.post("/api/live/documents", **raw("메모.txt", text.encode("utf-8"))).json()
     assert client.post(f"/api/live/documents/{doc['id']}/process").status_code == 202
     _wait(client, doc["id"])
     return doc["id"], client.get(f"/api/live/documents/{doc['id']}/runs").json()["runs"][0]["run_id"]

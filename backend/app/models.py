@@ -39,7 +39,6 @@ class ImportRoots(BaseModel):
     notes: list[str]
     default: bool
     setting: str
-    max_bytes: int
 
 class ImportFolder(BaseModel):
     name: str
@@ -56,7 +55,7 @@ class ImportFile(BaseModel):
     format: str
     size_bytes: int
     modified_at: str
-    state: Literal["ready", "no_parser", "empty", "too_large"]
+    state: Literal["ready", "no_parser", "empty"]
     existing: list[ImportExisting]
 
 class ImportListing(BaseModel):

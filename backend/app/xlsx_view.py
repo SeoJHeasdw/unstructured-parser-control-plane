@@ -13,7 +13,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 
-from app.format_readers.ooxml import MAX_PART, q, read_part, read_rels, typed_target
+from app.format_readers.ooxml import q, read_part, read_rels, typed_target
 from app.textnorm import map_drawing_run, map_symbol_font_text
 from app.xlsx_controls import _ANCHOR, _CHECKED, _KINDS, _MAX_VML, _OBJECT, _SHAPE, MARKS, _label, _merged_origin
 from app.xlsx_layout import SheetLayout, cell_ref, col_letters
@@ -318,8 +318,6 @@ def rich_cells(archive: zipfile.ZipFile, part: str, window: tuple[int, int, int,
         info = archive.getinfo(part)
     except KeyError:
         return {}
-    if info.file_size > MAX_PART:
-        return {}
     data = archive.read(info)
     if b"<!DOCTYPE" in data[:4096] or b"<!ENTITY" in data:
         return {}
@@ -352,8 +350,6 @@ def rich_cells(archive: zipfile.ZipFile, part: str, window: tuple[int, int, int,
     try:
         info = archive.getinfo(shared)
     except KeyError:
-        return found
-    if info.file_size > MAX_PART:
         return found
     data = archive.read(info)
     if b"<!DOCTYPE" in data[:4096] or b"<!ENTITY" in data:
@@ -456,8 +452,6 @@ def scan_sheet(archive: zipfile.ZipFile, part: str) -> SheetScan:
     try:
         info = archive.getinfo(part)
     except KeyError:
-        return scan
-    if info.file_size > MAX_PART:
         return scan
     data = archive.read(info)
     if b"<!DOCTYPE" in data[:4096] or b"<!ENTITY" in data:

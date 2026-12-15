@@ -294,8 +294,6 @@ class _Mail:
 
 def parse_eml(path: Path, settings: Settings, options: dict | None = None) -> ParsedDocument:
     """options: mail_body(auto·html·plain) — 텍스트·HTML 대체 본문 중 낼 것(app/parse_policy.py)."""
-    if path.stat().st_size > settings.max_upload_bytes:
-        raise ParserError("메일 파일이 크기 한도를 넘었습니다.", code="limit_exceeded")
     data = path.read_bytes()
     try:
         message = email.message_from_bytes(data, policy=email.policy.default)

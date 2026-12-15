@@ -21,7 +21,7 @@ def LIBRARY(tmp_path):
 
 @pytest.fixture
 def client(tmp_path):
-    app = create_app(Settings(runtime_dir=tmp_path, standards_share=True))
+    app = create_app(Settings(runtime_dir=tmp_path))
     with TestClient(app, client=("10.20.0.2", 5000)) as c:
         yield c
 

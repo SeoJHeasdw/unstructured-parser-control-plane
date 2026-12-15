@@ -16,6 +16,7 @@ from app.parsing import PDF_OCR_WARNING
 from main import create_app
 from tests import edge_case_files as files
 from tests.fake_ocr import FakeOcr
+from tests.raw_upload import raw
 
 
 def text_pdf(pages: list[list[str] | None]) -> bytes:
@@ -102,7 +103,7 @@ def test_api_parses_pdf_without_models_through_text_layer(tmp_path):
     pytest.importorskip("pypdfium2")
     with TestClient(create_app(Settings(runtime_dir=tmp_path))) as client:
         assert client.get("/api/live/parsers").json()["routes"]["PDF"] == "pdf-text"
-        doc = client.post("/api/live/documents", files={"file": ("점검.pdf", text_pdf([["LINE A"], ["LINE B"]]), "application/pdf")}).json()
+        doc = client.post("/api/live/documents", **raw("점검.pdf", text_pdf([["LINE A"], ["LINE B"]]))).json()
         assert client.post(f"/api/live/documents/{doc['id']}/process").status_code == 202
         deadline = time.monotonic() + 10
         while (state := client.get(f"/api/live/documents/{doc['id']}").json())["status"] == "processing" and time.monotonic() < deadline:

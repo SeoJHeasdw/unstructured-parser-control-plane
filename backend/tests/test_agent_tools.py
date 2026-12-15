@@ -21,6 +21,7 @@ from app.agent.ops import TOOL_ARGS, Ops
 from app.config import Settings
 from app.parsing import FIDELITY_FAILED_WARNING, PDF_OCR_WARNING, PREPARE_FALLBACK_WARNING
 from main import create_app
+from tests.raw_upload import raw
 
 DOCS = Path(__file__).resolve().parents[2] / "docs"
 
@@ -581,7 +582,7 @@ def test_activity_dates_each_document_by_its_own_work(tmp_path):
     import sqlite3
     runtime = tmp_path / "runtime"
     with TestClient(create_app(Settings(runtime_dir=runtime))) as client:
-        ids = [client.post("/api/live/documents", files={"file": (f"합성{n}.txt", f"본문 {n}\n".encode(), "text/plain")}).json()["id"]
+        ids = [client.post("/api/live/documents", **raw(f"합성{n}.txt", f"본문 {n}\n".encode())).json()["id"]
                for n in range(1, 6)]
         d1, d2, d3, d4, d5 = ids
         connection = sqlite3.connect(runtime / "documents.sqlite3")

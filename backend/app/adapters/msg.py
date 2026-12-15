@@ -81,8 +81,6 @@ class _Mail:
 
 
 def parse_msg(path: Path, settings: Settings) -> ParsedDocument:
-    if path.stat().st_size > settings.max_upload_bytes:
-        raise ParserError("메일 파일이 크기 한도를 넘었습니다.", code="limit_exceeded")
     try:
         message = MsgReader(path.read_bytes()).message()
     except MsgError as exc:

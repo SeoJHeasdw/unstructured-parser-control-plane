@@ -139,13 +139,6 @@ def test_the_upload_is_the_raw_file_body_not_a_multipart_or_json_transfer(client
     assert client.post("/api/standards/file", content=b"a,b\n", headers={"Content-Type": "application/octet-stream"}).status_code == 422
 
 
-def test_an_upload_over_the_size_limit_is_refused_while_reading(client, monkeypatch):
-    import app.routers.standards as router
-    monkeypatch.setattr(router, "MAX_FILE_BYTES", 10)
-    response = upload(client, "큰.csv", b"a,b\n" * 10)
-    assert response.status_code == 422 and "너무 큽니다" in response.json()["detail"]
-
-
 def test_an_xlsx_that_is_not_a_zip_says_it_may_be_locked_and_shows_its_first_bytes(client):
     for header in (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", b"DRMHEAD\x00"):
         with pytest.raises(SheetFileError, match=f"{header.hex(' ')}.*문서 보안"):

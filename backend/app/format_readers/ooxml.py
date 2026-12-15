@@ -24,9 +24,6 @@ NS = {
     "pr": "http://schemas.openxmlformats.org/package/2006/relationships",
 }
 
-MAX_PART = 64 * 1024 * 1024        # XML 부분 하나
-MAX_ENTRIES = 10_000               # 패키지 안 항목 수
-MAX_EXPANDED = 250 * 1024 * 1024   # 풀었을 때 전체 크기
 _FALLBACK_MAIN = ("word/document.xml", "xl/workbook.xml", "ppt/presentation.xml")
 
 
@@ -35,12 +32,10 @@ def q(prefix: str, local: str) -> str:
 
 
 def check_archive(path) -> None:
-    """파서·원본 판독에 넘기기 전의 압축 검사(항목 수·풀린 크기·압축 비율·위험 경로·암호 항목). 바이러스 검사가 아니다."""
+    """파서·원본 판독에 넘기기 전의 압축 검사(압축 비율·위험 경로·암호 항목). 바이러스 검사가 아니다."""
     try:
         with zipfile.ZipFile(path) as archive:
             entries = archive.infolist()
-            if len(entries) > MAX_ENTRIES or sum(e.file_size for e in entries) > MAX_EXPANDED:
-                raise ParserError("문서 내부 항목 또는 압축 해제 크기가 제한을 초과했습니다.", code="limit_exceeded")
             seen = set()
             for entry in entries:
                 name = entry.filename.replace("\\", "/")
@@ -65,14 +60,10 @@ def read_xml(data: bytes) -> ET.Element | None:
 
 
 def read_part(archive: zipfile.ZipFile, name: str, notes: list[str] | None = None) -> ET.Element | None:
-    """부분 하나의 XML. 없거나 크기 한도를 넘거나 읽을 수 없으면 None(notes를 주면 이유를 남긴다)."""
+    """부분 하나의 XML. 없거나 읽을 수 없으면 None(notes를 주면 이유를 남긴다)."""
     try:
         info = archive.getinfo(name)
     except KeyError:
-        return None
-    if info.file_size > MAX_PART:
-        if notes is not None:
-            notes.append(notice("other", f"{name}: 크기 제한으로 점검 생략"))
         return None
     root = read_xml(archive.read(info))
     if root is None and notes is not None:

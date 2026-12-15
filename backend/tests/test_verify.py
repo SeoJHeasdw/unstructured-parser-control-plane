@@ -11,6 +11,7 @@ from app.source_text import SourceLine, SourceText, SourceUnit, read_source
 from app.verify import compact, image_only, result_plain, verify
 from main import create_app
 from tests import edge_case_files as office
+from tests.raw_upload import raw
 
 
 def _unit(key, label, lines, page=None, sheet=None, kind="text"):
@@ -237,7 +238,7 @@ def test_source_search_counts_lines_cells_and_spaces():
 def test_source_text_verify_and_review_api(tmp_path):
     settings = Settings(runtime_dir=tmp_path / "runtime")
     with TestClient(create_app(settings)) as client:
-        uploaded = client.post("/api/live/documents", files={"file": ("점검.txt", "교정 주기 12개월\n허용 오차 ±0.5 °C\n".encode())}).json()
+        uploaded = client.post("/api/live/documents", **raw("점검.txt", "교정 주기 12개월\n허용 오차 ±0.5 °C\n".encode())).json()
         doc_id = uploaded["id"]
         assert client.get(f"/api/live/documents/{doc_id}/verify").status_code == 409  # 파싱 전
         client.post(f"/api/live/documents/{doc_id}/process")
@@ -281,7 +282,7 @@ def test_source_text_verify_and_review_api(tmp_path):
 def test_review_from_spot_is_filled_by_server_and_deduplicated(tmp_path, monkeypatch):
     settings = Settings(runtime_dir=tmp_path / "runtime")
     with TestClient(create_app(settings)) as client:
-        doc_id = client.post("/api/live/documents", files={"file": ("a.md", "기준 0.5 mL\n".encode())}).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw("a.md", "기준 0.5 mL\n".encode())).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process")
         for _ in range(100):
             if client.get(f"/api/live/documents/{doc_id}").json()["status"] != "processing":

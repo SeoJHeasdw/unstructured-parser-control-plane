@@ -13,6 +13,7 @@ from app.chunk_qc import annotate
 from app.chunking import SAMPLES, STRATEGY_KINDS, Source, run_strategy
 from app.config import Settings
 from main import create_app
+from tests.raw_upload import raw
 
 TABLE = "# 보관 조건\n\n| 항목 | 값 |\n|---|---|\n| 온도 | -70 |\n| 습도 | 40 |\n| 압력 | 1.0 |\n"
 HEADER_LINE = 3   # '| 항목 | 값 |'
@@ -128,7 +129,7 @@ def client(tmp_path):
 
 
 def _upload(client, name: str, data: bytes, options: dict | None = None) -> tuple[str, str]:
-    doc = client.post("/api/live/documents", files={"file": (name, data, "application/octet-stream")}).json()
+    doc = client.post("/api/live/documents", **raw(name, data)).json()
     assert client.post(f"/api/live/documents/{doc['id']}/process", json=options).status_code == 202
     for _ in range(300):
         if client.get(f"/api/live/documents/{doc['id']}").json()["status"] != "processing":

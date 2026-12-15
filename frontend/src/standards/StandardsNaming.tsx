@@ -63,8 +63,8 @@ function nameRows(result: NameResult, picks: Record<number, number>, keepEmpty: 
 function columnRows(result: ColumnResult, keepEmpty: boolean): Cell[][] {
   return result.rows.filter(row => keepEmpty || row.status !== 'empty').map(row => {
     if (row.status === 'empty') return [row.line, '', '', '', '', '', '빈 줄', ''];
-    const term = row.candidates.find(candidate => candidate.term)?.term;
-    return [row.line, row.column, row.candidates.map(candidate => candidate.name).join(' / '), term?.name ?? '', term?.abbr ?? '', term?.domain ?? '',
+    const term = row.status === 'term' ? row.candidates.find(candidate => candidate.term)?.term : undefined;
+    return [row.line, row.column, row.candidates.map(candidate => [candidate.name, ...(candidate.term?.sources || [])].join(' · ')).join(' / '), term?.name ?? '', term?.abbr ?? '', term?.domain ?? '',
       [STATUS[row.status], ...row.codes.filter(code => code === 'joined' || code === 'term_differs').map(code => result.code_labels[code] ?? code)].join(', '),
       row.candidates.map(candidate => EVIDENCE[candidate.evidence]).join(' / ')];
   });
@@ -113,13 +113,13 @@ function ColumnTable({ result, filter, shown }: { result: ColumnResult; filter: 
       <thead><tr><th scope="col">줄</th><th scope="col">컬럼명</th><th scope="col">약어 분해</th><th scope="col">한글 후보</th><th scope="col">표준 용어</th><th scope="col">상태</th></tr></thead>
       <tbody>{rows.slice(0, shown).map(row => {
         if (row.status === 'empty') return <tr key={row.line} className="is-empty"><td>{row.line}</td><td colSpan={5}>빈 줄</td></tr>;
-        const term = row.candidates.find(candidate => candidate.term);
+        const term = row.status === 'term' && row.candidates.find(candidate => candidate.term) || undefined;
         return <tr key={row.line} className={`is-${STATUS_TONE[row.status]}`}>
           <td className="std-line">{row.line}</td>
           <td><code>{row.column}</code></td>
           <td><Pieces pieces={row.pieces} direction="column" /></td>
           <td>{row.candidates.length ? <ul className="std-candidates">{row.candidates.map((candidate, index) =>
-            <li key={index} data-tip={EVIDENCE[candidate.evidence]}><b>{candidate.name}</b><small>{EVIDENCE[candidate.evidence]}</small></li>)}</ul>
+            <li key={index} data-tip={EVIDENCE[candidate.evidence]}><b>{candidate.name}</b><small>{EVIDENCE[candidate.evidence]} {candidate.term?.sources?.join(' · ')}</small></li>)}</ul>
             : <span className="std-blank">—</span>}</td>
           <td>{term?.term ? <><b>{term.term.name}</b><small><code>{term.term.abbr}</code>{term.term.domain && ` · ${term.term.domain}`}</small></> : <span className="std-blank">—</span>}</td>
           <td><span className="std-codes"><span className={`std-code is-${STATUS_TONE[row.status]}`}>{STATUS[row.status]}</span>
@@ -222,7 +222,7 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
     {dictionary && !ready && <section className="std-empty" aria-label="표준 단어 사전 없음">
       <SpellCheck size={20} aria-hidden="true" />
       <div><b>표준 단어 사전을 먼저 넣어 주세요.</b>
-        <p>약어는 단어 사전의 영문약어명을 이어 만듭니다. 표준 사전의 기본 단어에서 Excel로 요청하고 관리자가 승인하면 사용할 수 있습니다.</p></div>
+        <p>약어는 단어 사전의 영문약어명을 이어 만듭니다. 표준 사전의 단어에서 Excel로 요청하고 관리자가 승인하면 사용할 수 있습니다.</p></div>
       <WorkspaceLink className="button-primary" to={{ page: 'dictionary' }} onNavigate={onNavigate}>표준 사전 넣기</WorkspaceLink>
     </section>}
 

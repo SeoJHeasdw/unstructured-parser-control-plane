@@ -32,7 +32,6 @@ from app.xlsx_layout import DEFAULT_HIDDEN_POLICY
 MAX_CHARS = 4_000_000      # 한 문서에서 읽는 원본 글자 상한(넘으면 truncated)
 MAX_PAGES = 5000
 MAX_ROWS = 200_000          # 통합문서 전체 행 상한
-MAX_SLIDES = 2000
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f￾￿]")
 _GARBLED = re.compile("[-�]")
 OOXML = {"DOCX", "DOCM", "PPTX", "PPTM", "XLSX", "XLSM"}
@@ -447,9 +446,6 @@ def _pptx(path, budget: _Budget, policies: dict | None = None) -> SourceText:
         else:
             slides = sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
                             key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)))
-        if len(slides) > MAX_SLIDES:
-            notes_out.append(f"슬라이드가 {len(slides):,}장이라 앞 {MAX_SLIDES:,}장만 읽었습니다.")
-            slides = slides[:MAX_SLIDES]
         for number, slide in enumerate(slides, start=1):
             unit = SourceUnit(key=f"p{number}", label=f"슬라이드 {number}", page=number)
             units.append(unit)

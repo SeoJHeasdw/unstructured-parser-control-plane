@@ -90,20 +90,20 @@ it('미등록 개념은 정의를 옮기고 충돌하는 영문 약어도 보여
   await click(u,'인터뷰 AI 분석');
   await click(u,'요약·사전 후보 찾기');
   await click(u,'등록 요청 작성');
-  expect((screen.getByLabelText('정의') as HTMLTextAreaElement).value).toBe('서로 구별하기');
+  expect((screen.getByLabelText('단어 정의') as HTMLTextAreaElement).value).toBe('서로 구별하기');
   await waitFor(() => expect((screen.getByRole('button',{name:'AI 영문명·약어 추천'}) as HTMLButtonElement).disabled).toBe(false));
   await click(u,'AI 영문명·약어 추천');
   expect(await screen.findByText(/같은 약어 사용 중 · 아이디/)).toBeTruthy();
   await click(u,'입력란에 넣기');
   expect((screen.getByLabelText('영문 약어') as HTMLInputElement).value).toBe('ID');
-  expect((screen.getByLabelText('영문 전체 이름') as HTMLInputElement).value).toBe('Identification');
+  expect((screen.getByLabelText('영문명') as HTMLInputElement).value).toBe('Identification');
   expect(writes).toHaveLength(0);
 });
 
 it('선택한 후보만 다섯 건씩 나눠 의견을 붙이며 관리자의 승인 API는 호출하지 않는다', async () => {
   const u = userEvent.setup();
   const calls: number[][] = [];
-  const items = Array.from({length:6}, (_,i) => ({id:i+1,kind:'words',action:'add',name:'고객'+i,after:{name:'고객'+i},warnings:[]}));
+  const items = Array.from({length:6}, (_,i) => ({id:i+1,batch:5,kind:'words',action:'add',name:'고객'+i,after:{name:'고객'+i},warnings:[]}));
   vi.stubGlobal('fetch',vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/ai/status')) return json({configured:true});
     if (url.endsWith('/batches')) return json([{id:5,kind:'words',author:'검토자',count:6,additions:6,edits:0,deletions:0}]);

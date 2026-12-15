@@ -7,7 +7,7 @@ const doc = (id: string, name: string, seq: number, status = 'uploaded') => ({
   id, name, format: name.split('.').pop()!.toUpperCase(), size_bytes: 20, status, seq,
   created_at: '2026-11-25T00:00:00Z', updated_at: '2026-11-25T00:00:00Z', parser: null, error: null,
 });
-const roots = { roots: [{ index: 0, path: 'C:\\vswrk\\samples', name: 'samples' }], notes: [], default: true, setting: 'DOCOPS_AGENT_ROOTS', max_bytes: 100 * 1024 * 1024 };
+const roots = { roots: [{ index: 0, path: 'C:\\vswrk\\samples', name: 'samples' }], notes: [], default: true, setting: 'DOCOPS_AGENT_ROOTS' };
 const file = (path: string, state = 'ready', existing: unknown[] = []) => ({
   path, name: path.split('/').pop(), format: path.split('.').pop()!.toUpperCase(), size_bytes: 2048, modified_at: '2026-11-25T00:00:00Z', state, existing,
 });

@@ -14,6 +14,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -44,7 +45,6 @@ CONTRACT = "docops-consumer/1"
 QC_DONE = ("needs_review", "undetermined", "no_findings", "pass_candidate")
 # 대조하지 못한 상태: spots는 None이고 detail에 사유가 있다. 원본을 읽을 수 없음 · 대조하지 않음(파싱 실패·요청 안 함) · 대조 중 오류·계약 위반.
 QC_NOT_DONE = ("unavailable", "not_run", "failed")
-TOO_LARGE = "업로드 크기 제한을 초과했습니다."
 # 형식에 따라 OCR 모델을 부를 수 있다(PDF 쪽·그림, Office·SVG 안 그림, 이미지 파일).
 OCR_FORMATS = frozenset({"PDF", "SVG", *IMAGE_FORMATS, *OOXML_FORMATS})
 # 파싱 결과에 영향을 주는 라이브러리. 없는 것은 None으로 넣는다.
@@ -211,8 +211,7 @@ def _ocr(settings: Settings) -> dict | None:
 
 def _settings(settings: Settings) -> dict:
     signatures = sorted(repr(signature) for signature in settings.drm_signatures)
-    return {"max_upload_bytes": settings.max_upload_bytes, "max_text_bytes": settings.max_text_bytes, "max_csv_rows": settings.max_csv_rows,
-            "max_csv_output_bytes": settings.max_csv_output_bytes, "ooxml_prepare": settings.ooxml_prepare,
+    return {"ooxml_prepare": settings.ooxml_prepare,
             "drm_signatures": hashlib.sha256("\n".join(signatures).encode("utf-8")).hexdigest()[:16] if signatures else None}
 
 
@@ -237,14 +236,9 @@ def recipe(settings: Settings, name: str, options: dict | None = None, *, genera
 
 # ---------------------------------------------------------------- 변환
 
-def _copy(source: Path, target: Path, limit: int) -> None:
-    total = 0
+def _copy(source: Path, target: Path) -> None:
     with source.open("rb") as handle, open(target, "xb") as out:
-        while chunk := handle.read(1024 * 1024):
-            total += len(chunk)
-            if total > limit:
-                raise ParserError(TOO_LARGE, code="limit_exceeded")
-            out.write(chunk)
+        shutil.copyfileobj(handle, out, 1024 * 1024)
 
 
 def _json(value):
@@ -269,11 +263,7 @@ def convert(path: str | os.PathLike, settings: Settings, options: dict | None = 
     with tempfile.TemporaryDirectory(prefix=WORK_PREFIX, dir=settings.work, ignore_cleanup_errors=True) as folder:
         stored = Path(folder) / (f"source.{fmt.lower()}" if fmt else "source")   # 콘솔 보관 이름처럼 확장자는 소문자
         result = Path(folder) / "result.md"
-        try:
-            _copy(source, stored, settings.max_upload_bytes)
-        except ParserError as exc:
-            out.update(error_code=exc.code, error=str(exc))
-            return out
+        _copy(source, stored)
         try:
             with open(result, "w", encoding="utf-8", newline="") as output:
                 done = engine.convert(stored, fmt, plan.options, plan.policies, output)

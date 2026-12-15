@@ -21,11 +21,9 @@ from app.config import Settings
 from app.text_encoding import encodings
 
 _CHUNK = 256 * 1024
-_MAX_FIELD = 4 * 1024 * 1024
-_MAX_COLUMNS = 1_000
 _MAX_WIDTH_RUNS = 10_000  # 행 너비 기록(연속 같은 너비를 묶음) 상한
 # csv's limit is process-wide. Set it once, never change it between readers.
-csv.field_size_limit(_MAX_FIELD)
+csv.field_size_limit(2**31 - 1)  # Windows의 C long
 _VERSION = f"stdlib-{platform.python_version()}"
 # 사용자가 원천 계약으로 지정할 수 있는 값
 DELIMITERS = {",": "쉼표", ";": "세미콜론", "\t": "탭", "|": "세로선"}
@@ -106,8 +104,6 @@ class TextAdapter:
 
     def encoding_info(self, path: Path, declared: str | None = None) -> dict:
         """(인코딩, 근거, 확정 여부). 근거: bom · utf-8(ASCII 밖 글자가 UTF-8로 맞음) · ascii · cp949(UTF-8이 아니어서 추정) · declared."""
-        if path.stat().st_size > self.settings.max_text_bytes:
-            raise ParserError("텍스트 입력 크기가 처리 한도를 초과했습니다.", code="limit_exceeded")
         if declared:
             if declared not in DECLARABLE_ENCODINGS:
                 raise ParserError("지정한 인코딩을 쓸 수 없습니다.", code="encoding_unknown")
@@ -179,17 +175,9 @@ class TextAdapter:
         delimiter = dialect["delimiter"]
 
         def rows():
-            # readline(size) also bounds the space used by the C reader for malformed records.
-            def physical_lines():
-                while line := source.readline(_MAX_FIELD * 2 + 1):
-                    if len(line) > _MAX_FIELD * 2:
-                        raise ParserError("CSV의 한 줄이 처리 한도를 초과했습니다.", code="limit_exceeded")
-                    yield line
             try:
-                yield from csv.reader(physical_lines(), delimiter=delimiter, strict=True)
+                yield from csv.reader(source, delimiter=delimiter, strict=True)
             except csv.Error as exc:
-                if "field larger than field limit" in str(exc):
-                    raise ParserError("CSV 셀 하나가 4 Mi자를 초과했습니다.", code="limit_exceeded") from exc
                 raise ParserError("CSV 따옴표와 구분자를 확인해 주세요.") from exc
 
         width = count = 0
@@ -198,8 +186,6 @@ class TextAdapter:
         for row in rows():
             count += 1
             width = max(width, len(row))
-            if count > self.settings.max_csv_rows or width > _MAX_COLUMNS:
-                raise ParserError("CSV 행 또는 열 수가 처리 한도를 초과했습니다.", code="limit_exceeded")
             if runs and runs[-1][0] == len(row):
                 runs[-1][1] += 1
             elif len(runs) < _MAX_WIDTH_RUNS:
@@ -208,16 +194,7 @@ class TextAdapter:
                 runs_complete = False
         if not width:
             raise ParserError("CSV에 셀이 없습니다.", code="no_text")
-        # Ragged rows can expand dramatically when padded to the widest row.
-        budget = self.settings.max_csv_output_bytes
-        if (count + 1) * (3 * width + 1) > budget:
-            raise ParserError("표로 펼친 CSV 결과가 크기 한도를 초과했습니다.", code="limit_exceeded")
-
         def write(line: str) -> None:
-            nonlocal budget
-            budget -= len(line.encode("utf-8"))
-            if budget < 0:
-                raise ParserError("표로 펼친 CSV 결과가 크기 한도를 초과했습니다.", code="limit_exceeded")
             output.write(line)
 
         source.seek(0)

@@ -1,6 +1,5 @@
 """벡터 DB 읽기 전용 탐색 API. 예시 데이터(example)와 Milvus REST v2(milvus)를 같은 형태로 돌려준다."""
 from typing import Callable
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -8,20 +7,7 @@ from pydantic import BaseModel, Field
 from app import vectordb as vdb
 
 
-def _local_only(request: Request) -> None:
-    origin = request.headers.get("origin")
-    if not origin:
-        return
-    try:
-        parsed = urlsplit(origin)
-        allowed = parsed.scheme in {"http", "https"} and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
-    except ValueError:
-        allowed = False
-    if not allowed:
-        raise HTTPException(403, "로컬 화면에서만 사용할 수 있습니다.")
-
-
-router = APIRouter(prefix="/api/vectordb", tags=["vector database browser"], dependencies=[Depends(_local_only)])
+router = APIRouter(prefix="/api/vectordb", tags=["vector database browser"])
 
 
 def _run(fn: Callable, *args, **kwargs):

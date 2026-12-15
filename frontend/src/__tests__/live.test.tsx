@@ -216,7 +216,7 @@ describe('실제 문서 로컬 작업 공간',()=>{
     const names: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (path:string, init?:RequestInit) => {
       if (path.split('?')[0] === url && init?.method === 'POST') {
-        const file = (init.body as FormData).get('file') as File;
+        const file = { name: new URL(path, 'http://x').searchParams.get('filename')! };
         names.push(file.name);
         if (file.name === '재시도.txt' && names.length === 2) return jsonResponse({detail:'일시 오류'}, 503);
         return jsonResponse({...uploaded, id:file.name, name:file.name}, 201);
@@ -258,7 +258,7 @@ describe('실제 문서 로컬 작업 공간',()=>{
     expect(screen.getByRole('heading',{name:'문서함'})).toBeTruthy();
   });
 
-  it('사용자가 고른 파일을 multipart POST로 저장하고, 업로드만으로 파싱을 실행하지 않는다',async()=>{
+  it('사용자가 고른 파일을 바이트 본문 POST로 저장하고, 업로드만으로 파싱을 실행하지 않는다',async()=>{
     const fetchMock=vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
       const path=String(input);const method=init?.method||'GET';
       if(path.split('?')[0]===url&&method==='GET')return jsonResponse({documents:[]});
@@ -274,9 +274,9 @@ describe('실제 문서 로컬 작업 공간',()=>{
     await user.upload(input,file);
     await waitFor(()=>expect(fetchMock.mock.calls.some(([path,init])=>String(path).split('?')[0]===url&&init?.method==='POST')).toBe(true));
     const uploadCall=fetchMock.mock.calls.find(([path,init])=>String(path).split('?')[0]===url&&init?.method==='POST');
-    expect(uploadCall?.[1]?.body).toBeInstanceOf(FormData);
-    const part=(uploadCall?.[1]?.body as FormData).get('file') as File;
-    expect(part).toBeInstanceOf(File);expect(part.name).toBe(uploaded.name);expect(part.size).toBe(file.size);
+    expect((uploadCall?.[1]?.headers as Record<string,string>)['Content-Type']).toBe('application/octet-stream');
+    expect((uploadCall?.[1]?.body as ArrayBuffer).byteLength).toBe(file.size);
+    expect(new URL(String(uploadCall?.[0]),'http://x').searchParams.get('filename')).toBe(uploaded.name);
     expect(await screen.findByText(/1개 파일을 이 컴퓨터의 로컬 저장소에 저장했습니다/)).toBeTruthy();
     expect(fetchMock.mock.calls.some(([path])=>String(path).endsWith('/process'))).toBe(false);
   });

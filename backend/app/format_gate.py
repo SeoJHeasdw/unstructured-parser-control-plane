@@ -97,7 +97,7 @@ def _opaque(extension: str, head: bytes, evidence: dict) -> GateResult:
                       evidence=evidence)
 
 
-def check(path: Path, extension: str, signatures: tuple[DrmSignature, ...] = (), max_bytes: int = 100 * 1024 * 1024) -> GateResult:
+def check(path: Path, extension: str, signatures: tuple[DrmSignature, ...] = ()) -> GateResult:
     with open(path, "rb") as handle:
         head = handle.read(_SAMPLE)
     evidence = _header_evidence(head)
@@ -124,7 +124,7 @@ def check(path: Path, extension: str, signatures: tuple[DrmSignature, ...] = (),
             return GateResult(None, actual, evidence={**evidence, "main_part": main})
         if detected == "cfb":
             with open(path, "rb") as handle:
-                data = handle.read(max_bytes)
+                data = handle.read()
             kind, protection = _cfb_kind(data)
             if protection == "irm":
                 return GateResult("drm_protected", "encrypted-ooxml",
@@ -140,7 +140,7 @@ def check(path: Path, extension: str, signatures: tuple[DrmSignature, ...] = (),
         if detected != "cfb":
             return _opaque(extension, head, evidence) if detected == "unknown" else _mismatch(extension, detected, evidence)
         with open(path, "rb") as handle:
-            kind, _ = _cfb_kind(handle.read(max_bytes))
+            kind, _ = _cfb_kind(handle.read())
         return GateResult(None, "msg", evidence=evidence) if kind == "msg" else _mismatch(extension, kind, evidence)
     # 웹 보관 파일(MHT)은 MIME 메시지, 웹 문서(HTM)는 HTML이다. 서로 바뀐 확장자는 억지로 읽지 않는다.
     if extension in ("HTM", "HTML") and detected == "mime":

@@ -10,7 +10,7 @@ import zipfile
 from app.adapters.base import MARKDOWN_TEXT, ParsedDocument, ParserError
 from app.config import Settings
 from app.docling_models import missing_files
-from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MAX_FRAME_PIXELS, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING,
+from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARNING, RENDER_PIXELS, REPEAT_WARNING, TRUNCATED_WARNING,
                               ModelOcr, description_block, ordered_map, wants_description)
 from app.models import ResultLocation
 from app.notices import notice
@@ -18,20 +18,18 @@ from app.ocr_model import THINKING_ONLY
 from app.adapters.docling_locations import markdown_locations, markdown_parts, sheet_of
 from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
 from app.adapters.table_spans import blank_column_spans, drop_hidden, leading_titles, place_cell_texts, replace_cell_texts
-from app.format_readers.ooxml import MAX_ENTRIES, check_archive
+from app.format_readers.ooxml import check_archive
 from app.xlsx_controls import PICTURE_MARKS, cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
 from app.xlsx_layout import DEFAULT_HIDDEN_POLICY, HIDDEN_POLICIES, concealed_sheets, describe_ranges, read_layouts
 from app.adapters.docx_comments import comment_lines, docx_comments
-from app.adapters.pptx_notes import MAX_SLIDES, note_lines, pptx_notes
+from app.adapters.pptx_notes import note_lines, pptx_notes
 from app.pdf_layers import _overlap, covered_runs, removed_warning
 from app.pptx_layers import covered_by_slide, slide_parts
 
 logger = logging.getLogger(__name__)
 
-MAX_PDF_PAGES = 500
 RENDER_SCALE = 200 / 72  # 글자 층이 없는 쪽을 OCR 모델에 보낼 때의 렌더링 배율(200 dpi)
 PICTURE_SHARE = 0.10  # 디지털 쪽에서 이 비율 이상을 차지하는 그림만 OCR한다(로고·아이콘 제외)
-MAX_PICTURES = 40     # 문서 하나에서 OCR할 그림 수 상한(처리 시간)
 PICTURE_LABEL = "[그림 속 글자]"
 # 워크시트 형식. XLSM(매크로 사용 통합문서)도 본문은 XLSX와 같은 SpreadsheetML이라 같은 Docling 경로로 읽는다.
 WORKBOOKS = {"XLSX", "XLSM"}
@@ -67,20 +65,16 @@ def _word_source(path: Path):
     return DocumentStream(name="document.docx", stream=buffer)
 
 
-def _pdf_pages(path: Path, scale: float) -> int:
+def _pdf_pages(path: Path) -> int:
     import pypdfium2 as pdfium
     from pypdfium2.raw import FPDF_ERR_PASSWORD
     try:
         with pdfium.PdfDocument(path) as pdf:
             count = len(pdf)
-            if count > MAX_PDF_PAGES:
-                raise ParserError(f"PDF가 {MAX_PDF_PAGES}페이지를 초과했습니다.", code="limit_exceeded")
             for index in range(count):
                 w, h = pdf.get_page_size(index)
                 if not all(math.isfinite(v) and v > 0 for v in (w, h)):
                     raise ParserError(f"PDF {index+1}쪽의 크기를 읽을 수 없습니다.", code="format_unrecognized")
-                if math.ceil(w * scale) * math.ceil(h * scale) > MAX_FRAME_PIXELS:
-                    raise ParserError(f"PDF {index+1}쪽의 렌더링 픽셀 수가 한도를 초과했습니다.", code="limit_exceeded")
             return count
     except pdfium.PdfiumError as exc:
         if exc.err_code == FPDF_ERR_PASSWORD:
@@ -96,8 +90,11 @@ def _render(path: Path, pages: list[int]):
         for number in pages:
             page = pdf[number - 1]
             try:
-                bitmap = page.render(scale=RENDER_SCALE)
+                width, height = page.get_size()
+                scale = min(RENDER_SCALE, (RENDER_PIXELS / (width * height)) ** 0.5)
+                bitmap = page.render(scale=scale)
                 image = bitmap.to_pil().copy()
+                image.info["scale"] = scale
                 bitmap.close()
             finally:
                 page.close()
@@ -125,21 +122,19 @@ def ocr_pages(ocr: ModelOcr, path: Path, pages: list[int], describe: bool):
     return read, described, repeated, truncated
 
 
-def ocr_pictures(ocr: ModelOcr, path: Path, boxes: dict[int, list], describe: bool, limit: int = MAX_PICTURES):
+def ocr_pictures(ocr: ModelOcr, path: Path, boxes: dict[int, list], describe: bool):
     """쪽 속 큰 그림 상자(왼쪽 위 기준 PDF 포인트)를 잘라 OCR 모델로 읽는다(그림 설명을 켜면 설명도 따로 동시에 묻는다).
     → (결과 목록 [(쪽, 상자 순번, 'read'|'describe', OcrText|설명)], 읽지 않은 그림 수). 순서는 쪽·상자 순서 그대로."""
     skipped = 0
 
     def crops():
         nonlocal skipped
-        budget = limit
         for number, image in _render(path, sorted(boxes)):
             for position, (left, top, right, bottom) in enumerate(boxes[number]):
-                if budget <= 0 or right <= left:
+                if right <= left:
                     skipped += 1
                     continue
-                budget -= 1
-                crop = image.crop((int(left * RENDER_SCALE), int(top * RENDER_SCALE), int(right * RENDER_SCALE), int(bottom * RENDER_SCALE)))
+                crop = image.crop(tuple(int(value * image.info["scale"]) for value in (left, top, right, bottom)))
                 yield number, position, "read", crop
                 if describe:
                     yield number, position, "describe", crop
@@ -296,13 +291,10 @@ class DoclingAdapter:
 
     def _convert(self, converter, path, extension):
         # Docling counts each Excel sheet and each slide as a page. Each is already an Office ZIP part.
-        page_limit = MAX_ENTRIES if extension in WORKBOOKS else MAX_SLIDES if extension == "PPTX" else MAX_PDF_PAGES
         if extension == "PPTX":
             with zipfile.ZipFile(path) as archive:
                 count = len(slide_parts(archive))
-            if count > MAX_SLIDES:
-                raise ParserError(f"슬라이드가 {count:,}장으로 처리 한도({MAX_SLIDES:,}장)를 넘었습니다.", code="limit_exceeded")
-        result = converter.convert(path, max_file_size=self.settings.max_upload_bytes, max_num_pages=page_limit)
+        result = converter.convert(path)
         if getattr(result.status, "value", str(result.status)) != "success":
             raise ParserError("Docling이 문서를 완전히 변환하지 못했습니다. 원본 상태를 확인해 주세요.")
         return result
@@ -480,7 +472,7 @@ class DoclingAdapter:
             if not self.settings.docling_artifacts or not self.settings.docling_artifacts.is_dir():
                 raise ParserError("오프라인 Docling 모델 경로가 없습니다. 미리 준비된 모델 경로를 설정해 주세요.", code="parser_unavailable")
             ocr = ModelOcr(self.settings)
-            count = _pdf_pages(path, RENDER_SCALE if ocr.configured else 1.0)
+            count = _pdf_pages(path)
             missing = missing_files(self.settings.docling_artifacts)
             if missing:
                 raise ParserError("PDF 모델 파일이 빠져 있거나 비어 있습니다: " + ", ".join(missing) +
@@ -593,7 +585,7 @@ class DoclingAdapter:
                 if truncated:
                     warnings.append(notice("ocr-cut", TRUNCATED_WARNING + "PDF 쪽 " + ", ".join(map(str, sorted(truncated)))))
                 if skipped:
-                    warnings.append(notice("ocr-limit", f"큰 그림 {skipped}개는 OCR 한도({MAX_PICTURES}개)를 넘어 읽지 않았습니다."))
+                    warnings.append(notice("ocr-limit", f"크기를 정할 수 없는 큰 그림 {skipped}개는 읽지 않았습니다."))
                 if repeated:
                     warnings.append(REPEAT_WARNING)  # 같은 쪽이 여러 번 들어가도 경고는 한 번
                 if empty:

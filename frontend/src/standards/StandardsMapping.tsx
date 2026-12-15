@@ -64,7 +64,7 @@ function Inspector({row, domain, connected, save, propose, onNavigate, queued, p
   const valid = !!result && !!korean.trim() && !generating;
   function changeName(name: string) {setKorean(name); if (!description) setAi('');}
   return <div className="gov-main gov-inspector">
-    <div className="gov-bar"><h3>{[row.schema, row.table, row.column].filter(Boolean).join('.')}</h3>
+    <div className="gov-bar"><h3>{[row.system, row.schema, row.table, row.column].filter(Boolean).join('.')}</h3>
       <span>{row.datatype}</span>{row.reviewed && <span className="std-code is-ok">검토함</span>}</div>
     {row.sample && <p className="gov-sample">표본 값　{row.sample}</p>}
     <div className="gov-form">
@@ -177,8 +177,8 @@ export default function StandardsMapping({active, onNavigate}: Props) {
   async function download() {
     try {
       await downloadXlsx('컬럼설계_' + stamp() + '.xlsx', [{name:'컬럼 설계',
-        headers:['업무 영역','원천 스키마','원천 테이블','원천 컬럼','자료형','기존 한글명','한글 컬럼명','영문 컬럼명','산출 기준','업무 근거','검토','컬럼 정의'],
-        rows:rows.map(r => [current,r.schema,r.table,r.column,r.datatype,r.korean,r.name,r.abbr,r.basis,r.citation ?? '',r.reviewed ? '검토함' : '후보',r.definition ?? ''])}]);
+        headers:['업무 영역','원천 시스템','원천 스키마','원천 테이블','원천 컬럼','자료형','기존 한글명','한글 컬럼명','영문 컬럼명','산출 기준','업무 근거','검토','컬럼 정의'],
+        rows:rows.map(r => [current,r.system ?? "",r.schema,r.table,r.column,r.datatype,r.korean,r.name,r.abbr,r.basis,r.citation ?? '',r.reviewed ? '검토함' : '후보',r.definition ?? ''])}]);
     } catch (e) { setError((e as Error).message); }
   }
   function apply(item: Column) {
@@ -222,7 +222,7 @@ export default function StandardsMapping({active, onNavigate}: Props) {
         </div>
         <p className="gov-intro">{samples ? '첫 행에 컬럼명이 있는 조회 결과를 넣으세요. 처음 100행에서 서로 다른 표본 값을 열마다 최대 5개씩 모읍니다.' :
           '원천 컬럼명 한 열만 있어도 시작할 수 있습니다. 테이블명, 자료형, 표본 값이 있으면 함께 넣으세요.'}</p>
-        <PasteBox label="원천 목록" value={text} onChange={v => {setText(v); setResult(undefined); setMessage('');}} placeholder={samples ? 'CUST_NO\tAMT\n1001\t2500' : '테이블명\t컬럼명\t표본값\nORDERS\tCUST_NO\t1001, 1002'}
+        <PasteBox label="원천 목록" value={text} onChange={v => {setText(v); setResult(undefined); setMessage('');}} placeholder={samples ? 'CUST_NO\tAMT\n1001\t2500' : '시스템\t테이블명\t컬럼명\t표본값\nSHOP\tORDERS\tCUST_NO\t1001, 1002'}
           materials={catalog.sources.filter(s => s.domain === current && ['xlsx','xlsm','csv','tsv'].includes(s.format))}
           start="file" shape={result} onShape={load} disabled={busy || processing}/>
         <div className="gov-bar">
@@ -257,7 +257,7 @@ export default function StandardsMapping({active, onNavigate}: Props) {
           {pageIndices.map(i => {
             const r = rows[i], draft = ai.items[i];
             return <button key={r.line} aria-pressed={r === selected} onClick={() => {setIndex(i);setMessage('');}}>
-            <small>{r.line}{samples ? '열' : '행'} · {r.table || r.schema || r.datatype}</small>
+            <small>{r.line}{samples ? '열' : '행'} · {[r.system,r.table].filter(Boolean).join('.') || r.schema || r.datatype}</small>
             <strong>{r.column}{r.reviewed && <Check aria-label="검토함" size={15}/>}</strong>
             <span>{r.name || '직접 확인'}{r.abbr && ' · ' + r.abbr}</span>
             {!r.reviewed && draft && <small className="gov-ai-result">{typeof draft === 'string' ? '제안 실패 · 직접 확인' :
@@ -267,11 +267,12 @@ export default function StandardsMapping({active, onNavigate}: Props) {
         <Inspector key={revision + '-' + current + '-' + index + '-' + selected.column} row={selected} domain={current} connected={catalog.connected}
           queued={ai.items[index]} processing={processing} allowInference={allowInference}
           onNavigate={onNavigate} save={apply} propose={item => setEdit({mode:'add',base:dictionary.state?.terms?.fingerprint ?? null,
-            entry:{line:1,name:item.name,abbr:item.abbr,description:item.definition},label:(item.column + ' · ' + (item.citation || item.basis)).slice(0,120)})}/>
+            entry:{line:1,name:item.name,abbr:item.abbr,description:item.definition,
+              sources:[{system:item.system || '',table:item.table || '',column:item.column}]},label:(item.column + ' · ' + (item.citation || item.basis)).slice(0,120)})}/>
       </div>}
     </section>
     {edit && <EntryEditor kind="terms" edit={edit} close={() => setEdit(undefined)} done={r => {
-      setEdit(undefined); setMessage('용어 후보를 보냈습니다. 후보 검토에서 요청 #' + r.batch + '을 확인하세요.');
+      setEdit(undefined); setMessage('용어 후보를 보냈습니다. 승인 관리에서 요청 #' + r.batch + '을 확인하세요.');
     }}/>}
   </div>;
 }

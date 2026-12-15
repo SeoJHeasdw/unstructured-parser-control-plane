@@ -151,8 +151,6 @@ def _full(region) -> float:
 
 
 OPAQUE_ALPHA = 250  # 이 알파 이상인 그림 화소는 아래 글자를 가린다
-_MAX_PICTURE_BYTES = 20 * 1024 * 1024
-_MAX_PICTURE_PIXELS = 25_000_000
 
 
 def _alpha_channel(data: bytes):
@@ -161,8 +159,6 @@ def _alpha_channel(data: bytes):
     from PIL import Image
     try:
         image = Image.open(io.BytesIO(data))
-        if image.width * image.height > _MAX_PICTURE_PIXELS:
-            return None
         if image.mode not in ("RGBA", "LA", "PA") and "transparency" not in image.info:
             return None
         alpha = image.convert("RGBA").getchannel("A")
@@ -240,7 +236,7 @@ def _pictures(archive: zipfile.ZipFile | None, part: str | None):
         if target not in cache:
             try:
                 info = archive.getinfo(target or "")
-                cache[target] = _alpha_channel(archive.read(info)) if info.file_size <= _MAX_PICTURE_BYTES else None
+                cache[target] = _alpha_channel(archive.read(info))
             except KeyError:
                 cache[target] = None
         return cache[target]

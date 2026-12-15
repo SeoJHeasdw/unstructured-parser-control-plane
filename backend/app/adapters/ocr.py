@@ -56,24 +56,17 @@ def description_block(text: str) -> str:
     return f"> {DESCRIPTION_LABEL} " + " / ".join(line for line in lines if line)
 
 
-MAX_FRAME_PIXELS = 32_000_000
-MAX_PIXELS = 160_000_000
-MAX_FRAMES = 128
+RENDER_PIXELS = 32_000_000  # 이보다 큰 PDF 쪽·화면 그림은 거절하지 않고 이 크기로 줄여 그린다
 MAX_SIDE = 2400  # 모델에 보내기 전 긴 변 상한(전송량·처리 시간). 영역 자르기는 원본 해상도에서 한다.
 PAD = 8
 
 
-@dataclass
-class ImageBudget:
-    frames: int = 0
-    pixels: int = 0
-
-    def charge(self, width: int, height: int) -> None:
-        area = width * height
-        if area > MAX_FRAME_PIXELS or self.frames >= MAX_FRAMES or self.pixels + area > MAX_PIXELS:
-            raise ParserError("이미지 프레임 또는 전체 픽셀 수가 OCR 처리 한도를 초과했습니다.", code="limit_exceeded")
-        self.frames += 1
-        self.pixels += area
+def fit_pixels(image, pixels: int):
+    """화소 수가 pixels를 넘으면 비율을 지켜 줄인다."""
+    if image.width * image.height > pixels:
+        ratio = (pixels / (image.width * image.height)) ** 0.5
+        return image.resize((max(1, int(image.width * ratio)), max(1, int(image.height * ratio))))
+    return image
 
 
 def _rgb(image):
@@ -307,8 +300,8 @@ def ordered_map(fn, items, width: int):
         pool.shutdown(wait=True, cancel_futures=True)
 
 
-def iter_frames(source, budget: ImageBudget, expected: str | None = None):
-    """(쪽 번호, PIL 그림). 확장자와 실제 형식이 다르면 format_mismatch, 한도를 넘으면 limit_exceeded."""
+def iter_frames(source, expected: str | None = None):
+    """(쪽 번호, PIL 그림). 확장자와 실제 형식이 다르면 format_mismatch."""
     try:
         from PIL import Image, ImageOps
     except ImportError as exc:
@@ -319,7 +312,6 @@ def iter_frames(source, budget: ImageBudget, expected: str | None = None):
                 raise ParserError("확장자와 실제 이미지 형식이 다릅니다.", code="format_mismatch")
             index = 0
             while True:
-                budget.charge(*image.size)
                 yield index + 1, ImageOps.exif_transpose(image).copy()
                 index += 1
                 try:
@@ -328,8 +320,6 @@ def iter_frames(source, budget: ImageBudget, expected: str | None = None):
                     break
     except ParserError:
         raise
-    except Image.DecompressionBombError as exc:
-        raise ParserError("이미지 해상도가 처리 한도를 초과했습니다.", code="limit_exceeded") from exc
     except (ValueError, OSError, SyntaxError) as exc:
         raise ParserError("이미지 형식 또는 프레임을 읽을 수 없습니다.", code="format_unrecognized") from exc
 
@@ -341,7 +331,7 @@ def parse_image(path, extension: str, settings: Settings, options: dict | None =
     describe = wants_description(settings, options)
     parts, locations, empty, repeated, truncated = [], [], [], [], []
     line = 1
-    for page, frame in iter_frames(path, ImageBudget(), IMAGE_FORMATS[extension]):
+    for page, frame in iter_frames(path, IMAGE_FORMATS[extension]):
         result = ocr.read(frame)
         if result.repeated:
             repeated.append(page)

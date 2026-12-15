@@ -4,6 +4,7 @@ import { BookA, ChevronRight } from 'lucide-react';
 import { PageHeader, TooltipLayer } from '../ui';
 import { destinations, useWorkspaceRoute, workspaceHref, sectionOf, standardMenu, standardHome, standardPages as VIEWS } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
+import { practice } from './api';
 import StandardsNaming from './StandardsNaming';
 import StandardsDictionary from './StandardsDictionary';
 import StandardsTerms from './StandardsTerms';
@@ -23,7 +24,7 @@ export default function StandardsShell() {
 
   useEffect(() => {
     setVisited(prev => prev.includes(view) ? prev : [...prev, view]);
-    document.title = `${destinations[view].label} · 데이터 표준`;
+    document.title = destinations[view].label + (practice ? ' · 실습 사전' : ' · 데이터 표준');
   }, [view]);
 
   function go(route: WorkspaceRoute) {
@@ -51,17 +52,18 @@ export default function StandardsShell() {
       })}</nav>
     </aside>
     <main className="shell-main">
-      <header className="shell-header"><div className="shell-topbar">
+      <header className={practice ? "shell-header is-practice" : "shell-header"}><div className="shell-topbar">
         <span className="shell-breadcrumb">데이터 표준<ChevronRight size={14}/><strong>{destinations[view].label}</strong></span>
-        <span className="std-shared" data-tip="같은 망의 여러 PC가 이 서버의 사전을 함께 씁니다. 다른 사람이 사전을 바꾸면 창으로 돌아올 때 새로 읽습니다.">
-          <i aria-hidden="true" />함께 쓰는 사전</span>
+        {practice ? <div className="std-practice"><strong>실습 사전 · 합성 자료</strong>
+          <a href="/?view=dictionary">기존 사전으로 돌아가기</a></div> : <span className="std-shared" data-tip="같은 망의 여러 PC가 이 서버의 사전을 함께 씁니다. 다른 사람이 사전을 바꾸면 창으로 돌아올 때 새로 읽습니다.">
+          <i aria-hidden="true" />함께 쓰는 사전</span>}
       </div></header>
       <div id="workspace-content" className="shell-content" tabIndex={-1}>
         <PageHeader title={destinations[section ? home : view].label} description={destinations[view].description}
           navigation={section && <nav className="section-nav" aria-label="데이터 표준 화면">{VIEWS.filter(page => section.includes(page)).map(page =>
             <a key={page} href={workspaceHref({ page })} onClick={event => link(event, page)} aria-current={view === page ? 'page' : undefined}>
-              {page === 'dictionary' ? '사전 관리' : page === 'mapping' ? '원천 컬럼 검토' : destinations[page].label}</a>)}</nav>} />
-        {view === 'candidates' && <StandardsReview onNavigate={go} />}
+              {page === 'candidates' ? '승인 대기' : page === 'mapping' ? '원천 컬럼 검토' : destinations[page].label}</a>)}</nav>} />
+        {view === 'candidates' && <StandardsReview key={route.batch} initialBatch={route.batch} onNavigate={go} />}
         {view === 'changes' && <StandardsReview history onNavigate={go} />}
         {visited.includes('evidence') && <div hidden={view !== 'evidence'}><StandardsEvidence route={route} active={view === 'evidence'} onNavigate={go} /></div>}
         {visited.includes('mapping') && <div hidden={view !== 'mapping'}><StandardsMapping active={view === 'mapping'} onNavigate={go} /></div>}

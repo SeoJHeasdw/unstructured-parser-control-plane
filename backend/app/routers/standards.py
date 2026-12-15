@@ -1,31 +1,34 @@
 """데이터 표준: 표준 사전 넣기·조회, 용어 사전 점검, 한글명 → 영문 약어, 컬럼명 → 한글 후보. 업무 근거 검색과 컬럼 제안."""
+from collections import Counter
 import re
 import secrets
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Path as Segment, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path as Segment, Query, Request
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field as Body
 
-from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library
-from app.standards.dictionary import ISSUES, KINDS, to_dict
+from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
+from app.standards import practice
+from app.standards.dictionary import ISSUES, KINDS, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
-from app.standards.sheet_file import MAX_FILE_BYTES, SheetFileError, read_file
+from app.standards.sheet_file import SheetFileError, read_file
 from app.standards.store import StandardsStore, summary
 from app.standards.table import Field, TableError, read_pasted, read_rows
 from app.standards.xlsx import workbook
 
-router = APIRouter(prefix="/api/standards", tags=["data standards"])
-KIND_LABELS = {"words": "표준 단어 사전", "terms": "표준 용어 사전"}
+router = APIRouter(tags=["data standards"])
+KIND_LABELS = {"words": "표준 단어 사전", "terms": "표준 용어 사전", "domains": "도메인 사전"}
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MAX_XLSX_ROWS = 200_000
 ENTRY_COLUMNS = {
     "words": (("line", "줄"), ("id", "단어 ID"), ("name", "표준단어명"), ("abbr", "영문약어명"), ("english", "영문명"), ("synonyms", "이음동의어"),
-              ("forbidden", "금칙어"), ("description", "단어 정의")),
+              ("forbidden", "금칙어"), ("description", "단어 정의"), ("classifier", "분류어 여부")),
     "terms": (("line", "줄"), ("id", "용어 ID"), ("name", "표준용어명"), ("words", "단어 조합"), ("abbr", "영문약어명"), ("english", "영문명"),
-              ("domain", "도메인명"), ("description", "설명")),
+              ("domain", "도메인명"), ("sources", "원천 매핑"), ("description", "용어 설명")),
+    "domains": (("name", "분류어"), ("domain", "표준도메인")),
 }
 
 
@@ -40,16 +43,23 @@ class Proposal(Pasted):
     saved_by: str = Body(..., min_length=1, max_length=40)
     base: str | None
     mode: Literal["add", "edit", "delete", "merge", "replace"] = "merge"
+    prefixes: dict[int, str] = Body(default_factory=dict)
+    original_line: int | None = Body(None, ge=1)
     original: str = Body("", max_length=1000)
 
 
-class Review(BaseModel):
+class ReviewSelection(BaseModel):
+    ids: list[int] = Body(default_factory=list, max_length=500)
+    all_pending: int | None = Body(None, ge=1)
     batch: int = Body(..., ge=1)
+
+
+class Review(ReviewSelection):
+    impact: str = ""
+    replacements: dict[int, str] = Body(default_factory=dict)
     reviewer: str = Body(..., min_length=1, max_length=40)
     decision: Literal["approved", "rejected"]
     note: str = Body("", max_length=500)
-    ids: list[int] = Body(default_factory=list, max_length=500)
-    all_pending: int | None = Body(None, ge=1)
 
 
 class Sheet(BaseModel):
@@ -79,7 +89,7 @@ def _store(request: Request) -> StandardsStore:
 
 def _kind(kind: str) -> str:
     if kind not in KINDS:
-        raise HTTPException(404, "words 또는 terms만 있습니다.")
+        raise HTTPException(404, "words, terms, domains만 있습니다.")
     return kind
 
 
@@ -121,8 +131,6 @@ async def _raw_file(request):
     data = bytearray()
     async for chunk in request.stream():
         data += chunk
-        if len(data) > MAX_FILE_BYTES:
-            raise HTTPException(422, f"파일이 너무 큽니다({MAX_FILE_BYTES // 1024 // 1024}MB까지).")
     return bytes(data)
 
 
@@ -148,8 +156,6 @@ def read_folder_file(request: Request, body: FolderFile):
     """가져올 폴더의 파일 하나를 시트마다 글로 돌려준다(/file과 같은 모양). 파일은 바꾸지 않는다."""
     try:
         path = resolve(_store(request).folders, body.folder, body.path)
-        if path.stat().st_size > MAX_FILE_BYTES:
-            raise HTTPException(422, f"파일이 너무 큽니다({MAX_FILE_BYTES // 1024 // 1024}MB까지).")
         data = path.read_bytes()
     except FolderError as exc:
         raise HTTPException(404, str(exc))
@@ -163,29 +169,70 @@ def dictionary(request: Request):
     """넣은 사전의 요약(건수·지문·사전 자체의 문제)과 사전마다 고를 열."""
     store = _store(request)
     return {kind: store.described(kind) for kind in KINDS} | {
+        "practice_available": not isinstance(store, practice.PracticeStore) and practice.available(),
         "fields": {kind: _fields(KINDS[kind][0]) for kind in KINDS}, "labels": KIND_LABELS, "issue_labels": ISSUES}
 
 
+@router.get("/dictionary/compose")
+def compose(request: Request, name: str = Query("", max_length=300), words: str = Query("", max_length=600)):
+    store = _store(request)
+    with store.session() as db:
+        book = links.catalog(store, db)
+        parts = book.parts({"name": name, "words": words})
+        last = name_key(parts[-1]) if parts else ""
+        return {"words": "+".join(parts), "name": " ".join(parts),
+                "abbr": links.computed(book.words, parts, "abbr"), "english": links.computed(book.words, parts, "english"),
+                "unknown": [p for p in parts if name_key(p) not in book.words and not p.isdigit()],
+                "classifier": book.words.get(last, {}).get("classifier") == "Y",
+                "domains": [domain_label(d) for d in book.domains.values() if last == name_key(d["name"])]}
+
+
 @router.get("/dictionary/{kind}/entries")
-def entries(request: Request, kind: str, q: str = Query("", max_length=200), offset: int = Query(0, ge=0), limit: int = Query(200, ge=1, le=1000)):
-    data = _store(request).read(_kind(kind))
-    if not data:
-        return {"total": 0, "matched": 0, "entries": []}
-    terms = q.lower().split()
-    def text(entry: dict) -> str:
-        return " ".join(str(value) if not isinstance(value, list) else " ".join(value) for key, value in entry.items() if key != "line").lower()
-    matched = [entry for entry in data["entries"] if all(term in text(entry) for term in terms)] if terms else data["entries"]
-    return {"total": len(data["entries"]), "matched": len(matched), "entries": matched[offset:offset + limit]}
+def entries(request: Request, kind: str, q: str = Query("", max_length=200), offset: int = Query(0, ge=0),
+            limit: int = Query(200, ge=1, le=1000), system: str = Query("", max_length=200), incomplete: bool = False):
+    store = _store(request)
+    _kind(kind)
+    with store.session() as db:
+        data = store.read(kind, db)
+        if not data:
+            return {"total": 0, "matched": 0, "entries": []}
+        terms = q.lower().split()
+        wanted = name_key(system)
+        systems = Counter()
+        missing = 0
+        matched = []
+        for entry in data["entries"]:
+            if kind == "terms":
+                names = {name_key(row["system"]) for row in entry.get("sources", [])}
+                pending = not names or "" in names
+                systems.update(names - {""})
+                missing += int(pending)
+                if (wanted and wanted not in names) or (incomplete and not pending):
+                    continue
+            if terms:
+                text = " ".join(" ".join(map(source_path, v)) if k == "sources" else str(v)
+                                for k, v in entry.items() if k != "line").lower()
+                if not all(term in text for term in terms):
+                    continue
+            matched.append(entry)
+        page = matched[offset:offset + limit]
+        if kind == "terms" and page:
+            book = links.catalog(store, db)
+            page = [{**entry, **book.describe(entry)} for entry in page]
+        result = {"total": len(data["entries"]), "matched": len(matched), "entries": page}
+        if kind == "terms":
+            result.update(systems=systems, incomplete=missing)
+        return result
 
 
 @router.post("/dictionary/{kind}/preview")
 def preview(kind: str, body: Pasted):
     """붙여 넣은 사전을 저장하지 않고 읽어 본다."""
     fields, build, _ = KINDS[_kind(kind)]
-    pasted = _read(body, fields)
+    pasted, _, info = import_sheet.prepare(kind, _read(body, fields))
     items, issues = build(pasted)
     return {**_shape(pasted, fields), **summary(kind, items, issues, headers=pasted.headers, columns=pasted.columns),
-            "sample": [to_dict(item) for item in items[:20]]}
+            "sample": [to_dict(item) for item in items[:20]], **info}
 
 
 @router.post("/dictionary/{kind}/proposals")
@@ -205,6 +252,17 @@ def changes(request: Request, status: Literal["pending", "history"] = "pending",
             q: str = Query("", max_length=200), offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
             action: Literal["", "add", "edit", "delete", "warning"] = ""):
     return workflow.change_list(_store(request), status, batch, q, offset, limit, action)
+
+
+@router.post("/dictionary/{kind}/inspect")
+def inspect_sheet(request: Request, kind: str, body: Pasted, offset: int = Query(0, ge=0)):
+    pasted, _, _ = import_sheet.prepare(kind, _read(body, KINDS[_kind(kind)][0]))
+    return import_sheet.inspect(pasted, request.app.state.standards_chat(), offset)
+
+
+@router.post("/review/impact")
+def impact(request: Request, body: ReviewSelection):
+    return workflow.preview_review(_store(request), body)
 
 
 @router.post("/review")
@@ -264,7 +322,7 @@ def _check_terms(request: Request, body: TermCheck):
     store = _store(request)
     if not store.read("words"):
         raise HTTPException(409, "표준 단어 사전을 먼저 넣어 주세요.")
-    pasted = _read(body, term_check.CHECK_FIELDS)
+    pasted, _, _ = import_sheet.prepare("terms", _read(body, term_check.CHECK_FIELDS))
     return store, pasted, term_check.check(pasted, store.lexicon(), body.max_length)
 
 
@@ -340,9 +398,11 @@ def dictionary_xlsx(request: Request, kind: str):
         raise HTTPException(404, "저장한 사전이 없습니다.")
     def value(entry: dict, key: str):
         item = entry.get(key, "")
+        if key == "sources":
+            return ", ".join(map(source_path, item))
         return ", ".join(item) if isinstance(item, list) else item
     columns = [(key, label) for key, label in ENTRY_COLUMNS[kind]
-               if key in ("line", "name", "abbr") or any(value(entry, key) not in ("", None) for entry in data["entries"])]
+               if key in ("line", "name", "abbr", "domain", "classifier", "sources") or any(value(entry, key) not in ("", None) for entry in data["entries"])]
     sheets = [(KIND_LABELS[kind], [label for _, label in columns], [[value(entry, key) for key, _ in columns] for entry in data["entries"]])]
     if data["issues"]:
         sheets.append(("사전 자체 점검", ["줄", "이름", "문제", "내용"],
@@ -359,6 +419,7 @@ class Note(BaseModel):
 
 
 class Advice(BaseModel):
+    system: str = Body("", max_length=200)
     column: str = Body(..., min_length=1, max_length=200)
     table: str = Body("", max_length=500)
     domain: str = Body("", max_length=80)
@@ -401,10 +462,9 @@ def add_note(request: Request, body: Note):
 
 @router.post("/sources/file")
 async def add_file(request: Request, filename: str = Query(..., min_length=1, max_length=255),
-                   domain: str = Query(..., min_length=1, max_length=80), folder: str = Query("", max_length=500),
-                   allow_scan: bool = False):
+                   domain: str = Query(..., min_length=1, max_length=80), folder: str = Query("", max_length=500)):
     data = await _raw_file(request)
-    return await run_in_threadpool(lambda: library.save(_store(request), domain, folder, filename, data, allow_scan=allow_scan))
+    return await run_in_threadpool(lambda: library.save(_store(request), domain, folder, filename, data))
 
 
 @router.get("/sources/{source}/reader")
@@ -565,3 +625,24 @@ def word_ideas(request: Request, body: WordIdea):
 @router.post("/ai/review")
 def inspect_changes(request: Request, body: Inspection):
     return assist.review(_store(request), body.ids, request.app.state.standards_chat())
+
+
+def mount_practice(app: FastAPI, runtime, viewer):
+    store = practice.PracticeStore(runtime)
+
+    def ready():
+        if not store.database.is_file():
+            raise HTTPException(409, "표준 사전에서 실습 사전 열기를 먼저 눌러 주세요.")
+
+    session = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    session.state.standards = store
+    session.state.standards_viewer = viewer
+    session.state.standards_chat = lambda: None
+
+    @session.post("/start")
+    def start():
+        practice.prepare(store)
+        return {"ready": True}
+
+    session.include_router(router, dependencies=[Depends(ready)])
+    app.mount("/api/standards/practice", session)

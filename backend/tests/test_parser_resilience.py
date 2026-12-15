@@ -52,7 +52,7 @@ def test_late_cp949_and_invalid_tail_do_not_publish_partial_result(tmp_path):
 
 
 def test_csv_long_multiline_cells_and_sparse_output(tmp_path):
-    settings = Settings(tmp_path, max_csv_output_bytes=2_000_000)
+    settings = Settings(tmp_path)
     with TestClient(create_app(settings)) as client:
         value = "가" * 200_000
         csv = f'항목;내용\r\n번호;"{value}|\\x\r\n""끝"""\r\n'
@@ -61,14 +61,11 @@ def test_csv_long_multiline_cells_and_sparse_output(tmp_path):
         assert value + '\\|\\x<br>"끝"' in result  # 칸 나눔 |만 표시하고 \\x는 그대로(되돌릴 때 같은 글자)
         thin = "a,b\n" * 25_000
         assert process(client, "tall.csv", thin.encode())["markdown"].count("\n") == 25_000
-        ragged = ("x," * 999 + "x\n" + "a\n" * 1000).encode()
-        assert process(client, "sparse.csv", ragged, "failed")["error_code"] == "limit_exceeded"
 
 
 def test_invalid_csv_and_empty_file_have_specific_errors(tmp_path):
     adapter = TextAdapter(Settings(tmp_path))
-    for name, data, code in [("empty.txt", b" \r\n", "no_text"), ("open.csv", b'a,b\n1,"two', "parse_failed"),
-                             ("wide.csv", b','*1000, "limit_exceeded")]:
+    for name, data, code in [("empty.txt", b" \r\n", "no_text"), ("open.csv", b'a,b\n1,"two', "parse_failed")]:
         path = tmp_path / name
         path.write_bytes(data)
         with pytest.raises(ParserError) as error:
@@ -185,17 +182,28 @@ def test_many_worksheets_preserve_order_values_and_source_rows(tmp_path):
         assert preview["rows"][2][1] == "" and [2, 1, "=SUM(B2,7)", True] in preview["formulas"]
 
 
-def test_pdf_page_limit_with_many_sheet_support(tmp_path):
+def test_very_wide_csv_and_huge_cells_are_read(tmp_path):
+    adapter = TextAdapter(Settings(tmp_path))
+    (tmp_path / "wide.csv").write_text(",".join(f"c{n}" for n in range(3000)) + "\n", encoding="utf-8")
+    assert "c2999" in adapter.parse(tmp_path / "wide.csv", "CSV").markdown
+    (tmp_path / "cell.csv").write_text('a\n"' + "x" * (9 * 1024 * 1024) + '"\n', encoding="utf-8")
+    assert "x" * (9 * 1024 * 1024) in adapter.parse(tmp_path / "cell.csv", "CSV").markdown
+
+
+def test_long_and_oversized_pdfs_are_not_refused(tmp_path):
     pdf = pytest.importorskip("pypdfium2")
-    pytest.importorskip("docling.document_converter")
-    data = io.BytesIO()
+    pytest.importorskip("PIL")
+    from app.adapters.docling import _pdf_pages, _render
+    from app.adapters.ocr import RENDER_PIXELS
+    path = tmp_path / "large.pdf"
     with pdf.PdfDocument.new() as pages:
         for _ in range(501):
             pages.new_page(72, 72).close()
-        pages.save(data)
-    with TestClient(create_app(Settings(tmp_path, docling_artifacts=tmp_path))) as client:
-        failed = process(client, "501-pages.pdf", data.getvalue(), "failed")
-        assert failed["error_code"] == "limit_exceeded"
+        pages.new_page(5000, 5000).close()
+        pages.save(path)
+    assert _pdf_pages(path) == 502
+    (_, image), = _render(path, [502])
+    assert image.width * image.height <= RENDER_PIXELS * 1.01 and image.width == int(image.width)
 
 
 def test_zip_namespace_and_slide_order(tmp_path):
@@ -283,14 +291,14 @@ def test_standalone_svg_vector_text_and_unavailable_embedded_images(tmp_path):
         assert process(client, "wrong.svg", b"<html/>", "failed")["error_code"] == "format_unrecognized"
 
 
-def test_ocr_budget_accounts_for_frames_and_pixels():
-    budget = ocr.ImageBudget()
-    budget.charge(9000, 400)
-    assert budget.frames == 1 and budget.pixels == 3_600_000
-    before = vars(budget).copy()
-    with pytest.raises(ParserError) as exc:
-        budget.charge(40000, 40000)
-    assert exc.value.code == "limit_exceeded" and vars(budget) == before
+def test_images_past_the_old_frame_and_pixel_caps_are_read(tmp_path):
+    image = pytest.importorskip("PIL.Image")
+    frames = [image.new("1", (10, 10)) for _ in range(130)]
+    frames[0].save(tmp_path / "many.tiff", save_all=True, append_images=frames[1:])
+    assert len(list(ocr.iter_frames(tmp_path / "many.tiff", "TIFF"))) == 130
+    image.new("1", (15000, 13000)).save(tmp_path / "drawing.png")  # 1.95억 화소: Pillow 기본 상한도 넘는다
+    (_, frame), = ocr.iter_frames(tmp_path / "drawing.png", "PNG")
+    assert frame.size == (15000, 13000)
 
 
 def test_svg_symbol_references_and_image_signature(tmp_path):

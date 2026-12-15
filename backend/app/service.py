@@ -3,17 +3,17 @@ from collections import OrderedDict
 import hashlib
 import json
 import logging
+from collections.abc import AsyncIterator
 import os
 import time
 from pathlib import Path
-from queue import Empty, Full, Queue
+from queue import Empty, Queue
 import re
 import shutil
 import tempfile
 import threading
 from uuid import uuid4
 
-from fastapi import UploadFile
 from app.adapters.base import ParserError, UnsupportedFormat
 from app.adapters.docling import WORKBOOKS
 from app.adapters.registry import TEXT_FORMATS
@@ -46,7 +46,6 @@ class MissingDocument(Exception): pass
 class MissingRun(Exception): pass
 class Conflict(Exception): pass
 class QueueUnavailable(Exception): pass
-class TooLarge(Exception): pass
 class InvalidName(Exception): pass
 
 def clean_name(filename: str | None) -> tuple[str, str]:
@@ -78,7 +77,7 @@ class DocumentService:
         self._lock_guard = threading.Lock()
         self._admission_lock = threading.Lock()
         self._stopping = threading.Event()
-        self._jobs: Queue[tuple[str, str] | None] = Queue(maxsize=max(1, settings.max_pending_jobs))
+        self._jobs: Queue[tuple[str, str] | None] = Queue()
         self._worker: threading.Thread | None = None
         # 원본은 문서마다 바뀌지 않으므로 읽은 원본 글자를 잠시 캐시한다.
         self._cache_lock = threading.Lock()
@@ -364,8 +363,8 @@ class DocumentService:
             raise MissingDocument()
         return doc
 
-    async def store(self, file: UploadFile) -> dict:
-        name, extension = clean_name(file.filename)
+    async def store(self, filename: str, chunks: AsyncIterator[bytes]) -> dict:
+        name, extension = clean_name(filename)
         doc_id = uuid4().hex
         suffix = f".{extension.lower()}" if extension else ""
         final_name = doc_id + suffix
@@ -375,10 +374,8 @@ class DocumentService:
         fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "wb") as out:
-                while chunk := await file.read(1024 * 1024):
+                async for chunk in chunks:
                     total += len(chunk)
-                    if total > self.settings.max_upload_bytes:
-                        raise TooLarge()
                     out.write(chunk)
             os.replace(temp_path, final_path)
             try:
@@ -388,7 +385,6 @@ class DocumentService:
                 raise
         finally:
             temp_path.unlink(missing_ok=True)
-            await file.close()
 
     def store_local(self, source: Path, origin: str) -> dict:
         name, extension = clean_name(source.name)
@@ -403,8 +399,6 @@ class DocumentService:
             with os.fdopen(fd, "wb") as out, source.open("rb") as handle:
                 while chunk := handle.read(1024 * 1024):
                     total += len(chunk)
-                    if total > self.settings.max_upload_bytes:
-                        raise TooLarge()
                     out.write(chunk)
             os.replace(temp_path, final_path)
             try:
@@ -456,16 +450,8 @@ class DocumentService:
             if self._stopping.is_set() or not self._worker or not self._worker.is_alive():
                 self.repo.record_event(doc_id, doc["status"], "처리 워커를 사용할 수 없어 요청을 접수하지 못했습니다.")
                 raise QueueUnavailable("처리 워커를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.")
-            if self._jobs.full():
-                self.repo.record_event(doc_id, doc["status"], "처리 대기열이 가득 차 요청을 접수하지 못했습니다.")
-                raise QueueUnavailable("처리 대기열이 가득 찼습니다. 잠시 후 다시 시도해 주세요.")
             processing_doc, run_id = self.begin(doc_id, plan=plan)
-            try:
-                self._jobs.put_nowait((doc_id, run_id))
-            except Full:
-                self._run_plans.pop(run_id, None)
-                self.repo.finish(doc_id, run_id, status="failed", parser=processing_doc.get("parser"), parser_version=None, result_file=None, error="처리 대기열이 가득 차 요청을 접수하지 못했습니다.", error_code="queue_full")
-                raise QueueUnavailable("처리 대기열이 가득 찼습니다. 잠시 후 다시 시도해 주세요.")
+            self._jobs.put_nowait((doc_id, run_id))
             return processing_doc
 
     def process(self, doc_id: str, run_id: str) -> None:
@@ -556,7 +542,7 @@ class DocumentService:
         doc, path = self.original(doc_id)
         if doc["format"] not in IMAGE_FORMATS:
             raise Conflict("그림 원본이 아닙니다.")
-        from app.adapters.ocr import MAX_FRAME_PIXELS, _png
+        from app.adapters.ocr import RENDER_PIXELS, _png, fit_pixels
         try:
             from PIL import Image, ImageOps
             # 보기는 요청한 한 장만 그린다: OCR 예산(프레임 수·전체 화소)이 아니라 그 장의 해상도만 본다.
@@ -567,9 +553,7 @@ class DocumentService:
                 if not 1 <= frame <= total:
                     raise Conflict(f"프레임은 1~{total}입니다.")
                 image.seek(frame - 1)
-                if image.width * image.height > MAX_FRAME_PIXELS:
-                    raise Conflict(f"{frame}프레임은 해상도가 화면에 그리는 한도를 넘습니다. 원본 다운로드로 확인하세요.")
-                return _png(ImageOps.exif_transpose(image).copy()), total
+                return _png(fit_pixels(ImageOps.exif_transpose(image).copy(), RENDER_PIXELS)), total
         except Conflict:
             raise
         except Exception as exc:  # noqa: BLE001 — 손상·지원하지 않는 그림

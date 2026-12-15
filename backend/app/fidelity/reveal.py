@@ -13,7 +13,6 @@ import zipfile
 
 from app.notices import notice
 
-MAX_PART = 64 * 1024 * 1024
 
 _SHEET_STATE = re.compile(r'(<(?:\w+:)?sheet\b[^>]*?)\s+state\s*=\s*"(?:hidden|veryHidden)"')
 _SLIDE_SHOW = re.compile(r'(<p:sld\b[^>]*?)\s+show\s*=\s*"(?:0|false)"')
@@ -47,7 +46,7 @@ def reveal_copy(source: Path, target: Path, extension: str, options: dict) -> li
             name = info.filename
             wanted = ((sheets and name == "xl/workbook.xml") or (slides and re.fullmatch(r"ppt/slides/slide\d+\.xml", name))
                       or ((hidden_text or original) and _WORD_PART.fullmatch(name)))
-            if not wanted or info.file_size > MAX_PART or info.flag_bits & 1:
+            if not wanted or info.flag_bits & 1:
                 continue
             try:
                 text = archive.read(info).decode("utf-8")

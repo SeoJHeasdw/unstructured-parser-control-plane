@@ -37,7 +37,7 @@ def _patch(data: bytes, edits: dict) -> bytes:
 
 
 def _parse(client, name: str, data: bytes, options: dict | None = None) -> tuple[dict, dict, dict]:
-    doc = client.post("/api/live/documents", files={"file": (name, data, "application/octet-stream")}).json()
+    doc = client.post("/api/live/documents", **raw(name, data)).json()
     assert client.post(f"/api/live/documents/{doc['id']}/process", json=options).status_code == 202
     for _ in range(300):
         if client.get(f"/api/live/documents/{doc['id']}").json()["status"] != "processing":
@@ -253,7 +253,7 @@ def test_a_picture_in_a_cell_is_counted_as_a_picture_and_not_reported_as_a_chang
 
 
 def test_options_are_checked_against_the_format(client):
-    doc = client.post("/api/live/documents", files={"file": ("a.csv", b"a,b\n1,2\n", "text/csv")}).json()
+    doc = client.post("/api/live/documents", **raw("a.csv", b"a,b\n1,2\n")).json()
     for options, message in (({"xlsx_hidden": "include"}, "통합문서"), ({"image_description": "on"}, "그림을 읽는 형식")):
         response = client.post(f"/api/live/documents/{doc['id']}/process", json=options)
         assert response.status_code == 409 and message in response.json()["detail"]
@@ -436,7 +436,7 @@ def test_picture_description_is_opt_in_and_labelled(client, monkeypatch):
     fake = FakeOcr(lambda prompt, png: "냉장고 내부 사진. 선반 3단\n- 시료 상자 2개" if prompt == DESCRIBE_PROMPT else "")
     fake.env(monkeypatch)
     try:
-        doc = client.post("/api/live/documents", files={"file": ("냉장고.png", files.png(40, 30), "image/png")}).json()
+        doc = client.post("/api/live/documents", **raw("냉장고.png", files.png(40, 30))).json()
         client.post(f"/api/live/documents/{doc['id']}/process")
         for _ in range(100):
             state = client.get(f"/api/live/documents/{doc['id']}").json()
@@ -462,6 +462,7 @@ def test_picture_description_is_opt_in_and_labelled(client, monkeypatch):
 # ---------------------------------------------------------------- PPTX(합성 검수 표본 samples/pptx-review)
 
 from pathlib import Path
+from tests.raw_upload import raw
 
 PPTX_SAMPLES = Path(__file__).resolve().parents[2] / "samples" / "pptx-review"
 
@@ -574,24 +575,23 @@ def test_source_image_frames_for_formats_the_browser_cannot_draw(client):
     frames = [Image.new("RGB", (40, 20), color) for color in ("white", "black", "red")]
     data = io.BytesIO()
     frames[0].save(data, format="TIFF", save_all=True, append_images=frames[1:])
-    doc = client.post("/api/live/documents", files={"file": ("운송기록.tiff", data.getvalue(), "image/tiff")}).json()
+    doc = client.post("/api/live/documents", **raw("운송기록.tiff", data.getvalue())).json()
     response = client.get(f"/api/live/documents/{doc['id']}/source-image", params={"frame": 2})
     assert response.status_code == 200 and response.headers["content-type"] == "image/png" and response.headers["x-frame-count"] == "3"
     assert Image.open(io.BytesIO(response.content)).convert("L").getpixel((5, 5)) == 0  # 둘째 프레임(검정)
     assert client.get(f"/api/live/documents/{doc['id']}/source-image", params={"frame": 4}).status_code == 409
-    other = client.post("/api/live/documents", files={"file": ("a.txt", b"x", "text/plain")}).json()
+    other = client.post("/api/live/documents", **raw("a.txt", b"x")).json()
     assert client.get(f"/api/live/documents/{other['id']}/source-image").status_code == 409
 
 
-def test_source_image_opens_every_frame_past_the_ocr_frame_budget(client):
-    """129장 TIFF(각 12×12): 화면 보기는 OCR 예산(128프레임)과 별개로 마지막 장까지 연다."""
+def test_source_image_opens_every_frame_of_a_long_tiff(client):
+    """129장 TIFF(각 12×12): 화면 보기는 마지막 장까지 연다."""
     from PIL import Image
-    from app.adapters.ocr import MAX_FRAMES
-    count = MAX_FRAMES + 1
+    count = 129
     frames = [Image.new("L", (12, 12), 255 if index % 2 else 0) for index in range(count)]
     data = io.BytesIO()
     frames[0].save(data, format="TIFF", save_all=True, append_images=frames[1:])
-    doc = client.post("/api/live/documents", files={"file": ("묶음.tiff", data.getvalue(), "image/tiff")}).json()
+    doc = client.post("/api/live/documents", **raw("묶음.tiff", data.getvalue())).json()
     response = client.get(f"/api/live/documents/{doc['id']}/source-image", params={"frame": count})
     assert response.status_code == 200, response.text
     assert response.headers["x-frame-count"] == str(count)

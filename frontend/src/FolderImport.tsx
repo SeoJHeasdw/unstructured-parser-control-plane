@@ -15,9 +15,8 @@ const pickedByDefault = (file: ImportFile) => file.state === 'ready' && !file.ex
 const message = (error: unknown) => error instanceof Error ? error.message : '요청을 처리하지 못했습니다.';
 const folderOf = (path: string) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
 
-function FileState({ file, maxBytes }: { file: ImportFile; maxBytes: number }) {
+function FileState({ file }: { file: ImportFile }) {
  if (file.state === 'empty') return <span className="fi-state is-off">빈 파일</span>;
- if (file.state === 'too_large') return <span className="fi-state is-off">{displaySize(maxBytes)} 초과</span>;
  const known = file.existing[0];
  return <span className="fi-states">
   {known && <span className="fi-state is-known" data-tip="이름·크기가 같은 문서가 문서함에 있습니다. 내용까지 같으면 새로 만들지 않고 그 문서를 씁니다."><DocNumber seq={known.seq}/>문서함에 있음</span>}
@@ -44,7 +43,6 @@ export default function FolderImport({ onClose, onImported, onParse }: Props) {
  const searchRef = useRef<HTMLInputElement>(null);
  const allRef = useRef<HTMLInputElement>(null);
  const root = roots?.roots[rootIndex];
- const maxBytes = roots?.max_bytes ?? 100 * 1024 * 1024;
 
  useEffect(() => {
   const controller = new AbortController();
@@ -195,7 +193,7 @@ export default function FolderImport({ onClose, onImported, onParse }: Props) {
        <span className="fi-cell-check"><input type="checkbox" disabled={!enabled} checked={selected.has(file.path)} onChange={() => toggle(file)} aria-label={`${file.path} 선택`}/></span>
        <span className="fi-name"><FileGlyph format={file.format}/><span><b title={file.name}>{file.name}</b>{sub && <small>{sub}</small>}</span></span>
        <span className="fi-size">{file.format || '확장자 없음'} · {displaySize(file.size_bytes)}</span>
-       <FileState file={file} maxBytes={maxBytes}/>
+       <FileState file={file}/>
       </label>;
      })}
      {listLoading && !listing && <p className="fi-placeholder" role="status"><LoaderCircle size={16} className="ui-spin" aria-hidden="true"/>폴더를 읽는 중입니다.</p>}

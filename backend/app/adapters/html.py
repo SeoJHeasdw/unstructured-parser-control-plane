@@ -150,8 +150,6 @@ def drop_closed_details(markup: str) -> tuple[str, int]:
 
 def parse_html(path: Path, extension: str, settings: Settings, options: dict | None = None) -> ParsedDocument:
     """options: html_details(keep·drop) — 닫힌 상세 영역의 본문(app/parse_policy.py)."""
-    if path.stat().st_size > settings.max_upload_bytes:
-        raise ParserError("HTML 파일이 크기 한도를 넘었습니다.", code="limit_exceeded")
     os.environ["HF_HUB_OFFLINE"] = "1"
     try:
         from docling.datamodel.backend_options import HTMLBackendOptions

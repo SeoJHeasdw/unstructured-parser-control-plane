@@ -17,6 +17,7 @@ from app.vba import VbaError, decompress, parse_notes, read_project
 from main import create_app
 from tests import edge_case_files as files
 from tests.synthetic_files import ovba_compress, vba_project
+from tests.raw_upload import raw
 
 MACRO = '''Attribute VB_Name = "점검자동화"
 Option Explicit
@@ -124,7 +125,7 @@ def client(tmp_path):
 
 
 def processed(client, name, content, timeout=5):
-    doc = client.post("/api/live/documents", files={"file": (name, content, "application/octet-stream")}).json()
+    doc = client.post("/api/live/documents", **raw(name, content)).json()
     assert client.post(f"/api/live/documents/{doc['id']}/process").status_code == 202
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -156,7 +157,7 @@ def test_api_routes_xlsm_through_the_workbook_path(client, monkeypatch):
 
 def test_source_preview_reads_xlsm_cells(client):
     pytest.importorskip("openpyxl")
-    doc = client.post("/api/live/documents", files={"file": ("점검.xlsm", macro_workbook(), "application/octet-stream")}).json()
+    doc = client.post("/api/live/documents", **raw("점검.xlsm", macro_workbook())).json()
     preview = client.get(f"/api/live/documents/{doc['id']}/source-preview", params={"sheet": "점검 기록", "cell": "B2"}).json()
     assert preview["kind"] == "sheet" and preview["sheet"] == "점검 기록"
     assert preview["rows"][1][:2] == ["보관 온도", "≤ −70"]

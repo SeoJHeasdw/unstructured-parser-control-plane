@@ -14,6 +14,7 @@ from app.models import ProcessOptions
 from app.service import Conflict, check_options, source_dialect
 from app.source_text import read_source
 from main import create_app
+from tests.raw_upload import raw
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -101,7 +102,7 @@ def _deck_with_notes() -> bytes:
 
 
 def _parse(client, name: str, data: bytes, options: dict | None = None) -> tuple[dict, dict]:
-    doc = client.post("/api/live/documents", files={"file": (name, data, "application/octet-stream")}).json()
+    doc = client.post("/api/live/documents", **raw(name, data)).json()
     assert client.post(f"/api/live/documents/{doc['id']}/process", json=options).status_code == 202
     for _ in range(300):
         if client.get(f"/api/live/documents/{doc['id']}").json()["status"] != "processing":
@@ -140,7 +141,7 @@ def test_the_settings_screen_value_reaches_new_parses_and_their_comparison(clien
     stored, _ = _parse(client, "회의 메모 넣음.pptx", deck, {"pptx_notes": "include"})  # 문서별 옵션이 먼저다
     assert "NOTE-QA-0301" in stored["markdown"] and stored["options"] == {"pptx_notes": "include"}
     assert client.put("/api/live/parse-settings", json={"values": {"pptx_notes": "maybe"}}).status_code == 422
-    doc = client.post("/api/live/documents", files={"file": ("a.csv", b"a,b\n1,2\n", "text/csv")}).json()
+    doc = client.post("/api/live/documents", **raw("a.csv", b"a,b\n1,2\n")).json()
     response = client.post(f"/api/live/documents/{doc['id']}/process", json={"mail_body": "html"})
     assert response.status_code == 409 and "메일(EML)" in response.json()["detail"]
 
@@ -184,11 +185,11 @@ def test_the_parse_setting_is_fixed_when_the_request_is_accepted(client):
     service.process = paused  # 작업자는 self.process를 부른다
     try:
         assert client.put("/api/live/parse-settings", json={"values": {"mail_body": "plain"}}).status_code == 200
-        first = client.post("/api/live/documents", files={"file": ("A.eml", _mail(), "message/rfc822")}).json()
+        first = client.post("/api/live/documents", **raw("A.eml", _mail())).json()
         assert client.post(f"/api/live/documents/{first['id']}/process").status_code == 202
         assert entered.wait(30)
         assert client.put("/api/live/parse-settings", json={"values": {"mail_body": "html"}}).status_code == 200
-        second = client.post("/api/live/documents", files={"file": ("B.eml", _mail(), "message/rfc822")}).json()
+        second = client.post("/api/live/documents", **raw("B.eml", _mail())).json()
         assert client.post(f"/api/live/documents/{second['id']}/process").status_code == 202
     finally:
         release.set()
@@ -204,7 +205,7 @@ def test_begin_then_process_called_directly_uses_the_values_at_begin(client):
     """wheel·WDI 일꾼처럼 begin → process를 직접 부르는 호출자도 접수(begin) 때 값을 받는다."""
     service = client.app.state.documents
     assert client.put("/api/live/parse-settings", json={"values": {"mail_body": "plain"}}).status_code == 200
-    doc = client.post("/api/live/documents", files={"file": ("직접.eml", _mail(), "message/rfc822")}).json()
+    doc = client.post("/api/live/documents", **raw("직접.eml", _mail())).json()
     _, run_id = service.begin(doc["id"])
     assert client.put("/api/live/parse-settings", json={"values": {"mail_body": "html"}}).status_code == 200
     service.process(doc["id"], run_id)
@@ -215,27 +216,8 @@ def test_begin_then_process_called_directly_uses_the_values_at_begin(client):
     run = service.parse_run(doc["id"], explicit)
     assert run["evidence"]["policies"]["mail_body"] == "auto" and run["options"] == {"mail_body": "auto"}
     with pytest.raises(Conflict, match="메일"):
-        service.begin(client.post("/api/live/documents", files={"file": ("a.csv", b"a,b\n", "text/csv")}).json()["id"],
+        service.begin(client.post("/api/live/documents", **raw("a.csv", b"a,b\n")).json()["id"],
                       {"mail_body": "html"})
-
-
-def test_a_request_that_could_not_be_queued_fails_cleanly(client, monkeypatch):
-    """대기열에 넣지 못한 실행은 실패로 마감하고 접수 때 정한 조건도 지운다. 다음 요청은 정상 접수된다."""
-    from queue import Full
-    service = client.app.state.documents
-    doc = client.post("/api/live/documents", files={"file": ("q.eml", _mail(), "message/rfc822")}).json()
-
-    def full(_):
-        raise Full
-
-    monkeypatch.setattr(service._jobs, "put_nowait", full)
-    response = client.post(f"/api/live/documents/{doc['id']}/process", json={"mail_body": "html"})
-    assert response.status_code == 503 and service._run_plans == {}
-    failed = client.get(f"/api/live/documents/{doc['id']}").json()
-    assert failed["status"] == "failed" and failed["error_code"] == "queue_full"
-    monkeypatch.undo()
-    assert client.post(f"/api/live/documents/{doc['id']}/process").status_code == 202
-    assert _wait_done(client, doc["id"])["status"] == "completed"
 
 
 @pytest.mark.parametrize("preference, shown, hidden_kind, spot", [

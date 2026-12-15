@@ -18,6 +18,7 @@ from app.notices import code_of, notice
 from main import create_app
 from tests import synthetic_files as files
 from tests.pdf_fixtures import raster_pdf
+from tests.raw_upload import raw
 
 APP = Path(__file__).resolve().parents[1] / "app"
 GUIDE = APP.parents[1] / "docs" / "AGENT_TOOLS.md"
@@ -63,7 +64,7 @@ def client(tmp_path, monkeypatch):
 
 
 def _parse(client, name: str, data: bytes) -> tuple[str, dict, dict]:
-    doc = client.post("/api/live/documents", files={"file": (name, data, "application/octet-stream")}).json()
+    doc = client.post("/api/live/documents", **raw(name, data)).json()
     assert client.post(f"/api/live/documents/{doc['id']}/process").status_code == 202
     for _ in range(300):
         if client.get(f"/api/live/documents/{doc['id']}").json()["status"] != "processing":

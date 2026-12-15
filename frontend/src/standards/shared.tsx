@@ -290,6 +290,7 @@ export function DictionaryStrip({ state, onNavigate, link = true }: { state: Dic
     <BookA size={16} aria-hidden="true" />
     {item('words', '단어 사전')}
     {item('terms', '용어 사전')}
+    {item('domains', '도메인 사전')}
     {link && <WorkspaceLink className="text-button" to={{ page: 'dictionary' }} onNavigate={onNavigate}>표준 사전 열기</WorkspaceLink>}
   </div>;
 }
@@ -351,7 +352,7 @@ export function NewWords({ words, example, onCopy, onDownload, base }: { base: s
     </table></div>
     {receipt && <p className="gov-success" role="status">{receipt}</p>}
     {word && <EntryEditor kind="words" edit={{mode:'add',base,entry:{name:word,line:1,abbr:''}}}
-      close={() => setWord('')} done={r => {setReceipt(word + ' · 후보 검토에 요청 #' + r.batch + '을 보냈습니다.');setWord('');}}/>}
+      close={() => setWord('')} done={r => {setReceipt(word + ' · 승인 관리에 요청 #' + r.batch + '을 보냈습니다.');setWord('');}}/>}
     {words.length > 8 && <div className="std-more"><button type="button" className="button-secondary" aria-expanded={all} onClick={() => setAll(!all)}>
       {all ? '앞 8개만 보기' : `모두 보기 (${words.length.toLocaleString()})`}</button></div>}
   </section>;

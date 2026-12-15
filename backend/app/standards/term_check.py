@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections import defaultdict
 import re
 
-from app.standards.dictionary import TERM_FIELDS, name_key
+from app.standards.dictionary import TERM_FIELDS, name_key, source_path
 from app.standards.naming import DEFAULT_MAX_LENGTH, Lexicon, Piece, combine, join_abbr, segment, split_name
 from app.standards.table import Field, Pasted
 
@@ -94,6 +94,10 @@ def check_one(pasted: Pasted, line: int, cells: list[str], lexicon: Lexicon, max
     row: dict = {"line": line, "id": cell("id"), "name": name, "standard_name": "", "words_given": combo, "pieces": [], "words": "", "length_given": cell("length"), "length": 0,
                  "abbr_given": cell("abbr").upper(), "abbr": "", "abbr_diff": [], "english_given": cell("english"), "english": "",
                  "word_ids": "", "word_definitions": "", "fill": {}, "codes": [], "notes": []}
+    paths = [name_key(v) for v in re.split(r"[,;\n、]+", cell("sources")) if v.strip()]
+    if cell("table") and cell("column"):
+        paths.append(name_key(".".join(filter(None, [cell("system"), cell("table"), cell("column")]))))
+    row["sources"] = sorted(set(paths))
     if not any(value.strip() for value in cells):
         row["codes"] = ["empty"]
         return row
@@ -176,11 +180,11 @@ def check_one(pasted: Pasted, line: int, cells: list[str], lexicon: Lexicon, max
 
 def mark_duplicates(rows: list[dict]) -> None:
     """같은 용어가 다시 나온 줄과, 용어가 다른데 약어가 같은 줄. 이음동의어·금칙어를 표준단어로 바꾼 이름으로 비교한다."""
-    names: dict[str, list[int]] = defaultdict(list)
+    names: dict[tuple, list[int]] = defaultdict(list)
     abbrs: dict[str, list[int]] = defaultdict(list)
     for index, row in enumerate(rows):
         if row["standard_name"]:
-            names[row["standard_name"]].append(index)
+            names[(row["standard_name"], tuple(row["sources"]))].append(index)
         if row["abbr_given"]:
             abbrs[row["abbr_given"]].append(index)
     for indexes in names.values():
@@ -202,7 +206,9 @@ def mark_registered(rows: list[dict], lexicon: Lexicon) -> None:
         if not row.get("standard_name"):
             continue
         keys = (name_key(row["name"]), row["standard_name"])
-        found = next((lexicon.terms_by_name[key] for key in keys if key in lexicon.terms_by_name), None)
+        found = next((t for key in keys for t in lexicon.term_groups.get(key, ())
+                      if (not row["id"] or t.id != row["id"]) and
+                      (not row["sources"] or not t.sources or row["sources"] == sorted(name_key(source_path(s)) for s in t.sources))), None)
         if found and not (row["id"] and found.id == row["id"] and name_key(found.name) in keys):
             row["codes"].append("registered_name")
             row["notes"].append(f"승인된 용어 사전에 있음: {found.name}" + (f" (약어 {found.abbr})" if found.abbr else ""))

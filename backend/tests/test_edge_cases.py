@@ -22,6 +22,7 @@ from app.textnorm import contrast_ratio, display_name, map_symbol_font_text, nam
 from main import create_app
 from tests import edge_case_files as files
 from tests.synthetic_files import cfb
+from tests.raw_upload import raw
 
 SIGNATURES = parse_signatures("합성DRM=ascii:SYNTHETIC-DRM")
 
@@ -65,7 +66,7 @@ def client(tmp_path):
 
 
 def upload(client, name, content):
-    return client.post("/api/live/documents", files={"file": (name, content, "application/octet-stream")})
+    return client.post("/api/live/documents", **raw(name, content))
 
 
 def processed(client, name, content, timeout=5):

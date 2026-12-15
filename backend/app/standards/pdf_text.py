@@ -7,17 +7,10 @@ def extract(data):
     import pypdfium2 as pdfium
 
     pages = []
-    total = 0
     pdf = pdfium.PdfDocument(data)
-    if len(pdf) > 2000:
-        raise ValueError("page limit")
     for page in pdf:
         textpage = page.get_textpage()
-        text = textpage.get_text_bounded().strip()
-        total += len(text)
-        if total > 5_000_000:
-            raise ValueError("text limit")
-        pages.append(text)
+        pages.append(textpage.get_text_bounded().strip())
         textpage.close()
         page.close()
     pdf.close()
@@ -48,5 +41,3 @@ if __name__ == "__main__":
             sys.stdout.buffer.write(json.dumps(extract(data), ensure_ascii=False).encode())
     except ImportError:
         sys.exit(2)
-    except ValueError:
-        sys.exit(3)

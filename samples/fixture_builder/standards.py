@@ -291,3 +291,64 @@ WORK_REQUEST 테이블의 WKPRIOR는 작업지시 우선 순위이며 숫자가 
     encoding="utf-8-sig")
 
 print(len(WORDS), "단어", len(terms), "용어", len(requests), "신청", len(SOURCE), "원천 컬럼")
+
+specs = {
+    "코드": ["V10", "V8", "V20"], "명": ["V50", "V10", "V100"], "번호": ["V25", "V64"],
+    "일시": ["DTM23,3", "C14"], "여부": ["C1"], "일자": ["D8"], "설명": ["V500"], "식별자": ["V32"],
+    "금액": ["N16,2"], "순위": ["N2"], "주기": ["N4"], "순번": ["N8"], "수량": ["N12,3"],
+}
+word_header = ["삭제여부", "단어 ID", "단어", "영문약어", "영문명", "분류어 여부", "이음동의어", "금칙어", "단어 정의"]
+word_width = [12, 12, 16, 15, 24, 16, 18, 14, 60]
+word_rows = [["N", w["id"], name, w["abbr"], w["english"], "Y" if name in specs else "N",
+              w["synonyms"], w["forbidden"], w["definition"]] for name, w in WORDS.items()]
+save("실습/01_단어.xlsx", "단어", word_header, word_rows, word_width)
+save("실습/02_도메인.xlsx", "도메인", ["분류어", "표준도메인"],
+     [[name, code] for name, codes in specs.items() for code in codes], [20, 25])
+
+term_header = ["용어 ID", "용어", "도메인", "원천 매핑", "단어 조합", "영문약어", "영문명", "용어 설명"]
+term_width = [12, 32, 18, 64, 32, 34, 44, 85]
+
+
+def mapped(key, combo, domain, origins, definition):
+    abbr, english, _ = compose(combo)
+    return [key, combo.replace("+", " "), domain, origins, combo, abbr, english, definition]
+
+
+catalog = [
+    mapped("F001", "고장+코드", "코드 V8", "MNT.REPAIR.FAULT_CD, MNT.INSPECTION.FAULT_CD",
+           "설비 고장 유형을 구분한다. 정비 요청과 점검 결과가 같은 코드표를 사용한다."),
+    mapped("F002", "고장+코드", "코드 V10", "LAB.TEST_RUN.ERR_CD",
+           "시험 장비의 측정 실패 사유를 구분한다. 시험을 중단한 경우에만 기록한다."),
+]
+for i, (key, name, combo, _, _, english, abbr, description, *rest) in enumerate(terms, 1):
+    table = ("MNT.EQUIPMENT" if i <= 21 or i == 60 else "MNT.WORK_REQUEST" if i <= 38
+             else "LAB.INSPECTION" if i <= 46 else "INV.STOCK" if i <= 54 else "LAB.PRODUCTION")
+    path = {1: "MNT.EQUIPMENT.EQNO, MNT.WORK_REQUEST.EQNO", 2: "MNT.EQUIPMENT.UPPER_EQNO",
+            3: "MNT.EQUIPMENT.MFR_SERNO", 36: "MNT.WORK_REQUEST.FAIL_CAUS_CD"}.get(i, table + "." + abbr)
+    last = combo.split("+")[-1]
+    code = {3: "V64", 7: "V20", 8: "V8", 11: "V100", 36: "V8"}.get(i, specs[last][0])
+    catalog.append(mapped(key, combo, last + " " + code, path, description))
+save("실습/03_용어.xlsx", "용어", term_header, catalog, term_width)
+pending = [
+    mapped("F003", "고장+등록+일시", "일시 DTM23,3", "MNT.REPAIR.REPORTED_AT", "정비 담당자가 고장을 접수한 시각이다."),
+    mapped("F004", "작업+승인+여부", "여부 C1", "WORK_REQUEST.APPROVED", "관리자가 작업 진행을 허가했는지 나타낸다."),
+    mapped("F005", "설비+점검+주기", "일자 D8", "MNT.INSPECTION.INTERVAL_DAYS", "정기 점검을 반복하는 간격을 일 단위로 기록한다."),
+    mapped("T00004", "설비+자산+명", "명 V100", "MNT.EQUIPMENT.EQUIP_AST_NM", catalog[5][-1]),
+]
+save("실습/04_용어_신청.xlsx", "용어 신청", term_header, pending, term_width)
+save("실습/05_단어_정제.xlsx", "단어", word_header, [
+    ["Y", "W101", "옛번호", "OLDNO", "Old Number", "N", "", "", "폐기 대상"],
+    ["N", "W102", "진동", "VIB", "Vibration", "N", "", "", "(12/11 검토 요청 - 정의 수정) 설비가 반복해서 흔들리는 현상"],
+    ["N", "W103", "진폭", "AMP", "Amplitude", "Y", "", "", "진동의 중심에서 벗어난 최대 거리(mm)"],
+], word_width)
+save("실습/06_원천.xlsx", "원천", ["시스템", "테이블명", "컬럼명", "자료형", "한글명"],
+     [[*path.split("."), row[2].split(" ")[1], row[1]] for row in catalog + pending[:1] for path in row[3].split(", ")],
+     [14, 22, 40, 15, 32])
+(OUT / "실습" / "07_고장분류.txt").write_text("""고장 분류 기준 (합성 자료)
+
+MNT의 REPAIR.FAULT_CD와 INSPECTION.FAULT_CD는 같은 설비 고장 코드표를 사용한다.
+SEAL은 밀봉 불량, SENSOR는 센서 고장을 뜻한다. 최대 8자리다.
+LAB의 TEST_RUN.ERR_CD는 시험 중단 사유다. TIMEOUT은 장비 응답 시간 초과를 뜻한다.
+REPAIR.REPORTED_AT은 고장을 접수한 시각이다. 실제 발생 시각과 구분한다.
+INSPECTION.INTERVAL_DAYS는 점검 주기이며 단위는 일이다.
+""", encoding="utf-8")

@@ -9,6 +9,7 @@ from app.config import Settings
 from app.source_text import read_source
 from app.verify import verify
 from main import create_app
+from tests.raw_upload import raw
 
 
 def _mail() -> bytes:
@@ -84,7 +85,7 @@ def test_attachment_only_mail_is_not_a_failure_and_unsupported_formats_say_why(t
     message["Subject"] = "첨부만"
     message.add_attachment(b"data", maintype="application", subtype="octet-stream", filename="raw.bin")
     with TestClient(create_app(Settings(runtime_dir=tmp_path / "runtime"))) as client:
-        doc_id = client.post("/api/live/documents", files={"file": ("첨부만.eml", bytes(message))}).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw("첨부만.eml", bytes(message))).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process")
         for _ in range(100):
             if client.get(f"/api/live/documents/{doc_id}").json()["status"] != "processing":
@@ -93,7 +94,7 @@ def test_attachment_only_mail_is_not_a_failure_and_unsupported_formats_say_why(t
         assert client.get(f"/api/live/documents/{doc_id}").json()["status"] == "completed"
         result = client.get(f"/api/live/documents/{doc_id}/result").json()
         assert "_(본문 없음)_" in result["markdown"] and any("본문이 없는 메일" in w for w in result["warnings"])
-        zipped = client.post("/api/live/documents", files={"file": ("묶음.zip", b"PK\x05\x06" + b"\0" * 18)}).json()["id"]
+        zipped = client.post("/api/live/documents", **raw("묶음.zip", b"PK\x05\x06" + b"\0" * 18)).json()["id"]
         client.post(f"/api/live/documents/{zipped}/process")
         for _ in range(100):
             if client.get(f"/api/live/documents/{zipped}").json()["status"] != "processing":

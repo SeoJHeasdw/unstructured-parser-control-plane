@@ -10,6 +10,7 @@ from main import create_app
 from tests.pdf_fixtures import raster_pdf
 from tests.test_parse_policy import _one_pdf_page
 from tests.test_parser_structure import text_pdf
+from tests.raw_upload import raw
 
 pytest.importorskip("pypdfium2")
 
@@ -21,7 +22,7 @@ def client(tmp_path):
 
 
 def _upload(client, name: str, data: bytes, kind="application/pdf") -> str:
-    return client.post("/api/live/documents", files={"file": (name, data, kind)}).json()["id"]
+    return client.post("/api/live/documents", **raw(name, data)).json()["id"]
 
 
 def _ink(png: bytes, box) -> int:

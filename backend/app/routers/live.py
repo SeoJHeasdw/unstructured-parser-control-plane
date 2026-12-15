@@ -2,7 +2,7 @@
 from importlib.util import find_spec
 import shutil
 
-from fastapi import APIRouter, Body, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 from app import edge_cases
@@ -11,7 +11,7 @@ from app.chunking import ChunkingError
 from app.docling_models import missing_files
 from app.ocr_model import choose_method, load_ocr
 from app.models import DocumentHistory, DocumentList, DocumentPage, LiveDocument, ParseResult, ParseRunList, ProcessOptions, StoredParseRun
-from app.service import Conflict, InvalidName, MissingDocument, MissingRun, QueueUnavailable, TooLarge
+from app.service import Conflict, InvalidName, MissingDocument, MissingRun, QueueUnavailable
 from app.source_find import search as search_source
 
 router = APIRouter(prefix="/api/live/documents", tags=["local documents"])
@@ -135,11 +135,12 @@ def list_documents(request: Request, q: str | None = Query(None, max_length=200)
                                   cursor=cursor, limit=limit or 50, qc_state=qc)
 
 @router.post("", response_model=LiveDocument, status_code=201)
-async def upload_document(request: Request, file: UploadFile = File(...)):
+async def upload_document(request: Request, filename: str = Query(..., min_length=1)):
+    """본문은 파일 바이트 그대로다(application/octet-stream). 고객사 보안 프로그램이 multipart 전송을 막는다."""
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/octet-stream":
+        raise HTTPException(415, "파일 내용을 그대로(application/octet-stream) 보내 주세요.")
     try:
-        return await request.app.state.documents.store(file)
-    except TooLarge:
-        raise HTTPException(413, "업로드 크기 제한을 초과했습니다.")
+        return await request.app.state.documents.store(filename, request.stream())
     except InvalidName as exc:
         raise HTTPException(400, str(exc))
 

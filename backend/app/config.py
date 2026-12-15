@@ -31,10 +31,6 @@ def load_dotenv(path: Path = _PROJECT / ".env") -> None:
 @dataclass(frozen=True)
 class Settings:
     runtime_dir: Path
-    max_upload_bytes: int = 100 * 1024 * 1024
-    max_text_bytes: int = 100 * 1024 * 1024
-    max_csv_rows: int = 1_000_000
-    max_pending_jobs: int = 64
     docling_artifacts: Path | None = None
     models: tuple[ModelConnection, ...] = ()
     static_dir: Path | None = None
@@ -47,12 +43,8 @@ class Settings:
     xlsx_hidden: str = "exclude"
     image_description: bool = False
 
-    max_csv_output_bytes: int = 100 * 1024 * 1024
     ocr_enabled: bool = True
     ocr_model_dir: Path | None = None
-    standards_share: bool = False
-    standards_allow: str = ""
-    standards_host: str = "0.0.0.0"
     # 데이터 표준의 기준 폴더(업무자료·사전·결과). 비우면 데이터 폴더의 standards/files.
     standards_files: Path | None = None
 
@@ -77,9 +69,6 @@ class Settings:
                    chunk_index=os.environ.get("DOCOPS_CHUNK_INDEX", "1").strip().lower() not in ("0", "false", "no", "off"),
                    xlsx_hidden="include" if os.environ.get("DOCOPS_XLSX_HIDDEN", "").strip().lower() == "include" else "exclude",
                    image_description=os.environ.get("DOCOPS_IMAGE_DESCRIPTION", "0").strip().lower() in ("1", "true", "yes", "on"),
-                   standards_share=os.environ.get("DOCOPS_STANDARDS_SHARE", "1").strip().lower() not in ("0", "false", "no", "off"),
-                   standards_allow=os.environ.get("DOCOPS_STANDARDS_ALLOW", ""),
-                   standards_host=os.environ.get("DOCOPS_STANDARDS_HOST", "").strip() or "0.0.0.0",
                    standards_files=Path(os.environ.get("DOCOPS_STANDARDS_ROOT", "").strip() or _PROJECT / "samples" / "standards").expanduser().resolve())
 
     @property

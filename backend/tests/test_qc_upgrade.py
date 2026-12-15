@@ -14,6 +14,7 @@ from app.config import Settings
 from app.repository import now
 from main import create_app
 from tests.pdf_fixtures import raster_pdf
+from tests.raw_upload import raw
 
 pytest.importorskip("pypdfium2")
 OLD_RULE = "verify-2026.11.27"
@@ -24,7 +25,7 @@ def _old_runtime(tmp_path, monkeypatch):
     monkeypatch.setattr(ParserRegistry, "pdf_models_ready", lambda self: False)
     runtime = tmp_path / "runtime"
     with TestClient(create_app(Settings(runtime_dir=runtime, qc_reverify=False))) as client:
-        doc_id = client.post("/api/live/documents", files={"file": ("압력.pdf", raster_pdf(hidden="PRESSURE 71 bar"))}).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw("압력.pdf", raster_pdf(hidden="PRESSURE 71 bar"))).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process")
         for _ in range(200):
             if client.get(f"/api/live/documents/{doc_id}").json()["status"] != "processing":
@@ -118,7 +119,7 @@ def test_a_correct_verdict_still_counts_after_the_rule_key_changes(tmp_path, mon
     해결로 세어야 한다(판정 상태 gate와 같은 기준). 검수 요청을 만든 때의 키로 거르면 목록만 '검수 필요'가 된다."""
     runtime = tmp_path / "runtime"
     with TestClient(create_app(Settings(runtime_dir=runtime))) as client:
-        doc_id = client.post("/api/live/documents", files={"file": ("a.txt", "교정 주기 12개월\n".encode())}).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw("a.txt", "교정 주기 12개월\n".encode())).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process")
         for _ in range(100):
             if client.get(f"/api/live/documents/{doc_id}").json()["status"] != "processing":

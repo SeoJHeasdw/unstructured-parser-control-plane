@@ -1,6 +1,5 @@
 """청킹 작업, 저장 벡터 검색과 임베딩 평가 API."""
 import threading
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import Response
@@ -19,20 +18,7 @@ from app.chunk_qc import MAX_FINDINGS as MAX_QC_FINDINGS, annotate, text_hash
 from app.service import Conflict, MissingDocument, MissingRun
 
 
-def _local_only(request: Request) -> None:
-    origin = request.headers.get("origin")
-    if not origin:
-        return
-    try:
-        parsed = urlsplit(origin)
-        allowed = parsed.scheme in {"http", "https"} and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
-    except ValueError:
-        allowed = False
-    if not allowed:
-        raise HTTPException(403, "로컬 화면에서만 사용할 수 있습니다.")
-
-
-router = APIRouter(prefix="/api/retrieval", tags=["chunking and embedding bench"], dependencies=[Depends(_local_only)])
+router = APIRouter(prefix="/api/retrieval", tags=["chunking and embedding bench"])
 _STATE_LOCK = threading.Lock()
 MAX_COMPARE = 6
 MAX_PARALLEL_STRATEGIES = 4

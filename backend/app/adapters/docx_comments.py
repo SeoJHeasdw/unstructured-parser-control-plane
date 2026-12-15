@@ -5,7 +5,6 @@ from app.adapters.pptx_notes import _rels, _xml
 from app.format_readers.ooxml import main_part
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-MAX_COMMENTS = 2000
 
 
 def docx_comments(path) -> list[tuple[str, str]]:
@@ -15,7 +14,7 @@ def docx_comments(path) -> list[tuple[str, str]]:
         main = main_part(archive, set(archive.namelist())) or "word/document.xml"
         target = next((part for part, kind in _rels(archive, main).values() if kind == "comments"), None)
         root = _xml(archive, target) if target else None
-        for comment in root.findall(f"{W}comment")[:MAX_COMMENTS] if root is not None else ():
+        for comment in root.findall(f"{W}comment") if root is not None else ():
             paragraphs = ["".join(t.text or "" for t in p.iter(f"{W}t")).strip() for p in comment.iter(f"{W}p")]
             text = "\n".join(line for line in paragraphs if line)
             if text:

@@ -223,7 +223,7 @@ export default function App() {
           navigation={section && <nav className="section-nav" aria-label={(chunking ? '청킹' : info.group) + ' 화면'}>
             {section.map(page => <WorkspaceLink key={page} to={chunking ? {page, doc:route.doc ?? workDoc} : {page}}
               onNavigate={openRoute} aria-current={active === page ? 'page' : undefined}>
-              {page === 'chunking' ? '전략 비교' : page === 'dictionary' ? '사전 관리' : page === 'mapping' ? '원천 컬럼 검토' : destinations[page].label}
+              {page === 'chunking' ? '전략 비교' : page === 'candidates' ? '승인 대기' : page === 'mapping' ? '원천 컬럼 검토' : destinations[page].label}
             </WorkspaceLink>)}
           </nav>}/>}
         {keep('live', <LiveWorkspace active={active === 'live'} route={route} onRoute={changeLive} onNavigate={openRoute} onUploadStateChange={setUploading}/>)}
@@ -239,7 +239,7 @@ export default function App() {
         {keep('models', <ModelWorkspace requestedTab={active === 'models' ? route.modelTab : undefined}/>)}
         {keep('parsing', <ParseSettings active={active === 'parsing'} focus={route.policy} onNavigate={go}/>)}
         {keep('edgecases', <EdgeCases active={active === 'edgecases'} focus={route.edge} onNavigate={go}/>, destinations.edgecases.label)}
-        {active === 'candidates' && <Suspense fallback={<p role="status">검토 내역을 불러오는 중입니다.</p>}><StandardsReview onNavigate={openRoute}/></Suspense>}
+        {active === 'candidates' && <Suspense fallback={<p role="status">검토 내역을 불러오는 중입니다.</p>}><StandardsReview key={route.batch} initialBatch={route.batch} onNavigate={openRoute}/></Suspense>}
         {active === 'changes' && <Suspense fallback={<p role="status">검토 내역을 불러오는 중입니다.</p>}><StandardsReview history onNavigate={openRoute}/></Suspense>}
         {keep('evidence', <StandardsEvidence route={route} active={active === 'evidence'} onNavigate={openRoute}/>)}
         {keep('mapping', <StandardsMapping active={active === 'mapping'} onNavigate={openRoute}/>)}

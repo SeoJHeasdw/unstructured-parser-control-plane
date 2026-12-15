@@ -11,7 +11,7 @@ from itertools import islice, product
 import re
 import unicodedata
 
-from app.standards.dictionary import Term, Word, name_key
+from app.standards.dictionary import Term, Word, name_key, source_path
 from app.standards.table import Field
 
 SEPARATOR = "_"
@@ -78,12 +78,16 @@ class Lexicon:
                 abbrs[word.abbr].append((word, "word"))
         self.abbrs = dict(abbrs)
         self.longest_abbr = max(map(len, self.abbrs), default=1)
-        self.terms_by_name = {}
+        self.term_groups = defaultdict(list)
+        self.by_source = defaultdict(list)
         self.terms_by_abbr: dict[str, list[Term]] = defaultdict(list)
         for term in terms:
-            self.terms_by_name.setdefault(name_key(term.name), term)
+            self.term_groups[name_key(term.name)].append(term)
+            for source in term.sources:
+                self.by_source[name_key(source_path(source))].append(term)
             if term.abbr:
                 self.terms_by_abbr[term.abbr].append(term)
+        self.terms_by_name = {k: group[0] for k, group in self.term_groups.items() if len(group) == 1}
 
 
 def _merge_unknown(path: tuple[Piece, ...]) -> tuple[Piece, ...]:
@@ -161,6 +165,11 @@ def split_name(name: str) -> list[str]:
     return [chunk for chunk in re.split(r"[\s_]+", unicodedata.normalize("NFC", name).upper()) if chunk]
 
 
+def term_ref(term):
+    return {"name": term.name, "abbr": term.abbr, "domain": term.domain,
+            "id": term.id, "sources": [source_path(s) for s in term.sources]}
+
+
 def abbreviate_one(name: str, lexicon: Lexicon, *, given: str = "", max_length: int = DEFAULT_MAX_LENGTH) -> dict:
     """한 한글명의 영문 약어. given이 비면 용어 사전의 약어와 비교한다."""
     row: dict = {"name": name.strip(), "given": given.strip().upper(), "given_source": "input" if given.strip() else None,
@@ -170,7 +179,7 @@ def abbreviate_one(name: str, lexicon: Lexicon, *, given: str = "", max_length: 
         return row
     term = lexicon.terms_by_name.get(name_key(row["name"]))
     if term:
-        row["term"] = {"name": term.name, "abbr": term.abbr, "domain": term.domain}
+        row["term"] = term_ref(term)
         if not row["given"] and term.abbr:
             row["given"], row["given_source"] = term.abbr, "terms"
     chunks = split_name(row["name"])
@@ -267,21 +276,23 @@ def interpret_one(column: str, lexicon: Lexicon) -> dict:
         codes.append("ambiguous")
     candidates, seen_terms = [], set()
     for term in lexicon.terms_by_abbr.get(normalized, ()):
-        seen_terms.add(term.name)
-        candidates.append({"name": term.name, "pieces": [], "term": {"name": term.name, "abbr": term.abbr, "domain": term.domain}, "evidence": "term_abbr"})
+        seen_terms.add(name_key(term.name))
+        candidates.append({"name": term.name, "pieces": [], "term": term_ref(term), "evidence": "term_abbr"})
     for option in options:
         known = [piece for piece in option if piece.kind != "unknown"]
         if not known:
             continue
         name = standard_name(option)
-        term = lexicon.terms_by_name.get(name_key(name)) if len(known) == len(option) else None
-        if term and term.name in seen_terms:
-            continue
-        if term:
-            seen_terms.add(term.name)
-        candidates.append({"name": name, "pieces": [piece.to_dict() for piece in option],
-                           "term": {"name": term.name, "abbr": term.abbr, "domain": term.domain} if term else None,
-                           "evidence": "term_name" if term else "words" if len(known) == len(option) else "partial"})
+        key = name_key(name)
+        pieces = [piece.to_dict() for piece in option]
+        matches = lexicon.term_groups.get(key) if len(known) == len(option) else None
+        if matches:
+            if key not in seen_terms:
+                seen_terms.add(key)
+                candidates.extend({"name": t.name, "pieces": pieces, "term": term_ref(t), "evidence": "term_name"} for t in matches)
+        else:
+            candidates.append({"name": name, "pieces": pieces, "term": None,
+                               "evidence": "words" if len(known) == len(option) else "partial"})
     row["candidates"] = candidates
     if any(candidate["evidence"] == "term_name" and candidate["term"]["abbr"] and candidate["term"]["abbr"] != normalized for candidate in candidates):
         codes.append("term_differs")
@@ -290,7 +301,7 @@ def interpret_one(column: str, lexicon: Lexicon) -> dict:
         codes.append("unknown_word")
     names = {candidate["name"] for candidate in candidates}
     if any(candidate["term"] for candidate in candidates):
-        row["status"] = "term" if len({candidate["term"]["name"] for candidate in candidates if candidate["term"]}) == 1 else "ambiguous"
+        row["status"] = "term" if sum(bool(candidate["term"]) for candidate in candidates) == 1 else "ambiguous"
     elif not candidates:
         row["status"] = "unknown"
     elif unknown:

@@ -236,7 +236,7 @@ CASES: tuple[EdgeCase, ...] = (
     EdgeCase("pptx-500-slides", "PowerPoint", "500장이 넘는 발표 파일",
              "슬라이드 501장짜리 교육 자료",
              "일반 변환 오류로 실패한다",
-             "끝까지 파싱한다(한도 2,000장)",
+             "장 수 제한 없이 끝까지 파싱한다",
              "rule", "원문 보기는 그린 범위와 전체 장 수를 밝힌다",
              ("test_visible_content.py::test_pptx_over_500_slides_is_parsed",), samples=(PPTX + "audit-ppt-501.pptx",)),
     EdgeCase("pptx-footer", "PowerPoint", "날짜·쪽 번호 자리 표시자",

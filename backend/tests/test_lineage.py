@@ -5,6 +5,7 @@ from app.config import Settings
 from app.lineage import build_lineage, parse_name
 from main import create_app
 from tests.synthetic_files import docx, xlsx, zip_bytes
+from tests.raw_upload import raw
 
 
 def node(name, content, kind="file", links=(), children=(), location=""):
@@ -162,7 +163,7 @@ def test_api_reads_live_files_only_and_is_read_only(tmp_path):
         empty = client.get("/api/lineage").json()
         assert empty["source"] == "live" and empty["families"] == [] and empty["documents"]["total"] == 0
         sop = docx(["SOP-QC-0040 Rev.5 세척 절차", "기준은 점검기준표_v2.xlsx 참고"], embeddings={"계산.xlsx": xlsx({"A1": "SOP-QC-0012 Rev.2"})})
-        upload = lambda name, data: client.post("/api/live/documents", files={"file": (name, data, "application/octet-stream")}).json()
+        upload = lambda name, data: client.post("/api/live/documents", **raw(name, data)).json()
         first = upload("SOP-QC-0040_세척 절차_Rev4.docx", sop)
         second = upload("SOP-QC-0040_세척 절차_Rev5.docx", sop + b"")
         bundle = upload("묶음.zip", zip_bytes({"SOP-QC-0012_교정_Rev2.docx": docx(["교정 절차"])}))

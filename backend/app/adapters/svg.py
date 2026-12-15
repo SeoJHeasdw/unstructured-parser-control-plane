@@ -11,8 +11,6 @@ from app.notices import notice
 
 
 def parse_svg(path: Path, settings: Settings) -> ParsedDocument:
-    if path.stat().st_size > 10 * 1024**2:
-        raise ParserError("SVG 크기가 10 MiB를 초과했습니다.", code="limit_exceeded")
     ocr = ModelOcr(settings)
     pictures = PictureOcr(ocr) if ocr.configured else None
     inv = Inventory("SVG", pictures)
@@ -24,8 +22,6 @@ def parse_svg(path: Path, settings: Settings) -> ParsedDocument:
         if pictures:
             pictures.close()
     warnings = inv.notes.copy()
-    if inv.omitted_items:
-        warnings.append(notice("svg", f"보충 텍스트 한도로 SVG 요소 {inv.omitted_items}건을 생략했습니다."))
     used = bool(pictures and pictures.applied)
     if inv.images["raster_in_svg"]:
         attempted = pictures.stats["attempted"] if pictures else 0

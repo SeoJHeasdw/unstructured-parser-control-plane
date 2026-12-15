@@ -1,0 +1,177 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.standards.sheet_file import read_file
+from app.standards.xlsx import workbook
+from main import create_app
+
+ROOT = "/api/standards"
+AUTH = {"X-Standards-Key": "synthetic-admin-key"}
+WORDS = "단어\t약어\t영문명\t분류어 여부\n고객\tCU\tCustomer\tN\n명\tNM\tName\tY"
+DOMAINS = "분류어\t표준도메인\n명\tV10\n명\tV50"
+TERMS = ("용어\t단어조합\t영문약어\t도메인\t원천매핑\t용어설명\n"
+         "고객 명\t고객 + 명\tCU_NM\t명 V10\tSHOP.ORD.BUYER, SHOP.HISTORY.BUYER\t주문자\n"
+         "고객 명\t고객+명\tCU_NM\t명 V10\tBILL.INV.BUYER\t청구 대상")
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOCOPS_STANDARDS_ADMIN_KEY", AUTH["X-Standards-Key"])
+    with TestClient(create_app(Settings(runtime_dir=tmp_path))) as c:
+        yield c
+
+
+def entries(c, kind="terms", q=""):
+    return c.get(f"{ROOT}/dictionary/{kind}/entries", params={"q": q}).json()["entries"]
+
+
+def proposal(c, kind, text="", **options):
+    base = (c.get(ROOT + "/dictionary").json()[kind] or {}).get("fingerprint")
+    res = c.post(f"{ROOT}/dictionary/{kind}/proposals", json={"text": text, "saved_by": "사용자", "base": base, **options})
+    assert res.is_success, res.text
+    return {"batch": res.json()["batch"], "all_pending": res.json()["count"]}
+
+
+def approve(c, request, **extra):
+    return c.post(ROOT + "/review", headers=AUTH, json={**request, "reviewer": "관리자", "decision": "approved", **extra})
+
+
+def load(c, publish):
+    for kind, text in (("words", WORDS), ("domains", DOMAINS), ("terms", TERMS)):
+        publish(c, kind, text)
+
+
+def test_excel_exclusion_cleaning_and_replace_protection(client, publish_standard):
+    publish_standard(client, "words", WORDS)
+    data = workbook([("단어", ["삭제여부", "단어", "약어", "정의", "분류어여부"],
+                      [[" y ", "고객", "BAD", "", ""], ["N", "명", "NM", "(12/11 검토 요청 - 정의 수정) 명칭 (사람)", "Y"]])])
+    raw = client.post(ROOT + "/file?filename=sheet.xlsx", content=data, headers={"content-type": "application/octet-stream"})
+    text = raw.json()["sheets"][0]["text"]
+    p = client.post(ROOT + "/dictionary/words/preview", json={"text": text}).json()
+    assert p["count"] == p["excluded"] == 1 and p["sample"][0]["classifier"] == "Y"
+    assert p["cleanups"][0]["after"] == "명칭 (사람)"
+    req = proposal(client, "words", text, mode="replace", prefixes={"3": p["cleanups"][0]["prefix"]})
+    assert req["all_pending"] == 1 and approve(client, req).is_success
+    assert entries(client, "words")[0]["abbr"] == "CU"
+    assert entries(client, "words")[1]["description"] == "명칭 (사람)"
+    for kind, data in (("terms", "삭제여부\t용어\nY\t고객명"), ("words", "단어\t삭제여부\n명\tY")):
+        assert client.post(ROOT + f"/dictionary/{kind}/preview", json={"text": data}).json()["count"] == 1
+
+
+def test_mapping_identity_roundtrip_and_single_edit(client, publish_standard):
+    load(client, publish_standard)
+    rows = entries(client)
+    assert len(rows) == 2 and len(rows[0]["sources"]) == 2
+    assert entries(client, q="BILL.INV.BUYER")[0]["description"] == "청구 대상"
+    assert client.post(ROOT + "/interpret", json={"text": "CU_NM"}).json()["rows"][0]["status"] == "ambiguous"
+    assert client.post(ROOT + "/columns", json={"text": "시스템\t테이블\t컬럼\nSHOP\tORD\tBUYER"}).json()["rows"][0]["abbr"] == "CU_NM"
+    for kind in ("terms", "domains"):
+        data = client.get(f"{ROOT}/dictionary/{kind}/xlsx").content
+        text = read_file("out.xlsx", data)[0][2]
+        p = client.post(f"{ROOT}/dictionary/{kind}/preview", json={"text": text}).json()
+        assert p["count"] == 2
+        if kind == "terms":
+            assert p["sample"][0]["sources"] == rows[0]["sources"]
+        else:
+            assert p["headers"] == ["분류어", "표준도메인"]
+    req = proposal(client, "terms", mode="delete", original="고객 명", original_line=rows[1]["line"])
+    assert approve(client, req).is_success and entries(client) == rows[:1]
+
+
+def test_cascade_and_replacement_with_audit(client, publish_standard):
+    load(client, publish_standard)
+    req = proposal(client, "words", "단어\t약어\t영문명\n구매자\tBUY\tBuyer", mode="edit", original="고객")
+    impact = client.post(ROOT + "/review/impact", json=req).json()
+    assert len(impact["terms"]) == 2
+    assert approve(client, req, impact=impact["version"]).is_success
+    for row in entries(client):
+        assert row["name"] == "구매자 명" and row["abbr"] == "BUY_NM" and row["english"] == "Buyer Name"
+    req = proposal(client, "domains", mode="delete", original="명", original_line=entries(client, "domains")[0]["line"])
+    plan = client.post(ROOT + "/review/impact", json=req).json()
+    assert approve(client, req, impact=plan["version"]).status_code == 409
+    assert len(entries(client, "domains")) == 2
+    replacements = {str(row["line"]): "명 V50" for row in entries(client)}
+    assert approve(client, req, impact=plan["version"], replacements=replacements).is_success
+    assert [r["domain"] for r in entries(client)] == ["명 V50", "명 V50"]
+    history = client.get(ROOT + "/changes?status=history").json()["items"]
+    assert sum(r["action"] == "edit" and r["kind"] == "terms" for r in history) == 4
+
+
+def test_domain_rename_stale_requests_and_recheck(client, publish_standard):
+    load(client, publish_standard)
+    change = proposal(client, "domains", "분류어\t표준도메인\n명\tV30", mode="edit", original="명", original_line=2)
+    old = client.post(ROOT + "/review/impact", json=change).json()
+    pending = proposal(client, "terms", "용어\t단어 조합\t도메인\t원천매핑\n고객명\t고객+명\t명 V10\tWEB.T.NM")
+    extra = proposal(client, "terms", "용어\t단어 조합\t도메인\t원천매핑\n고객명\t고객+명\tV10\tAPP.T.NAME")
+    assert approve(client, extra).is_success
+    assert approve(client, change, impact=old["version"]).status_code == 409
+    fresh = client.post(ROOT + "/review/impact", json=change).json()
+    assert len(fresh["terms"]) == 3
+    assert approve(client, change, impact=fresh["version"]).is_success
+    assert approve(client, pending).status_code == 409
+    assert {t["domain"] for t in entries(client)} == {"명 V30"}
+    rename = proposal(client, "words", "단어\t약어\t분류어여부\n이름\tNAME\tY", mode="edit", original="명")
+    assert approve(client, rename).is_success
+    assert {t["domain"] for t in entries(client)} == {"이름 V30"}
+    assert {t["abbr"] for t in entries(client)} == {"CU_NAME"}
+    assert {d["name"] for d in entries(client, "domains")} == {"이름"}
+    assert approve(client, proposal(client, "words", mode="delete", original="이름")).status_code == 409
+
+
+def test_compose_adding_missing_words_and_multiple_source_rows(client, publish_standard):
+    text = ("ID\t용어\t단어조합\t시스템\t테이블명\t컬럼명\t용어설명\n"
+            "T1\t고객명\t고객+명\tAPP\tTAB\tNAME\t확인\n"
+            "T1\t고객명\t고객+명\tWEB\tORD\tNM\t확인")
+    publish_standard(client, "terms", text)
+    assert len(entries(client)[0]["sources"]) == 2
+    publish_standard(client, "words", WORDS)
+    publish_standard(client, "domains", DOMAINS)
+    composed = client.get(ROOT + "/dictionary/compose", params={"name": "고객명"}).json()
+    assert composed["domains"] == ["명 V10", "명 V50"] and composed["classifier"]
+    assert entries(client)[0]["abbr"] == composed["abbr"] == "CU_NM"
+    assert entries(client)[0]["english"] == "Customer Name"
+
+
+def test_inspect_only_quotes_prefixes_and_omits_deleted_rows(client):
+    calls = []
+
+    def chat(prompt, data):
+        calls.append(json.loads(data))
+        return json.dumps({"memos": [{"id": 2, "quote": "지어낸 문구"}, {"id": 3, "quote": "담당자 확인:"},
+                                     {"id": 4, "quote": "업무 내용"}]})
+
+    client.app.state.standards_chat = lambda: chat
+    text = "삭제여부\t단어\t정의\nY\t제외\t보내지 않음\nN\t명\t담당자 확인: 명칭\nN\t등급\t중요한 업무 내용"
+    assert client.post(ROOT + "/dictionary/words/preview", json={"text": text}).is_success
+    assert not calls
+    result = client.post(ROOT + "/dictionary/words/inspect", json={"text": text}).json()
+    assert len(calls) == 1 and "보내지 않음" not in str(calls)
+    assert len(result["cleanups"]) == 1 and result["cleanups"][0]["after"] == "명칭"
+    assert not client.get(ROOT + "/batches").json()
+    bad = client.post(ROOT + "/dictionary/words/proposals", json={"text": text, "base": None, "saved_by": "나",
+                                                                   "prefixes": {"3": "잘못된 앞부분"}})
+    assert bad.status_code == 422
+
+
+def test_check_and_approval_keep_distinct_origins(client, publish_standard):
+    load(client, publish_standard)
+    text = "용어\t단어조합\t원천매핑\n고객 명\t고객+명\tFRONT.T.NM\n고객 명\t고객+명\tBACK.T.NM"
+    rows = client.post(ROOT + "/terms/check", json={"text": text}).json()["rows"]
+    assert all(not {"duplicate_name", "registered_name"}.intersection(row["codes"]) for row in rows)
+    req = proposal(client, "terms", text)
+    assert approve(client, req).is_success
+    assert len(entries(client)) == 4
+
+
+def test_system_counts_group_each_term_once_and_expose_incomplete_mappings(client, publish_standard):
+    text = TERMS + "\n주문명\t주문+명\tORD_NM\t명 V10\tORDER.NAME\t주문 표기\n상품명\t상품+명\tITEM_NM\t명 V10\t\t상품 표기"
+    publish_standard(client, "terms", text)
+    url = ROOT + "/dictionary/terms/entries"
+    data = client.get(url, params={"system": "shop"}).json()
+    assert data["systems"] == {"SHOP": 1, "BILL": 1} and data["matched"] == 1
+    assert data["incomplete"] == 2
+    pending = client.get(url, params={"incomplete": True}).json()
+    assert [e["name"] for e in pending["entries"]] == ["주문명", "상품명"]

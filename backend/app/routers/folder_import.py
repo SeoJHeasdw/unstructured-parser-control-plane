@@ -7,7 +7,7 @@ from app.adapters.registry import PARSER_BY_EXTENSION
 from app.folder_import import (ROOTS_ENV, ImportPathError, file_sha256, list_folder, locate, modified_at, relative,
                                resolve_roots, root_candidates)
 from app.models import ImportListing, ImportRequest, ImportResult, ImportRoots
-from app.service import InvalidName, TooLarge, clean_name
+from app.service import InvalidName, clean_name
 
 router = APIRouter(prefix="/api/live/import", tags=["local documents"])
 
@@ -25,16 +25,11 @@ def _root(index: int) -> Path:
     return roots[index]
 
 
-def _limit_text(max_bytes: int) -> str:
-    return f"{max_bytes // (1024 * 1024)}MB"
-
-
 @router.get("/roots", response_model=ImportRoots)
-def import_roots(request: Request):
+def import_roots():
     roots, notes, default = _roots()
     return {"roots": [{"index": index, "path": str(root), "name": root.name or str(root)} for index, root in enumerate(roots)],
-            "notes": notes, "default": default, "setting": ROOTS_ENV,
-            "max_bytes": request.app.state.settings.max_upload_bytes}
+            "notes": notes, "default": default, "setting": ROOTS_ENV}
 
 
 @router.get("/entries", response_model=ImportListing)
@@ -46,7 +41,6 @@ def import_entries(request: Request, root: int = Query(0, ge=0), path: str = Que
         listing = list_folder(base, folder, recursive)
     except ImportPathError as exc:
         raise HTTPException(400, str(exc))
-    max_bytes = request.app.state.settings.max_upload_bytes
     by_key: dict[tuple[str, int], list[dict]] = {}
     for doc in request.app.state.documents.repo.list_all():
         by_key.setdefault((doc["name"], doc["size_bytes"]), []).append(doc)
@@ -58,8 +52,7 @@ def import_entries(request: Request, root: int = Query(0, ge=0), path: str = Que
         except (OSError, InvalidName):
             continue
         size = stat.st_size
-        state = ("empty" if size == 0 else "too_large" if size > max_bytes
-                 else "ready" if extension in PARSER_BY_EXTENSION else "no_parser")
+        state = ("empty" if size == 0 else "ready" if extension in PARSER_BY_EXTENSION else "no_parser")
         files.append({"path": relative(base, file), "name": name, "format": extension, "size_bytes": size,
                       "modified_at": modified_at(stat), "state": state,
                       "existing": [{"id": doc["id"], "seq": doc.get("seq"), "status": doc["status"]}
@@ -75,7 +68,6 @@ def import_files(body: ImportRequest, request: Request):
     """고른 파일을 로컬 저장소에 복사한다. 같은 원본(이름·크기·SHA-256)이 이미 있으면 그 문서를 돌려준다."""
     base = _root(body.root)
     service = request.app.state.documents
-    max_bytes = request.app.state.settings.max_upload_bytes
     docs = service.repo.list_all()
     items = []
     for rel in dict.fromkeys(body.paths):
@@ -86,8 +78,6 @@ def import_files(body: ImportRequest, request: Request):
             size = path.stat().st_size
             if size == 0:
                 raise ImportPathError("빈 파일은 가져오지 않습니다.")
-            if size > max_bytes:
-                raise TooLarge()
             name, _ = clean_name(path.name)
             candidates = [doc for doc in docs if doc["name"] == name and doc["size_bytes"] == size]
             same = service.same_original(path, candidates, file_sha256(path)) if candidates else None
@@ -99,8 +89,6 @@ def import_files(body: ImportRequest, request: Request):
             items.append({"path": rel, "outcome": "imported", "document": doc})
         except ImportPathError as exc:
             items.append({"path": rel, "outcome": "failed", "reason": str(exc)})
-        except TooLarge:
-            items.append({"path": rel, "outcome": "failed", "reason": f"크기 제한({_limit_text(max_bytes)})을 넘습니다."})
         except InvalidName as exc:
             items.append({"path": rel, "outcome": "failed", "reason": str(exc)})
         except OSError as exc:

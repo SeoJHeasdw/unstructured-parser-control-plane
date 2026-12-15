@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.service import Conflict
 from main import create_app
+from tests.raw_upload import raw
 
 @pytest.fixture
 def client(tmp_path):
@@ -20,7 +21,7 @@ def client(tmp_path):
         yield instance
 
 def upload(client, name, content):
-    return client.post('/api/live/documents', files={'file': (name, content, 'application/octet-stream')})
+    return client.post('/api/live/documents', **raw(name, content))
 
 def wait_status(client, doc_id, expected, timeout=5):
     deadline = time.monotonic() + timeout
@@ -77,20 +78,17 @@ def test_csv_cp949_and_unsupported_format_are_not_faked(client):
     assert final['status'] == 'unsupported' and final['error']
     assert client.get(f"/api/live/documents/{other['id']}/result").status_code == 409
 
-def test_upload_path_is_generated_and_size_limit_cleans_up(tmp_path):
-    settings = Settings(runtime_dir=tmp_path, max_upload_bytes=32)
+def test_upload_path_is_generated(tmp_path):
+    settings = Settings(runtime_dir=tmp_path)
     with TestClient(create_app(settings)) as client:
-        too_big = upload(client, 'big.txt', b'x' * 33)
-        assert too_big.status_code == 413
-        assert list(settings.uploads.iterdir()) == []
         response = upload(client, '../../somewhere.txt', b'safe')
         assert response.status_code == 201
         assert response.json()['name'] == 'somewhere.txt'
         assert [p.name for p in settings.uploads.iterdir()] == [response.json()['id'] + '.txt']
         assert not (tmp_path.parent / 'somewhere.txt').exists()
 
-def test_non_loopback_origin_is_rejected(client):
-    response = client.post('/api/live/documents', headers={'Origin':'https://untrusted.example'}, files={'file':('demo.txt',b'no')})
+def test_a_request_from_another_site_is_rejected(client):
+    response = client.post('/api/live/documents',  **raw('demo.txt', b'no', headers={'Origin':'https://untrusted.example'}))
     assert response.status_code == 403
     assert client.get('/api/live/documents').json() == {'documents': []}
 
@@ -215,57 +213,22 @@ def test_existing_database_migrates_without_losing_result(tmp_path):
         assert client.get(f'/api/live/documents/{doc_id}').json()['status'] == 'failed'
 
 
-def test_forty_pending_jobs_do_not_block_document_list(client, monkeypatch):
-    started = threading.Event()
-    release = threading.Event()
-    def blocked_parser(path, extension, options=None):
-        started.set()
-        assert release.wait(10)
-        return ParsedDocument(markdown='ok', parser='python-text', parser_version='test')
-    monkeypatch.setattr(client.app.state.documents.parsers, 'parse', blocked_parser)
-    ids = [upload(client, f'{i}.txt', b'test').json()['id'] for i in range(66)]
-    try:
-        assert client.post(f'/api/live/documents/{ids[0]}/process').status_code == 202
-        assert started.wait(3)
-        for doc_id in ids[1:65]:
-            assert client.post(f'/api/live/documents/{doc_id}/process').status_code == 202
-        rejected = client.post(f'/api/live/documents/{ids[65]}/process')
-        assert rejected.status_code == 503
-        begin = time.monotonic()
-        response = client.get('/api/live/documents')
-        assert response.status_code == 200 and len(response.json()['documents']) == 66
-        assert time.monotonic() - begin < 3
-        states = {doc['id']: doc['status'] for doc in response.json()['documents']}
-        assert all(states[doc_id] == 'processing' for doc_id in ids[:65])
-        assert states[ids[65]] == 'uploaded'
-    finally:
-        release.set()
-
-
-def test_full_queue_returns_503_and_preserves_document_status(tmp_path, monkeypatch):
-    settings = Settings(runtime_dir=tmp_path, max_pending_jobs=2)
-    with TestClient(create_app(settings)) as client:
-        started = threading.Event()
+def test_many_documents_can_wait_in_the_queue(tmp_path, monkeypatch):
+    with TestClient(create_app(Settings(runtime_dir=tmp_path))) as client:
         release = threading.Event()
         def blocked_parser(path, extension, options=None):
-            started.set()
-            assert release.wait(10)
+            assert release.wait(30)
             return ParsedDocument(markdown='ok', parser='python-text', parser_version='test')
         monkeypatch.setattr(client.app.state.documents.parsers, 'parse', blocked_parser)
-        ids = [upload(client, f'{i}.txt', b'test').json()['id'] for i in range(4)]
+        ids = [upload(client, f'{i}.txt', b'test').json()['id'] for i in range(80)]
         try:
-            assert client.post(f'/api/live/documents/{ids[0]}/process').status_code == 202
-            assert started.wait(3)
-            assert client.post(f'/api/live/documents/{ids[1]}/process').status_code == 202
-            assert client.post(f'/api/live/documents/{ids[2]}/process').status_code == 202
-            rejected = client.post(f'/api/live/documents/{ids[3]}/process')
-            assert rejected.status_code == 503 and '대기열' in rejected.json()['detail']
-            assert client.get(f'/api/live/documents/{ids[3]}').json()['status'] == 'uploaded'
-            history = client.get(f'/api/live/documents/{ids[3]}/history').json()['history']
-            assert '대기열' in history[-1]['message']
+            assert {client.post(f'/api/live/documents/{doc}/process').status_code for doc in ids} == {202}
+            begin = time.monotonic()
+            assert len(client.get('/api/live/documents').json()['documents']) == 80 and time.monotonic() - begin < 3
         finally:
             release.set()
-
+        for doc in ids:
+            wait_status(client, doc, 'completed', 30)
 
 def test_shutdown_marks_queued_retries_failed_and_keeps_previous_result(client, monkeypatch):
     previous_id = upload(client, 'previous.txt', b'earlier result').json()['id']

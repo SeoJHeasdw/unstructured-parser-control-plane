@@ -1,4 +1,13 @@
-export type Kind = 'words' | 'terms';
+export const practice = new URLSearchParams(window.location.search).get('practice') === '1';
+export function standardsUrl(url: string) {
+  const root = '/api/standards/';
+  if (!practice || !url.startsWith(root) || url.startsWith(root + 'practice/')) return url;
+  return root + 'practice/' + url.slice(root.length);
+}
+export type Kind = 'words' | 'terms' | 'domains';
+export type Origin = {system: string; table: string; column: string};
+export const sourcePathText = (row: Origin) => [row.system,row.table,row.column].filter(Boolean).join('.');
+export type Cleanup = {line: number; before: string; prefix: string; after: string};
 export type FieldDef = { key: string; label: string; required: boolean };
 export type Columns = Record<string, number | null>;
 /** 붙여 넣은 표를 서버가 읽은 모양. 표준 용어 사전 전체 검사처럼 붙여넣기가 없으면 null이다. */
@@ -9,20 +18,21 @@ export type DictionarySummary = {
   issue_counts: Record<string, number>; issue_labels: Record<string, string>; issues: Issue[];
 };
 export type DictionaryState = Record<Kind, DictionarySummary | null> & {
-  fields: Record<Kind, FieldDef[]>; labels: Record<Kind, string>; issue_labels: Record<string, string>;
+  practice_available?: boolean; fields: Record<Kind, FieldDef[]>; labels: Record<Kind, string>; issue_labels: Record<string, string>;
 };
 export type Entry = {
   name: string; abbr: string; line: number; id?: string;
+  classifier?: string; sources?: Origin[]; checks?: string[]; parts?: Entry[]; standard?: Entry | null;
   english?: string; synonyms?: string[]; forbidden?: string[]; domain?: string; description?: string; words?: string;
 };
-export type Preview = Shape & DictionarySummary & { sample: Entry[] };
+export type Preview = Shape & DictionarySummary & { sample: Entry[]; excluded?: number; cleanups?: Cleanup[] };
 export type Piece = { text: string; kind: 'word' | 'synonym' | 'forbidden' | 'digits' | 'unknown'; name: string; abbr: string };
-export type TermRef = { name: string; abbr: string; domain: string };
+export type TermRef = { sources?: string[]; id?: string; name: string; abbr: string; domain: string };
 export type NameRow = {
   line: number; name: string; given: string; given_source: 'input' | 'terms' | null; abbr: string; standard_name: string; length: number;
   pieces: Piece[]; options: { abbr: string; pieces: Piece[] }[]; codes: string[]; term: TermRef | null; duplicate_of?: number[];
 };
-type Versions = Record<Kind, string | null>;
+type Versions = Record<'words'|'terms', string | null> & { domains?: string | null };
 /** 사전에 없는 말. 이어진 말은 경계를 알 수 없어 한 후보다. names는 앞 5개, lines는 앞 50개. */
 export type NewWord = { text: string; count: number; names: string[]; lines: number[] };
 export type NameResult = Shape & {
@@ -53,7 +63,7 @@ export class RequestError extends Error {
 }
 
 export async function send<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init).catch(() => null);
+  const response = await fetch(standardsUrl(url), init).catch(() => null);
   if (!response) throw new Error('로컬 서버에 연결하지 못했습니다.');
   const body = await response.json().catch(() => null) as (T & { detail?: unknown }) | null;
   if (!response.ok) {
@@ -66,10 +76,10 @@ export async function send<T>(url: string, init?: RequestInit): Promise<T> {
 export const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const getDictionary = () => send<DictionaryState>('/api/standards/dictionary');
-export const getEntries = (kind: Kind, q: string, offset = 0, limit = 200) =>
-  send<{ total: number; matched: number; entries: Entry[] }>(`/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`);
+export const getEntries = (kind: Kind, q: string, offset = 0, limit = 200, system = '') =>
+  send<{ total: number; matched: number; entries: Entry[]; systems?: Record<string,number>; incomplete?: number }>(`/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ q, offset: String(offset), limit: String(limit), ...(system === '?' ? {incomplete:'true'} : system ? {system} : {}) })}`);
 export const previewDictionary = (kind: Kind, request: PasteRequest) => send<Preview>(`/api/standards/dictionary/${kind}/preview`, json('POST', request));
-const USER_KEY = 'docops.standards.user';
+const USER_KEY = practice ? 'docops.practice.user' : 'docops.standards.user';
 /** 사전을 저장한 사람으로 남길 이름. 이 브라우저에만 기억한다. */
 export function rememberedName() {
   try { return localStorage.getItem(USER_KEY) ?? ''; } catch { return ''; }
@@ -81,7 +91,6 @@ export const abbreviate = (request: PasteRequest & { source?: 'paste' | 'terms';
 export const interpret = (request: PasteRequest) => send<ColumnResult>('/api/standards/interpret', json('POST', request));
 /** 올린 xlsx·csv의 시트마다 붙여넣기와 같은 글. lines는 Excel 행 수(칸 안 줄바꿈은 세지 않음). */
 export type SheetFile = { filename: string; sheets: { name: string; hidden: boolean; lines: number; text: string }[]; selected: number };
-const MAX_FILE_MB = 50;
 
 export function readBytes(file: File) {
   return new Promise<ArrayBuffer>((resolve, reject) => {
@@ -96,14 +105,13 @@ const BLOCKED = '보안 프로그램이 막았을 수 있습니다. 서버 폴�
 
 /** 고객사 보안 프로그램이 브라우저의 multipart 파일 전송을 막고, 파일 바이트를 본문 그대로 보내는 것은 통과시킨다. */
 export async function readSheetFile(file: File) {
-  if (file.size > MAX_FILE_MB * 1024 * 1024) throw new Error(`파일이 너무 큽니다(${MAX_FILE_MB}MB까지).`);
   let data: ArrayBuffer;
   try {
     data = await readBytes(file);
   } catch {
     throw new Error(`브라우저가 이 파일을 읽지 못했습니다(보내기 전). ${BLOCKED}`);
   }
-  const response = await fetch(`/api/standards/file?${new URLSearchParams({ filename: file.name })}`,
+  const response = await fetch(standardsUrl(`/api/standards/file?${new URLSearchParams({ filename: file.name })}`),
     { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: data }).catch(() => null);
   if (response) {
     const body = await response.json().catch(() => null) as (SheetFile & { detail?: unknown }) | null;
@@ -114,7 +122,7 @@ export async function readSheetFile(file: File) {
     const type = response.headers.get('content-type')?.split(';')[0];
     throw new Error(`파일을 보냈지만 이 서버의 응답이 아닙니다(HTTP ${response.status}${type ? `, ${type}` : ''}). ${BLOCKED}`);
   }
-  const reachable = await fetch('/api/standards/dictionary').then(next => next.ok, () => false);
+  const reachable = await fetch(standardsUrl('/api/standards/dictionary')).then(next => next.ok, () => false);
   throw new Error(reachable
     ? `서버는 켜져 있는데 파일 전송만 서버에 닿지 못했습니다. ${BLOCKED}`
     : '서버에 연결하지 못했습니다. 사전 PC의 콘솔이 켜져 있는지 확인해 주세요.');
@@ -142,7 +150,7 @@ export function saveBlob(blob: Blob, filename: string) {
 }
 
 async function postXlsx(url: string, payload: unknown, filename: string) {
-  const response = await fetch(url, json('POST', payload)).catch(() => null);
+  const response = await fetch(standardsUrl(url), json('POST', payload)).catch(() => null);
   if (!response) throw new Error('로컬 서버에 연결하지 못했습니다.');
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { detail?: unknown } | null;
@@ -157,7 +165,7 @@ export const downloadXlsx = (filename: string, sheets: XlsxSheet[]) => postXlsx(
 export const downloadTermCheck = (filename: string, request: TermRequest) =>
   postXlsx('/api/standards/terms/check/xlsx', { ...request, filename }, filename);
 
-export const dictionaryXlsx = (kind: Kind) => `/api/standards/dictionary/${kind}/xlsx`;
+export const dictionaryXlsx = (kind: Kind) => standardsUrl(`/api/standards/dictionary/${kind}/xlsx`);
 
 /** 파일 이름에 붙일 지금 시각(20261214-1530). */
 export function stamp(date = new Date()) {

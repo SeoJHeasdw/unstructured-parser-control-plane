@@ -13,6 +13,7 @@ from app.verify import verify
 from main import create_app
 from tests.fake_ocr import FakeOcr
 from tests.pdf_fixtures import raster_pdf
+from tests.raw_upload import raw
 
 pytest.importorskip("pypdfium2")
 
@@ -74,7 +75,7 @@ def test_picture_ocr_that_disagrees_with_the_hidden_layer_is_a_conflict(tmp_path
 def test_hidden_value_reaches_the_chunk_with_its_source_location(tmp_path, monkeypatch):
     monkeypatch.setattr(ParserRegistry, "pdf_models_ready", lambda self: False)
     with TestClient(create_app(Settings(runtime_dir=tmp_path / "runtime"))) as client:
-        doc_id = client.post("/api/live/documents", files={"file": ("압력.pdf", raster_pdf(hidden="PRESSURE 71 bar"))}).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw("압력.pdf", raster_pdf(hidden="PRESSURE 71 bar"))).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process")
         for _ in range(200):
             if client.get(f"/api/live/documents/{doc_id}").json()["status"] != "processing":

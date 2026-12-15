@@ -95,9 +95,7 @@ def _read(rel: str, data: bytes):
         parts = sections(title, data)
     except HTTPException as exc:
         return [], str(exc.detail)
-    snippets, size, _ = _snippets(parts)
-    if size > 5_000_000:
-        return [], "자료 한 건은 500만 자까지 읽습니다. 파일을 나눠 주세요."
+    snippets, _, _ = _snippets(parts)
     return parts, "" if snippets or title.lower().endswith(".pdf") else "읽을 글자가 없습니다."
 
 
@@ -184,16 +182,13 @@ def _write(target: Path, data: bytes) -> None:
     os.replace(temp, target)
 
 
-def save(store, domain: str, folder: str, title: str, data: bytes, *, allow_scan=False) -> dict:
+def save(store, domain: str, folder: str, title: str, data: bytes) -> dict:
+    """글자를 못 읽는 파일(DRM·암호·빈 시트·스캔)도 원본은 저장하고 이유를 error로 남긴다."""
     title = file_name(title)
     if Path(title).suffix.lower() not in SUFFIXES:
         raise HTTPException(422, "PDF, Excel, CSV, TSV, TXT, MD만 읽을 수 있습니다.")
-    parts = sections(title, data)
-    snippets, size, empty = _snippets(parts)
-    if size > 5_000_000:
-        raise HTTPException(422, "자료 한 건은 500만 자까지입니다. 파일을 나눠 주세요.")
-    if not snippets and not (allow_scan and title.lower().endswith(".pdf") and parts):
-        raise HTTPException(422, "읽을 글자가 없습니다. 스캔 자료는 OCR로 추출한 텍스트를 올려 주세요.")
+    parts, error = _read(title, data)
+    _, size, empty = _snippets(parts)
     target, duplicate = _unique(place(store, domain, folder), title, data)
     with _syncing:
         if not duplicate:
@@ -201,8 +196,8 @@ def save(store, domain: str, folder: str, title: str, data: bytes, *, allow_scan
         rel = target.relative_to(store.library).as_posix()
         with store.session() as db:
             row = db.execute("SELECT source FROM source_files WHERE path=?", (rel,)).fetchone()
-        source = row[0] if row and duplicate else _index(store, rel, data, target.stat().st_mtime, parts, "")
-    return {"id": source, "duplicate": duplicate, "size": size, "empty": empty, "path": rel}
+        source = row[0] if row and duplicate else _index(store, rel, data, target.stat().st_mtime, parts, error)
+    return {"id": source, "duplicate": duplicate, "size": size, "empty": empty, "path": rel, "error": error}
 
 
 def save_note(store, domain: str, folder: str, title: str, text: str) -> dict:

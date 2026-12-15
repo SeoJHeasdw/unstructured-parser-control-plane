@@ -9,6 +9,7 @@ from app.chunk_index import DEFAULT_STRATEGY, build, clean_strategy, strategy_ke
 from app.chunking import MAX_SOURCE_CHARS, ChunkingError
 from app.config import Settings
 from main import create_app
+from tests.raw_upload import raw
 
 TABLE = "# 보관 조건\n\n| 항목 | 값 |\n|---|---|\n| 온도 | -70 |\n| 습도 | 40 |\n\n## 비고\n\n냉동고 B-2는 점검 중이다.\n"
 HEADER_LINE = 3
@@ -40,7 +41,7 @@ def _settled(client, doc_id: str) -> None:
 
 
 def _parsed(client, name: str, data: bytes) -> tuple[str, str]:
-    doc = client.post("/api/live/documents", files={"file": (name, data, "application/octet-stream")}).json()
+    doc = client.post("/api/live/documents", **raw(name, data)).json()
     assert client.post(f"/api/live/documents/{doc['id']}/process", json=None).status_code == 202
     _settled(client, doc["id"])
     return doc["id"], client.get(f"/api/live/documents/{doc['id']}/runs").json()["runs"][0]["run_id"]
@@ -100,7 +101,7 @@ def test_chunking_failure_is_its_own_state_and_parsing_stays_done(tmp_path):
 
 def test_rechunking_without_a_successful_parse_is_refused(tmp_path):
     with _client(tmp_path, chunk_index=False) as client:
-        doc = client.post("/api/live/documents", files={"file": ("메모.txt", b"x", "text/plain")}).json()
+        doc = client.post("/api/live/documents", **raw("메모.txt", b"x")).json()
         assert client.get(f"/api/live/documents/{doc['id']}/chunks").json()["state"] == "none"
         assert client.post(f"/api/live/documents/{doc['id']}/chunks").status_code == 409
         assert client.get(f"/api/live/documents/{'0' * 32}/chunks").status_code == 404

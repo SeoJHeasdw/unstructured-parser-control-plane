@@ -9,6 +9,17 @@ export type PanelState = { mode: 'chunk'; pk: string } | { mode: 'document'; fie
 type Common = { source: SourceKey; detail: CollectionDetail; textField: string | null; onNavigate: (next: PanelState) => void };
 
 /** 컬렉션 탭에서 청크를 열면 뜨는 팝업. 이전 보기와 문서로 다시 읽기를 팝업 안에서 오간다. */
+/** http://IP 로 연 화면에는 navigator.clipboard가 없다. */
+function copy(text: string) {
+  if (navigator.clipboard) { void navigator.clipboard.writeText(text).catch(() => undefined); return; }
+  const area = document.createElement('textarea');
+  area.value = text;
+  document.body.appendChild(area);
+  area.select();
+  document.execCommand('copy');
+  area.remove();
+}
+
 export function ChunkModal({ stack, onBack, onClose, ...common }: Common & { stack: PanelState[]; onBack: () => void; onClose: () => void }) {
   const top = stack[stack.length - 1] ?? null;
   const title = !top ? '' : top.mode === 'chunk' ? `청크 ${shortPk(top.pk)}` : top.value ?? '문서로 다시 읽기';
@@ -78,7 +89,7 @@ export function ChunkView({ source, detail, textField, pk, onNavigate, showParti
       </dl>
       <div className="vdb-cv-actions">
         {det.doc && docValue !== undefined && docValue !== null && <button type="button" className="button-secondary" onClick={() => onNavigate({ mode: 'document', field: det.doc, value: String(docValue) })}><BookOpenText size={14} aria-hidden /> 이 문서 다시 읽기</button>}
-        <button type="button" className="button-quiet" onClick={() => { void navigator.clipboard?.writeText(chunk.pk).catch(() => undefined); }}><Copy size={14} aria-hidden /> pk 복사</button>
+        <button type="button" className="button-quiet" onClick={() => copy(chunk.pk)}><Copy size={14} aria-hidden /> pk 복사</button>
       </div>
     </div>
 

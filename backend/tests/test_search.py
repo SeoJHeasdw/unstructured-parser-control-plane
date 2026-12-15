@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from app import search
 from app.config import Settings
 from main import create_app
+from tests.raw_upload import raw
 
 PUMP = "# 세척 절차\n\nSOP-QC-0040에 따라 배관 압력은 0.19 bar로 유지한다.\n"
 OTHER = "# 세척 절차\n\nSOP-QC-0041에 따라 배관 압력은 10.19 bar로 유지한다. 세척 절차를 지킨다.\n"
@@ -26,7 +27,7 @@ def _wait(fetch, done) -> dict:
 
 
 def _indexed(client, name: str, text: str) -> str:
-    doc = client.post("/api/live/documents", files={"file": (name, text.encode("utf-8"), "application/octet-stream")}).json()
+    doc = client.post("/api/live/documents", **raw(name, text.encode("utf-8"))).json()
     assert client.post(f"/api/live/documents/{doc['id']}/process", json=None).status_code == 202
     _wait(lambda: client.get(f"/api/live/documents/{doc['id']}/chunks").json(), lambda body: body["state"] == "ready")
     return doc["id"]

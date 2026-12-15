@@ -7,8 +7,6 @@ import io
 import re
 import unicodedata
 
-MAX_CHARS = 20_000_000
-MAX_ROWS = 100_000
 # 시트 맨 위 제목 줄 아래에 머리글이 있을 때 찾아보는 줄 수
 HEADER_SCAN = 10
 
@@ -48,8 +46,6 @@ def _delimiter(text: str) -> str:
 
 
 def read_rows(text: str) -> list[list[str]]:
-    if len(text) > MAX_CHARS:
-        raise TableError(f"붙여 넣은 글이 너무 깁니다({MAX_CHARS:,}자까지).")
     text = text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n")
     # Excel은 칸 안에 줄바꿈·탭·큰따옴표가 있으면 칸을 큰따옴표로 감싸 복사한다.
     try:
@@ -58,8 +54,6 @@ def read_rows(text: str) -> list[list[str]]:
         raise TableError(f"표로 읽지 못했습니다: {exc}") from exc
     while rows and not any(cell.strip() for cell in rows[-1]):
         rows.pop()
-    if len(rows) > MAX_ROWS:
-        raise TableError(f"행이 너무 많습니다({MAX_ROWS:,}행까지). 나눠서 넣어 주세요.")
     return rows
 
 

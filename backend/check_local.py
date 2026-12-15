@@ -22,7 +22,6 @@ import time
 import urllib.error
 import urllib.request
 
-from fastapi import UploadFile
 
 from app.chunking import Source, run_strategy
 from app.config import Settings
@@ -155,8 +154,9 @@ def check(settings: Settings, docling: bool, fetch_models: bool = False, bundle:
         service = DocumentService(replace(settings, runtime_dir=Path(temp)))
         service.start()
         try:
-            sample = UploadFile(BytesIO("항목,값\r\n온도,12.5\r\n".encode("cp949")), filename="설치 확인.csv")
-            document = asyncio.run(service.store(sample))
+            sample = Path(temp) / "설치 확인.csv"
+            sample.write_bytes("항목,값\r\n온도,12.5\r\n".encode("cp949"))
+            document = service.store_local(sample, "설치 점검")
             service.enqueue(document["id"])
             deadline = time.monotonic() + 15
             while (state := service.get(document["id"]))["status"] == "processing":

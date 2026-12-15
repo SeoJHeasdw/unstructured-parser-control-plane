@@ -12,7 +12,7 @@ WORDS = "단어\t약어\t정의\n고객\tCUST\t구매자\n번호\tNO\t식별 번
 
 @pytest.fixture
 def client(tmp_path):
-    with TestClient(create_app(Settings(runtime_dir=tmp_path, standards_share=True)), client=("10.20.0.2", 5000)) as c:
+    with TestClient(create_app(Settings(runtime_dir=tmp_path)), client=("10.20.0.2", 5000)) as c:
         yield c
 
 
@@ -48,7 +48,7 @@ def test_gateway_slot_used_on_explicit_action_only(tmp_path, monkeypatch):
     monkeypatch.setattr(llm, "_call", gateway)
     models = (ModelConnection("primary", "모델 1", "", "", ""),
               ModelConnection("secondary", "모델 2", "http://example.invalid", "private-key", "local-model"))
-    with TestClient(create_app(Settings(runtime_dir=tmp_path, standards_share=True, models=models)),
+    with TestClient(create_app(Settings(runtime_dir=tmp_path, models=models)),
                     client=("10.20.0.2", 5000)) as c:
         assert c.get(ROOT + "/ai/status").json() == {"configured": True}
         listing = c.get(ROOT + "/sources").json()

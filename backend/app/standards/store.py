@@ -10,7 +10,7 @@ import secrets
 import sqlite3
 import threading
 
-from app.standards.dictionary import ISSUES, KINDS, Issue, Term, Word, from_dict, to_dict
+from app.standards.dictionary import ISSUES, KINDS, Domain, Issue, Term, Word, from_dict, to_dict
 from app.standards.folder import configured, default_folder
 from app.standards.naming import Lexicon
 
@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS changes(
     prior TEXT, proposed TEXT, warnings TEXT, status TEXT DEFAULT 'pending',
     reviewer TEXT, decided TEXT, note TEXT, fingerprint TEXT
 );
+CREATE TABLE IF NOT EXISTS bindings(change_id INTEGER PRIMARY KEY REFERENCES changes, signature TEXT);
 CREATE INDEX IF NOT EXISTS queue ON changes(batch,status,id);
 CREATE INDEX IF NOT EXISTS decisions ON changes(status,decided);
 CREATE TABLE IF NOT EXISTS sources(
@@ -66,7 +67,7 @@ def fingerprint(kind: str, entries: list[dict]) -> str:
     return digest[:12]
 
 
-def summary(kind: str, items: list[Word | Term], issues: list[Issue], *, headers: list[str], columns: dict, label: str = "",
+def summary(kind: str, items: list[Word | Term | Domain], issues: list[Issue], *, headers: list[str], columns: dict, label: str = "",
             saved_at: str | None = None, saved_by: str = "", saved_from: str = "") -> dict:
     entries = [to_dict(item) for item in items]
     counts: dict[str, int] = {}
@@ -144,7 +145,7 @@ class StandardsStore:
             raise ValueError("기존 사전의 형식을 확인해 주세요.")
         return data
 
-    def items(self, kind: str, db=None) -> list[Word | Term]:
+    def items(self, kind: str, db=None) -> list[Word | Term | Domain]:
         data = self.read(kind, db)
         return [from_dict(kind, entry) for entry in data["entries"]] if data else []
 

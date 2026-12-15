@@ -49,7 +49,6 @@ def test_roots_come_from_the_agent_setting(client, folder):
     body = client.get("/api/live/import/roots").json()
     assert body["roots"] == [{"index": 0, "path": str(folder.resolve()), "name": "허용 폴더"}]
     assert body["default"] is False and body["setting"] == "DOCOPS_AGENT_ROOTS" and body["notes"] == []
-    assert body["max_bytes"] == 100 * 1024 * 1024
 
 
 def test_empty_setting_uses_project_samples(monkeypatch):
@@ -127,12 +126,11 @@ def test_same_file_is_reused_and_changed_file_is_new(client, folder):
     assert changed["outcome"] == "imported" and changed["document"]["id"] != first["document"]["id"]
 
 
-def test_empty_too_large_and_duplicates_in_one_request(tmp_path, folder):
-    with TestClient(create_app(Settings(runtime_dir=tmp_path / "runtime", max_upload_bytes=10))) as client:
+def test_empty_and_duplicates_in_one_request(tmp_path, folder):
+    with TestClient(create_app(Settings(runtime_dir=tmp_path / "runtime"))) as client:
         items = bring(client, "빈 파일.txt", "기록.csv", "01_sop/절차서 Rev.2.txt", "01_sop/절차서 Rev.2.txt")
-        assert [item["outcome"] for item in items] == ["failed", "failed", "failed"]
-        assert "빈 파일" in items[0]["reason"] and "크기 제한" in items[1]["reason"]
-        assert {f["name"]: f["state"] for f in entries(client)["files"]}["기록.csv"] == "too_large"
+        assert items[0]["outcome"] == "failed" and "빈 파일" in items[0]["reason"]
+        assert [item["outcome"] for item in items[1:]] == ["imported", "imported"]
 
 
 def test_imported_document_parses_on_request(client):

@@ -124,12 +124,13 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
   }
 
   return <div className="std-page">
+    <div><WorkspaceLink className="text-button" to={{page:'dictionary'}} onNavigate={onNavigate}>← 표준 사전</WorkspaceLink></div>
     {loadError && <p className="std-error" role="alert">{loadError}</p>}
     <DictionaryStrip state={dictionary} onNavigate={onNavigate} />
     {dictionary && !ready && <section className="std-empty" aria-label="표준 단어 사전 없음">
       <SpellCheck size={20} aria-hidden="true" />
       <div><b>표준 단어 사전을 먼저 넣어 주세요.</b>
-        <p>용어의 단어 조합을 단어 사전의 약어·영문명·정의와 맞춰 봅니다. 기본 단어를 등록하고 관리자가 승인하면 점검할 수 있습니다.</p></div>
+        <p>용어의 단어 조합을 단어 사전의 약어·영문명·정의와 맞춰 봅니다. 단어를 등록하고 관리자가 승인하면 점검할 수 있습니다.</p></div>
       <WorkspaceLink className="button-primary" to={{ page: 'dictionary' }} onNavigate={onNavigate}>표준 사전 넣기</WorkspaceLink>
     </section>}
 

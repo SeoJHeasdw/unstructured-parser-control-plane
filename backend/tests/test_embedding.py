@@ -18,6 +18,7 @@ from app.embedding import (MODEL_SPECS, EmbedError, VectorCache, embed_batch, em
 from app.llm import ModelConnection
 from app.retrieval_jobs import CAPS, QuestionError, QuestionStore, clean_rows, export_rows, parse_import
 from main import create_app
+from tests.raw_upload import raw
 
 SECRET = "sk-embed-secret-value"
 DIMS = {"fake-small": 32, "fake-large": 48, "fake-b64": 16, "fake-slow": 32}
@@ -222,7 +223,7 @@ def client(tmp_path, clean_env):
 
 
 def add_document(client, name, text):
-    doc = client.post("/api/live/documents", files={"file": (name, text.encode(), "text/plain")}).json()
+    doc = client.post("/api/live/documents", **raw(name, text.encode())).json()
     client.post(f"/api/live/documents/{doc['id']}/process")
     wait_until(lambda: client.get(f"/api/live/documents/{doc['id']}").json()["status"] == "completed")
     return doc["id"]

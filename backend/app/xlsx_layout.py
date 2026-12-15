@@ -10,7 +10,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 
-from app.format_readers.ooxml import MAX_PART, q, read_part, read_rels, typed_target
+from app.format_readers.ooxml import q, read_part, read_rels, typed_target
 
 HIDDEN_POLICIES = ("exclude", "include")
 DEFAULT_HIDDEN_POLICY = "exclude"
@@ -290,8 +290,6 @@ def read_layouts(path, sheets: set[str] | None = None) -> dict[str, SheetLayout]
             if (sheets is not None and title not in sheets) or part not in names:
                 continue
             info = archive.getinfo(part)
-            if info.file_size > MAX_PART:
-                continue
             data = archive.read(info)
             if b"<!DOCTYPE" in data[:4096] or b"<!ENTITY" in data:
                 continue

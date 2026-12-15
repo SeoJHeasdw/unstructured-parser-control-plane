@@ -32,7 +32,6 @@ from app.folder_import import hidden, resolve_roots, root_candidates
 
 PROJECT = Path(__file__).resolve().parents[3]
 APP_DIR = Path(__file__).resolve().parents[1]
-MAX_UPLOAD = 100 * 1024 * 1024
 SCAN_LIMIT = 20000
 # 한 번 읽기(read·source)에 돌려주는 글자 수. 이어 읽기는 line으로 한다. 사내 모델 문맥에 맞춰 DOCOPS_AGENT_READ_CHARS로 바꾼다.
 READ_LIMIT = max(2000, min(60000, int(os.environ.get("DOCOPS_AGENT_READ_CHARS", "12000") or 12000)))
@@ -573,9 +572,6 @@ class Ops:
             if size == 0:
                 skips["empty"] += 1
                 continue
-            if size > MAX_UPLOAD:
-                skips["too-big"] += 1
-                continue
             extension = path.suffix.lstrip(".").upper()
             if filtered and extension not in supported:
                 skips["ext-" + (extension.lower() or "none")] += 1
@@ -904,9 +900,6 @@ class Ops:
         key = os.path.normcase(str(path))
         registry = self.store.load("registry", {})
         entry = registry.get(key)
-        if stat.st_size > MAX_UPLOAD:
-            item["state"], item["note"] = "error", "too-big"
-            return
         name = _nfc(path.name)
         candidates = [d for d in reversed(docs.values())
                       if _nfc(d["name"]) == name and d["size_bytes"] == stat.st_size]
@@ -923,7 +916,7 @@ class Ops:
             try:
                 doc = self.api.upload(path, path.name)
             except ApiError as exc:
-                item["state"], item["note"] = "error", "too-big" if exc.status == 413 else f"upload-{exc.status}"
+                item["state"], item["note"] = "error", f"upload-{exc.status}"
                 return
             except OSError:
                 item["state"], item["note"] = "error", "read-fail"
@@ -1665,7 +1658,7 @@ VERDICT_WORDS = {"ok": "경고 없음", "warn": "경고", "empty": "글자 없�
 VERDICT_LABELS = {"open": "확인 전", "correct": "맞음", "wrong": "틀림", "unclear": "보류"}
 SEVERITY_WORDS = {"high": "높음", "medium": "보통", "low": "낮음"}
 UNIT_STATES = {"hidden": "숨김", "empty": "글자 없음", "garbled": "글자 층 깨짐", "scan": "스캔"}
-SKIP_WORDS = {"lock": "Office 잠금 파일", "hidden": "숨김·시스템 파일", "empty": "0바이트", "too-big": "100 MiB 초과"}
+SKIP_WORDS = {"lock": "Office 잠금 파일", "hidden": "숨김·시스템 파일", "empty": "0바이트"}
 
 TOOL_ARGS = {
     "status": ["check"],

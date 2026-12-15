@@ -6,7 +6,9 @@ import uuid
 
 from fastapi import HTTPException
 
-from app.standards.dictionary import KINDS, ISSUES, name_key, to_dict
+from app.standards import links
+from app.standards.dictionary import KINDS, ISSUES, name_key, to_dict, identity, source_path, from_dict
+from app.standards.import_sheet import prepare
 from app.standards.store import SCHEMA, summary
 from app.standards.table import Pasted
 
@@ -19,20 +21,28 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def index(data):
-    return {name_key(row["name"]): row for row in (data or {}).get("entries", [])}
-
-
-def compare(kind, existing, pasted, mode, original):
+def compare(kind, existing, pasted, body, book):
+    mode, original = body.mode, body.original
+    protected = set()
+    if pasted:
+        pasted, protected, _ = prepare(kind, pasted, body.prefixes)
     fields, build, _ = KINDS[kind]
     items, issues = build(pasted) if pasted else ([], [])
+    for issue in issues:
+        if issue.code in ("invalid_source", "invalid_classifier", "duplicate_term", "missing_domain"):
+            raise HTTPException(422, f"{issue.line}줄 · {ISSUES[issue.code]}")
     if mode != "delete" and not items:
         raise HTTPException(422, "등록할 이름이 없습니다. 이름 열을 확인해 주세요.")
     if mode in ("edit", "add") and len(items) != 1:
         raise HTTPException(422, "한 번에 한 항목만 편집할 수 있습니다.")
     if mode == "replace" and any(i.code in ("missing_name", "duplicate_name", "repeated") for i in issues):
         raise HTTPException(422, "전체 교체 전에 이름이 없거나 중복된 줄을 정리해 주세요.")
-    prior_key = name_key(original)
+    prior_key = None
+    if mode in ("edit", "delete"):
+        matches = [key for key, row in existing.items() if name_key(row["name"]) == name_key(original)
+                   and (body.original_line is None or row["line"] == body.original_line)]
+        if len(matches) == 1:
+            prior_key = matches[0]
     if mode in ("edit", "delete") and prior_key not in existing:
         raise HTTPException(409, "원래 항목을 찾지 못했습니다. 사전을 새로 읽어 주세요.")
     warnings = defaultdict(list)
@@ -40,32 +50,44 @@ def compare(kind, existing, pasted, mode, original):
         warnings[issue.line].append(ISSUES[issue.code])
     abbrs = defaultdict(set)
     for key, entry in existing.items():
-        if entry["abbr"]:
+        if entry.get("abbr"):
             abbrs[entry["abbr"]].add(key)
     changes, seen = [], set()
     for item in items:
-        key = name_key(item.name)
-        if key in existing and (mode == "add" or (mode == "edit" and key != prior_key)):
-            raise HTTPException(409, "같은 이름이 이미 있습니다. 해당 항목의 수정을 선택해 주세요.")
-        before = existing.get(prior_key if mode == "edit" else key)
         after = to_dict(item)
+        key = identity(kind, after)
+        if key in existing and (mode == "add" or (mode == "edit" and key != prior_key)):
+            raise HTTPException(409, "같은 항목이 이미 있습니다. 해당 항목의 수정을 선택해 주세요.")
+        before = existing.get(prior_key if mode == "edit" else key)
         seen.add(key)
         if before:
             after["line"] = before["line"]
             if mode == "merge":
                 for field in fields:
-                    if not after[field.key] and field.key in before:
+                    if field.key in after and not after[field.key] and field.key in before:
                         after[field.key] = before[field.key]
-            if after == before:
+            if after == to_dict(from_dict(kind, before)):
                 continue
         notes = warnings[item.line]
-        if after["abbr"] and any(k not in (key, prior_key) for k in abbrs[after["abbr"]]):
+        if kind == "words" and after.get("abbr") and abbrs[after["abbr"]] - {key, prior_key}:
             notes.append("사전의 다른 이름과 약어가 같습니다")
-        if not item.abbr and after["abbr"]:
+        if kind == "terms":
+            if not before:
+                parts = book.parts(after)
+                if parts and name_key("".join(parts)) == name_key(after["name"]):
+                    after["words"] = after["words"] or "+".join(parts)
+                    for field in ("abbr", "english"):
+                        after[field] = after[field] or links.computed(book.words, parts, field)
+            notes.extend(note for note in book.describe(after)["checks"] if note not in notes)
+        if kind == "domains" and book.words.get(name_key(item.name), {}).get("classifier") != "Y":
+            notes.append("분류어로 승인된 단어인지 확인하세요")
+        if item.line in body.prefixes:
+            notes.append("제외한 검토 메모 · " + body.prefixes[item.line])
+        if not getattr(item, "abbr", "") and after.get("abbr"):
             notes.remove(ISSUES["missing_abbr"])
         changes.append(("edit" if before else "add", item.name, before, after, notes))
     if mode in ("delete", "replace"):
-        keys = [prior_key] if mode == "delete" else [key for key in existing if key not in seen]
+        keys = [prior_key] if mode == "delete" else [key for key in existing if key not in seen and key not in protected]
         for key in keys:
             before = existing[key]
             changes.append(("delete", before["name"], before, None, []))
@@ -79,7 +101,8 @@ def propose(store, kind, body, pasted, address):
         current = store.read(kind, db) or {}
         if current.get("fingerprint") != body.base:
             raise HTTPException(409, f"다른 사람이 먼저 사전을 바꿨습니다. 현재 판 {current.get('fingerprint')} · {current.get('saved_by')}. 다시 확인해 주세요.")
-        changes = compare(kind, index(current), pasted, body.mode, body.original)
+        book = links.catalog(store, db) if kind != "words" else None
+        changes = compare(kind, links.index(kind, current), pasted, body, book)
         if not changes:
             raise HTTPException(422, "승인된 사전과 비교해 달라진 항목이 없습니다.")
         batch = db.execute("INSERT INTO batches(kind,label,author,submitted,address,base) VALUES(?,?,?,?,?,?)",
@@ -87,6 +110,10 @@ def propose(store, kind, body, pasted, address):
         db.executemany("INSERT INTO changes(batch,action,name,prior,proposed,warnings) VALUES(?,?,?,?,?,?)",
                        ((batch, action, name, encode(before), encode(after), encode(warnings))
                         for action, name, before, after, warnings in changes))
+        if book:
+            db.executemany("INSERT INTO bindings(change_id,signature) VALUES(?,?)",
+                           ((row["id"], links.binding(book, kind, json.loads(row["proposed"])))
+                            for row in db.execute("SELECT id,proposed FROM changes WHERE batch=? AND action!='delete'", (batch,))))
         store.admin_key()
     return {"batch": batch, "count": len(changes), "counts": Counter(row[0] for row in changes)}
 
@@ -114,7 +141,7 @@ def change_list(store, status, batch, q, offset, limit, action):
         condition.append("c.action=?")
         params.append(action)
     if q.strip():
-        condition.append("instr(lower(c.name || ' ' || b.author || ' ' || coalesce(c.reviewer,'') || ' ' || c.prior || ' ' || c.proposed),lower(?))>0")
+        condition.append("instr(lower(c.name || ' ' || b.label || ' ' || b.author || ' ' || coalesce(c.reviewer,'') || ' ' || c.prior || ' ' || c.proposed),lower(?))>0")
         params.append(q.strip())
     source = " FROM changes c JOIN batches b ON c.batch=b.id WHERE " + " AND ".join(condition)
     order = "c.id" if status == "pending" else "c.decided DESC,c.id DESC"
@@ -128,19 +155,43 @@ def change_list(store, status, batch, q, offset, limit, action):
             for key, target in (("prior", "before"), ("proposed", "after"), ("warnings", "warnings")):
                 entry[target] = json.loads(entry.pop(key))
             items.append(entry)
+        if status == "pending":
+            linked = [row for row in items if row["before"] and row["kind"] in ("words", "domains")]
+            if linked:
+                book = links.catalog(store, db)
+                counts = Counter()
+                for term in (store.read("terms", db) or {}).get("entries", []):
+                    parts = book.parts(term)
+                    counts.update(("words", key) for key in set(map(name_key, parts)))
+                    domain = book.resolve(term, parts)
+                    if domain:
+                        counts["domains", identity("domains", domain)] += 1
+                for row in linked:
+                    row["linked_terms"] = counts[row["kind"], identity(row["kind"], row["before"])]
         return {"total": total, "items": items}
 
 
-def publish(store, db, batch, rows, reviewer, address, decided):
-    kind = batch["kind"]
-    existing = index(store.read(kind, db))
+def selection(db, body):
+    if bool(body.ids) == bool(body.all_pending):
+        raise HTTPException(422, "선택한 후보 또는 묶음 전체 중 하나를 지정해 주세요.")
+    batch = db.execute("SELECT * FROM batches WHERE id=?", (body.batch,)).fetchone()
+    sql = "SELECT c.*,s.signature FROM changes c LEFT JOIN bindings s ON c.id=s.change_id WHERE batch=? AND status='pending'"
+    if body.ids:
+        sql += " AND c.id IN (" + ",".join("?" for _ in body.ids) + ")"
+    rows = db.execute(sql + " ORDER BY c.id", (body.batch, *body.ids)).fetchall()
+    if not batch or not rows or len(rows) != (body.all_pending or len(body.ids)):
+        raise HTTPException(409, "다른 관리자가 먼저 처리했습니다. 대기 목록을 새로 읽어 주세요.")
+    return batch, rows
+
+
+def modified(store, db, kind, edits):
+    existing = links.index(kind, store.read(kind, db))
     next_line = max((row["line"] for row in existing.values()), default=0)
-    for row in rows:
-        before, after = json.loads(row["prior"]), json.loads(row["proposed"])
-        key = name_key((before or after)["name"])
-        target = name_key((after or before)["name"])
+    for before, after in edits:
+        key = identity(kind, before or after)
+        target = identity(kind, after or before)
         if existing.get(key) != before or (target != key and target in existing):
-            raise HTTPException(409, f"‘{row['name']}’ 항목이 이미 바뀌었습니다. 이번 선택은 반영되지 않았습니다. 충돌 건을 반려하고 다시 요청해 주세요.")
+            raise HTTPException(409, f"‘{(before or after)['name']}’ 항목이 이미 바뀌었거나 겹칩니다. 반려하고 다시 요청해 주세요.")
         if not after or key != target:
             del existing[key]
         if after:
@@ -148,37 +199,79 @@ def publish(store, db, batch, rows, reviewer, address, decided):
                 next_line = max(next_line + 1, after["line"])
                 after["line"] = next_line
             existing[target] = after
+    return existing
+
+
+def preview_changes(store, db, batch, rows):
+    kind = batch["kind"]
+    edits = [(json.loads(r["prior"]), json.loads(r["proposed"])) for r in rows]
+    if kind != "words":
+        book = links.catalog(store, db)
+        for row, (_, after) in zip(rows, edits):
+            if row["signature"] and row["signature"] != links.binding(book, kind, after):
+                raise HTTPException(409, f"‘{row['name']}’의 구성 단어나 도메인이 바뀌었습니다. 반려 후 다시 요청하세요.")
+    final = modified(store, db, kind, edits)
+    effects, choices, groups = links.plan(store, db, kind, edits, final)
+    return final, effects, links.impact(effects, choices, groups)
+
+
+def preview_review(store, body):
+    with store.session() as db:
+        return preview_changes(store, db, *selection(db, body))[2]
+
+
+def publish(db, kind, existing, label, reviewer, address, decided):
     fields, build, _ = KINDS[kind]
     columns = {f.key: i for i, f in enumerate(fields)}
     headers = [f.label for f in fields]
 
-    def cell(value):
+    def cell(key, value):
+        if key == "sources":
+            return ", ".join(map(source_path, value))
         return ", ".join(value) if isinstance(value, list) else value
 
-    sheet = Pasted(headers, True, columns, [(e["line"], [cell(e.get(f.key, "")) for f in fields]) for e in existing.values()])
+    sheet = Pasted(headers, True, columns, [(e["line"], [cell(f.key, e.get(f.key, "")) for f in fields]) for e in existing.values()])
     items, issues = build(sheet)
-    result = summary(kind, items, issues, headers=headers, columns=columns, label=batch["label"],
+    if len(items) != len(existing) or any(i.code in ("invalid_source", "duplicate_term") for i in issues):
+        raise HTTPException(409, "변경 후 항목이 겹치거나 원천을 읽을 수 없습니다.")
+    result = summary(kind, items, issues, headers=headers, columns=columns, label=label,
                      saved_at=decided, saved_by=reviewer, saved_from=address)
     payload = {"schema": SCHEMA, **result, "entries": [to_dict(i) for i in items]}
     db.execute("INSERT OR REPLACE INTO published VALUES(?,?,?)", (kind, uuid.uuid4().hex, encode(payload)))
     return result["fingerprint"]
 
 
+def approve(store, db, batch, rows, body, reviewer, address, decided):
+    final, effects, impact = preview_changes(store, db, batch, rows)
+    if body.impact and body.impact != impact["version"]:
+        raise HTTPException(409, "영향받는 항목이 달라졌습니다. 승인 창을 다시 열어 주세요.")
+    for row in impact["terms"]:
+        if row["group"]:
+            replacement = body.replacements.get(row["before"]["line"])
+            if not body.impact or replacement not in impact["choices"][row["group"]]:
+                raise HTTPException(409, "연결된 용어마다 같은 분류어의 대체 도메인을 선택하세요.")
+            row["after"]["domain"] = replacement
+    version = publish(db, batch["kind"], final, batch["label"], reviewer, address, decided)
+    for kind, edits in effects.items():
+        updated = modified(store, db, kind, edits)
+        label = f"요청 #{batch['id']} 연쇄 반영"
+        revision = publish(db, kind, updated, label, reviewer, address, decided)
+        linked = db.execute("INSERT INTO batches(kind,label,author,submitted,address,base) VALUES(?,?,?,?,?,?)",
+                            (kind, label, batch["author"], batch["submitted"], batch["address"], None)).lastrowid
+        db.executemany("""INSERT INTO changes(batch,action,name,prior,proposed,warnings,status,reviewer,decided,note,fingerprint)
+                          VALUES(?,'edit',?,?,?,'[]','approved',?,?,?,?)""",
+                       ((linked, after["name"], encode(before), encode(after), reviewer, decided, body.note.strip(), revision)
+                        for before, after in edits))
+    return version
+
+
 def review(store, body, address):
     if not body.reviewer.strip() or (body.decision == "rejected" and not body.note.strip()):
         raise HTTPException(422, "관리자 이름과 반려 시 사유를 입력해 주세요.")
-    if bool(body.ids) == bool(body.all_pending):
-        raise HTTPException(422, "선택한 후보 또는 묶음 전체 중 하나를 지정해 주세요.")
     with store.session(write=True) as db:
-        batch = db.execute("SELECT * FROM batches WHERE id=?", (body.batch,)).fetchone()
-        sql = "SELECT * FROM changes WHERE batch=? AND status='pending'"
-        if body.ids:
-            sql += " AND id IN (" + ",".join("?" for _ in body.ids) + ")"
-        rows = db.execute(sql + " ORDER BY id", (body.batch, *body.ids)).fetchall()
-        if not batch or not rows or len(rows) != (body.all_pending or len(body.ids)):
-            raise HTTPException(409, "다른 관리자가 먼저 처리했습니다. 대기 목록을 새로 읽어 주세요.")
+        batch, rows = selection(db, body)
         decided, reviewer = now(), body.reviewer.strip()
-        version = publish(store, db, batch, rows, reviewer, address, decided) if body.decision == "approved" else None
+        version = approve(store, db, batch, rows, body, reviewer, address, decided) if body.decision == "approved" else None
         db.executemany("UPDATE changes SET status=?,reviewer=?,decided=?,note=?,fingerprint=? WHERE id=?",
                        ((body.decision, reviewer, decided, body.note.strip(), version, row["id"]) for row in rows))
         return {"count": len(rows), "fingerprint": version}

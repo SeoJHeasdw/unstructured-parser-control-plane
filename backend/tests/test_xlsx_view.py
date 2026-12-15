@@ -11,6 +11,7 @@ from tests import edge_case_files as files
 
 openpyxl = pytest.importorskip("openpyxl")
 from openpyxl.styles import Alignment, Border, Color, Font, PatternFill, Side  # noqa: E402
+from tests.raw_upload import raw
 
 XDR = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -222,7 +223,7 @@ def test_media_endpoint_serves_workbook_pictures_only(tmp_path):
             archive.writestr(info, source.read(info))
         archive.writestr("xl/media/scan.tif", tiff.getvalue())
     with TestClient(create_app(Settings(runtime_dir=tmp_path / "rt"))) as client:
-        doc = client.post("/api/live/documents", files={"file": ("표지.xlsx", patched.getvalue(), "application/octet-stream")}).json()
+        doc = client.post("/api/live/documents", **raw("표지.xlsx", patched.getvalue())).json()
         url = f"/api/live/documents/{doc['id']}/source-media"
         picture = client.get(url, params={"part": "xl/media/image1.png"})
         assert picture.status_code == 200 and picture.headers["content-type"] == "image/png"
@@ -232,7 +233,7 @@ def test_media_endpoint_serves_workbook_pictures_only(tmp_path):
         assert Image.open(io.BytesIO(converted.content)).size == (4, 3)
         for part in ("xl/worksheets/sheet1.xml", "xl/media/none.png", "../xl/media/image1.png", "docProps/../xl/media/image1.png"):
             assert client.get(url, params={"part": part}).status_code == 409, part
-        text = client.post("/api/live/documents", files={"file": ("메모.txt", b"plain", "text/plain")}).json()
+        text = client.post("/api/live/documents", **raw("메모.txt", b"plain")).json()
         assert client.get(f"/api/live/documents/{text['id']}/source-media", params={"part": "xl/media/image1.png"}).status_code == 409
 
 

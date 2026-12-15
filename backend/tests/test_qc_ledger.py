@@ -15,6 +15,7 @@ from app.qc import gate, rule_key
 from app.source_text import read_source
 from app.verify import verify
 from main import create_app
+from tests.raw_upload import raw
 
 
 def _wait(client, doc_id, timeout=20):
@@ -62,7 +63,7 @@ def test_high_finding_outside_first_400_reaches_review(tmp_path, monkeypatch):
         service = client.app.state.documents
         monkeypatch.setattr(service.parsers, "parse",
                             lambda p, ext, options=None: ParsedDocument(markdown, "docling", "test", locations=locations))
-        doc_id = client.post("/api/live/documents", files={"file": (path.name, path.read_bytes())}).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw(path.name, path.read_bytes())).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process")
         assert _wait(client, doc_id)["status"] == "completed"
         checked = client.get(f"/api/live/documents/{doc_id}/verify").json()
@@ -108,7 +109,7 @@ def test_high_finding_outside_first_400_reaches_review(tmp_path, monkeypatch):
 def test_qc_is_registered_with_the_run_and_survives_restart(tmp_path):
     settings = Settings(runtime_dir=tmp_path / "runtime")
     with TestClient(create_app(settings)) as client:
-        doc_id = client.post("/api/live/documents", files={"file": ("기록.csv", "항목,값\n압력,17\n".encode())}).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw("기록.csv", "항목,값\n압력,17\n".encode())).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process")
         _wait(client, doc_id)
         run_id = client.get(f"/api/live/documents/{doc_id}/runs").json()["runs"][0]["run_id"]
@@ -127,7 +128,7 @@ def test_image_result_goes_through_the_ledger_as_ocr_that_needs_review(tmp_path,
         service = client.app.state.documents
         monkeypatch.setattr(service.parsers, "parse",
                             lambda p, ext, options=None: ParsedDocument("명판 글자 EQ-UF-03\n정격 220V", "ocr-model", "test"))
-        doc_id = client.post("/api/live/documents", files={"file": ("명판.png", png(8, 8))}).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw("명판.png", png(8, 8))).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process")
         assert _wait(client, doc_id)["status"] == "completed"
         response = client.get(f"/api/live/documents/{doc_id}/verify")
@@ -144,7 +145,7 @@ def test_pending_qc_is_shown_as_not_evaluated_until_computed(tmp_path, monkeypat
     with TestClient(create_app(settings)) as client:
         service = client.app.state.documents
         monkeypatch.setattr(type(service), "ensure_qc", lambda self, doc, run: (_ for _ in ()).throw(RuntimeError("작업자 중단")))
-        doc_id = client.post("/api/live/documents", files={"file": ("a.txt", "본문 12".encode())}).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw("a.txt", "본문 12".encode())).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process")
         assert _wait(client, doc_id)["status"] == "completed"   # 대조가 실패해도 파싱 결과는 열린다
         summary = client.get("/api/live/qc-summary").json()
@@ -296,7 +297,7 @@ def test_gate_for_pipe_and_single_column_files_through_the_api(tmp_path):
     with TestClient(create_app(Settings(runtime_dir=tmp_path / "runtime"))) as client:
         ids = {}
         for name, text in (("pipe.csv", "장비|최소|최대\nP-1|20|30\nP-2|21\nP-3|22|32\n"), ("one.csv", "이름\n홍길동\n김철수\n")):
-            ids[name] = client.post("/api/live/documents", files={"file": (name, text.encode())}).json()["id"]
+            ids[name] = client.post("/api/live/documents", **raw(name, text.encode())).json()["id"]
             client.post(f"/api/live/documents/{ids[name]}/process")
             _wait(client, ids[name])
         pipe = client.get(f"/api/live/documents/{ids['pipe.csv']}/verify").json()["gate"]
@@ -349,7 +350,7 @@ def test_review_through_the_api_pages_200_at_a_time_and_finds_the_201st(tmp_path
     with TestClient(create_app(settings)) as client:
         service = client.app.state.documents
         monkeypatch.setattr(service.parsers, "parse", lambda p, ext, options=None: ParsedDocument(markdown, "python-csv", "test", evidence=parsed.evidence))
-        doc_id = client.post("/api/live/documents", files={"file": ("w.csv", path.read_bytes())}).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw("w.csv", path.read_bytes())).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process", json={"csv_delimiter": ","})
         _wait(client, doc_id)
         page1 = client.get(f"/api/live/documents/{doc_id}/verify", params={"limit": 200, "order": "document"}).json()
@@ -379,7 +380,7 @@ def test_a_row_with_a_whitespace_change_and_a_value_change_gives_two_findings(tm
 def test_a_failed_reprocess_keeps_the_old_verdict_apart_from_current_counts(tmp_path):
     """CP949 CSV를 정상 처리한 뒤 UTF-8을 지정해 재처리를 실패시키면 문서함·집계에 통과 후보로 남지 않는다."""
     with TestClient(create_app(Settings(runtime_dir=tmp_path / "runtime"))) as client:
-        doc_id = client.post("/api/live/documents", files={"file": ("kr.csv", "항목,값\n압력,17\n".encode("cp949"))}).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw("kr.csv", "항목,값\n압력,17\n".encode("cp949"))).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process", json={"encoding": "cp949"})
         _wait(client, doc_id)
         client.get(f"/api/live/documents/{doc_id}/verify")  # 대조는 파싱 뒤 따로 돈다: 조회로 그 자리에서 끝낸다
@@ -402,7 +403,7 @@ def test_document_qc_filter_scopes_pages_counts_and_current_verdicts(tmp_path):
     with TestClient(create_app(Settings(runtime_dir=tmp_path))) as client:
         ids = []
         for name in ("A.txt", "B.txt", "C.txt", "D.md"):
-            doc = client.post(base, files={"file": (name, b"record 1")}).json()["id"]
+            doc = client.post(base, **raw(name, b"record 1")).json()["id"]
             ids.append(doc)
             client.post(f"{base}/{doc}/process")
             assert _wait(client, doc)["status"] == "completed"

@@ -8,6 +8,7 @@ from app.config import Settings
 from app.xlsx_controls import control_texts, read_controls
 from main import create_app
 from tests import edge_case_files as files
+from tests.raw_upload import raw
 
 # 열, 열 안 px, 행, 행 안 px, 끝 열, px, 끝 행, px (0부터). Yes·No는 B2:C2 병합 칸 위에 나란히, Beacon은 B3:C3 위.
 ROWS = {"A1": "항목", "B1": "결과", "D1": "비고", "A2": "전원 확인", "D2": "정상", "A3": "출력 장치", "D3": "확인"}
@@ -70,7 +71,7 @@ def test_real_docling_result_keeps_checkbox_states_and_matches_the_source(tmp_pa
     pytest.importorskip("docling.document_converter")
     data = workbook(CONTROLS + [("확인", "Checkbox", 1, (5, 2, 8, 2, 5, 40, 8, 18))])  # 표 밖 F9
     with TestClient(create_app(Settings(runtime_dir=tmp_path / "rt"))) as client:
-        doc = client.post("/api/live/documents", files={"file": ("체크박스 점검표.xlsx", data, "application/octet-stream")}).json()
+        doc = client.post("/api/live/documents", **raw("체크박스 점검표.xlsx", data)).json()
         assert client.post(f"/api/live/documents/{doc['id']}/process").status_code == 202
         for _ in range(300):
             if client.get(f"/api/live/documents/{doc['id']}").json()["status"] != "processing":

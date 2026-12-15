@@ -120,10 +120,10 @@ class WordFonts:
         self._defaults = font_slots(tag_attrs(fonts.group(1))) if fonts else {}
 
     @classmethod
-    def of(cls, archive: zipfile.ZipFile, limit: int = 64 * 1024 * 1024) -> "WordFonts":
+    def of(cls, archive: zipfile.ZipFile) -> "WordFonts":
         # 글꼴 표가 없는 문서(다른 도구가 만든 파일)도 있어 번호 매기기의 글머리 기호 글꼴도 본다.
-        fonts = "".join(_read_part(archive, name, limit, lambda text: text) or "" for name in ("word/fontTable.xml", "word/numbering.xml"))
-        return cls(_read_part(archive, "word/styles.xml", limit, lambda text: text), fonts)
+        fonts = "".join(_read_part(archive, name, lambda text: text) or "" for name in ("word/fontTable.xml", "word/numbering.xml"))
+        return cls(_read_part(archive, "word/styles.xml", lambda text: text), fonts)
 
     def _chain(self, style: str | None) -> dict:
         if style not in self._chains:
@@ -472,12 +472,10 @@ def _targets(extension: str, names: list[str]) -> dict[str, tuple[re.Pattern, ob
     return result
 
 
-def _read_part(archive: zipfile.ZipFile, name: str | None, limit: int, read):
+def _read_part(archive: zipfile.ZipFile, name: str | None, read):
     try:
         info = archive.getinfo(name or "")
     except KeyError:
-        return None
-    if info.file_size > limit:
         return None
     try:
         return read(archive.read(info).decode("utf-8"))
@@ -485,8 +483,7 @@ def _read_part(archive: zipfile.ZipFile, name: str | None, limit: int, read):
         return None
 
 
-def prepare_copy(source: Path, target: Path, extension: str, max_part_bytes: int = 64 * 1024 * 1024,
-                 *, only_if_changed: bool = False, symbols_only: bool = False) -> PrepareStats:
+def prepare_copy(source: Path, target: Path, extension: str, *, only_if_changed: bool = False, symbols_only: bool = False) -> PrepareStats:
     """Write corrected XML first. The service needs a complete copy only when a correction was made.
     symbols_only: Word 기호 글꼴 글자만 바꾼다(원문 보기용: 첨자 서식·변경 추적은 그대로 둔다)."""
     stats = PrepareStats()
@@ -495,12 +492,12 @@ def prepare_copy(source: Path, target: Path, extension: str, max_part_bytes: int
         targets = _targets(extension, archive.namelist())
         styles, shared, fonts = {}, [], None
         if extension in ("XLSX", "XLSM"):
-            styles = _read_part(archive, "xl/styles.xml", max_part_bytes, workbook_symbol_styles) or {}
+            styles = _read_part(archive, "xl/styles.xml", workbook_symbol_styles) or {}
             if styles:
                 shared_part = next((name for name in archive.namelist() if re.fullmatch(r"xl/sharedStrings[^/]*\.xml", name, re.I)), None)
-                shared = (_read_part(archive, shared_part, max_part_bytes, lambda text: _X_SI.findall(text)) or []) if shared_part else []
+                shared = (_read_part(archive, shared_part, lambda text: _X_SI.findall(text)) or []) if shared_part else []
         for info in infos:
-            if info.filename not in targets or info.file_size > max_part_bytes:
+            if info.filename not in targets:
                 continue
             try:
                 text = archive.read(info).decode("utf-8")
@@ -510,7 +507,7 @@ def prepare_copy(source: Path, target: Path, extension: str, max_part_bytes: int
             before = (stats.symbol_font_converted, stats.symbol_font_unmapped, stats.scripts_converted, stats.moves_accepted)
             if handler is _w_run:
                 if fonts is None:
-                    fonts = WordFonts.of(archive, max_part_bytes)
+                    fonts = WordFonts.of(archive)
                 if not symbols_only:
                     text = accept_moves(text, stats)
                 text = empty_symbol_fields(text, stats)
@@ -546,7 +543,7 @@ def _run_text(fragment: str) -> str | None:
     return text if text != _texts(body) else None
 
 
-def workbook_run_cells(path, sheets: set[str] | None = None, max_part_bytes: int = 64 * 1024 * 1024) -> dict[str, dict[tuple[int, int], str]]:
+def workbook_run_cells(path, sheets: set[str] | None = None) -> dict[str, dict[tuple[int, int], str]]:
     """{시트: {(행, 열): 글}}: 글자 단위 서식(기호 글꼴·위/아래첨자)을 사본 보정과 같이 바꾼 칸.
     openpyxl은 서식 조각을 이어 붙여(10⁶ → '106') 준다. 같은 평문의 다른 칸까지 바꾸지 않게 칸 위치로 짝짓는다."""
     from app.xlsx_layout import cell_ref, sheet_parts
@@ -554,7 +551,7 @@ def workbook_run_cells(path, sheets: set[str] | None = None, max_part_bytes: int
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         shared_part = next((name for name in names if re.fullmatch(r"xl/sharedStrings[^/]*\.xml", name, re.I)), None)
-        shared = (_read_part(archive, shared_part, max_part_bytes, lambda text: text) or "") if shared_part else ""
+        shared = (_read_part(archive, shared_part, lambda text: text) or "") if shared_part else ""
         changed: dict[int, str] = {}
         if any(mark in shared for mark in _RUN_MARKS):
             for index, fragment in enumerate(_X_SI.findall(shared)):
@@ -563,7 +560,7 @@ def workbook_run_cells(path, sheets: set[str] | None = None, max_part_bytes: int
         for title, part in sheet_parts(archive):
             if sheets is not None and title not in sheets:
                 continue
-            data = _read_part(archive, part, max_part_bytes, lambda text: text)
+            data = _read_part(archive, part, lambda text: text)
             if not data or (not changed and not any(mark in data for mark in _RUN_MARKS)):
                 continue
             cells: dict[tuple[int, int], str] = {}

@@ -8,7 +8,7 @@ from hashlib import sha256
 from io import BytesIO
 
 from app.adapters.base import ParserError
-from app.adapters.ocr import TRUNCATED_WARNING, ImageBudget, ModelOcr, iter_frames
+from app.adapters.ocr import TRUNCATED_WARNING, ModelOcr, iter_frames
 from app.notices import notice
 from app.ocr_model import THINKING_ONLY
 
@@ -23,7 +23,6 @@ class PictureOcr:
     def __init__(self, ocr: ModelOcr, describe: bool = False):
         self.ocr = ocr
         self.describing = describe  # 그림 설명(모델 생성)도 만든다
-        self.budget = ImageBudget()
         self.cache: dict[bytes, Future] = {}          # 그림 → (프레임 글들, 오류, 끊김)
         self.descriptions: dict[bytes, Future] = {}   # 그림 → 그림 설명
         self.stats = {"attempted": 0, "recognized": 0, "empty": 0, "failed": 0, "low_confidence": 0}
@@ -67,7 +66,7 @@ class PictureOcr:
         if key in self.cache:
             return key
         try:
-            frames = [frame for _, frame in iter_frames(BytesIO(data), self.budget)]
+            frames = [frame for _, frame in iter_frames(BytesIO(data))]
         except Exception as exc:  # noqa: BLE001
             self.cache[key] = _done(([], str(exc) if isinstance(exc, ParserError) else "그림 OCR 처리 실패", False))
             self.descriptions[key] = _done("")
@@ -107,7 +106,7 @@ class PictureOcr:
         key = sha256(data).digest()
         if key not in self.descriptions:
             try:
-                frame = next(iter_frames(BytesIO(data), ImageBudget()), None)
+                frame = next(iter_frames(BytesIO(data)), None)
             except Exception:  # noqa: BLE001 — 설명은 보조다
                 frame = None
             self.descriptions[key] = self._submit(self._describe, frame[1]) if frame else _done("")

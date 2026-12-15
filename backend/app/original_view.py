@@ -46,13 +46,11 @@ def media(path: Path, part: str) -> tuple[bytes, str]:
         raise ViewError("저장된 원본을 읽을 수 없습니다.") from exc
     if kind != "image/tiff":
         return data, kind
-    from app.adapters.ocr import MAX_FRAME_PIXELS, _png
+    from app.adapters.ocr import RENDER_PIXELS, _png, fit_pixels
     try:
         from PIL import Image
         with Image.open(io.BytesIO(data), formats=["TIFF"]) as image:
-            if image.width * image.height > MAX_FRAME_PIXELS:
-                raise ViewError("그림 해상도가 화면에 그리는 한도를 넘습니다. 원본 다운로드로 확인하세요.")
-            return _png(image.copy()), "image/png"
+            return _png(fit_pixels(image.copy(), RENDER_PIXELS)), "image/png"
     except ViewError:
         raise
     except Exception as exc:  # noqa: BLE001 — 손상된 그림

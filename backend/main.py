@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import Settings
 from app import llm, original_view
 from app.connection_store import ConnectionStore
-from app.middleware import LocalRequestGuard, RuntimeHeader
+from app.middleware import OriginGuard, RuntimeHeader
 from app.routers.agent import router as agent_router
 from app.routers.folder_import import router as folder_import_router
 from app.routers.lineage import router as lineage_router
@@ -16,10 +16,9 @@ from app.routers.models import router as models_router
 from app.routers.retrieval import MAX_PARALLEL_STRATEGIES, router as retrieval_router
 from app.routers.reviews import router as reviews_router
 from app.routers.search import router as search_router
-from app.routers.standards import router as standards_router
+from app.routers.standards import mount_practice, router as standards_router
 from app.routers.vectordb import router as vectordb_router
 from app.service import DocumentService
-from app.standards.guard import SharedGate, parse_allow
 from app.standards.assist import ThinkingOnly as StandardsCutOff
 from app.standards.store import StandardsStore
 
@@ -57,11 +56,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.state.standards_chat = standards_chat
     app.state.standards_viewer = original_view
-    app.add_middleware(LocalRequestGuard, max_upload_bytes=settings.max_upload_bytes)
+    app.add_middleware(OriginGuard)
     app.add_middleware(RuntimeHeader, runtime_id=settings.runtime_id)
-    if settings.standards_share:  # 맨 바깥에 둔다.
-        app.add_middleware(SharedGate, page=settings.static_dir / "standards.html" if settings.static_dir else None,
-                           allow=parse_allow(settings.standards_allow), max_body_bytes=settings.max_upload_bytes)
     app.include_router(live_summary_router)
     app.include_router(live_router)
     app.include_router(reviews_router)
@@ -72,7 +68,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(search_router)
     app.include_router(vectordb_router)
     app.include_router(agent_router)
-    app.include_router(standards_router)
+    app.include_router(standards_router, prefix="/api/standards")
+    mount_practice(app, settings.runtime_dir, original_view)
 
     @app.get("/api/health")
     def health():
@@ -83,8 +80,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.mount("/assets", StaticFiles(directory=settings.static_dir / "assets"), name="assets")
 
         @app.get("/", include_in_schema=False)
-        def home():
-            return FileResponse(index, headers={"Cache-Control": "no-cache"})
+        def home(practice: str = ""):
+            page = settings.static_dir / "standards.html" if practice == "1" else index
+            return FileResponse(page, headers={"Cache-Control": "no-cache"})
     return app
 
 app = create_app()

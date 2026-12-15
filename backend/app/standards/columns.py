@@ -10,6 +10,7 @@ from app.standards.table import Field
 FIELDS = (
     Field("column", "원천 컬럼", ("원천칼럼", "원천컬럼", "칼럼명", "컬럼명", "컬럼", "물리명", "columnname", "column"), True),
     Field("table", "테이블", ("원천테이블", "테이블명", "테이블", "tablename", "table")),
+    Field("system", "시스템", ("원천시스템", "시스템명", "시스템", "system")),
     Field("schema", "스키마", ("원천스키마", "스키마", "schema", "owner")),
     Field("datatype", "자료형", ("원천데이터타입", "원천칼럼데이터타입", "데이터타입", "자료형", "datatype", "type")),
     Field("sample", "표본 값", ("표본값", "예시값", "샘플", "sample", "samples", "값예시")),
@@ -20,6 +21,8 @@ FIELDS = (
 def resolve(lexicon, name):
     if not name:
         return {"name": "", "abbr": "", "basis": "미확인"}
+    if len(lexicon.term_groups.get(name_key(name), [])) > 1:
+        return {"name": name, "abbr": "", "basis": "동명 용어 · 원천 확인 필요"}
     term = lexicon.terms_by_name.get(name_key(name))
     if term and term.abbr:
         return {"name": term.name, "abbr": term.abbr, "basis": "표준 용어"}
@@ -29,7 +32,14 @@ def resolve(lexicon, name):
     return {"name": row["standard_name"], "abbr": row["abbr"], "basis": "단어 조합"}
 
 
-def analyze(lexicon, column, korean=""):
+def analyze(lexicon, column, korean="", system="", table=""):
+    if system and table:
+        matches = lexicon.by_source.get(name_key(".".join((system, table, column))), [])
+        if len(matches) == 1 and (not korean or name_key(matches[0].name) == name_key(korean)):
+            term = matches[0]
+            return {"name": term.name, "abbr": term.abbr, "basis": "원천 매핑 일치", "candidates": [term.name]}
+        if len(matches) > 1:
+            return {"name": korean, "abbr": "", "basis": "원천 매핑 중복", "candidates": [t.name for t in matches]}
     result = naming.interpret_one(column, lexicon)
     candidates = [c["name"] for c in result["candidates"] if c["evidence"] != "partial"]
     inferred = candidates[0] if candidates and result["status"] in ("term", "words") else ""
@@ -45,7 +55,7 @@ def mapping(store, pasted):
             continue
         if len(data["column"]) > 200 or len(data["korean"]) > 200 or len(data["sample"]) > 1000:
             raise HTTPException(422, f"{line}행의 컬럼·한글명은 200자, 표본은 1,000자까지입니다. 열을 확인해 주세요.")
-        rows.append({"line": line, **data, **analyze(lexicon, data["column"], data["korean"])})
+        rows.append({"line": line, **data, **analyze(lexicon, data["column"], data["korean"], data["system"], data["table"])})
     return rows
 
 
@@ -65,8 +75,8 @@ INFER = """컬럼명, 자료형, 표본 패턴과 업무 설명을 함께 검토
 
 def advise(store, body, chat):
     lexicon = store.lexicon()
-    result = analyze(lexicon, body.column, body.korean)
-    query = " ".join([body.hint, body.column, body.table, body.korean, *result["candidates"],
+    result = analyze(lexicon, body.column, body.korean, body.system, body.table)
+    query = " ".join([body.hint, body.column, body.system, body.table, body.korean, *result["candidates"],
                       *body.column.replace("_", " ").split()])
     hits = evidence.search(store, body.domain, query)
     response = {**result, "hits": hits, "suggestion": None}
@@ -77,7 +87,7 @@ def advise(store, body, chat):
         raise HTTPException(422, "일치하는 업무 근거가 없습니다. 검색어를 추가하거나 근거 자료를 등록해 주세요.")
     if not chat:
         raise HTTPException(409, "사전 PC의 설정에서 생성 모델을 연결해 주세요.")
-    payload = {"영역": body.domain, "테이블": body.table, "컬럼": body.column, "자료형": body.datatype,
+    payload = {"영역": body.domain, "시스템": body.system, "테이블": body.table, "컬럼": body.column, "자료형": body.datatype,
                "표본": body.sample, "검색어": body.hint, "후보": result["candidates"],
                "근거": assist.placed(store, hits)}
     obj = assist.ask(chat, INFER if infer else PROMPT, payload)
@@ -92,7 +102,9 @@ def advise(store, body, chat):
     name = obj.get("name")
     if not isinstance(name, str) or not re.fullmatch(r"[가-힣A-Za-z0-9 _]{1,80}", name) or not re.search("[가-힣]", name):
         raise HTTPException(422, "한글명 후보를 확인할 수 없습니다.")
-    response["suggestion"] = {**resolve(lexicon, name.strip()), "quote": proof["quote"] if proof else "",
+    suggested = analyze(lexicon, body.column, name.strip(), body.system, body.table)
+    suggested.pop("candidates")
+    response["suggestion"] = {**suggested, "quote": proof["quote"] if proof else "",
                               "id": proof["id"] if proof else None, "inferred": proof is None,
                               "definition": assist.string(obj.get("definition"), 500),
                               "reason": assist.string(obj.get("reason"))}
