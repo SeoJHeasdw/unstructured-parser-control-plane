@@ -100,7 +100,7 @@ flowchart LR
 |---|---|---|
 | `status` | `check`(선택, connection) | 서버 연결, Docling·PDF 모델·OCR 준비, 허용 폴더, 문서 수, 최근 묶음, 검수 요청 수, 한 번 읽기 글자 수 |
 | `files` | `folder`, `offset`(선택) | 허용 폴더 안 원본 파일을 형식별로 세고 30건씩 표시한다 |
-| `parse` | `target`(필수), `reparse`, `confirm` | 파일·폴더·패턴(`*.pdf`)·파일 이름·D번호(`D12`, `D3 D7`)·`failed`를 묶음(B번호)으로 등록·파싱. 50개 넘으면 미리보기 후 `confirm=true`. 끝나면 판정별 건수와 D번호 목록(확인할 것부터) |
+| `parse` | `target`(필수), `reparse` | 파일·폴더·패턴(`*.pdf`)·파일 이름·D번호(`D12`, `D3 D7`)·`failed`를 묶음(B번호)으로 등록·파싱. 파일 수 제한과 확인 단계가 없다(2026-12-16). 끝나면 판정별 건수와 D번호 목록(확인할 것부터) |
 | `wait` | `batch`(선택, B번호) | 진행 중인 묶음을 기다리고 진행 상황 또는 요약. 길게 기다리는 중 새로 끝난 문서가 생기면 20초 모아 돌려주고(`새로 끝난 문서 N건: 처리됨 D5 D6 · 실패 D8`), 그 문서부터 `verify`한 뒤 다시 `wait`하라고 지시한다. 다음 요청·취소(`notifications/cancelled`)가 오면 곧바로 비켜 주고, 취소한 요청에는 답하지 않는다 |
 | `docs` | `state`(all·ok·warn·empty·fail·unsup·run·new), `before`(D번호) | 최신순 문서 목록을 40건씩 표시 |
 | `doc` | `id` | 문서 하나의 원인·경고 원문·처리 시간·이력과 원문 대조 링크 |
@@ -114,7 +114,14 @@ flowchart LR
 
 한 번에 돌려주는 글자는 `read`·`source`가 기본 12,000자(`DOCOPS_AGENT_READ_CHARS`, 2,000~60,000)다. 넘으면 끝에 `… 이어 읽기: read(id="D12", page=3, line=241)`처럼 다음 호출을 알려 준다. **호출 횟수 제한은 없다.** 같은 도구·같은 인자를 2분 안에 다시 부르면 호출 기록에 '반복'으로 표시만 하고, 모델에게 막거나 경고하지 않는다(이전에는 결과 앞에 '방금과 같은 요청입니다'를 붙였다).
 
-묶음 진행은 MCP 프로세스의 백그라운드 스레드가 맡는다: 파일 등록(한 회차 20개) → 처리 요청(503이면 다음 회차) → 완료 확인. 연결이 유지되는 동안 작업자가 등록·접수를 계속한다. CLI 종료·MCP 재연결 뒤에는 `wait B번호`로 이어 간다. 같은 runtime의 두 연결은 한 번에 한 작업자만 요청을 전송한다. 이름과 크기가 같은 후보는 원본 SHA-256을 대조한 뒤 재사용한다. `source-check`는 원본 대조 실패, `upload-unknown`·`process-unknown`은 등록·실행 응답 중단을 뜻한다. 이때는 문서함과 실행 이력에서 반영 여부를 확인한다.
+묶음 진행(파일 등록 → 처리 요청 → 완료 확인)은 **콘솔 서버**가 맡는다(`app/agent/runner.py`, 2026-12-16). OpenCode를 닫거나 MCP가 다시 연결돼도, 콘솔을 다시 켜도 남은 파일을 이어서 처리한다. 콘솔 서버가 이어받는다는 표시(`runtime/agent/runner.json`)가 없으면(이전 버전 서버, `DOCOPS_BATCH_RUNNER=0`) 전처럼 MCP·CLI 프로세스가 진행한다. 같은 runtime에서 한 번에 한 작업자만 요청을 보낸다.
+
+- **많은 파일:** 묶음이 50개를 넘으면 도구는 끝날 때까지 붙잡지 않고 진행 수·남은 시간과 "콘솔 서버가 이어서 처리한다, 여기서 멈춰도 된다"를 돌려준다. 200개를 넘는 묶음의 끝 요약은 문서마다 실행을 읽지 않고 상태·경고 코드로만 만든다(이전 실행 비교·평균 시간 없음).
+- **응답이 끊긴 요청:** 등록·처리 요청의 응답이 끊기면 다음 회차에 다시 보낸다. 같은 원본은 SHA-256으로 알아보고 처리 요청은 처리 중이면 409다. 세 번 끊기면 `upload-unknown`·`process-unknown`으로 남긴다. `source-check`는 원본 대조 실패다.
+- **디스크:** 데이터 폴더의 남은 공간이 2GB 아래면 새 파일 등록을 멈추고 `주의:`에 적는다. 공간이 생기면 이어서 등록한다.
+- **게이트웨이 장애:** 묶음으로 접수한 문서는 OCR 모델 연결·시간 초과·429·5xx로 끝나면 1·5·15·60·180분 뒤에 다시 처리한다. 그동안 다른 문서를 먼저 한다. 화면에서 한 건씩 누른 처리는 바로 결과(실패·경고)를 낸다.
+
+이름과 크기가 같은 후보는 원본 SHA-256을 대조한 뒤 재사용한다.
 
 ## 5. 검수 흐름
 
@@ -167,6 +174,7 @@ flowchart LR
 | `fmt-mis` | `format_mismatch` | `parse-err` | `parse_failed` |
 | `fmt-unk` | `format_unrecognized` | `stopped` | `interrupted` |
 | `unsup` | `unsupported_format` | `queue-full` | `queue_full` |
+| `crash` | `worker_crashed` | `stalled` | `parse_stalled` |
 | `no-parser` | `parser_unavailable` | `internal` | `internal_error` |
 | `no-text` | `no_text` | `unknown` | 코드 없음(이전 버전 실패) |
 

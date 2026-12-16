@@ -77,6 +77,7 @@ const failureLabels: Record<string, string> = {
   drm_protected: '문서 보안으로 보호된 파일입니다.', drm_suspected: '문서 보안 적용이 의심됩니다.',
   unsupported_format: '지원하는 파서가 없는 형식입니다.', parser_unavailable: '파서 또는 모델을 사용할 수 없습니다.',
   no_text: '추출할 수 있는 텍스트를 찾지 못했습니다.', interrupted: '서버 중단으로 처리가 끝나지 않았습니다.',
+  worker_crashed: '처리 중에 파서가 두 번 종료되어 건너뛰었습니다.', parse_stalled: '오래 진행이 없어 처리를 중단했습니다.',
 };
 export const failureReason = (doc: LiveDoc) => failureLabels[doc.error_code ?? ''] || doc.error || '처리 상태를 확인하세요.';
 export const statusNote = (doc: LiveDoc) => isNoTextImage(doc) ? NO_TEXT_NOTE : doc.status === 'failed' || doc.status === 'unsupported' ? failureReason(doc) : null;

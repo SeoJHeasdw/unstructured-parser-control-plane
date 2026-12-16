@@ -239,6 +239,8 @@ setup.cmd --models C:\경로\docling-pdf-models.zip
 | run | `8010` | 시작 포트를 지정합니다(기본 8000). 쓰는 중이면 다음 빈 포트로 넘어갑니다. |
 | run | `--no-browser` | 브라우저를 열지 않습니다. |
 | run | `DOCOPS_STANDARDS_ROOT=<경로>` (`.env`) | 데이터 표준의 기준 폴더(업무자료·사전 Excel·결과)를 바꿉니다. 비우면 `samples\standards`입니다. |
+| run | `DOCOPS_PARSE_STALL_MINUTES=60` (`.env`) | 파싱이 이만큼 진행이 없으면 그 문서만 실패로 두고 다음으로 갑니다. 0이면 기다립니다. |
+| run | `DOCOPS_PARSE_ISOLATE=0` · `DOCOPS_BATCH_RUNNER=0` (`.env`) | 파서를 서버 안에서 돌리거나, OpenCode 묶음을 서버가 이어받지 않게 합니다(문제 확인용). |
 | run | `DOCOPS_ACCESS_LOG=all` (환경 변수) | 실행 창에 모든 요청을 찍습니다. 기본은 데이터를 바꾸는 요청과 실패한 요청만 찍습니다. |
 | reset | (없음) | 데이터를 지웁니다. 목록을 보여 주고 `yes`를 받습니다([위 절](#처음부터-다시-데이터-초기화)). |
 | reset | `--yes` | 묻지 않고 지웁니다. 입력을 받을 수 없는 창(Git Bash의 mintty 등)에서 씁니다. |

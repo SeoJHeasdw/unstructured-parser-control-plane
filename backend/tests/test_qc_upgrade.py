@@ -150,12 +150,12 @@ def test_reverification_waits_while_a_requested_parse_is_queued(tmp_path, monkey
     monkeypatch.setattr(service.repo, "qc_needed", lambda key: [("d1", "r1", False), ("d2", "r2", False)])
     done = []
     monkeypatch.setattr(service, "ensure_qc", lambda doc_id, run_id: done.append(doc_id))
-    service._jobs.put_nowait(("parse-me", "run"))          # 사용자가 요청한 파싱(접수됨, 아직 끝나지 않음)
+    pending = [True]                                      # 사용자가 요청한 파싱(접수됨, 아직 끝나지 않음)
+    monkeypatch.setattr(service, "_parsing_pending", lambda: pending[0])
     worker = threading.Thread(target=service._reverify, daemon=True)
     worker.start()
     time.sleep(0.5)
     assert done == [] and service.reverify_state["state"] == "running"
-    service._jobs.get_nowait()
-    service._jobs.task_done()
+    pending[0] = False
     worker.join(timeout=5)
     assert done == ["d1", "d2"] and service.reverify_state["state"] == "done"

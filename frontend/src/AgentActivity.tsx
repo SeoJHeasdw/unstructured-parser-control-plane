@@ -190,9 +190,11 @@ function Reviews({ reviews, counts, error, onNavigate, onChanged }: {
   </div>;
 }
 
-function HandledDocs({ documents, docs, onNavigate }: { documents: AgentDocument[]; docs: DocIndex; onNavigate: Navigate }) {
+function HandledDocs({ documents, total, docs, onNavigate }: { documents: AgentDocument[]; total: number; docs: DocIndex; onNavigate: Navigate }) {
   if (!documents.length) return <p className="ag-empty-tab">에이전트가 다룬 문서가 없습니다. 에이전트가 파싱하거나 원본을 읽고 대조한 문서가 여기에 모입니다.</p>;
-  return <div className="ag-table-wrap" role="region" aria-label="에이전트가 다룬 문서" tabIndex={0}><table className="ag-table ag-docs">
+  return <div className="ag-table-wrap" role="region" aria-label="에이전트가 다룬 문서" tabIndex={0}>
+    {total > documents.length && <p className="ag-capped">전체 {total.toLocaleString()}건 가운데 최근 {documents.length.toLocaleString()}건입니다. 나머지는 문서함에서 찾으세요.</p>}
+    <table className="ag-table ag-docs">
     <thead><tr><th scope="col">문서</th><th scope="col">상태</th><th scope="col">검수 요청</th><th scope="col">묶음</th><th scope="col">마지막 에이전트 작업</th><th scope="col"><span className="compare-sr">열기</span></th></tr></thead>
     <tbody>{documents.map(item => {
       const doc = docs.byId.get(item.id);
@@ -401,12 +403,12 @@ export default function AgentActivity({ active = true, onNavigate }: { active?: 
     : <div className="ag-sheet">
       <Tabs<Tab> label="에이전트 기록" value={tab ?? 'reviews'} onChange={setTab} items={[
         { id: 'reviews', label: <><ClipboardCheck size={15} aria-hidden="true" />검수 요청</>, badge: open ? `확인 전 ${open}` : reviews.reviews.length },
-        { id: 'docs', label: '문서', badge: activity.documents.length },
+        { id: 'docs', label: '문서', badge: activity.documents_total },
         { id: 'batches', label: '묶음', badge: activity.batches.length },
         { id: 'calls', label: '호출 기록', badge: activity.calls.length },
       ]}>
         {view => view === 'reviews' ? <Reviews reviews={reviews.reviews} counts={reviews.counts} error={reviews.error} onNavigate={onNavigate} onChanged={changed} />
-          : view === 'docs' ? <HandledDocs documents={activity.documents} docs={index} onNavigate={onNavigate} />
+          : view === 'docs' ? <HandledDocs documents={activity.documents} total={activity.documents_total} docs={index} onNavigate={onNavigate} />
           : view === 'batches' ? activity.batches.length ? <ol className="ag-batches">{activity.batches.map(batch => <BatchRow key={batch.n} batch={batch} docs={index} onNavigate={onNavigate} />)}</ol>
             : <p className="ag-empty-tab">실행한 묶음이 없습니다. 에이전트가 parse 도구를 부르면 B번호 묶음이 생깁니다.</p>
           : <Calls calls={activity.calls} docs={index} onNavigate={onNavigate} />}

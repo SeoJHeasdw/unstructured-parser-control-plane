@@ -78,6 +78,18 @@ class DocumentRepository:
                 ocr_enabled INTEGER, warnings TEXT NOT NULL, locations TEXT NOT NULL, duration_ms INTEGER, fidelity TEXT,
                 PRIMARY KEY (document_id, run_id)
             );
+            -- 접수한 파싱 작업. 서버가 다시 떠도 남아 이어서 처리한다. 끝나면(finish) 지운다.
+            CREATE TABLE IF NOT EXISTS parse_jobs (
+                document_id TEXT PRIMARY KEY REFERENCES documents(id),
+                run_id TEXT NOT NULL,
+                plan TEXT NOT NULL,               -- JSON: 접수할 때 정한 실행 조건
+                unattended INTEGER NOT NULL DEFAULT 0,  -- 지켜보는 사람이 없는 묶음 작업
+                running INTEGER NOT NULL DEFAULT 0,
+                crashes INTEGER NOT NULL DEFAULT 0,     -- 처리 중에 파서나 서버가 죽은 횟수
+                tries INTEGER NOT NULL DEFAULT 0,       -- 모델 게이트웨이 장애로 미룬 횟수
+                not_before REAL NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS parse_jobs_due ON parse_jobs(not_before);
             CREATE TABLE IF NOT EXISTS review_requests (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 document_id TEXT NOT NULL REFERENCES documents(id),
@@ -312,12 +324,80 @@ class DocumentRepository:
         with self.connect() as conn:
             return [dict(row) for row in conn.execute(f"SELECT * FROM documents WHERE id IN ({', '.join('?' * len(ids))})", ids)]
 
-    def claim(self, doc_id: str, run_id: str, parser: str | None) -> bool:
+    def outcomes(self, ids: list[str]) -> list[dict[str, Any]]:
+        """문서마다 상태·실패 코드와 최신 성공 실행의 경고 코드(많은 문서를 한 번에 요약할 때)."""
+        found = []
+        with self.connect() as conn:
+            for start in range(0, len(ids), self._IDS_PER_QUERY):
+                chunk = ids[start:start + self._IDS_PER_QUERY]
+                rows = conn.execute(f"""SELECT d.id, d.seq, d.name, d.format, d.status, d.error_code, r.warning_codes FROM documents d
+                    LEFT JOIN parse_runs r ON r.document_id=d.id AND r.run_id={LATEST_RUN}
+                    WHERE d.id IN ({', '.join('?' * len(chunk))})""", chunk)
+                for row in rows:
+                    item = dict(row)
+                    item["warning_codes"] = [code or "other" for code in json.loads(item["warning_codes"] or "[]")]
+                    found.append(item)
+        return found
+
+    def claim(self, doc_id: str, run_id: str, parser: str | None, plan: str | None = None, unattended: bool = False) -> bool:
+        """문서를 처리 중으로 바꾼다. plan(JSON)을 주면 같은 트랜잭션에서 작업 대기열에 넣는다."""
         with self.connect() as conn:
             changed = conn.execute("UPDATE documents SET status='processing', updated_at=?, parser=?, error=NULL, error_code=NULL, run_id=? WHERE id=? AND status != 'processing'", (now(), parser, run_id, doc_id)).rowcount
             if changed:
                 self._event(conn, doc_id, "processing", "로컬 처리 요청을 접수했습니다.")
+                conn.execute("DELETE FROM parse_jobs WHERE document_id=?", (doc_id,))
+                if plan is not None:
+                    conn.execute("INSERT INTO parse_jobs (document_id, run_id, plan, unattended) VALUES (?, ?, ?, ?)",
+                                 (doc_id, run_id, plan, int(unattended)))
             return bool(changed)
+
+    # ------------------------------------------------------------ 작업 대기열
+    def job(self, run_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM parse_jobs WHERE run_id=?", (run_id,)).fetchone()
+            return dict(row) if row else None
+
+    def next_job(self, moment: float) -> dict[str, Any] | None:
+        """지금 처리할 수 있는 가장 앞의 작업을 처리 중으로 표시해 돌려준다."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT rowid, * FROM parse_jobs WHERE running=0 AND not_before<=? ORDER BY not_before, rowid LIMIT 1",
+                               (moment,)).fetchone()
+            if row is None:
+                return None
+            conn.execute("UPDATE parse_jobs SET running=1 WHERE rowid=?", (row["rowid"],))
+            return dict(row)
+
+    def has_jobs(self, ready_by: float | None = None) -> bool:
+        with self.connect() as conn:
+            if ready_by is None:
+                return conn.execute("SELECT 1 FROM parse_jobs LIMIT 1").fetchone() is not None
+            return conn.execute("SELECT 1 FROM parse_jobs WHERE running=1 OR not_before<=? LIMIT 1", (ready_by,)).fetchone() is not None
+
+    def defer_job(self, run_id: str, not_before: float, *, crashed: bool = False, message: str) -> None:
+        with self.connect() as conn:
+            column = "crashes" if crashed else "tries"
+            conn.execute(f"UPDATE parse_jobs SET running=0, not_before=?, {column}={column}+1 WHERE run_id=?", (not_before, run_id))
+            row = conn.execute("SELECT document_id FROM parse_jobs WHERE run_id=?", (run_id,)).fetchone()
+            if row:
+                self._event(conn, row[0], "processing", message)
+
+    def release_jobs(self) -> None:
+        """정상 종료: 하던 작업을 죽은 횟수에 세지 않고 대기로 돌린다."""
+        with self.connect() as conn:
+            conn.execute("UPDATE parse_jobs SET running=0 WHERE running=1")
+
+    def drop_job(self, run_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM parse_jobs WHERE run_id=?", (run_id,))
+
+    def recover_jobs(self, max_crashes: int) -> list[tuple[str, str]]:
+        """시작할 때: 처리 중에 멈춘 작업을 대기로 돌리고, 죽은 횟수가 max_crashes에 이른 (문서, 실행)을 돌려준다."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("UPDATE parse_jobs SET running=0, crashes=crashes+1, not_before=1 WHERE running=1")
+            conn.execute("DELETE FROM parse_jobs WHERE NOT EXISTS (SELECT 1 FROM documents d WHERE d.id=parse_jobs.document_id "
+                         "AND d.status='processing' AND d.run_id=parse_jobs.run_id)")
+            return [(row[0], row[1]) for row in conn.execute("SELECT document_id, run_id FROM parse_jobs WHERE crashes>=?", (max_crashes,))]
 
     def finish(self, doc_id: str, run_id: str, *, status: str, parser: str | None, parser_version: str | None, result_file: str | None, error: str | None, warnings: list[str] | None = None, ocr_enabled: bool | None = None, locations: list[dict] | None = None, duration_ms: int | None = None, error_code: str | None = None, fidelity: dict | None = None, evidence: dict | None = None, options: dict | None = None, qc_version: str | None = None, warning_codes: list[str | None] | None = None) -> bool:
         assert status in {"completed", "failed", "unsupported"}
@@ -341,6 +421,7 @@ class DocumentRepository:
             else:
                 # Keep the last successful result and its parser metadata on failure.
                 changed = conn.execute("UPDATE documents SET status=?, updated_at=?, parser=?, error=?, error_code=?, run_id=NULL WHERE id=? AND status='processing' AND run_id=?", (status, now(), parser, error, error_code, doc_id, run_id)).rowcount
+            conn.execute("DELETE FROM parse_jobs WHERE run_id=?", (run_id,))
             if changed:
                 self._event(conn, doc_id, status, "파싱을 완료했습니다." if status == "completed" else (error or "처리하지 못했습니다."))
             return bool(changed)
@@ -373,8 +454,9 @@ class DocumentRepository:
         message = "서버가 재시작되어 처리가 중단되었습니다. 다시 실행해 주세요."
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            ids = [row[0] for row in conn.execute("SELECT id FROM documents WHERE status='processing'")]
-            conn.execute("UPDATE documents SET status='failed', updated_at=?, error=?, error_code='interrupted', run_id=NULL WHERE status='processing'", (now(), message))
+            orphan = "status='processing' AND id NOT IN (SELECT document_id FROM parse_jobs)"
+            ids = [row[0] for row in conn.execute(f"SELECT id FROM documents WHERE {orphan}")]
+            conn.execute(f"UPDATE documents SET status='failed', updated_at=?, error=?, error_code='interrupted', run_id=NULL WHERE {orphan}", (now(), message))
             for doc_id in ids:
                 self._event(conn, doc_id, "failed", message)
             return len(ids)

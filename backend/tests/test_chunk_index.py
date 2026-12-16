@@ -5,8 +5,9 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from app import chunk_index
 from app.chunk_index import DEFAULT_STRATEGY, build, clean_strategy, strategy_key
-from app.chunking import MAX_SOURCE_CHARS, ChunkingError
+from app.chunking import ChunkingError
 from app.config import Settings
 from main import create_app
 from tests.raw_upload import raw
@@ -89,9 +90,13 @@ def test_existing_documents_are_chunked_without_parsing_again(tmp_path):
         assert len(client.get(f"/api/live/documents/{doc_id}/runs").json()["runs"]) == 1
 
 
-def test_chunking_failure_is_its_own_state_and_parsing_stays_done(tmp_path):
+def test_chunking_failure_is_its_own_state_and_parsing_stays_done(tmp_path, monkeypatch):
+    def refuse(*_):
+        raise ChunkingError("이 글은 나눌 수 없습니다(글자 조건).")
+
+    monkeypatch.setattr(chunk_index, "build", refuse)
     with _client(tmp_path, chunk_index=False) as client:
-        doc_id, _ = _parsed(client, "긴 글.txt", ("가" * (MAX_SOURCE_CHARS + 10)).encode("utf-8"))
+        doc_id, _ = _parsed(client, "긴 글.txt", "본문".encode("utf-8"))
         body = client.post(f"/api/live/documents/{doc_id}/chunks").json()
         assert body["state"] == "failed" and body["chunks"] == [] and "자" in body["error"]
         assert client.get(f"/api/live/documents/{doc_id}").json()["status"] == "completed"

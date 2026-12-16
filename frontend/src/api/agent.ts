@@ -15,7 +15,7 @@ export type AgentDocument = {
 };
 export type AgentCall = { ts: string; tool: string; args: Record<string, unknown>; kind: string | null; repeat: boolean; ms: number | null; result: string;
   text: string; docs: number[]; session: string | null };
-export type AgentActivity = { available: boolean; batches: AgentBatch[]; documents: AgentDocument[]; calls: AgentCall[] };
+export type AgentActivity = { available: boolean; batches: AgentBatch[]; documents: AgentDocument[]; documents_total: number; calls: AgentCall[] };
 
 const ACTIVITY_URL = '/api/agent/activity';
 const list = <T,>(value: unknown): T[] => Array.isArray(value) ? value as T[] : [];
@@ -40,6 +40,7 @@ function normalize(body: Partial<AgentActivity>): AgentActivity {
       batches: list<number>(doc.batches).filter(Number.isInteger), calls: count(doc.calls),
       reviews: { open: count(doc.reviews?.open), correct: count(doc.reviews?.correct), wrong: count(doc.reviews?.wrong), unclear: count(doc.reviews?.unclear) },
     })),
+    documents_total: Math.max(count(body.documents_total), list(body.documents).length),
     calls: list<Partial<AgentCall>>(body.calls).map(call => ({
       ts: String(call.ts ?? ''), tool: String(call.tool ?? ''),
       args: call.args && typeof call.args === 'object' && !Array.isArray(call.args) ? call.args : {},

@@ -25,6 +25,8 @@ ERROR_CODES = {
     "interrupted": "stopped",
     "queue_full": "queue-full",
     "internal_error": "internal",
+    "worker_crashed": "crash",
+    "parse_stalled": "stalled",
 }
 
 # 경고 코드를 저장하기 전 실행(warning_codes 없음)의 경고 문장 앞부분 → 짧은 코드. 지금 경고는 내는 곳에서 코드를 붙인다(app/notices.py).
@@ -140,6 +142,8 @@ MEANINGS = {
     "stopped": "서버 종료·재시작으로 중단됨. 다시 파싱하면 됨",
     "queue-full": "서버 대기열이 가득 차 거절됨. 다시 파싱하면 됨",
     "internal": "예상하지 못한 서버 오류",
+    "crash": "이 파일을 처리하다 파서가 두 번 종료됨(메모리 부족·손상). 다른 문서는 계속 처리함",
+    "stalled": "오래 진행이 없어 이 파일의 처리를 중단함. 다른 문서는 계속 처리함",
     "unknown": "실패 코드가 없는 이전 기록. doc 으로 원인 확인",
     "empty": "이미지에서 글자를 찾지 못함. 글자 없는 사진이면 정상이고, 글자가 있는 이미지라면 OCR이 놓친 것",
     # 경고

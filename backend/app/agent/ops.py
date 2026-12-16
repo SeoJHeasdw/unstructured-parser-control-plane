@@ -17,6 +17,7 @@ from pathlib import Path
 import platform
 import re
 import secrets
+import shutil
 import sys
 import threading
 import time
@@ -32,13 +33,19 @@ from app.folder_import import hidden, resolve_roots, root_candidates
 
 PROJECT = Path(__file__).resolve().parents[3]
 APP_DIR = Path(__file__).resolve().parents[1]
-SCAN_LIMIT = 20000
 # 한 번 읽기(read·source)에 돌려주는 글자 수. 이어 읽기는 line으로 한다. 사내 모델 문맥에 맞춰 DOCOPS_AGENT_READ_CHARS로 바꾼다.
 READ_LIMIT = max(2000, min(60000, int(os.environ.get("DOCOPS_AGENT_READ_CHARS", "12000") or 12000)))
 CALL_TEXT_LIMIT = 12000  # 호출 기록에 남기는 결과 글자 수(콘솔 '호출 기록'에서 펼쳐 본다)
 REF_LIMIT = 3
 LOCK_NAMES = {"thumbs.db", "desktop.ini", ".ds_store"}
 WAIT_POLL_SECONDS = 2.0  # 처리만 기다릴 때 상태를 묻는 간격(등록할 파일이 있으면 0.2초)
+UPLOADS_PER_ROUND = 100  # 한 회차에 등록하는 파일 수(회차 끝에 진행 상황을 저장한다)
+MAX_LOST = 3             # 같은 요청의 응답이 이만큼 끊기면 오류로 남긴다
+MIN_FREE_BYTES = 2 * 1024 ** 3  # 데이터 폴더의 남은 공간이 이보다 적으면 등록을 멈춘다
+LARGE_BATCH = 200        # 이보다 큰 묶음은 문서별 실행을 묻지 않고 요약한다
+BACKGROUND_OVER = 50     # 이보다 큰 묶음은 끝날 때까지 붙잡지 않고 콘솔 서버에 맡긴다
+TOUCHED_LIMIT = 200      # 호출 기록에 남기는 문서 수
+HEARTBEAT_SECONDS = 30   # 콘솔 서버가 묶음을 이어받는다는 표시가 이보다 오래되면 직접 진행한다
 PROGRESS_SECONDS = 2.0  # 진행 알림 간격. OpenCode의 MCP 요청 시간 제한 기본값(5초)보다 짧아야 한다.
 FRESH_WAIT_SECONDS = 20.0  # 길게 기다릴 때 새로 끝난 문서가 생겨도 이만큼은 모아서 돌려준다
 FRESH_LIMIT = 12
@@ -152,7 +159,7 @@ def as_bool(value) -> bool:
         return False
     if word in _TRUE:
         return True
-    raise ToolError("bad-arg", "reparse와 confirm은 true 또는 false를 넣으세요.")
+    raise ToolError("bad-arg", "reparse는 true 또는 false를 넣으세요.")
 
 
 def as_int(value) -> int | None:
@@ -172,6 +179,10 @@ def as_text(value) -> str:
     if isinstance(value, (list, tuple)):
         return " ".join(as_text(item) for item in value)
     return str(value).strip()
+
+
+class DiskFull(Exception):
+    pass
 
 
 class Store:
@@ -265,7 +276,7 @@ def _basis_note(basis: dict | None) -> str:
 
 class Ops:
     def __init__(self, runtime_dir: Path, runtime_id: str | None = None, roots: list[Path] | None = None,
-                 wait_seconds: float | None = None, confirm_over: int | None = None, api: Api | None = None):
+                 wait_seconds: float | None = None, api: Api | None = None, server: bool = False):
         self.store = Store(runtime_dir / "agent")
         self.api = api or Api(runtime_id)
         self.roots, self.root_notes = self._roots(roots)
@@ -275,8 +286,12 @@ class Ops:
         # 진행 알림으로 시간 제한을 늘리는 클라이언트(Waiter.notify)에서는 이만큼까지 한 번에 기다린다. 0이면 쓰지 않는다.
         self.long_wait_seconds = float(os.environ.get("DOCOPS_AGENT_LONG_WAIT_SECONDS", "300") or 0)
         self._waiter = Waiter()
+        self._ticked = 0.0
         self._reported: dict[int, set[str]] = {}  # 묶음마다 '새로 끝난 문서'로 이미 알린 문서
-        self.confirm_over = confirm_over if confirm_over is not None else int(os.environ.get("DOCOPS_AGENT_CONFIRM_OVER", "50"))
+        self.server = server  # 콘솔 서버 안에서 묶음을 이어 가는 작업자
+        self._known: dict | None = None   # 이번 회차의 원본 경로 → 문서(registry.json)
+        self._learned: dict = {}          # 이번 회차에 새로 안 것
+        self._by_name: dict | None = None  # 이번 회차의 (이름, 크기) → 문서들
         self._pump_thread: threading.Thread | None = None
         self._pump_lock = threading.Lock()
         self._stop = threading.Event()
@@ -490,15 +505,19 @@ class Ops:
         except (OSError, RuntimeError):
             return False
 
+    def _tick(self, message: str) -> None:
+        """오래 걸리는 훑기 중에 클라이언트의 요청 시간 제한이 지나지 않게 진행 알림을 보낸다."""
+        if self._waiter.notify and time.monotonic() - self._ticked >= PROGRESS_SECONDS:
+            self._waiter.notify(message)
+            self._ticked = time.monotonic()
+
     def _walk(self, folder: Path):
         count = 0
         for current, dirs, files in os.walk(folder):
             dirs[:] = sorted(d for d in dirs if not hidden(d) and self._allowed_file(Path(current) / d))
             for name in sorted(files):
                 count += 1
-                if count > SCAN_LIMIT:
-                    raise ToolError("scan-limit", f"한 폴더에서 확인할 수 있는 파일은 {SCAN_LIMIT:,}개입니다.",
-                                    "하위 폴더를 지정해 다시 부르세요.")
+                self._tick(f"폴더 확인 중 {count:,}개")
                 path = Path(current) / name
                 if self._inside(path.resolve()):
                     yield path
@@ -557,7 +576,8 @@ class Ops:
     def classify(self, files: list[Path], filtered: bool) -> tuple[list[Path], Counter]:
         supported = set(self.parsers()["routes"])
         keep, skips = [], Counter()
-        for path in files:
+        for index, path in enumerate(files, 1):
+            self._tick(f"파일 확인 중 {index:,}/{len(files):,}")
             name = path.name
             if name.startswith("~$"):
                 skips["lock"] += 1
@@ -616,7 +636,7 @@ class Ops:
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ 도구: parse / wait
-    def parse(self, target: str, reparse: bool = False, confirm: bool = False) -> str:
+    def parse(self, target: str, reparse: bool = False) -> str:
         text = as_text(target)
         lowered = text.strip().lower()
         items, skips, label = [], Counter(), text
@@ -638,15 +658,6 @@ class Ops:
                 detail = " ".join(f"{code}{count}" for code, count in skips.most_common()) or "없음"
                 raise ToolError("not-found", f"처리할 파일이 없습니다(건너뜀: {detail}).", "files 로 확인하세요.")
             items = [{"path": str(path.resolve()), "doc": None, "state": "file", "note": ""} for path in keep]
-        if len(items) > self.confirm_over and not confirm:
-            preview = [f"결과: 미리보기 — 대상 {len(items)}개라 아직 시작하지 않았습니다.",
-                       "다음: 사용자에게 확인을 받은 뒤 같은 target에 confirm=true를 넣어 parse를 다시 부르세요."]
-            formats = Counter(Path(item["path"]).suffix.lower().lstrip(".") for item in items if item["path"])
-            if formats:
-                preview.append("형식: " + " ".join(f"{ext}{count}" for ext, count in formats.most_common()))
-            if skips:
-                preview.append("건너뜀: " + " ".join(f"{key}{n}" for key, n in skips.most_common()))
-            return "\n".join(preview)
         with self.store.locked():
             batches = self.store.load("batches", {"next": 1, "items": []})
             unfinished = [b for b in batches["items"] if not b.get("finished")]
@@ -693,9 +704,12 @@ class Ops:
 
     def _await(self, n: int, started: bool) -> str:
         waiter = self._waiter
-        long = waiter.notify is not None and self.long_wait_seconds > 0
+        first = self._batch(n)
+        background = bool(first) and self._background(first)
+        long = waiter.notify is not None and self.long_wait_seconds > 0 and not background
         begun = ticked = time.monotonic()
-        deadline = begun + (self.long_wait_seconds if long else self.wait_seconds)
+        wait = min(self.wait_seconds, 5) if background else self.wait_seconds  # 맡기고 나면 오래 붙잡지 않는다
+        deadline = begun + (self.long_wait_seconds if long else wait)
         reported = self._reported.setdefault(n, set())
         while True:
             batch = self._batch(n)
@@ -724,17 +738,36 @@ class Ops:
         ready = self._fresh_line(fresh or [])
         if ready:
             lines.append(ready[0])
-        lines.append("상태: 묶음이 아직 끝나지 않았습니다. 여기서 진행 상황만 보고하고 멈추면 남은 문서는 대조되지 않습니다.")
-        if ready and ready[1]:
-            lines.append(f"다음: 새로 끝난 문서를 verify(id=\"D{ready[1]}\")부터 대조하고(실패 문서는 doc 으로 원인 확인), "
-                         f"그다음 wait(batch='{label}')를 다시 불러 묶음이 끝날 때까지 이어 가세요.")
+        if self._background(batch):
+            lines.append(self._pace(batch, done))
+            lines.append("상태: 콘솔 서버가 끝까지 이어서 처리합니다. OpenCode를 닫거나 퇴근해도 계속됩니다(콘솔 실행 창과 PC는 켜 두세요).")
+            lines.append(f"다음: 지금 진행 상황을 사용자에게 알리고 여기서 멈추세요. 나중에 wait(batch='{label}')로 확인합니다.")
         else:
-            lines.append(f"다음: 곧바로 wait(batch='{label}')를 다시 부르세요. 사용자가 멈추라고 하지 않았다면 묶음이 끝날 때까지 반복합니다.")
+            lines.append("상태: 묶음이 아직 끝나지 않았습니다. 여기서 진행 상황만 보고하고 멈추면 남은 문서는 대조되지 않습니다.")
+            if ready and ready[1]:
+                lines.append(f"다음: 새로 끝난 문서를 verify(id=\"D{ready[1]}\")부터 대조하고(실패 문서는 doc 으로 원인 확인), "
+                             f"그다음 wait(batch='{label}')를 다시 불러 묶음이 끝날 때까지 이어 가세요.")
+            else:
+                lines.append(f"다음: 곧바로 wait(batch='{label}')를 다시 부르세요. 사용자가 멈추라고 하지 않았다면 묶음이 끝날 때까지 반복합니다.")
         if batch.get("error"):
             lines.append(f"주의: {batch['error']}")
-        if started:
+        if started and not self._background(batch):
             lines.append("참고: CLI 창이나 OpenCode 연결이 닫히면 다음 wait 호출이 남은 등록을 이어갑니다.")
         return "\n".join(lines)
+
+    def server_runs_batches(self) -> bool:
+        return time.time() - self.store.load("runner", {}).get("at", 0) < HEARTBEAT_SECONDS
+
+    def _background(self, batch: dict) -> bool:
+        return len(batch["items"]) > BACKGROUND_OVER and self.server_runs_batches()
+
+    def _pace(self, batch: dict, done: int) -> str:
+        started = _local(batch.get("started"))
+        if not started or not done:
+            return "속도: 아직 끝난 문서가 없어 남은 시간을 알 수 없습니다."
+        left = (_now() - started).total_seconds() / done * (len(batch["items"]) - done)
+        text = f"{left / 3600:.1f}시간" if left >= 3600 else f"{max(1, round(left / 60))}분"
+        return f"속도: 지금까지의 속도면 약 {text} 남았습니다(파일 크기에 따라 달라집니다)."
 
     def _fresh_line(self, ids: list[str]) -> tuple[str, int | None] | None:
         """새로 끝난 문서를 처리 결과별로 한 줄로. 처음 대조할 성공 문서 번호도 준다."""
@@ -761,6 +794,8 @@ class Ops:
         return f"새로 끝난 문서 {sum(map(len, groups.values()))}건: " + " · ".join(pieces), first
 
     def _ensure_pump(self) -> None:
+        if not self.server and self.server_runs_batches():
+            return
         with self._pump_lock:
             if self._pump_thread and self._pump_thread.is_alive():
                 return
@@ -775,28 +810,47 @@ class Ops:
 
     def _pump(self) -> None:
         # 네트워크 요청을 하는 작업자는 runtime마다 한 명이다. 다른 연결도 상태 파일은 읽을 수 있다.
-        while True:
-            if not any(not b.get("finished") for b in self.store.load("batches", {"items": []})["items"]):
-                return
-            with (self.store.dir / "pump.lock").open("a+b") as owner:
-                try:
-                    try_lock(owner)
-                except OSError:
-                    delay = 0.5
-                else:
-                    try:
-                        delay = self._pump_once()
-                    except (ServerDown, ApiError, OSError, ToolError) as exc:
-                        self._mark_error(str(exc))
-                        delay = 3
-                    finally:
-                        unlock(owner)
-            if self._stop.wait(delay):
+        while self.has_unfinished():
+            delay = self.pump_once()
+            if self._stop.wait(0.5 if delay is None else delay):
                 return
 
+    @staticmethod
+    def _attempt(item: dict, unknown: str) -> dict:
+        """요청을 보내기 전에 적는 상태. 회차가 끊기면 이 상태가 남아 다시 보내고, 거듭 끊기면 오류로 둔다.
+        다시 보내도 같은 원본은 SHA-256으로 알아보고, 처리 요청은 처리 중이면 409다."""
+        lost = item.get("lost", 0) + 1
+        return {**item, "lost": lost, **({"state": "error", "note": unknown} if lost >= MAX_LOST else {})}
+
+    def pump_once(self) -> float | None:
+        """묶음을 한 회차 진행한다. 다음 회차까지의 시간(초), 다른 작업자가 맡고 있으면 None."""
+        with (self.store.dir / "pump.lock").open("a+b") as owner:
+            try:
+                try_lock(owner)
+            except OSError:
+                return None
+            try:
+                return self._pump_once()
+            except (ServerDown, ApiError, OSError, ToolError) as exc:
+                self._mark_error(str(exc))
+                return 3
+            finally:
+                unlock(owner)
+
+    def has_unfinished(self) -> bool:
+        return any(not batch.get("finished") for batch in self.store.load("batches", {"items": []})["items"])
+
+    def _require_space(self, path: str) -> None:
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return  # 등록할 때 '원본 파일이 없어짐'으로 남는다
+        free = shutil.disk_usage(self.store.dir).free
+        if free < size + MIN_FREE_BYTES:
+            raise DiskFull(f"데이터 폴더의 남은 공간이 {_size(free)}라 새 파일 등록을 멈췄습니다. 공간이 생기면 이어서 등록합니다.")
+
     def _pump_once(self) -> float:
-        # 회차 도중 프로세스가 종료되면 POST 완료 여부가 불명확하다. 기록을 복구하고
-        # 해당 요청은 자동 재전송하지 않는다. queued만 다음 회차의 새 문서 상태로 판정한다.
+        # 회차 도중 프로세스가 종료되면 POST 완료 여부가 불명확하다. 적어 둔 상태를 복구하고 다음 회차에 다시 판단한다.
         journal = self.store.dir / "pump.jsonl"
         with self.store.locked():
             batches = self.store.load("batches", {"items": []})
@@ -818,7 +872,9 @@ class Ops:
             docs = {doc["id"]: doc for doc in self.documents()}  # 등록할 파일이 있으면 같은 이름·크기 문서를 찾아야 한다
         else:  # 처리를 기다리기만 하면 그 문서들만 묻는다(문서가 많아도 전체 목록을 받지 않는다)
             docs = self._documents_by_id([item["doc"] for item in items if item["state"] in ("queued", "pending") and item.get("doc")])
-        uploads, full = 0, False
+        uploads, full, waiting = 0, False, ""
+        self._known, self._learned, self._by_name = None, {}, None
+        before = [(batch["error"], batch["finished"], [item["state"] for item in batch["items"]]) for batch in active.values()]
         with journal.open("a", encoding="utf-8") as handle:
             def record(number, index, item):
                 handle.write(json.dumps([number, index, item], ensure_ascii=True) + "\n")
@@ -835,25 +891,47 @@ class Ops:
                         elif doc["status"] != "processing":
                             item["state"] = "done"
                         continue
-                    if state == "file" and uploads < 20:
-                        record(number, index, {**item, "state": "error", "note": "upload-unknown"})
-                        self._register_item(item, batch, docs)
+                    if state == "file" and uploads < UPLOADS_PER_ROUND and not waiting:
+                        try:
+                            self._require_space(item["path"])
+                        except DiskFull as exc:
+                            waiting = str(exc)
+                            batch["error"] = waiting
+                            continue
+                        record(number, index, self._attempt(item, "upload-unknown"))
+                        self._register_item(item, batch, docs)  # 응답이 끊기면 회차를 접고 위에 적은 상태로 다시 한다
+                        item.pop("lost", None)
                         uploads += 1
                         record(number, index, item)
                     if item["state"] == "pending" and not full:
-                        record(number, index, {**item, "state": "error", "note": "process-unknown"})
+                        record(number, index, self._attempt(item, "process-unknown"))
                         full = self._enqueue_item(item)
+                        item.pop("lost", None)
                         if item["state"] == "queued" and item["doc"] in docs:
                             docs[item["doc"]]["status"] = "processing"
                         record(number, index, item)
                 if all(i["state"] in ("done", "error") for i in batch["items"]):
                     batch["finished"] = _iso()
+        self._save_learned()
+        changed = before != [(batch["error"], batch["finished"], [item["state"] for item in batch["items"]]) for batch in active.values()]
         with self.store.locked():
-            batches = self.store.load("batches", {"items": []})
-            batches["items"] = [active.get(b["n"], b) for b in batches["items"]]
-            self.store.save("batches", batches)
+            if changed:
+                batches = self.store.load("batches", {"items": []})
+                batches["items"] = [active.get(b["n"], b) for b in batches["items"]]
+                self.store.save("batches", batches)
             journal.unlink()
-        return 0.2 if uploads else WAIT_POLL_SECONDS
+        if waiting:
+            return 60
+        return 0.2 if uploads else min(10.0, max(WAIT_POLL_SECONDS, len(items) / 2000))
+
+    def _save_learned(self) -> None:
+        if not self._learned:
+            return
+        with self.store.locked():
+            registry = self.store.load("registry", {})
+            registry.update(self._learned)
+            self.store.save("registry", registry)
+        self._learned, self._known = {}, None
 
     def _documents_by_id(self, ids: list[str]) -> dict[str, dict]:
         found: dict[str, dict] = {}
@@ -902,17 +980,21 @@ class Ops:
             item["state"], item["note"] = "error", "missing-file"
             return
         key = os.path.normcase(str(path))
-        registry = self.store.load("registry", {})
-        entry = registry.get(key)
-        name = _nfc(path.name)
-        candidates = [d for d in reversed(docs.values())
-                      if _nfc(d["name"]) == name and d["size_bytes"] == stat.st_size]
+        if self._known is None:
+            self._known = self.store.load("registry", {})
+        entry = self._learned.get(key) or self._known.get(key)
+        if self._by_name is None:
+            self._by_name = {}
+            for existing in docs.values():
+                self._by_name.setdefault((_nfc(existing["name"]), existing["size_bytes"]), []).append(existing)
+        same_name = self._by_name.setdefault((_nfc(path.name), stat.st_size), [])
+        candidates = same_name[::-1]
         try:
             doc, digest = self._matching_source(path, candidates, entry)
         except OSError:
             item["state"], item["note"] = "error", "read-fail"
             return
-        except (ServerDown, ApiError):
+        except ApiError:
             item["state"], item["note"] = "error", "source-check"
             return
         reused = doc is not None
@@ -925,14 +1007,9 @@ class Ops:
             except OSError:
                 item["state"], item["note"] = "error", "read-fail"
                 return
-            except ServerDown:
-                item["state"], item["note"] = "error", "upload-unknown"
-                return
             docs[doc["id"]] = doc
-        with self.store.locked():
-            registry = self.store.load("registry", {})
-            registry[key] = {"doc": doc["id"], "sha256": digest}
-            self.store.save("registry", registry)
+            same_name.append(doc)
+        self._learned[key] = {"doc": doc["id"], "sha256": digest}
         item["doc"], item["note"] = doc["id"], "reuse" if reused else "new"
         if reused and not batch["reparse"] and doc["status"] in ("completed", "failed", "unsupported"):
             item["state"] = "done"
@@ -945,9 +1022,6 @@ class Ops:
         """처리 요청. 대기열이 가득 차면 True(이번 회차에는 더 넣지 않는다)."""
         try:
             self.api.post(f"/api/live/documents/{item['doc']}/process")
-        except ServerDown:
-            item["state"], item["note"] = "error", "process-unknown"
-            return False
         except ApiError as exc:
             if exc.status == 409:
                 item["state"] = "queued"
@@ -963,16 +1037,18 @@ class Ops:
     def _digest_text(self, batch: dict, again: bool = False) -> str:
         ids = [item["doc"] for item in batch["items"] if item.get("doc") and item["state"] != "error"]
         errors = Counter(item["note"] for item in batch["items"] if item["state"] == "error")
-        for doc_id in ids:
-            if doc_id not in self._touched:
-                self._touched.append(doc_id)
+        self._touched = list(dict.fromkeys([*self._touched, *ids]))
         text = self._batch_summary(f"B{batch['n']}", ids, Counter(batch.get("skips", {})), errors,
                                    reused=sum(1 for i in batch["items"] if i["note"] == "reuse"))
         return ("참고: 이미 끝난 묶음입니다. 지금 문서 상태로 다시 요약했습니다.\n" if again else "") + text
 
     def _batch_summary(self, label: str, ids: list[str], skips: Counter, errors: Counter, reused: int = 0) -> str:
-        docs = {doc["id"]: doc for doc in self.documents()}
-        views = [self.doc_view(docs[doc_id]) for doc_id in dict.fromkeys(ids) if doc_id in docs]
+        ids = list(dict.fromkeys(ids))
+        if len(ids) > LARGE_BATCH:
+            views = self._outcomes(ids)
+        else:
+            docs = {doc["id"]: doc for doc in self.documents()}
+            views = [self.doc_view(docs[doc_id]) for doc_id in ids if doc_id in docs]
         verdicts = Counter(view["verdict"] for view in views)
         bad = verdicts["fail"] + verdicts["unsup"]
         parts = [f"{VERDICT_WORDS[key]} {verdicts[key]}" for key in codes.VERDICTS if verdicts[key]]
@@ -1035,6 +1111,16 @@ class Ops:
         if len(listed) > 50:
             lines.append(f"… 외 {len(listed) - 50}건은 docs 로 보세요.")
         return "\n".join(lines)
+
+    def _outcomes(self, ids: list[str]) -> list[dict]:
+        """문서가 많은 묶음: 문서마다 실행을 읽지 않고 상태와 경고 코드만 한 번에 받는다(이전 실행 비교·평균 시간은 없다)."""
+        views = []
+        for doc in self.api.post("/api/live/batch-outcomes", {"ids": ids})["documents"]:
+            doc["n"] = doc["seq"]
+            warn = [(code, "") for code in doc.pop("warning_codes") or []] if doc["status"] == "completed" else []
+            views.append({"doc": doc, "latest": None, "metrics": None, "previous": None, "warn": warn,
+                          "verdict": codes.verdict(doc["status"], warn, doc.get("error_code"), doc["format"])})
+        return views
 
     def _diff_line(self, views: list[dict]) -> str:
         compared, changes = 0, []
@@ -1608,7 +1694,7 @@ class Ops:
         entry["ms"] = round((time.monotonic() - started) * 1000)
         entry["result"] = text.split("\n", 1)[0][:200]
         entry["text"] = text[:CALL_TEXT_LIMIT]
-        entry["docs"] = list(self._touched)
+        entry["docs"] = list(self._touched)[:TOUCHED_LIMIT]
         self._last_call = (key, time.monotonic())
         try:
             self.store.append_call(entry)
@@ -1622,6 +1708,8 @@ class Ops:
             hint = "검수 결과 보고는 verdicts, 묶음 결과는 wait(batch=\"B번호\")입니다." if name == "report" else "status 부터 부르세요."
             raise ToolError("bad-arg", f"'{name}' 도구는 없습니다. 있는 도구: {', '.join(TOOL_ARGS)}", hint)
         args = {key: value for key, value in (args or {}).items() if value is not None}
+        if name == "parse":
+            args.pop("confirm", None)  # 확인 단계는 없다. 이전 안내를 따르는 모델이 보내도 받는다
         # 약한 모델이 자주 하는 변형: 인자 이름을 다르게 부르거나, 필수 인자를 다른 이름으로 넣는다.
         renamed = {}
         for key, value in args.items():
@@ -1647,14 +1735,14 @@ class Ops:
         if required and not as_text(renamed.get(required)):
             raise ToolError("bad-arg", f"{name} 에는 {required} 가 필요합니다.", EXAMPLES[name])
         for key in spec:
-            if key not in renamed or key in ("size", "offset", "page", "line", "confirm", "reparse"):
+            if key not in renamed or key in ("size", "offset", "page", "line", "reparse"):
                 continue
             value = renamed[key]
             if isinstance(value, (dict, list, bool)) and not (key == "target" and isinstance(value, list)):
                 raise ToolError("bad-arg", f"{key}에 문자열을 넣으세요.")
             renamed[key] = as_text(value)
         if name == "parse":
-            return self.parse(renamed["target"], as_bool(renamed.get("reparse")), as_bool(renamed.get("confirm")))
+            return self.parse(renamed["target"], as_bool(renamed.get("reparse")))
         return getattr(self, name)(**renamed)
 
 
@@ -1667,7 +1755,7 @@ SKIP_WORDS = {"lock": "Office 잠금 파일", "hidden": "숨김·시스템 파�
 TOOL_ARGS = {
     "status": ["check"],
     "files": ["folder", "offset"],
-    "parse": ["target", "reparse", "confirm"],
+    "parse": ["target", "reparse"],
     "wait": ["batch"],
     "docs": ["state", "before"],
     "doc": ["id"],
@@ -1701,5 +1789,5 @@ ARG_ALIASES = {
     "original": "source_text", "original_text": "source_text", "source_snippet": "source_text", "expected": "source_text",
     "parsed": "result_text", "parsed_text": "result_text", "actual": "result_text", "output": "result_text", "result": "result_text",
     "batch_id": "batch", "status": "state", "filter": "state", "verdict": "state", "force": "reparse", "again": "reparse",
-    "yes": "confirm", "dir": "folder", "directory": "folder",
+    "dir": "folder", "directory": "folder",
 }

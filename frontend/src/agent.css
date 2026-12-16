@@ -164,3 +164,4 @@ a.ag-chip:hover { border-color: #cdd9fb; background: var(--accent-soft); text-de
   .ag-chip, .ag-more { min-height: 36px; }
   .ag-toggle { min-height: 44px; }
 }
+.ag-capped { margin: 0; padding: 10px 14px; color: var(--ink-3); font-size: var(--fs-sm); }

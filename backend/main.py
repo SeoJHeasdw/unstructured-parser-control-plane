@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from app.config import Settings
 from app import llm, original_view
+from app.agent.runner import BatchRunner
 from app.connection_store import ConnectionStore
 from app.middleware import OriginGuard, RuntimeHeader
 from app.routers.agent import router as agent_router
@@ -31,11 +32,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         service.start()
         app.state.documents = service
+        runner = BatchRunner(service) if settings.batch_runner else None
+        if runner:
+            runner.start()
         try:
             with ThreadPoolExecutor(max_workers=MAX_PARALLEL_STRATEGIES, thread_name_prefix="chunk-bench") as pool:
                 app.state.chunk_pool = pool
                 yield
         finally:
+            if runner:
+                runner.stop()
             service.stop()
     app = FastAPI(title="Unstructured Data Console Local API", version="0.4.0", lifespan=lifespan)
     app.state.settings = settings

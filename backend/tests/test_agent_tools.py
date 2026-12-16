@@ -72,7 +72,7 @@ def live(tmp_path, monkeypatch):
     outside = tmp_path / "outside.txt"
     outside.write_text("밖", encoding="utf-8")
     with _test_server(runtime, monkeypatch) as url:
-        ops = Ops(runtime, api=Api(base_url=url), roots=[docs], wait_seconds=20, confirm_over=50)
+        ops = Ops(runtime, api=Api(base_url=url), roots=[docs], wait_seconds=20)
         try:
             yield {"ops": ops, "docs": docs, "outside": outside, "runtime": runtime, "url": url}
         finally:
@@ -198,14 +198,14 @@ def test_errors_are_coded_and_logged(live):
     assert entries[-1]["text"] == repeated and entries[-1]["session"] == ops.session and entries[-1]["docs"] == []
 
 
-def test_preview_before_large_batch(live):
-    ops = live["ops"]
-    ops.confirm_over = 1
-    preview = call(ops, "parse", target=str(live["docs"]))
-    assert preview.startswith("결과: 미리보기")
-    assert ops.documents() == []
-    started = call(ops, "parse", target=str(live["docs"]), confirm="true")
-    assert started.startswith("결과: B1 끝")
+def test_many_files_start_without_asking(live):
+    ops, folder = live["ops"], live["docs"] / "많음"
+    folder.mkdir()
+    for index in range(60):
+        (folder / f"{index:02}.txt").write_text(f"문서 {index}", encoding="utf-8")
+    ops.wait_seconds = 60
+    started = call(ops, "parse", target=str(folder), confirm="false")  # 이전 안내를 따르는 모델이 보내도 시작한다
+    assert started.startswith("결과: B1 끝 — 60건")
 
 
 def test_decomposed_korean_names_are_reused(live):
@@ -367,7 +367,7 @@ def test_uncertain_request_is_recovered_without_replaying(live):
     assert ops.documents() == []
 
 
-def test_file_resolution_paging_and_confirmation_for_document_numbers(live):
+def test_file_resolution_and_paging(live):
     ops, docs = live["ops"], live["docs"]
     for n in range(32):
         (docs / "sub" / f"[합성] {n:02}.txt").write_text("샘플", encoding="utf-8")
@@ -381,9 +381,6 @@ def test_file_resolution_paging_and_confirmation_for_document_numbers(live):
     assert len(ops.documents()) == 0
     call(ops, "parse", target="a.txt")
     call(ops, "parse", target="*.csv")
-    ops.confirm_over = 1
-    assert "미리보기" in ops.parse("D1 D2")
-    assert len(ops.runs(ops.find_doc("D1")["id"])) == 1
 
 
 def test_folder_link_cannot_register_an_outside_file(live):
@@ -464,15 +461,15 @@ def test_workspace_and_real_stdio_doctor_stages(tmp_path, monkeypatch, capsys):
     assert "[PASS mcp]" in message and "[FAIL console]" in message
 
 
-def test_large_confirmed_batch_runs_all_upload_rounds(live):
+def test_large_batch_runs_all_upload_rounds(live, monkeypatch):
+    monkeypatch.setattr("app.agent.ops.UPLOADS_PER_ROUND", 20)
     ops = live["ops"]
     folder = live["docs"] / "묶음"
     folder.mkdir()
     for index in range(75):
         (folder / f"{index:03}.txt").write_text(f"합성 문서 {index}", encoding="utf-8")
-    assert "미리보기" in ops.parse(str(folder))
     ops.wait_seconds = 60
-    summary = ops.parse(str(folder), confirm=True)
+    summary = ops.parse(str(folder))
     assert summary.startswith("결과: B1 끝 — 75건: 경고 없음 75")
     assert "… 외 25건은 docs 로 보세요." in summary
     assert len(ops.documents()) == 75

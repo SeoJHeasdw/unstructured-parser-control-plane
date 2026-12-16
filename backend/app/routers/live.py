@@ -102,6 +102,15 @@ def qc_summary(request: Request):
     return request.app.state.documents.qc_summary()
 
 
+@summary_router.post("/batch-outcomes")
+def batch_outcomes(request: Request, body: dict = Body(...)):
+    """ids: 문서 ID 목록. 문서마다 상태·실패 코드·경고 코드만 준다(작업 도구의 큰 묶음 요약)."""
+    ids = body.get("ids") if isinstance(body, dict) else None
+    if not isinstance(ids, list) or not all(isinstance(value, str) for value in ids):
+        raise HTTPException(422, "ids에 문서 ID 목록을 넣어 주세요.")
+    return {"documents": request.app.state.documents.repo.outcomes(ids)}
+
+
 @summary_router.get("/changes")
 def document_changes(request: Request):
     """문서 목록 변경 표식. 작업 에이전트·허용 폴더 가져오기·다른 창이 올린 문서를 문서함이 알아채도록 가볍게 묻는다."""

@@ -41,8 +41,7 @@ def cli(argv: list[str]) -> int:
             return 2
         try:
             env = workspace_server(Path(argv[1]).expanduser()).get("environment", {})
-            for key in ("DOCOPS_AGENT_ROOTS", "DOCOPS_RUNTIME_DIR", "DOCOPS_API_URL", "DOCOPS_AGENT_WAIT_SECONDS",
-                        "DOCOPS_AGENT_CONFIRM_OVER"):
+            for key in ("DOCOPS_AGENT_ROOTS", "DOCOPS_RUNTIME_DIR", "DOCOPS_API_URL", "DOCOPS_AGENT_WAIT_SECONDS"):
                 if key in env:
                     os.environ[key] = env[key]
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:

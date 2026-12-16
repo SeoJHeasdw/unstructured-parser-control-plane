@@ -183,6 +183,8 @@ class _GatewayError(Exception):
 
 
 _FATAL = (400, 401, 403, 404, 422)  # 설정 문제는 다시 해도 같다
+transient_failures = 0  # 잠시 뒤에는 될 수 있는 실패(연결·시간 초과·429·5xx)로 끝난 호출 수
+on_attempt = None       # 요청 한 번이 끝날 때마다 부른다(오래 걸리는 문서가 멈춘 것이 아님을 알린다)
 _OPTION_REJECTED = (400, 422, 500, 502)
 _TEMPLATE_OFF = {"chat_template_kwargs": {"enable_thinking": False}}  # vLLM
 # 추론 끄기 요청. 서버마다 항목이 달라 함께 보내고(OpenRouter reasoning, Ollama reasoning_effort), 거절하면 뒤의 것으로 줄인다.
@@ -207,6 +209,11 @@ def _reading(payload: dict) -> Reading:
     return Reading(unwrap(raw), choice.get("finish_reason") == "length", str(payload.get("model") or "")[:200], thought)
 
 
+def _attempted() -> None:
+    if on_attempt:
+        on_attempt()
+
+
 def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | None = None, attempts: int = 3) -> Reading:
     """그림 한 장(PNG)을 모델에 보내 글자를 받는다. 실패하면 attempts번까지 다시 시도한다.
     범용 비전 모델에는 추론 끄기를 함께 보내고, 게이트웨이가 그 항목을 거절하면(400·422·500·502) 줄여서 다시 보낸다."""
@@ -227,6 +234,7 @@ def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | No
         try:
             with request.urlopen(req, timeout=_timeout(), context=_context()) as response:
                 reading = _reading(json.loads(response.read(8_000_000).decode("utf-8", "replace")))
+            _attempted()
             if conn.kind == "general":
                 _accepted[key] = variant
             return reading
@@ -238,6 +246,7 @@ def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | No
             code, reason = exc.code, f"게이트웨이 오류 {exc.code}" if exc.code else "게이트웨이 오류 응답"
         except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             reason = type(exc).__name__
+        _attempted()
         if code in _OPTION_REJECTED and variant < len(_NO_THINKING) - 1:
             variant += 1
             continue
@@ -246,6 +255,9 @@ def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | No
         attempt += 1
         if attempt < attempts:
             time.sleep(wait)
+    if code is None or code in (408, 429) or code >= 500:
+        global transient_failures
+        transient_failures += 1
     proxied = (code is None or code >= 500 or code in (403, 407)) and proxy_in_use(url)
     raise OcrError(f"OCR 모델 호출에 실패했습니다({reason}). OCR 연결 설정과 게이트웨이 상태를 확인해 주세요." + (" " + PROXY_HINT if proxied else ""), code)
 

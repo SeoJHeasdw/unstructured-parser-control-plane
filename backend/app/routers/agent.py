@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query, Request
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 # 묶음 요약(parse·wait)은 묶음 문서 전체를 호출 기록에 적는다. 문서별 작업 시각은 묶음 기록과 문서 이벤트에서 센다.
 BATCH_TOOLS = {"parse", "wait"}
+DOCUMENT_LIMIT = 500  # 화면에 보내는 다룬 문서 수(최근 작업부터)
 WAITING = {"file", "pending", "queued"}
 FINISHED = {"completed": "parsed", "failed": "parse-failed", "unsupported": "unsupported"}
 # 묶음 시각(작업 도구)과 문서 이벤트(서버)는 같은 PC 시계지만 초 단위로 잘려 기록된다.
@@ -142,4 +143,5 @@ def activity(request: Request, limit: int = Query(200, ge=1, le=2000)):
                         "reviews": {key: counts.get(key, 0) for key in ("open", "correct", "wrong", "unclear")}}))
     oldest = datetime.min.replace(tzinfo=datetime.now().astimezone().tzinfo)
     handled = [row for _, row in sorted(rows, key=lambda pair: pair[0] or oldest, reverse=True)]
-    return {"available": root.is_dir(), "batches": batches, "documents": handled, "calls": calls}
+    return {"available": root.is_dir(), "batches": batches, "documents": handled[:DOCUMENT_LIMIT], "documents_total": len(handled),
+            "calls": calls}

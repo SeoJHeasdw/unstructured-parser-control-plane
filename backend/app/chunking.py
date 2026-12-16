@@ -1,6 +1,8 @@
 """청킹 벤치의 분할 전략."""
 from bisect import bisect_left, bisect_right
 from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import accumulate
@@ -20,6 +22,17 @@ IMAGE_POLICIES = ("drop", "caption")
 QUESTION_KINDS = ("text", "table", "image")
 MAX_SOURCE_CHARS = 400_000
 MAX_CHUNKS = 10_000
+# 위 두 값은 화면에서 전략을 비교·편집할 때의 상한이다. 문서를 저장 청크로 나눌 때는 whole_document로 푼다.
+_WHOLE = ContextVar("docops_whole_document", default=False)
+
+
+@contextmanager
+def whole_document():
+    token = _WHOLE.set(True)
+    try:
+        yield
+    finally:
+        _WHOLE.reset(token)
 SIZE_RANGE = {"chars": (50, 20_000), "tokens": (20, 8_000)}
 DEFAULT_SIZE = {"chars": 800, "tokens": 400}
 
@@ -492,7 +505,7 @@ class Source:
     def __init__(self, text: str, pages_by_line: list | None = None):
         if not isinstance(text, str):
             raise ChunkingError("원문 텍스트가 필요합니다.")
-        if len(text) > MAX_SOURCE_CHARS:
+        if len(text) > MAX_SOURCE_CHARS and not _WHOLE.get():
             raise ChunkingError(f"원문이 {MAX_SOURCE_CHARS:,}자를 넘습니다. 문서를 나눠서 비교해 주세요.")
         self.text = text
         self.n = len(text)
@@ -626,7 +639,7 @@ def _join(pieces: list[_Piece]) -> _Piece:
 
 
 def _cap(pieces: list) -> None:
-    if len(pieces) > MAX_CHUNKS:
+    if len(pieces) > MAX_CHUNKS and not _WHOLE.get():
         raise ChunkingError(f"청크가 {MAX_CHUNKS:,}개를 넘습니다. 크기를 늘리거나 겹침을 줄여 주세요.")
 
 
@@ -1223,7 +1236,7 @@ def _column_units(src: Source, el: Element, cap: Element | None, unit: str, size
         return [_table_unit(src, el, 0, 0, cap, "raw", unit)]
     rows = [_cells(src.text[a:b]) for a, b in block.rows]
     width = max(len(el.header), max(map(len, rows)))
-    if width * len(rows) > 1_000_000 or width > MAX_CHUNKS:
+    if (width * len(rows) > 1_000_000 or width > MAX_CHUNKS) and not _WHOLE.get():
         raise ChunkingError("표가 너무 큽니다. 행 기준으로 나눠 주세요.")
     rows = [[cell.replace("|", "\\|") for cell in row] for row in rows]
     if width < 2:
@@ -1250,7 +1263,7 @@ def _column_units(src: Source, el: Element, cap: Element | None, unit: str, size
                 _cap(out)
                 start, used, lines = idx, base, []
             projected_chars += len(line) + 1 + (len(heading) if not lines else 0)
-            if projected_chars > MAX_SOURCE_CHARS * 4:
+            if projected_chars > MAX_SOURCE_CHARS * 4 and not _WHOLE.get():
                 raise ChunkingError("첫 열이나 표 제목이 너무 많이 반복됩니다. 행 기준으로 나눠 주세요.")
             lines.append(line)
             used += cost

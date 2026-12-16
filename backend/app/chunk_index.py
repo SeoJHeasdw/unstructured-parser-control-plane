@@ -12,7 +12,7 @@ from pathlib import Path
 import threading
 
 from app.chunk_qc import annotate, text_hash
-from app.chunking import STRATEGY_LABELS, ChunkingError, Source, line_pages, normalize_strategy, run_strategy
+from app.chunking import STRATEGY_LABELS, ChunkingError, Source, line_pages, normalize_strategy, run_strategy, whole_document
 from app.qc import code_fingerprint
 from app.search import text_key
 
@@ -66,8 +66,9 @@ def strategy_key(strategy: dict) -> str:
 
 def build(markdown: str, locations: list | None, strategy: dict) -> list[dict]:
     """결과 Markdown을 나눈 청크. 청크마다 덮는 쪽·시트(regions)와 원문 대조로 갈 결과 줄(line·line_end)을 붙인다."""
-    source = Source(markdown, line_pages(locations, markdown))
-    result = run_strategy(source, strategy)
+    with whole_document():  # 문서가 길어도 저장 청크는 만든다(검색에서 빠지지 않게)
+        source = Source(markdown, line_pages(locations, markdown))
+        result = run_strategy(source, strategy)
     return prepare(markdown, locations, result["chunks"])
 
 

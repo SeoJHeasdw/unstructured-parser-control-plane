@@ -35,6 +35,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
@@ -602,6 +603,11 @@ def summary(full, warnings, stale=()):
 
 # ---------------------------------------------------------------- run
 
+STOPPED = (0, 130, -2, 3221225786)  # 정상 종료, Ctrl+C(POSIX·Windows)
+STARTUP_FAILED = 1                  # launch_local이 서버를 띄우지 못하고 끝낸 코드
+STARTUP_SECONDS = 30
+MAX_RESTARTS_PER_HOUR = 5
+
 def check_ready():
     """setup 기록과 지금 코드가 맞는지 본다. 맞으면 전체 모드 여부를 돌려준다."""
     state = read_state()
@@ -638,12 +644,29 @@ def start(args):
     if stamp and stamp.get("built_at"):
         # 고객사에서 어떤 화면이 떴는지 바로 대조할 수 있게 빌드 시각을 보여 준다.
         say(f"화면 빌드: {stamp['built_at']}", "run")
-    process = subprocess.Popen([str(venv_python()), "launch_local.py", str(args.port), "0" if args.no_browser else "1"],
-                               cwd=BACKEND)
-    try:
-        return process.wait()
-    except KeyboardInterrupt:
-        return process.wait()
+    return keep_running([str(venv_python()), "launch_local.py", str(args.port), "0" if args.no_browser else "1"])
+
+
+def keep_running(command, *, popen=None, clock=time.monotonic, sleep=time.sleep):
+    """서버가 처리 중에 죽으면 다시 띄운다. 남은 파싱은 다음 서버가 이어서 처리한다."""
+    restarts = []
+    while True:
+        started = clock()
+        process = (popen or subprocess.Popen)(command, cwd=BACKEND)
+        try:
+            code = process.wait()
+        except KeyboardInterrupt:
+            return process.wait()
+        # 정상 종료·Ctrl+C, 또는 뜨지 못하는 설정 문제는 그대로 끝낸다. 죽은 것은 뜬 직후여도 다시 띄운다(횟수 상한 있음).
+        if code in STOPPED or (code == STARTUP_FAILED and clock() - started < STARTUP_SECONDS):
+            return code
+        restarts = [at for at in restarts if clock() - at < 3600] + [clock()]
+        if len(restarts) > MAX_RESTARTS_PER_HOUR:
+            say("콘솔이 한 시간에 여러 번 종료되어 다시 시작하지 않습니다. 위 오류를 확인하세요.", "run")
+            return code
+        say(f"콘솔이 비정상 종료되었습니다(코드 {code}). 5초 뒤 다시 시작하며, 남은 파싱은 이어서 처리합니다.", "run")
+        command = [*command[:-1], "0"]  # 브라우저는 다시 열지 않는다
+        sleep(5)
 
 
 # ---------------------------------------------------------------- reset

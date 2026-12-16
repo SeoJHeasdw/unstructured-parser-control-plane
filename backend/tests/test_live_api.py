@@ -230,32 +230,37 @@ def test_many_documents_can_wait_in_the_queue(tmp_path, monkeypatch):
         for doc in ids:
             wait_status(client, doc, 'completed', 30)
 
-def test_shutdown_marks_queued_retries_failed_and_keeps_previous_result(client, monkeypatch):
-    previous_id = upload(client, 'previous.txt', b'earlier result').json()['id']
-    client.post(f'/api/live/documents/{previous_id}/process')
-    wait_status(client, previous_id, 'completed')
-    blocker_id = upload(client, 'blocking.txt', b'blocking').json()['id']
-    started = threading.Event()
-    release = threading.Event()
-    def blocked_parser(path, extension, options=None):
-        started.set()
-        assert release.wait(5)
-        return ParsedDocument(markdown='blocker finished', parser='python-text', parser_version='test')
-    service = client.app.state.documents
-    monkeypatch.setattr(service.parsers, 'parse', blocked_parser)
-    assert client.post(f'/api/live/documents/{blocker_id}/process').status_code == 202
-    assert started.wait(3)
-    assert client.post(f'/api/live/documents/{previous_id}/process').status_code == 202
-    stopper = threading.Thread(target=service.stop)
-    stopper.start()
-    try:
-        wait_status(client, previous_id, 'failed')
-        result = client.get(f'/api/live/documents/{previous_id}/result').json()
-        assert result['markdown'] == 'earlier result' and result['is_stale'] is True
-    finally:
-        release.set()
-        stopper.join(timeout=5)
-    assert not stopper.is_alive()
+def test_shutdown_keeps_queued_requests_and_the_next_start_finishes_them(tmp_path, monkeypatch):
+    settings = Settings(runtime_dir=tmp_path)
+    with TestClient(create_app(settings)) as client:
+        previous_id = upload(client, 'previous.txt', b'earlier result').json()['id']
+        client.post(f'/api/live/documents/{previous_id}/process')
+        wait_status(client, previous_id, 'completed')
+        blocker_id = upload(client, 'blocking.txt', b'blocking').json()['id']
+        started = threading.Event()
+        release = threading.Event()
+        def blocked_parser(path, extension, options=None):
+            started.set()
+            assert release.wait(5)
+            return ParsedDocument(markdown='blocker finished', parser='python-text', parser_version='test')
+        service = client.app.state.documents
+        monkeypatch.setattr(service.parsers, 'parse', blocked_parser)
+        assert client.post(f'/api/live/documents/{blocker_id}/process').status_code == 202
+        assert started.wait(3)
+        assert client.post(f'/api/live/documents/{previous_id}/process').status_code == 202
+        stopper = threading.Thread(target=service.stop)
+        stopper.start()
+        try:
+            assert client.get(f'/api/live/documents/{previous_id}').json()['status'] == 'processing'
+            result = client.get(f'/api/live/documents/{previous_id}/result').json()
+            assert result['markdown'] == 'earlier result' and result['is_stale'] is True
+        finally:
+            release.set()
+            stopper.join(timeout=15)
+        assert not stopper.is_alive()
+    with TestClient(create_app(settings)) as client:
+        wait_status(client, previous_id, 'completed')
+        assert len(client.get(f'/api/live/documents/{previous_id}/runs').json()['runs']) == 2
 
 
 def test_document_numbers_follow_upload_order_and_survive_upgrade(tmp_path):

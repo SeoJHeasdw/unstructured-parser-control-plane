@@ -39,6 +39,11 @@ class Settings:
     qc_reverify: bool = True
     # 최신 성공 실행을 저장 청크 전략으로 나누는 백그라운드 작업(외부 호출 없음). 끄면 문서마다 '지금 나누기'로만 만든다.
     chunk_index: bool = True
+    # 파서를 별도 프로세스에서 돌릴지, 그 프로세스가 진행 없이 버틸 수 있는 시간(분, 0이면 제한 없음).
+    isolate_parser: bool = False
+    parse_stall_minutes: int = 60
+    # 작업 도구가 만든 묶음을 콘솔 서버가 이어서 등록·접수할지.
+    batch_runner: bool = False
     # 파싱 옵션의 기본값(문서마다 다시 파싱할 때 바꿀 수 있다). 숨긴 행·열: exclude·include, 그림 설명: 모델이 만든 설명을 결과에 넣을지.
     xlsx_hidden: str = "exclude"
     image_description: bool = False
@@ -61,12 +66,16 @@ class Settings:
             artifact_path = next((path for path in (bundled_models, default_cache) if path.is_dir()), None)
         static = Path(os.environ.get("DOCOPS_STATIC_DIR", str(_PROJECT / "frontend" / "dist"))).expanduser().resolve()
         prepare = os.environ.get("DOCOPS_OOXML_PREPARE", "1").strip().lower() not in ("0", "false", "no", "off")
+        stall = os.environ.get("DOCOPS_PARSE_STALL_MINUTES", "").strip()
         return cls(runtime_dir=runtime, docling_artifacts=artifact_path, models=load_connections(), static_dir=static if (static / "index.html").is_file() else None,
                    ocr_enabled=os.getenv("DOCOPS_OCR", "1").strip().lower() not in {"0", "false", "no", "off"},
                    ocr_model_dir=Path(os.environ["DOCOPS_OCR_MODELS"]).expanduser() if os.getenv("DOCOPS_OCR_MODELS") else None,
                    drm_signatures=parse_signatures(os.environ.get("DOCOPS_DRM_SIGNATURES")), ooxml_prepare=prepare,
                    qc_reverify=os.environ.get("DOCOPS_QC_REVERIFY", "1").strip().lower() not in ("0", "false", "no", "off"),
                    chunk_index=os.environ.get("DOCOPS_CHUNK_INDEX", "1").strip().lower() not in ("0", "false", "no", "off"),
+                   isolate_parser=os.environ.get("DOCOPS_PARSE_ISOLATE", "1").strip().lower() not in ("0", "false", "no", "off"),
+                   parse_stall_minutes=int(stall) if stall.isdecimal() else 60,
+                   batch_runner=os.environ.get("DOCOPS_BATCH_RUNNER", "1").strip().lower() not in ("0", "false", "no", "off"),
                    xlsx_hidden="include" if os.environ.get("DOCOPS_XLSX_HIDDEN", "").strip().lower() == "include" else "exclude",
                    image_description=os.environ.get("DOCOPS_IMAGE_DESCRIPTION", "0").strip().lower() in ("1", "true", "yes", "on"),
                    standards_files=Path(os.environ.get("DOCOPS_STANDARDS_ROOT", "").strip() or _PROJECT / "samples" / "standards").expanduser().resolve())

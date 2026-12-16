@@ -8,7 +8,7 @@ const notParsedLabels: Record<string, string> = {
   uploaded: '실행 전', unsupported_format: '미지원', unsupported: '미지원', parser_unavailable: '파서·모델 없음', no_text: '본문 없음',
   encrypted: '암호', drm_protected: '문서 보안', drm_suspected: '보안 의심', format_mismatch: '형식 불일치', format_unrecognized: '형식 인식 실패',
   encoding_unknown: '인코딩 모름', limit_exceeded: '한도 초과', interrupted: '중단됨', internal_error: '내부 오류', parse_failed: '파싱 실패',
-  failed: '실패', queue_full: '대기열 가득',
+  failed: '실패', queue_full: '대기열 가득', worker_crashed: '파서 종료', parse_stalled: '진행 없음',
 };
 
 export const qcFilters: QcFilter[] = ['needs_review', 'undetermined', 'no_findings', 'pass_candidate'];

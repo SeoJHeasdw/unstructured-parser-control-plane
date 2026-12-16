@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -572,3 +573,18 @@ def test_relative_runtime_folder_is_read_from_backend_like_the_server(project, m
     assert console.runtime_folder() == (project / "데이터").resolve()
     monkeypatch.delenv("DOCOPS_RUNTIME_DIR")
     assert console.runtime_folder() == project / "runtime"
+
+@pytest.mark.parametrize("codes, ran, starts", [([-9, 0], 120, 2), ([-9, 0], 1, 2), ([0], 120, 1), ([130], 120, 1),
+                                                 ([1], 1, 1), ([-11] * 9, 1, 6)])
+def test_a_crashed_console_is_started_again(codes, ran, starts):
+    """처리 중에 서버가 죽으면 다시 띄우고, 정상 종료·시작 실패·되풀이 종료에서는 멈춘다."""
+    commands, clock = [], [0.0]
+
+    def popen(command, cwd):
+        commands.append(command)
+        code = codes[len(commands) - 1]
+        clock[0] += ran
+        return SimpleNamespace(wait=lambda: code)
+
+    assert console.keep_running(["py", "launch_local.py", "8000", "1"], popen=popen, clock=lambda: clock[0], sleep=lambda _: None) == codes[starts - 1]
+    assert len(commands) == starts and [c[-1] for c in commands[1:]] == ["0"] * (starts - 1)
