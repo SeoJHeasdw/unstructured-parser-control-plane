@@ -35,7 +35,7 @@ Unstructured Data Console는 계속 추가되는 여러 원천의 다양한 파�
 | 같은 망의 접속 (2026-12-15) | 콘솔이 `0.0.0.0`에서 받고 같은 망의 다른 PC도 콘솔 전체를 쓴다. 파일은 본문 그대로(`application/octet-stream`) 올리고, 표준 화면에서 그래도 막힌 PC는 콘솔 PC의 가져올 폴더에서 고르거나 붙여 넣는다 | 로그인·권한이 없다. 서버를 따로 띄우지 않는다 |
 | 검색 › 벡터 DB | Milvus 데이터베이스·컬렉션·파티션, 스키마·인덱스, 청크 원문과 문서 단위 다시 읽기, 임베딩한 문서의 의미 검색 | 컬렉션 탐색은 읽기 전용. 로컬과 Milvus의 실제 검색 대상은 예시와 분리 |
 | 검색 › 검색 설계 참고 | 실제 검색 흐름과 다음 작업, 에이전트 연동과 품질 평가의 협의 항목 | 브라우저에서 문서나 모델에 접근하지 않고 설계 지도와 단계 설명을 표시 |
-| 설정 | 모델 연결(생성·임베딩·OCR), 파싱 설정(문서마다 답이 갈리는 처리의 기본값) | 저장값은 `runtime/settings/`, `reset`이 남김 |
+| 설정 | 모델 연결(생성·임베딩·OCR·리랭커·판단), 파싱 설정(문서마다 답이 갈리는 처리의 기본값) | 저장값은 `runtime/settings/`, `reset`이 남김 |
 
 2026-12-11에 예시 둘러보기(처리 현황·예시 문서·예시 검수), 모의 플로우(브라우저 안 시뮬레이터), 분석 도구 첫 화면, 검색 설계 참고, 문서 계보 화면을 지웠다. 검색 설계 참고는 2026-12-12 검색 탭으로 복원했다. [결정과 미결 사항](DECISIONS.md) §2.5. 계보 계산(`app/lineage.py`, `GET /api/lineage`)은 판·중복 관계를 문서함과 검색에 보일 때 쓰려고 남겼다.
 
@@ -123,7 +123,7 @@ flowchart LR
 | `backend/app/run_plan.py`, `consumer.py` (2026-12-10) | 처리 한 번의 조건(옵션 검증·파싱 설정 해석 `RunPlan`, 실행 근거로 원본을 다시 읽을 조건, 파일 이름 → 형식). 콘솔 밖 소비자 계약 `docops-consumer/1`: SQLite 없이 콘솔과 같은 조건으로 변환·자동 대조, 공개 QC 상태(대조를 마친 0과 대조하지 못함을 가름), 재사용 판정용 파싱 조건 지문(`tests/test_consumer_contract.py`) | 배포 라이브러리·파이프라인 일꾼(저장소 밖)은 이 계약으로 옮겨 다시 묶어야 반영된다 |
 | `backend/app/service.py`, `repository.py`, `config.py` | 업로드·접수(파싱 설정을 접수 때 정함)·단일 워커와 대기열·종료/복구, 결과 파일 게시, SQLite 상태·이력(최신 성공 실행 포인터 `latest_success_run_id`와 시작 때 대조 `reconcile_latest`, 2026-12-10), 런타임 설정. 변환은 `parsing.py` | 서비스·저장소 경계를 유지하고 내구성 있는 작업 실행은 별도 설계 |
 | `backend/app/structure.py`, `cfb.py` | 실제 파일 구조 분석: 시그니처 기반 형식 판별, 압축·메일·OLE/Office/HWP 내장 개체·PDF 첨부 펼치기, 링크·문서번호 후보, 암호화·DRM 의심·불일치·매크로 표시. `cfb.py`는 표준 라이브러리만 쓰는 OLE 복합 문서 읽기 | 링크 대상 해석(업로드 문서와 매칭)·순환 탐지, 형식 판별 결과를 파서 선택에 연결 |
-| `backend/app/llm.py`, `connection_store.py`, `routers/models.py`, `filelock.py` | `.env`와 화면에서 저장한 모델 연결(저장값 우선, 앱마다 `app.state.connection_store`로 읽음, 모듈 전역 없음), 연결 확인, OS 독립 실행 잠금 | 용도별 모델 어댑터, 비밀 관리 |
+| `backend/app/llm.py`, `connection_store.py`, `model_probes.py`, `routers/models.py`, `filelock.py` | `.env`와 화면에서 저장한 모델 연결(저장값 우선, 앱마다 `app.state.connection_store`로 읽음, 연결 정보는 전역에 보관하지 않음), 리랭커·판단 모델은 합성 입력으로만 연결 확인, OS 독립 실행 잠금 | 용도별 모델 어댑터, 비밀 관리 |
 | `backend/app/lineage.py`, `routers/lineage.py` | 업로드 목록과 저장된 구조 분석으로 문서군·판·최신 판단·참조 연결 상태 계산 | 링크 대상 확인을 실제 원천·버전 체계와 연결 |
 | `backend/app/chunking.py`, `embedding.py`, `retrieval_jobs.py`, `routers/retrieval.py` | 청킹 전략, 임베딩 연결(`EMBED_*`)·호출, 질문 세트 저장, 단일 평가 작업·벡터 캐시 | 평가 이력 보존, 실제 색인 파이프라인과 분리 유지 |
 | `backend/app/vectordb.py`, `routers/vectordb.py` | Milvus REST v2 읽기 전용 조회(`MILVUS_*`)와 예시 데이터 | 컬렉션 탐색에서는 변경하지 않는다. |

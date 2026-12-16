@@ -30,7 +30,7 @@ function extraction(format: string, engine: string) {
       if (['HTM', 'HTML', 'MHT', 'MHTML'].includes(format)) return ['웹 문서 구조 추출', '선언된 인코딩으로 HTML을 읽어 제목·문단·목록·표를 변환합니다. MHT는 대표 HTML 부분을 풀어 읽고, 외부 그림·링크는 열지 않습니다.'];
       return ['Office 구조 추출', '본문·표를 변환하고 원본의 기호, 첨자와 내장 그림을 점검합니다.'];
     case 'pdf-text': return ['글자 층 읽기', 'PDF 모델 없이 쪽마다 글자 층을 줄 단위로 읽습니다. 표 구조는 복원하지 않고, 글자 층이 없는 쪽은 OCR 모델로 읽습니다.'];
-    case 'ocr-model': return ['이미지 문자 인식', '문서 OCR 모델로 글자를 읽습니다. 모델이 연결되지 않으면 처리하지 않습니다.'];
+    case 'ocr-model': return ['이미지 문자 인식', '설정한 OCR 모델로 글자를 읽습니다. 범용 비전 모델로 시험한 결과는 원본과 대조하세요.'];
     case 'easyocr': return ['이미지 문자 인식(사용 중단)', '이전 실행 기록입니다. 라이브러리 OCR은 더 이상 쓰지 않습니다.'];
     case 'python-svg': return ['벡터 글자 추출', 'SVG의 텍스트를 읽고 내장 이미지에서 추출 가능한 글자를 보충합니다.'];
     case 'python-csv': return ['행·열 복원', '인코딩과 구분자를 판별한 뒤 행과 열을 Markdown 표로 변환합니다. 구분자 후보·원래 열 수를 근거로 남기고, 모호하면 원천 형식을 지정해 다시 파싱합니다.'];
@@ -52,9 +52,10 @@ function Environment({ engine, format, catalog }: { engine: string; format: stri
   }
   const ocr = ['docling', 'ocr-model', 'python-svg', 'pdf-text'].includes(engine);
   if (!facts.length && !ocr) facts.push('Python 표준 라이브러리');
+  const ocrLabel = catalog.ocr_model?.model_kind === 'general' ? '범용 비전 모델 설정됨 · 시험용' : '문서 OCR 모델 설정됨';
   const model = catalog.ocr_model?.configured ? catalog.ocr_model.model_id : '';
   return <><p className="pr-environment"><Settings2 size={15} aria-hidden="true"/><strong>실행 환경</strong>{facts.map(fact => <span key={fact}>{fact}</span>)}
-    {ocr && <span>{catalog.ocr_models_found ? 'OCR 모델 연결됨' : 'OCR 모델 미연결'}{catalog.ocr_models_found && model && <small className="pr-ocr-model"> · <code>{model}</code></small>}</span>}
+    {ocr && <span>{catalog.ocr_models_found ? ocrLabel : 'OCR 모델 미설정'}{catalog.ocr_models_found && model && <small className="pr-ocr-model"> · <code>{model}</code></small>}</span>}
     <span>문서 파싱 1개씩 · 단일 워커</span></p>
     {format === 'PDF' && catalog.pdf_models_ready === false && <details className="pr-model-help">
       <summary>PDF 모델 없음{catalog.pdf_missing_files?.length ? ` · 누락 ${catalog.pdf_missing_files.length}개` : ''} · 글자 층만 읽는 중</summary>

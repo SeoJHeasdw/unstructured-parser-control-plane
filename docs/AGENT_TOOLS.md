@@ -44,6 +44,10 @@ flowchart LR
 
 `PASS mcp`는 MCP 초기화와 도구 목록 조회, `PASS console`은 콘솔 상태 조회 성공을 뜻한다.
 
+콘솔의 **생성 모델**을 저장해도 OpenCode 공급자나 대화 모델은 바뀌지 않는다. `PASS mcp`와 `PASS console`은 도구 프로세스와 콘솔 사이의 연결을 확인한다. `doctor --model`은 지정한 작업 폴더에서 OpenCode를 실행하며 현재 경로와 `PWD`를 이 폴더로 맞춘다. 이 단계만 실패하면 해당 폴더에서 선택 가능한 공급자·모델과 도구 호출 권한을 확인한다.
+
+일반 `status`는 매번 콘솔에서 OCR 설정을 읽고 문서 OCR과 시험용 범용 비전을 구분한다. 그림 요청은 보내지 않는다. 켜 둔 MCP에서도 다음 파싱의 OCR 세션은 새 저장값을 쓴다. 이미 처리한 파일은 다시 파싱하도록 명시해야 한다.
+
 **사내 모델 호출 시험.** OpenCode에 등록된 정확한 `provider/model` ID를 넣는다. 아래 값은 예시다. CLI는 최대 4분 동안 도구 이벤트와 최종 답변을 기다리며 파서용 API 키를 요구하지 않는다.
 
 ```powershell
@@ -242,6 +246,7 @@ flowchart LR
 
 - 동료 PC에서는 `DOCOPS_STANDARDS_URL`을 실제 사전 PC의 콘솔 주소로 맞춘다. 루프백 기본값은 사전 PC에서만 맞는다.
 - 서버 실행 명령은 `python -I ../backend/app/standards/mcp.py`다. 상대 경로가 맞지 않으면 `command`의 첫 항목과 마지막 항목에 Python과 스크립트의 절대 경로를 준다. 이 스크립트만 복사해도 실행된다. 표준 라이브러리만 사용한다. 사내 모델 연결은 OpenCode의 기존 공급자 설정을 사용한다.
+- OpenCode에서 `python`을 찾지 못하면 콘솔 설치 PC에서는 `command`의 첫 항목에 Windows용 `../backend/.venv/Scripts/python.exe` 또는 macOS용 `../backend/.venv/bin/python`의 절대 경로를 쓴다. 경로에 공백이 있어도 하나의 항목으로 둔다. 콘솔 포트가 8000이 아니면 `DOCOPS_STANDARDS_URL`도 실행 창의 주소와 맞춘다. 이 두 설정을 고치면 OpenCode에서 MCP를 다시 연결한다.
 - `mcp.servers` 형식의 설치에서는 서버 항목을 그 아래에 두고 기존 형식의 권한 규칙에서 `governance_*`만 허용한다. 두 형식 모두 현장 설치에서 도구 노출을 확인한다.
 - 승인 사전과 업무 근거만 조회한다. 연결 실패 시 주소·포트와 IP 허용 여부를 확인한다. 서버에 모델 호출이나 삭제·변경·승인을 요청하는 도구는 없다.
 

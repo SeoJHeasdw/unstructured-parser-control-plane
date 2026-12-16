@@ -116,7 +116,7 @@ describe('콘솔 셸',()=>{
     await user.click(within(screen.getByRole('navigation',{name:'업무 메뉴'})).getByRole('link',{name:'파서 플로우'}));
     await user.click(await screen.findByRole('link',{name:'XLSX'}));
     expect(screen.getByText('워크시트 추출')).toBeTruthy();
-    expect(screen.getByText('OCR 모델 미연결')).toBeTruthy();
+    expect(screen.getByText('OCR 모델 미설정')).toBeTruthy();
     await user.click(screen.getByRole('link',{name:'PDF'}));
     expect(screen.getByText('페이지 분석')).toBeTruthy();
     expect(screen.queryByRole('link',{name:/모의/})).toBeNull();

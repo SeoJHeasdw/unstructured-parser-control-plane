@@ -1,3 +1,4 @@
+import type { ModelTabId } from './api/models';
 import { useEffect, useState } from 'react';
 import { FileSearch, Columns3, History, BookA, BookOpen, Bot, CaseUpper, Database, FolderOpen, ListChecks, Scissors, Search, Settings2, ShieldCheck, SlidersHorizontal, SpellCheck, Workflow } from 'lucide-react';
 
@@ -19,7 +20,7 @@ export const destinations = {
   mapping: { label: '컬럼 설계', group: '데이터 표준', icon: Columns3, description: '원천 컬럼을 표로 불러와 용어와 설명을 다듬고, 선택한 행을 한 번에 신청합니다.', alias: '매핑 원천 DB 모델 AI 맥락 DM DW' },
   termcheck: { label: '용어 점검', group: '데이터 표준', icon: SpellCheck, description: '용어 사전 Excel 파일을 올려 단어 사전과 맞춰 보고, 빈 칸(단어 조합·LEN·구성 단어 ID·정의)을 채운 Excel을 받습니다.', alias: '데이터 표준 거버넌스 용어 사전 점검 용어 검증 단어 조합 LEN 구성 단어 ID 구성 단어 정의 약어 불일치 영문명 중복 용어 빈 칸 채우기' },
   naming: { label: '이름 변환', group: '데이터 표준', icon: CaseUpper, description: '한글명을 표준단어로 나눠 영문 약어를 만들고, 컬럼명을 한글 후보와 표준 용어로 풉니다.', alias: '데이터 표준 거버넌스 표준화 영문명 영문 약어 물리명 논리명 컬럼명 한글명 단어 분해 표준 용어 약어 생성 명명 규칙' },
-  models: { label: '모델 연결', group: '설정', icon: Settings2, description: '게이트웨이 설정과 모델 응답을 확인합니다.', alias: '설정' },
+  models: { label: '모델 연결', group: '설정', icon: Settings2, description: '게이트웨이 설정과 모델 응답을 확인합니다.', alias: '설정 OCR VLM 리랭커 판단 디시전 생성 임베딩' },
   parsing: { label: '파싱 설정', group: '설정', icon: SlidersHorizontal, description: '숨김·접힘·메모·메일 대체 본문처럼 문서마다 답이 갈리는 처리의 기본값을 정합니다.', alias: '설정 파싱 옵션 숨긴 행 열 시트 슬라이드 필터 그룹 접기 가린 글자 덮개 CropBox 숨김 글자 변경 추적 Word 메모 댓글 발표자 메모 details 접힌 상세 메일 본문 HTML 텍스트 그림 설명 기본값' },
 } as const;
 export type Page = keyof typeof destinations;
@@ -28,7 +29,7 @@ export type ReviewMode = 'source' | 'runs';
 /** 원문 대조를 열 때 짚을 곳: 원본의 쪽(PDF)·슬라이드(PPTX)·시트·셀, 결과 줄, 검수 요청(V번호)·자동 대조 지점(S번호), 실행. */
 export type ReviewFocus = { page?: number; sheet?: string; cell?: string; line?: number; check?: string; run?: string };
 /** policy: 파싱 설정에서 짚을 항목 키, edge: 엣지 케이스에서 펼칠 항목 ID. */
-export type WorkspaceRoute = { page: Page; batch?: number; source?: number; passage?: number; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; modelTab?: 'chat' | 'embed'; vectorTab?:'semantic' };
+export type WorkspaceRoute = { page: Page; batch?: number; source?: number; passage?: number; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; modelTab?: ModelTabId; vectorTab?:'semantic' };
 /** 사이드바 한 항목 아래 탭으로 묶은 화면 */
 export const standardPages = ['dictionary', 'candidates', 'changes', 'evidence', 'mapping', 'termcheck', 'naming'] as const;
 export const standardMenu = ['dictionary','evidence','mapping','candidates'] as const;
@@ -73,7 +74,7 @@ function readRoute(): WorkspaceRoute {
   }
   const doc = params.get('doc') || undefined;
   const tab = params.get('tab'), review = params.get('review');
-  if (page === 'models' && (tab === 'chat' || tab === 'embed')) return {page, doc, modelTab:tab};
+  if (page === 'models' && (tab === 'chat' || tab === 'embed' || tab === 'ocr' || tab === 'reranker' || tab === 'decision')) return {page, doc, modelTab:tab};
   if (page === 'vectordb' && tab==='semantic') return {page, doc, vectorTab:tab};
   if (page === 'chunks' || page === 'vectordb') return { page, doc };
   if (page === 'chunking') return { page, doc, sample: doc ? undefined : params.get('sample') || undefined };

@@ -2,9 +2,10 @@
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from app.adapters.ocr import layout_ready
-from app.connection_store import CHAT_KEYS, ConnectionStore, StoreError, clean_models, clean_ocr_patch, clean_patch, clean_url
+from app.connection_store import CHAT_KEYS, ConnectionStore, StoreError, clean_models, clean_ocr_patch, clean_patch, clean_probe_patch, clean_url
 from app.embedding import check_embedding, find_connection
 from app.llm import ModelConnection, check_chat, list_models
+from app.model_probes import ROLES, ProbeConnection, check_probe, load_probe
 from app.ocr_model import DEFAULTS as OCR_DEFAULTS, GENERAL_DEFAULTS, OcrConnection, check_ocr, choose_method, load_ocr, prompt_defaults
 
 router = APIRouter(prefix="/api/models", tags=["model connections"])
@@ -19,7 +20,8 @@ def _chat(request: Request) -> list[ModelConnection]:
 
 
 def _find(request: Request, key: str) -> ModelConnection:
-    for conn in _chat(request):
+    candidates = [load_probe(key, _store(request).environ())] if key in ROLES else _chat(request)
+    for conn in candidates:
         if conn.key == key:
             if not conn.configured:
                 raise HTTPException(409, "주소와 모델 ID가 설정되지 않았습니다.")
@@ -45,8 +47,9 @@ def _listing(request: Request) -> dict:
     embedding = {**embed.public(), "saved": store.saved("embed") is not None} if embed else None
     conn = load_ocr(environ)
     method = choose_method(conn, layout_ready(request.app.state.settings))
-    ocr = {**conn.public(), "method": {"mode": method.mode, "reason": method.reason}, "saved": store.saved("ocr") is not None, "defaults": OCR_DEFAULTS, "general_defaults": GENERAL_DEFAULTS}
-    return {"connections": chat, "embedding": embedding, "ocr": ocr}
+    ocr = {**conn.public(), "method": {"mode": method.mode, "reason": method.reason, "prompt_field": method.prompt_field}, "saved": store.saved("ocr") is not None, "defaults": OCR_DEFAULTS, "general_defaults": GENERAL_DEFAULTS}
+    probes = {key: {**load_probe(key, environ).public(), "saved": store.saved(key) is not None} for key in ROLES}
+    return {"connections": chat, "embedding": embedding, "ocr": ocr, **probes}
 
 
 @router.get("")
@@ -62,7 +65,11 @@ def _draft(request: Request, body: dict) -> tuple[str, ModelConnection]:
     kind = body.get("kind")
     try:
         url = clean_url(body.get("base_url"))
-        if kind == "embed":
+        if isinstance(kind, str) and kind in ROLES:
+            patch = clean_probe_patch(kind, body)
+            stored = load_probe(kind, _store(request).environ())
+            model = patch["model_id"]
+        elif kind == "embed":
             models = clean_models(body.get("models"))
             model = str(body.get("model") or (models[0] if models else "")).strip()
             stored = find_connection("embed", _store(request).environ())
@@ -81,6 +88,8 @@ def _draft(request: Request, body: dict) -> tuple[str, ModelConnection]:
         key = body["api_key"].strip()
     else:
         key = stored.api_key if stored else ""
+    if kind in ROLES:
+        return kind, ProbeConnection(kind, "확인", url, key, model, patch["protocol"])
     return kind, ModelConnection(str(body.get("key") or "embed"), "확인", url, key, model)
 
 
@@ -105,6 +114,8 @@ def draft_test(request: Request, body: dict = Body(...)):
     kind, conn = _draft(request, body)
     if not conn.model_id:
         raise HTTPException(400, "확인할 모델 ID를 입력하세요.")
+    if isinstance(conn, ProbeConnection):
+        return check_probe(conn)
     return check_embedding(conn) if kind == "embed" else check_chat(conn)
 
 
@@ -179,32 +190,33 @@ def test_ocr(request: Request):
     return check_ocr(conn, layout_ready(request.app.state.settings))
 
 
-# ---------------------------------------------------------------- 생성 모델 연결
-
-def _chat_slot(key: str) -> str:
-    if key not in CHAT_KEYS:
+def _model_slot(key: str) -> str:
+    if key not in CHAT_KEYS and key not in ROLES:
         raise HTTPException(404, "연결을 찾을 수 없습니다.")
     return key
 
 
 @router.put("/{key}")
-def save_chat(key: str, request: Request, body: dict = Body(...)):
+def save_model(key: str, request: Request, body: dict = Body(...)):
     try:
-        _store(request).save(_chat_slot(key), clean_patch(body, embed=False))
+        slot = _model_slot(key)
+        patch = clean_probe_patch(slot, body) if slot in ROLES else clean_patch(body, embed=False)
+        _store(request).save(slot, patch)
     except StoreError as exc:
         raise HTTPException(400, str(exc)) from None
     return _listing(request)
 
 
 @router.delete("/{key}/saved")
-def forget_chat(key: str, request: Request):
-    _store(request).forget(_chat_slot(key))
+def forget_model(key: str, request: Request):
+    _store(request).forget(_model_slot(key))
     return _listing(request)
 
 
 @router.post("/{key}/test")
 def run_test(key: str, request: Request):
-    return check_chat(_find(request, key))
+    conn = _find(request, key)
+    return check_probe(conn) if isinstance(conn, ProbeConnection) else check_chat(conn)
 
 
 @router.post("/{key}/models")

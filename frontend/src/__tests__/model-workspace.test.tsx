@@ -434,3 +434,65 @@ describe('OCR 모델 연결', () => {
     expect(screen.queryByRole('button', { name: 'OCR 확인' })).toBeNull();
   });
 });
+
+describe('저장한 모델로 확인', () => {
+  it.each([
+    ['reranker', '리랭커 모델', 'rerank', 'ranking'],
+    ['decision', '판단 모델', 'chat', 'classify'],
+  ])('%s의 API 형식을 바꿔 저장한 뒤 그 연결만 확인한다', async (slot, label, initial, protocol) => {
+    const user = userEvent.setup();
+    const calls: {url: string; method: string; body?: Record<string,unknown>}[] = [];
+    const conn = {...configured, key:slot, label, protocol:initial};
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({url, method: init?.method ?? 'GET', body: init?.body && JSON.parse(String(init.body))});
+      if (url.endsWith('/test')) return json({ok:true,status:200,latency_ms:12,reply:'시험 결과'});
+      return json({connections:[configured], [slot]: init?.method === 'PUT' ? {...conn,protocol,saved:true} : conn});
+    }));
+    render(<ModelWorkspace/>);
+    await user.click(await screen.findByRole('tab',{name:new RegExp(label)}));
+    expect(screen.getAllByRole('tab')).toHaveLength(5);
+    await user.click(screen.getByRole('button',{name:'설정 편집'}));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.selectOptions(dialog.getByRole('combobox',{name:'API 형식'}),protocol);
+    await user.click(dialog.getByRole('button',{name:'저장 전 확인'}));
+    expect(calls[1].body).toMatchObject({kind:slot,protocol});
+    const verify = dialog.getByRole('checkbox',{name:/저장 후 바로 연결 확인/});
+    expect(verify).toHaveProperty('checked',false);
+    await user.click(verify);
+    await user.click(dialog.getByRole('button',{name:'저장 후 확인'}));
+    expect(await screen.findByText(/시험 결과/)).toBeTruthy();
+    expect(calls.slice(2)).toEqual([
+      {url:'/api/models/'+slot,method:'PUT',body:{label,protocol,base_url:conn.base_url,model_id:conn.model_id}},
+      {url:'/api/models/'+slot+'/test',method:'POST',body:undefined},
+    ]);
+  });
+
+  it('자동 쪽 읽기에 실제 쓰는 지시문을 표시하고 VLM 전환 때 문서 전용 설정을 분리한다', async () => {
+    const defaults = {text_prompt:'OCR:', table_prompt:'table', page_prompt:'page'};
+    const ocr = {...configured, ...defaults, defaults, text_prompt:'전용 지시문', key:'ocr', mode:'auto',
+      model_kind:'document', general_defaults:{...defaults,page_prompt:'그대로 읽기'},
+      method:{mode:'page',reason:'레이아웃 없음',prompt_field:'text_prompt'}};
+    vi.stubGlobal('fetch',vi.fn(async () => json({connections:[configured],ocr})));
+    const user = userEvent.setup();
+    render(<ModelWorkspace requestedTab="ocr"/>);
+    expect(await screen.findByText('전용 지시문')).toBeTruthy();
+    expect(screen.queryByText('page')).toBeNull();
+    await user.click(screen.getByRole('button',{name:'설정 편집'}));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.selectOptions(dialog.getByRole('combobox',{name:'읽는 방식'}),'region');
+    await user.click(dialog.getByRole('radio',{name:/범용 비전 모델/}));
+    expect(dialog.getByRole('combobox',{name:'읽는 방식'})).toHaveProperty('value','auto');
+    expect(dialog.getByRole('textbox',{name:'글자 지시문'})).toHaveProperty('value','');
+    await user.click(dialog.getByRole('radio',{name:/문서 OCR 모델/}));
+    expect(dialog.getByRole('textbox',{name:'글자 지시문'})).toHaveProperty('value','전용 지시문');
+  });
+});
+
+it.each([true, false])('기본 연결 설정 여부에 따라 데이터 표준 AI에 쓰는 연결 하나만 표시한다 (%s)', async primary => {
+  const first = primary ? configured : {...configured, configured: false, base_url:'', model_id:''};
+  const second = {...configured,key:'secondary',label:'두 번째'};
+  vi.stubGlobal('fetch', vi.fn(async () => json({connections:[first,second]})));
+  render(<ModelWorkspace/>);
+  const chosen = await screen.findByText('데이터 표준 AI');
+  expect(screen.getByRole('region', {name: primary ? first.label : second.label}).contains(chosen)).toBe(true);
+});

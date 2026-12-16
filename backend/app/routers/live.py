@@ -91,7 +91,7 @@ def parser_catalog(request: Request):
         "ocr_enabled": settings.ocr_enabled,
         # 설정 여부만 본다(호출하지 않음)
         "ocr_models_found": ocr.configured,
-        "ocr_model": {key: value for key, value in ocr.public().items() if key in ("label", "model_id", "configured")}
+        "ocr_model": {key: value for key, value in ocr.public().items() if key in ("label", "model_id", "model_kind", "configured")}
         | {"mode": choose_method(ocr, layout_ready(settings)).mode},
     }
 

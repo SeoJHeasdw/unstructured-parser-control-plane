@@ -49,7 +49,13 @@ def _timeout() -> float:
 
 
 def _call(conn: ModelConnection, method: str, path: str, body: dict | None = None) -> tuple[int, str]:
-    url = conn.base_url if conn.base_url.endswith(path) else conn.base_url + path
+    base = conn.base_url
+    if path == "/models":
+        for suffix in ("/chat/completions", "/embeddings", "/rerank", "/ranking", "/classify"):
+            if base.endswith(suffix):
+                base = base.removesuffix(suffix)
+                break
+    url = base if base.endswith(path) else base + path
     headers = {"Accept": "application/json"}
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -79,13 +85,6 @@ def _failure(conn: ModelConnection, exc: Exception, started: float) -> dict:
     return {"ok": False, "status": None, "latency_ms": latency, "error": _scrub(conn, f"{type(exc).__name__}: {exc}")}
 
 
-def suggest_boundary(conn: ModelConnection, prompt: str, lines: str, *, max_tokens: int = 64) -> str:
-    body = {"model": conn.model_id, "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": lines}],
-            "max_tokens": max_tokens, "temperature": 0}
-    _, text = _call(conn, "POST", "/chat/completions", body)
-    return json.loads(text)["choices"][0]["message"]["content"]
-
-
 # 서버마다 받는 추론 끄기 항목이 달라(vLLM chat_template_kwargs, OpenRouter reasoning, Ollama reasoning_effort) 함께 보내고, 거절하면 줄인다.
 NO_THINKING = ({"chat_template_kwargs": {"enable_thinking": False}, "reasoning": {"effort": "none"}, "reasoning_effort": "none"},
                {"chat_template_kwargs": {"enable_thinking": False}}, {})
@@ -93,47 +92,71 @@ _OPTION_REJECTED = (400, 422, 500, 502)
 _accepted: dict[tuple[str, str], int] = {}
 
 
-class ThinkingOnly(Exception):
+class ThinkingOnly(ValueError):
     """출력 한도를 추론에 다 쓰고 답을 내지 않았다."""
 
 
-def answer(conn: ModelConnection, prompt: str, data: str, *, max_tokens: int) -> str:
+def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int) -> tuple[int, str, str]:
     key = (conn.base_url, conn.model_id)
     variant = _accepted.get(key, 0)
     while True:
-        body = {"model": conn.model_id, "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": data}],
-                "max_tokens": max_tokens, "temperature": 0, **NO_THINKING[variant]}
+        body = {"model": conn.model_id, "messages": messages, "max_tokens": max_tokens, "temperature": 0, **NO_THINKING[variant]}
         try:
-            _, text = _call(conn, "POST", "/chat/completions", body)
+            status, text = _call(conn, "POST", "/chat/completions", body)
         except error.HTTPError as exc:
             if exc.code in _OPTION_REJECTED and variant < len(NO_THINKING) - 1:
                 variant += 1
                 continue
             raise
-        _accepted[key] = variant
-        choice = json.loads(text)["choices"][0]
-        content = choice["message"].get("content") or ""
-        if not content.strip() and choice.get("finish_reason") == "length":
-            raise ThinkingOnly()
-        return content
-
-
-def check_chat(conn: ModelConnection) -> dict:
-    """짧은 채팅 요청 한 번으로 주소·키·모델 ID를 함께 확인한다."""
-    started = time.monotonic()
-    body = {"model": conn.model_id, "messages": [{"role": "user", "content": "연결 확인입니다. OK라고만 답하세요."}], "max_tokens": 16, "temperature": 0}
-    try:
-        status, text = _call(conn, "POST", "/chat/completions", body)
-    except Exception as exc:  # noqa: BLE001 - 사용자에게 원인을 그대로 보여 준다
-        return _failure(conn, exc, started)
-    latency = round((time.monotonic() - started) * 1000)
-    try:
         payload = json.loads(text)
-        reply = payload["choices"][0]["message"].get("content") or ""
-        model = payload.get("model") or conn.model_id
+        choice = payload["choices"][0]
+        message = choice["message"]
+        content = message.get("content") or ""
+        if isinstance(content, list):
+            content = "".join(part["text"] for part in content if isinstance(part, dict) and part.get("type", "text") == "text")
+        if not isinstance(content, str):
+            raise ValueError()
+        _accepted[key] = variant
+        thinking = content.lstrip().startswith("<think>")
+        if "</think>" in content:
+            content = content.partition("</think>")[2]
+        elif thinking:
+            content = ""
+        if not content.strip() and (thinking or choice.get("finish_reason") == "length"
+                                    or message.get("reasoning") or message.get("reasoning_content")):
+            raise ThinkingOnly()
+        return status, str(payload.get("model") or conn.model_id), content.strip()
+
+
+def answer(conn: ModelConnection, prompt: str, data: str, *, max_tokens: int) -> str:
+    messages = [{"role": "system", "content": prompt}, {"role": "user", "content": data}]
+    return _completion(conn, messages, max_tokens)[2]
+
+
+def suggest_boundary(conn: ModelConnection, prompt: str, lines: str, *, max_tokens: int = 256) -> str:
+    return answer(conn, prompt, lines, max_tokens=max_tokens)
+
+
+def check_chat(conn: ModelConnection, *, decision: bool = False) -> dict:
+    started = time.monotonic()
+    prompt = "12는 5보다 큽니까? YES 또는 NO로만 답하세요." if decision else "연결 확인입니다. OK라고만 답하세요."
+    try:
+        status, model, reply = _completion(conn, [{"role": "user", "content": prompt}], 256)
+    except ThinkingOnly:
+        problem = "추론만 하거나 출력 한도에 도달해 답변이 없습니다. 게이트웨이의 추론 설정을 확인하세요."
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-        return {"ok": False, "status": status, "latency_ms": latency, "error": _scrub(conn, f"OpenAI 호환 응답 형식이 아닙니다: {text}")}
-    return {"ok": True, "status": status, "latency_ms": latency, "model": model, "reply": _scrub(conn, reply)}
+        problem = "OpenAI 호환 채팅 응답 형식이 아닙니다. 주소와 모델의 채팅 지원 여부를 확인하세요."
+    except Exception as exc:
+        return _failure(conn, exc, started)
+    else:
+        result = {"status": status, "latency_ms": round((time.monotonic() - started) * 1000),
+                  "model": _scrub(conn, model), "reply": _scrub(conn, reply)}
+        if not reply:
+            return {**result, "ok": False, "error": "게이트웨이가 빈 답변을 보냈습니다."}
+        if decision and reply.upper() != "YES":
+            return {**result, "ok": False, "error": "시험 질문에 기대한 판단값 YES를 받지 못했습니다."}
+        return {**result, "ok": True}
+    return {"ok": False, "status": 200, "latency_ms": round((time.monotonic() - started) * 1000), "error": problem}
 
 
 def list_models(conn: ModelConnection) -> dict:
@@ -141,7 +164,7 @@ def list_models(conn: ModelConnection) -> dict:
     try:
         status, text = _call(conn, "GET", "/models")
         payload = json.loads(text)
-        items = payload.get("data", payload if isinstance(payload, list) else [])
+        items = payload if isinstance(payload, list) else payload["data"]
         ids = sorted({str(item.get("id")) for item in items if isinstance(item, dict) and item.get("id")})
     except Exception as exc:  # noqa: BLE001
         return _failure(conn, exc, started)

@@ -430,6 +430,10 @@ class Ops:
         lines.append("다음: 파싱한 문서는 verify(id=\"D번호\")로 원본과 대조하고, 사람이 볼 곳은 flag로 올리세요. 새 파일은 parse 로 파싱합니다."
                      if self.roots else "다음: 사용자에게 DOCOPS_AGENT_ROOTS(파일을 읽을 폴더) 설정을 요청하세요.")
         lines.append(f"서버: {server}")
+        if parsers["ocr_models_found"]:
+            general = (parsers.get("ocr_model") or {}).get("model_kind") == "general"
+            label = "범용 비전 모델(시험용)" if general else "문서 OCR 모델"
+            lines.append(f"OCR 설정: {label} · 실제 응답은 콘솔의 OCR 확인에서 시험하세요.")
         lines += [f"주의: {problem}" for problem in problems]
         lines.append("허용 폴더: " + (" | ".join(str(root) for root in self.roots) or "없음"))
         lines.append("문서: 전체 {} (완료 {}, 실패 {}, 미지원 {}, 처리 중 {}, 미처리 {})".format(

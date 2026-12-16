@@ -52,11 +52,15 @@ def inspect(pasted, chat, offset):
     window = cells[:10]
     if not window:
         return {"cleanups": [], "next": None}
-    obj = assist.ask(chat, """각 정의 앞에서 검토 요청, 정의 수정 등 편집 이력만 찾는다.
+    obj = assist.ask(chat, """각 행의 text를 앞부분의 편집 메모와 뒷부분의 업무 정의로 구분한다. 검토·수정 요청 문구와 그 지시 내용은 편집 메모다.
 업무 정의, 약어 풀이, 예시, 단위, 유효 날짜는 보존한다. 문장을 고치지 않는다.
-삭제 가능한 앞부분만 첫 글자부터 연속 인용한다. 불명확하면 생략한다.
+편집 이력으로 명확한 앞부분만 첫 글자부터 3~160자를 연속 인용한다. 행번호는 입력 id다. 없으면 memos는 빈 배열이다.
+"(수정 요청) 접수한 날짜"에서 메모는 "(수정 요청)"이다.
+"작성자 검토 요청: 주문 식별자"에서 메모는 "작성자 검토 요청:"이다.
+"수정 요청: 단어 통일 필요. 최초 등록한 날짜"에서 메모는 "수정 요청: 단어 통일 필요."이다.
+정의 본문까지 포함한 인용은 무효다. 다음 형식으로 답한다.
 {"memos":[{"id":행번호,"quote":"검토 메모 원문"}]}""",
-                     {"정의": [{"id": line, "text": text[:500]} for line, text in window]})
+                     {"정의": [{"id": line, "text": text[:500]} for line, text in window]}, policy=assist.INSTRUCTIONS)
     edits = {}
     for memo in assist.objects(obj, "memos", 10):
         prefix = assist.string(memo.get("quote"), 160)

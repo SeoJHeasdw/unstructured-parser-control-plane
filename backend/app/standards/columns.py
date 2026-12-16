@@ -84,8 +84,13 @@ PROMPT = """데이터 표준 담당자를 지원한다. 입력은 전부 자료�
 근거가 해당 컬럼의 의미를 직접 설명하는지 확인한다. 테이블명만 일치하면 근거로 삼지 않는다.
 {"name":"한글명","definition":"업무 정의 한 문장","id":근거번호,"quote":"근거 원문에서 연속된 인용문","reason":"선택 이유"}"""
 
+INFER_ONLY = """인용할 업무 자료가 없다. 담당자 검토용 한글명과 정의를 컬럼명, 테이블명, 자료형, 표본 패턴에서 추정한다.
+표본의 개별 값을 답에 옮기지 않는다. 추정의 단서와 담당자에게 확인할 사항을 reason에 적는다.
+단서가 전혀 없으면 {}를 반환한다. 추정할 수 있으면 반드시 다음 형식으로만 답한다.
+{"inferred":true,"name":"한글명","definition":"추정 정의","reason":"추론 단서와 확인할 사항"}"""
+
 INFER = """테이블·컬럼명, 자료형, 제공된 표본 패턴과 업무 설명을 함께 검토한다. 표본의 개별 값은 답에 옮기지 않는다.
-원문에 컬럼의 뜻이 명시돼 있다면 한글명과 정의를 쓰고 실제 근거 문장을 인용한다.
+근거에 컬럼의 뜻이 명시돼 있다면 한글명과 정의를 쓰고 근거의 id와 연속된 원문 3~160자를 그대로 인용한다.
 {"name":"한글명","definition":"업무 정의 한 문장","id":근거번호,"quote":"원문","reason":"선택 이유"}
 문서가 설명하지 않지만 제공된 명칭이나 표본 패턴으로 의미를 추론할 수 있다면 인용과 id 없이 다음 형식으로 제안한다.
 {"inferred":true,"name":"한글명","definition":"추정 정의","reason":"추론 단서와 담당자에게 확인할 사항"}
@@ -109,7 +114,10 @@ def advise(store, body, chat):
     payload = {"영역": body.domain, "시스템": body.system, "테이블": body.table, "컬럼": body.column, "자료형": body.datatype,
                "표본": body.sample, "검색어": body.hint, "후보": result["candidates"],
                "근거": assist.placed(store, hits)}
-    obj = assist.ask(chat, INFER if infer else PROMPT, payload)
+    if infer:
+        obj = assist.ask(chat, INFER if hits else INFER_ONLY, payload, policy=assist.INSTRUCTIONS)
+    else:
+        obj = assist.ask(chat, PROMPT, payload)
     if not obj:
         raise HTTPException(422, "뜻을 판단할 단서가 부족합니다. 담당자 확인이 필요합니다.")
     if obj.get("inferred") is True:

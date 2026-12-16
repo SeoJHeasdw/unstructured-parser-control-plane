@@ -156,7 +156,7 @@ export type ParserCatalog = {
  routes: Record<string, string>; docling_installed: boolean; pdf_model_directory: boolean;
  pdf_models_ready?: boolean; pdf_missing_files?: string[];
  ocr_enabled: boolean; ocr_models_found: boolean;
- ocr_model?: { label: string; model_id: string; mode: 'region' | 'page'; configured: boolean } | null;
+ ocr_model?: { model_kind?: 'document' | 'general'; label: string; model_id: string; mode: 'region' | 'page'; configured: boolean } | null;
 };
 export async function getParserCatalog(signal: AbortSignal): Promise<ParserCatalog> {
  const catalog = await readResponse<ParserCatalog>(await fetch('/api/live/parsers', { signal }));

@@ -135,7 +135,7 @@ describe('파서 플로우의 OCR 모델', () => {
     serve([photo, { ...photo, id: 'g7', name: '손상.png', error_code: 'parse_failed', seq: 9 }], path => path === '/api/live/parsers'
       ? json({ ...catalog, ocr_models_found: true, ocr_model: { label: 'OCR 모델', model_id: 'PaddleOCR-VL-1.5', mode: 'region', configured: true } }) : undefined);
     render(<ParserWorkspace format="PNG" onNavigate={vi.fn()} />);
-    expect(await screen.findByText('OCR 모델 연결됨')).toBeTruthy();
+    expect(await screen.findByText('문서 OCR 모델 설정됨')).toBeTruthy();
     expect(screen.getByText('PaddleOCR-VL-1.5')).toBeTruthy();
     const docs = await screen.findByRole('region', { name: /PNG 문서/ });
     await waitFor(() => expect(within(docs).getByText('현장사진.png')).toBeTruthy());
@@ -157,10 +157,18 @@ describe('파서 플로우의 OCR 모델', () => {
     expect(screen.queryByText('PDF 모델 파일 확인')).toBeNull();
   });
 
-  it('OCR 모델이 없으면 미연결만 보인다', async () => {
+  it('범용 비전 모델을 시험용으로 구분한다', async () => {
+    serve([], path => path === '/api/live/parsers' ? json({ ...catalog, ocr_models_found: true,
+      ocr_model: { model_kind: 'general', label: 'OCR 모델', model_id: 'vision', mode: 'page', configured: true } }) : undefined);
+    render(<ParserWorkspace format="PNG" onNavigate={vi.fn()} />);
+    expect(await screen.findByText('범용 비전 모델 설정됨 · 시험용')).toBeTruthy();
+    expect(screen.queryByText('문서 OCR 모델 설정됨')).toBeNull();
+  });
+
+  it('OCR 모델이 없으면 미설정만 보인다', async () => {
     serve([], path => path === '/api/live/parsers' ? json({ ...catalog, ocr_models_found: false, ocr_model: { label: 'OCR 모델', model_id: '', mode: 'region', configured: false } }) : undefined);
     render(<ParserWorkspace format="PNG" onNavigate={vi.fn()} />);
-    expect(await screen.findByText('OCR 모델 미연결')).toBeTruthy();
+    expect(await screen.findByText('OCR 모델 미설정')).toBeTruthy();
     expect(document.querySelector('.pr-ocr-model')).toBeNull();
   });
 });

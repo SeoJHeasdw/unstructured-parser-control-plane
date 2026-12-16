@@ -103,6 +103,7 @@ class Method:
     mode: str    # region | page
     prompt: str  # 그림 전체를 한 번 읽을 때의 지시문
     reason: str
+    prompt_field: str = "text_prompt"
 
 
 def choose_method(conn: OcrConnection, layout_ready: bool) -> Method:
@@ -110,11 +111,11 @@ def choose_method(conn: OcrConnection, layout_ready: bool) -> Method:
     if conn.mode == "region":
         return Method("region", conn.text_prompt, "직접 지정" + ("" if layout_ready else ". 이 PC에 레이아웃 모델이 없어 그림 전체를 한 번 읽습니다"))
     if conn.mode == "page":
-        return Method("page", conn.page_prompt, "직접 지정")
+        return Method("page", conn.page_prompt, "직접 지정", "page_prompt")
     if conn.kind == "general":
-        return Method("page", conn.page_prompt, "자동: 범용 비전 모델은 쪽 전체를 한 번 읽습니다")
+        return Method("page", conn.page_prompt, "자동: 범용 비전 모델은 쪽 전체를 한 번 읽습니다", "page_prompt")
     if any(name in conn.model_id.lower() for name in PAGE_MODELS):
-        return Method("page", conn.page_prompt, "자동: 쪽 단위 모델입니다")
+        return Method("page", conn.page_prompt, "자동: 쪽 단위 모델입니다", "page_prompt")
     if layout_ready:
         return Method("region", conn.text_prompt, "자동: 이 PC의 레이아웃 모델로 영역을 나눠 읽습니다")
     return Method("page", conn.text_prompt, "자동: 이 PC에 레이아웃 모델이 없어 쪽 전체를 한 번 읽습니다. 영역 단위 모델이면 빽빽한 쪽에서 품질이 떨어집니다")
@@ -275,9 +276,9 @@ def check_ocr(conn: OcrConnection, layout_ready: bool = False) -> dict:
                             max_tokens=CHECK_TOKENS[conn.kind], attempts=1)
     except OcrError as exc:
         return {"ok": False, "status": exc.status, "latency_ms": round((time.monotonic() - started) * 1000), "error": str(exc), "model": conn.model_id}
-    reply = " ".join(normalize(reading.text).split())[:200]
-    ok = TEST_TEXT in reply
-    result = {"ok": ok, "status": 200, "latency_ms": round((time.monotonic() - started) * 1000), "model": reading.model or conn.model_id, "reply": reply}
+    reply = _scrub(conn, normalize(reading.text))[:200]
+    ok = bool(re.search(rf"(?<![+−.0-9-]){re.escape(TEST_TEXT)}(?![.0-9])", reply))
+    result = {"ok": ok, "status": 200, "latency_ms": round((time.monotonic() - started) * 1000), "model": _scrub(conn, reading.model or conn.model_id), "reply": reply}
     notes = []
     if ok and TEST_KOREAN not in "".join(reply.split()):
         notes.append(f"숫자는 읽었지만 한국어 줄({TEST_KOREAN})은 읽지 못했습니다.")

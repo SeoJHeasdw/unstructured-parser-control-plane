@@ -1,4 +1,4 @@
-"""화면에서 저장한 모델 연결(생성 모델·임베딩)을 실행 폴더에 보관하고 .env 값 위에 덮어쓴다.
+"""화면에서 저장한 모델 연결을 실행 폴더에 보관하고 .env 값 위에 덮어쓴다.
 
 - 저장한 항목만 덮어쓴다. 비워 둔 항목은 .env·환경변수 값을 그대로 쓴다.
 """
@@ -11,6 +11,7 @@ import threading
 from urllib.parse import urlsplit
 
 from app.llm import ModelConnection
+from app.model_probes import ROLES
 from app.ocr_model import CONCURRENCY_MAX
 
 CHAT_KEYS = {"primary": "MODEL", "secondary": "MODEL2"}
@@ -19,7 +20,7 @@ OCR_FIELDS = (("label", "LABEL"), ("base_url", "BASE_URL"), ("model_id", "MODEL"
               ("text_prompt", "TEXT_PROMPT"), ("table_prompt", "TABLE_PROMPT"), ("page_prompt", "PAGE_PROMPT"),
               ("concurrency", "CONCURRENCY"))
 MAX_EMBED_MODELS = 8
-_FIELDS = ("label", "base_url", "model_id", "api_key")
+MODEL_PREFIXES = {**CHAT_KEYS, **{key: spec[0] for key, spec in ROLES.items()}}
 
 
 class StoreError(ValueError):
@@ -83,6 +84,16 @@ def clean_patch(body: dict, embed: bool) -> dict:
     return patch
 
 
+def clean_probe_patch(slot: str, body: dict) -> dict:
+    patch = clean_patch(body, embed=False)
+    choices = ROLES[slot][2]
+    protocol = body.get("protocol", choices[0])
+    if protocol not in choices:
+        raise StoreError("지원하는 API 형식을 선택하세요.")
+    patch["protocol"] = protocol
+    return patch
+
+
 def clean_ocr_patch(body: dict) -> dict:
     if not isinstance(body, dict):
         raise StoreError("설정 형식이 올바르지 않습니다.")
@@ -136,7 +147,7 @@ class ConnectionStore:
         os.replace(tmp, self.path)
 
     def save(self, slot: str, patch: dict) -> None:
-        """slot: primary | secondary | embed. 기존 저장값 위에 덮어쓴다(키를 보내지 않으면 저장된 키 유지)."""
+        """기존 저장값 위에 덮어쓴다(키를 보내지 않으면 저장된 키 유지)."""
         with self.lock:
             data = self.read()
             current = data.get(slot) if isinstance(data.get(slot), dict) else {}
@@ -160,11 +171,11 @@ class ConnectionStore:
     def environ(self, base=None) -> dict:
         env = dict(os.environ if base is None else base)
         data = self.read()
-        for slot, prefix in CHAT_KEYS.items():
+        for slot, prefix in MODEL_PREFIXES.items():
             entry = data.get(slot)
             if not isinstance(entry, dict):
                 continue
-            for field, suffix in (("label", "LABEL"), ("base_url", "BASE_URL"), ("model_id", "ID"), ("api_key", "API_KEY")):
+            for field, suffix in (("label", "LABEL"), ("base_url", "BASE_URL"), ("model_id", "ID"), ("api_key", "API_KEY"), ("protocol", "PROTOCOL")):
                 if field in entry:
                     env[f"{prefix}_{suffix}"] = entry[field]
         entry = data.get("embed")

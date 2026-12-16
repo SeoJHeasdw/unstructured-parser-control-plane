@@ -770,3 +770,59 @@ def test_mcp_wait_sends_progress_only_to_opencode_and_yields_to_the_next_request
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "other-client"}}}, wait_call(2)))), other)
     replies = [json.loads(row) for row in other.getvalue().splitlines()]
     assert [reply.get("id") for reply in replies] == [1, 2] and "진행 중 B1" in replies[1]["result"]["content"][0]["text"]
+
+
+def test_doctor_selects_the_model_in_the_requested_workspace(tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+    from app.agent import diagnostics
+
+    workspace = tmp_path / "한글 작업"
+    workspace.mkdir()
+    monkeypatch.setenv("PWD", str(tmp_path))
+    monkeypatch.setattr(diagnostics, "workspace_server", lambda folder: {})
+    monkeypatch.setattr(diagnostics, "_local_check", lambda *args: True)
+    monkeypatch.setattr(diagnostics.shutil, "which", lambda name: name)
+    receipt = "DOCOPS-CHECK-aabbccddeeff"
+
+    def run(args, **kwargs):
+        if "--help" in args:
+            return CompletedProcess(args, 0, stdout=b"", stderr=b"--standalone")
+        assert kwargs["cwd"] == workspace.resolve()
+        assert kwargs["env"]["PWD"] == str(workspace.resolve())
+        assert kwargs["env"]["DOCOPS_AGENT_PROBE_ONLY"] == "1"
+        assert "--standalone" in args
+        tool = {"type": "tool", "tool": "docops_status",
+                "state": {"status": "completed", "input": {"check": "connection"}, "output": receipt}}
+        events = [tool, {"type": "text", "text": receipt}]
+        return CompletedProcess(args, 0, stdout=b"\n".join(json.dumps({"part": event}).encode() for event in events))
+
+    monkeypatch.setattr(diagnostics.subprocess, "run", run)
+    assert diagnostics.doctor([str(workspace), "--model", "test/model"], Path(__file__)) == 0
+    assert os.environ["PWD"] == str(tmp_path)
+
+
+def test_open_agent_uses_saved_ocr_for_next_parse(live, monkeypatch):
+    import base64
+    from app.ocr_model import TEST_PNG
+    from tests.fake_ocr import FakeOcr
+
+    ops = live["ops"]
+    image = live["docs"] / "scan.png"
+    image.write_bytes(base64.b64decode(TEST_PNG))
+    fake = FakeOcr(lambda prompt, png: "OCR TEST 12.5 mg/mL")
+    try:
+        monkeypatch.delenv("OCR_BASE_URL", raising=False)
+        assert "OCR 모델 미연결" in call(ops, "status")
+        for index, (kind, label) in enumerate([("document", "문서 OCR"), ("general", "범용 비전 모델")]):
+            patch = {"model_kind": kind, "model_id": "alias-" + kind, "base_url": fake.url, "api_key": "test-" + kind}
+            ops.api._call("PUT", "/api/models/ocr", json.dumps(patch).encode(), {"Content-Type": "application/json"})
+            status = call(ops, "status")
+            assert label in status and "OCR 모델 미연결" not in status
+            assert len(fake.requests) == index
+            call(ops, "parse", target=image.name, reparse=True)
+            assert len(fake.requests) == index + 1
+            assert fake.requests[-1]["model"] == patch["model_id"]
+            assert fake.requests[-1]["auth"] == "Bearer " + patch["api_key"]
+            assert ("chat_template_kwargs" in fake.requests[-1]["body"]) == (kind == "general")
+    finally:
+        fake.close()

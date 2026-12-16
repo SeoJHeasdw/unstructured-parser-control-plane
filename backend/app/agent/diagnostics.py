@@ -138,10 +138,12 @@ def doctor(argv: list[str], entrypoint: Path) -> int:
             print("[FAIL model] OpenCode CLI를 PATH에서 찾지 못했습니다. Desktop에서 아래 문장으로 확인하세요.")
             print(MODEL_PROMPT)
             return 1
-        usage = subprocess.run([executable, "--help"], capture_output=True, timeout=15)
-        mode = ["--standalone"] if b"--standalone" in usage.stdout else []
+        # OpenCode는 작업별 공급자를 찾을 때 프로세스의 현재 경로와 PWD를 모두 참조한다.
+        env = {**os.environ, "PWD": str(workspace), "DOCOPS_AGENT_PROBE_ONLY": "1"}
+        usage = subprocess.run([executable, "--help"], cwd=workspace, env=env, capture_output=True, timeout=15)
+        mode = ["--standalone"] if b"--standalone" in usage.stdout + usage.stderr else []
         proc = subprocess.run([executable, *mode, "run", "--model", args.model, "--format", "json", MODEL_PROMPT],
-                              cwd=workspace, env={**os.environ, "DOCOPS_AGENT_PROBE_ONLY": "1"},
+                              cwd=workspace, env=env,
                               capture_output=True, timeout=240)
         ok, detail = model_evidence(proc.stdout.decode("utf-8", errors="replace"))
         if proc.returncode:
