@@ -1,4 +1,4 @@
-import type { LiveDoc } from './api/live';
+import type { LiveDoc, OcrCounts, ParseRun } from './api/live';
 
 export function displaySize(bytes: number) {
   if (!Number.isFinite(bytes) || bytes < 0) return '크기 미확인';
@@ -18,6 +18,19 @@ export function originalSize(doc: LiveDoc) {
   return displaySize(doc.size_bytes) + (doc.pdf_pages ? ` · ${doc.pdf_pages.toLocaleString('ko-KR')}쪽` : '');
 }
 
-export function documentMetrics(doc: LiveDoc) {
-  return originalSize(doc) + (doc.status === 'completed' && doc.last_duration_ms != null ? ` · 파싱 ${duration(doc.last_duration_ms)}` : '');
+export function ocrMetrics({ocr_calls, ocr_descriptions, ocr_retries}: OcrCounts) {
+  if (ocr_calls == null) return 'OCR 기록 없음';
+  const parts = [`OCR ${ocr_calls.toLocaleString('ko-KR')}건`];
+  if (ocr_descriptions) parts.push(`그림 설명 ${ocr_descriptions.toLocaleString('ko-KR')}건`);
+  if (ocr_retries) parts.push(`재시도 ${ocr_retries.toLocaleString('ko-KR')}회`);
+  return parts.join(' · ');
+}
+
+export function documentMetrics(doc: LiveDoc, run?: ParseRun) {
+  if (!run && doc.status !== 'completed') return originalSize(doc);
+  const ms = run ? run.duration_ms : doc.last_duration_ms;
+  const parts = [originalSize(doc)];
+  if (ms != null) parts.push(`파싱 ${duration(ms)}`);
+  if (doc.format === 'PDF') parts.push(ocrMetrics(run ?? doc));
+  return parts.join(' · ');
 }

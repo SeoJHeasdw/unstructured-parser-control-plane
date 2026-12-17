@@ -143,6 +143,9 @@ Content-Type: application/octet-stream
   "size_bytes": 37,
   "pdf_pages": null,
   "last_duration_ms": null,
+  "ocr_calls": null,
+  "ocr_descriptions": null,
+  "ocr_retries": null,
   "status": "uploaded",
   "created_at": "2026-11-12T05:00:00+00:00",
   "updated_at": "2026-11-12T05:00:00+00:00",
@@ -162,6 +165,7 @@ Content-Type: application/octet-stream
 | `format` | 파일명 마지막 확장자의 대문자. 확장자가 없거나 ASCII 영숫자 1–20자 조건에 맞지 않으면 빈 문자열. 이 값 자체는 확장자다. 처리 때는 내용 서명으로 다시 확인해 맞지 않으면 실패시킨다(§4-1) |
 | `size_bytes` | 업로드한 바이트 수 |
 | `pdf_pages` | 성공한 파서가 원본에서 센 PDF 전체 쪽 수. 빈 쪽도 포함한다. 다른 형식이나 기록이 없을 때는 `null` |
+| `ocr_calls`, `ocr_descriptions`, `ocr_retries` | 마지막 성공 PDF 실행의 글자 인식 건수(쪽·그림), 그림 설명 건수, 추가 요청 횟수. 측정한 0건과 기록이 없는 `null`을 구분한다. 실행 목록과 상세에도 해당 실행의 세 수치를 준다. |
 | `last_duration_ms` | 마지막 성공 실행의 파싱 시간. 기록이 없으면 `null`. 대기 중이거나 실패한 현재 작업의 시간으로 쓰지 않는다 |
 | `status` | `uploaded` / `processing` / `completed` / `failed` / `unsupported` 중 하나 |
 | `created_at`, `updated_at` | 서버에서 기록한 UTC 시각. 초 단위이므로 같은 초에 여러 변화가 발생할 수 있음 |
@@ -172,7 +176,7 @@ Content-Type: application/octet-stream
 
 조건 없는 목록은 `documents` 배열로 전체를 반환하고 생성 시각 내림차순, 같은 시각에는 내부 등록 순서의 역순으로 정렬한다. 조건을 주면 서버가 검색·상태·확장자·정렬·커서를 처리한 한 쪽을 준다(2026-11-27, §2). 사용자·원천·파일명별 접근권한, 변경분 조회는 없다.
 
-`documents`에 `pdf_pages`와 `last_duration_ms`를 둔다. 열을 추가할 때 기존 최신 성공 실행의 `evidence.pages`와 `duration_ms`로 한 번 채운다. 원본 파일을 다시 열거나 위치가 기록된 마지막 쪽으로 전체 쪽 수를 추정하지 않는다. 새로 성공하면 실행 포인터와 함께 갱신한다.
+`documents`에 전체 쪽 수, 파싱 시간과 OCR 집계 세 값을 둔다. 열을 추가할 때 기존 최신 성공 실행의 `evidence.pages`, `duration_ms`, `evidence.ocr_timing`으로 한 번 채운다. 글자 인식은 `calls - description_calls`이며 재시도까지 포함한 총 요청은 `calls + retries`다. 원본 파일을 다시 열거나 위치가 기록된 마지막 쪽으로 전체 쪽 수를 추정하지 않는다. 새로 성공하면 실행 포인터와 함께 갱신한다.
 
 ### `ParseResult`
 

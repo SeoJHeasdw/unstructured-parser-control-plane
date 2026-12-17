@@ -2,7 +2,12 @@
 from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
-class LiveDocument(BaseModel):
+class OcrCounts(BaseModel):
+    ocr_calls: int | None = None
+    ocr_descriptions: int | None = None
+    ocr_retries: int | None = None
+
+class LiveDocument(OcrCounts):
     id: str
     name: str
     format: str
@@ -106,7 +111,7 @@ class ResultLocation(BaseModel):
     column: int | None = None
     columns: int | None = None
 
-class ParseRun(BaseModel):
+class ParseRun(OcrCounts):
     run_id: str
     completed_at: str | None
     parser: str | None

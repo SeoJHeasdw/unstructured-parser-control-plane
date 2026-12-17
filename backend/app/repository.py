@@ -45,6 +45,26 @@ def _pdf_pages(evidence: dict | None) -> int | None:
     return None
 
 
+def ocr_counts(evidence: dict | None) -> dict[str, int | None]:
+    timing = evidence.get("ocr_timing") if isinstance(evidence, dict) else None
+    if isinstance(timing, dict):
+        calls = timing.get("calls")
+        descriptions = timing.get("description_calls", 0)
+        retries = timing.get("retries", 0)
+        if all(type(n) is int and 0 <= n < 2**63 for n in (calls, descriptions, retries)) and descriptions <= calls:
+            return {"ocr_calls": calls - descriptions, "ocr_descriptions": descriptions, "ocr_retries": retries}
+    return {"ocr_calls": None, "ocr_descriptions": None, "ocr_retries": None}
+
+
+def _saved_evidence(value: str | None) -> dict | None:
+    if not value:
+        return None
+    try:
+        return json.loads(value)
+    except ValueError:
+        return None
+
+
 class DocumentRepository:
     def __init__(self, database: Path):
         self.database = database
@@ -225,17 +245,20 @@ class DocumentRepository:
                 conn.execute(f"""UPDATE documents AS d SET last_duration_ms=(
                     SELECT r.duration_ms FROM parse_runs r WHERE r.document_id=d.id AND r.run_id={LATEST_RUN})
                     WHERE d.result_file IS NOT NULL""")
-            if "pdf_pages" not in columns:
-                conn.execute("ALTER TABLE documents ADD COLUMN pdf_pages INTEGER")
+            summary_columns = ("pdf_pages", "ocr_calls", "ocr_descriptions", "ocr_retries")
+            missing = [column for column in summary_columns if column not in columns]
+            if missing:
+                for column in missing:
+                    conn.execute(f"ALTER TABLE documents ADD COLUMN {column} INTEGER")
                 rows = conn.execute(f"""SELECT d.id, r.evidence FROM documents d JOIN parse_runs r
                     ON r.document_id=d.id AND r.run_id={LATEST_RUN} WHERE d.format='PDF' AND r.evidence IS NOT NULL""")
                 for row in rows:
-                    try:
-                        pages = _pdf_pages(json.loads(row["evidence"]))
-                    except ValueError:
-                        continue
-                    if pages is not None:
-                        conn.execute("UPDATE documents SET pdf_pages=? WHERE id=?", (pages, row["id"]))
+                    evidence = _saved_evidence(row["evidence"])
+                    values = {"pdf_pages": _pdf_pages(evidence), **ocr_counts(evidence)}
+                    if any(values[column] is not None for column in missing):
+                        conn.execute("""UPDATE documents SET pdf_pages=COALESCE(pdf_pages, :pdf_pages),
+                            ocr_calls=:ocr_calls, ocr_descriptions=:ocr_descriptions, ocr_retries=:ocr_retries WHERE id=:id""",
+                                     {"id": row["id"], **values})
 
     @staticmethod
     def _event(conn: sqlite3.Connection, document_id: str, status: str, message: str) -> None:
@@ -437,8 +460,11 @@ class DocumentRepository:
                          json.dumps(evidence, ensure_ascii=False) if evidence is not None else None,
                          json.dumps(options, ensure_ascii=False) if options else None, result_file,
                          json.dumps(warning_codes) if warning_codes is not None else None))
-                    conn.execute("UPDATE documents SET latest_success_run_id=?, last_duration_ms=?, pdf_pages=COALESCE(?, pdf_pages) WHERE id=?",
-                                 (run_id, duration_ms, _pdf_pages(evidence), doc_id))
+                    conn.execute("""UPDATE documents SET latest_success_run_id=:run_id, last_duration_ms=:duration,
+                        pdf_pages=COALESCE(:pages, pdf_pages), ocr_calls=:ocr_calls, ocr_descriptions=:ocr_descriptions,
+                        ocr_retries=:ocr_retries WHERE id=:id""",
+                                 {"id": doc_id, "run_id": run_id, "duration": duration_ms, "pages": _pdf_pages(evidence),
+                                  **ocr_counts(evidence)})
                     if qc_version:
                         # 성공 실행과 같은 트랜잭션에서 자동 대조 대기를 등록한다: 결과를 확정한 뒤 작업자가 죽어도 '미평가'가 남는다.
                         conn.execute("INSERT OR IGNORE INTO qc_runs (document_id, run_id, rule_version, state, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)",
@@ -453,12 +479,19 @@ class DocumentRepository:
 
     def parse_runs(self, doc_id: str) -> list[dict[str, Any]]:
         with self.connect() as conn:
-            return [dict(row) for row in conn.execute(f"""
+            rows = conn.execute(f"""
                 SELECT r.run_id, r.completed_at, r.parser, r.parser_version, r.ocr_enabled, r.duration_ms,
+                    CASE WHEN d.format='PDF' THEN r.evidence END AS evidence,
                     COALESCE(r.run_id = {LATEST_RUN}, 0) AS is_latest
                 FROM parse_runs r JOIN documents d ON r.document_id=d.id
                 WHERE r.document_id=? ORDER BY r.completed_at DESC, r.rowid DESC
-            """, (doc_id,))]
+            """, (doc_id,))
+            runs = []
+            for row in rows:
+                run = dict(row)
+                run.update(ocr_counts(_saved_evidence(run.pop("evidence"))))
+                runs.append(run)
+            return runs
 
     def parse_run(self, doc_id: str, run_id: str) -> dict[str, Any] | None:
         with self.connect() as conn:

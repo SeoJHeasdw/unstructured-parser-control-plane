@@ -8,7 +8,7 @@ import type { DetailTab, WorkspaceRoute } from './navigation';
 import { Tabs } from './ui';
 import { StructurePanel } from './StructurePanel';
 import { DocumentChunks } from './DocumentChunks';
-import { documentMetrics, duration, originalSize } from './documentMetrics';
+import { documentMetrics } from './documentMetrics';
 import { OcrTimingDetails } from './OcrTimingDetails';
 import { MarkdownView, RawMarkdown, ResultModeSwitch, useResultMode } from './MarkdownView';
 
@@ -177,7 +177,7 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
             <ol className="lw-timeline">{runs.map(run => <li key={run.run_id}>
               <time dateTime={run.completed_at ?? undefined}>{run.completed_at ? displayDate(run.completed_at) : '시각 미기록'}</time>
               <div><strong>{[run.parser, run.parser_version].filter(Boolean).join(' · ') || '파서 미기록'}</strong>
-                <p>{originalSize(doc)}{run.duration_ms != null && ` · 파싱 ${duration(run.duration_ms)}`}</p>
+                <p>{documentMetrics(doc, run)}</p>
                 <p>{run.is_latest ? '최근 성공 실행 · ' : ''}{run.run_id}</p></div>
             </li>)}</ol>}
         </div> : view === 'structure' ? <StructurePanel doc={doc}/> : view === 'chunks' ? <DocumentChunks doc={doc} onNavigate={onNavigate}/> :

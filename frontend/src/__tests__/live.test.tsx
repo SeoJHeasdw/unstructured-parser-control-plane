@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import LiveWorkspace from '../LiveWorkspace';
 import { OcrTimingDetails } from '../OcrTimingDetails';
+import { documentMetrics } from '../documentMetrics';
 import App from '../App';
 
 type MockDoc = {
@@ -363,6 +364,16 @@ describe('비동기 처리 알림',()=>{
 });
 
 describe('마지막 성공 결과 및 파싱 경고',()=>{
+  it('문서함은 최근 성공한 PDF의 OCR 건수를, 이력은 실행별 수치를 표시한다', () => {
+    const pdf = {...completed, format:'PDF', ocr_calls:0, ocr_descriptions:0, ocr_retries:0};
+    expect(documentMetrics(pdf)).toBe('12 B · OCR 0건');
+    expect(documentMetrics({...pdf, ocr_calls:null})).toBe('12 B · OCR 기록 없음');
+    expect(documentMetrics({...pdf, status:'processing'})).toBe('12 B');
+    expect(documentMetrics({...pdf, status:'failed'})).toBe('12 B');
+    expect(documentMetrics(completed)).toBe('12 B');
+    expect(documentMetrics(pdf, {run_id:'earlier', parser:'pdf-text', parser_version:'1', ocr_enabled:true, completed_at:null,
+      is_latest:false, ocr_calls:5, ocr_descriptions:1, ocr_retries:2})).toBe('12 B · OCR 5건 · 그림 설명 1건 · 재시도 2회');
+  });
   it('모델을 부르지 않은 실행과 기록이 없는 실행을 구별한다', () => {
     const {rerender} = render(<OcrTimingDetails timing={{calls:0}}/>);
     expect(screen.getByText(/OCR 모델 호출 0회/)).toBeTruthy();
@@ -370,7 +381,8 @@ describe('마지막 성공 결과 및 파싱 경고',()=>{
     expect(screen.queryByText(/OCR 모델 호출/)).toBeNull();
   });
   it('PDF의 OCR 요청 시간과 재시도를 파싱 경고와 별도로 보여 준다', async () => {
-    const pdf = {...completed, name:'점검.pdf', format:'PDF', size_bytes:2621440, pdf_pages:22, last_duration_ms:92000};
+    const pdf = {...completed, name:'점검.pdf', format:'PDF', size_bytes:2621440, pdf_pages:22, last_duration_ms:92000,
+      ocr_calls:22, ocr_descriptions:0, ocr_retries:2};
     const timing = {calls:22, page_calls:20, picture_calls:2, description_calls:0, peak:3, concurrency:4,
       active_ms:91000, request_ms:88000, median_ms:1200, slowest_ms:45000, slowest_page:9,
       retries:2, timeouts:1, rate_limited:1, server_errors:0, thoughts:0};
@@ -385,16 +397,18 @@ describe('마지막 성공 결과 및 파싱 경고',()=>{
     const user = userEvent.setup();
     render(<LiveWorkspace/>);
     const file = await screen.findByRole('link', {name:/점검\.pdf/});
-    expect(file.textContent).toContain('2.5 MB · 22쪽 · 파싱 1분 32초');
+    expect(file.textContent).toContain('2.5 MB · 22쪽 · 파싱 1분 32초 · OCR 22건 · 재시도 2회');
     await user.click(file);
     const summary = await screen.findByText(/OCR 처리 시간/);
-    expect(document.querySelector('.lw-detail-head')?.textContent).toContain('2.5 MB · 22쪽');
+    expect(document.querySelector('.lw-detail-head')?.textContent).toContain('OCR 22건 · 재시도 2회');
+    expect(summary.textContent).toContain('OCR 22건');
     expect(summary.textContent).toContain('파싱 1분 32초');
     expect(summary.textContent).toContain('요청 중 1분 28초');
     expect(summary.textContent).toContain('재시도 2회');
     await user.click(summary);
     const detail = summary.closest('details')!;
     expect(detail.open).toBe(true);
+    expect(detail.textContent).toContain('총 요청 24회');
     expect(detail.textContent).toContain('9쪽 · 45초');
     expect(detail.textContent).toContain('시간 초과 1회');
     expect(detail.textContent).toContain('429 응답 1회');

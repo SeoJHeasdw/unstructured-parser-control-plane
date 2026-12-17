@@ -24,7 +24,7 @@ from app.formats import IMAGE_FORMATS, extension_of
 from app.notices import codes_of
 from app.parse_worker import Crashed, Interrupted, ParseProcess, Stalled
 from app.parsing import INTERNAL_ERROR, WORK_PREFIX, ParseEngine
-from app.repository import DocumentRepository, now, result_name
+from app.repository import DocumentRepository, now, ocr_counts, result_name
 from app import chunk_index, keepawake, ocr_model, original_view, qc, run_plan, search
 from app.chunk_qc import MAX_FINDINGS as MAX_CHUNK_FINDINGS, annotate as annotate_chunks
 from app.chunking import ChunkingError
@@ -971,9 +971,10 @@ class DocumentService:
             raise MissingRun()
         try:
             markdown = (self.settings.results / run.pop("result_key")).read_text(encoding="utf-8")
+            evidence = json.loads(run["evidence"]) if run.get("evidence") else None
             return {**run, "markdown": markdown, "warnings": json.loads(run["warnings"]), "locations": json.loads(run["locations"]),
                     "fidelity": json.loads(run["fidelity"]) if run.get("fidelity") else None,
-                    "evidence": json.loads(run["evidence"]) if run.get("evidence") else None,
+                    "evidence": evidence, **ocr_counts(evidence),
                     "options": json.loads(run["options"]) if run.get("options") else None,
                     "warning_codes": json.loads(run["warning_codes"]) if run.get("warning_codes") else None}
         except (OSError, ValueError) as exc:

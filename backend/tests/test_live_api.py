@@ -196,6 +196,8 @@ def test_pdf_result_shows_the_saved_ocr_timing_for_hidden_layers(client, monkeyp
         wait_status(client, doc_id, "completed", timeout=10)
         result = client.get(base + "/result").json()
         stored = client.get(base + "/runs/" + result["run_id"]).json()
+        summary = client.get(base).json()
+        history = client.get(base + "/runs").json()["runs"][0]
     finally:
         fake.close()
     timing = result["ocr_timing"]
@@ -203,6 +205,36 @@ def test_pdf_result_shows_the_saved_ocr_timing_for_hidden_layers(client, monkeyp
     assert result["duration_ms"] == stored["duration_ms"] >= timing["active_ms"] >= 1500
     assert timing["calls"] == 2 and timing["page_calls"] == 0
     assert timing["picture_calls"] == timing["description_calls"] == timing["retries"] == timing["rate_limited"] == 1
+    for row in (summary, history, stored):
+        assert row["ocr_calls"] == row["ocr_descriptions"] == row["ocr_retries"] == 1
+    assert "evidence" not in history
+
+
+def test_pdf_ocr_counts_survive_upgrade_and_follow_the_successful_run(tmp_path, monkeypatch):
+    pytest.importorskip("pypdfium2")
+    from tests.test_parser_structure import text_pdf
+
+    settings = Settings(runtime_dir=tmp_path)
+    monkeypatch.setenv("OCR_MODEL", "fake")
+    monkeypatch.setenv("OCR_BASE_URL", "http://127.0.0.1:1")
+    with TestClient(create_app(settings)) as client:
+        item = upload(client, "digital.pdf", text_pdf([["TEXT"]])).json()
+        base = "/api/live/documents/" + item["id"]
+        assert item["ocr_calls"] is None
+        client.post(base + "/process")
+        assert wait_status(client, item["id"], "completed")["ocr_calls"] == 0
+    with sqlite3.connect(settings.database) as conn:
+        for column in ("ocr_calls", "ocr_descriptions", "ocr_retries"):
+            conn.execute(f"ALTER TABLE documents DROP COLUMN {column}")
+    with TestClient(create_app(settings)) as client:
+        for query in ("", "?limit=20", "?ids=" + item["id"]):
+            row = client.get("/api/live/documents" + query).json()["documents"][0]
+            assert row["ocr_calls"] == row["ocr_descriptions"] == row["ocr_retries"] == 0
+        monkeypatch.delenv("OCR_MODEL")
+        client.post(base + "/process")
+        ready = wait_status(client, item["id"], "completed")
+        assert ready["ocr_calls"] is None and ready["ocr_retries"] is None
+        assert [run["ocr_calls"] for run in client.get(base + "/runs").json()["runs"]] == [None, 0]
 
 
 def test_pdf_summary_includes_blank_pages_and_success_time_after_upgrade(tmp_path):

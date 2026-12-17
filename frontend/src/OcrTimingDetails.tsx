@@ -1,14 +1,16 @@
 import type { OcrTiming } from './api/live';
-import { duration } from './documentMetrics';
+import { duration, ocrMetrics } from './documentMetrics';
 
 export function OcrTimingDetails({ timing, total }: { timing?: OcrTiming | null; total?: number | null }) {
   if (!timing) return null;
   if (!('request_ms' in timing)) return <p className="ocr-timing">OCR 모델 호출 0회 · 이 실행에서 모델에 보낸 쪽이나 그림이 없습니다.</p>;
   const t = timing;
+  const counts = ocrMetrics({ocr_calls:t.page_calls + t.picture_calls, ocr_descriptions:t.description_calls, ocr_retries:t.retries});
   return <details className="ocr-timing">
-    <summary>OCR 처리 시간{total != null && ` · 파싱 ${duration(total)}`} · 요청 중 {duration(t.request_ms)} · 재시도 {t.retries}회</summary>
+    <summary>OCR 처리 시간{total != null && ` · 파싱 ${duration(total)}`} · {counts} · 요청 중 {duration(t.request_ms)}</summary>
     <dl>
       <div><dt>모델 호출 {t.calls}회</dt><dd>쪽 {t.page_calls}회 · 그림 {t.picture_calls}회 · 설명 {t.description_calls}회</dd></div>
+      <div><dt>총 요청 {t.calls + t.retries}회</dt><dd>재시도 {t.retries}회 포함</dd></div>
       <div><dt>동시 요청</dt><dd>최대 {t.peak}건 · 설정 {t.concurrency}건</dd></div>
       <div><dt>호출당 중앙값</dt><dd>{duration(t.median_ms)}</dd></div>
       <div><dt>가장 긴 호출</dt><dd>{t.slowest_page}쪽 · {duration(t.slowest_ms)}</dd></div>
