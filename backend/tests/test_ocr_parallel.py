@@ -52,6 +52,49 @@ def test_text_only_pdf_records_zero_ocr_calls_with_a_connection(tmp_path, monkey
     assert parsed.ocr_enabled and parsed.evidence["ocr_timing"] == {"calls": 0}
 
 
+def test_gray_scan_sends_smaller_png_with_identical_pixels(tmp_path, monkeypatch):
+    pytest.importorskip("pypdfium2")
+    from PIL import Image
+    from app.adapters.docling import _render
+
+    path = tmp_path / "gray.pdf"
+    path.write_bytes(raster_pdf("LOT A-104     17.8 bar"))
+    _, expected = next(_render(path, [1]))
+    rgb = io.BytesIO()
+    expected.convert("RGB").save(rgb, format="PNG")
+    received = []
+
+    def recognize(conn, png, prompt, **kwargs):
+        received.append(png)
+        return Reading("LOT A-104     17.8 bar")
+
+    monkeypatch.setenv("OCR_MODEL", "fake")
+    monkeypatch.setenv("OCR_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setattr("app.adapters.ocr.recognize", recognize)
+    parsed = parse_pdf_text(path, Settings(tmp_path))
+    assert parsed.markdown == "LOT A-104     17.8 bar" and parsed.locations[0].page == 1
+    assert len(received) == 1
+    with Image.open(io.BytesIO(received[0])) as sent:
+        assert sent.mode == "L" and sent.size == expected.size
+        assert sent.convert("RGB").tobytes() == expected.convert("RGB").tobytes()
+    assert len(received[0]) < len(rgb.getvalue())
+
+
+@pytest.mark.parametrize("mark", [(254, 255, 255), (255, 254, 255), (255, 255, 254)])
+def test_scan_with_even_one_colored_pixel_keeps_rgb(tmp_path, monkeypatch, mark):
+    from PIL import Image
+    image = Image.new("RGB", (400, 500), "white")
+    image.putpixel((399, 499), mark)
+
+    def recognize(conn, png, prompt, **kwargs):
+        with Image.open(io.BytesIO(png)) as sent:
+            assert sent.mode == "RGB" and sent.tobytes() == image.tobytes()
+        return Reading("OK")
+
+    monkeypatch.setattr("app.adapters.ocr.recognize", recognize)
+    assert ModelOcr(Settings(tmp_path)).read(image, page=1).text == "OK"
+
+
 def test_pdf_jobs_stop_rendering_on_failure_and_keep_the_first_error():
     later = threading.Event()
     rendered = []

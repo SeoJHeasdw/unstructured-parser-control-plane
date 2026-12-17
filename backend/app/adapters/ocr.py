@@ -80,12 +80,19 @@ def _rgb(image):
     return flat
 
 
-def _png(image) -> bytes:
+def _scan_channels(image):
+    red, green, blue = image.split()
+    return red if red == green == blue else image
+
+
+def _png(image, *, scan: bool = False) -> bytes:
     image = _rgb(image)
     longest = max(image.size)
     if longest > MAX_SIDE:
         ratio = MAX_SIDE / longest
         image = image.resize((max(1, round(image.width * ratio)), max(1, round(image.height * ratio))))
+    if scan:
+        image = _scan_channels(image)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
@@ -239,7 +246,7 @@ class ModelOcr:
         return {"ocr_timing": timing_summary(self._timings, self.width)}
 
     def _call(self, image, prompt: str, page: int | None = None, kind: str = "page") -> OcrText:
-        png = _png(image)
+        png = _png(image, scan=page is not None and kind == "page")
         trace = OcrCall(page, kind) if page is not None else None
         with self._slots:
             try:
