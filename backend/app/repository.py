@@ -37,6 +37,14 @@ LATEST_RUN = f"COALESCE(d.latest_success_run_id, {_NAMED_RUN})"
 _RUN_KEY = "COALESCE(r.result_key, r.document_id || '-' || r.run_id || '.md')"
 
 
+def _pdf_pages(evidence: dict | None) -> int | None:
+    if isinstance(evidence, dict) and evidence.get("kind") == "pdf":
+        pages = evidence.get("pages")
+        if type(pages) is int and 0 < pages < 2**63:
+            return pages
+    return None
+
+
 class DocumentRepository:
     def __init__(self, database: Path):
         self.database = database
@@ -212,6 +220,22 @@ class DocumentRepository:
                 FROM documents d
                 WHERE ({_NAMED_RUN}) IS NOT NULL
             """)
+            if "last_duration_ms" not in columns:
+                conn.execute("ALTER TABLE documents ADD COLUMN last_duration_ms INTEGER")
+                conn.execute(f"""UPDATE documents AS d SET last_duration_ms=(
+                    SELECT r.duration_ms FROM parse_runs r WHERE r.document_id=d.id AND r.run_id={LATEST_RUN})
+                    WHERE d.result_file IS NOT NULL""")
+            if "pdf_pages" not in columns:
+                conn.execute("ALTER TABLE documents ADD COLUMN pdf_pages INTEGER")
+                rows = conn.execute(f"""SELECT d.id, r.evidence FROM documents d JOIN parse_runs r
+                    ON r.document_id=d.id AND r.run_id={LATEST_RUN} WHERE d.format='PDF' AND r.evidence IS NOT NULL""")
+                for row in rows:
+                    try:
+                        pages = _pdf_pages(json.loads(row["evidence"]))
+                    except ValueError:
+                        continue
+                    if pages is not None:
+                        conn.execute("UPDATE documents SET pdf_pages=? WHERE id=?", (pages, row["id"]))
 
     @staticmethod
     def _event(conn: sqlite3.Connection, document_id: str, status: str, message: str) -> None:
@@ -413,7 +437,8 @@ class DocumentRepository:
                          json.dumps(evidence, ensure_ascii=False) if evidence is not None else None,
                          json.dumps(options, ensure_ascii=False) if options else None, result_file,
                          json.dumps(warning_codes) if warning_codes is not None else None))
-                    conn.execute("UPDATE documents SET latest_success_run_id=? WHERE id=?", (run_id, doc_id))
+                    conn.execute("UPDATE documents SET latest_success_run_id=?, last_duration_ms=?, pdf_pages=COALESCE(?, pdf_pages) WHERE id=?",
+                                 (run_id, duration_ms, _pdf_pages(evidence), doc_id))
                     if qc_version:
                         # 성공 실행과 같은 트랜잭션에서 자동 대조 대기를 등록한다: 결과를 확정한 뒤 작업자가 죽어도 '미평가'가 남는다.
                         conn.execute("INSERT OR IGNORE INTO qc_runs (document_id, run_id, rule_version, state, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)",

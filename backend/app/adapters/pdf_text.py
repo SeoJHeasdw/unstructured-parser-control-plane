@@ -183,6 +183,6 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                 "removed": {str(page): cut for page, cut in removed.items()}, "form_pages": sorted(forms),
                 "hidden_regions": {str(page): regions for page, regions in hidden.items()},
                 "picture_ocr": {str(page): items for page, items in picture_ocr.items()}, "garbled_read": garbled_read,
-                "image_description": "on" if describe else "off"}
+                "image_description": "on" if describe else "off", **ocr.timing_evidence()}
     return ParsedDocument(markdown="\n".join(lines), parser=PARSER, parser_version=f"pypdfium2 {version}",
                           ocr_enabled=ocr.configured, locations=locations, warnings=warnings, evidence=evidence)

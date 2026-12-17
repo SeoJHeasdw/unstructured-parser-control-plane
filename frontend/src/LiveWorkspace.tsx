@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { CheckCircle2, CircleAlert, Clock3, FilePlus2, FolderInput, FolderOpen, ListFilter, LoaderCircle, RefreshCw, Search, ArrowDownWideNarrow, FileType2 } from 'lucide-react';
 import { LiveRequestError, getDocumentStamp, getDocumentsByIds, getLiveDocument, getLiveResult, listDocumentPage, processLiveDocument, uploadLiveDocument } from './api/live';
 import type { DocPage, DocSort, QcFilter, LiveDoc, LiveResult, ProcessOptions } from './api/live';
-import LiveDocumentView, { DocNumber, displayDate, displaySize, displayStatus, FileGlyph, isNoTextImage, matchesDocQuery, statusNote, StatusBadge } from './LiveDocumentView';
+import { documentMetrics } from './documentMetrics';
+import LiveDocumentView, { DocNumber, displayDate, displayStatus, FileGlyph, isNoTextImage, matchesDocQuery, statusNote, StatusBadge } from './LiveDocumentView';
 import type { DisplayStatus } from './LiveDocumentView';
 import { ArrowLeft } from 'lucide-react';
 import { DocumentRuns } from './compare/LiveCompare';
@@ -492,7 +493,9 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
              e.preventDefault(); selectDocument(doc.id);
            }}>
-             <span className="lw-file"><FileGlyph format={doc.format}/><span className="lw-file-copy"><FileName name={doc.name}/><small><DocNumber seq={doc.seq}/>{statusNote(doc) ?? `${doc.format || '확장자 없음'} · ${displaySize(doc.size_bytes)}`}</small></span></span>
+             <span className="lw-file"><FileGlyph format={doc.format}/><span className="lw-file-copy"><FileName name={doc.name}/>
+               <small className={doc.status === 'completed' ? 'lw-file-metrics' : undefined}><DocNumber seq={doc.seq}/>{statusNote(doc) ?? `${doc.format || '확장자 없음'} · ${documentMetrics(doc)}`}</small>
+             </span></span>
              <span className="lw-status-cell"><StatusBadge status={displayStatus(doc)}/>{doc.qc?.state && <QcStateBadge state={doc.qc.state} unresolved={doc.qc.unresolved} label={doc.qc.label} previous={doc.qc.previous} wrong={doc.qc.wrong} />}
                {doc.chunks?.state === 'failed' && <span className="ui-pill is-bad" data-tip={doc.chunks.error ?? undefined}>청킹 실패</span>}</span>
              <time dateTime={doc.updated_at}>{displayDate(doc.updated_at)}</time>

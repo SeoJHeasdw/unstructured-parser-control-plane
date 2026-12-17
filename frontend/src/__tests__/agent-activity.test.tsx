@@ -8,7 +8,7 @@ import AgentActivity from '../AgentActivity';
 const RUN = 'a'.repeat(32);
 const base = { size_bytes: 10, created_at: '2026-11-24T00:00:00Z', updated_at: '2026-11-24T00:00:00Z', parser: null, error: null };
 const docs = [
-  { ...base, id: 'doc-a', name: '점검표.pdf', format: 'PDF', status: 'completed', seq: 12 },
+  { ...base, id: 'doc-a', name: '점검표.pdf', format: 'PDF', status: 'completed', seq: 12, pdf_pages: 22, last_duration_ms: 361000 },
   { ...base, id: 'doc-b', name: '손상.xlsx', format: 'XLSX', status: 'failed', error_code: 'parse_failed', seq: 13 },
 ];
 const review = (over: Record<string, unknown>) => ({
@@ -154,6 +154,7 @@ describe('에이전트 작업 화면', () => {
     const table = screen.getByRole('region', { name: '에이전트가 다룬 문서' });
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows.map(row => row.querySelector('.ag-doc-name')?.textContent)).toEqual(['D12 점검표.pdf', 'D13 손상.xlsx']);
+    expect(rows[0].textContent).toContain('10 B · 22쪽 · 파싱 6분 1초');
     expect(within(rows[0]).getByText('확인 전 1')).toBeTruthy();
     expect(within(rows[1]).getByText('틀림 1')).toBeTruthy();
     expect(within(rows[0]).getByText('B5')).toBeTruthy();
@@ -185,6 +186,17 @@ describe('에이전트 작업 화면', () => {
     expect(new Set(last.slice(1).map(cell => cell.querySelector('time')?.getAttribute('datetime'))).size).toBe(3);
   });
 
+  it('한 건짜리 묶음은 원본 크기와 쪽 수를 묶음 경과 시간 옆에 표시한다', async () => {
+    const user = userEvent.setup();
+    serve({...activity, batches:[{...activity.batches[0], total:1, docs:[12], counts:{done:1}, skips:{}, errors:[]}]});
+    render(<AgentActivity onNavigate={vi.fn()} />);
+    await user.click(await screen.findByRole('tab', {name:/묶음/}));
+    const batch = screen.getByRole('listitem', {name:'묶음 B5'});
+    expect(batch.textContent).toContain('10 B · 22쪽');
+    expect(batch.textContent).toContain('묶음 경과 3분 12초');
+    expect(batch.textContent).not.toContain('파싱 6분 1초');
+  });
+
   it('묶음 탭은 B번호·건너뜀·오류와 D번호 칩을 보이고, 칩은 문서 상세로 간다', async () => {
     const user = userEvent.setup();
     serve();
@@ -194,6 +206,8 @@ describe('에이전트 작업 화면', () => {
     const batch = screen.getByRole('listitem', { name: '묶음 B5' });
     expect(within(batch).getByText('C:/docs/*.pdf')).toBeTruthy();
     expect(within(batch).getByText('3/4')).toBeTruthy();
+    expect(batch.textContent).toContain('묶음 경과 3분 12초');
+    expect(batch.textContent).not.toContain('22쪽');
     expect(within(batch).getByText('끝남 · 오류 있음')).toBeTruthy();
     expect(within(batch).getByText('ext-hwp 3')).toBeTruthy();
     expect(within(batch).getByText('missing')).toBeTruthy();

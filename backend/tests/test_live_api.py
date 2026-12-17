@@ -178,6 +178,59 @@ def test_pdf_warning_contract_without_real_pdf(client, monkeypatch):
     wait_status(client, doc_id, 'completed')
     result = client.get(f'/api/live/documents/{doc_id}/result').json()
     assert result['is_stale'] is False and result['warnings'] == [PDF_OCR_WARNING]
+    assert result['ocr_timing'] is None
+
+
+def test_pdf_result_shows_the_saved_ocr_timing_for_hidden_layers(client, monkeypatch):
+    pytest.importorskip("pypdfium2")
+    pytest.importorskip("PIL")
+    from tests.fake_ocr import FakeOcr
+    from tests.pdf_fixtures import raster_pdf
+
+    fake = FakeOcr(lambda prompt, png: (429, {}) if len(fake.requests) == 1 else "17 bar")
+    fake.env(monkeypatch)
+    try:
+        doc_id = upload(client, "scan.pdf", raster_pdf(hidden="71 bar")).json()["id"]
+        base = f"/api/live/documents/{doc_id}"
+        client.post(base + "/process", json={"image_description": "on"})
+        wait_status(client, doc_id, "completed", timeout=10)
+        result = client.get(base + "/result").json()
+        stored = client.get(base + "/runs/" + result["run_id"]).json()
+    finally:
+        fake.close()
+    timing = result["ocr_timing"]
+    assert timing == stored["evidence"]["ocr_timing"] and "evidence" not in result
+    assert result["duration_ms"] == stored["duration_ms"] >= timing["active_ms"] >= 1500
+    assert timing["calls"] == 2 and timing["page_calls"] == 0
+    assert timing["picture_calls"] == timing["description_calls"] == timing["retries"] == timing["rate_limited"] == 1
+
+
+def test_pdf_summary_includes_blank_pages_and_success_time_after_upgrade(tmp_path):
+    pytest.importorskip("pypdfium2")
+    from tests.test_parser_structure import text_pdf
+
+    settings = Settings(runtime_dir=tmp_path)
+    pdf = text_pdf([["A"], ["B"], None])
+    with TestClient(create_app(settings)) as client:
+        item = upload(client, "pages.pdf", pdf).json()
+        assert item["pdf_pages"] is None and item["last_duration_ms"] is None
+        base = "/api/live/documents/" + item["id"]
+        client.post(base + "/process")
+        ready = wait_status(client, item["id"], "completed")
+        result = client.get(base + "/result").json()
+        assert ready["pdf_pages"] == 3 and ready["last_duration_ms"] == result["duration_ms"]
+        assert result["ocr_timing"] is None
+    with sqlite3.connect(settings.database) as conn:
+        conn.execute("ALTER TABLE documents DROP COLUMN pdf_pages")
+        conn.execute("ALTER TABLE documents DROP COLUMN last_duration_ms")
+    with TestClient(create_app(settings)) as client:
+        for query in ("", "?limit=20", "?ids=" + item["id"]):
+            row = client.get("/api/live/documents" + query).json()["documents"][0]
+            assert row["size_bytes"] == len(pdf) and row["pdf_pages"] == 3
+            assert row["last_duration_ms"] == result["duration_ms"]
+        client.app.state.documents.begin(item["id"])
+        previous = client.get(base).json()
+        assert previous["pdf_pages"] == 3 and previous["last_duration_ms"] == result["duration_ms"]
 
 
 def test_existing_database_migrates_without_losing_result(tmp_path):

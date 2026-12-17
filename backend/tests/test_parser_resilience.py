@@ -274,6 +274,7 @@ def test_office_pictures_and_scanned_pdf_pages_use_ocr_model(tmp_path, monkeypat
             assert any(f["code"] == "image_ocr" and f["ocr"]["recognized"] >= 1 for f in stored["fidelity"]["findings"])
             result = process(client, "mixed.pdf", mixed.getvalue(), timeout=90)
             assert result["ocr_enabled"] and result["markdown"] == "REPORT 4729"
+            assert result["evidence"]["pages"] == 2 and result["evidence"]["ocr_timing"]["page_calls"] == 2
             assert [loc["page"] for loc in result["locations"]] == [2]
             assert any(w.startswith("OCR 모델로 읽은 PDF 쪽: 2 (fake-ocr)") for w in result["warnings"])
             assert any("페이지: 1" in w for w in result["warnings"])

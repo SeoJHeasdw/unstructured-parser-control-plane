@@ -6,7 +6,7 @@ import { gained, goldCategories, isGold, lost, measure, scoreGold } from './metr
 import type { Gold, RunMetrics } from './metrics';
 
 export type RunSide = { text: string; label: string; durationMs?: number | null; warnings?: number; locations?: { page: number | null }[] };
-type Props = { before?: RunSide; after?: RunSide };
+type Props = { before?: RunSide; after?: RunSide; original?: string };
 
 const nf = new Intl.NumberFormat('ko-KR');
 const seconds = (ms: number | null | undefined) => ms === null || ms === undefined ? null : ms < 1000 ? `${nf.format(ms)} ms` : `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} 초`;
@@ -43,7 +43,7 @@ const value = (row: Row, side: 'before' | 'after') => { const v = row[side]; ret
 const SUMMARY = ['time', 'chars', 'cells', 'numbers', 'docnos', 'broken'];
 
 /** 두 실행의 수치 변화 요약. 자세한 표와 정답 대조는 팝업으로 연다. */
-export function RunSummary({ before, after }: Props) {
+export function RunSummary({ before, after, original }: Props) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'change' | 'gold'>('change');
   const [gold, setGold] = useState<{ name: string; data: Gold } | null>(null);
@@ -71,7 +71,7 @@ export function RunSummary({ before, after }: Props) {
 
   return <section className="panel rs-strip" aria-label="두 실행의 변화">
     <div className="rs-head">
-      <div className="rs-heading"><h2>실행 변화 요약</h2>
+      <div className="rs-heading"><h2>실행 변화 요약{original && <small>원본 {original}</small>}</h2>
         <p className="rs-runs"><span>이전 실행 <b>{before.label}</b></span><ArrowRight size={14} className="rs-arrow" aria-hidden="true" /><span>현재 실행 <b>{after.label}</b></span></p>
       </div>
       <div className="rs-actions">
@@ -87,7 +87,7 @@ export function RunSummary({ before, after }: Props) {
       </div>)}
     </dl>
 
-    <Modal open={open} onClose={() => setOpen(false)} size="lg" title="두 실행 비교" subtitle={`${before.label} → ${after.label}`}
+    <Modal open={open} onClose={() => setOpen(false)} size="lg" title="두 실행 비교" subtitle={`${original ? '원본 ' + original + ' · ' : ''}${before.label} → ${after.label}`}
       tabs={<Tabs label="비교 보기" value={tab} onChange={setTab} items={[{ id: 'change', label: '변화 지표' }, { id: 'gold', label: '정답 대조' }]} />}>
       {tab === 'change' ? <>
         <div className="rs-table-scroll" tabIndex={0} role="region" aria-label="비교 지표 표"><table className="rs-table">

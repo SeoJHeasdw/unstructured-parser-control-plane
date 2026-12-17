@@ -1053,6 +1053,15 @@ class DocumentService:
             codes = json.loads(run["warning_codes"]) if run and run.get("warning_codes") else None
         except ValueError:
             codes = None
+        timing = None
+        if doc["format"] == "PDF" and run and run.get("evidence"):
+            try:
+                evidence = json.loads(run["evidence"])
+                if isinstance(evidence, dict):
+                    timing = evidence.get("ocr_timing")
+            except ValueError:
+                pass
         return {"id": doc_id, "markdown": markdown, "parser": parser, "parser_version": parser_version, "is_stale": doc["status"] != "completed", "warnings": warnings, "fidelity": fidelity,
+                "duration_ms": run.get("duration_ms") if run else None, "ocr_timing": timing,
                 "warning_codes": codes if codes is not None and len(codes) == len(warnings) else None,
                 "run_id": run_id, "locations": json.loads(run["locations"]) if run and run.get("locations") else []}

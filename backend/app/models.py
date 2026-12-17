@@ -7,6 +7,8 @@ class LiveDocument(BaseModel):
     name: str
     format: str
     size_bytes: int
+    pdf_pages: int | None = None
+    last_duration_ms: int | None = None
     status: Literal["uploaded", "processing", "completed", "failed", "unsupported"]
     created_at: str
     updated_at: str
@@ -86,6 +88,8 @@ class ParseResult(BaseModel):
     parser: str
     parser_version: str
     is_stale: bool
+    duration_ms: int | None = None
+    ocr_timing: dict[str, int] | None = None
     warnings: list[str]
     warning_codes: list[str | None] | None = None   # 경고와 같은 순서의 안정 코드(코드 없이 저장한 예전 실행은 None)
     fidelity: dict | None = None

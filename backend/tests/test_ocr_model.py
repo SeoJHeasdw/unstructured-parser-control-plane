@@ -1,5 +1,6 @@
 """문서 OCR 모델 연결: 출력 정리, 쪽 끼워 넣기, 영역 순서, 연결 확인·설정 API."""
 from pathlib import Path
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -39,6 +40,25 @@ def test_latex_symbols_repetition_and_page_blocks():
     raw = "<|det|>title [10, 20, 500, 60]<|/det|>시험성적서\n<|det|>page_number [1,1,2,2]<|/det|>3\n<|det|>table [0,100,999,400]<|/det|><table><tr><td>pH</td><td>6.1</td></tr></table>"
     assert [kind for kind, _, _ in det_blocks(raw)] == ["title", "page_number", "table"]
     assert normalize(raw) == "## 시험성적서\n\n| pH | 6.1 |\n|---|---|"
+
+
+def test_long_ocr_column_gap_and_repeated_rows_keep_the_last_value():
+    gap = "Column A" + " " * 120 + "Column B"
+    table = "| 12.5 | X | TX | Y | 나 |\n" * 250 + "| 최종값 | 17 |"
+    started = time.perf_counter()
+    for text in (gap, table):
+        assert cut_repetition(text) == (text, False)
+    assert time.perf_counter() - started < 0.5
+
+
+def test_only_five_or_more_matching_ocr_suffixes_are_cut():
+    for size in (15, 48, 300):
+        block = "첫" + "가" * (size - 2) + "끝"
+        for separator in ("", " \n  "):
+            four = separator.join([block] * 4)
+            assert cut_repetition(four) == (four, False)
+            assert cut_repetition("본문" + four + separator + block) == ("본문" + block, True)
+    assert cut_repetition("앞" + "단" * 90) == ("앞" + "단" * 15, True)
 
 
 def test_inserted_pages_keep_order_and_shift_locations():

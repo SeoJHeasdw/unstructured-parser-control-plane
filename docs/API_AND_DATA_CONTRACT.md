@@ -141,6 +141,8 @@ Content-Type: application/octet-stream
   "name": "sample.txt",
   "format": "TXT",
   "size_bytes": 37,
+  "pdf_pages": null,
+  "last_duration_ms": null,
   "status": "uploaded",
   "created_at": "2026-11-12T05:00:00+00:00",
   "updated_at": "2026-11-12T05:00:00+00:00",
@@ -159,6 +161,8 @@ Content-Type: application/octet-stream
 | `name` | 정리된 표시용 파일명. 경로 구분자 앞부분과 제어문자 제거, macOS 분해형 한글(NFD)은 조합형(NFC)으로 바꾸고 방향 제어·폭 없는 글자(U+202E 등)는 뺀다. `℃`·`±`·`−` 같은 기호는 그대로 둔다(2026-11-19). 저장 경로에는 파일명을 사용하지 않음 |
 | `format` | 파일명 마지막 확장자의 대문자. 확장자가 없거나 ASCII 영숫자 1–20자 조건에 맞지 않으면 빈 문자열. 이 값 자체는 확장자다. 처리 때는 내용 서명으로 다시 확인해 맞지 않으면 실패시킨다(§4-1) |
 | `size_bytes` | 업로드한 바이트 수 |
+| `pdf_pages` | 성공한 파서가 원본에서 센 PDF 전체 쪽 수. 빈 쪽도 포함한다. 다른 형식이나 기록이 없을 때는 `null` |
+| `last_duration_ms` | 마지막 성공 실행의 파싱 시간. 기록이 없으면 `null`. 대기 중이거나 실패한 현재 작업의 시간으로 쓰지 않는다 |
 | `status` | `uploaded` / `processing` / `completed` / `failed` / `unsupported` 중 하나 |
 | `created_at`, `updated_at` | 서버에서 기록한 UTC 시각. 초 단위이므로 같은 초에 여러 변화가 발생할 수 있음 |
 | `parser` | 현재 또는 마지막 처리 요청에 선택된 파서명. `null`일 수 있음. **마지막 성공 결과의 파서와 동일하다고 가정하지 말 것** |
@@ -167,6 +171,8 @@ Content-Type: application/octet-stream
 | `chunks` | 문서함 쪽·ID 조회에만 붙는 저장 청크 상태(2026-12-11) `{state: ready\|failed\|pending, count, error?}`. 성공한 파싱이 없으면 `null`. 파싱 상태(`status`)와 따로 간다: 청킹이 실패해도 `status`는 `completed` |
 
 조건 없는 목록은 `documents` 배열로 전체를 반환하고 생성 시각 내림차순, 같은 시각에는 내부 등록 순서의 역순으로 정렬한다. 조건을 주면 서버가 검색·상태·확장자·정렬·커서를 처리한 한 쪽을 준다(2026-11-27, §2). 사용자·원천·파일명별 접근권한, 변경분 조회는 없다.
+
+`documents`에 `pdf_pages`와 `last_duration_ms`를 둔다. 열을 추가할 때 기존 최신 성공 실행의 `evidence.pages`와 `duration_ms`로 한 번 채운다. 원본 파일을 다시 열거나 위치가 기록된 마지막 쪽으로 전체 쪽 수를 추정하지 않는다. 새로 성공하면 실행 포인터와 함께 갱신한다.
 
 ### `ParseResult`
 
@@ -177,6 +183,8 @@ Content-Type: application/octet-stream
   "parser": "python-text",
   "parser_version": "stdlib-3.13.12",
   "is_stale": false,
+  "duration_ms": 25,
+  "ocr_timing": null,
   "warnings": [],
   "warning_codes": [],
   "fidelity": null
@@ -184,6 +192,12 @@ Content-Type: application/octet-stream
 ```
 
 - `markdown`은 마지막으로 **성공해 현재 연결된** 결과 파일의 텍스트다. 구조화 페이지/시트/셀 위치의 완전 보존을 보장하지 않는다. DOCX·XLSX·XLSM·PPTX에서 파서 결과에 없던 글상자·SVG 글자를 찾으면 끝에 `<!-- docops:supplement -->`와 `## 보충 추출: 파서 결과에 없던 원본 글자` 구획을 덧붙인다. 각 줄은 `- [글상자 · 시트!B3:D5 도형] 글자` 형식이며 **원래 위치가 아니다**. 종류는 글상자·SVG 글자·그림 OCR·머리말·꼬리말·각주·미주(2026-11-25, 본문에서 참조한 순서로 `각주 N`)·수식 원문이다(수식 원문은 계산값이 저장되지 않은 수식만. Excel이 빈 글을 결과로 저장한 수식 `t="str"`·빈 `<v>`는 결과가 있는 수식이라 넣지 않는다, 2026-12-08). XLSX·XLSM 글상자 줄은 `locations`에 시트·행·열이 남는다. XLSX·XLSM 표 밖 한 줄 글(Docling이 표에서 꺼낸 맨 위 전체 너비 제목 등, 2026-11-30)도 Docling이 남긴 시트 칸 좌표로 `sheet`·`row`·`column`·`columns`를 단다(같은 시트 조각 안에서 글이 같은 줄과 짝지음).
+- `duration_ms`는 이 결과를 만든 성공 실행에서 파서를 호출하고 임시 결과 파일을 쓰기까지의 시간이다. 대기열, 앞선 실패 시도, 자동 대조 및 청킹은 제외한다. 기록이 없으면 `null`이다.
+- `ocr_timing`은 PDF 실행 상세의 `evidence.ocr_timing`과 같다. 모델 미연결, 다른 형식, 측정 전 실행은 결과 API에서 `null`이다. 모델이 연결됐지만 요청이 없으면 `{"calls": 0}`이다. 요청이 있으면 다음 정수만 남긴다.
+  - `calls`는 `page_calls`(쪽), `picture_calls`(그림), `description_calls`(설명)를 합한 모델 호출 수다. 영역 방식은 각각의 영역을 센다. `concurrency`는 설정 상한, `peak`는 실제 최대 동시 요청 수다.
+  - `request_ms`는 PC에서 본 요청 구간(연결 준비, 전송, 응답 대기와 읽기)의 합집합 길이다. `active_ms`는 각 호출의 첫 요청부터 마지막 응답까지 재시도 사이의 대기도 넣어 같은 방식으로 센다. 병렬 구간은 한 번만 세고 두 값을 서로 더하지 않는다. 호출별 중앙값 `median_ms`, 최장 시간 `slowest_ms`와 그 쪽 번호 `slowest_page`도 재시도 대기를 포함한다.
+  - `retries`는 추론 옵션을 줄여 다시 보낸 경우를 포함한 추가 요청 수다. `timeouts`(클라이언트 시간 초과), `rate_limited`(429), `server_errors`(5xx)는 시도별 횟수이고 `thoughts`는 추론 내용이 감지된 응답 수다. 일시 오류 후 성공한 실행에도 남긴다. 문서 자체를 뒤로 미뤄 다시 처리한 내역은 상태 이벤트에 남긴다.
+- OCR 답변의 끝에 15~300자 구절이 5회 이상 이어지면 첫 구절만 남기고 경고한다. 끝에서 거꾸로 대조해 긴 공백이나 중간에 같은 행이 반복되는 표를 빠르게 처리한다.
 - **결과 보강(2026-11-25, Docling 결과에 콘솔이 더하는 줄):** 기존 줄의 글자는 바꾸지 않고 줄을 끼우며, `locations`의 줄 번호를 함께 민다(`app/adapters/markdown_edit.py`).
   - XLSX·XLSM: 시트마다 첫 내용 앞에 `## 시트: <이름>`(숨긴 시트는 Docling이 내용을 내지 않아 제목도 없다).
   - PPTX: `locations`에 `page` = 슬라이드 번호. 발표자 메모는 그 슬라이드 내용 끝에 `> 발표자 메모(슬라이드 N): …`(여러 줄은 `> …`)로 붙이고 `page` 위치를 단다. 경고 `발표자 메모 N개를 … 붙였습니다(파서 결과에는 없던 글자).`

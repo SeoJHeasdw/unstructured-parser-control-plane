@@ -105,12 +105,12 @@ def ocr_pages(ocr: ModelOcr, path: Path, pages: list[int], describe: bool):
     """글자가 없는 쪽을 OCR 모델로 읽는다. 쪽마다 한 번만 렌더링하고 모델 호출은 OCR 연결의 동시 호출 수까지 동시에 보낸다.
     그림 설명은 OCR로도 글자를 찾지 못한 쪽에만 만든다. → (읽은 쪽 {번호: 글}, 설명 {번호: 설명}, 되풀이 쪽, 끊긴 쪽)"""
     def job(item):
-        _, image = item
-        result = ocr.read(image)
-        return result, (ocr.describe(image) if describe and not result.text.strip() else "")
+        number, image = item
+        result = ocr.read(image, page=number)
+        return number, result, (ocr.describe(image, page=number) if describe and not result.text.strip() else "")
 
     read, described, repeated, truncated = {}, {}, [], set()
-    for (number, _), (result, summary) in ordered_map(job, _render(path, pages), ocr.width):
+    for number, result, summary in ordered_map(job, _render(path, pages), ocr.width):
         if result.repeated:
             repeated.append(number)
         if result.truncated:
@@ -140,10 +140,11 @@ def ocr_pictures(ocr: ModelOcr, path: Path, boxes: dict[int, list], describe: bo
                     yield number, position, "describe", crop
 
     def job(item):
-        _, _, kind, crop = item
-        return ocr.read(crop) if kind == "read" else ocr.describe(crop)
+        number, position, kind, crop = item
+        value = ocr.read(crop, page=number, kind="picture") if kind == "read" else ocr.describe(crop, page=number)
+        return number, position, kind, value
 
-    results = [(number, position, kind, value) for (number, position, kind, _), value in ordered_map(job, crops(), ocr.width)]
+    results = list(ordered_map(job, crops(), ocr.width))
     return results, skipped
 
 
@@ -573,6 +574,7 @@ class DoclingAdapter:
                 if extra:
                     markdown, locations = _insert_pages(markdown, locations, extra)
                 warnings += ocr.notes()
+                evidence = {"kind": "pdf", "pages": count, **(evidence or {}), **ocr.timing_evidence()}
                 if describe and not ocr.configured:
                     warnings.append(DESCRIPTION_UNAVAILABLE)
                 if read:

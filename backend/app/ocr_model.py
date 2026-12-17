@@ -15,6 +15,7 @@ from urllib import error, request
 
 from app.llm import _context, _scrub
 from app.netenv import PROXY_HINT, proxy_in_use
+from app.ocr_timing import OcrCall
 from app.textnorm import to_script
 
 MODES = ("auto", "region", "page")
@@ -214,7 +215,8 @@ def _attempted() -> None:
         on_attempt()
 
 
-def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | None = None, attempts: int = 3) -> Reading:
+def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | None = None, attempts: int = 3,
+              *, trace: OcrCall | None = None) -> Reading:
     """그림 한 장(PNG)을 모델에 보내 글자를 받는다. 실패하면 attempts번까지 다시 시도한다.
     범용 비전 모델에는 추론 끄기를 함께 보내고, 게이트웨이가 그 항목을 거절하면(400·422·500·502) 줄여서 다시 보낸다."""
     body = {"model": conn.model_id, "temperature": 0, "max_tokens": max_tokens or MAX_TOKENS[conn.kind], "stream": False,
@@ -231,13 +233,10 @@ def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | No
     while attempt < attempts:
         req = request.Request(url, data=json.dumps({**body, **_NO_THINKING[variant]}).encode("utf-8"), headers=headers, method="POST")
         code, wait = None, 1.5 * (attempt + 1)
+        started = time.perf_counter()
         try:
             with request.urlopen(req, timeout=_timeout(), context=_context()) as response:
                 reading = _reading(json.loads(response.read(8_000_000).decode("utf-8", "replace")))
-            _attempted()
-            if conn.kind == "general":
-                _accepted[key] = variant
-            return reading
         except error.HTTPError as exc:
             code, reason = exc.code, f"HTTP {exc.code}{_detail(conn, exc)}"
             if code == 429:
@@ -246,7 +245,20 @@ def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | No
             code, reason = exc.code, f"게이트웨이 오류 {exc.code}" if exc.code else "게이트웨이 오류 응답"
         except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             reason = type(exc).__name__
-        _attempted()
+            if trace and isinstance(getattr(exc, "reason", exc), TimeoutError):
+                trace.timeouts += 1
+        else:
+            if trace:
+                trace.thought = reading.thought
+            if conn.kind == "general":
+                _accepted[key] = variant
+            return reading
+        finally:
+            if trace:
+                trace.attempts.append((started, time.perf_counter()))
+                trace.rate_limited += code == 429
+                trace.server_errors += code is not None and 500 <= code < 600
+            _attempted()
         if code in _OPTION_REJECTED and variant < len(_NO_THINKING) - 1:
             variant += 1
             continue
@@ -468,14 +480,32 @@ def scripts(text: str) -> str:
     return _SCRIPT.sub(replace, text)
 
 
-_REPEAT = re.compile(r"(.{15,300}?)(?:\s*\1){4,}\s*$", re.S)
-
-
 def cut_repetition(text: str) -> tuple[str, bool]:
-    """반복 폭주(모델이 같은 구절을 끝까지 되풀이)를 한 번으로 줄인다.
-    출력 끝까지 이어지는 반복만 자른다. 중간의 되풀이(점검표의 같은 문구, 같은 값이 든 표 행)는 정상 내용이라 둔다."""
-    cut = _REPEAT.sub(r"\1", text)
-    return cut, cut != text
+    """끝까지 5번 이상 이어진 15~300자 구절 중 가장 일찍 시작한 것의 첫 구절만 남긴다.
+    구절 사이 공백의 길이는 달라도 된다. 끝 글자가 공백이 아니면 앞 구절이 끝날 위치가 하나로 정해진다."""
+    end = len(text.rstrip())
+    best, keep = end, len(text)
+    trailing = len(text) - end
+    min_size = max(1, 15 - trailing)
+    max_size = min(300, len(text) // 5, end)
+    for size in range(min_size, max_size + 1):
+        start = end - size
+        phrase = text[start:start + max(15, size)]
+        count = 1
+        while start >= len(phrase):
+            previous = start
+            while previous and text[previous - 1].isspace():
+                previous -= 1
+            previous -= size
+            if previous < 0 or previous + len(phrase) > start or not text.startswith(phrase, previous):
+                break
+            start = previous
+            count += 1
+        if count >= 5 and start < best:
+            best, keep = start, start + len(phrase)
+            if not best:
+                break
+    return text[:keep], keep < len(text)
 
 
 def det_blocks(text: str) -> list[tuple[str, tuple[int, int, int, int], str]]:

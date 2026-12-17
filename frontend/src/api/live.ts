@@ -4,13 +4,19 @@ export type LiveStatus = 'uploaded' | 'processing' | 'completed' | 'failed' | 'u
 export type QcState = 'pending' | 'needs_review' | 'undetermined' | 'no_findings' | 'pass_candidate' | 'unavailable';
 export type DocQc = { state: QcState; label: string; unresolved: number | null; previous?: boolean;
  wrong?: number };
-export type LiveDoc = { id: string; name: string; format: string; size_bytes: number; status: LiveStatus; created_at: string; updated_at: string; parser: string | null; error: string | null; error_code?: string | null; seq?: number | null; qc?: DocQc | null; chunks?: ChunkSummary | null };
+export type LiveDoc = { id: string; name: string; format: string; size_bytes: number; pdf_pages?: number | null; last_duration_ms?: number | null; status: LiveStatus; created_at: string; updated_at: string; parser: string | null; error: string | null; error_code?: string | null; seq?: number | null; qc?: DocQc | null; chunks?: ChunkSummary | null };
 /** 문서함 행의 저장 청크 상태. 성공한 파싱이 없으면 null */
 export type ChunkSummary = { state: 'ready' | 'failed' | 'pending'; count: number; error?: string | null };
-export type LiveResult = { id: string; markdown: string; parser: string; parser_version: string; is_stale: boolean; fidelity?: {findings?: {message: string}[]} | null; warnings: string[] };
+export type OcrTiming = { calls: 0 } | {
+  calls: number; page_calls: number; picture_calls: number; description_calls: number; concurrency: number; peak: number;
+  active_ms: number; request_ms: number; median_ms: number; slowest_ms: number; slowest_page: number;
+  retries: number; timeouts: number; rate_limited: number; server_errors: number; thoughts: number;
+};
+export type LiveResult = { id: string; markdown: string; parser: string; parser_version: string; is_stale: boolean; fidelity?: {findings?: {message: string}[]} | null; warnings: string[];
+  duration_ms?: number | null; ocr_timing?: OcrTiming | null };
 export type ResultLocation = { start_line: number; end_line: number; page: number | null; start_offset?: number | null; end_offset?: number | null; sheet: string | null; row: number | null; column: number | null; columns: number | null };
 export type ParseRun = { run_id: string; completed_at: string | null; parser: string | null; parser_version: string | null; ocr_enabled: boolean | null; is_latest: boolean; duration_ms?: number | null };
-export type StoredParseRun = ParseRun & { markdown: string; warnings: string[]; locations: ResultLocation[]; evidence?: Record<string, unknown> | null; options?: ProcessOptions | null };
+export type StoredParseRun = ParseRun & { markdown: string; warnings: string[]; locations: ResultLocation[]; evidence?: (Record<string, unknown> & {ocr_timing?: OcrTiming}) | null; options?: ProcessOptions | null };
 /** 원천 계약(텍스트·CSV)과 파싱 설정 항목(서버 app/parse_policy.py). 비우면 파싱 설정 화면의 값을 쓴다. */
 export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?: 'utf-8' | 'utf-8-sig' | 'cp949' | 'utf-16' | 'utf-16-le' | 'utf-16-be' | 'utf-32';
   xlsx_hidden?: 'exclude' | 'include'; xlsx_screened?: 'include' | 'exclude'; xlsx_hidden_sheets?: 'exclude' | 'include';

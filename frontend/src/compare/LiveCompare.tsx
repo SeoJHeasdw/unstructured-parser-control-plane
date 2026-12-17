@@ -9,6 +9,8 @@ import { ReviewDesk } from './ReviewDesk';
 import { ReviewChecks } from './ReviewChecks';
 import type { ReviewFocus, ReviewMode } from '../navigation';
 import { RunSummary } from './RunSummary';
+import { originalSize } from '../documentMetrics';
+import { OcrTimingDetails } from '../OcrTimingDetails';
 import { ImageFrames, OriginalPane, PdfSource, SourceTextView, TextSource, WorksheetSource } from './SourceViewer';
 import type { RunSide } from './RunSummary';
 import type { ResultPane, ReviewLocation } from './ResultReview';
@@ -125,7 +127,7 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
     sourceControl={<label className="reader-select">성공 실행<select value={sourceId} onChange={e => { setSourceRun(e.target.value); setLocation(undefined); }}>
       {runs.map(r => <option key={r.run_id} value={r.run_id}>{runLabel(r)}</option>)}</select></label>}
     pairControls={<div className="pair-pickers"><div>이전 실행{picker('left')}</div><div>현재 실행{picker('right')}</div></div>}
-    summary={<RunSummary before={runSide(baseline?.data)} after={runSide(candidate?.data)}/>}/>;
+    summary={<RunSummary before={runSide(baseline?.data)} after={runSide(candidate?.data)} original={originalSize(doc)}/>}/>;
 }
 
 function runSide(run: StoredParseRun | undefined): RunSide | undefined {
@@ -135,11 +137,13 @@ function runSide(run: StoredParseRun | undefined): RunSide | undefined {
 
 function runPane(run: StoredParseRun | undefined, doc: LiveDoc): ResultPane | undefined {
   if (!run) return;
-  const ocr = run.ocr_enabled === null ? (doc.format === 'PDF' ? 'OCR 설정 미기록' : '') : run.ocr_enabled ? 'OCR 사용' : 'OCR 미적용';
+  const ocr = run.ocr_enabled === null ? (doc.format === 'PDF' ? 'OCR 설정 미기록' : '') :
+    run.ocr_enabled ? (doc.format === 'PDF' ? 'OCR 연결됨' : 'OCR 사용') : 'OCR 미적용';
   const desc = [run.parser || '파서 미기록', run.parser_version, ocr].filter(Boolean).join(' · ');
   return { text: run.markdown, locations: run.locations, pageUnit: doc.format === 'PPTX' ? 'slide' : 'page', meta: <div className="compare-run-meta">
     <p>{desc}</p>
     {run.is_latest && doc.status !== 'completed' && <p className="compare-warning">이전 성공 결과 · 현재 작업 결과 아님</p>}
+    <OcrTimingDetails timing={run.evidence?.ocr_timing} total={run.duration_ms} />
     <RunNotes notes={run.warnings} />
   </div> };
 }

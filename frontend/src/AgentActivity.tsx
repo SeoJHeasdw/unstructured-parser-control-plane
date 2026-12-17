@@ -6,6 +6,7 @@ import { listLiveDocuments } from './api/live';
 import type { LiveDoc } from './api/live';
 import { listReviews, reviewStatusLabels, reviewWhere, updateReview } from './api/reviews';
 import type { Review, ReviewStatus } from './api/reviews';
+import { documentMetrics, originalSize } from './documentMetrics';
 import { displayStatus, statusLabels, StatusBadge } from './LiveDocumentView';
 import { WorkspaceLink } from './WorkspaceLink';
 import type { ReviewFocus, WorkspaceRoute } from './navigation';
@@ -202,7 +203,8 @@ function HandledDocs({ documents, total, docs, onNavigate }: { documents: AgentD
       const open = item.reviews.open, wrong = item.reviews.wrong;
       return <tr key={item.id}>
         <td><WorkspaceLink className="ag-doc-name" to={{ page: 'live', doc: item.id }} onNavigate={onNavigate} data-tip={item.name} data-tip-overflow>
-          {item.seq ? <span className="lw-seq">D{item.seq}</span> : null} {item.name}</WorkspaceLink><small>{item.format || '확장자 없음'}</small></td>
+          {item.seq ? <span className="lw-seq">D{item.seq}</span> : null} {item.name}</WorkspaceLink>
+          <small>{item.format || '확장자 없음'}{doc && ` · ${documentMetrics(doc)}`}</small></td>
         <td><StatusBadge status={displayStatus(live)} /></td>
         <td>{open || wrong || item.reviews.correct || item.reviews.unclear ? <span className="ag-review-counts">
           {open > 0 && <span className="ag-vstate is-open">확인 전 {open}</span>}{wrong > 0 && <span className="ag-vstate is-wrong">틀림 {wrong}</span>}
@@ -233,6 +235,7 @@ function BatchRow({ batch, docs, onNavigate }: { batch: AgentBatch; docs: DocInd
   const state = batchState(batch, failed);
   const waiting: [string, number][] = [['처리 중·대기', count('queued')], ['접수 전', count('pending')], ['등록 전', count('file')]];
   const skips = Object.entries(batch.skips).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  const single = batch.total === 1 && batch.docs.length === 1 ? docs.bySeq.get(batch.docs[0]) : undefined;
   const took = elapsed(batch.started, batch.finished);
   return <li className="ag-batch" aria-label={`묶음 ${code}`}>
     <div className="ag-batch-head">
@@ -247,7 +250,8 @@ function BatchRow({ batch, docs, onNavigate }: { batch: AgentBatch; docs: DocInd
       {failed > 0 && <span className="is-bad">오류 <b className="ui-num">{failed}</b></span>}
       {waiting.filter(([, n]) => n > 0).map(([label, n]) => <span key={label}>{label} <b className="ui-num">{n}</b></span>)}
       <span>시작 <time dateTime={batch.started ?? undefined} data-tip={fullTime(batch.started) || undefined}>{shortTime(batch.started)}</time></span>
-      {batch.finished && <span>끝 <time dateTime={batch.finished} data-tip={fullTime(batch.finished) || undefined}>{shortTime(batch.finished)}</time>{took && ` · ${took}`}</span>}
+      {single && <span>{originalSize(single)}</span>}
+      {batch.finished && <span>끝 <time dateTime={batch.finished} data-tip={fullTime(batch.finished) || undefined}>{shortTime(batch.finished)}</time>{took && ` · 묶음 경과 ${took}`}</span>}
     </div>
     {batch.error && <p className="ag-note is-bad"><TriangleAlert size={14} aria-hidden="true" />{batch.error}</p>}
     {batch.errors.length > 0 && <p className="ag-note is-bad"><span>항목 오류</span>{tally(batch.errors).map(([note, n]) =>

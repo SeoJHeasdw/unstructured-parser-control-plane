@@ -8,6 +8,8 @@ import type { DetailTab, WorkspaceRoute } from './navigation';
 import { Tabs } from './ui';
 import { StructurePanel } from './StructurePanel';
 import { DocumentChunks } from './DocumentChunks';
+import { documentMetrics, duration, originalSize } from './documentMetrics';
+import { OcrTimingDetails } from './OcrTimingDetails';
 import { MarkdownView, RawMarkdown, ResultModeSwitch, useResultMode } from './MarkdownView';
 
 export type DisplayStatus = LiveStatus | 'no_text';
@@ -46,13 +48,7 @@ export function displayDate(value: string) {
   const date = new Date(value);
   return Number.isFinite(+date) ? dateFormat.format(date) : '시간 미확인';
 }
-export function displaySize(bytes: number) {
-  if (!Number.isFinite(bytes) || bytes < 0) return '크기 미확인';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-}
+export { displaySize } from './documentMetrics';
 
 export function StatusBadge({ status }: { status: DisplayStatus }) {
   const Icon = statusIcons[status] ?? AlertCircle;
@@ -158,7 +154,7 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
       <FileGlyph format={doc.format} />
       <div className="lw-detail-name"><h1 tabIndex={-1}>{doc.name}</h1><div className="lw-subline"><DocNumber seq={doc.seq} /><StatusBadge status={displayStatus(doc)} />{onNavigate
         ? <WorkspaceLink className="lw-flow-link" to={{page:'parsers',format:doc.format}} onNavigate={onNavigate}><Workflow size={14}/>{doc.format || '확장자 없음'} 파서 플로우</WorkspaceLink>
-        : <span>{doc.format || '확장자 없음'}</span>}<span>{displaySize(doc.size_bytes)}</span></div></div>
+        : <span>{doc.format || '확장자 없음'}</span>}<span>{documentMetrics(doc)}</span></div></div>
       <div className="lw-head-actions">
         {hasComparison && <button className="lw-btn is-compare" onClick={onCompare}><GitCompareArrows size={17} />원문과 대조</button>}
         {doc.status === 'unsupported' ? <a className="lw-btn" href="#detail-formats" onClick={() => { const node = document.querySelector<HTMLDetailsElement>('#detail-formats'); if (node) node.open = true; }}>지원 형식 보기</a> : replaceFile && failed ? <button className="lw-btn" onClick={onPickFile}>다른 파일 추가</button> : <button className={`lw-btn ${hasComparison ? '' : 'is-primary'}`} disabled={running || !!submittingId} onClick={() => onProcess()}>
@@ -180,7 +176,9 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
             !runs ? <p role="status">성공 실행을 불러오는 중입니다.</p> : !runs.length ? <p>저장된 성공 실행이 없습니다.</p> :
             <ol className="lw-timeline">{runs.map(run => <li key={run.run_id}>
               <time dateTime={run.completed_at ?? undefined}>{run.completed_at ? displayDate(run.completed_at) : '시각 미기록'}</time>
-              <div><strong>{[run.parser, run.parser_version].filter(Boolean).join(' · ') || '파서 미기록'}</strong><p>{run.is_latest ? '최근 성공 실행 · ' : ''}{run.run_id}</p></div>
+              <div><strong>{[run.parser, run.parser_version].filter(Boolean).join(' · ') || '파서 미기록'}</strong>
+                <p>{originalSize(doc)}{run.duration_ms != null && ` · 파싱 ${duration(run.duration_ms)}`}</p>
+                <p>{run.is_latest ? '최근 성공 실행 · ' : ''}{run.run_id}</p></div>
             </li>)}</ol>}
         </div> : view === 'structure' ? <StructurePanel doc={doc}/> : view === 'chunks' ? <DocumentChunks doc={doc} onNavigate={onNavigate}/> :
           <section className="lw-reader" aria-label="파싱 결과">
@@ -191,6 +189,7 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
               result ? <>
                 {result.is_stale && <div className="lw-message is-warning" role="status"><Clock3 size={17} /><div><strong>이전 성공 결과 · 현재 작업 결과 아님</strong>{latestTime && <time dateTime={latestTime}> · {displayDate(latestTime)}</time>}</div></div>}
                 <QcPanel doc={doc} onCompare={onCompare} onProcess={onProcess} busy={running || !!submittingId} />
+                <OcrTimingDetails timing={result.ocr_timing} total={result.duration_ms} />
                 {!!result.warnings.length && <div className="lw-message is-warning" role="alert"><TriangleAlert size={17} /><div><strong>파싱 경고</strong><ul>{result.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></div></div>}
                 {result.fidelity && <details className="lw-disclosure"><summary>원문 충실도 · 확인 항목 {result.fidelity.findings?.length ?? 0}개</summary>
                   {result.fidelity.findings?.length ? <ul>{result.fidelity.findings.map((f,i) => <li key={i}>{f.message}</li>)}</ul> : <p>기록된 확인 항목이 없습니다.</p>}</details>}

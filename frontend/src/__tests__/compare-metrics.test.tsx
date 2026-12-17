@@ -30,8 +30,9 @@ describe('파싱 실행 비교 수치', () => {
 
   it('요약 줄은 처리 시간 변화와 사라진 숫자를 보여 주고, 팝업에서 정답 자료로 두 실행을 잰다', async () => {
     const user = userEvent.setup();
-    render(<RunSummary before={{ text: BEFORE, label: '10/14 · v1', durationMs: 2000 }} after={{ text: AFTER, label: '10/16 · v2', durationMs: 1500 }} />);
+    render(<RunSummary original="2.5 MB · 22쪽" before={{ text: BEFORE, label: '10/14 · v1', durationMs: 2000 }} after={{ text: AFTER, label: '10/16 · v2', durationMs: 1500 }} />);
     const strip = screen.getByRole('region', { name: '두 실행의 변화' });
+    expect(within(strip).getByText('원본 2.5 MB · 22쪽')).toBeTruthy();
     expect(within(strip).getByText('1.50 초')).toBeTruthy();
     expect(within(strip).getByText(/−500 ms \(−25%\)/).className).toContain('is-good');
     expect(within(strip).getByText('1개 사라짐')).toBeTruthy();

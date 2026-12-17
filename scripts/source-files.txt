@@ -61,6 +61,7 @@ backend/app/msg.py
 backend/app/netenv.py
 backend/app/notices.py
 backend/app/ocr_model.py
+backend/app/ocr_timing.py
 backend/app/original_view.py
 backend/app/parse_policy.py
 backend/app/parse_worker.py
@@ -236,6 +237,7 @@ frontend/src/LiveDocumentView.tsx
 frontend/src/LiveWorkspace.tsx
 frontend/src/MarkdownView.tsx
 frontend/src/ModelWorkspace.tsx
+frontend/src/OcrTimingDetails.tsx
 frontend/src/ParseSettings.tsx
 frontend/src/ParserWorkspace.tsx
 frontend/src/QcFunnel.tsx
@@ -323,6 +325,7 @@ frontend/src/compare/sourceBasis.ts
 frontend/src/compare/textSearch.ts
 frontend/src/compare/worksheet.ts
 frontend/src/documentChunks.css
+frontend/src/documentMetrics.ts
 frontend/src/edgeCases.css
 frontend/src/edgeCases/CasePanel.tsx
 frontend/src/edgeCases/DocumentSpecimen.tsx

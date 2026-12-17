@@ -87,6 +87,7 @@
 .lw-file-copy strong,.lw-file-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lw-file-copy strong { color: var(--ink-1); font-size: var(--type-body); font-weight: 600; line-height: 1.5; text-underline-offset: 3px; }
 .lw-file-copy small { margin-top: 3px; font-size: var(--type-control); line-height: 1.45; color: var(--lw-muted); }
+.lw-file-copy .lw-file-metrics { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
 .lw-status { display: inline-flex; align-items: center; gap: 6px; width: fit-content; font-size: var(--type-control); font-weight: 550; white-space: nowrap; color: var(--lw-muted); }
 .lw-status.is-completed svg { color: var(--ink-3); }
 .lw-status.is-failed { color: var(--bad); }
@@ -101,6 +102,12 @@
 .lw-disclosure { margin-top: 15px; font-size: var(--type-control); color: var(--lw-muted); }
 .lw-disclosure > summary { width: fit-content; padding: 5px 2px; cursor: pointer; font-weight: 550; }
 .lw-disclosure > p { margin: 4px 0 10px; line-height: 1.65; }
+.ocr-timing { color: var(--ink-3); line-height: 1.55; font-variant-numeric: tabular-nums; }
+.lw-reader > .ocr-timing { margin: 12px 0; font-size: var(--type-control); }
+.ocr-timing summary { cursor: pointer; padding-block: 4px; color: var(--evidence-ink); font-weight: 600; }
+.ocr-timing dl { display: flex; flex-wrap: wrap; gap: 10px 24px; background: var(--surface-2); border-radius: 6px; padding: 12px; margin: 6px 0; }
+.ocr-timing dd { color: var(--ink-1); margin: 0; }
+.ocr-timing p { margin: 4px 0; }
 .lw-drop-hint { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border: 2px dashed var(--accent); border-radius: var(--r-2); background: #eaf0fff5; color: var(--accent); pointer-events: none; }
 .lw-back { min-height: 32px; margin: 0 0 15px; padding: 0 4px; border: 0; color: var(--lw-muted); background: transparent; }
 .lw-detail-head { flex-wrap: wrap; }

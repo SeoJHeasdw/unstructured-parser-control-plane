@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import LiveWorkspace from '../LiveWorkspace';
+import { OcrTimingDetails } from '../OcrTimingDetails';
 import App from '../App';
 
 type MockDoc = {
@@ -362,6 +363,43 @@ describe('비동기 처리 알림',()=>{
 });
 
 describe('마지막 성공 결과 및 파싱 경고',()=>{
+  it('모델을 부르지 않은 실행과 기록이 없는 실행을 구별한다', () => {
+    const {rerender} = render(<OcrTimingDetails timing={{calls:0}}/>);
+    expect(screen.getByText(/OCR 모델 호출 0회/)).toBeTruthy();
+    rerender(<OcrTimingDetails timing={null}/>);
+    expect(screen.queryByText(/OCR 모델 호출/)).toBeNull();
+  });
+  it('PDF의 OCR 요청 시간과 재시도를 파싱 경고와 별도로 보여 준다', async () => {
+    const pdf = {...completed, name:'점검.pdf', format:'PDF', size_bytes:2621440, pdf_pages:22, last_duration_ms:92000};
+    const timing = {calls:22, page_calls:20, picture_calls:2, description_calls:0, peak:3, concurrency:4,
+      active_ms:91000, request_ms:88000, median_ms:1200, slowest_ms:45000, slowest_page:9,
+      retries:2, timeouts:1, rate_limited:1, server_errors:0, thoughts:0};
+    vi.stubGlobal('fetch', vi.fn(async (input:RequestInfo|URL) => {
+      const path = String(input);
+      if (path.split('?')[0] === url) return jsonResponse({documents:[pdf]});
+      if (path === detailUrl) return jsonResponse(pdf);
+      if (path === detailUrl + '/result') return jsonResponse({id:pdf.id, markdown:'본문', parser:'pdf-text',
+        parser_version:'1', is_stale:false, warnings:[], duration_ms:92000, ocr_timing:timing});
+      throw new Error(path);
+    }));
+    const user = userEvent.setup();
+    render(<LiveWorkspace/>);
+    const file = await screen.findByRole('link', {name:/점검\.pdf/});
+    expect(file.textContent).toContain('2.5 MB · 22쪽 · 파싱 1분 32초');
+    await user.click(file);
+    const summary = await screen.findByText(/OCR 처리 시간/);
+    expect(document.querySelector('.lw-detail-head')?.textContent).toContain('2.5 MB · 22쪽');
+    expect(summary.textContent).toContain('파싱 1분 32초');
+    expect(summary.textContent).toContain('요청 중 1분 28초');
+    expect(summary.textContent).toContain('재시도 2회');
+    await user.click(summary);
+    const detail = summary.closest('details')!;
+    expect(detail.open).toBe(true);
+    expect(detail.textContent).toContain('9쪽 · 45초');
+    expect(detail.textContent).toContain('시간 초과 1회');
+    expect(detail.textContent).toContain('429 응답 1회');
+    expect(screen.queryByText('파싱 경고')).toBeNull();
+  });
   it.each(['processing','failed'] as const)('%s 상태에서도 이전 성공 결과와 경고를 표시한다',async(status)=>{
     const doc:MockDoc={...uploaded,status,updated_at:'2026-11-12T00:00:02Z',error:status==='failed'?'새 작업 실패':null};
     const fetchMock=vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
@@ -394,6 +432,7 @@ describe('마지막 성공 결과 및 파싱 경고',()=>{
     await user.click(within(list).getByRole('link',{name:/스캔\.pdf/}));
     expect(await screen.findByText('스캔 페이지가 OCR 없이 누락되었을 수 있습니다.')).toBeTruthy();
     expect(screen.getByText('파싱 경고').closest('[role="alert"]')).toBeTruthy();
+    expect(screen.queryByText(/OCR 처리 시간/)).toBeNull();
     expect(screen.queryByText('이전 성공 결과 · 현재 작업 결과 아님')).toBeNull();
   });
   it('이전 성공 결과가 없어 409를 받으면 빈 상태로, 다른 서버 오류는 그대로 표시한다',async()=>{

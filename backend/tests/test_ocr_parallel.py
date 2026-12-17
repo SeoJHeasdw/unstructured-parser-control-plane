@@ -2,14 +2,16 @@
 import io
 import threading
 import time
+from urllib import error
 
 import pytest
 
-from app.adapters.ocr import ModelOcr
+from app.adapters.ocr import ModelOcr, ordered_map
 from app.adapters.pdf_text import parse_pdf_text
 from app.config import Settings
 from app.fidelity.pictures import PictureOcr
 from app.fidelity.probe import probe
+from app.ocr_model import Reading
 from tests import edge_case_files as files
 from tests.fake_ocr import FakeOcr
 from tests.pdf_fixtures import raster_pdf
@@ -39,6 +41,67 @@ def _width(png: bytes) -> int:
     return Image.open(io.BytesIO(png)).size[0]
 
 
+def test_text_only_pdf_records_zero_ocr_calls_with_a_connection(tmp_path, monkeypatch):
+    pytest.importorskip("pypdfium2")
+    path = tmp_path / "text.pdf"
+    path.write_bytes(raster_pdf(visible="TEXT", image=False))
+    monkeypatch.setenv("OCR_MODEL", "fake")
+    monkeypatch.setenv("OCR_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setattr("app.adapters.ocr.recognize", lambda *args, **kwargs: pytest.fail("unexpected OCR"))
+    parsed = parse_pdf_text(path, Settings(tmp_path))
+    assert parsed.ocr_enabled and parsed.evidence["ocr_timing"] == {"calls": 0}
+
+
+def test_pdf_jobs_stop_rendering_on_failure_and_keep_the_first_error():
+    later = threading.Event()
+    rendered = []
+
+    def items():
+        for i in range(100):
+            rendered.append(i)
+            yield i
+
+    def job(i):
+        if i == 0:
+            assert later.wait(3)
+            raise ValueError("first")
+        later.set()
+        raise ValueError("later")
+
+    with pytest.raises(ValueError, match="first"):
+        list(ordered_map(job, items(), 2))
+    assert len(rendered) <= 3
+
+
+@pytest.mark.parametrize("hidden", [None, "HIDDEN"])
+def test_slow_first_pdf_request_does_not_block_later_pages(tmp_path, monkeypatch, hidden):
+    pdfium = pytest.importorskip("pypdfium2")
+    path = tmp_path / "uneven.pdf"
+    count = 22
+    with pdfium.PdfDocument.new() as pdf:
+        for number in range(1, count + 1):
+            with pdfium.PdfDocument(raster_pdf(f"SCAN {number}", hidden=hidden, width=240 + 5 * number)) as page:
+                pdf.import_pages(page)
+        pdf.save(path)
+    ninth = threading.Event()
+
+    def recognize(conn, png, prompt, **kwargs):
+        number = round((_width(png) * 72 / 200 - 240) / 5)
+        if number == 1:
+            assert ninth.wait(3), "1쪽의 응답을 기다리느라 9쪽 요청이 멈췄습니다"
+        if number == 9:
+            ninth.set()
+        return Reading(f"SCAN {number}")
+
+    monkeypatch.setenv("OCR_MODEL", "fake")
+    monkeypatch.setenv("OCR_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("OCR_CONCURRENCY", "4")
+    monkeypatch.setattr("app.adapters.ocr.recognize", recognize)
+    parsed = parse_pdf_text(path, Settings(tmp_path))
+    assert [line for line in parsed.markdown.splitlines() if line.startswith("SCAN")] == [f"SCAN {i}" for i in range(1, count + 1)]
+    assert [location.page for location in parsed.locations] == list(range(1, count + 1))
+
+
 def test_scanned_pages_are_read_concurrently_and_kept_in_page_order(tmp_path, monkeypatch):
     pdfium = pytest.importorskip("pypdfium2")
     gauge = Gauge()
@@ -63,6 +126,44 @@ def test_scanned_pages_are_read_concurrently_and_kept_in_page_order(tmp_path, mo
     assert [location.page for location in parsed.locations] == [1, 2, 3, 4, 5, 6]
     assert 1 < gauge.peak <= 3
     assert elapsed < 6 * gauge.delay  # 하나씩 묻던 때(쪽 수 × 응답 시간)보다 짧다
+    timing = parsed.evidence["ocr_timing"]
+    assert timing["calls"] == timing["page_calls"] == 6 and timing["concurrency"] == 3
+    assert timing["retries"] == timing["picture_calls"] == timing["description_calls"] == 0
+    assert 1 < timing["peak"] <= 3
+    assert 0 < timing["median_ms"] <= timing["slowest_ms"] <= timing["request_ms"] <= round(elapsed * 1000)
+
+
+def test_pdf_ocr_timing_counts_retries_without_keeping_payloads(tmp_path, monkeypatch):
+    pytest.importorskip("pypdfium2")
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(raster_pdf())
+    monkeypatch.setenv("OCR_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("OCR_MODEL", "fake")
+    replies = iter([error.URLError(TimeoutError()), b'{"error":{"code":503}}',
+                    b'{"choices":[{"message":{"content":"PRIVATE","reasoning":"THOUGHT"}}]}'])
+
+    def reply(*args, **kwargs):
+        response = next(replies)
+        if isinstance(response, Exception):
+            raise response
+        return io.BytesIO(response)
+
+    monkeypatch.setattr("app.ocr_model.request.urlopen", reply)
+    monkeypatch.setattr("app.ocr_model.time.sleep", lambda _: None)
+    timing = parse_pdf_text(path, Settings(tmp_path)).evidence["ocr_timing"]
+    assert timing["calls"] == timing["page_calls"] == timing["slowest_page"] == 1
+    assert timing["retries"] == 2 and timing["timeouts"] == timing["server_errors"] == timing["thoughts"] == 1
+    assert timing["rate_limited"] == 0 and all(type(value) is int for value in timing.values())
+
+
+def test_ocr_timing_counts_overlapping_requests_once():
+    from app.ocr_timing import OcrCall, timing_summary
+
+    calls = [OcrCall(9, "picture", [(3, 5)]), OcrCall(1, "page", [(1, 4), (6, 8)]), OcrCall(9, "description", [(11, 12)])]
+    timing = timing_summary(calls, 4)
+    assert timing["calls"] == 3 and timing["retries"] == 1 and timing["peak"] == 2
+    assert timing["request_ms"] == 7000 and timing["active_ms"] == 8000
+    assert timing["slowest_ms"] == 7000 and timing["slowest_page"] == 1 and timing["median_ms"] == 2000
 
 
 def test_office_pictures_and_descriptions_run_concurrently_once_per_picture(tmp_path, monkeypatch):

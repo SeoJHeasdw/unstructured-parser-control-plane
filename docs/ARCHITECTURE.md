@@ -70,6 +70,7 @@ flowchart LR
 
 - 업로드와 파싱은 별개다. 업로드한 파일은 `runtime/uploads/`, 성공 결과는 `runtime/results/`, 문서 정보·상태·이력은 `runtime/documents.sqlite3`에 저장한다. `DOCOPS_RUNTIME_DIR`로 위치를 바꿀 수 있다. 런타임 데이터는 `.gitignore` 대상이다.
 - CSV는 파일 크기·행·열·셀 길이 제한이 없다. UTF-8, CP949 및 BOM이 있는 UTF-16·32를 읽는다.
+- 두 PDF 파서 모두 PDFium으로 한 스레드에서 쪽을 그리고, OCR 요청은 설정한 동시 호출 수 안에서 끝나는 대로 다음 작업을 배정한다. 응답에서 원본 그림을 제외한 결과만 순서대로 모은다. `app/ocr_timing.py`가 중첩된 요청 시간과 재시도 등을 집계하고, 성공 실행의 `evidence`에 쪽 수와 함께 저장한다. 문서함은 `documents`의 용량·쪽 수·최근 성공 시간을 읽는다.
 - **OCR은 문서 OCR 모델만 쓴다(2026-11-24).** OpenAI 호환 비전 API로 연결한 모델이 PDF의 글자 층 없는 쪽(200 dpi 렌더링)과 디지털 쪽의 큰 그림, 이미지 파일, Office·SVG 안 그림을 읽는다. `region` 방식은 Docling 레이아웃 영역마다, `page` 방식은 쪽 전체를 한 번 호출한다(`app/ocr_model.py`, `app/adapters/ocr.py`). OCR로 읽은 결과에는 항상 원본 대조 경고를 남긴다. PDF에서 글자·표가 없는 페이지는 계속 경고한다.
 - 지원 경로가 없는 확장자는 `unsupported`, 파서·입력 오류는 `failed`로 표시한다. 실제 형식 판별은 아직 확장자 중심이며 결과는 Markdown 텍스트다. 구조화된 페이지·시트·셀 위치의 완전한 보존, 문서 간 참조 추출, 검색 인덱싱은 아직 구현되지 않았다.
 - 처리 요청은 **전용 워커 1개와 SQLite 대기열**(`parse_jobs`)로 접수한다. 대기 건수 제한은 없으며, `processing`은 대기와 실제 파싱을 구분하지 않는다. 동일 문서가 이미 `processing`이면 HTTP 409다. 대기열은 재시작 뒤에도 남아 이어서 처리한다(2026-12-16). 같은 runtime을 쓰는 서버의 중복 실행은 폴더 잠금으로 막는다.

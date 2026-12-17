@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from importlib.util import find_spec
 import io
@@ -23,6 +23,7 @@ from app.formats import IMAGE_FORMATS
 from app.models import ResultLocation
 from app.notices import notice
 from app.ocr_model import THINKING_ONLY, OcrConnection, OcrError, choose_method, cut_repetition, load_ocr, normalize, recognize
+from app.ocr_timing import OcrCall, timing_summary
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +200,7 @@ class ModelOcr:
         self.conn = conn or load_ocr(stored_environ(settings.runtime_dir))
         self.method = choose_method(self.conn, layout_ready(settings))
         self.calls = 0
+        self._timings: list[OcrCall] = []
         self.served: set[str] = set()  # 게이트웨이가 응답에 적은 모델 이름
         self.described = 0             # 만든 그림 설명 수
         self.describe_failed = 0
@@ -231,10 +233,21 @@ class ModelOcr:
             notes.append(notice("other", f"그림 설명 {self.describe_failed}개는 모델 호출이 실패해 만들지 못했습니다."))
         return notes
 
-    def _call(self, image, prompt: str) -> OcrText:
+    def timing_evidence(self) -> dict:
+        if not self._timings:
+            return {"ocr_timing": {"calls": 0}} if self.configured else {}
+        return {"ocr_timing": timing_summary(self._timings, self.width)}
+
+    def _call(self, image, prompt: str, page: int | None = None, kind: str = "page") -> OcrText:
         png = _png(image)
+        trace = OcrCall(page, kind) if page is not None else None
         with self._slots:
-            reading = recognize(self.conn, png, prompt)
+            try:
+                reading = recognize(self.conn, png, prompt, trace=trace)
+            finally:
+                if trace and trace.attempts:
+                    with self._count:
+                        self._timings.append(trace)
         with self._count:
             self.calls += 1
             if reading.model:
@@ -242,10 +255,10 @@ class ModelOcr:
         text, repeated = cut_repetition(normalize(reading.text))
         return OcrText(text, 1, repeated, reading.truncated)
 
-    def describe(self, image) -> str:
+    def describe(self, image, *, page: int | None = None) -> str:
         """그림 설명(모델 생성). 장식뿐이거나 호출이 실패하면 빈 글(설명은 보조라 문서 처리를 멈추지 않고 notes에 센다)."""
         try:
-            text = self._call(_rgb(image), DESCRIBE_PROMPT).text.strip()
+            text = self._call(_rgb(image), DESCRIBE_PROMPT, page, "description").text.strip()
         except OcrError:
             with self._count:
                 self.describe_failed += 1
@@ -256,22 +269,22 @@ class ModelOcr:
             self.described += 1
         return text
 
-    def read(self, image) -> OcrText:
+    def read(self, image, *, page: int | None = None, kind: str = "page") -> OcrText:
         """그림 한 장(쪽 하나)을 읽는다. 호출 실패는 ParserError로 바꾼다."""
         image = _rgb(image)
         try:
             if self.method.mode == "page":
-                return self._call(image, self.method.prompt)
+                return self._call(image, self.method.prompt, page, kind)
             layout = Layout.get(self.settings)
             regions = layout.regions(image) if layout else []
             if not regions:
-                return self._call(image, self.method.prompt)
+                return self._call(image, self.method.prompt, page, kind)
             crops = []
             for label, (left, top, right, bottom) in regions:
                 crop = image.crop((max(0, left - PAD), max(0, top - PAD), min(image.width, right + PAD), min(image.height, bottom + PAD)))
                 crops.append((crop, self.conn.table_prompt if label == "table" else self.conn.text_prompt))
             with ThreadPoolExecutor(min(self.width, len(crops))) as pool:
-                results = list(pool.map(lambda job: self._call(*job), crops))
+                results = list(pool.map(lambda job: self._call(*job, page=page, kind=kind), crops))
             parts = [result.text for result in results if result.text.strip()]
             return OcrText("\n\n".join(parts), len(crops), any(result.repeated for result in results), any(result.truncated for result in results))
         except OcrError as exc:
@@ -279,23 +292,27 @@ class ModelOcr:
 
 
 def ordered_map(fn, items, width: int):
-    """items를 호출한 스레드에서 차례로 꺼내(pdfium 렌더링은 스레드에 안전하지 않다) fn을 width개까지 동시에 돌리고,
-    넣은 순서대로 (항목, 결과)를 낸다. 앞선 항목의 예외는 그 자리에서 다시 던지고 아직 시작하지 않은 일은 취소한다."""
+    """PDFium 렌더링은 스레드에 안전하지 않아 호출한 스레드에서만 한다.
+    끝난 작업 자리에 다음 그림을 넣고, 입력 그림을 뺀 결과와 예외는 원본 순서로 낸다."""
     if width <= 1:
-        for item in items:
-            yield item, fn(item)
+        yield from map(fn, items)
         return
     pool = ThreadPoolExecutor(width, thread_name_prefix="ocr")
-    pending: deque = deque()
+    pending = set()
+    ordered = deque()
     try:
         for item in items:
-            pending.append((item, pool.submit(fn, item)))
-            if len(pending) >= width * 2:  # 렌더링한 쪽 그림이 메모리에 쌓이지 않게 앞에서부터 받는다
-                first, future = pending.popleft()
-                yield first, future.result()
-        while pending:
-            first, future = pending.popleft()
-            yield first, future.result()
+            future = pool.submit(fn, item)
+            pending.add(future)
+            ordered.append(future)
+            if len(pending) >= width + 1:
+                done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                if any(task.exception() for task in done):
+                    break
+                while ordered and ordered[0].done():
+                    yield ordered.popleft().result()
+        for future in ordered:
+            yield future.result()
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
 

@@ -396,6 +396,7 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 /* ---------- 두 실행의 변화 요약 ---------- */
 .rs-strip{padding:18px 20px}
 .rs-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.rs-heading h2 small{display:inline-block;margin-inline-start:10px;font-size:var(--type-control);font-weight:500;color:var(--ink-3)}
 .rs-heading h2{margin:0 0 6px;color:var(--ink-1);font-size:16px}
 .rs-runs{margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:var(--fs-sm);color:var(--ink-3)}
 .rs-runs b{font-weight:650;color:var(--ink-1)}
