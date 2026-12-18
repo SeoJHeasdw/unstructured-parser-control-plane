@@ -409,3 +409,44 @@ it('표본 검수는 선택한 건수만 요청하고 원장 변경 없이 해�
   expect(panel.getByText(/미판정 높음 300건 중 1건 추출/)).toBeTruthy();
   expect(calls).toHaveLength(1);
 });
+
+it('전체 유형 분석은 표본을 바꾸지 않고 판정별 사례와 식별 정보 없는 개선 요청문을 제공한다', async () => {
+  const user = userEvent.setup();
+  const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  const calls: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), location.href);
+    if (url.pathname === '/api/live/qc-patterns') {
+      calls.push(url.pathname);
+      return json({documents: 50000, affected: 42000, spots: 55000, omitted: 40, groups: [
+        {format: 'PDF', severity: 'medium', kind: 'image_unread', documents: 42000, open_documents: 38000, open: 50000, correct: 4900, wrong: 0, unclear: 0, examples: {}},
+        {format: 'XLSX', severity: 'high', kind: 'cell_changed', documents: 50, open_documents: 20, open: 30, correct: 20, wrong: 49, unclear: 1,
+          examples: {wrong: [{id: doc.id, seq: 999, run_id: RUN, check: high.id}]}}
+      ]});
+    }
+    if (url.pathname === '/api/live/documents') return json({documents: [doc]});
+    return json({}, 404);
+  }));
+  render(<LiveWorkspace/>);
+  expect(calls).toHaveLength(0);
+  await user.click(screen.getByRole('button', {name: '전체 유형 분석'}));
+  const panel = within(screen.getByRole('region', {name: '전체 유형 분석'}));
+  const table = within(await panel.findByRole('table'));
+  expect(table.getAllByRole('row')[1].textContent).toContain('PDF');
+  expect(panel.getByText(/40곳은 유형 집계/)).toBeTruthy();
+  await user.selectOptions(panel.getByLabelText('유형 정렬'), 'wrong');
+  expect(table.getAllByRole('row')[1].textContent).toContain('XLSX');
+  await user.selectOptions(panel.getByLabelText('분석할 형식'), 'XLSX');
+  expect(table.getAllByRole('row')).toHaveLength(2);
+  await user.click(table.getByRole('button', {name: /셀 값 변경/}));
+  const url = new URL(table.getByRole('link', {name:'틀림 D999 원문 대조'}).getAttribute('href')!, location.href);
+  expect(url.searchParams.get('run')).toBe(RUN);
+  expect(url.searchParams.get('check')).toBe(high.id);
+  await user.click(table.getByRole('button', {name: '요청문 복사'}));
+  const text = clipboard.mock.calls[0][0];
+  expect(text).toContain('틀림 49곳');
+  expect(text).toContain('셀 값 변경');
+  for (const value of [doc.id, doc.name, 'D999', high.id, RUN]) expect(text).not.toContain(value);
+  expect(calls).toHaveLength(1);
+  clipboard.mockRestore();
+});

@@ -344,3 +344,22 @@ def test_pdf_picture_ocr_proof_only_covers_as_many_as_were_read():
     result = verify(source, "압력\n[그림 속 글자]\n10 bar", [{"start_line": 1, "end_line": 3, "page": 1}], "pdf-text", "PDF", evidence)
     unread = [spot for spot in result["spots"] if spot["kind"] == "image_unread"]
     assert len(unread) == 1 and "2개 중 1개" in unread[0]["message"]
+
+
+@pytest.mark.parametrize("fmt", ["DOCX", "PPTX", "HTML"])
+def test_cell_boundary_changes_with_identical_joined_text_are_not_silent(fmt):
+    source = SourceText(fmt, "test", [_unit("body", "본문", [
+        _row("시험 B", "12", "23"), _row("시험 A", "1", "23", ref="표 1 · 2행"),
+        _row("판정", "부", "적합", ref="표 1 · 3행")])])
+    clean = "| 시험 B | 12 | 23 |\n| 시험 A | 1 | 23 |\n| 판정 | 부 | 적합 |"
+    assert not verify(source, clean, [], "docling", fmt)["spots"]
+    shifted = "| 시험 B | 12 | 23 |\n| 시험 A | 12 | 3 |\n| 판정 | 부적합 | |"
+    spots = verify(source, shifted, [], "docling", fmt)["spots"]
+    assert [(s["line"], s["severity"], s["kind"]) for s in spots] == [(2, "high", "changed"), (3, "high", "changed")]
+    assert spots[0]["source_hit"] == "1" and spots[0]["result_hit"] == "12"
+
+
+def test_column_spans_and_markdown_literals_are_not_cell_edits():
+    source = SourceText("HTML", "test", [_unit("body", "본문", [
+        _row("구분", "수치"), _row("배관 A | B", "25")])])
+    assert not verify(source, "| 구분 | | 수치 |\n| 배관 A \\| B | 25 |", [], "docling", "HTML")["spots"]

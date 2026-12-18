@@ -156,9 +156,22 @@ class TextRule:
         needed: dict[str, int] = {}
         reported: Counter = Counter()
         pending: list[int] = []
+        shifted_rows: dict[int, dict] = {}
         verbatim: set[int] = set()
         for position, (line, plain, c) in enumerate(lines):
             found = index.text.find(c, cursor)
+            if found >= 0 and line.columns and self.fmt in ("DOCX", "DOCM", "PPTX", "PPTM", "HTML", "HTM", "MHT", "MHTML"):
+                n = index.line_at(found)
+                if n and index.start[n] == found and self.view.raw[n - 1].lstrip().startswith("|") and compact(index.plain[n]) == c:
+                    spot = self._boundary_shift(unit, line, plain, n)
+                    if spot:
+                        shifted_rows[position] = {"best": n, "spot": spot, "missing": 0, "equal": []}
+                        self.coverage.cover(index, found, found + len(c))
+                        self.coverage.changed.add(n)
+                        cursor, anchor = found + len(c), n
+                        best_for[position] = n
+                        pending.append(position)
+                        continue
             if 0 <= found <= cursor + max(200, 2 * len(c)):
                 matched += len(c)
                 verbatim.add(position)
@@ -199,7 +212,9 @@ class TextRule:
         for position in pending:
             line, plain, c = lines[position]
             anchor = next((best_for[p] for p in range(position - 1, -1, -1) if best_for.get(p) is not None), None)
-            result = self._diff_row(unit, index, line, plain, c, anchor) if line.columns else None
+            result = shifted_rows.get(position)
+            if result is None and line.columns:
+                result = self._diff_row(unit, index, line, plain, c, anchor)
             if result is None:
                 result = self._diff_line(unit, index, line, plain, c, source_compact, anchor)
             self.coverage.cover_tokens(result["equal"])
@@ -435,6 +450,19 @@ class TextRule:
 
     def _row_cells(self, n: int) -> list[str]:
         return self.view.table_row(n)[1]
+
+    def _boundary_shift(self, unit, line, plain: str, n: int) -> dict | None:
+        """행의 글자가 완전히 같아도 칸이 갈린 위치가 다르면 서로 다른 값이다."""
+        wanted = [value for text in line.columns if (value := value_key(text))]
+        got = [value for value in self._row_cells(n) if value]
+        if wanted == got or "".join(wanted) != "".join(got) or any("|" in text for text in line.columns):
+            return None
+        first = next(i for i, (a, b) in enumerate(zip(wanted, got)) if a != b)
+        before, after = wanted[first:first + 2], got[first:first + 2]
+        high = any(is_sensitive(value) or is_verdict(value) for value in before + after)
+        return _entry(unit, "high" if high else "medium", "changed",
+                      f"원본 {line.ref}과 결과의 표 칸 경계가 다릅니다. '{clip(' | '.join(before))}' → '{clip(' | '.join(after))}'",
+                      line.ref, n, plain, before[0], self.view.text_at(n, after[0]), after[0])
 
     def _diff_row(self, unit, index: ResultIndex, line, plain: str, c: str, anchor: int | None) -> dict | None:
         """원본 표 행을 결과 표 행과 칸 단위로 맞춘다(칸 순서 바뀜·칸 값 바뀜·빠진 칸·덧붙은 칸). 맞는 결과 행이 없으면 None."""

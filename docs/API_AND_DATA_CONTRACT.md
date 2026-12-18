@@ -93,6 +93,7 @@
 | `GET /api/live/documents/{id}/source-text` (2026-11-26) | **파서와 별개로 원본에서 직접 읽은 글자**(`app/source_text.py`). 기본은 단위 목록 `{format, method, notes, truncated, units:[{key,label,page,sheet,kind,note,chars,lines}]}`. `?unit=<key>`면 그 단위의 줄 `{unit:{…, lines:[{text, ref, row?, cells?}]}}`, `?find=<글자>`면 찾은 줄 `{hits:[{unit,label,page,sheet,ref,row,text,count,cell?}], total, more, truncated, ignore_spaces, no_text_units, no_text_labels}`(2026-12-03 확장): `limit`(1~500, 기본 50)개까지 주고 `total`은 찾은 줄 수(10,000줄에서 세기를 멈추고 `more`), 줄마다 나온 횟수 `count`, 시트면 처음 나온 셀 `cell`(셀의 표기 후보 `alts`로도 찾음). 대소문자·특수 공백은 같게 보고, `ignore_spaces=true`면 띄어쓰기를 무시한다. `no_text_units`·`no_text_labels`(앞 10개)는 글자 층이 없거나 깨진 쪽(`scan`·`garbled`)으로, 찾기에 들지 않는다. 원문 대조의 텍스트 찾기가 쓴다. 찾기는 `app/source_find.py`에 두어 자동 대조 규칙 지문(`qc._RULE_MODULES`)에 들지 않는다(찾기를 고쳐도 업데이트 뒤 기존 문서를 다시 대조하지 않음, 테스트로 고정). 단위는 PDF 쪽(`p3`, 글자 층 없는 쪽은 `kind: scan`, 깨진 글자 층은 `garbled`)·PPTX 슬라이드(`p3`, 숨김은 `hidden`)·XLSX·XLSM 시트(`sheet:<이름>`, 셀 `{cell, value, alts}`, 칸 안 그림 칸은 넣지 않음(2026-12-08))·DOCX `body`·`headers`·`notes`·텍스트 `body`. **`?run=<실행 ID>`(2026-12-10)**: 그 실행을 만든 조건(실행 `evidence`의 파싱 설정·인코딩·구분자·숨긴 칸, 자동 대조와 같은 `run_plan.source_dialect`)으로 읽는다. 예: Word `docx_changes=original`로 파싱한 실행이면 변경 전 글에서 찾는다. 없으면 문서 기본 보기(추천 파싱 설정)로 전과 같다. 단위 목록·단위·찾기 응답 모두 `basis:{run_id(없으면 null), policies(읽은 파싱 설정 값), legacy(그 실행에 기록이 없어 그 항목이 생기기 전 동작으로 읽은 항목), encoding?, delimiter?, hidden?}`가 있다. 원문 대조 화면·작업 도구(`source`)는 보는 실행을 늘 넘긴다. 읽은 원본 글자는 서버가 읽은 조건별로 3개까지 잠시 둔다(실행끼리 섞이지 않음) | `200` | `404` 문서·단위 없음, 이 문서의 성공 실행이 아닌 `run`, `409` 읽을 글자 층이 없는 형식(이미지·SVG 등)·손상·암호·구성 요소 없음(문장으로 사유) |
 | `GET /api/live/documents/{id}/verify?run=&severity=&unit=&kind=&order=&offset=&limit=&unreviewed=` (2026-11-26, 2026-11-27 원장) | **자동 대조 원장**(`app/verify.py` → `qc_runs`·`qc_findings`): 파싱 결과(기본 최신 성공 실행)를 원본 글자와 비교한 의심 지점. 판정이 아니라 후보다. 성공 실행을 저장할 때 같은 트랜잭션에서 '미평가'로 등록하고 같은 작업자가 이어 계산하며, 없으면(예전 실행·규칙 버전 변경) 조회할 때 계산해 저장한다. 응답 `{id, run_id, is_latest, document_status, rule_version, qc_state, method, format, parser, source_layer, summary:{…}, units:[…], spots:[…한 쪽], spots_total, spots_matched, page:{offset, limit, order, next}, top, top_spots, notes, reasons, checks, contract, gate, verdicts}`. **`spots`는 우선순위 순(높음 → 원본 단위 순서 → 결과 줄)으로 한 쪽**(기본 400, 최대 1,000)이고 `page.next`로 이어 받는다(예전에는 문서 순서 앞 400곳으로 잘라 우선순위 1위가 빠질 수 있었다). `order=document`면 S번호 순. `severity=high,medium`·`unit=p3`·`kind=changed,missing`으로 거른다. `unreviewed=true`면 사람이 판정(맞음·틀림·보류)한 지점을 뺀다. 지점마다 `id`(finding ID)·`rank`·`source_layer`(`pdf_text_layer`·`pdf_hidden_layer`·`ooxml_xml`·`xlsx_values`·`xlsx_chart_cache`·`csv_records`·`text`·`mime_parts`·`ocr_model`). `top_spots`는 우선순위 앞 20곳의 상세. `gate`·`reasons`·`checks`는 §11. 이미지·SVG는 결과 전체를 `image_ocr` 지점 하나로 돌려준다 | `200` | `400` 심각도 값 오류, `404` 문서·실행 없음, `409` 성공 결과 없음·원본 글자를 읽을 수 없음 |
 | `GET /api/live/documents/{id}/verify/spots/{ref}?run=` (2026-11-27) | 의심 지점 하나. `ref`는 S번호(`S441`) 또는 finding ID(`F` + 16진수 12자). 받은 쪽에 없는 지점(주소의 `check=S441`)을 바로 연다 | `200`, 지점 + `{run_id, rule_version}` | `404` 문서·실행·지점 없음, `409` 형식 오류·원본을 읽을 수 없음 |
+| `GET /api/live/qc-patterns` | 자동 대조 지점 전체 집계와 판정별 사례. `seed=0..4294967295`(기본 0, 사례 추출에만 적용). 문서함 필터와 무관하며 별도 실행을 만들지 않는다(§11). | `200` | `422` 잘못된 인자 |
 | `GET /api/live/qc-sample` | 문서함 전체의 검수 표본. `mode=priority`(기본) 또는 `random`, `limit=1..100`(기본 20), `seed=0..4294967295`(기본 0). 원본·추출 결과·모델 호출 없이 최신 원장을 읽는다(§11). | `200` | `422` 잘못된 인자 |
 | `GET /api/live/qc-summary` (2026-11-27) | **처리 깔때기**: 반입 전체 `documents` → 파싱 완료 `parsed` → 자동 대조 `qc_done`(나머지 `qc_pending` 미평가·`qc_unavailable` 대조 불가) → 판정 상태 `states:{needs_review, undetermined, no_findings, pass_candidate}`(최신 성공 실행, 사람 판정 합침). `not_parsed`는 파싱하지 못한 사유(오류 코드·상태)별 수, `human_decided`는 사람 판정이 있는 문서 수. 마지막 단계만 보고 처리율을 말하지 않도록 분모를 차례로 준다 | `200` | `403` 허용되지 않은 Origin |
 | `GET /api/live/reviews?status=&doc=&limit=` (2026-11-26) | **검수 요청(V번호)** 목록, 최신 먼저. `status`는 `open`(확인 전)·`correct`(맞음)·`wrong`(틀림)·`unclear`(보류)·`all`, `doc`은 문서 ID. `counts`는 상태별 전체 수(거른 목록과 별개) | `200`, `{reviews:[Review], counts}` | `400` 상태 값 오류, `403` 허용되지 않은 Origin |
@@ -468,6 +469,13 @@ Docling 실행 시 `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`을 설정하며 
 
 규칙 키(`app/qc.rule_key()`: 이름 `RULE_VERSION`(지금 `verify-2026.11.28`) + 대조 코드·원본 읽기 라이브러리 지문, 아래 '리뷰 반영')가 바뀌면 같은 실행이라도 원장을 새로 계산한다(서버 시작 때 최신 성공 실행부터). 이전 원장과 V번호는 남는다. **finding ID**는 종류·원본 단위·원본 주소(셀·참조)·원문/결과 조각과 같은 서명의 발생 순번으로 만든 `F` + 16진수 12자다(결과에만 있는 지점은 결과 줄도 넣는다). 같은 원본 영역에 같은 종류의 문제가 둘이면 발생 순번으로 구별한다.
 
+### 전체 유형 분석
+
+`qc-patterns`는 현재 파싱 완료 문서의 최신 성공 실행에서 현 규칙으로 대조가 끝난 원장만 읽는다. 문서당 대표 지점 하나를 고르는 표본 추출과 달리 두 번째 이후 지점도 포함한다. 결과는 `{rule_version, documents, affected, spots, omitted, groups}`다. 대조 완료 문서 수, 의심점이 있었던 문서 수(판정 완료 포함), 저장된 지점 수, 상한으로 상세가 없는 지점 수다. 상세가 없는 지점은 유형별 수에 포함하지 않는다.
+
+- `groups`는 `format`·`severity`·`kind` 조합별로 문서 수(`documents`), 미판정 문서 수(`open_documents`), 미판정·맞음·틀림·보류 **지점** 수(`open`·`correct`·`wrong`·`unclear`)를 준다. 같은 문서는 같은 조합 안에서 한 번만 센다. 다른 조합에도 속할 수 있다. 미판정은 요청이 없거나 열린 지점이다. 보류는 따로 세며 검수 판정은 바꾸지 않는다.
+- 검수 요청은 같은 문서·실행·finding ID로 연결한다. 별도 수동 요청이나 현 원장에 없는 지점은 집계하지 않는다. 각 그룹의 `examples`는 판정별 최대 다섯 문서를 무작위로 뽑아 해당 판정 중 우선순위가 가장 높은 지점으로 연결한다. `{id, seq, run_id, check}`만 보내며 대조 화면을 열기 전에는 원본·결과 파일을 읽지 않는다. 문서 순으로 집계해 서버는 판정별 사례만 보관한다.
+
 ### 대량 문서 표본 검수
 
 `qc-sample`은 문서함 필터와 무관하게 현재 파싱 완료, 최신 성공 실행, 현 규칙 원장 완료(`done`)인 문서만 읽는다. 처리 중·실패한 문서의 이전 성공본, 재대조 대기, 대조 불가는 제외한다. 문서당 한 건으로 중복 없이 뽑는다. 자동 판정과 사람 판정은 바꾸지 않는다.
@@ -550,6 +558,11 @@ Docling 실행 시 `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`을 설정하며 
 '넣기'인 숨긴 시트·숨긴 슬라이드·Word 숨김 글자·변경 전 글은 임시 사본에서 그 표시만 지워 파서에 넘긴다(`app/fidelity/reveal.py`, 원본 파일은 그대로, 결과 경고에 몇 곳인지 남김). 원본 글자는 원본 파일을 따로 읽으면서 같은 값을 따른다. HTML의 숨긴 요소(`hidden`·`display:none`)는 화면에 없는 글이라 항목이 아니다(늘 뺀다).
 
 통합문서의 세 항목(`xlsx_hidden`·`xlsx_screened`·`xlsx_hidden_sheets`)은 표 칸뿐 아니라 **보충 추출**(계산값이 저장되지 않은 수식의 원문, 셀 위 글상자·그림)과 시트 끝 '어느 표에도 들지 않은 칸' 줄에도 같은 행·열·시트 집합으로 적용된다(2026-12-10). 결과에서 뺀 행·열·시트의 수식 원문·글상자는 결과 본문·청크에 나오지 않고, 넣은 숨긴 시트의 수식은 계산하지 않은 저장된 수식 원문(`=900+31`)으로 보충 추출에 들어간다. 보충 판독(`fidelity.probe`)은 실행에 넘긴 옵션을 그대로 받고, 파서는 파서 입력에서 숨긴 시트(Docling이 내지 않는 시트) 위의 글상자·체크박스를 넣지 않는다. 숨긴 시트 이름은 정책과 관계없이 판정 근거(`fidelity` `hidden_sheets`)에 남는다.
+
+### 표 안의 목록과 칸 경계
+
+- Word 본문과 표의 목록이 같은 번호 정의를 쓰면 번호는 이어 세고 표 안의 항목은 해당 칸에만 넣는다. 원본 XML에서 한 칸의 문단 모두에 직접 번호가 지정된 경우를 기록한다. 원본과 결과의 표 행 수·해당 열 수가 일치하고 각 칸의 값과 각 번호 뒤 문단 내용이 일치하는 행만 자동 번호를 대조에서 제외한다. 결과 원문에는 번호를 남긴다. 번호 자체의 정확성은 자동으로 확정하지 않는다.
+- Word·PowerPoint·웹 표에서 행 전체를 붙인 글이 같아도 비지 않은 칸을 순서대로 대조한다. 칸 경계가 이동하면 `changed`로 짚는다. 병합 때문에 생기는 빈 칸과 원본 칸에 세로선 문자가 있는 경우에는 이 추가 비교를 생략한다.
 
 ### 번호가 있는 두 단과 표 머리글
 

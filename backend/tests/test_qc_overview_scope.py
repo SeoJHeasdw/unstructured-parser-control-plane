@@ -176,3 +176,39 @@ def test_priority_sampling_spreads_risks_and_keeps_blind_checks(repo):
     assert result == repo.qc_sample(KEY, limit=5, mode="priority", seed=123)
     assert result["items"] != repo.qc_sample(KEY, limit=5, mode="priority", seed=124)["items"]
     assert len(repo.qc_sample(KEY, limit=100, mode="random", seed=1)["items"]) == 100
+
+
+def test_all_finding_types_include_secondary_spots_and_linked_verdicts(repo, world):
+    with repo.connect() as conn:
+        conn.execute("UPDATE qc_findings SET kind='image_unread',severity='medium' WHERE document_id=? AND finding_id='F3'", (world["A"],))
+        run = _id()
+        doc = _doc(conn, run=run)
+        _ledger(conn, doc, run, findings=("F4", "F5", "F6"))
+        _review(conn, doc, run, "open", "F4")
+        _review(conn, doc, run, "unclear", "F6")
+        conn.execute("UPDATE qc_runs SET spots_total=5 WHERE document_id=?", (doc,))
+    result = repo.qc_patterns(KEY, seed=7)
+    assert (result["documents"], result["affected"], result["omitted"]) == (2, 2, 2)
+    assert result["spots"] == 6
+    changed, picture = result["groups"]
+    assert (changed["kind"], changed["documents"], changed["open_documents"]) == ("changed", 2, 1)
+    assert [changed[k] for k in ("open", "correct", "wrong", "unclear")] == [2, 1, 1, 1]
+    assert picture["kind"] == "image_unread" and picture["open"] == 1
+    assert picture["examples"]["open"][0]["check"] == "F3"
+    assert changed["examples"]["wrong"][0]["check"] == "F2"
+    assert all("name" not in item and "data" not in item for item in changed["examples"]["open"])
+    assert len(changed["examples"]["open"]) == 1
+
+
+def test_pattern_examples_are_bounded_and_reproducible(repo):
+    with repo.connect() as conn:
+        for _ in range(45):
+            run = _id()
+            doc = _doc(conn, run=run)
+            _ledger(conn, doc, run, findings=("F1", "F2"))
+    result = repo.qc_patterns(KEY, seed=8)
+    group, = result["groups"]
+    assert (group["documents"], group["open"]) == (45, 90)
+    assert len({x["id"] for x in group["examples"]["open"]}) == 5
+    assert repo.qc_patterns(KEY, seed=8) == result
+    assert repo.qc_patterns(KEY, seed=9)["groups"] != result["groups"]

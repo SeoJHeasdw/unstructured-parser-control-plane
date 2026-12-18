@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
 from functools import lru_cache
 
 KOREAN_FORMATS = frozenset({"ganada", "chosung", "koreanCounting", "koreanDigital", "koreanDigital2", "koreanLegal"})
@@ -88,6 +89,16 @@ def word_format_option():
     from docling.document_converter import WordFormatOption
 
     class NumberingWordBackend(msword_backend.MsWordDocumentBackend):
+        @contextmanager
+        def _isolated_list_context(self):
+            # Docling은 칸에서 나갈 때 목록 이력을 복원하지만 들어갈 때 본문 목록의 부모와 번호 이력을 물려준다.
+            with super()._isolated_list_context():
+                self.history = {key: [None] for key in self.history}
+                self.level_at_new_list = None
+                self.nested_lists = []
+                self.parents = dict.fromkeys(self.parents)
+                yield
+
         def _level_format(self, numid: int, ilvl: int) -> tuple[str | None, str | None]:
             """(lvlText, numFmt) — 수준 재정의·연결 스타일을 따른 Docling 조회 결과를 문서마다 한 번만 읽는다."""
             cache = self.__dict__.setdefault("_level_formats", {})

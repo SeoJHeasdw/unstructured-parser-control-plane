@@ -103,6 +103,11 @@ def qc_summary(request: Request):
     return request.app.state.documents.qc_summary()
 
 
+@summary_router.get("/qc-patterns")
+def qc_patterns(request: Request, seed: int = Query(0, ge=0, le=2**32 - 1)):
+    return request.app.state.documents.qc_patterns(seed)
+
+
 @summary_router.get("/qc-sample")
 def qc_sample(request: Request, mode: Literal["priority", "random"] = "priority",
               limit: int = Query(20, ge=1, le=100), seed: int = Query(0, ge=0, le=2**32 - 1)):

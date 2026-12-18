@@ -105,6 +105,11 @@ def test_high_finding_outside_first_400_reaches_review(tmp_path, monkeypatch):
         after = client.get(f"/api/live/documents/{doc_id}/verify", params={"limit": 5}).json()
         assert after["gate"]["unresolved"] == 440 and after["gate"]["unresolved_high"] == 0
         assert after["verdicts"][first["id"]] == "correct"
+        patterns = client.get("/api/live/qc-patterns").json()
+        assert patterns["spots"] == 441 and patterns["documents"] == 1
+        assert sum(g["open"] for g in patterns["groups"]) == 440
+        assert sum(g["correct"] for g in patterns["groups"]) == 1
+        assert client.get("/api/live/qc-patterns?seed=-1").status_code == 422
         assert client.get("/api/live/qc-sample").json()["items"][0]["severity"] == "low"
         unreviewed = client.get(f"/api/live/documents/{doc_id}/verify", params={"unreviewed": True, "limit": 1}).json()
         assert unreviewed["spots_matched"] == 440 and unreviewed["spots"][0]["key"] != "S441"

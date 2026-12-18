@@ -49,6 +49,7 @@ class SourceLine:
     cells: list[dict] | None = None  # XLSX·CSV: [{'cell': 'B5', 'value': '0.5', 'alts': ['50%']}]
     furniture: bool | None = None  # 파서가 본문에서 빼는 줄(PPTX 꼬리말·날짜·슬라이드 번호 자리표시자)
     columns: list[str] | None = None  # 글 문서의 표 행(DOCX·PPTX·HTML 표, 메일 헤더·첨부 목록): 칸마다 글. text는 ' | '로 이은 것
+    list_columns: dict[int, list[str]] | None = None
 
 
 @dataclass
@@ -119,6 +120,7 @@ class SourceText:
 
 def _line_dict(line: SourceLine) -> dict:
     data = asdict(line)
+    data.pop("list_columns", None)
     return {key: value for key, value in data.items() if value is not None}
 
 
@@ -236,10 +238,11 @@ class _DocxLines(_Docx):
         if policies.get("docx_changes") == "original":
             self.track_original()
 
-    def emit(self, text: str, ref: str, columns: list[str] | None = None) -> None:
+    def emit(self, text: str, ref: str, columns: list[str] | None = None, lists: dict[int, list[str]] | None = None) -> None:
         text = _clean(text).strip("\n")
         if text.strip() and self.budget.take(text):
-            self.lines.append(SourceLine(text=text, ref=ref, columns=[_clean(c) for c in columns] if columns is not None else None))
+            self.lines.append(SourceLine(text=text, ref=ref, columns=[_clean(c) for c in columns] if columns is not None else None,
+                                         list_columns=lists or None))
 
     def paragraph(self, el, st):
         if st.get("inside"):
@@ -261,6 +264,7 @@ class _DocxLines(_Docx):
         above: dict[int, str] = {}  # 격자 열 → 세로 병합을 시작한 칸의 글(파서처럼 이어지는 행마다 반복)
         for row_index, tr in enumerate(el.findall(q("w", "tr")), start=1):
             cells = []
+            lists = {}
             column = 0
             for tc in tr.findall(q("w", "tc")):
                 props = tc.find(q("w", "tcPr"))
@@ -271,6 +275,10 @@ class _DocxLines(_Docx):
                 for child in tc:
                     self.walk(child, {**st, "inside": True, "loc": f"{name} {row_index}행", "out": out})
                 value = " ".join(t.strip() for t in out if t.strip())
+                if value and len(out) == len(tc.findall(q("w", "p"))):
+                    numbered = tc.findall(f"{q('w', 'p')}/{q('w', 'pPr')}/{q('w', 'numPr')}/{q('w', 'numId')}")
+                    if len(numbered) == len(out) and all(node.get(q("w", "val"), "0") != "0" for node in numbered):
+                        lists[len(cells)] = [_clean(t) for t in out if t.strip()]
                 if merge is not None and merge.get(q("w", "val")) != "restart" and not value:
                     value = above.get(column, "")
                 elif merge is not None:
@@ -280,7 +288,7 @@ class _DocxLines(_Docx):
                 cells.append(value)
                 column += max(1, span)
             if any(cells):
-                self.emit(" | ".join(cells), f"{name} · {row_index}행", cells)
+                self.emit(" | ".join(cells), f"{name} · {row_index}행", cells, lists)
 
     def textbox(self, el, st):
         loc = f"{st.get('loc') or self.prefix + '본문'} 글상자"
@@ -1185,6 +1193,8 @@ def _unify(source: SourceText) -> None:
             line.text = unify_forms(line.text)
             if line.columns:
                 line.columns = [unify_forms(text) for text in line.columns]
+            if line.list_columns:
+                line.list_columns = {i: [unify_forms(t) for t in parts] for i, parts in line.list_columns.items()}
             for cell in line.cells or []:
                 cell["value"] = unify_forms(cell["value"])
                 cell["alts"] = list(dict.fromkeys(unify_forms(text) for text in cell.get("alts") or []))

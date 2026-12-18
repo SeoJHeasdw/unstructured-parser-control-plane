@@ -118,3 +118,34 @@ def test_list_numbers_at_line_start_do_not_end_a_sentence():
     parts = [text[a:b] for a, b in zip([0] + bounds, bounds + [len(text)])]
     assert parts == ["- 가. 공문 수준 1. ", "둘째 문장.\n", "- 십일. 단일 항목이다. ", "끝.\n", "## 제1장 총칙. ", "본문.\n    ",
                      "- (1) 세부. ", "다음."]
+
+
+@pytest.mark.parametrize("fmt,pattern,second,last", [("decimal", "%1.", "2.", "6."), ("ganada", "%1)", "나)", "바)")])
+def test_word_cell_lists_are_contained_in_the_table(tmp_path, fmt, pattern, second, last):
+    table = files.table([
+        [files.cell("구분"), files.cell("조건")],
+        [files.cell("시험1"), files.cell(files.list_para(1, "압력 15 kPa") + files.list_para(1, "합격"))],
+        [files.cell("시험2"), files.cell(files.list_para(1, "압력 16 kPa") + files.list_para(1, "보류"))],
+    ], 2)
+    body = files.list_para(1, "요건 12") + table + files.list_para(1, "보고 57") + files.para(files.run("합격"))
+    path, result = _parse(tmp_path, files.docx(body, numbering=files.numbering_lists([(fmt, pattern)])))
+    assert result.count("압력 15 kPa") == result.count("압력 16 kPa") == result.count("보류") == 1
+    assert result.count("합격") == 2
+    assert any(line.startswith("| 시험1") and f"{second} 압력 15 kPa" in line for line in result.splitlines())
+    assert result.index("시험2") < result.index(f"{last} 보고 57")
+    source = read_source(path, "DOCX", Settings(runtime_dir=tmp_path))
+    assert not verify(source, result, [], "docling", "DOCX")["spots"]
+    assert verify(source, result.replace("15 kPa", "95 kPa"), [], "docling", "DOCX")["spots"]
+
+
+def test_repeated_word_cell_lists_do_not_turn_item_numbers_into_measurements(tmp_path):
+    rows = [[files.cell("지점"), files.cell("점검")]]
+    for n in range(1, 8):
+        rows.append([files.cell(f"영역 {n}"), files.cell(files.list_para(1, "압력 25 kPa") + files.list_para(1, "온도 70 C"))])
+    body = files.list_para(1, "점검 기록") + files.table(rows, 2)
+    path, result = _parse(tmp_path, files.docx(body, numbering=files.numbering_lists([("decimal", "%1.")])))
+    assert "10. 압력 25 kPa 11. 온도 70 C" in result
+    source = read_source(path, "DOCX", Settings(tmp_path))
+    assert verify(source, result, [], "docling", "DOCX")["spots"] == []
+    bad = result.replace("10. 압력 25 kPa", "10. 압력 99 kPa")
+    assert any("99" in s["result"] for s in verify(source, bad, [], "docling", "DOCX")["spots"])

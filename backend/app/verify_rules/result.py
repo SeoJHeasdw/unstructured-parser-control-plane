@@ -3,10 +3,29 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+import re
 
 from app.fidelity.report import SUPPLEMENT_MARK
 from app.source_text import SourceUnit
-from app.verify_rules.normalize import SHEET_HEADING, cells, clip, compact, compact_map, result_plain, tokens as split_tokens, value_key
+from app.verify_rules.normalize import (LIST_MARKER, SEPARATOR, SHEET_HEADING, cell_texts, cells, clip, compact, compact_map,
+                                        fold, result_plain, tokens as split_tokens, value_key)
+
+
+_ITEM_MARKER = re.compile(LIST_MARKER.pattern.removeprefix("^"))
+
+
+def _matches_word_list(text: str, paragraphs: list[str]) -> bool:
+    text = fold(text)
+    offset = 0
+    for paragraph in paragraphs:
+        marker = _ITEM_MARKER.match(text, offset)
+        if not marker:
+            return False
+        original = fold(" ".join(paragraph.split()))
+        if not text.startswith(original, marker.end()):
+            return False
+        offset = marker.end() + len(original)
+    return offset == len(text)
 
 
 class ResultView:
@@ -23,6 +42,27 @@ class ResultView:
         self.regions, self.rows, self.located = self._map_regions(locations)
         self._owner: dict[int, str] | None = None
         self._table_rows: dict[int, tuple[str, list[str]]] = {}
+        if fmt in ("DOCX", "DOCM"):
+            self._word_lists()
+
+    def _word_lists(self):
+        rows = [line for unit in self.source.units for line in unit.lines if line.columns]
+        if not any(row.list_columns for row in rows):
+            return
+        targets = [n for n, raw in enumerate(self.raw, 1) if n not in self.supplement and
+                   raw.lstrip().startswith("|") and not SEPARATOR.match(raw)]
+        if len(rows) != len(targets):
+            return
+        for row, n in zip(rows, targets):
+            if not row.list_columns:
+                continue
+            shown = cell_texts(self.raw[n - 1])
+            if len(shown) != len(row.columns):
+                continue
+            if all(value_key(actual) == value_key(expected) or
+                   (i in row.list_columns and _matches_word_list(actual, row.list_columns[i]))
+                   for i, (actual, expected) in enumerate(zip(shown, row.columns))):
+                self.plain[n] = row.text
 
     def _map_regions(self, locations: list[dict]):
         owner: dict[int, set[str]] = defaultdict(set)

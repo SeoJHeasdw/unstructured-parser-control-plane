@@ -458,3 +458,15 @@ export async function getQcSample(mode: SampleMode, limit: number, seed: number,
  const query = new URLSearchParams({ mode, limit: String(limit), seed: String(seed) });
  return readResponse<QcSample>(await fetch('/api/live/qc-sample?' + query, { signal }));
 }
+
+type QcExample = {id: string; seq: number; run_id: string; check: string};
+export type QcVerdict = 'open' | 'wrong' | 'correct' | 'unclear';
+export type QcPattern = Record<QcVerdict, number> & {
+ format: string; severity: 'high' | 'medium' | 'low'; kind: string;
+ documents: number; open_documents: number; examples: Partial<Record<QcVerdict, QcExample[]>>;
+};
+export type QcPatterns = {documents: number; affected: number; spots: number; omitted: number; rule_version: string; groups: QcPattern[]};
+
+export async function getQcPatterns(seed: number, signal: AbortSignal) {
+ return readResponse<QcPatterns>(await fetch('/api/live/qc-patterns?seed=' + seed, {signal}));
+}

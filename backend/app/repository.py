@@ -918,6 +918,20 @@ class DocumentRepository:
 
     _IDS_PER_QUERY = 500   # SQLite 3.32 전의 바인딩 변수 상한(999) 아래
 
+    def qc_patterns(self, rule_version: str, *, seed: int) -> dict:
+        from app.qc_sample import patterns
+
+        with self.connect() as conn:
+            rows = conn.execute(f"""
+                SELECT d.id, d.seq, d.format, q.run_id, q.spots_total, f.finding_id, f.kind, f.severity,
+                       (SELECT r.status FROM review_requests r WHERE r.document_id=d.id AND r.run_id=q.run_id
+                        AND r.finding_id=f.finding_id ORDER BY r.id DESC LIMIT 1) AS verdict
+                FROM documents d JOIN qc_runs q ON q.document_id=d.id AND q.run_id={LATEST_RUN} AND q.rule_version=?
+                LEFT JOIN qc_findings f ON f.document_id=d.id AND f.run_id=q.run_id AND f.rule_version=q.rule_version
+                WHERE d.status='completed' AND d.result_file IS NOT NULL AND q.state='done'
+                ORDER BY d.seq, f.rank""", (rule_version,))
+            return patterns(rows, seed)
+
     def qc_sample(self, rule_version: str, *, mode: str, limit: int, seed: int) -> dict:
         from app.qc_sample import draw
 

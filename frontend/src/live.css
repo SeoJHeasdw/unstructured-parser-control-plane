@@ -272,3 +272,28 @@
   .qc-sample li { grid-template-columns: minmax(0,1fr) auto; }
   .qc-sample li a { grid-column: 1 / -1; }
 }
+
+.qcp { border-top: 1px solid var(--rule); color: var(--ink-2); }
+.qcp .lw-tools > span { flex: 1 1 265px; }
+.qcp-table { overflow: auto; max-height: 56vh; border-radius: 0 0 var(--r-2) var(--r-2); }
+.qcp table { width: 100%; border-spacing: 0; border-collapse: separate; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.qcp :is(th,td) { text-align: right; padding: 9px 12px; border-top: 1px solid var(--rule); }
+.qcp thead th { position: sticky; top: 0; background: var(--surface-3); color: var(--ink-3); font-size: var(--type-meta); font-weight: 600; }
+.qcp th:first-child { text-align: left; }
+.qcp tbody th { padding-block: 2px; }
+.qcp tbody button { display: inline-flex; align-items: center; gap: 8px; min-height: var(--control-height); font-size: inherit; }
+.qcp tbody th button { color: var(--accent); font-weight: 550; text-align: left; width: 100%; border: 0; background: transparent; }
+.qcp tbody th button b { min-width: 48px; color: var(--ink-2); font-size: var(--type-meta); }
+.qcp tbody tr:hover, .qcp td[colspan] { background: var(--surface-2); }
+.qcp tbody tr.is-open { background: var(--accent-soft); }
+.qcp .qcp-red { font-weight: 650; color: var(--bad); }
+.qcp-detail { display: grid; grid-template-columns: minmax(235px, 2fr) minmax(360px, 3fr); gap: 24px; text-align: left; white-space: normal; padding: 4px 8px 8px; }
+.qcp-detail strong { min-height: var(--control-height); }
+.qcp-copy, .qcp-links { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.qcp-copy { justify-content: space-between; }
+.qcp-links { margin: 5px 0; }
+.qcp-links span { min-width: 48px; }
+.qcp-links a { min-height: var(--compact-height); border: 1px solid var(--rule); padding: 4px 9px; border-radius: var(--r-1); background: var(--surface); text-decoration: none; font-weight: 600; }
+.qcp-links a:hover { border-color: var(--accent); }
+.qcp textarea { width: 100%; box-sizing: border-box; margin: 6px 0; padding: 8px 10px; resize: vertical; line-height: 1.55; color: var(--ink-1); border: 1px solid var(--rule); border-radius: var(--r-1); font-family: inherit; font-size: var(--type-control); }
+.qcp-detail small { display: block; line-height: 1.6; }

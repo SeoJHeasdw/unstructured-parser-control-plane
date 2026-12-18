@@ -253,6 +253,7 @@ frontend/src/OcrTimingDetails.tsx
 frontend/src/ParseSettings.tsx
 frontend/src/ParserWorkspace.tsx
 frontend/src/QcFunnel.tsx
+frontend/src/QcPatterns.tsx
 frontend/src/QcSampler.tsx
 frontend/src/ResetGuide.tsx
 frontend/src/SearchPipeline.tsx

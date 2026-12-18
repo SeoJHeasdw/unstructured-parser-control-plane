@@ -848,6 +848,10 @@ class DocumentService:
             return "needs_review"
         return row["settled"] or ("undetermined" if row["blocking"] else "pass_candidate")
 
+    def qc_patterns(self, seed: int) -> dict:
+        version = qc.rule_key()
+        return {"rule_version": version, **self.repo.qc_patterns(version, seed=seed)}
+
     def qc_sample(self, mode: str, limit: int, seed: int) -> dict:
         version = qc.rule_key()
         return {"rule_version": version, **self.repo.qc_sample(version, mode=mode, limit=limit, seed=seed)}
