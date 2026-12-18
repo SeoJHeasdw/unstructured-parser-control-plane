@@ -81,6 +81,10 @@
 .std-table tr.is-warn td:first-child { box-shadow: inset 3px 0 0 #d9a441; }
 .std-table tr.is-empty td { color: var(--ink-4); font-size: var(--fs-xs); padding-top: 4px; padding-bottom: 4px; }
 .std-table .std-wrap { white-space: normal; min-width: 240px; }
+.std-table td.std-desc { white-space: normal; min-width: 340px; max-width: 560px; }
+.std-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.std-table tr.is-deleted td { color: var(--ink-4); background: var(--surface-2); }
+.std-table tr.is-deleted td .std-code { margin-left: 6px; display: inline-flex; }
 .std-line { color: var(--ink-4); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .std-abbr code { font-weight: 650; }
 .std-abbr small.is-bad { color: var(--bad); font-weight: 650; }
@@ -324,6 +328,7 @@ a.button-secondary { text-decoration: none; }
 .std-dictionary .std-table.is-compact > tbody > tr:nth-child(even) { background: #f8fafb; }
 .std-dictionary .std-table.is-compact > tbody > tr:has(.gov-row-actions):hover { background: #edf6f5; }
 .std-dictionary .gov-expand { color: #1a455a; }
+.std-dictionary .gov-paths { min-width: 210px; }
 .std-dictionary .gov-paths code { font-size: 13px; line-height: 1.45; }
 .std-dictionary .catalog-id { font-weight: 500; color: #546a7c; }
 .std-dictionary .std-table-wrap { border-radius: 9px; }
@@ -395,8 +400,12 @@ a.button-secondary { text-decoration: none; }
 .gov-record-option small { grid-column: 1/-1; color: var(--ink-3); font-size: 13px; }
 .gov-record-option:hover { background: #edf6f4; }
 
-.std-transfer { display:flex; gap:10px; align-items:center; color:var(--accent); font-size:var(--fs-sm); padding:6px 0; }
-.std-transfer progress { height:9px; width: min(220px, 30vw); accent-color:var(--accent); }
+.std-busy-overlay { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 24px; background: rgba(17, 23, 38, .44); }
+.std-busy { display: grid; gap: 12px; justify-items: center; width: min(420px, 100%); padding: 24px 28px; border-radius: var(--r-3);
+  background: var(--surface); box-shadow: var(--shadow-pop); color: var(--ink-2); text-align: center; outline: none; }
+.std-busy strong { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-1); font-size: var(--fs-md); }
+.std-busy progress { width: 100%; height: 10px; accent-color: var(--accent); }
+.std-busy [role=status] { font-size: var(--fs-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .std-shell .shell-nav > div { flex-shrink:0; }
 .shell-nav > div + div > .shell-nav-caption { margin-top:9px; }
 @media(max-width:800px) {

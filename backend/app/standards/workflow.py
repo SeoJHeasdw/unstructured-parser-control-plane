@@ -7,8 +7,8 @@ import uuid
 
 from fastapi import HTTPException
 
-from app.standards import column_filters, links
-from app.standards.dictionary import KINDS, ISSUES, name_key, to_dict, identity, source_path, from_dict
+from app.standards import column_filters, links, naming
+from app.standards.dictionary import KINDS, ISSUES, comparable, name_key, to_dict, identity, is_deleted, source_path, from_dict
 from app.standards.import_sheet import prepare
 from app.standards.store import SCHEMA, summary
 from app.standards.table import Pasted
@@ -24,9 +24,8 @@ def encode(value):
 
 def compare(kind, existing, pasted, body, book):
     mode, original = body.mode, body.original
-    protected = set()
     if pasted:
-        pasted, protected, _ = prepare(kind, pasted, body.prefixes)
+        pasted, _ = prepare(kind, pasted, body.prefixes)
     fields, build, _ = KINDS[kind]
     items, issues = build(pasted) if pasted else ([], [])
     for issue in issues:
@@ -41,11 +40,11 @@ def compare(kind, existing, pasted, body, book):
     prior_key = None
     if mode in ("edit", "delete"):
         matches = [key for key, row in existing.items() if name_key(row["name"]) == name_key(original)
-                   and (body.original_line is None or row["line"] == body.original_line)]
+                   and (body.original_line is None or row["line"] == body.original_line) and not is_deleted(row)]
         if len(matches) == 1:
             prior_key = matches[0]
     if mode in ("edit", "delete") and prior_key not in existing:
-        raise HTTPException(409, "원래 항목을 찾지 못했습니다. 사전을 새로 읽어 주세요.")
+        raise HTTPException(409, "원래 항목을 찾지 못했습니다. 삭제된 항목이면 관리자가 복원한 뒤 수정하세요.")
     warnings = defaultdict(list)
     for issue in issues:
         warnings[issue.line].append(ISSUES[issue.code])
@@ -53,9 +52,11 @@ def compare(kind, existing, pasted, body, book):
     for item in items:
         after = to_dict(item)
         key = identity(kind, after)
-        if key in existing and (mode == "add" or (mode == "edit" and key != prior_key)):
+        if key in existing and not is_deleted(existing[key]) and (mode == "add" or (mode == "edit" and key != prior_key)):
             raise HTTPException(409, "같은 항목이 이미 있습니다. 해당 항목의 수정을 선택해 주세요.")
-        before = existing.get(prior_key if mode == "edit" else key)
+        if mode == "edit" and key != prior_key and key in existing:
+            raise HTTPException(409, "같은 이름의 삭제된 항목이 있습니다. 관리자가 복원한 뒤 수정하세요.")
+        before = comparable(kind, existing.get(prior_key if mode == "edit" else key))
         seen.add(key)
         if before:
             after["line"] = before["line"]
@@ -63,8 +64,12 @@ def compare(kind, existing, pasted, body, book):
                 for field in fields:
                     if field.key in after and not after[field.key] and field.key in before:
                         after[field.key] = before[field.key]
-            if after == to_dict(from_dict(kind, before)):
-                continue
+            if mode == "add":
+                after["deleted"] = ""
+        if after.get("deleted") == "N":
+            after["deleted"] = ""
+        if before and after == before:
+            continue
         notes = warnings[item.line]
         if kind == "terms":
             if not before:
@@ -82,15 +87,16 @@ def compare(kind, existing, pasted, body, book):
             notes.remove(ISSUES["missing_abbr"])
         changes.append(("edit" if before else "add", item.name, before, after, notes))
     if mode in ("delete", "replace"):
-        keys = [prior_key] if mode == "delete" else [key for key in existing if key not in seen and key not in protected]
+        keys = [prior_key] if mode == "delete" else [key for key in existing
+                                                     if key not in seen and not is_deleted(existing[key])]
         for key in keys:
-            before = existing[key]
+            before = comparable(kind, existing[key])
             changes.append(("delete", before["name"], before, None, []))
     return changes
 
 
 def check_words(entries, changed):
-    names = {name_key(entry["name"]): entry for entry in entries}
+    names = {name_key(entry["name"]): entry for entry in entries if not is_deleted(entry)}
     for field, label in (("english", "영문명"), ("abbr", "영문 약어")):
         seen = {}
         for key, item in names.items():
@@ -101,7 +107,7 @@ def check_words(entries, changed):
             if other != key and (other in changed or key in changed):
                 raise HTTPException(409, f"‘{names[other]['name']}’과 ‘{item['name']}’의 {label}이 같습니다 · {item[field]}")
     for key, item in names.items():
-        for field, label in (("synonyms", "이음동의어"), ("forbidden", "금칙어")):
+        for field, label in (("synonyms", "동의어"), ("forbidden", "금칙어")):
             for alias in item.get(field, []):
                 other = name_key(alias)
                 if other in names and (key in changed or other in changed):
@@ -122,7 +128,7 @@ def propose(store, kind, body, pasted, address):
     if not body.saved_by.strip():
         raise HTTPException(422, "요청자 이름을 입력해 주세요.")
     with store.session(write=True) as db:
-        current = store.read(kind, db) or {}
+        current = store.read(kind, db, deleted=True) or {}
         if current.get("fingerprint") != body.base:
             raise HTTPException(409, f"다른 사람이 먼저 사전을 바꿨습니다. 현재 판 {current.get('fingerprint')} · {current.get('saved_by')}. 다시 확인해 주세요.")
         book = links.catalog(store, db) if kind != "words" else None
@@ -203,6 +209,12 @@ def change_list(store, status, batch, q, offset, limit, action, kind="", column_
             for key, target in (("prior", "before"), ("proposed", "after"), ("warnings", "warnings")):
                 entry[target] = json.loads(entry.pop(key))
             items.append(entry)
+        terms = [row for row in items if row["kind"] == "terms" and row["after"]]
+        if terms:
+            lexicon = store.lexicon()
+            for row in terms:
+                row["compare"] = naming.similar_terms(lexicon, row["after"]["name"], row["after"].get("abbr", ""),
+                                                      (row["before"] or {}).get("line"))
         if status == "pending":
             linked = [row for row in items if row["before"] and row["kind"] in ("words", "domains")]
             if linked:
@@ -233,14 +245,18 @@ def selection(db, body):
 
 
 def modified(store, db, kind, edits):
-    existing = links.index(kind, store.read(kind, db))
+    """승인할 변경을 승인본에 얹는다. 삭제는 줄을 지우지 않고 DEL_YN=Y로 남긴다."""
+    existing = links.index(kind, store.read(kind, db, deleted=True))
     next_line = max((row["line"] for row in existing.values()), default=0)
     for before, after in edits:
         key = identity(kind, before or after)
         target = identity(kind, after or before)
-        if existing.get(key) != before or (target != key and target in existing):
+        if comparable(kind, existing.get(key)) != comparable(kind, before) or (target != key and target in existing):
             raise HTTPException(409, f"‘{(before or after)['name']}’ 항목이 이미 바뀌었거나 겹칩니다. 반려하고 다시 요청해 주세요.")
-        if not after or key != target:
+        if not after:
+            existing[key] = {**existing[key], "deleted": "Y"}
+            continue
+        if key != target:
             del existing[key]
         if after:
             if not before:
@@ -344,13 +360,15 @@ def cell_changes(kind, existing, edits, book):
         if edit.line not in by_line:
             raise HTTPException(409, f"{edit.line}행의 승인본이 없습니다. 사전을 다시 확인해 주세요.")
         key, before = by_line[edit.line]
+        if is_deleted(before):
+            raise HTTPException(409, f"{edit.line}행은 삭제된 항목입니다. 관리자가 복원한 뒤 수정하세요.")
         values = to_dict(from_dict(kind, before))
         values.pop("line")
-        if not edit.values.keys() <= values.keys() - {"id"}:
-            raise HTTPException(422, "수정 가능한 열을 확인하세요. ID 변경은 행 수정에서 신청하세요.")
+        if not edit.values.keys() <= values.keys() - {"id", "deleted"}:
+            raise HTTPException(422, "수정 가능한 열을 확인하세요. ID 변경은 행 수정, 삭제는 삭제 요청으로 신청하세요.")
         if "sources" in values:
             values["sources"] = ", ".join(map(source_path, values["sources"]))
-        for field in ("synonyms", "forbidden"):
+        for field in ("synonyms", "forbidden", "similar"):
             if field in values:
                 values[field] = ", ".join(values[field])
         values.update(edit.values)
@@ -363,3 +381,32 @@ def cell_changes(kind, existing, edits, book):
             targets.add(target)
             changes.append(change)
     return changes
+
+
+def restore(store, kind, lines, reviewer, note, address):
+    """관리자가 삭제(DEL_YN=Y)한 항목을 되살린다. 승인과 같이 새 판을 내고 이력에 '복원'으로 남긴다."""
+    if not reviewer.strip() or not lines:
+        raise HTTPException(422, "관리자 이름과 복원할 행을 입력해 주세요.")
+    with store.session(write=True) as db:
+        current = store.read(kind, db, deleted=True) or {}
+        existing = links.index(kind, current)
+        by_line = {row["line"]: key for key, row in existing.items()}
+        edits = []
+        for line in dict.fromkeys(lines):
+            row = existing.get(by_line.get(line))
+            if not row or not is_deleted(row):
+                raise HTTPException(409, f"{line}행은 삭제된 항목이 아닙니다. 사전을 새로 읽어 주세요.")
+            after = {**row, "deleted": ""}
+            existing[by_line[line]] = after
+            edits.append((row, after))
+        if kind == "words":
+            check_words(existing.values(), {name_key(after["name"]) for _, after in edits})
+        decided, reviewer = now(), reviewer.strip()
+        version = publish(db, kind, existing, "삭제 복원", reviewer, address, decided)
+        batch = db.execute("INSERT INTO batches(kind,label,author,submitted,address,base) VALUES(?,?,?,?,?,?)",
+                           (kind, "삭제 복원", reviewer, decided, address, current.get("fingerprint"))).lastrowid
+        db.executemany("""INSERT INTO changes(batch,action,name,prior,proposed,warnings,status,reviewer,decided,note,fingerprint)
+                          VALUES(?,'restore',?,?,?,'[]','approved',?,?,?,?)""",
+                       ((batch, after["name"], encode(before), encode(after), reviewer, decided, note.strip(), version)
+                        for before, after in edits))
+        return {"count": len(edits), "fingerprint": version}

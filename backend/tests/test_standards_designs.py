@@ -47,8 +47,8 @@ def review(client, receipt, decision="approved"):
 def test_reserved_words_and_normalized_english_rechecked_at_approval(client, publish_standard):
     stale = word(client, "단어\t약어\n구매\tTYP").json()
     publish_standard(client, "words", "단어\t약어\t영문명\t이음동의어\t금칙어\n유형\tTYP\tType Name\t종류\t분류")
-    for row, conflict in [("종류\tK", "이음동의어"), ("분 류\tM", "금칙어"), ("품목\ttyp", "약어"),
-                          ("품목\tITM\ttypename", "영문명"), ("품목\tI\tItem\t유형", "이음동의어"),
+    for row, conflict in [("종류\tK", "의 동의어"), ("분 류\tM", "금칙어"), ("품목\ttyp", "약어"),
+                          ("품목\tITM\ttypename", "영문명"), ("품목\tI\tItem\t유형", "의 동의어"),
                           ("품목\tI\n상품\ti", "약어")]:
         text = "단어\t약어\t영문명\t이음동의어\n" + row
         if "\n" not in row:

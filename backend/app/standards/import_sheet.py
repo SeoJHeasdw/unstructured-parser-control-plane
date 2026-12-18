@@ -5,7 +5,6 @@ import re
 from fastapi import HTTPException
 
 from app.standards import assist
-from app.standards.dictionary import name_key
 from app.standards.table import header_key
 
 MEMO = re.compile(r"^[([](?=[^)\]\n]{0,90}(?:검토\s*요청|정의\s*수정|수정\s*요청|변경\s*요청|검토\s*완료))[^)\]\n]{2,100}[)\]]")
@@ -18,18 +17,16 @@ def suggestion(line, text, prefix):
 
 
 def prepare(kind, pasted, prefixes=None):
-    rows, excluded, protected, cleanups = [], 0, set(), []
+    """DEL_YN(삭제여부)이 Y인 줄도 읽어 삭제 상태로 보관한다. deleted는 그런 줄 수다."""
+    rows, deleted, cleanups = [], 0, []
     abbr = pasted.columns.get("abbr")
     if (kind == "terms" and pasted.columns.get("table") is not None and pasted.columns.get("column") is None
             and abbr is not None and header_key(pasted.headers[abbr]) == "컬럼명"):
         pasted = replace(pasted, columns={**pasted.columns, "abbr": None, "column": abbr})
-    deletion = kind == "words" and pasted.has_header and header_key(pasted.headers[0]) == "삭제여부"
     pending = dict(prefixes or {})
     for line, row in pasted.rows:
-        if deletion and row and row[0].strip().upper() == "Y":
-            excluded += 1
-            protected.add(name_key(pasted.cell(row, "name")))
-            continue
+        if pasted.cell(row, "deleted").upper() == "Y":
+            deleted += 1
         text = pasted.cell(row, "description")
         if line in pending:
             prefix = pending.pop(line)
@@ -44,11 +41,12 @@ def prepare(kind, pasted, prefixes=None):
         rows.append((line, row))
     if pending:
         raise HTTPException(422, "정리할 행을 다시 확인하세요.")
-    return replace(pasted, rows=rows), protected, {"excluded": excluded, "cleanups": cleanups}
+    return replace(pasted, rows=rows), {"deleted": deleted, "cleanups": cleanups}
 
 
 def inspect(pasted, chat, offset):
-    cells = [(line, pasted.cell(row, "description")) for line, row in pasted.rows if line > offset and pasted.cell(row, "description")]
+    cells = [(line, pasted.cell(row, "description")) for line, row in pasted.rows
+             if line > offset and pasted.cell(row, "description") and pasted.cell(row, "deleted").upper() != "Y"]
     window = cells[:10]
     if not window:
         return {"cleanups": [], "next": None}

@@ -50,7 +50,8 @@ def test_the_governance_term_sheet_layout_maps_every_column_without_picking():
     pasted, _ = run(term_sheet("1\t고객 번호\t고객+번호\t2\t\tCustomer Number\tCUST_NO\t설명\t\t\t\t"))
     assert pasted.columns == {"name": 1, "words": 2, "length": 3, "english": 5, "abbr": 6, "description": 7, "id": 0,
                               "word_ids": 10, "word_definitions": 11, "domain": None,
-                              "sources": None, "system": None, "table": None, "column": None}
+                              "sources": None, "system": None, "table": None, "column": None,
+                              "note": None, "deleted": None, "systems": None}
 
 
 def test_word_dictionary_keeps_ids_and_definitions():

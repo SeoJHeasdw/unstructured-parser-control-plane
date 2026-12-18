@@ -11,8 +11,8 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field as Body
 
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
-from app.standards import practice, relations, designs, column_filters
-from app.standards.dictionary import ISSUES, KINDS, build_words, to_dict, source_path, domain_label, name_key
+from app.standards import practice, relations, designs, column_filters, usage, register, similar, rules
+from app.standards.dictionary import ISSUES, KINDS, build_words, comparable, is_deleted, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
 from app.standards.store import StandardsStore, summary
@@ -24,11 +24,14 @@ KIND_LABELS = {"words": "표준 단어 사전", "terms": "표준 용어 사전",
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MAX_XLSX_ROWS = 200_000
 ENTRY_COLUMNS = {
-    "words": (("line", "줄"), ("id", "단어 ID"), ("name", "표준단어명"), ("abbr", "영문약어명"), ("english", "영문명"), ("synonyms", "이음동의어"),
-              ("forbidden", "금칙어"), ("description", "단어 정의"), ("classifier", "분류어 여부")),
-    "terms": (("line", "줄"), ("id", "용어 ID"), ("name", "표준용어명"), ("words", "단어 조합"), ("abbr", "영문약어명"), ("english", "영문명"),
-              ("domain", "도메인명"), ("sources", "원천 매핑"), ("description", "용어 설명")),
-    "domains": (("name", "분류어"), ("domain", "표준도메인")),
+    "words": (("line", "줄"), ("id", "단어 ID"), ("name", "단어명"), ("classifier", "분류어 여부"), ("description", "단어 정의"),
+              ("english", "영문"), ("abbr", "영문 약어"), ("synonyms", "동의어"), ("similar", "유의어"), ("forbidden", "금칙어"),
+              ("note", "비고"), ("systems", "관련 시스템"), ("usage", "용어 연결 현황"), ("deleted", "DEL_YN")),
+    "terms": (("line", "줄"), ("id", "용어 ID"), ("name", "용어"), ("english", "영문명"), ("abbr", "영문 약어"), ("description", "용어 설명"),
+              ("note", "비고"), ("systems", "관련 시스템"), ("sources", "원천 매핑 현황"), ("words", "단어 조합"), ("domain", "도메인"),
+              ("deleted", "DEL_YN")),
+    "domains": (("name", "도메인 그룹"), ("domain", "표준 도메인"), ("format", "형식"), ("type", "TYPE"), ("length", "LENGTH"),
+                ("note", "비고"), ("deleted", "DEL_YN")),
 }
 
 
@@ -214,24 +217,45 @@ def _entry_value(field, entry):
     return ", ".join(values) if isinstance(values, list) else "" if values is None else str(values)
 
 
+def _with_values(kind, entries, db):
+    """화면·내려받기에 보일 줄: 도메인은 빈 형식을 채우고, 계산 열(관련 시스템·용어 연결 현황)을 붙인다."""
+    words = usage.word_values(db) if kind == "words" else None
+    rows = []
+    for entry in entries:
+        row = dict(entry)
+        if kind == "domains":
+            filled = comparable(kind, entry)
+            row.update((key, filled[key]) for key in ("format", "type", "length"))
+        elif kind == "terms":
+            row["systems"] = usage.term_systems(entry)
+        elif words is not None:
+            row["systems"], row["usage"] = words.get(name_key(entry["name"]), ("", 0))
+        rows.append(row)
+    return rows
+
+
 @router.get("/dictionary/{kind}/entries")
 def entries(request: Request, kind: str, q: str = Query("", max_length=200), offset: int = Query(0, ge=0),
             limit: int = Query(200, ge=1, le=1000), system: str = Query("", max_length=200), incomplete: bool = False,
-            column_filter: str = "", facet: str = "", value_q: str = Query("", max_length=200)):
+            column_filter: str = "", facet: str = "", value_q: str = Query("", max_length=200),
+            deleted: Literal["", "include", "only"] = ""):
+    """승인본 목록. 삭제(DEL_YN=Y)한 항목은 deleted가 include·only일 때만 보인다."""
     fields = {field: lambda row, field=field: _entry_value(field, row) for field, _ in ENTRY_COLUMNS[_kind(kind)]}
     criteria = column_filters.read(column_filter, fields, facet)
     criteria.pop(facet, None)
     store = _store(request)
     with store.session() as db:
-        data = store.read(kind, db)
+        data = store.read(kind, db, deleted=True)
         if not data:
-            return {"values": [], "partial": False} if facet else {"total": 0, "matched": 0, "entries": []}
+            return {"values": [], "partial": False} if facet else {"total": 0, "matched": 0, "entries": [], "deleted": 0}
+        removed = sum(map(is_deleted, data["entries"]))
+        pool = [e for e in data["entries"] if (is_deleted(e) == (deleted == "only")) or deleted == "include"]
         terms = q.lower().split()
         wanted = name_key(system)
         systems = Counter()
         missing = 0
         matched = []
-        for entry in data["entries"]:
+        for entry in _with_values(kind, pool, db):
             if kind == "terms":
                 names = {name_key(row["system"]) for row in entry.get("sources", [])}
                 pending = not names or "" in names
@@ -252,17 +276,45 @@ def entries(request: Request, kind: str, q: str = Query("", max_length=200), off
         if kind == "terms" and page:
             book = links.catalog(store, db)
             page = [{**entry, **book.describe(entry)} for entry in page]
-        result = {"total": len(data["entries"]), "matched": len(matched), "entries": page}
+        result = {"total": len(data["entries"]) - removed, "matched": len(matched), "entries": page, "deleted": removed}
         if kind == "terms":
             result.update(systems=systems, incomplete=missing)
+        if kind == "words":
+            result["sync"] = usage.state(store, db)
         return result
+
+
+@router.get("/dictionary/sync")
+def sync_state(request: Request):
+    store = _store(request)
+    with store.session() as db:
+        return usage.state(store, db)
+
+
+@router.post("/dictionary/sync")
+def sync_usage(request: Request, by: str = Query("", max_length=40)):
+    """단어의 관련 시스템·용어 연결 현황을 승인된 용어로 다시 센다."""
+    return usage.sync(_store(request), by)
+
+
+class Restore(BaseModel):
+    lines: list[int] = Body(..., min_length=1, max_length=500)
+    reviewer: str = Body(..., min_length=1, max_length=40)
+    note: str = Body("", max_length=500)
+
+
+@router.post("/dictionary/{kind}/restore")
+def restore(request: Request, kind: str, body: Restore):
+    store = _store(request)
+    _admin(request, store)
+    return workflow.restore(store, _kind(kind), body.lines, body.reviewer, body.note, request.client.host if request.client else "")
 
 
 @router.post("/dictionary/{kind}/preview")
 def preview(kind: str, body: Pasted):
     """붙여 넣은 사전을 저장하지 않고 읽어 본다."""
     fields, build, _ = KINDS[_kind(kind)]
-    pasted, _, info = import_sheet.prepare(kind, _read(body, fields))
+    pasted, info = import_sheet.prepare(kind, _read(body, fields))
     items, issues = build(pasted)
     return {**_shape(pasted, fields), **summary(kind, items, issues, headers=pasted.headers, columns=pasted.columns),
             "sample": [to_dict(item) for item in items[:20]], **info}
@@ -325,14 +377,14 @@ def pending_items(request: Request, batch: int):
 @router.get("/changes")
 def changes(request: Request, status: Literal["pending", "history"] = "pending", batch: int | None = None,
             q: str = Query("", max_length=200), offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
-            action: Literal["", "add", "edit", "delete", "warning"] = "", kind: Literal["", "terms", "words", "domains"] = "",
+            action: Literal["", "add", "edit", "delete", "restore", "warning"] = "", kind: Literal["", "terms", "words", "domains"] = "",
             column_filter: str = "", facet: str = "", value_q: str = Query("", max_length=200)):
     return workflow.change_list(_store(request), status, batch, q, offset, limit, action, kind, column_filter, facet, value_q)
 
 
 @router.post("/dictionary/{kind}/inspect")
 def inspect_sheet(request: Request, kind: str, body: Pasted, offset: int = Query(0, ge=0)):
-    pasted, _, _ = import_sheet.prepare(kind, _read(body, KINDS[_kind(kind)][0]))
+    pasted, _ = import_sheet.prepare(kind, _read(body, KINDS[_kind(kind)][0]))
     return import_sheet.inspect(pasted, request.app.state.standards_chat(), offset)
 
 
@@ -341,12 +393,16 @@ def impact(request: Request, body: ReviewSelection):
     return workflow.preview_review(_store(request), body)
 
 
-@router.post("/review")
-def review(request: Request, body: Review):
-    store = _store(request)
+def _admin(request: Request, store: StandardsStore):
     key = request.headers.get("X-Standards-Key", "")
     if not key or not secrets.compare_digest(key.encode(), store.admin_key().encode()):
         raise HTTPException(403, "관리자 키가 맞지 않습니다.")
+
+
+@router.post("/review")
+def review(request: Request, body: Review):
+    store = _store(request)
+    _admin(request, store)
     return workflow.review(store, body, request.client.host if request.client else "")
 
 
@@ -398,7 +454,7 @@ def _check_terms(request: Request, body: TermCheck):
     store = _store(request)
     if not store.read("words"):
         raise HTTPException(409, "표준 단어 사전을 먼저 넣어 주세요.")
-    pasted, _, _ = import_sheet.prepare("terms", _read(body, term_check.CHECK_FIELDS))
+    pasted, _ = import_sheet.prepare("terms", _read(body, term_check.CHECK_FIELDS))
     return store, pasted, term_check.check(pasted, store.lexicon(), body.max_length)
 
 
@@ -468,18 +524,16 @@ def to_xlsx(request: Request, body: Workbook):
 
 @router.get("/dictionary/{kind}/xlsx")
 def dictionary_xlsx(request: Request, kind: str):
-    """저장한 사전 전체와 사전 자체 점검을 Excel로."""
-    data = _store(request).read(_kind(kind))
-    if not data:
-        raise HTTPException(404, "저장한 사전이 없습니다.")
-    def value(entry: dict, key: str):
-        item = entry.get(key, "")
-        if key == "sources":
-            return ", ".join(map(source_path, item))
-        return ", ".join(item) if isinstance(item, list) else item
-    columns = [(key, label) for key, label in ENTRY_COLUMNS[kind]
-               if key in ("line", "name", "abbr", "domain", "classifier", "sources") or any(value(entry, key) not in ("", None) for entry in data["entries"])]
-    sheets = [(KIND_LABELS[kind], [label for _, label in columns], [[value(entry, key) for key, _ in columns] for entry in data["entries"]])]
+    """저장한 사전 전체(삭제한 항목은 DEL_YN=Y)와 사전 자체 점검을 Excel로. 계산 열은 마지막 동기화 값이다."""
+    store = _store(request)
+    with store.session() as db:
+        data = store.read(_kind(kind), db, deleted=True)
+        if not data:
+            raise HTTPException(404, "저장한 사전이 없습니다.")
+        rows = _with_values(kind, data["entries"], db)
+    columns = [(key, label) for key, label in ENTRY_COLUMNS[kind] if key != "line"]
+    sheets = [(KIND_LABELS[kind], [label for _, label in columns],
+               [[_entry_value(key, row) or ("N" if key == "deleted" else "") for key, _ in columns] for row in rows])]
     if data["issues"]:
         sheets.append(("사전 자체 점검", ["줄", "이름", "문제", "내용"],
                        [[issue["line"], issue["name"], ISSUES.get(issue["code"], issue["code"]), issue["detail"]] for issue in data["issues"]]))
@@ -724,9 +778,10 @@ def map_columns(request: Request, body: ColumnInput):
 class Filters(BaseModel):
     column_filter: str = ""
     q: str = Body("", max_length=200)
-    state: Literal["", "ready", "missing", "ai", "reviewed", "linked", "pending", "approved", "rejected"] = ""
+    state: Literal["", "ready", "missing", "ai", "reviewed", "linked", "pending", "approved", "rejected", "deleted"] = ""
     system: str = ""
     table: str = ""
+    empty: bool = False
 
 
 class RowVersion(BaseModel):
@@ -772,6 +827,136 @@ def designs_list(request: Request):
     return designs.listing(_store(request))
 
 
+@router.get("/designs/template")
+def design_template(request: Request, mode: Literal["add", "remove"] = "add"):
+    """원천 행을 더하거나 지울 Excel 양식. 열은 고정이고 머리글 한 줄만 있다."""
+    headers = list(designs.TEMPLATE[mode])
+    guide = [[name, "필수" if name in ("원천 테이블", "원천 컬럼") else "", RULE_HINTS.get(name, "")] for name in headers]
+    name = "원천행_추가양식.xlsx" if mode == "add" else "원천행_삭제양식.xlsx"
+    return _download(request, workbook([("원천 행", headers, []), ("작성 안내", ["열", "필수", "적는 것"], guide)]), name)
+
+
+RULE_HINTS = {"원천 시스템": "시스템 약칭. 예: MNT", "원천 스키마": "스키마(소유자). 없으면 비움",
+              "원천 테이블": "물리 테이블 이름", "원천 컬럼": "물리 컬럼 이름",
+              "자료형": "DBMS에 적힌 그대로. 예: VARCHAR2(20)", "기존 한글명": "원천에 있던 한글 컬럼명",
+              "기존 설명": "원천에 있던 컬럼 설명"}
+
+
+@router.get("/rules")
+def standard_rules(request: Request):
+    """표준 규칙: 합의한 사전 항목의 뜻, 이름 규칙, 원천 매핑 상태와 지금 사전의 분류어·도메인 그룹."""
+    return rules.catalog(_store(request))
+
+
+@router.get("/designs/master")
+def design_master(request: Request):
+    """원천 매핑 현황 목록의 번호. 처음 부르면 목록을 만들고 기존 작업표의 행을 모은다."""
+    return {"design": designs.master(_store(request))}
+
+
+def _column_rows(request: Request, body: ColumnInput):
+    try:
+        if body.samples:
+            return columns.from_samples(_store(request), read_rows(body.text), body.table)
+        return columns.mapping(_store(request), _read(body, columns.FIELDS))
+    except TableError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post("/designs/{design}/rows")
+def design_rows_add(request: Request, design: int, body: ColumnInput, apply: bool = False):
+    """원천 컬럼 행 더하기. apply가 거짓이면 새 행·이미 있는 행·삭제된 행·빠진 칸 수만 센다."""
+    return designs.add_rows(_store(request), design, body, _column_rows(request, body), apply)
+
+
+@router.post("/designs/{design}/rows/remove")
+def design_rows_remove_listed(request: Request, design: int, body: ColumnInput, apply: bool = False,
+                              author: str = Query("", max_length=40)):
+    """Excel·붙여넣기로 받은 원천 목록의 행을 DEL_YN=Y로. apply가 거짓이면 찾은 행 수만 센다."""
+    if apply and not author.strip():
+        raise HTTPException(422, "요청자 이름을 입력해 주세요.")
+    return designs.remove_listed(_store(request), design, _column_rows(request, body), author, apply)
+
+
+@router.post("/designs/{design}/remove")
+def design_rows_remove(request: Request, design: int, body: Application):
+    return designs.remove(_store(request), design, body)
+
+
+class Handover(BaseModel):
+    author: str = Body(..., max_length=40)
+    lines: list[int] = Body(default_factory=list, max_length=500)
+    filters: Filters | None = None
+
+
+@router.post("/designs/{design}/registrations")
+def registration_start(request: Request, design: int, body: Handover):
+    """원천 매핑 현황에서 고른 행(또는 필터 결과의 앞 100행)을 용어 등록 신청으로 넘긴다."""
+    return register.start(_store(request), design, body)
+
+
+@router.get("/designs/{design}/registrations")
+def registration_list(request: Request, design: int):
+    return register.recent(_store(request), design)
+
+
+@router.get("/registrations/{rid}")
+def registration_view(request: Request, rid: int):
+    return register.view(_store(request), rid)
+
+
+class RegistrationContext(BaseModel):
+    prompt: str = Body("", max_length=2000)
+    documents: list[int] = Body(default_factory=list, max_length=register.DOCUMENTS)
+
+
+@router.put("/registrations/{rid}")
+def registration_configure(request: Request, rid: int, body: RegistrationContext):
+    return register.configure(_store(request), rid, body)
+
+
+@router.post("/registrations/{rid}/rows/{line}/suggest")
+def registration_suggest(request: Request, rid: int, line: int):
+    return register.suggest(_store(request), rid, line, request.app.state.standards_chat())
+
+
+class Choice(RowVersion):
+    name: str = Body(..., max_length=80)
+    english: str = Body("", max_length=200)
+    abbr: str = Body("", max_length=128)
+    definition: str = Body("", max_length=4000)
+    domain: str = Body("", max_length=200)
+    origin: Literal["standard", "nonstandard", "manual"] = "manual"
+    target: OriginQuote | None = None
+
+
+@router.post("/registrations/{rid}/rows/{line}/choose")
+def registration_choose(request: Request, rid: int, line: int, body: Choice):
+    return register.choose(_store(request), rid, line, body)
+
+
+class RegistrationSubmit(BaseModel):
+    author: str = Body(..., min_length=1, max_length=40)
+    note: str = Body("", max_length=120)
+    lines: list[int] = Body(default_factory=list, max_length=register.LIMIT)
+
+
+@router.post("/registrations/{rid}/submit")
+def registration_submit(request: Request, rid: int, body: RegistrationSubmit):
+    return register.submit(_store(request), rid, body, request.client.host if request.client else "")
+
+
+class RowLines(BaseModel):
+    lines: list[int] = Body(..., min_length=1, max_length=500)
+
+
+@router.post("/designs/{design}/restore")
+def design_rows_restore(request: Request, design: int, body: RowLines):
+    store = _store(request)
+    _admin(request, store)
+    return designs.restore(store, design, body.lines)
+
+
 @router.get("/designs/{design}")
 def design_page(request: Request, design: int, filters: Filters = Depends(), offset: int = Query(0, ge=0),
                 limit: int = Query(designs.PAGE, ge=1, le=200), facet: str = "", value_q: str = Query("", max_length=200)):
@@ -801,7 +986,7 @@ def design_request(request: Request, design: int, body: Application):
 @router.get("/designs/{design}/xlsx")
 def design_export(request: Request, design: int):
     label, sheets = designs.export_rows(_store(request), design)
-    return _download(request, workbook(sheets), f"컬럼설계_{design}_{label[:60]}.xlsx")
+    return _download(request, workbook(sheets), f"원천매핑_{design}_{label[:60]}.xlsx")
 
 
 @router.post("/advice")
@@ -858,6 +1043,16 @@ def related_documents(request: Request, source: int, offset: int = Query(0, ge=0
 @router.post("/ai/word")
 def word_ideas(request: Request, body: WordIdea):
     return assist.abbreviation(_store(request), body, request.app.state.standards_chat())
+
+
+class SimilarInput(BaseModel):
+    lines: list[int] = Body(..., min_length=1, max_length=5)
+
+
+@router.post("/ai/similar")
+def similar_words(request: Request, body: SimilarInput):
+    """단어마다 뜻이 가까운 다른 표준 단어(유의어) 후보. 확정은 사람이 단어 수정 신청으로 한다."""
+    return similar.suggest(_store(request), body.lines, request.app.state.standards_chat())
 
 
 @router.post("/ai/review")

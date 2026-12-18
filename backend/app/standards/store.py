@@ -11,7 +11,7 @@ import sqlite3
 import threading
 
 from app.standards.column_filters import setup as register_filters
-from app.standards.dictionary import ISSUES, KINDS, Domain, Issue, Term, Word, from_dict, to_dict
+from app.standards.dictionary import ISSUES, KINDS, Domain, Issue, Term, Word, from_dict, is_deleted, to_dict
 from app.standards.folder import configured, default_folder
 from app.standards.naming import Lexicon
 
@@ -69,6 +69,16 @@ CREATE TABLE IF NOT EXISTS source_keys(
     PRIMARY KEY(source,token)
 );
 CREATE INDEX IF NOT EXISTS shared_key ON source_keys(token,source);
+CREATE TABLE IF NOT EXISTS registrations(
+    id INTEGER PRIMARY KEY, design INTEGER REFERENCES designs, author TEXT, created TEXT,
+    prompt TEXT NOT NULL DEFAULT '', documents TEXT, lines TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS registration_rows(
+    registration INTEGER REFERENCES registrations, line INTEGER, payload TEXT NOT NULL, PRIMARY KEY(registration,line)
+);
+CREATE TABLE IF NOT EXISTS mapping_master(id INTEGER PRIMARY KEY CHECK(id=1), design INTEGER REFERENCES designs);
+CREATE TABLE IF NOT EXISTS word_usage(word TEXT PRIMARY KEY, systems TEXT NOT NULL, terms INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS usage_sync(id INTEGER PRIMARY KEY CHECK(id=1), synced TEXT, author TEXT, versions TEXT);
 CREATE TABLE IF NOT EXISTS source_files(
     source INTEGER PRIMARY KEY REFERENCES sources, path TEXT NOT NULL UNIQUE, bytes INTEGER NOT NULL,
     mtime REAL NOT NULL, error TEXT NOT NULL DEFAULT ''
@@ -95,12 +105,13 @@ def fingerprint(kind: str, entries: list[dict]) -> str:
 def summary(kind: str, items: list[Word | Term | Domain], issues: list[Issue], *, headers: list[str], columns: dict, label: str = "",
             saved_at: str | None = None, saved_by: str = "", saved_from: str = "") -> dict:
     entries = [to_dict(item) for item in items]
+    deleted = sum(map(is_deleted, items))
     counts: dict[str, int] = {}
     for issue in issues:
         counts[issue.code] = counts.get(issue.code, 0) + 1
     return {
         "kind": kind, "label": label, "saved_at": saved_at, "saved_by": saved_by, "saved_from": saved_from,
-        "count": len(entries), "fingerprint": fingerprint(kind, entries),
+        "count": len(entries) - deleted, "deleted": deleted, "fingerprint": fingerprint(kind, entries),
         "headers": headers, "columns": columns, "issue_counts": counts, "issue_labels": {code: ISSUES[code] for code in counts},
         "issues": [issue.__dict__ for issue in issues[:ISSUE_LIMIT]],
     }
@@ -149,29 +160,31 @@ class StandardsStore:
                 pass
             return path.read_text(encoding="ascii").strip()
 
-    def read(self, kind: str, db=None) -> dict | None:
+    def read(self, kind: str, db=None, *, deleted: bool = False) -> dict | None:
+        """승인본. 삭제(DEL_YN=Y)한 항목은 deleted=True일 때만 entries에 든다(승인·복원·내려받기·삭제 포함 보기)."""
         if kind not in KINDS:
             raise KeyError(kind)
         if db is None and not self.database.exists() and not (self.root / f"{kind}.json").exists():
             return None
         if db is None:
             with self.session() as conn:
-                return self.read(kind, conn)
+                return self.read(kind, conn, deleted=deleted)
         row = db.execute("SELECT revision FROM published WHERE kind=?", (kind,)).fetchone()
-        if row:
-            cached = self._cache.get(kind)
-            if cached and cached[0] == row[0]:
-                return cached[1]
-            data = json.loads(db.execute("SELECT payload FROM published WHERE kind=?", (kind,)).fetchone()[0])
-            self._cache[kind] = (row[0], data)
-            return data
-        path = self.root / f"{kind}.json"
-        if not path.exists():
-            return None
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or data.get("schema") != SCHEMA:
-            raise ValueError("기존 사전의 형식을 확인해 주세요.")
-        return data
+        revision = row[0] if row else None
+        cached = self._cache.get(kind)
+        if not cached or cached[0] != revision:
+            data = None
+            if row:
+                data = json.loads(db.execute("SELECT payload FROM published WHERE kind=?", (kind,)).fetchone()[0])
+            elif (path := self.root / f"{kind}.json").exists():
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+                    raise ValueError("기존 사전의 형식을 확인해 주세요.")
+            active = data and {**data, "entries": [entry for entry in data["entries"] if not is_deleted(entry)]}
+            cached = (revision, data, active)
+            if row:
+                self._cache[kind] = cached
+        return cached[1] if deleted else cached[2]
 
     def items(self, kind: str, db=None) -> list[Word | Term | Domain]:
         data = self.read(kind, db)

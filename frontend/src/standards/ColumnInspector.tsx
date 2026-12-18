@@ -70,8 +70,8 @@ export default function ColumnInspector({row, domain, connected, save, onNavigat
       <h3>{domain || '업무'} 근거</h3>
       {domain && <input className="gov-hint" aria-label="추가 검색어" maxLength={200} value={hint} disabled={generating}
         onChange={e => setHint(e.target.value)} placeholder="검색어 추가 · 업무명, 관련 단어"/>}
-      <button className="button-secondary" disabled={!connected || generating || processing || !ready} onClick={() => search(true)}>
-        <Sparkles size={15}/>{generating ? '분석 중…' : 'AI 이름 제안'}</button>
+      {connected && <button className="button-secondary" disabled={generating || processing || !ready} onClick={() => search(true)}>
+        <Sparkles size={15}/>{generating ? '분석 중…' : 'AI 이름 제안'}</button>}
     </div>
     {!domain && <p>업무 영역을 고르면 원문과 대조할 수 있습니다. <WorkspaceLink className="text-button" to={{page:'evidence'}} onNavigate={onNavigate}>자료 등록하기</WorkspaceLink></p>}
     {error && <p className="std-error" role="alert">{error}</p>}

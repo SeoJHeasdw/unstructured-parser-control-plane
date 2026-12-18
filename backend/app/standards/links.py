@@ -4,7 +4,7 @@ import re
 
 from fastapi import HTTPException
 
-from app.standards.dictionary import domain_label, from_dict, identity, name_key
+from app.standards.dictionary import domain_label, from_dict, identity, is_deleted, name_key
 from app.standards.naming import Lexicon, abbreviate_one
 from app.standards.store import fingerprint
 
@@ -19,9 +19,9 @@ def index(kind, data):
 
 class Catalog:
     def __init__(self, words, domains):
-        self.words = words
-        self.domains = domains
-        self.lexicon = Lexicon([from_dict("words", word) for word in words.values()])
+        self.words = {key: row for key, row in words.items() if not is_deleted(row)}
+        self.domains = {key: row for key, row in domains.items() if not is_deleted(row)}
+        self.lexicon = Lexicon([from_dict("words", word) for word in self.words.values()])
 
     def parts(self, term):
         if term.get("words"):
@@ -146,7 +146,8 @@ def plan(store, db, kind, edits, final):
             if not target:
                 group = domain_label(domain)
                 if group not in choices:
-                    choices[group] = [domain_label(v) for v in final.values() if name_key(v["name"]) == name_key(domain["name"])]
+                    choices[group] = [domain_label(v) for v in final.values()
+                                      if name_key(v["name"]) == name_key(domain["name"]) and not is_deleted(v)]
                 groups[term["line"]] = group
                 updated["domain"] = ""
             else:

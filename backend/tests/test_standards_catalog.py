@@ -44,21 +44,23 @@ def load(c, publish):
         publish(c, kind, text)
 
 
-def test_excel_exclusion_cleaning_and_replace_protection(client, publish_standard):
+def test_excel_deleted_rows_are_kept_as_deleted_and_memos_cleaned(client, publish_standard):
     publish_standard(client, "words", WORDS)
     data = workbook([("단어", ["삭제여부", "단어", "약어", "정의", "분류어여부"],
                       [[" y ", "고객", "BAD", "", ""], ["N", "명", "NM", "(12/11 검토 요청 - 정의 수정) 명칭 (사람)", "Y"]])])
     raw = client.post(ROOT + "/file?filename=sheet.xlsx", content=data, headers={"content-type": "application/octet-stream"})
     text = raw.json()["sheets"][0]["text"]
     p = client.post(ROOT + "/dictionary/words/preview", json={"text": text}).json()
-    assert p["count"] == p["excluded"] == 1 and p["sample"][0]["classifier"] == "Y"
+    assert p["count"] == p["deleted"] == 1 and next(r for r in p["sample"] if r["name"] == "명")["classifier"] == "Y"
     assert p["cleanups"][0]["after"] == "명칭 (사람)"
     req = proposal(client, "words", text, mode="replace", prefixes={"3": p["cleanups"][0]["prefix"]})
-    assert req["all_pending"] == 1 and approve(client, req).is_success
-    assert entries(client, "words")[0]["abbr"] == "CU"
-    assert entries(client, "words")[1]["description"] == "명칭 (사람)"
+    assert req["all_pending"] == 2 and approve(client, req).is_success
+    assert [(r["name"], r["description"]) for r in entries(client, "words")] == [("명", "명칭 (사람)")]
+    gone = client.get(f"{ROOT}/dictionary/words/entries", params={"deleted": "only"}).json()
+    assert [(r["name"], r["deleted"]) for r in gone["entries"]] == [("고객", "Y")] and gone["deleted"] == 1
     for kind, data in (("terms", "삭제여부\t용어\nY\t고객명"), ("words", "단어\t삭제여부\n명\tY")):
-        assert client.post(ROOT + f"/dictionary/{kind}/preview", json={"text": data}).json()["count"] == 1
+        p = client.post(ROOT + f"/dictionary/{kind}/preview", json={"text": data}).json()
+        assert (p["count"], p["deleted"]) == (0, 1)
 
 
 def test_mapping_identity_roundtrip_and_single_edit(client, publish_standard):
@@ -76,7 +78,8 @@ def test_mapping_identity_roundtrip_and_single_edit(client, publish_standard):
         if kind == "terms":
             assert p["sample"][0]["sources"] == rows[0]["sources"]
         else:
-            assert p["headers"] == ["분류어", "표준도메인"]
+            assert p["headers"] == ["도메인 그룹", "표준 도메인", "형식", "TYPE", "LENGTH", "비고", "DEL_YN"]
+            assert (p["sample"][0]["format"], p["sample"][0]["type"], p["sample"][0]["length"]) == ("V", "VARCHAR", "10")
     req = proposal(client, "terms", mode="delete", original="고객 명", original_line=rows[1]["line"])
     assert approve(client, req).is_success and entries(client) == rows[:1]
 

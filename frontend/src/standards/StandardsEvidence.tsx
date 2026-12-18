@@ -71,7 +71,7 @@ function Register({ domains, initial, path, places, close, done }: {path: string
     else done(domain.trim(), folder.trim(), report);
   }
   return <Modal open submitOnEnter title="파일 올리기" subtitle="기준 폴더의 업무자료/영역/폴더에 파일로 저장합니다. 접속 가능한 팀원 모두가 원본을 내려받을 수 있으니 숨긴 시트 등 공유할 수 없는 내용은 먼저 제거하세요." onClose={() => !busy && close()}
-    footer={<div className="std-dialog-foot"><span role="status">{progress}</span><Transfer value={transfer}/><span className="std-spacer"/>
+    footer={<div className="std-dialog-foot"><span role="status">{progress}</span><Transfer title="파일 올리는 중" value={transfer}/><span className="std-spacer"/>
       <button className="button-quiet" disabled={busy} onClick={close}>닫기</button>
       <button className="button-primary" onClick={submit} disabled={busy || !domain.trim() || (mode !== 'note' ? !files.length : !title.trim() || !text.trim())}>올리기</button></div>}>
     <fieldset className="gov-form" disabled={busy}>
@@ -359,7 +359,7 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
   const up = () => current && at ? choose(current, at.split('/').slice(0,-1).join('/')) : choose('', '');
   const empty = !catalog.domains.length;
   return <div className="std-page">
-    <Transfer value={transfer}/>
+    <Transfer title="파일 올리는 중" value={transfer}/>
     {message && <p className="gov-success" role="status">{message}</p>}
     {(catalog.error || error) && <p className="std-error" role="alert">{catalog.error || error}</p>}
     <AskDocuments key={current} domain={current} connected={catalog.connected} changed={catalog.reload}/>

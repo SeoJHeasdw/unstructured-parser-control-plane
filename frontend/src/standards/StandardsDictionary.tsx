@@ -2,14 +2,14 @@ import { useUpdates } from './sync';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RelationExplorer from './RelationExplorer';
 import type { Point } from './RelationExplorer';
-import { Network, History, Maximize2, Plus, ArrowRight, BookOpen, Pencil, Trash2, ChevronDown, ClipboardPaste, FileSpreadsheet, LoaderCircle, Search } from 'lucide-react';
+import { Network, History, Maximize2, Plus, ArrowRight, BookOpen, Pencil, Trash2, ChevronDown, ClipboardPaste, FileSpreadsheet, LoaderCircle, Search, RefreshCw, Undo2 } from 'lucide-react';
 import { Modal } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import DefinitionCleanup from './DefinitionCleanup';
 import { TermDetails } from './TermControls';
-import { send, sourcePathText, dictionaryXlsx, getEntries, getEntryChoices, previewDictionary, rememberedName, rememberName, RequestError, savedAt } from './api';
-import type { DictionarySummary, Entry, Kind, Preview } from './api';
+import { practice, send, sourcePathText, dictionaryXlsx, getEntries, getEntryChoices, getSync, previewDictionary, rememberedName, rememberName, RequestError, restoreEntries, runSync, savedAt } from './api';
+import type { DictionarySummary, Entry, EntryPage, Kind, Preview, Removed, SyncState } from './api';
 import { PasteBox, useDictionary, useFileDrop } from './shared';
 import type { Incoming, ShapeChoice } from './shared';
 import StandardsReview from './StandardsReview';
@@ -18,6 +18,8 @@ import { encodeRules } from './columnFilters';
 import type { ColumnRules, FilterSource } from './columnFilters';
 import { DictionaryCell, EditBar, useCellEdits, cell } from './DictionaryCells';
 import EntryEditor from './EntryEditor';
+import SimilarWords from './SimilarWords';
+import { modelStatus } from './ai';
 import type { Edit } from './EntryEditor';
 import { propose, kinds, getBatches } from './governance';
 import type { Receipt } from './governance';
@@ -25,20 +27,25 @@ import './standards.css';
 import './catalog.css';
 
 const PAGE = 200;
-const COLUMNS: Record<Kind, { key: keyof Entry; label: string; code?: boolean }[]> = {
-  domains: [{ key:'name',label:'분류어' }, { key:'domain',label:'표준도메인',code:true }],
-  words: [{ key: 'id', label: '단어 ID' }, { key: 'name', label: '단어명' }, { key: 'abbr', label: '영문 약어', code: true }, { key: 'english', label: '영문명' },
-    {key:'classifier',label:'분류어 여부'}, { key: 'synonyms', label: '이음동의어' }, { key: 'forbidden', label: '금칙어' }, { key: 'description', label: '단어 정의' }],
-  terms: [{key:'name',label:'용어명'}, {key:'sources',label:'원천 매핑'}, {key:'domain',label:'도메인'},
-    {key:'description',label:'용어 설명'}, {key:'words',label:'단어 조합'}, {key:'abbr',label:'영문 약어',code:true}, {key:'english',label:'영문명'}],
+type Column = { key: keyof Entry; label: string; code?: boolean; derived?: boolean };
+/** 사전마다 화면에 고정한 열. derived는 계산 열이라 편집하지 않는다. */
+export const COLUMNS: Record<Kind, Column[]> = {
+  domains: [{key:'name',label:'도메인 그룹'}, {key:'domain',label:'표준 도메인',code:true}, {key:'format',label:'형식',code:true},
+    {key:'type',label:'TYPE',code:true}, {key:'length',label:'LENGTH'}, {key:'note',label:'비고'}],
+  words: [{key:'id',label:'ID'}, {key:'name',label:'단어명'}, {key:'classifier',label:'분류어 여부'}, {key:'description',label:'단어 정의'},
+    {key:'english',label:'영문'}, {key:'abbr',label:'영문 약어',code:true}, {key:'synonyms',label:'동의어'}, {key:'similar',label:'유의어'},
+    {key:'forbidden',label:'금칙어'}, {key:'note',label:'비고'}, {key:'systems',label:'관련 시스템',derived:true}, {key:'usage',label:'용어 연결 현황',derived:true}],
+  terms: [{key:'id',label:'ID'}, {key:'name',label:'용어'}, {key:'english',label:'영문명'}, {key:'abbr',label:'영문 약어',code:true},
+    {key:'description',label:'용어 설명'}, {key:'note',label:'비고'}, {key:'systems',label:'관련 시스템',derived:true}, {key:'sources',label:'원천 매핑 현황'}],
 };
 const PLACEHOLDER: Record<Kind, string> = {
-  domains: '분류어\t표준도메인\n명\tV10\n명\tV50',
-  words: '삭제여부\t단어 ID\t표준단어명\t영문약어명\t영문명\t이음동의어\t금칙어\t단어 정의\t분류어 여부\nN\tW01\t고객\tCUST\tCustomer\t손님\t\t상품을 사는 사람\tN\nN\tW02\t번호\tNO\tNumber\t\t\t차례를 나타내는 수\tY',
-  terms: 'ID\t용어\t단어 조합\t영문명\t약어\t도메인\t원천 매핑\t용어 설명\n1\t고객 번호\t고객+번호\tCustomer Number\tCUST_NO\t번호 V10\tSHOP.ORD.CUSTOMER_NO\t고객을 식별하는 번호',
+  domains: '도메인 그룹\t표준 도메인\t형식\tTYPE\tLENGTH\t비고\n번호\tV10\tV\tVARCHAR\t10\t\n금액\tN(15,2)\tN\tNUMERIC\t15,2\t',
+  words: 'DEL_YN\t단어 ID\t단어명\t영문 약어\t영문\t동의어\t유의어\t금칙어\t단어 정의\t분류어 여부\t비고\nN\tW01\t접수\tRCPT\tReceipt\t수령\t등록\t\t신청을 받아들임\tN\t\nN\tW02\t번호\tNO\tNumber\t\t\t넘버\t차례를 나타내는 수\tY\t',
+  terms: 'ID\t용어\t영문명\t영문 약어\t용어 설명\t비고\t원천 매핑 현황\t단어 조합\t도메인\n1\t고객 번호\tCustomer Number\tCUST_NO\t고객을 식별하는 번호\t\tSHOP.ORD.CUSTOMER_NO\t고객+번호\t번호 V10',
 };
+const REMOVED: Record<Removed, string> = { '': '삭제 제외', include: '삭제 포함', only: '삭제만' };
 
-function EntryTable({ kind, entries, edit, history, duplicate, explore, edits, filters }: { filters?: FilterSource; edits?:ReturnType<typeof useCellEdits>; explore?: (row:Entry, path?:string)=>void; duplicate?: (entry:Entry) => void; history?: (value: string) => void; kind: Kind; entries: Entry[]; edit?: (entry: Entry, remove: boolean) => void }) {
+function EntryTable({ kind, entries, edit, history, duplicate, explore, edits, filters, restore }: { filters?: FilterSource; edits?:ReturnType<typeof useCellEdits>; explore?: (row:Entry, path?:string)=>void; duplicate?: (entry:Entry) => void; history?: (value: string) => void; kind: Kind; entries: Entry[]; edit?: (entry: Entry, remove: boolean) => void; restore?: (entry: Entry) => void }) {
   const [expanded,setExpanded] = useState<number[]>([]);
   const term = kind === 'terms';
   const detailLabel = term ? '사용처·근거' : '사용 용어';
@@ -46,34 +53,38 @@ function EntryTable({ kind, entries, edit, history, duplicate, explore, edits, f
     const context = kind === 'domains' ? entry.domain : entry.id || entry.sources?.map(sourcePathText).join(', ');
     return [entry.name,context].filter(Boolean).join(' ');
   };
-  const columns = COLUMNS[kind].filter(column => !!edits || term || column.key === 'classifier' || column.key === 'name' || column.key === 'abbr' || entries.some(entry => cell(entry, column.key)));
+  const columns = COLUMNS[kind].filter(column => !!edits || (!column.derived && (term || column.key === 'classifier' || column.key === 'name' || column.key === 'abbr' || entries.some(entry => cell(entry, column.key)))));
   return <div className="std-table-wrap"><table className="std-table is-compact">
     <thead><tr>{!edit && <th scope="col">줄</th>}{columns.map(column => <th key={column.key} scope="col">{column.label}<ColumnFilter column={column.key} label={column.label} source={filters}/></th>)}
       {edit && <th scope="col">탐색 · 변경 요청</th>}</tr></thead>
-    <tbody>{entries.map(entry => <Fragment key={entry.line}><tr>
+    <tbody>{entries.map(entry => { const removed = entry.deleted === 'Y'; return <Fragment key={entry.line}><tr className={removed ? 'is-deleted' : undefined}>
       {!edit && <td className="std-line">{entry.line}</td>}
       {columns.map(column => <DictionaryCell key={column.key} entry={entry} column={column} edits={edits}>
         {term && column.key === 'name' ? <>
           <button className="text-button gov-expand" aria-expanded={expanded.includes(entry.line)}
             onClick={() => setExpanded(prev => prev.includes(entry.line) ? prev.filter(n => n !== entry.line) : [...prev,entry.line])}>
             <ChevronDown size={15}/>{entry.name}</button>
-          {(entry.id || !!entry.checks?.length) && <small className="catalog-id">{entry.id}
-            {!!entry.checks?.length && <span data-tip={entry.checks.join(' · ')}>확인 {entry.checks.length}건</span>}</small>}</>
+          {removed && <small className="std-code is-person">DEL_YN Y</small>}
+          {!!entry.checks?.length && !removed && <small className="catalog-id"><span data-tip={entry.checks.join(' · ')}>확인 {entry.checks.length}건</span></small>}</>
+        : column.key === 'name' && removed ? <>{entry.name}<small className="std-code is-person">DEL_YN Y</small></>
+        : column.key === 'description' && entry.description ? <span className="std-clamp" title={entry.description}>{entry.description}</span>
+        : column.key === 'usage' ? entry.usage === undefined ? <span className="std-blank" data-tip="동기화 전입니다">—</span> : <span>{entry.usage.toLocaleString()}개</span>
         : column.key === 'sources' ? entry.sources?.length ? <div className="gov-paths">
           {entry.sources.slice(0,2).map(row => <code key={sourcePathText(row)}>{!row.system && <span className="std-code is-warn">시스템 미상</span>} {sourcePathText(row)} {explore && <button className="rel-path" aria-label={sourcePathText(row)+' 관계 보기'} onClick={() => explore(entry,sourcePathText(row))}><Network size={13}/></button>}</code>)}
           {entry.sources.length > 2 && <small>외 {entry.sources.length-2}건</small>}</div> : <span className="std-blank">미연결</span>
         : cell(entry, column.key) ? column.code ? <code>{cell(entry, column.key)}</code> : cell(entry, column.key) : <span className="std-blank">—</span>}</DictionaryCell>)}
       {edit && <td><div className="gov-row-actions">
+        {removed ? restore && <button className="text-button" aria-label={rowName(entry) + ' 복원'} onClick={() => restore(entry)}><Undo2 size={14}/> 복원</button> : <>
         {explore && <button className="rel-launch" aria-label={rowName(entry)+' '+detailLabel} onClick={() => explore(entry)}><Network size={16}/>{detailLabel}</button>}
         <button disabled={!!edits?.draft?.rows[entry.line]} aria-label={rowName(entry) + ' 수정'} className="text-button" onClick={() => edit(entry, false)}><Pencil size={14}/> 수정</button>
         {history && <button className="text-button" data-tip="이 이름으로 변경 이력 검색" aria-label={rowName(entry) + ' 이력'} onClick={() => history(entry.name)}><History size={15}/></button>}
         <button disabled={!!edits?.draft?.rows[entry.line]} aria-label={rowName(entry) + ' 삭제'} className="button-quiet" onClick={() => edit(entry, true)}><Trash2 size={15}/></button>
-      </div></td>}
+      </>}</div></td>}
     </tr>{term && expanded.includes(entry.line) && <tr><td colSpan={columns.length + 1}><TermDetails entry={entry}/>
-      {edit && duplicate && <div className="catalog-related">
+      {edit && duplicate && !removed && <div className="catalog-related">
         <button className="text-button" onClick={() => edit({...entry,sources:[...(entry.sources ?? []),{system:'',table:'',column:''}]},false)}>이 용어에 원천 추가</button>
         <button className="text-button" onClick={() => duplicate(entry)}>같은 이름으로 새 용어 신청</button>
-      </div>}</td></tr>}</Fragment>)}</tbody>
+      </div>}</td></tr>}</Fragment>; })}</tbody>
   </table></div>;
 }
 
@@ -142,7 +153,8 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
       <button type="button" className="button-primary" disabled={busy || !fresh || !preview?.count || !by.trim()} onClick={save}>검토 요청</button>
     </div>}>
     <div className="std-import">
-      {kind === 'words' && <p className="std-note">단어 사전 전용 · A열 머리글이 ‘삭제여부’이면 Y인 행은 가져오지 않습니다. 전체 교체에서도 해당 단어는 삭제하지 않습니다.</p>}
+      <p className="std-note">DEL_YN(삭제여부)이 Y인 행은 삭제 상태로 보관합니다. 삭제한 항목은 목록에서 빠지고 관리자가 복원할 수 있습니다.</p>
+      {kind === 'domains' && <p className="std-note">형식(I·C·V·DTM·BIG·N·B)과 TYPE·LENGTH는 비워 두면 표준 도메인(V10, N(12,2), DTM)에서 채웁니다.</p>}
       {kind === 'terms' && <p className="std-note">원천 매핑은 시스템.테이블.컬럼을 쉼표나 줄바꿈으로 구분합니다. 용어 ID가 없으면 이름과 원천 목록이 모두 같을 때만 같은 용어로 봅니다.</p>}
       <PasteBox label={`${label} 표`} value={text} onChange={setText} placeholder={PLACEHOLDER[kind]} disabled={busy && !preview}
         start="file" prefer={kind === 'words' ? '단어' : kind === 'domains' ? '도메인' : '용어'} incoming={incoming}
@@ -150,7 +162,7 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
         shape={fresh ? preview : null} onShape={choice => look(choice)} />
       {current && <div>
         <label className="std-check"><input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} />전체 교체 요청</label>
-        <p className={replace ? 'std-note is-warn' : 'std-paste-hint'}>{replace ? '표에 빠진 항목은 삭제 후보가 되고 빈 칸은 기존 값을 지웁니다.' : '일치하는 항목은 수정하고 나머지는 추가합니다. 표에 없는 항목과 빈 칸의 기존 값은 유지합니다.'}</p>
+        <p className={replace ? 'std-note is-warn' : 'std-paste-hint'}>{replace ? '표에 빠진 항목은 삭제(DEL_YN=Y) 후보가 되고 빈 칸은 기존 값을 지웁니다.' : '일치하는 항목은 수정하고 나머지는 추가합니다. 표에 없는 항목과 빈 칸의 기존 값은 유지합니다.'}</p>
       </div>}
       <div className="std-fields">
         <label className="std-field"><span>판 이름</span>
@@ -163,7 +175,7 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
         <div className="std-preview-head">
           <b>항목 {preview.count.toLocaleString()}개</b>
           <span data-tip="같은 사전을 넣은 PC끼리 같은 값이 나옵니다">판 <code>{preview.fingerprint}</code></span>
-          {kind === 'words' && <span>삭제여부 Y · {preview.excluded ?? 0}행 제외</span>}
+          {!!preview.deleted && <span>DEL_YN Y · {preview.deleted.toLocaleString()}행은 삭제 상태로 보관</span>}
           <IssueChips summary={preview} />
         </div>
         {fresh && preview.columns?.description != null && <DefinitionCleanup key={ticket.current} kind={kind} text={text} preview={preview} picked={prefixes} change={setPrefixes}/>}
@@ -172,6 +184,35 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
           {preview.issues.length > 8 && <li className="std-blank">외 {(preview.issues.length - 8).toLocaleString()}건이 더 있습니다.</li>}</ul>}
         {preview.sample.length > 0 && <><p className="std-sample-title">앞 {preview.sample.length}개</p><EntryTable kind={kind} entries={preview.sample} /></>}
       </div>}
+    </div>
+  </Modal>;
+}
+
+function RestoreDialog({ kind, rows, close, done }: { kind: Kind; rows: Entry[]; close: () => void; done: () => void }) {
+  const [reviewer, setReviewer] = useState(rememberedName);
+  const [key, setKey] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit() {
+    setBusy(true); setError('');
+    try {
+      await restoreEntries(kind, practice ? 'practice' : key, { lines: rows.map(row => row.line), reviewer: reviewer.trim(), note });
+      rememberName(reviewer); done();
+    } catch (e) { setError((e as Error).message); setBusy(false); }
+  }
+  return <Modal open submitOnEnter title={kinds[kind] + ' ' + rows.length.toLocaleString() + '건 복원'} onClose={() => { if (!busy) close(); }}
+    subtitle="관리자가 DEL_YN=Y를 해제합니다. 승인과 같이 새 판이 되고 변경 이력에 ‘복원’으로 남습니다."
+    footer={<div className="std-dialog-foot">{error && <p className="std-error" role="alert">{error}</p>}<span className="std-spacer"/>
+      <button className="button-quiet" disabled={busy} onClick={close}>취소</button>
+      <button className="button-primary" disabled={busy || !reviewer.trim() || (!practice && !key.trim())} onClick={submit}>{busy ? '복원 중…' : '복원'}</button></div>}>
+    <div className="gov-form">
+      <p className="wide">{rows.slice(0, 8).map(row => [row.name, kind === 'domains' ? row.domain : row.id].filter(Boolean).join(' ')).join(', ')}
+        {rows.length > 8 && ' 외 ' + (rows.length - 8).toLocaleString() + '건'}</p>
+      <label><span>관리자 이름</span><input required maxLength={40} value={reviewer} onChange={e => setReviewer(e.target.value)}/></label>
+      {practice ? <p>실습 사전에만 반영됩니다.</p> : <label><span>관리자 키</span><input required type="password" autoComplete="off"
+        placeholder="사전 PC의 .admin-key 또는 지정한 키" value={key} onChange={e => setKey(e.target.value)}/></label>}
+      <label className="wide"><span>복원 사유</span><input maxLength={500} value={note} onChange={e => setNote(e.target.value)}/></label>
     </div>
   </Modal>;
 }
@@ -210,7 +251,14 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
   const [limit, setLimit] = useState(PAGE);
   const [rules, setRules] = useState<ColumnRules>({});
   const columnFilter = encodeRules(rules);
-  const [list, setList] = useState<{ total: number; matched: number; entries: Entry[] } | null>(null);
+  const [list, setList] = useState<EntryPage | null>(null);
+  const [removed, setRemoved] = useState<Removed>('');
+  const [restoring, setRestoring] = useState<Entry[]>();
+  const [sync, setSync] = useState<SyncState>();
+  const [syncing, setSyncing] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [similar, setSimilar] = useState(false);
+  const [configured, setConfigured] = useState(false);
   const [issuesOpen, setIssuesOpen] = useState(false);
   const [incoming, setIncoming] = useState<Incoming>(null);
   useFileDrop(active, useCallback((file: File) => { setIncoming({ file }); setImporting(true); }, []));
@@ -222,24 +270,42 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
   const version = summary?.fingerprint;
   const edits=useCellEdits(kind,version);
   useEffect(() => {
+    if (!active) return;
+    let live = true;
+    getSync().then(next => { if (live) setSync(next); }, () => {});
+    return () => { live = false; };
+  }, [active, state, refresh]);
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    modelStatus().then(s => { if (live) setConfigured(s.configured); }, () => {});
+    return () => { live = false; };
+  }, [active]);
+  async function recount() {
+    setSyncing(true); setError('');
+    try { setSync(await runSync(rememberedName())); setRefresh(n => n + 1); }
+    catch (e) { setError((e as Error).message); }
+    finally { setSyncing(false); }
+  }
+  useEffect(() => {
     if (!version) { setList(null); return; }
     setList(null);
     let live = true;
     const timer = window.setTimeout(() => {
-      getEntries(kind, query, limit - PAGE, PAGE, system, columnFilter).then(next => {
+      getEntries(kind, query, limit - PAGE, PAGE, system, columnFilter, removed).then(next => {
         if (!live) return;
         setError(''); setList(next);
         setSystems({...next.systems,'?':next.incomplete ?? 0});
       }, (e: Error) => { if (live) setError(e.message); });
     }, query ? 200 : 0);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [kind, query, limit, version, system, columnFilter]);
+  }, [kind, query, limit, version, system, columnFilter, removed, refresh]);
 
-  const changeKind = (next: Kind) => { setKind(next); setQuery(''); setSystem(''); setLimit(PAGE); setIssuesOpen(false); setRules({}); };
+  const changeKind = (next: Kind) => { setKind(next); setQuery(''); setSystem(''); setLimit(PAGE); setIssuesOpen(false); setRules({}); setRemoved(''); };
   const filters = useMemo<FilterSource>(() => ({
     rules, change: next => { setRules(next); setLimit(PAGE); },
-    choices: (column, valueQuery) => getEntryChoices(kind, query, system, columnFilter, column, valueQuery),
-  }), [rules, kind, query, system, columnFilter]);
+    choices: (column, valueQuery) => getEntryChoices(kind, query, system, columnFilter, column, valueQuery, removed),
+  }), [rules, kind, query, system, columnFilter, removed]);
 
   return <div className="std-page">
     {(loadError || error) && <p className="std-error" role="alert">{loadError || error}</p>}
@@ -256,6 +322,10 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
             {!!edits.counts(k) && <em className="dict-count">수정 {edits.counts(k)}</em>}
           </button>)}</div>
         <span className="std-spacer"/>
+        <span className={'dict-sync' + (sync?.stale ? ' is-stale' : '')} data-tip="단어의 관련 시스템·용어 연결 현황은 승인된 용어를 모두 훑어 셉니다. 사전이 바뀐 뒤 눌러 다시 셉니다. 용어의 관련 시스템은 항상 최신입니다.">
+          계산 열 {sync?.synced ? savedAt(sync.synced) + (sync.by ? ' · ' + sync.by : '') : '동기화 전'}{sync?.synced && sync.stale && ' · 사전 변경 후 미반영'}
+          <button className="button-secondary" disabled={syncing || !state?.words} onClick={recount}>
+            <RefreshCw size={14} className={syncing ? 'ui-spin' : undefined}/>{syncing ? '세는 중…' : '동기화'}</button></span>
         {state?.practice_available && <button className="text-button" disabled={opening} onClick={openPractice}
           data-tip="이 PC에서 합성 Excel을 별도 사전에 불러옵니다. 기존 데이터는 유지됩니다.">{opening ? '준비 중…' : '실습 사전 열기'}</button>}
         {kind === 'terms' && <WorkspaceLink className="text-button" to={{page:'termcheck'}} onNavigate={onNavigate}>용어 점검</WorkspaceLink>}
@@ -265,29 +335,34 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
       <div className="std-dict-search">
         {summary && <>
           <label className="search-box"><Search size={15} aria-hidden="true"/><input type="search" value={query} aria-label={label + ' 검색'}
-            placeholder={kind === 'terms' ? '용어, 약어, 시스템.테이블.컬럼' : kind === 'domains' ? '분류어, 규격' : '단어, 약어, 영문명'}
+            placeholder={kind === 'terms' ? '용어, 약어, 시스템.테이블.컬럼' : kind === 'domains' ? '도메인 그룹, 표준 도메인, TYPE' : '단어, 약어, 영문, 유의어'}
             onChange={e => {setQuery(e.target.value);setLimit(PAGE);}}/></label>
           {kind === 'terms' && <select aria-label="원천 시스템 필터" value={system} onChange={e => {setSystem(e.target.value);setLimit(PAGE);}}>
             <option value="">전체 시스템</option>
             {Object.keys(systems).filter(k => k !== '?').sort().map(k => <option key={k} value={k}>{k} · {systems[k]}</option>)}
             <option value="?">미연결·시스템 누락 · {systems['?'] ?? 0}</option>
           </select>}
-          {list && (query || system || columnFilter) && <span>{list.matched.toLocaleString()} / {list.total.toLocaleString()}개</span>}
+          <select aria-label="삭제 항목 보기" value={removed} onChange={e => {setRemoved(e.target.value as Removed);setLimit(PAGE);}}>
+            {(Object.keys(REMOVED) as Removed[]).map(key => <option key={key} value={key}>{REMOVED[key]}{key !== '' && ' · ' + (list?.deleted ?? summary.deleted ?? 0).toLocaleString()}</option>)}
+          </select>
+          {list && (query || system || columnFilter || removed) && <span>{list.matched.toLocaleString()} / {(list.total + (removed ? list.deleted ?? 0 : 0)).toLocaleString()}개</span>}
         </>}
         <span className="std-spacer"/>
+        {kind === 'words' && configured && summary && <button type="button" className="button-secondary" disabled={!list?.entries.length}
+          data-tip="지금 목록의 단어마다 뜻이 가까운 다른 표준 단어를 AI가 고릅니다. 사람이 확정한 쌍만 신청합니다." onClick={() => setSimilar(true)}>AI 유의어 후보</button>}
         {summary && <a className="button-quiet" href={dictionaryXlsx(kind)} download aria-label="Excel 내려받기" data-tip="승인된 사전 Excel 내려받기"><FileSpreadsheet size={16}/></a>}
         <button type="button" disabled={!state} className="button-secondary" onClick={() => setImporting(true)}>
           <ClipboardPaste size={15}/>{summary ? 'Excel 일괄 요청' : 'Excel 사전 넣기'}</button>
         <button type="button" className="button-primary" disabled={!state} onClick={() => setEdit({mode:'add', base:summary?.fingerprint ?? null})}>
           <Plus size={15}/>{kinds[kind]} 신청</button>
       </div>
-      {kind === 'words' && <p className="std-note">Excel 가져오기 · A열 ‘삭제여부’가 Y인 행은 제외됩니다. 분류어는 용어의 마지막에 붙어 규격을 정하는 단어입니다.</p>}
+      {kind === 'words' && <p className="std-note">분류어는 용어의 마지막에 붙어 규격을 정하는 단어입니다. 동의어는 표준 단어로 쓰지 않는 말이고, 유의어는 뜻이 가까운 다른 표준 단어입니다.</p>}
       {edits.draft && <EditBar key={'edit-'+kind} kind={kind} columns={COLUMNS[kind]} edits={edits} done={done} active={active}/>}
       {!summary?.count ? <div className="gov-empty">
         <BookOpen size={28} aria-hidden="true"/>
-        <h3>{kind === 'words' ? '이름을 만들 때 쓰는 단어부터 등록하세요' : kind === 'domains' ? '분류어별로 규격을 등록하세요' : '용어를 신청하거나 기존 용어 사전을 가져오세요'}</h3>
+        <h3>{kind === 'words' ? '이름을 만들 때 쓰는 단어부터 등록하세요' : kind === 'domains' ? '도메인 그룹별로 규격을 등록하세요' : '용어를 신청하거나 기존 용어 사전을 가져오세요'}</h3>
         <p>{kind === 'words' ? 'Excel에서 단어명과 영문 약어 열을 선택하세요. ID나 정의가 있으면 함께 가져옵니다.' :
-          kind === 'domains' ? '분류어와 표준도메인 두 열을 가져옵니다. 같은 분류어에 여러 길이를 등록할 수 있습니다.' : '용어명이 같아도 원천별로 구분합니다. 하나의 용어에 여러 원천 컬럼을 연결할 수 있습니다.'}</p>
+          kind === 'domains' ? '도메인 그룹(코드·일시·번호 등)과 표준 도메인(V10·I10·N(12,2)·DTM)을 가져옵니다. 형식·TYPE·LENGTH는 비우면 채웁니다.' : '용어명이 같아도 원천별로 구분합니다. 하나의 용어에 여러 원천 컬럼을 연결할 수 있습니다.'}</p>
         <p>한 건씩 입력하거나 Excel 파일을 끌어 놓으세요. 관리자가 승인하면 이곳에 표시됩니다.</p>
       </div> : <>
         {!!summary.issues.length && <div className="std-dict-issues">
@@ -303,8 +378,11 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
         {list && (list.entries.length ? <EntryTable key={kind} filters={filters} edits={edits} kind={kind} entries={list.entries} history={setHistory}
           explore={(entry,path) => setTrace({kind:path ? 'origin' : kind, line:path ? 0 : entry.line, path, version:summary.fingerprint})}
           duplicate={({name,words,abbr,english}) => setEdit({mode:'add',seed:{name,words,abbr,english},base:summary.fingerprint})}
+          restore={entry => setRestoring([entry])}
           edit={(entry, remove) =>
           setEdit({entry, mode:remove ? 'delete':'edit', base:summary.fingerprint})} /> : <p className="std-none">맞는 항목이 없습니다.</p>)}
+        {removed === 'only' && list && list.entries.length > 1 && <div className="std-more">
+          <button className="button-secondary" onClick={() => setRestoring(list.entries)}><Undo2 size={15}/>이 페이지 {list.entries.length.toLocaleString()}건 복원</button></div>}
         {list && list.matched > PAGE && <div className="std-more">
           <button className="button-secondary" disabled={limit <= PAGE} onClick={() => setLimit(limit - PAGE)}>이전</button>
           <span>{Math.min(limit, list.matched).toLocaleString()} / {list.matched.toLocaleString()}개</span>
@@ -323,6 +401,10 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
     </Modal>}
     {active && trace && <RelationExplorer start={trace} close={() => setTrace(undefined)}/>}
     {active && edit && <EntryEditor kind={kind} edit={edit} close={() => setEdit(null)} done={done}/>}
+    {active && similar && list && summary && <SimilarWords words={list.entries} base={summary.fingerprint} close={() => setSimilar(false)}
+      done={receipt => { setSimilar(false); done(receipt); }}/>}
+    {active && restoring && <RestoreDialog kind={kind} rows={restoring} close={() => setRestoring(undefined)}
+      done={() => { setRestoring(undefined); reload(); }}/>}
     {active && importing && <ImportDialog kind={kind} label={label} current={summary} incoming={incoming} onClose={() => { setImporting(false); setIncoming(null); }}
       onSaved={done}
       onConflict={() => { reload(); }} />}

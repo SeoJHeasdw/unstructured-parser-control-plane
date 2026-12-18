@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
-from app.standards import workflow
+from app.standards import practice_sources, workflow
 from app.standards.dictionary import KINDS
 from app.standards.sheet_file import read_file
 from app.standards.store import StandardsStore
@@ -84,10 +84,20 @@ def _add_notes(store):
     marker.touch()
 
 
+def _add_sources(store):
+    """원천 매핑 현황에 합성 원천을 한 번 채운다. 실습 중에 지운 행은 다시 넣지 않는다."""
+    marker = store.root / ".practice-sources"
+    if marker.exists():
+        return
+    practice_sources.fill(store)
+    marker.touch()
+
+
 def prepare(store: PracticeStore):
     with LOCK:
         if store.database.is_file():
             _add_notes(store)
+            _add_sources(store)
             return
         if not available():
             raise HTTPException(404, "실습용 Excel을 찾지 못했습니다.")
@@ -98,4 +108,5 @@ def prepare(store: PracticeStore):
             staging = PracticeStore(Path(folder))
             _seed(staging)
             _add_notes(staging)
+            _add_sources(staging)
             staging.root.rename(store.root)

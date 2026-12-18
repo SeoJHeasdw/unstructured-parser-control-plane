@@ -97,6 +97,20 @@ class Lexicon:
         self.terms_by_name = {k: group[0] for k, group in self.term_groups.items() if len(group) == 1}
 
 
+def similar_terms(lexicon: Lexicon, name: str, abbr: str, skip: int | None = None, limit: int = 4) -> list[dict]:
+    """승인 용어 가운데 이름이나 영문 약어가 같은 것. skip은 고치는 중인 그 용어의 줄."""
+    seen, out = set(), []
+    for relation, terms in (("같은 이름", lexicon.term_groups.get(name_key(name), [])),
+                            ("같은 약어", lexicon.terms_by_abbr.get(abbr, []) if abbr else [])):
+        for term in terms:
+            if term.line == skip or term.line in seen:
+                continue
+            seen.add(term.line)
+            out.append({"relation": relation, "name": term.name, "abbr": term.abbr, "domain": term.domain,
+                        "id": term.id, "sources": len(term.sources), "line": term.line})
+    return out[:limit]
+
+
 def _merge_unknown(path: tuple[Piece, ...]) -> tuple[Piece, ...]:
     out: list[Piece] = []
     for piece in path:

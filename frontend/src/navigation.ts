@@ -1,6 +1,6 @@
 import type { ModelTabId } from './api/models';
 import { useEffect, useState } from 'react';
-import { FileSearch, Columns3, History, BookA, BookOpen, Bot, CaseUpper, Database, FolderOpen, ListChecks, Scissors, Search, Settings2, ShieldCheck, SlidersHorizontal, SpellCheck, Workflow } from 'lucide-react';
+import { FileSearch, Columns3, History, BookA, BookOpen, Bot, CaseUpper, Database, FolderOpen, ListChecks, Scissors, ScrollText, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, SpellCheck, Workflow } from 'lucide-react';
 
 export const destinations = {
   live: { label: '문서함', group: '문서', icon: FolderOpen, description: '파일 업로드와 파싱, 추출 결과 검수', alias: '실제 파일 처리' },
@@ -14,10 +14,12 @@ export const destinations = {
   vectordb: { label: '벡터 DB', group: '검색', icon: Database, description: '저장한 청크를 의미로 검색하고 Milvus 컬렉션과 파티션을 조회합니다.', alias: 'Milvus 컬렉션 파티션' },
   'search-design': { label: '검색 설계 참고', group: '검색', icon: BookOpen, description: '현재 검색 흐름, 다음 작업과 에이전트 연동에서 정할 사항을 봅니다.', alias: '검색 계획 검색 파이프라인 로드맵 하이브리드 리랭커' },
   dictionary: { label: '표준 사전', group: '데이터 표준', icon: BookA, description: '용어명을 누르면 원천 컬럼과 구성 단어, 도메인을 함께 볼 수 있습니다.', alias: '데이터 표준 거버넌스 용어 신청 표준 단어 사전 표준 용어 사전 단어 사전 용어 사전 영문약어명 이음동의어 금칙어 도메인 판 지문 단어 ID 단어 정의' },
+  rules: { label: '표준 규칙', group: '데이터 표준', icon: ScrollText, description: '거버넌스팀과 모델링팀이 합의한 사전 항목의 뜻(동의어·유의어·분류어·도메인), 이름 규칙, 원천 매핑 상태와 이 도구가 그것을 지키는 방법을 봅니다.', alias: '규칙 합의 정의 용어집 동의어 유의어 금칙어 분류어 도메인 그룹 형식 TYPE LENGTH DEL_YN 입력 필요 사전으로 채움 이미 매핑됨 상태 뜻 점검 코드' },
   candidates: { label: '승인 관리', group: '데이터 표준', icon: ListChecks, description: '용어별 원천과 변경 내용을 확인하고, 선택한 항목이나 신청 묶음을 처리합니다.', alias: '후보 검토 승인 대기 관리 검수' },
   changes: { label: '변경 이력', group: '데이터 표준', icon: History, description: '누가 무엇을 요청하고 처리했는지 확인합니다.', alias: '사전 수정 이력 반려 승인' },
   evidence: { label: '업무 자료', group: '데이터 표준', icon: FileSearch, description: '파일과 인터뷰를 모아 질문하고, 문서별 AI 분석으로 사전 후보와 연결할 자료를 찾습니다.', alias: '맥락 근거 문서 인터뷰 도메인' },
-  mapping: { label: '컬럼 설계', group: '데이터 표준', icon: Columns3, description: '원천 컬럼을 표로 불러와 용어와 설명을 다듬고, 선택한 행을 한 번에 신청합니다.', alias: '매핑 원천 DB 모델 AI 맥락 DM DW' },
+  mapping: { label: '원천 매핑 현황', group: '데이터 표준', icon: Columns3, description: '원천 컬럼 목록을 시스템별로 보고 사전으로 용어를 맞춥니다. 용어가 빈 행은 골라 용어 등록 신청으로 넘깁니다.', alias: '컬럼 설계 매핑 원천 DB 모델 DM DW 시스템 빈 행 행 추가 삭제' },
+  register: { label: '용어 등록 신청', group: '데이터 표준', icon: Sparkles, description: '넘긴 원천 컬럼마다 AI 추천 용어와 비표준 용어를 받아 고르고, 영문명·약어·도메인은 사전으로 맞춰 신청합니다.', alias: 'AI 추천 비표준 용어 맥락 문서 프롬프트 용어 신청 100행' },
   termcheck: { label: '용어 점검', group: '데이터 표준', icon: SpellCheck, description: '용어 사전 Excel 파일을 올려 단어 사전과 맞춰 보고, 빈 칸(단어 조합·LEN·구성 단어 ID·정의)을 채운 Excel을 받습니다.', alias: '데이터 표준 거버넌스 용어 사전 점검 용어 검증 단어 조합 LEN 구성 단어 ID 구성 단어 정의 약어 불일치 영문명 중복 용어 빈 칸 채우기' },
   naming: { label: '이름 변환', group: '데이터 표준', icon: CaseUpper, description: '한글명을 표준단어로 나눠 영문 약어를 만들고, 컬럼명을 한글 후보와 표준 용어로 풉니다.', alias: '데이터 표준 거버넌스 표준화 영문명 영문 약어 물리명 논리명 컬럼명 한글명 단어 분해 표준 용어 약어 생성 명명 규칙' },
   models: { label: '모델 연결', group: '설정', icon: Settings2, description: '게이트웨이 설정과 모델 응답을 확인합니다.', alias: '설정 OCR VLM 리랭커 판단 디시전 생성 임베딩' },
@@ -28,19 +30,19 @@ export type DetailTab = 'result' | 'chunks' | 'history' | 'structure';
 export type ReviewMode = 'source' | 'runs';
 /** 원문 대조를 열 때 짚을 곳: 원본의 쪽(PDF)·슬라이드(PPTX)·시트·셀, 결과 줄, 검수 요청(V번호)·자동 대조 지점(S번호), 실행. */
 export type ReviewFocus = { page?: number; sheet?: string; cell?: string; line?: number; check?: string; run?: string };
-/** policy: 파싱 설정에서 짚을 항목 키, edge: 엣지 케이스에서 펼칠 항목 ID. */
-export type WorkspaceRoute = { page: Page; batch?: number; source?: number; passage?: number; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; modelTab?: ModelTabId; vectorTab?:'semantic' };
+/** policy: 파싱 설정에서 짚을 항목 키, edge: 엣지 케이스에서 펼칠 항목 ID, rule: 표준 규칙에서 짚을 규칙 ID. */
+export type WorkspaceRoute = { page: Page; batch?: number; work?: number; source?: number; passage?: number; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; rule?: string; modelTab?: ModelTabId; vectorTab?:'semantic' };
 /** 사이드바 한 항목 아래 탭으로 묶은 화면 */
-export const standardPages = ['dictionary', 'candidates', 'changes', 'evidence', 'mapping', 'termcheck', 'naming'] as const;
+export const standardPages = ['dictionary', 'rules', 'candidates', 'changes', 'evidence', 'mapping', 'register', 'termcheck', 'naming'] as const;
 export const standardMenu = ['dictionary','evidence','mapping','candidates'] as const;
 export const standardGroups = { dictionary: '데이터 표준 · 공통', evidence: '', mapping: '모델링', candidates: '거버넌스' };
 export function standardHome(page: Page) {
   if (page === 'changes') return 'candidates';
-  if (page === 'termcheck') return 'dictionary';
-  if (page === 'naming') return 'mapping';
+  if (page === 'termcheck' || page === 'rules') return 'dictionary';
+  if (page === 'naming' || page === 'register') return 'mapping';
   return page;
 }
-export const sections: readonly (readonly Page[])[] = [['search', 'embedding', 'vectordb', 'search-design'], ['candidates','changes'], ['mapping','naming'], ['models', 'parsing'], ['chunks', 'chunking']];
+export const sections: readonly (readonly Page[])[] = [['search', 'embedding', 'vectordb', 'search-design'], ['dictionary','rules'], ['candidates','changes'], ['mapping','register','naming'], ['models', 'parsing'], ['chunks', 'chunking']];
 export const sectionOf = (page: Page) => sections.find(pages => pages.includes(page));
 
 const positive = (value: string | null) => {
@@ -67,6 +69,7 @@ function readRoute(): WorkspaceRoute {
   if (requested && !Object.hasOwn(destinations, requested)) return { page: 'live' };
   const page = requested ? requested as Page : 'live';
   if (page === 'candidates') return {page, batch:positive(params.get('batch'))};
+  if (page === 'register') return {page, work:positive(params.get('work'))};
   if (page === 'evidence') {
     const source = Number(params.get('source')), passage = Number(params.get('passage'));
     return {page, source: Number.isSafeInteger(source) && source > 0 ? source : undefined,
@@ -80,6 +83,7 @@ function readRoute(): WorkspaceRoute {
   if (page === 'chunking') return { page, doc, sample: doc ? undefined : params.get('sample') || undefined };
   if (page === 'parsers') return { page, format: params.has('format') ? params.get('format')!.toUpperCase() : undefined };
   if (page === 'parsing') return { page, policy: /^[a-z_]{1,40}$/.test(params.get('policy') ?? '') ? params.get('policy')! : undefined };
+  if (page === 'rules') return { page, rule: /^[a-z0-9-]{1,60}$/.test(params.get('rule') ?? '') ? params.get('rule')! : undefined };
   if (page === 'edgecases') return { page, edge: /^[a-z0-9-]{1,80}$/.test(params.get('edge') ?? '') ? params.get('edge')! : undefined };
   if (page !== 'live' || !doc) return { page };
   const mode = review === 'source' || review === 'runs' ? review : undefined;
@@ -88,9 +92,10 @@ function readRoute(): WorkspaceRoute {
 
 export function workspaceHref(route: WorkspaceRoute) {
   const url = new URL(window.location.href);
-  for (const key of ['view', 'batch', 'source', 'passage', 'doc', 'tab', 'review', 'format', 'sample', 'page', 'sheet', 'cell', 'line', 'check', 'run', 'policy', 'edge']) url.searchParams.delete(key);
+  for (const key of ['view', 'batch', 'work', 'source', 'passage', 'doc', 'tab', 'review', 'format', 'sample', 'page', 'sheet', 'cell', 'line', 'check', 'run', 'policy', 'edge', 'rule']) url.searchParams.delete(key);
   url.searchParams.set('view', route.page);
   if (route.page === 'candidates' && route.batch) url.searchParams.set('batch',String(route.batch));
+  if (route.page === 'register' && route.work) url.searchParams.set('work',String(route.work));
   if (route.page === 'evidence' && route.source) {
     url.searchParams.set('source', String(route.source));
     if (route.passage) url.searchParams.set('passage', String(route.passage));
@@ -100,6 +105,7 @@ export function workspaceHref(route: WorkspaceRoute) {
   if (route.sample) url.searchParams.set('sample', route.sample);
   if (route.policy) url.searchParams.set('policy', route.policy);
   if (route.edge) url.searchParams.set('edge', route.edge);
+  if (route.page === 'rules' && route.rule) url.searchParams.set('rule', route.rule);
   if (route.page === 'vectordb' && route.vectorTab) url.searchParams.set('tab',route.vectorTab);
   if (route.page === 'models' && route.modelTab) url.searchParams.set('tab', route.modelTab);
   if (route.tab && route.tab !== 'result') url.searchParams.set('tab', route.tab);

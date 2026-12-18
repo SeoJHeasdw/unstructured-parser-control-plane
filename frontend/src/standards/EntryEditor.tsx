@@ -14,17 +14,18 @@ import type { Action, Draft, Receipt } from './governance';
 
 export const labels = {
   name: '한글명', abbr: '영문 약어', description: '정의', english: '영문명',
-  classifier: '분류어 여부', sources: '원천 매핑', domain: '도메인', words: '단어 조합', id: 'ID', synonyms: '이음동의어', forbidden: '금칙어',
+  classifier: '분류어 여부', sources: '원천 매핑', domain: '도메인', words: '단어 조합', id: 'ID', synonyms: '동의어', similar: '유의어', forbidden: '금칙어',
+  note: '비고', format: '형식', type: 'TYPE', length: 'LENGTH', deleted: 'DEL_YN',
 };
 type Field = keyof typeof labels;
-export type Edit = { mode: Action; entry?: Entry; seed?: Partial<Entry>; base: string | null; label?: string };
+export type Edit = { mode: Exclude<Action, 'restore'>; entry?: Entry; seed?: Partial<Entry>; base: string | null; label?: string };
 
 export default function EntryEditor({ kind, edit, close, done }: {
   kind: Kind; edit: Edit; close: () => void; done: (receipt: Receipt) => void;
 }) {
-  const fields: Field[] = kind === 'domains' ? ['name','domain'] : kind === 'terms'
-    ? ['name','id','words','domain','abbr','english','description','sources']
-    : ['name','abbr','description','english','id','classifier','synonyms','forbidden'];
+  const fields: Field[] = kind === 'domains' ? ['name','domain','format','type','length','note'] : kind === 'terms'
+    ? ['name','id','words','domain','abbr','english','description','note','sources']
+    : ['name','abbr','description','english','id','classifier','synonyms','similar','forbidden','note'];
   const [origins,setOrigins] = useState<Origin[]>(edit.entry?.sources?.length ? edit.entry.sources : [{system:'',table:'',column:''}]);
   const [values, setValues] = useState<Record<string,string>>(() => Object.fromEntries(fields.map(key => {
     const v = (edit.entry ?? edit.seed)?.[key];
@@ -39,7 +40,7 @@ export default function EntryEditor({ kind, edit, close, done }: {
   const [busy, setBusy] = useState(false);
   const [conflict,setConflict] = useState('');
   const wordText = kind === 'words' && edit.mode !== 'delete' && values.name.trim()
-    ? toTsv([['단어','약어','영문명','이음동의어','금칙어'],[values.name,values.abbr,values.english,values.synonyms,values.forbidden]]) : '';
+    ? toTsv([['단어','약어','영문명','동의어','금칙어'],[values.name,values.abbr,values.english,values.synonyms,values.forbidden]]) : '';
   const original = edit.mode === 'edit' ? edit.entry?.line : undefined;
   useEffect(() => {
     let live = true;
@@ -62,8 +63,8 @@ export default function EntryEditor({ kind, edit, close, done }: {
     if (!row.table.trim() || !row.column.trim()) return '원천 '+(i+1)+'행의 '+(!row.table.trim() ? '테이블' : '컬럼')+'을 입력하세요.';
     return '';
   }).find(Boolean) : '';
-  const missing = !values.name.trim() ? (kind === 'domains' ? '분류어' : kinds[kind]+'명') :
-    kind === 'domains' && !values.domain.trim() ? '표준도메인' : !by.trim() ? '요청자' : '';
+  const missing = !values.name.trim() ? (kind === 'domains' ? '도메인 그룹' : kinds[kind]+'명') :
+    kind === 'domains' && !values.domain.trim() && !values.format.trim() ? '표준 도메인 또는 형식' : !by.trim() ? '요청자' : '';
   const hint = originError || (missing ? '필수 입력 · '+missing : edit.mode === 'edit' && !changed.length ? '수정할 값을 입력하세요.' : '');
   function cancel() {
     if (!busy && !discard) dirty ? setDiscard(true) : close();
@@ -109,14 +110,16 @@ export default function EntryEditor({ kind, edit, close, done }: {
   const footer = <div className="std-dialog-foot">
       {error || conflict ? <div className="std-error" role="alert"><CircleAlert size={16}/>{error || conflict}</div> :
         <span role="status" className={'std-dialog-status'+(originError ? ' is-invalid' : '')}>
-          {originError && <CircleAlert size={15}/>}{busy ? '검토를 요청하고 있습니다…' : hint || (remove ? '승인 시 사전에서 삭제됩니다.' : '승인 후 사전에 반영됩니다.')}</span>}
+          {originError && <CircleAlert size={15}/>}{busy ? '검토를 요청하고 있습니다…' : hint || (remove ? '승인하면 DEL_YN=Y로 바뀌어 목록에서 빠집니다. 관리자가 복원할 수 있습니다.' : '승인 후 사전에 반영됩니다.')}</span>}
       <span className="std-spacer" /><button className="button-quiet" onClick={cancel} disabled={busy}>취소</button>
       <button className={'button-primary'+(remove ? ' gov-danger' : '')} disabled={generating || busy || !!hint || !!conflict}
         onClick={submit}>{kind === 'terms' && edit.mode === 'add' ? '용어 신청하기' : actions[edit.mode] + ' 요청'}</button></div>;
   const hints:Partial<Record<Field,string>> = {
-    name:kind === 'terms' ? '예) 고객 번호' : kind === 'domains' ? '예) 명, 코드, 일시' : '예) 고객',
+    name:kind === 'terms' ? '예) 고객 번호' : kind === 'domains' ? '예) 코드, 일시, 수량, 번호' : '예) 고객',
     abbr:kind === 'words' ? '예) CUST' : '예) CUST_NO', english:kind === 'words' ? '예) Customer' : '예) Customer Number',
-    id:'관리하는 ID가 있으면 입력', domain:'예) V50, C14, DTM23,3', synonyms:'동일한 의미의 단어를 쉼표로 구분', forbidden:'사용을 제한할 표현을 쉼표로 구분',
+    id:'관리하는 ID가 있으면 입력', domain:'예) V10, I10, N(12,2), DTM', synonyms:'표준 단어로 쓰지 않는 같은 뜻의 말, 쉼표로 구분',
+    similar:'뜻이 가까운 다른 표준 단어, 쉼표로 구분', forbidden:'사용을 제한할 표현을 쉼표로 구분',
+    format:'비우면 표준 도메인에서 · I C V DTM BIG N B', type:'비우면 형식에서 · VARCHAR 등', length:'예) 10, 12,2',
   };
   const form = (
     <fieldset className="gov-form catalog-editor" disabled={generating || busy} onChange={() => setError('')}>
@@ -139,9 +142,10 @@ export default function EntryEditor({ kind, edit, close, done }: {
           if (kind === 'terms' && key === 'domain') return null;
           if (key === 'words') return <CompositionFields key={key} values={values} change={v => {setValues(v);setDraft(undefined);}}/>;
           const label = key === 'id' ? kinds[kind] + ' ID' : key === 'description' ? (kind === 'terms' ? '용어 설명' : '단어 정의') :
-            kind === 'domains' ? key === 'name' ? '분류어' : '표준도메인' : key === 'name' ? kinds[kind] + '명' : labels[key];
+            kind === 'domains' && key === 'name' ? '도메인 그룹' : kind === 'domains' && key === 'domain' ? '표준 도메인' :
+            key === 'name' ? kinds[kind] + '명' : kind === 'words' && key === 'english' ? '영문' : labels[key];
           const update = (text:string) => {setOptions([]);setValues({...values,[key]:text});setDraft(undefined);};
-          const required = key === 'name' || kind === 'domains';
+          const required = key === 'name' || (kind === 'domains' && key === 'domain' && !values.format.trim());
           const locked = key === 'id' && !!edit.entry?.id && !unlock;
           return <label key={key} className={key === 'description' ? 'wide' : ''}>
             <span>{label}{required && <em className="gov-required"> *</em>}{locked && <small className="gov-read">읽기 전용</small>}</span>
@@ -153,7 +157,7 @@ export default function EntryEditor({ kind, edit, close, done }: {
             {edit.mode === 'edit' && changed.includes(key) && <small className="gov-prior">변경 전 · {initial.values[key] || '비어 있음'}</small>}
           </label>;
         })}
-      {!remove && kind === 'domains' && <p className="wide">분류어 하나에 여러 규격을 등록할 수 있습니다. 규격을 수정하면 연결된 용어도 함께 변경됩니다.</p>}
+      {!remove && kind === 'domains' && <p className="wide">도메인 그룹 하나에 여러 규격을 등록할 수 있습니다. 규격을 수정하면 연결된 용어도 함께 변경됩니다. 형식·TYPE·LENGTH를 비우면 표준 도메인에서 채웁니다.</p>}
       {!remove && kind === 'words' && catalog.connected && <section className="wide gov-ai">
         <div className="gov-bar">
           <button className="button-secondary" disabled={!catalog.connected || !values.name.trim()} onClick={recommend}>

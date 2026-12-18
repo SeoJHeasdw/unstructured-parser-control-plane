@@ -1,0 +1,103 @@
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
+import StandardsDictionary from '../standards/StandardsDictionary';
+import type { DictionarySummary, Kind } from '../standards/api';
+
+const json = (value: unknown) => new Response(JSON.stringify(value));
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const summary = (kind: Kind, count: number, deleted = 0): DictionarySummary => ({
+  kind, label: '', saved_at: null, count, deleted, fingerprint: kind + '-fp', headers: [], columns: {}, issue_counts: {}, issue_labels: {}, issues: [],
+});
+const words = [
+  { line: 1, name: '접수', abbr: 'RCPT', english: 'Receipt', classifier: 'N', synonyms: ['수령'], similar: ['등록'], note: '', systems: 'ERP, MES', usage: 2 },
+  { line: 2, name: '등록', abbr: 'REG', english: 'Registration', classifier: 'N', similar: ['접수'], systems: 'MES', usage: 1 },
+];
+const gone = [{ line: 3, name: '수량', abbr: 'QTY', deleted: 'Y' }];
+
+function server(calls: [string, RequestInit | undefined][], state = { synced: '2026-12-18T05:00:00+00:00', by: '모델링', stale: true }) {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push([url, init]);
+    if (url.includes('/dictionary/sync')) {
+      if (init?.method === 'POST') state = { ...state, stale: false };
+      return json(state);
+    }
+    if (url.includes('/restore')) return json({ count: 1, fingerprint: 'next' });
+    if (url.includes('/words/entries')) {
+      const only = new URL(url, 'http://x').searchParams.get('deleted') === 'only';
+      return json({ total: 2, matched: only ? 1 : 2, deleted: 1, entries: only ? gone : words });
+    }
+    if (url.includes('/entries')) return json({ total: 0, matched: 0, entries: [], deleted: 0 });
+    if (url.endsWith('/batches')) return json([]);
+    return json({ words: summary('words', 2, 1), terms: summary('terms', 0), domains: null, fields: { terms: [], words: [], domains: [] }, labels: {}, issue_labels: {} });
+  }));
+}
+
+it('단어 사전은 고정한 열을 보이고 계산 열은 편집하지 않으며 동기화로 다시 센다', async () => {
+  const user = userEvent.setup();
+  const calls: [string, RequestInit | undefined][] = [];
+  server(calls);
+  render(<StandardsDictionary active onNavigate={() => {}}/>);
+  await user.click(await screen.findByRole('button', { name: '단어' }));
+  const table = within((await screen.findByText('Receipt')).closest('table')!);
+  expect(table.getAllByRole('columnheader').map(th => th.textContent?.replace(/필터.*$/, '').trim())).toEqual(
+    ['ID', '단어명', '분류어 여부', '단어 정의', '영문', '영문 약어', '동의어', '유의어', '금칙어', '비고', '관련 시스템', '용어 연결 현황', '탐색 · 변경 요청']);
+  expect(table.getByText('2개')).toBeTruthy();
+  expect(table.getByText('ERP, MES').closest('td')!.classList.contains('dict-writable')).toBe(false);
+  expect(table.getByText('Receipt').closest('td')!.classList.contains('dict-writable')).toBe(true);
+  expect(screen.getByText(/사전 변경 후 미반영/)).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: '동기화' }));
+  await waitFor(() => expect(calls.some(([url, init]) => url.includes('/dictionary/sync') && init?.method === 'POST')).toBe(true));
+  await waitFor(() => expect(screen.queryByText(/사전 변경 후 미반영/)).toBeNull());
+});
+
+it('삭제한 항목은 따로 골라 보고 관리자 키로 복원한다', async () => {
+  const user = userEvent.setup();
+  const calls: [string, RequestInit | undefined][] = [];
+  server(calls);
+  render(<StandardsDictionary active onNavigate={() => {}}/>);
+  await user.click(await screen.findByRole('button', { name: '단어' }));
+  await screen.findByText('Receipt');
+  expect(screen.queryByText('수량')).toBeNull();
+  await user.selectOptions(screen.getByRole('combobox', { name: '삭제 항목 보기' }), 'only');
+  const row = (await screen.findByText('수량')).closest('tr')!;
+  expect(row.classList.contains('is-deleted')).toBe(true);
+  expect(within(row).queryByRole('button', { name: /수정/ })).toBeNull();
+  await user.click(within(row).getByRole('button', { name: /복원/ }));
+  const dialog = within(screen.getByRole('dialog'));
+  const submit = dialog.getByRole('button', { name: '복원' }) as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  await user.type(dialog.getByLabelText('관리자 키'), 'secret');
+  await user.type(dialog.getByLabelText('관리자 이름'), '관리자');
+  await user.click(submit);
+  const [, init] = calls.find(([url]) => url.includes('/words/restore'))!;
+  expect(JSON.parse(String(init?.body)).lines).toEqual([3]);
+  expect((init?.headers as Record<string, string>)['X-Standards-Key']).toBe('secret');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('AI 유의어 후보는 고른 쌍만 양쪽 단어의 유의어로 더해 수정 신청한다', async () => {
+  const user = userEvent.setup();
+  const { default: SimilarWords } = await import('../standards/SimilarWords');
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/ai/similar')) return json({ fingerprint: 'w1', skipped: ['번호'], pairs: [
+      { line: 1, word: '접수', similar: [], other_line: 2, other: '등록', other_similar: ['기록'], reason: '서류를 받아 올림' },
+      { line: 3, word: '상차', similar: [], other_line: 4, other: '출고', other_similar: [], reason: '차에 실음' }] });
+    bodies.push(JSON.parse(String(init?.body)));
+    return json({ batch: 4, count: 2, counts: { edit: 2 } });
+  }));
+  const done = vi.fn();
+  const entries = [1, 2, 3].map(line => ({ line, name: 'W' + line, abbr: 'W' + line }));
+  render(<SimilarWords words={entries} base="w1" close={() => {}} done={done}/>);
+  await user.click(screen.getByRole('button', { name: '단어 3개 후보 찾기' }));
+  await user.click(await screen.findByRole('checkbox', { name: '접수와 등록 유의어로 확정' }));
+  expect(screen.getByText(/묻지 않은 단어 1개: 번호/)).toBeTruthy();
+  await user.clear(screen.getByLabelText('요청자'));
+  await user.type(screen.getByLabelText('요청자'), '표준팀');
+  await user.click(screen.getByRole('button', { name: '선택 1쌍 유의어 수정 신청' }));
+  await waitFor(() => expect(done).toHaveBeenCalled());
+  expect(bodies.at(-1)).toMatchObject({ mode: 'cells', base: 'w1', saved_by: '표준팀',
+    edits: [{ line: 1, values: { similar: '등록' } }, { line: 2, values: { similar: '기록, 접수' } }] });
+});

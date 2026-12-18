@@ -3,18 +3,33 @@ import type { Shape, PasteRequest } from './api';
 import type { Column, Receipt, SourceTarget } from './governance';
 import type { Choices } from './columnFilters';
 
-export const states = {missing:'보완 필요', ready:'사전 추천', ai:'AI 초안', reviewed:'검토 완료', linked:'기존 매핑', pending:'승인 대기', rejected:'반려', approved:'승인 완료'};
+export const states = {missing:'입력 필요', ready:'사전으로 채움', ai:'AI 초안', reviewed:'검토 완료', linked:'이미 매핑됨', pending:'승인 대기', rejected:'반려', approved:'승인 완료', deleted:'삭제'};
+/** 상태 칩에 띄우는 한 줄 뜻. 자세한 것은 표준 규칙 화면의 '원천 매핑 상태'. */
+export const stateHelp: Record<keyof typeof states, string> = {
+  missing: '용어·영문 약어·원천 테이블 중 빈 칸이 있습니다. 용어가 비었으면 용어 등록 신청으로 넘깁니다.',
+  ready: '컬럼명·기존 한글명을 단어 사전으로 풀어 채웠습니다. 맞으면 그대로 신청합니다.',
+  ai: '예전 AI 초안이 붙어 있습니다. 적용하거나 기존 값을 유지합니다.',
+  reviewed: '사람이 고치거나 골라 확인했습니다. 신청할 수 있습니다.',
+  linked: '승인된 용어의 원천 매핑 현황에 이미 있는 원천입니다. 새로 신청할 것이 없습니다.',
+  pending: '용어 신청이 승인 관리에서 처리를 기다립니다. 처리 전까지 잠깁니다.',
+  rejected: '반려됐습니다. 원천 컬럼을 눌러 의견을 보고 고친 뒤 다시 신청합니다.',
+  approved: '신청한 용어가 승인돼 사전에 들어갔습니다.',
+  deleted: '삭제(DEL_YN=Y)한 행입니다. 관리자가 복원할 수 있습니다.',
+};
 export type Design = {id:number; label:string; created:string; total:number; area:string; source?:number; revision:number};
 export type Draft = Pick<Column,'name'|'abbr'|'definition'|'basis'|'citation'|'target'> & {words:string; domain:string; reason:string};
 export type Version = {line:number; version:number};
-export type Row = Column & Version & {state:keyof typeof states; domain:string; words:string; draft?:Draft; batch?:number; note?:string};
+export type Row = Column & Version & {state:keyof typeof states; domain:string; words:string; draft?:Draft; batch?:number; note?:string;
+  english?:string; area?:string; deleted?:string; deleted_by?:string; deleted_at?:string};
 export type Edit = Version & {values?:Record<string,string>; accept?:boolean; target?:SourceTarget; inference?:string; clear_target?:boolean};
-export type Page = {design:Design; matched:number; ready:number; counts:Partial<Record<keyof typeof states,number>>; systems:Record<string,number>; rows:Row[]};
-export type Filter = {q:string; state:string; system:string; column_filter:string};
-export const emptyFilter: Filter = {q:'', state:'', system:'', column_filter:''};
+export type Page = {design:Design; matched:number; ready:number; empty?:number; counts:Partial<Record<keyof typeof states,number>>; systems:Record<string,number>; rows:Row[]};
+/** empty: 용어가 빈 행만. state가 'deleted'일 때만 삭제(DEL_YN=Y)한 행이 보인다. */
+export type Filter = {q:string; state:string; system:string; column_filter:string; empty:boolean};
+export const emptyFilter: Filter = {q:'', state:'', system:'', column_filter:'', empty:false};
+const query = ({empty, ...rest}: Filter) => new URLSearchParams({...rest, ...(empty ? {empty:'true'} : {})});
 export const pageSize = 100;
 export const canSubmit = (r:Row) => r.state === 'ready' || r.state === 'reviewed';
-export const locked = (r:Row) => ['pending','approved'].includes(r.state);
+export const locked = (r:Row) => ['pending','approved','deleted'].includes(r.state);
 const root = '/api/standards/designs';
 const path = (id:number) => root+'/'+id;
 export const list = () => send<Design[]>(root);
@@ -22,13 +37,33 @@ export const shape = (request:PasteRequest) => send<Shape>('/api/standards/colum
 export const create = (input:PasteRequest & {label:string; samples:boolean; system:string; table:string; area:string; source?:number}) =>
   send<Page & {samples:Record<number,string>}>('/api/standards/columns',json('POST',{...input,shared:true}));
 export const load = (id:number,filter:Filter,page:number) =>
-  send<Page>(path(id)+'?'+new URLSearchParams({...filter,offset:String(page*pageSize)}));
+  send<Page>(path(id)+'?'+new URLSearchParams([...query(filter),['offset',String(page*pageSize)]]));
 export const choices = (id:number,filter:Filter,facet:string,valueQuery:string) =>
-  send<Choices>(path(id)+'?'+new URLSearchParams({...filter,facet,value_q:valueQuery}));
+  send<Choices>(path(id)+'?'+new URLSearchParams([...query(filter),['facet',facet],['value_q',valueQuery]]));
 export const save = (id:number,edits:Edit[]) => send<Design>(path(id),json('PATCH',{edits}));
 export const apply = (id:number,revision:number,author:string,note:string,scope:{lines:number[]}|{filters:Filter;count:number}) =>
   send<Receipt>(path(id)+'/requests',json('POST',{revision,author,note,...scope}));
-export const targets = (id:number,filter:Filter) => send<Version[]>(path(id)+'/targets?'+new URLSearchParams(filter));
-export const suggest = (id:number,row:Version,sample:string,allow:boolean) =>
-  send<Design>(path(id)+'/suggest',json('POST',{...row,sample,allow_inference:allow,allow_name:allow && !sample}));
 export const excel = (id:number) => standardsUrl(path(id)+'/xlsx');
+export const template = (mode:'add'|'remove') => standardsUrl(root+'/template?mode='+mode);
+export const master = () => send<{design:number}>(root+'/master');
+type Scope = {lines:number[]} | {filters:Filter; count:number};
+export type RowsInput = PasteRequest & {samples?:boolean; system?:string; table?:string; area?:string};
+export type Added = {added:number; same:number; deleted:number; invalid:number[]; invalid_count:number;
+  sample:Partial<Row>[]; samples?:Record<number,string>};
+export type Listed = {found:number; pending:number; missing:number; invalid_count:number};
+/** 원천 컬럼 더하기. apply가 거짓이면 새 행·이미 있는 행·삭제된 행 수만 센다. */
+export const addRows = (id:number,input:RowsInput,apply:boolean) =>
+  send<Added>(path(id)+'/rows'+(apply ? '?apply=true' : ''),json('POST',input));
+/** Excel로 받은 원천 목록의 행을 DEL_YN=Y로. apply가 거짓이면 찾은 행 수만 센다. */
+export const removeListed = (id:number,input:RowsInput,apply:boolean,author:string) =>
+  send<Listed>(path(id)+'/rows/remove'+(apply ? '?'+new URLSearchParams({apply:'true',author}) : ''),json('POST',input));
+export const remove = (id:number,revision:number,author:string,scope:Scope) =>
+  send<{count:number}>(path(id)+'/remove',json('POST',{revision,author,...scope}));
+export function restore(id:number,key:string,lines:number[]) {
+  const options=json('POST',{lines});
+  return send<{count:number}>(path(id)+'/restore',{...options,headers:{...options.headers,'X-Standards-Key':key.trim()}});
+}
+export const handover = (id:number,author:string,scope:{lines:number[]}|{filters:Filter}) =>
+  send<{id:number;count:number;skipped:number}>(path(id)+'/registrations',json('POST',{author,...scope}));
+export type Work = {id:number; author:string; created:string; count:number};
+export const recentWork = (id:number) => send<Work[]>(path(id)+'/registrations');

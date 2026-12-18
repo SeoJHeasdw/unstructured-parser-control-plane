@@ -246,7 +246,7 @@ export function PasteBox({ label, hint, example, value, onChange, placeholder, s
         : mode === 'folder' ? <FolderPicker disabled={disabled || reading} onPick={(folder, path) => read(() => readFolderFile(folder, path))} />
           : <textarea id={id} aria-label={label} value={value} spellCheck={false} placeholder={placeholder} rows={value ? 4 : 7} disabled={disabled}
             aria-describedby={`${id}-hint`} onChange={event => onChange(event.target.value)} />}
-    <Transfer value={progress}/>
+    <Transfer title="표 파일 읽는 중" value={progress}/>
     <p id={`${id}-hint`} className="std-paste-hint">
       {!file && <>{mode === 'file' ? '파일 전송이 막힌 PC는 ' : '다른 방법: '}{others(mode)}. </>}
       {hint}</p>

@@ -15,18 +15,22 @@ export type Columns = Record<string, number | null>;
 export type Shape = { headers: string[] | null; has_header: boolean | null; header_line?: number | null; columns: Columns | null; fields: FieldDef[] };
 export type Issue = { line: number; code: string; name: string; detail: string };
 export type DictionarySummary = {
-  kind: Kind; label: string; saved_at: string | null; saved_by?: string; saved_from?: string; count: number; fingerprint: string; headers: string[]; columns: Columns;
+  kind: Kind; label: string; saved_at: string | null; saved_by?: string; saved_from?: string; count: number; deleted?: number; fingerprint: string; headers: string[]; columns: Columns;
   issue_counts: Record<string, number>; issue_labels: Record<string, string>; issues: Issue[];
 };
 export type DictionaryState = Record<Kind, DictionarySummary | null> & {
   practice_available?: boolean; fields: Record<Kind, FieldDef[]>; labels: Record<Kind, string>; issue_labels: Record<string, string>;
 };
+/** systems·usage는 계산 열이다(단어는 마지막 동기화 값, 용어의 systems는 원천에서 바로). deleted는 DEL_YN(Y면 삭제). */
 export type Entry = {
   name: string; abbr: string; line: number; id?: string;
   classifier?: string; sources?: Origin[]; checks?: string[]; parts?: Entry[]; standard?: Entry | null;
-  english?: string; synonyms?: string[]; forbidden?: string[]; domain?: string; description?: string; words?: string;
+  english?: string; synonyms?: string[]; similar?: string[]; forbidden?: string[]; domain?: string; description?: string; words?: string;
+  note?: string; deleted?: string; format?: string; type?: string; length?: string; systems?: string; usage?: number;
 };
-export type Preview = Shape & DictionarySummary & { sample: Entry[]; excluded?: number; cleanups?: Cleanup[] };
+export type Preview = Shape & DictionarySummary & { sample: Entry[]; cleanups?: Cleanup[] };
+export type Removed = '' | 'include' | 'only';
+export type SyncState = { synced: string | null; by: string; stale: boolean };
 export type Piece = { text: string; kind: 'word' | 'synonym' | 'forbidden' | 'digits' | 'unknown'; name: string; abbr: string };
 export type TermRef = { sources?: string[]; id?: string; name: string; abbr: string; domain: string };
 export type NameRow = {
@@ -77,13 +81,20 @@ export async function send<T>(url: string, init?: RequestInit): Promise<T> {
 export const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const getDictionary = () => send<DictionaryState>('/api/standards/dictionary');
-const entryParams = (q: string, system: string, columnFilter: string) =>
-  new URLSearchParams({ q, ...(system === '?' ? {incomplete:'true'} : system ? {system} : {}), ...(columnFilter ? {column_filter:columnFilter} : {}) });
-export const getEntries = (kind: Kind, q: string, offset = 0, limit = 200, system = '', columnFilter = '') =>
-  send<{ total: number; matched: number; entries: Entry[]; systems?: Record<string,number>; incomplete?: number }>(
-    `/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ ...Object.fromEntries(entryParams(q, system, columnFilter)), offset: String(offset), limit: String(limit) })}`);
-export const getEntryChoices = (kind: Kind, q: string, system: string, columnFilter: string, facet: string, valueQuery: string) =>
-  send<Choices>(`/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ ...Object.fromEntries(entryParams(q, system, columnFilter)), facet, value_q: valueQuery })}`);
+const entryParams = (q: string, system: string, columnFilter: string, deleted: Removed = '') =>
+  new URLSearchParams({ q, ...(system === '?' ? {incomplete:'true'} : system ? {system} : {}), ...(columnFilter ? {column_filter:columnFilter} : {}),
+    ...(deleted ? {deleted} : {}) });
+export type EntryPage = { total: number; matched: number; deleted?: number; entries: Entry[]; systems?: Record<string,number>; incomplete?: number; sync?: SyncState };
+export const getEntries = (kind: Kind, q: string, offset = 0, limit = 200, system = '', columnFilter = '', deleted: Removed = '') =>
+  send<EntryPage>(`/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ ...Object.fromEntries(entryParams(q, system, columnFilter, deleted)), offset: String(offset), limit: String(limit) })}`);
+export const getEntryChoices = (kind: Kind, q: string, system: string, columnFilter: string, facet: string, valueQuery: string, deleted: Removed = '') =>
+  send<Choices>(`/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ ...Object.fromEntries(entryParams(q, system, columnFilter, deleted)), facet, value_q: valueQuery })}`);
+export const getSync = () => send<SyncState>('/api/standards/dictionary/sync');
+export const runSync = (by: string) => send<SyncState>('/api/standards/dictionary/sync?' + new URLSearchParams({by}), {method: 'POST'});
+export function restoreEntries(kind: Kind, key: string, body: {lines: number[]; reviewer: string; note: string}) {
+  const options = json('POST', body);
+  return send<{count: number; fingerprint: string}>(`/api/standards/dictionary/${kind}/restore`, {...options, headers: {...options.headers, 'X-Standards-Key': key.trim()}});
+}
 export const previewDictionary = (kind: Kind, request: PasteRequest) => send<Preview>(`/api/standards/dictionary/${kind}/preview`, json('POST', request));
 const USER_KEY = practice ? 'docops.practice.user' : 'docops.standards.user';
 /** 사전을 저장한 사람으로 남길 이름. 이 브라우저에만 기억한다. */
@@ -235,3 +246,10 @@ export function savedAt(value: string | null) {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
+
+export type Rule = { id: string; group: string; title: string; meaning: string; keep: string; how: string;
+  examples: string[]; issues: string[]; states: string[]; tests: string[] };
+export type RulesCatalog = { groups: string[]; keeps: Record<string, string>; issues: Record<string, string>; states: Record<string, string>;
+  rules: Rule[]; formats: { code: string; name: string; type: string; names: string[] }[];
+  classifiers: string[]; domain_groups: { name: string; domains: string[] }[] };
+export const getRules = () => send<RulesCatalog>('/api/standards/rules');

@@ -27,9 +27,11 @@ const EdgeCases = lazy(() => import('./EdgeCases'));
 const StandardsReview = lazy(() => import('./standards/StandardsReview'));
 const StandardsEvidence = lazy(() => import('./standards/StandardsEvidence'));
 const StandardsMapping = lazy(() => import('./standards/StandardsMapping'));
+const StandardsRegister = lazy(() => import('./standards/StandardsRegister'));
 const StandardsNaming = lazy(() => import('./standards/StandardsNaming'));
 const StandardsDictionary = lazy(() => import('./standards/StandardsDictionary'));
 const StandardsTerms = lazy(() => import('./standards/StandardsTerms'));
+const StandardsRules = lazy(() => import('./standards/StandardsRules'));
 
 /** 둥근 막대가 사이드바, 화살표가 누를 때 갈 방향이다(움직임은 shell.css). */
 function SidebarGlyph() {
@@ -224,7 +226,7 @@ export default function App() {
           navigation={section && <nav className="section-nav" aria-label={(chunking ? '청킹' : info.group) + ' 화면'}>
             {section.map(page => <WorkspaceLink key={page} to={chunking ? {page, doc:route.doc ?? workDoc} : {page}}
               onNavigate={openRoute} aria-current={active === page ? 'page' : undefined}>
-              {page === 'chunking' ? '전략 비교' : page === 'candidates' ? '승인 대기' : page === 'mapping' ? '원천 컬럼 검토' : destinations[page].label}
+              {page === 'chunking' ? '전략 비교' : page === 'candidates' ? '승인 대기' : destinations[page].label}
             </WorkspaceLink>)}
           </nav>}/>}
         {keep('live', <LiveWorkspace active={active === 'live'} route={route} onRoute={changeLive} onNavigate={openRoute} onUploadStateChange={setUploading}/>)}
@@ -244,9 +246,11 @@ export default function App() {
         {active === 'changes' && <Suspense fallback={<p role="status">검토 내역을 불러오는 중입니다.</p>}><StandardsReview history onNavigate={openRoute}/></Suspense>}
         {keep('evidence', <StandardsEvidence route={route} active={active === 'evidence'} onNavigate={openRoute}/>)}
         {keep('mapping', <StandardsMapping active={active === 'mapping'} onNavigate={openRoute}/>)}
+        {keep('register', <StandardsRegister active={active === 'register'} work={route.work} onNavigate={openRoute}/>)}
         {keep('naming', <StandardsNaming active={active === 'naming'} onNavigate={openRoute}/>)}
         {keep('dictionary', <StandardsDictionary active={active === 'dictionary'} onNavigate={openRoute}/>)}
         {keep('termcheck', <StandardsTerms active={active === 'termcheck'} onNavigate={openRoute}/>)}
+        {keep('rules', <StandardsRules active={active === 'rules'} focus={route.rule}/>)}
       </div>
     </main>
     {mobileMenu && <Modal open title="탐색 메뉴" size="sm" onClose={() => setMobileMenu(false)}><div className="shell-mobile-nav">{nav(true)}{settingsNav(true)}</div></Modal>}

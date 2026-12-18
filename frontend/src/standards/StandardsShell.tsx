@@ -13,6 +13,8 @@ import './standards.css';
 import StandardsReview from './StandardsReview';
 import StandardsEvidence from './StandardsEvidence';
 import StandardsMapping from './StandardsMapping';
+import StandardsRegister from './StandardsRegister';
+import StandardsRules from './StandardsRules';
 
 type View = typeof VIEWS[number];
 
@@ -62,14 +64,16 @@ export default function StandardsShell() {
         <PageHeader title={destinations[section ? home : view].label} description={destinations[view].description}
           navigation={section && <nav className="section-nav" aria-label="데이터 표준 화면">{VIEWS.filter(page => section.includes(page)).map(page =>
             <a key={page} href={workspaceHref({ page })} onClick={event => link(event, page)} aria-current={view === page ? 'page' : undefined}>
-              {page === 'candidates' ? '승인 대기' : page === 'mapping' ? '원천 컬럼 검토' : destinations[page].label}</a>)}</nav>} />
+              {page === 'candidates' ? '승인 대기' : destinations[page].label}</a>)}</nav>} />
         {view === 'candidates' && <StandardsReview key={route.batch} initialBatch={route.batch} onNavigate={go} />}
         {view === 'changes' && <StandardsReview history onNavigate={go} />}
         {visited.includes('evidence') && <div hidden={view !== 'evidence'}><StandardsEvidence route={route} active={view === 'evidence'} onNavigate={go} /></div>}
         {visited.includes('mapping') && <div hidden={view !== 'mapping'}><StandardsMapping active={view === 'mapping'} onNavigate={go} /></div>}
+        {visited.includes('register') && <div hidden={view !== 'register'}><StandardsRegister active={view === 'register'} work={route.work} onNavigate={go} /></div>}
         {visited.includes('dictionary') && <div hidden={view !== 'dictionary'}><StandardsDictionary active={view === 'dictionary'} onNavigate={go} /></div>}
         {visited.includes('termcheck') && <div hidden={view !== 'termcheck'}><StandardsTerms active={view === 'termcheck'} onNavigate={go} /></div>}
         {visited.includes('naming') && <div hidden={view !== 'naming'}><StandardsNaming active={view === 'naming'} onNavigate={go} /></div>}
+        {visited.includes('rules') && <div hidden={view !== 'rules'}><StandardsRules active={view === 'rules'} focus={route.rule} /></div>}
       </div>
     </main>
     <TooltipLayer />

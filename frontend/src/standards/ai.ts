@@ -25,13 +25,19 @@ export const wordIdeas = (name: string, definition: string) =>
 export const inspect = (ids: number[]) =>
   send<{reviews: Opinion[]}>('/api/standards/ai/review', json('POST', { ids }));
 export const modelStatus = () => send<{configured: boolean}>('/api/standards/ai/status');
+/** 유의어 후보 한 쌍. similar·other_similar는 두 단어에 지금 적힌 유의어다(확정하면 양쪽에 서로를 더한다). */
+export type SimilarPair = { line: number; word: string; similar: string[]; other_line: number; other: string; other_similar: string[]; reason: string };
+export const similarWords = (lines: number[]) =>
+  send<{pairs: SimilarPair[]; skipped: string[]; fingerprint: string}>('/api/standards/ai/similar', json('POST', { lines }));
 
 export function useQueue<T>(scope: string, active = true) {
   const [items, setItems] = useState<Record<number,T | string>>({});
   const [progress, setProgress] = useState('');
+  const [percent, setPercent] = useState<number>();
+  const [stopping, setStopping] = useState(false);
   const current = useRef<{stop: boolean} | null>(null);
   useEffect(() => {
-    setItems({}); setProgress('');
+    setItems({}); setProgress(''); setPercent(undefined); setStopping(false);
     return () => {current.current = null;};
   }, [scope]);
   useEffect(() => {
@@ -41,9 +47,11 @@ export function useQueue<T>(scope: string, active = true) {
     if (current.current || !ids.length) return;
     const job = {stop:false};
     current.current = job;
+    setStopping(false);
     for (let i = 0; i < ids.length; i += size) {
       if (current.current !== job || job.stop) break;
       setProgress(i + ' / ' + ids.length + '건 완료');
+      setPercent(Math.floor(i * 100 / ids.length));
       const part = ids.slice(i, i+size);
       let results: Record<number,T> = {};
       let message = '검토 의견을 받지 못했습니다. 다시 요청해 주세요.';
@@ -57,10 +65,10 @@ export function useQueue<T>(scope: string, active = true) {
         setItems(prev => ({...prev,...update}));
       }
     }
-    if (current.current === job) {current.current = null; setProgress('');}
+    if (current.current === job) {current.current = null; setProgress(''); setPercent(undefined); setStopping(false);}
   }
   function stop() {
-    if (current.current) {current.current.stop = true; setProgress('현재 요청 후 중지합니다.');}
+    if (current.current) {current.current.stop = true; setStopping(true);}
   }
-  return {items, run, progress, stop};
+  return {items, run, progress, percent, stopping, stop};
 }

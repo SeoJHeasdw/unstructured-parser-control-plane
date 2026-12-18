@@ -209,7 +209,7 @@ describe('데이터 표준 › 함께 쓰기', () => {
     const user = userEvent.setup();
     render(<StandardsShell />);
     const menu = screen.getByRole('navigation', { name: '데이터 표준 메뉴' });
-    expect(within(menu).getAllByRole('link').map(link => link.textContent)).toEqual(['표준 사전', '업무 자료', '컬럼 설계', '승인 관리']);
+    expect(within(menu).getAllByRole('link').map(link => link.textContent)).toEqual(['표준 사전', '업무 자료', '원천 매핑 현황', '승인 관리']);
     expect(screen.queryByRole('link',{name:'용어 신청'})).toBeNull();
     expect(screen.getByRole('button',{name:'용어 신청'})).toBeTruthy();
     expect(await screen.findByRole('region', { name: '표준 용어 사전' })).toBeTruthy();
@@ -217,9 +217,10 @@ describe('데이터 표준 › 함께 쓰기', () => {
     expect(kinds.map(k => k.getAttribute('aria-label'))).toEqual(['용어','단어','도메인']);
     expect(kinds[0].getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByText('문서함')).toBeNull();
-    await user.click(within(menu).getByRole('link', {name:'컬럼 설계'}));
+    await user.click(within(menu).getByRole('link', {name:'원천 매핑 현황'}));
     const tabs=within(screen.getByRole('navigation',{name:'데이터 표준 화면'}));
-    expect(tabs.getByRole('link',{name:'원천 컬럼 검토'}).getAttribute('aria-current')).toBe('page');
+    expect(tabs.getAllByRole('link').map(link => link.textContent)).toEqual(['원천 매핑 현황','용어 등록 신청','이름 변환']);
+    expect(tabs.getByRole('link',{name:'원천 매핑 현황'}).getAttribute('aria-current')).toBe('page');
     await user.click(tabs.getByRole('link', { name: '이름 변환' }));
     expect(window.location.search).toBe('?view=naming');
     expect(await screen.findByRole('button', { name: '약어 만들기' })).toBeTruthy();
@@ -436,37 +437,33 @@ describe('거버넌스 협업', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  it('선택한 컬럼의 표본은 AI 버튼을 누를 때만 생성 모델 요청에 포함한다', async () => {
+  it('원천 매핑 현황은 사전과 근거만 보이고 생성 모델은 부르지 않는다', async () => {
     const user = userEvent.setup();
     window.history.replaceState(null,'','/?view=mapping');
     const requests: Record<string, unknown>[] = [];
-    const row = {line:1,column:'CUST_NO',name:'고객번호',abbr:'CUST_NO',basis:'단어 조합',sample:'TEST_VALUE',candidates:[]};
+    const row = {line:1,column:'CUST_NO',name:'고객번호',abbr:'CUST_NO',basis:'단어 조합',sample:'',candidates:[],area:'판매',table:'ORD',system:'SHOP'};
     vi.stubGlobal('fetch',vi.fn(async (url:string, init?:RequestInit) => {
       if (url.endsWith('/sources')) return json({sources:[{id:3,domain:'판매',format:'txt',title:'업무'}],connected:true});
-      if (url.endsWith('/columns') || url.includes('/designs/1?')) return json({
-        design:{id:1,area:'판매',total:1,revision:1}, samples:{1:'TEST_VALUE'}, counts:{ready:1},systems:{},matched:1,ready:1,
+      if (url.endsWith('/designs/master')) return json({design:1});
+      if (url.endsWith('/designs')) return json([]);
+      if (url.includes('/designs/1?')) return json({
+        design:{id:1,area:'',total:1,revision:1}, counts:{ready:1},systems:{SHOP:1},matched:1,ready:1,empty:0,
         rows:[{...row,version:1,state:'ready'}]});
       if (url.endsWith('/advice')) {
         const input = JSON.parse(String(init?.body));
         requests.push(input);
-        return json({...row,hits:[{id:1,body:'고객번호',location:'2쪽',title:'설명서'}],
-          suggestion:input.generate ? {...row,id:1,quote:'고객번호',reason:'식별자'} : null});
+        return json({...row,hits:[{id:1,body:'고객번호',location:'2쪽',title:'설명서'}],suggestion:null});
       }
       return json(state());
     }));
     render(<StandardsShell/>);
-    await user.click(await screen.findByRole('button',{name:'Excel에서 복사해 붙여 넣기'}));
-    await user.type(screen.getByLabelText('원천 목록'),'CUST_NO');
-    await user.click(screen.getByRole('button',{name:'사전으로 이름 찾기'}));
+    expect(screen.queryByRole('button',{name:/AI 제안/})).toBeNull();
     const column = await screen.findByRole('button',{name:/CUST_NO/});
     await waitFor(()=>expect(column).toHaveProperty('disabled',false));
     await user.click(column);
     await screen.findByText('설명서');
-    expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject({sample:'',generate:false});
-    await user.click(screen.getByRole('button',{name:'AI 이름 제안'}));
-    expect(await screen.findByRole('button',{name:'이 이름과 근거 선택'})).toBeTruthy();
-    expect(requests[1]).toMatchObject({sample:'TEST_VALUE',generate:true,domain:'판매'});
+    expect(requests).toEqual([expect.objectContaining({generate:false,domain:'판매'})]);
+    expect(screen.queryByRole('button',{name:'AI 이름 제안'})).toBeNull();
     window.history.replaceState(null,'','/');
   });
 });
@@ -708,12 +705,12 @@ it('같은 이름의 용어를 원천별로 펼치고 구성 단어와 정의를
   expect(screen.queryByText('SHOP.T.NM')).toBeNull();
 });
 
-it('단어 가져오기에서 제외 규칙을 알리고 선택한 검토 문구만 뺀다',async () => {
+it('단어 가져오기에서 DEL_YN 보관 규칙을 알리고 선택한 검토 문구만 뺀다',async () => {
   const user = userEvent.setup();
   memoryStorage().set('docops.standards.user','담당자');
   const cleanup = {line:3,prefix:'(검토 요청)',before:'(검토 요청) 명칭',after:'명칭'};
   const preview = {...words,headers:['삭제여부','단어','정의'],has_header:true,columns:{name:1,description:2},fields:fields.words,
-    sample:[],excluded:1,cleanups:[cleanup]};
+    sample:[],deleted:1,cleanups:[cleanup]};
   const fetcher = vi.fn(async (url:string,_init?:RequestInit) => {
     if (url.endsWith('/preview')) return json(preview);
     if (url.endsWith('/ai/status')) return json({configured:true});
@@ -724,13 +721,13 @@ it('단어 가져오기에서 제외 규칙을 알리고 선택한 검토 문구
   vi.stubGlobal('fetch',fetcher);
   render(<StandardsDictionary active onNavigate={()=>{}}/>);
   await user.click(await screen.findByRole('button',{name:'단어'}));
-  expect(screen.getByText(/A열.*삭제여부/)).toBeTruthy();
   await user.click(screen.getByRole('button',{name:'Excel 일괄 요청'}));
   const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText(/DEL_YN\(삭제여부\)이 Y인 행은 삭제 상태로 보관/)).toBeTruthy();
   await user.click(dialog.getByRole('button',{name:'Excel에서 복사해 붙여 넣기'}));
   await user.click(dialog.getByLabelText('표준 단어 사전 표'));
   await user.paste('삭제여부\t단어\t정의\nY\t고객\t제외\nN\t명\t(검토 요청) 명칭');
-  await dialog.findByText('삭제여부 Y · 1행 제외');
+  await dialog.findByText('DEL_YN Y · 1행은 삭제 상태로 보관');
   await user.click(dialog.getByRole('checkbox',{name:/3행.*규칙/}));
   await user.click(dialog.getByRole('button',{name:'검토 요청'}));
   const payload = fetcher.mock.calls.find(([url])=>url.endsWith('/proposals'))![1];
@@ -738,7 +735,7 @@ it('단어 가져오기에서 제외 규칙을 알리고 선택한 검토 문구
   expect(fetcher.mock.calls.some(([url])=>url.includes('/inspect?'))).toBe(false);
 });
 
-it('승인 대기에서 서로 다른 신청을 한 표로 비교하고 한 묶음씩 선택한다',async () => {
+it('승인 대기를 용어·단어·도메인 탭으로 나눠 보고 탭마다 신청을 검토한다',async () => {
   window.history.replaceState(null,'','/?view=candidates');
   const user = userEvent.setup();
   const batches = [{id:3,author:'정비팀',count:1,kind:'terms',label:'접수 등록'},{id:4,author:'표준팀',count:1,kind:'domains',label:'규격 정리'}];
@@ -749,23 +746,32 @@ it('승인 대기에서 서로 다른 신청을 한 표로 비교하고 한 묶�
   ];
   const api = vi.fn(async (url:string) => {
     if (url.endsWith('/batches')) return json(batches);
-    if (url.includes('/changes?')) return json({total:2,items});
+    if (url.includes('/changes?')) {
+      const kind = new URL(url,'http://x').searchParams.get('kind');
+      const shown = items.filter(item => !kind || item.kind === kind);
+      return json({total:shown.length,items:shown});
+    }
     if (url.endsWith('/review/impact')) return json({terms:[],domains:[],choices:{},version:'v'});
     return json({configured:false});
   });
   vi.stubGlobal('fetch',api);
   render(<StandardsShell/>);
   await screen.findByText('SHOP.ASSETS.EQ_NO');
-  expect(screen.getByText('연결 용어 3건')).toBeTruthy();
-  expect(screen.queryByText('장비에 부여한 일련번호')).toBeNull();
+  expect(screen.getByRole('button',{name:/용어 신청/}).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button',{name:/단어 신청/}).textContent).toContain('0');
+  expect(screen.queryByText('번호')).toBeNull();
+  const headers = screen.getAllByRole('columnheader').map(th => th.textContent?.replace(/필터.*$/, '').trim());
+  expect(headers.slice(2, 10)).toEqual(['원천 컬럼','신청 용어','근거','영문명','영문 약어','용어 설명','도메인','비교']);
+  expect(screen.getByText('EQ_NO')).toBeTruthy();
+  expect(screen.getByText('장비에 부여한 일련번호').className).toBe('std-clamp');
+  expect(screen.getByText('사전·직접 입력')).toBeTruthy();
+  expect(screen.getByText('겹치는 승인 용어 없음')).toBeTruthy();
   expect(screen.getByRole('button',{name:/AI 검토/})).toHaveProperty('disabled',true);
   expect(screen.getByText(/생성 모델 미설정/)).toBeTruthy();
-  expect(screen.queryByRole('button',{name:'묶음 전체 처리'})).toBeNull();
-  await user.click(screen.getByRole('button',{name:'설비 번호'}));
-  expect(screen.getByText('장비에 부여한 일련번호')).toBeTruthy();
-  await user.click(screen.getByLabelText('설비 번호 선택'));
-  expect(screen.getByLabelText('번호 선택')).toHaveProperty('disabled',true);
-  await user.click(screen.getByRole('button',{name:'선택 해제'}));
+  await user.click(screen.getByRole('button',{name:/도메인 신청/}));
+  expect(await screen.findByText('연결 용어 3건')).toBeTruthy();
+  expect(screen.queryByText('SHOP.ASSETS.EQ_NO')).toBeNull();
+  expect(new URL(api.mock.calls.map(([url]) => url).filter(url => url.includes('/changes?')).at(-1)!,'http://x').searchParams.get('kind')).toBe('domains');
   await user.click(screen.getByRole('button',{name:'번호 검토'}));
   expect(await screen.findByRole('dialog',{name:/번호 · 삭제 검토/})).toBeTruthy();
   window.history.replaceState(null,'','/');

@@ -96,7 +96,7 @@ it('미등록 개념은 정의를 옮기고 충돌하는 영문 약어도 보여
   expect(await screen.findByText(/같은 약어 사용 중 · 아이디/)).toBeTruthy();
   await click(u,'입력란에 넣기');
   expect((screen.getByLabelText('영문 약어') as HTMLInputElement).value).toBe('ID');
-  expect((screen.getByLabelText('영문명') as HTMLInputElement).value).toBe('Identification');
+  expect((screen.getByLabelText('영문') as HTMLInputElement).value).toBe('Identification');
   expect(writes).toHaveLength(0);
 });
 
@@ -122,49 +122,48 @@ it('선택한 후보만 다섯 건씩 나눠 의견을 붙이며 관리자의 �
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
-it('일괄 제안에서 완성된 행은 제외하고 표본 추정과 원문을 구분하며 실패한 행만 재요청한다', async () => {
+it('용어 등록 신청은 추천 전 행만 AI에 묻고 표준·비표준 후보를 나눠 보이며 고른 후보를 행에 적는다', async () => {
   const u = userEvent.setup();
-  const rows = ['X_CODE','Y_CODE','KNOWN'].map((column,i) => ({
-    line:i+1,version:1,column,name:i===2?'고객':'',abbr:i===2?'CUST':'',state:i===2?'ready':'missing',basis:'사전',candidates:[]}));
-  const generated: number[] = [];
-  let proposal=false;
+  const base = {version:1,system:'MNT',schema:'',table:'EQUIPMENT',korean:'',datatype:'',sample:'',basis:'',candidates:[],domain:'',words:'',abbr:'',name:''};
+  const candidate = (name: string, origin: string, extra = {}) => ({name,origin,definition:name+' 설명',reason:'',words:'',abbr:origin==='standard'?'EQUIP_AST_NO':'',
+    english:origin==='standard'?'Equipment Asset Number':'',unknown:origin==='standard'?[]:['장비'],domain:'번호 V25',domains:['번호 V25'],compare:[],...extra});
+  const rows = [{...base,line:1,column:'EQNO',state:'missing',proposal:null},
+    {...base,line:2,column:'MEMO_TXT',state:'missing',proposal:{standard:[],nonstandard:[],errors:{standard:'없음'},at:'',documents:[]}}];
+  const asked: number[] = [], chosen: Record<string, unknown>[] = [];
   vi.stubGlobal('fetch',vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.endsWith('/sources')) return json({sources:[],connected:true});
-    if (url.endsWith('/columns') || url.includes('/designs/1?')) return json({
-      design:{id:1,area:'',total:3,revision:1},samples:{1:'C-01',2:'C-02'},counts:{missing:2},systems:{},matched:3,ready:1,
-      rows:rows.map((row,i)=>i===0 && proposal ? {...row,state:'ai',draft:{basis:'AI 표본 추정',name:'고객번호',definition:'거래처 식별 번호'}} : row)});
-    if (url.includes('/targets?')) return json((proposal?[2]:[1,2]).map(line=>({line,version:1})));
+    if (url.endsWith('/ai/status')) return json({configured:true});
+    if (url.endsWith('/registrations/5')) return json({id:5,design:{id:7,revision:1,total:2},author:'모델링',created:'2026-12-18T00:00:00+00:00',
+      prompt:'',documents:[9],linked:[{id:9,tokens:['EQNO'],rows:1,자료:'인터뷰/정비'}],names:{9:'인터뷰/정비'},rows});
     if (url.endsWith('/suggest')) {
-      const data = JSON.parse(String(init?.body));
-      generated.push(data.line);
-      expect(data.allow_inference).toBe(true);
-      expect(data.sample).toBe('C-0'+data.line);
-      if (data.line===2) return json({detail:'설명 부족'},422);
-      proposal=true;
-      return json({revision:2});
+      asked.push(Number(url.split('/rows/')[1].split('/')[0]));
+      return json({standard:[candidate('설비 자산 번호','standard',{citation:'정비 · 1~8줄 “순서대로”',target:{source:9,passage:3,quote:'순서대로'}})],
+        nonstandard:[candidate('장비 고유 번호','nonstandard')],errors:{},at:'',documents:[9]});
     }
-    return json({});
+    if (url.endsWith('/choose')) {
+      const body = JSON.parse(String(init?.body));
+      chosen.push(body);
+      return json({...rows[0],...body,abbr:'EQUIP_AST_NO',state:'reviewed',basis:'AI 원문 인용',version:2});
+    }
+    return json({sources:[],connected:true});
   }));
-  render(<StandardsMapping active onNavigate={() => {}}/>);
-  await click(u,'Excel에서 복사해 붙여 넣기');
-  fireEvent.change(screen.getByLabelText('원천 목록'),{target:{value:'X_CODE'}});
-  await click(u,'사전으로 이름 찾기');
-  const allow=await screen.findByLabelText(/표본 추정 허용/);
-  await waitFor(()=>expect(allow).toHaveProperty('disabled',false));
-  await u.click(allow);
-  expect(generated).toEqual([]);
-  await click(u,'검색 결과 AI 제안');
-  await screen.findByText(/제안 실패 1건/);
-  expect(generated).toEqual([1,2]);
-  expect(screen.queryByText('인용 원문 열기')).toBeNull();
-  await screen.findByText('거래처 식별 번호');
-  await click(u,/X_CODE/);
-  const dialog = within(screen.getByRole('dialog'));
-  expect(dialog.getByText(/AI 표본 추정/)).toBeTruthy();
-  expect(dialog.getByRole('button',{name:'초안 적용'})).toBeTruthy();
-  await u.keyboard('{Escape}');
-  await click(u,'검색 결과 AI 제안');
-  await waitFor(() => expect(generated).toEqual([1,2,2]));
+  const {default: Register} = await import('../standards/StandardsRegister');
+  render(<Register active work={5} onNavigate={() => {}}/>);
+  await click(u,/추천 전 1행 AI 추천/);
+  await waitFor(() => expect(asked).toEqual([1]));
+  const standard = await screen.findByRole('button',{name:'설비 자산 번호'});
+  expect(screen.getByRole('button',{name:'장비 고유 번호'}).closest('.term-choice')!.className).toContain('is-inferred');
+  expect(standard.closest('td')!.className).toContain('term-col is-standard');
+  expect(screen.getByRole('button',{name:'장비 고유 번호'}).closest('td')!.className).toContain('term-col is-nonstandard');
+  expect(screen.getByRole('columnheader',{name:/AI 추천 용어/}).className).toContain('is-standard');
+  expect(screen.getByRole('columnheader',{name:/비표준 용어/}).className).toContain('is-nonstandard');
+  expect(screen.getByText('미등록 장비')).toBeTruthy();
+  await u.click(standard);
+  await waitFor(() => expect(chosen).toHaveLength(1));
+  expect(chosen[0]).toMatchObject({line:1,version:1,name:'설비 자산 번호',origin:'standard',english:'Equipment Asset Number',
+    domain:'번호 V25',target:{source:9,passage:3,quote:'순서대로'}});
+  expect(await screen.findByText('EQUIP_AST_NO')).toBeTruthy();
+  expect(screen.getByRole('button',{name:'설비 자산 번호'}).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button',{name:/1행 신청/})).toHaveProperty('disabled',false);
 });
 
 it('빈 자료실에는 예시 폴더 구성을 보여 주고, 누르면 그 구성대로 폴더와 설명을 만든다', async () => {

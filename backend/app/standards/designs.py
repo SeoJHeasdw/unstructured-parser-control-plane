@@ -1,4 +1,4 @@
-"""모델링팀의 공유 컬럼 작업표와 용어별 신청."""
+"""모델링팀의 원천 매핑 현황(원천 컬럼 한 목록)과 용어별 신청. 행은 시스템·스키마·테이블·컬럼으로 알아본다."""
 from collections import defaultdict
 import json
 import re
@@ -12,7 +12,12 @@ from app.standards.workflow import encode
 
 PAGE = 100
 EDITABLE = {"name", "abbr", "definition", "domain", "system", "table"}
-LOCKED = {"approved", "pending"}
+LOCKED = {"approved", "pending", "deleted"}
+MASTER = "원천 매핑 현황"
+STATES = {"missing": "입력 필요", "ready": "사전으로 채움", "ai": "AI 초안", "reviewed": "검토 완료", "linked": "이미 매핑됨",
+          "pending": "승인 대기", "rejected": "반려", "approved": "승인 완료", "deleted": "삭제"}
+TEMPLATE = {"add": ("원천 시스템", "원천 스키마", "원천 테이블", "원천 컬럼", "자료형", "기존 한글명", "기존 설명"),
+            "remove": ("원천 시스템", "원천 스키마", "원천 테이블", "원천 컬럼")}
 
 
 def metadata(db, design):
@@ -32,6 +37,8 @@ def origin(row):
 
 
 def state(row):
+    if row.get("deleted") == "Y":
+        return "deleted"
     if row.get("draft"):
         return "ai"
     if not row["name"] or not TERM_ABBR.fullmatch(row["abbr"]) or not row.get("table"):
@@ -74,9 +81,8 @@ class Recommendations:
         row["definition"] = (term.description if term else "") or row.get("definition", "")
 
 
-def create(store, body, rows):
-    if not rows:
-        raise HTTPException(422, "원천 컬럼이 없습니다. 열과 머리글을 확인해 주세요.")
+def prepare(store, body, rows):
+    """붙여 넣은 원천 컬럼을 사전으로 채운다(용어·약어·도메인). 표본 값은 돌려주기만 하고 저장하지 않는다."""
     lexicon = store.lexicon()
     with store.session() as db:
         rules = Recommendations(links.catalog(store, db), lexicon)
@@ -87,12 +93,21 @@ def create(store, body, rows):
             samples[row["line"]] = sample
         row["system"] = row.get("system") or body.system.strip()
         row["table"] = row.get("table") or body.table.strip()
+        if body.area:
+            row["area"] = body.area
         for key in ("definition", "domain"):
             if row.get(key):
                 row["source_" + key] = row[key]
         if body.system or body.table:
             row.update(columns.analyze(lexicon, row["column"], row["korean"], row["system"], row["table"]))
         rules.complete(row)
+    return samples
+
+
+def create(store, body, rows):
+    if not rows:
+        raise HTTPException(422, "원천 컬럼이 없습니다. 열과 머리글을 확인해 주세요.")
+    samples = prepare(store, body, rows)
     with store.session(write=True) as db:
         if body.source and not db.execute("SELECT 1 FROM sources WHERE id=? AND domain=?", (body.source, body.area)).fetchone():
             raise HTTPException(409, "업무 자료의 영역이 변경됐습니다. 자료를 다시 선택하세요.")
@@ -117,10 +132,15 @@ COLUMNS = {key: shown(key) for key in ("column", "name", "definition", "abbr", "
 COLUMNS |= {"line": "r.line", "state": "r.state", "system": "r.system", "table": "r.tbl"}
 
 
-def where(design, q="", state="", system="", table="", column_filter="", facet=""):
+def where(design, q="", state="", system="", table="", column_filter="", facet="", empty=False):
+    """삭제(DEL_YN=Y)한 행은 상태 'deleted'로 고를 때만 보인다. empty는 용어가 빈 행만."""
     criteria = column_filters.read(column_filter, COLUMNS, facet)
     criteria.pop(facet, None)
     sql, params = "r.design=?", [design]
+    if state != "deleted":
+        sql += " AND r.state!='deleted'"
+    if empty:
+        sql += " AND coalesce(json_extract(r.payload,'$.name'),'')=''"
     for field, value in (("state", state), ("system", system), ("tbl", table)):
         if value:
             sql += f" AND r.{field}=?"
@@ -147,10 +167,14 @@ def page(store, design, offset=0, limit=PAGE, facet="", value_q="", **filters):
         if facet:
             return column_filters.sql_options(db, COLUMNS[facet], f" FROM design_rows r WHERE {sql}", params, value_q)
         counts = dict(db.execute("SELECT state,count(*) FROM design_rows WHERE design=? GROUP BY state", (design,)))
-        systems = dict(db.execute("SELECT system,count(*) FROM design_rows WHERE design=? AND system!='' GROUP BY system", (design,)))
+        systems = dict(db.execute("""SELECT system,count(*) FROM design_rows WHERE design=? AND system!='' AND state!='deleted'
+                                     GROUP BY system""", (design,)))
+        system = filters.get("system") or ""
+        empty = db.execute("""SELECT count(*) FROM design_rows WHERE design=? AND state!='deleted' AND (?='' OR system=?)
+                              AND coalesce(json_extract(payload,'$.name'),'')=''""", (design, system, system)).fetchone()[0]
         matched, ready = db.execute("SELECT count(*),sum(r.state IN ('ready','reviewed')) FROM design_rows r WHERE " + sql, params).fetchone()
         rows = db.execute(SELECT + sql + " ORDER BY r.line LIMIT ? OFFSET ?", (*params, limit, offset))
-        return {"design": info, "matched": matched, "ready": ready or 0, "counts": counts, "systems": systems,
+        return {"design": info, "matched": matched, "ready": ready or 0, "counts": counts, "systems": systems, "empty": empty,
                 "rows": [unpack(item) for item in rows]}
 
 
@@ -262,12 +286,10 @@ def export_rows(store, design):
     with store.session() as db:
         info = metadata(db, design)
         rows = [unpack(r) for r in db.execute(SELECT + "r.design=? ORDER BY r.line", (design,))]
-    labels = {"missing": "보완 필요", "ready": "사전 추천", "linked": "기존 매핑", "ai": "AI 초안", "pending": "승인 대기",
-              "reviewed": "검토 완료", "approved": "승인 완료", "rejected": "반려"}
-    return info["label"], [("컬럼 설계", ["행", "업무 영역", "원천 시스템", "원천 스키마", "원천 테이블", "원천 컬럼",
+    return info["label"], [("원천 매핑 현황", ["행", "업무 영역", "원천 시스템", "원천 스키마", "원천 테이블", "원천 컬럼",
                        "자료형", "기존 한글명", "용어", "용어 설명", "영문 컬럼명", "도메인", "단어 조합", "산출 기준", "업무 근거", "신청 번호", "처리 의견", "상태", "미적용 AI 용어", "미적용 AI 설명", "AI 근거"],
         [[r["line"], info["area"], *[r.get(k, "") for k in ("system", "schema", "table", "column", "datatype", "korean",
-            "name", "definition", "abbr", "domain", "words", "basis", "citation", "batch", "note")], labels[r["state"]],
+            "name", "definition", "abbr", "domain", "words", "basis", "citation", "batch", "note")], STATES[r["state"]],
           *[r.get("draft", {}).get(k, "") for k in ("name", "definition")],
           r.get("draft", {}).get("citation") or r.get("draft", {}).get("basis", "")] for r in rows])]
 
@@ -327,7 +349,7 @@ def grouped_changes(rows, current, book):
             after.update(abbr=row["abbr"], description=row["definition"] or after.get("description", ""),
                          domain=row["domain"] or after.get("domain", ""), words=row["words"] or after.get("words", ""))
             if not prior:
-                after["english"] = links.computed(book.words, book.parts(after), "english")
+                after["english"] = row.get("english") or links.computed(book.words, book.parts(after), "english")
             grouped[group] = (prior, after, {name_key(source_path(s)): s for s in after.get("sources", [])}, [], set())
         _, after, sources, lines, notes = grouped[group]
         if row["abbr"] != after["abbr"] or (key[2] and key[2] != name_key(after["domain"])) or (
@@ -352,3 +374,143 @@ def grouped_changes(rows, current, book):
         changes.append(("edit" if prior else "add", after["name"], prior, after, checks + sorted(notes)))
         groups.append(lines)
     return changes, groups
+
+
+def origin_key(row):
+    return tuple(name_key(row.get(key, "")) for key in ("system", "schema", "table", "column"))
+
+
+def master(store):
+    """원천 매핑 현황으로 쓰는 하나의 목록. 처음 열 때 만들고, 그전에 만든 작업표의 행을 모은다(같은 원천은 나중 작업표의 행)."""
+    with store.session(write=True) as db:
+        row = db.execute("SELECT design FROM mapping_master WHERE id=1").fetchone()
+        if row:
+            return row[0]
+        design = db.execute("INSERT INTO designs(label,area,source,created,total) VALUES(?,?,?,?,0)",
+                            (MASTER, "", None, workflow.now())).lastrowid
+        merged = {}
+        for item in db.execute("""SELECT r.*,d.area FROM design_rows r JOIN designs d ON d.id=r.design
+                                  WHERE r.design!=? ORDER BY r.design,r.line""", (design,)):
+            payload = json.loads(item["payload"])
+            payload.setdefault("area", item["area"] or "")
+            merged[origin_key(payload)] = (payload, item["search"], item["system"], item["tbl"], item["state"], item["change_id"])
+        for line, (payload, search, system, tbl, current, change) in enumerate(merged.values(), 1):
+            payload["line"] = line
+            db.execute("""INSERT INTO design_rows(design,line,payload,search,system,tbl,state,change_id)
+                          VALUES(?,?,?,?,?,?,?,?)""", (design, line, encode(payload), search, system, tbl, current, change))
+        db.execute("UPDATE designs SET total=? WHERE id=?", (len(merged), design))
+        db.execute("INSERT INTO mapping_master VALUES(1,?)", (design,))
+        return design
+
+
+def add_rows(store, design, body, rows, apply):
+    """원천 컬럼을 더한다. 이미 있는 원천은 그대로 두고, 삭제한 원천은 되살리지 않고 따로 센다(관리자 복원)."""
+    samples = prepare(store, body, rows)
+    with store.session(write=True) as db:
+        metadata(db, design)
+        existing = {}
+        for item in db.execute("SELECT line,payload,state FROM design_rows WHERE design=?", (design,)):
+            existing[origin_key(json.loads(item["payload"]))] = (item["line"], item["state"])
+        added, same, deleted, invalid, seen = [], [], [], [], set()
+        for row in rows:
+            key = origin_key(row)
+            if not row.get("table") or not row.get("column"):
+                invalid.append(row["line"])
+            elif key in seen:
+                same.append(row["line"])
+            elif key in existing:
+                (deleted if existing[key][1] == "deleted" else same).append(row["line"])
+            else:
+                added.append(row)
+            seen.add(key)
+        result = {"added": len(added), "same": len(same), "deleted": len(deleted), "invalid": invalid[:50],
+                  "invalid_count": len(invalid), "sample": [{k: r.get(k, "") for k in ("line", "system", "schema", "table", "column", "name", "abbr")}
+                                                            for r in added[:20]]}
+        if not apply:
+            return result
+        if not added:
+            raise HTTPException(422, "더할 새 원천 컬럼이 없습니다.")
+        start = db.execute("SELECT coalesce(max(line),0) FROM design_rows WHERE design=?", (design,)).fetchone()[0]
+        lines = {}
+        for offset, row in enumerate(added, 1):
+            lines[row["line"]] = row["line"] = start + offset
+        db.executemany("INSERT INTO design_rows(design,line,payload,search,system,tbl,state) VALUES(?,?,?,?,?,?,?)",
+                       ((design, r["line"], *fields(r)) for r in added))
+        db.execute("UPDATE designs SET total=(SELECT count(*) FROM design_rows WHERE design=?) WHERE id=?", (design, design))
+        bump(db, design)
+        return {**result, "samples": {lines[k]: v for k, v in samples.items() if k in lines}}
+
+
+def remove_listed(store, design, rows, author, apply):
+    """Excel·붙여넣기로 받은 원천 목록과 같은 행을 DEL_YN=Y로 남긴다. apply가 거짓이면 찾은 행 수만 센다."""
+    wanted = {origin_key(row) for row in rows if row.get("table") and row.get("column")}
+    with store.session(write=True) as db:
+        metadata(db, design)
+        found, pending = [], []
+        for item in db.execute("SELECT line,payload,state,change_id FROM design_rows WHERE design=? AND state!='deleted'", (design,)):
+            payload = json.loads(item["payload"])
+            if origin_key(payload) in wanted:
+                (pending if item["state"] == "pending" else found).append((payload, item["state"], item["change_id"]))
+        result = {"found": len(found), "pending": len(pending), "missing": len(wanted) - len(found) - len(pending),
+                  "invalid_count": len(rows) - len(wanted)}
+        if not apply:
+            return result
+        if not found:
+            raise HTTPException(422, "지울 원천 컬럼을 찾지 못했습니다.")
+        for payload, current, change in found:
+            payload.update(deleted="Y", deleted_by=author.strip(), deleted_at=workflow.now(), prior={"state": current, "change": change})
+            save(db, design, payload)
+        bump(db, design)
+        return result
+
+
+def matched_rows(db, design, body):
+    if bool(body.lines) == (body.filters is not None):
+        raise HTTPException(422, "행 또는 필터 중 하나를 지정하세요.")
+    if body.lines:
+        sql = "r.design=? AND r.line IN (" + ",".join("?" for _ in body.lines) + ")"
+        params = [design, *body.lines]
+    else:
+        sql, params = where(design, **body.filters.model_dump())
+    return db.execute("SELECT r.line,r.payload,r.state,r.change_id FROM design_rows r WHERE " + sql + " ORDER BY r.line", params).fetchall()
+
+
+def remove(store, design, body):
+    """원천 행을 DEL_YN=Y로 남긴다. 승인 대기 중인 행은 신청이 끝난 뒤 지운다."""
+    with store.session(write=True) as db:
+        info = metadata(db, design)
+        if body.revision != info["revision"]:
+            raise HTTPException(409, "다른 사람이 목록을 변경했습니다. 최신 값을 확인하고 다시 지우세요.")
+        rows = matched_rows(db, design, body)
+        if not rows or len(rows) != (len(body.lines) or body.count):
+            raise HTTPException(409, "지울 행이 달라졌습니다. 목록을 새로 읽어 주세요.")
+        if any(r["state"] == "pending" for r in rows):
+            raise HTTPException(409, "승인 대기 중인 행은 지울 수 없습니다. 처리 결과를 받은 뒤 지우세요.")
+        for item in rows:
+            if item["state"] != "deleted":
+                payload = json.loads(item["payload"])
+                payload.update(deleted="Y", deleted_by=body.author.strip(), deleted_at=workflow.now(),
+                               prior={"state": item["state"], "change": item["change_id"]})
+                save(db, design, payload)
+        bump(db, design)
+        return {"count": len(rows)}
+
+
+def restore(store, design, lines):
+    with store.session(write=True) as db:
+        metadata(db, design)
+        sql = "design=? AND line IN (" + ",".join("?" for _ in lines) + ") AND state='deleted'"
+        rows = db.execute("SELECT payload FROM design_rows WHERE " + sql, (design, *lines)).fetchall()
+        if len(rows) != len(set(lines)):
+            raise HTTPException(409, "삭제된 행이 아닙니다. 목록을 새로 읽어 주세요.")
+        for item in rows:
+            payload = json.loads(item["payload"])
+            prior = payload.pop("prior", None) or {}
+            for key in ("deleted", "deleted_by", "deleted_at"):
+                payload.pop(key, None)
+            save(db, design, payload)
+            if prior.get("state") in ("approved", "rejected"):
+                db.execute("UPDATE design_rows SET state=?,change_id=? WHERE design=? AND line=?",
+                           (prior["state"], prior["change"], design, payload["line"]))
+        bump(db, design)
+        return {"count": len(rows)}

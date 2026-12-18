@@ -7,7 +7,7 @@ import type { Entry, Kind } from './api';
 import { kinds } from './governance';
 import type { Receipt } from './governance';
 
-type Column = {key:keyof Entry; label:string; code?:boolean};
+type Column = {key:keyof Entry; label:string; code?:boolean; derived?:boolean};
 type Pending = {entry:Entry; values:Record<string,string>};
 type Draft = {base:string; rows:Record<number,Pending>};
 export function cell(entry:Entry,key:keyof Entry) {
@@ -53,7 +53,7 @@ type Edits=ReturnType<typeof useCellEdits>;
 export function DictionaryCell({entry,column,children,edits}:{entry:Entry; column:Column;children:ReactNode; edits?:Edits}) {
   const key=column.key;
   const version=edits?.version;
-  const editable=!!version && !edits?.stale && key!=='id';
+  const editable=!!version && !edits?.stale && key!=='id' && !column.derived && entry.deleted!=='Y';
   const current=edits?.stale ? undefined : edits?.draft?.rows[entry.line]?.values[key];
   const [input,setInput]=useState<{value:string;base:string}>();
   const ref=useRef<HTMLTableCellElement>(null);
@@ -71,7 +71,7 @@ export function DictionaryCell({entry,column,children,edits}:{entry:Entry; colum
   }
   const label=entry.line+'행 '+column.label;
   return <td ref={ref} tabIndex={editable?0:undefined} aria-label={editable?label:undefined}
-    className={[(key==='description'?'std-wrap':''),editable?'dict-writable':'',current!==undefined?'dict-modified':'',input?'dict-editing':''].join(' ')}
+    className={[(key==='description'?'std-desc':''),editable?'dict-writable':'',current!==undefined?'dict-modified':'',input?'dict-editing':''].join(' ')}
     title={editable ? current!==undefined ? '승인본 · '+(cell(entry,key)||'빈칸') : '두 번 클릭 또는 F2로 수정' : undefined}
     onDoubleClick={begin} onKeyDown={event=>{
       if (!editable || input || event.target!==event.currentTarget) return;

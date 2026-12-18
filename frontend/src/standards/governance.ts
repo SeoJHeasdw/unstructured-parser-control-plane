@@ -5,16 +5,17 @@ import type { PageFind } from '../api/live';
 import type { Worksheet } from '../compare/SourceViewer';
 import type { FindQuery } from '../compare/textSearch';
 
-export type Action = 'add' | 'edit' | 'delete';
-export const actions = { add: '추가', edit: '수정', delete: '삭제' };
+export type Action = 'add' | 'edit' | 'delete' | 'restore';
+export const actions = { add: '추가', edit: '수정', delete: '삭제', restore: '복원' };
 export const kinds = { words: '단어', terms: '용어', domains: '도메인' };
 export type Receipt = { batch: number; count: number; counts: Partial<Record<Action, number>> };
-type Proposal = PasteRequest & { base: string | null; saved_by: string; label: string; mode: Action | 'merge' | 'replace'; original?: string; original_line?: number; prefixes?: Record<number,string> };
+type Proposal = PasteRequest & { base: string | null; saved_by: string; label: string; mode: Exclude<Action,'restore'> | 'merge' | 'replace'; original?: string; original_line?: number; prefixes?: Record<number,string> };
 export const propose = (kind: Kind, request: Proposal) => send<Receipt>('/api/standards/dictionary/' + kind + '/proposals', json('POST', request));
 type RequestInfo = { kind: Kind; author: string; label: string; submitted: string };
 export type Batch = RequestInfo & { id: number; count: number; additions: number; edits: number; deletions: number; warnings: number };
 export type Change = RequestInfo & {
   id: number; batch: number; linked_terms?: number; action: Action; name: string; before: Entry | null; after: Entry | null; warnings: string[];
+  compare?: {relation: string; name: string; abbr: string; domain: string; id: string; sources: number; line: number}[];
   status: 'pending' | 'approved' | 'rejected'; reviewer: string; decided: string; note: string; fingerprint: string | null;
 };
 export type ImpactRow = {before: Entry; after: Entry; group: string};

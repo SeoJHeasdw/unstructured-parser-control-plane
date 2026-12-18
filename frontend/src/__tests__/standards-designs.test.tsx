@@ -59,24 +59,70 @@ it('Excel 2행을 한 번에 붙이고 페이지 경계를 넘으면 일부만 �
   expect(save).toHaveBeenCalledTimes(1);
 });
 
-it('다른 PC에서 만든 작업표를 열어 선택한 행만 용어 신청한다',async()=>{
-  const user=userEvent.setup(), design={id:7,area:'',label:'테스트 원천',revision:3,total:30050,created:'2026-12-15'};
-  const sent:unknown[]=[];
+it('원천 매핑 현황 한 목록을 열어 선택한 행만 용어 신청하고, 빈 행은 용어 등록 신청으로 넘긴다',async()=>{
+  const user=userEvent.setup(), design={id:7,area:'',label:'원천 매핑 현황',revision:3,total:30050,created:'2026-12-15'};
+  const sent:unknown[]=[], handed:unknown[]=[], navigate=vi.fn();
   vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/designs/master'))return json({design:7});
     if(url.endsWith('/designs'))return json([design]);
-    if(url.includes('/designs/7?')) return json({design,matched:30050,ready:2000,systems:{SHOP:2000},counts:{ready:2000},rows});
+    if(url.includes('/designs/7?')) return json({design,matched:30050,ready:2000,empty:12,systems:{SHOP:2000,ERP:5},counts:{ready:2000},rows});
     if(url.endsWith('/requests')) {sent.push(JSON.parse(String(init?.body)));return json({batch:13,count:1});}
+    if(url.endsWith('/registrations')) {handed.push(JSON.parse(String(init?.body)));return json({id:5,count:2,skipped:0});}
     return json({});
   }));
-  render(<StandardsMapping active onNavigate={vi.fn()}/>);
-  await user.click(await screen.findByRole('button',{name:/테스트 원천/}));
+  render(<StandardsMapping active onNavigate={navigate}/>);
+  const system=await screen.findByRole('combobox',{name:'원천 시스템 필터'});
+  expect(within(system).getAllByRole('option').map(o=>o.textContent)).toEqual(['전체 시스템 · 2,005','ERP · 5','SHOP · 2,000']);
+  expect(screen.getByLabelText(/용어가 빈 행만/).closest('label')!.textContent).toContain('12');
   await user.click(await screen.findByLabelText('2행 선택'));
   await user.click(screen.getByRole('button',{name:'선택 1건 용어 신청'}));
-  const dialog=within(screen.getByRole('dialog'));
+  let dialog=within(screen.getByRole('dialog'));
+  await user.clear(dialog.getByLabelText('요청자'));
   await user.type(dialog.getByLabelText('요청자'),'모델링');
   await user.click(dialog.getByRole('button',{name:'1행 신청하기'}));
   expect(sent).toEqual([{author:'모델링',note:'',revision:3,lines:[2]}]);
   expect((await screen.findByText('신청 #13 보기')).getAttribute('href')).toContain('view=candidates&batch=13');
+  await user.click(screen.getByLabelText(/용어가 빈 행만/));
+  await waitFor(()=>expect(screen.getByRole('button',{name:/검색 결과 앞 100행 용어 등록 신청으로/})).toHaveProperty('disabled',false));
+  await user.click(screen.getByRole('button',{name:/검색 결과 앞 100행 용어 등록 신청으로/}));
+  dialog=within(screen.getByRole('dialog'));
+  expect(dialog.getByText(/앞에서부터 100행만 넘깁니다/)).toBeTruthy();
+  await user.click(dialog.getByRole('button',{name:'100행 넘기기'}));
+  expect(handed).toEqual([{author:'모델링',filters:{q:'',state:'',system:'',column_filter:'',empty:true}}]);
+  expect(navigate).toHaveBeenCalledWith({page:'register',work:5});
+});
+
+it('목록에서 고른 행은 DEL_YN으로 지우고 삭제 상태에서 관리자 키로 복원한다',async()=>{
+  const user=userEvent.setup(), design={id:7,area:'',label:'원천 매핑 현황',revision:3,total:2,created:''};
+  const calls:[string,RequestInit|undefined][]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    calls.push([url,init]);
+    if(url.endsWith('/designs/master'))return json({design:7});
+    if(url.endsWith('/designs'))return json([design]);
+    if(url.includes('/designs/7?')) {
+      const deleted=new URL(url,'http://x').searchParams.get('state')==='deleted';
+      return json({design,matched:deleted?1:2,ready:0,systems:{},counts:{ready:2,deleted:1},rows:deleted?[{...rows[0],state:'deleted'}]:rows});
+    }
+    if(url.endsWith('/remove')) return json({count:1});
+    if(url.endsWith('/restore')) return json({count:1});
+    return json({});
+  }));
+  render(<StandardsMapping active onNavigate={vi.fn()}/>);
+  await user.click(await screen.findByLabelText('2행 선택'));
+  await user.click(screen.getByRole('button',{name:'선택 1행 삭제'}));
+  let dialog=within(screen.getByRole('dialog'));
+  await user.clear(dialog.getByLabelText('요청자'));
+  await user.type(dialog.getByLabelText('요청자'),'모델링');
+  await user.click(dialog.getByRole('button',{name:'1행 삭제'}));
+  expect(JSON.parse(String(calls.find(([url])=>url.endsWith('/remove'))![1]!.body))).toEqual({revision:3,author:'모델링',lines:[2]});
+  await user.selectOptions(screen.getByRole('combobox',{name:'처리 상태'}),'deleted');
+  await user.click(await screen.findByLabelText('2행 선택'));
+  await user.click(screen.getByRole('button',{name:'선택 1행 복원'}));
+  dialog=within(screen.getByRole('dialog'));
+  await user.type(dialog.getByLabelText('관리자 키'),'secret');
+  await user.click(dialog.getByRole('button',{name:'1행 복원'}));
+  const [,init]=calls.find(([url])=>url.endsWith('/restore'))!;
+  expect((init!.headers as Record<string,string>)['X-Standards-Key']).toBe('secret');
 });
 
 it('큰 파일도 바이트 본문으로 전송하며 실제 전송률과 서버 처리 단계를 표시한다',async()=>{
@@ -105,15 +151,30 @@ it('큰 파일도 바이트 본문으로 전송하며 실제 전송률과 서버
   await waitFor(()=>expect(progress).toHaveBeenCalledWith({stage:expect.stringContaining('전송 100%')}));
 });
 
-it('가져오기 형식에 따라 예시만 바꾸고 작업표나 모델 요청은 만들지 않는다',async()=>{
-  const u=userEvent.setup(),fetch=vi.fn(async(url:string)=>url.endsWith('/designs')?json([]):json({sources:[],connected:true}));
+it('빈 원천 매핑 현황도 목록 화면이고, 행 추가 창에서 고정 열 양식을 받아 넣기 전에 새 행·이미 있는 행 수를 센다',async()=>{
+  const u=userEvent.setup(), design={id:7,area:'',label:'원천 매핑 현황',revision:1,total:0,created:''};
+  const fetch=vi.fn(async(url:string)=>url.endsWith('/designs/master')?json({design:7}):url.endsWith('/designs')?json([design]):
+    url.includes('/designs/7?')?json({design,matched:0,ready:0,systems:{},counts:{},rows:[]}):
+    url.endsWith('/rows')?json({added:2,same:1,deleted:1,invalid:[],invalid_count:0,sample:[]}):
+    url.includes('/columns/shape')?json({headers:['시스템','테이블','컬럼'],has_header:true,columns:{system:0,table:1,column:2},fields:[]}):
+    json({sources:[],connected:true}));
   vi.stubGlobal('fetch',fetch);
   render(<StandardsMapping active onNavigate={vi.fn()}/>);
-  expect(screen.getByText('컬럼 목록 · 입력 형식 예시')).toBeTruthy();
-  expect(screen.getByText('고객 번호')).toBeTruthy();
-  await u.click(screen.getByText('조회 결과 행'));
-  expect(screen.getByText('조회 결과 행 · 입력 형식 예시')).toBeTruthy();
-  expect(screen.getByText('C028')).toBeTruthy();
-  expect(screen.getByRole('button',{name:'사전으로 이름 찾기'})).toHaveProperty('disabled',true);
-  expect(fetch.mock.calls.some(([url])=>url.includes('/columns')||url.includes('/suggest'))).toBe(false);
+  expect(await screen.findByRole('heading',{name:'원천 컬럼이 아직 없습니다'})).toBeTruthy();
+  expect(screen.queryByText('컬럼 목록 · 입력 형식 예시')).toBeNull();
+  expect(screen.getByRole('link',{name:'추가 양식 내려받기'}).getAttribute('href')).toContain('/designs/template?mode=add');
+  await u.click(screen.getAllByRole('button',{name:'행 추가'})[0]);
+  const dialog = within(await screen.findByRole('dialog',{name:'원천 컬럼 더하기'}));
+  expect(dialog.getByText(/고정 열 · 원천 시스템 · 원천 스키마 · 원천 테이블 · 원천 컬럼 · 자료형 · 기존 한글명 · 기존 설명/)).toBeTruthy();
+  expect(dialog.getByText('컬럼 목록 · 입력 형식 예시')).toBeTruthy();
+  await u.click(dialog.getByText('조회 결과 행'));
+  expect(dialog.getByText('조회 결과 행 · 입력 형식 예시')).toBeTruthy();
+  await u.click(dialog.getByText('컬럼 목록'));
+  expect(dialog.getByRole('button',{name:/0행 더하기/})).toHaveProperty('disabled',true);
+  await u.click(dialog.getByRole('button',{name:'Excel에서 복사해 붙여 넣기'}));
+  fireEvent.change(dialog.getByLabelText('원천 목록'),{target:{value:'시스템\t테이블\t컬럼\nSHOP\tORD\tA\nSHOP\tORD\tB'}});
+  expect(await dialog.findByText(/이미 있음 1행/)).toBeTruthy();
+  expect(dialog.getByText(/삭제된 원천 1행/)).toBeTruthy();
+  expect(dialog.getByRole('button',{name:/2행 더하기/})).toHaveProperty('disabled',false);
+  expect(fetch.mock.calls.some(([url])=>url.includes('apply=true')||url.includes('/suggest'))).toBe(false);
 });

@@ -14,9 +14,9 @@ FIELDS = (
     Field("schema", "스키마", ("원천스키마", "스키마", "schema", "owner")),
     Field("datatype", "자료형", ("원천데이터타입", "원천칼럼데이터타입", "데이터타입", "자료형", "datatype", "type")),
     Field("sample", "표본 값", ("표본값", "예시값", "샘플", "sample", "samples", "값예시")),
-    Field("definition", "기존 설명", ("기존칼럼설명", "컬럼설명", "칼럼설명", "용어설명", "설명", "comments", "description")),
+    Field("definition", "기존 설명", ("기존칼럼설명", "기존설명", "컬럼설명", "칼럼설명", "용어설명", "설명", "comments", "description")),
     Field("domain", "도메인", ("표준도메인", "도메인명", "도메인")),
-    Field("korean", "기존 한글명", ("기존칼럼명(한글)", "한글명", "논리명", "한글컬럼명")),
+    Field("korean", "기존 한글명", ("기존칼럼명(한글)", "기존한글명", "한글명", "논리명", "한글컬럼명")),
 )
 
 

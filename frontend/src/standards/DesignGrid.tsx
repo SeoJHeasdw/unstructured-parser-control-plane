@@ -5,7 +5,7 @@ import { send } from './api';
 import { previewRows } from './shared';
 import ColumnFilter from './ColumnFilter';
 import type { FilterSource } from './columnFilters';
-import { canSubmit, locked, states } from './designs';
+import { locked, stateHelp, states } from './designs';
 import type { Row, Edit } from './designs';
 
 const fields = ['name','definition','abbr','domain','system','table'] as const;
@@ -23,7 +23,7 @@ export default function DesignGrid({rows,selected,disabled,select,detail,editing
   const [cell,setCell] = useState<Cell>();
   const [focus,setFocus] = useState([0,0]);
   const [domains,setDomains]=useState<string[]>([]);
-  const available = rows.filter(r => canSubmit(r) || r.state === 'ai');
+  const available = rows.filter(r => r.state !== 'pending');
   const onPage = available.map(r => r.line);
   function move(i:number,j:number) {
     const to = grid.current?.querySelector<HTMLElement>('[data-cell="'+i+'-'+j+'"]');
@@ -86,13 +86,13 @@ export default function DesignGrid({rows,selected,disabled,select,detail,editing
       <tbody>{rows.map((row,i)=>{
         const chosen=selected.includes(row.line), draft=row.draft;
         return <tr key={row.line} className={chosen?'marked':''}>
-          <td><input type="checkbox" aria-label={row.line+'행 선택'} disabled={disabled || !!cell || (!canSubmit(row) && !draft)} checked={chosen}
+          <td><input type="checkbox" aria-label={row.line+'행 선택'} disabled={disabled || !!cell || row.state === 'pending'} checked={chosen}
             onChange={()=>select(chosen ? selected.filter(id=>id!==row.line) : [...selected,row.line])}/></td>
           <td>{row.line}</td>
           <td><button className="design-origin" onClick={()=>detail(row)} disabled={!!cell || disabled} title="컬럼과 업무 근거 보기">
             <BookOpen size={14}/><span><b>{row.column}</b><small>{[row.system,row.table].filter(Boolean).join('.') || '테이블 미지정'}</small></span></button></td>
           <td><button className={'design-state is-'+row.state} disabled={!!cell || disabled} onClick={()=>detail(row)}
-            title={row.note || (row.state==='missing'?'용어·약어·원천 테이블을 확인하세요.':'상세 보기')}>
+            data-tip={row.note ? '처리 의견: '+row.note : stateHelp[row.state]}>
             {draft && <Sparkles size={12}/>}{draft?.basis.includes('추정')?'AI 추정':states[row.state]}{row.batch && ' #'+row.batch}</button></td>
           {fields.map((key,j)=>{
             const active = cell?.line===row.line && cell.col===j;

@@ -1,0 +1,273 @@
+"""용어 등록 신청: 원천 매핑 현황에서 넘긴 행(한 번에 100행까지)에 생성 모델이 용어 후보를 낸다.
+
+표준 추천은 고른 업무 자료와 담당자 지시를 근거로 원문을 인용한 후보만 받는다. 비표준 추천은 자료와 지시 없이 컬럼 정보만으로
+모델이 추정한 후보다. 두 경우 모두 영문명·영문 약어·도메인·비교는 사전으로 계산한다.
+"""
+from collections import defaultdict
+import json
+import re
+
+from fastapi import HTTPException
+
+from app.standards import assist, designs, library, links, naming
+from app.standards.dictionary import domain_label, name_key
+from app.standards.workflow import encode, now
+
+LIMIT = 100
+CHOICES = 5
+DOCUMENTS = 60
+OPEN = ("missing", "ready", "reviewed", "linked", "ai", "rejected")
+NAME = re.compile(r"[가-힣A-Za-z0-9 ]{1,80}")
+
+STANDARD = """원천 컬럼에 붙일 표준 용어 후보를 낸다. 후보 수는 근거가 뒷받침하는 만큼 1~5개로 정하고, 확실하면 적게 낸다.
+용어는 한글 명사구이며 승인된 단어를 우선 쓰고 마지막 단어는 번호·코드·명·일자·일시·금액·수량 같은 분류어로 둔다.
+후보마다 업무 의미를 한 문장으로 설명하고, 근거의 id와 그 근거에서 연속된 원문 3~160자를 그대로 인용한다.
+인용할 근거가 없으면 terms를 빈 배열로 둔다. 다음 형식으로만 답한다.
+{"terms":[{"name":"용어","definition":"설명","id":근거번호,"quote":"원문","reason":"고른 이유"}]}"""
+
+NONSTANDARD = """사내 표준 사전과 업무 자료 없이, 주어진 컬럼 정보와 일반 지식만으로 이 컬럼이 무엇을 담는지 추정해 한글 용어 후보를 낸다.
+담당자가 놓친 맥락을 찾으려는 것이다. 후보 수는 추정이 서는 만큼 1~5개로 정하고, 확실하면 적게 낸다.
+후보마다 뜻을 한 문장으로 설명하고 추정의 단서를 reason에 적는다. 단서가 없으면 terms를 빈 배열로 둔다. 다음 형식으로만 답한다.
+{"terms":[{"name":"용어","definition":"설명","reason":"추정 단서"}]}"""
+
+
+def _row(db, design, line):
+    item = db.execute(designs.SELECT + "r.design=? AND r.line=?", (design, line)).fetchone()
+    if not item:
+        raise HTTPException(404, f"{line}행을 찾지 못했습니다.")
+    return designs.unpack(item)
+
+
+def _work(db, rid):
+    item = db.execute("SELECT * FROM registrations WHERE id=?", (rid,)).fetchone()
+    if not item:
+        raise HTTPException(404, "용어 등록 신청을 찾지 못했습니다.")
+    return dict(item)
+
+
+def start(store, design, body):
+    """넘길 행을 고정한다. 필터로 넘기면 앞에서부터 100행, 직접 고른 행은 100행을 넘을 수 없다."""
+    if not body.author.strip():
+        raise HTTPException(422, "요청자 이름을 입력해 주세요.")
+    if len(body.lines) > LIMIT:
+        raise HTTPException(422, f"용어 등록 신청은 한 번에 {LIMIT}행까지입니다.")
+    if bool(body.lines) == (body.filters is not None):
+        raise HTTPException(422, "행 또는 필터 중 하나를 지정하세요.")
+    with store.session(write=True) as db:
+        designs.metadata(db, design)
+        if body.lines:
+            sql, params = "r.design=? AND r.line IN (" + ",".join("?" * len(body.lines)) + ")", [design, *body.lines]
+        else:
+            sql, params = designs.where(design, **body.filters.model_dump())
+        sql += " AND r.state IN (" + ",".join("?" * len(OPEN)) + ")"
+        total = db.execute("SELECT count(*) FROM design_rows r WHERE " + sql, (*params, *OPEN)).fetchone()[0]
+        lines = [r[0] for r in db.execute("SELECT r.line FROM design_rows r WHERE " + sql + " ORDER BY r.line LIMIT ?",
+                                          (*params, *OPEN, LIMIT))]
+        if not lines:
+            raise HTTPException(422, "넘길 행이 없습니다. 승인 대기·승인 완료·삭제 행은 넘기지 않습니다.")
+        rid = db.execute("INSERT INTO registrations(design,author,created,lines) VALUES(?,?,?,?)",
+                         (design, body.author.strip(), now(), json.dumps(lines))).lastrowid
+        return {"id": rid, "count": len(lines), "skipped": total - len(lines)}
+
+
+def recent(store, design, limit=20):
+    with store.session() as db:
+        rows = db.execute("SELECT id,author,created,lines FROM registrations WHERE design=? ORDER BY id DESC LIMIT ?", (design, limit))
+        return [{"id": r["id"], "author": r["author"], "created": r["created"], "count": len(json.loads(r["lines"]))} for r in rows]
+
+
+def linked_documents(db, rows):
+    """행의 테이블·컬럼 식별자가 나오는 업무 자료. 자료마다 몇 행과 이어지는지 센다."""
+    tokens = defaultdict(set)
+    for row in rows:
+        for value in (row.get("column", ""), row.get("table", "")):
+            token = value.strip().upper()
+            if len(token) >= 4:
+                tokens[token].add(row["line"])
+    if not tokens:
+        return []
+    marks = ",".join("?" * len(tokens))
+    found = defaultdict(lambda: (set(), set()))
+    for item in db.execute(f"""SELECT k.source,k.token FROM source_keys k JOIN source_files f ON f.source=k.source
+                               WHERE k.token IN ({marks})""", list(tokens)):
+        names, lines = found[item["source"]]
+        names.add(item["token"])
+        lines.update(tokens[item["token"]])
+    ranked = sorted(found.items(), key=lambda kv: (-len(kv[1][1]), kv[0]))[:DOCUMENTS]
+    return [{"id": source, "tokens": sorted(names)[:6], "rows": len(lines)} for source, (names, lines) in ranked]
+
+
+def view(store, rid):
+    with store.session() as db:
+        work = _work(db, rid)
+        lines = json.loads(work["lines"])
+        rows = [_row(db, work["design"], line) for line in lines]
+        stored = {r["line"]: json.loads(r["payload"]) for r in
+                  db.execute("SELECT line,payload FROM registration_rows WHERE registration=?", (rid,))}
+        linked = linked_documents(db, rows)
+        info = designs.metadata(db, work["design"])
+    chosen = json.loads(work["documents"]) if work["documents"] is not None else [d["id"] for d in linked]
+    names = library.places(store, [d["id"] for d in linked] + chosen)
+    return {"id": rid, "design": info, "author": work["author"], "created": work["created"], "prompt": work["prompt"],
+            "documents": chosen, "linked": [{**d, **names.get(d["id"], {})} for d in linked],
+            "names": {str(k): v.get("자료", "") for k, v in names.items()},
+            "rows": [{**row, "proposal": stored.get(row["line"])} for row in rows]}
+
+
+def configure(store, rid, body):
+    with store.session(write=True) as db:
+        _work(db, rid)
+        known = {r[0] for r in db.execute("SELECT source FROM source_files")}
+        if not set(body.documents) <= known:
+            raise HTTPException(409, "업무 자료가 바뀌었습니다. 자료를 다시 골라 주세요.")
+        db.execute("UPDATE registrations SET prompt=?,documents=? WHERE id=?",
+                   (body.prompt.strip(), json.dumps(list(dict.fromkeys(body.documents))[:DOCUMENTS]), rid))
+    return view(store, rid)
+
+
+def _context(db, documents, row, limit=8):
+    tokens = [row.get("column", ""), row.get("table", ""), *row.get("column", "").split("_"),
+              *re.findall(r"[가-힣]{2,}", row.get("korean", "") + " " + row.get("definition", ""))]
+    tokens = list(dict.fromkeys(t.casefold() for t in tokens if len(t) > 1))[:10]
+    if not documents or not tokens:
+        return []
+    scores = " + ".join("CASE WHEN instr(replace(lower(p.body),' ',''),?) THEN ? ELSE 0 END" for _ in tokens)
+    params = [v for t in tokens for v in (t, min(len(t), 15))]
+    marks = ",".join("?" * len(documents))
+    rows = db.execute(f"""SELECT p.id,p.source,p.location,p.body,s.title,{scores} AS score FROM passages p
+                          JOIN sources s ON s.id=p.source WHERE p.source IN ({marks}) AND score>0
+                          ORDER BY score DESC,p.id LIMIT ?""", (*params, *documents, limit))
+    return [dict(r) for r in rows]
+
+
+class Finisher:
+    """후보 이름에 사전으로 단어 조합·영문명·영문 약어·도메인·비교 항목을 붙인다."""
+
+    def __init__(self, store):
+        self.lexicon = store.lexicon()
+        with store.session() as db:
+            self.book = links.catalog(store, db)
+        self.groups = defaultdict(list)
+        for domain in self.book.domains.values():
+            self.groups[name_key(domain["name"])].append(domain_label(domain))
+
+    def __call__(self, item, origin):
+        name = re.sub(r"\s+", " ", item["name"]).strip()
+        result = naming.abbreviate_one(name, self.lexicon)
+        pieces = result["pieces"]
+        unknown = [p["text"] for p in pieces if p["kind"] == "unknown"]
+        parts = [p["name"] or p["text"] for p in pieces]
+        last = name_key(parts[-1]) if parts else ""
+        choices = self.groups.get(last, [])
+        return {"name": name, "origin": origin, "definition": item["definition"], "reason": item.get("reason", ""),
+                "words": "+".join(parts), "abbr": "" if unknown else result["abbr"],
+                "english": "" if unknown else links.computed(self.book.words, parts, "english"),
+                "unknown": unknown, "domain": choices[0] if len(choices) == 1 else "", "domains": choices,
+                "compare": naming.similar_terms(self.lexicon, name, "" if unknown else result["abbr"]),
+                **({"citation": item["citation"], "target": item["target"]} if item.get("citation") else {})}
+
+
+def _terms(obj):
+    out = []
+    for item in assist.objects(obj, "terms", CHOICES):
+        name, text = item.get("name"), assist.string(item.get("definition"), 500)
+        if isinstance(name, str) and NAME.fullmatch(name.strip()) and re.search("[가-힣]", name) and text:
+            out.append({**item, "name": name.strip(), "definition": text, "reason": assist.string(item.get("reason"))})
+    return out
+
+
+def suggest(store, rid, line, chat):
+    """한 행의 표준 추천과 비표준 추천. 표준 추천은 인용을 확인한 후보만 남긴다."""
+    with store.session() as db:
+        work = _work(db, rid)
+        if line not in json.loads(work["lines"]):
+            raise HTTPException(404, "이 신청에 없는 행입니다.")
+        row = _row(db, work["design"], line)
+        documents = json.loads(work["documents"]) if work["documents"] is not None else \
+            [d["id"] for d in linked_documents(db, [row])]
+        hits = _context(db, documents, row)
+    column = {"시스템": row.get("system", ""), "스키마": row.get("schema", ""), "테이블": row.get("table", ""),
+              "컬럼": row["column"], "자료형": row.get("datatype", ""), "기존 한글명": row.get("korean", ""),
+              "기존 설명": row.get("source_definition", "")}
+    finish = Finisher(store)
+    proposal, errors = {"standard": [], "nonstandard": []}, {}
+    if hits:
+        task = STANDARD + (f"\n담당자 요청: {work['prompt'][:1000]}" if work["prompt"] else "")
+        try:
+            obj = assist.ask(chat, task, {"컬럼": column, "사전 후보": row.get("candidates", [])[:10],
+                                          "근거": assist.placed(store, hits)})
+            for item in _terms(obj):
+                try:
+                    proof = assist.citation(item, hits)
+                except HTTPException:
+                    continue
+                cited = {"citation": f'{proof["title"]} · {proof["location"]} “{proof["quote"]}”',
+                         "target": {"source": proof["source"], "passage": proof["id"], "quote": proof["quote"], "token": row["column"]}}
+                proposal["standard"].append(finish({**item, **cited}, "standard"))
+            if not proposal["standard"]:
+                errors["standard"] = assist.UNSUPPORTED
+        except HTTPException as exc:
+            errors["standard"] = exc.detail
+    else:
+        errors["standard"] = "고른 업무 자료에서 이 컬럼과 맞는 구간을 찾지 못했습니다."
+    try:
+        obj = assist.ask(chat, NONSTANDARD, {"컬럼": column}, policy=assist.INSTRUCTIONS)
+        proposal["nonstandard"] = [finish(item, "nonstandard") for item in _terms(obj)]
+        if not proposal["nonstandard"]:
+            errors["nonstandard"] = "모델이 추정할 단서를 찾지 못했습니다."
+    except HTTPException as exc:
+        if exc.status_code == 409:
+            raise
+        errors["nonstandard"] = exc.detail
+    proposal.update(errors=errors, at=now(), documents=documents)
+    with store.session(write=True) as db:
+        db.execute("INSERT OR REPLACE INTO registration_rows VALUES(?,?,?)", (rid, line, encode(proposal)))
+    return proposal
+
+
+def choose(store, rid, line, body):
+    """고른 후보(또는 직접 고친 값)를 원천 매핑 현황의 그 행에 적는다. 영문 약어는 사전으로 다시 계산한다."""
+    lexicon = store.lexicon()
+    with store.session(write=True) as db:
+        work = _work(db, rid)
+        if line not in json.loads(work["lines"]):
+            raise HTTPException(404, "이 신청에 없는 행입니다.")
+        row = designs.checked(db, work["design"], line, body.version)
+        name = re.sub(r"\s+", " ", body.name).strip()
+        if not NAME.fullmatch(name) or not re.search("[가-힣]", name):
+            raise HTTPException(422, "용어는 한글을 포함해 80자 이내로 입력하세요.")
+        computed = naming.abbreviate_one(name, lexicon)
+        known = not any(p["kind"] == "unknown" for p in computed["pieces"])
+        abbr = body.abbr.strip().upper() or (computed["abbr"] if known else "")
+        basis = {"standard": "AI 원문 인용", "nonstandard": "AI 비표준 추천"}.get(body.origin, "직접 수정")
+        row.update(name=name, abbr=abbr, definition=body.definition.strip(), domain=body.domain.strip(),
+                   english=body.english.strip(), words="+".join(p["name"] or p["text"] for p in computed["pieces"]),
+                   basis=basis, reviewed=True, citation="", target=None)
+        if body.origin == "standard" and body.target:
+            hit = db.execute("SELECT s.title,p.location,p.body FROM passages p JOIN sources s ON s.id=p.source WHERE p.id=? AND s.id=?",
+                             (body.target.passage, body.target.source)).fetchone()
+            if not hit or body.target.quote not in hit["body"]:
+                raise HTTPException(409, "인용한 원문을 확인할 수 없습니다. 다시 추천을 받아 주세요.")
+            row["target"] = {**body.target.model_dump(), "token": row["column"]}
+            row["citation"] = f'{hit["title"]} · {hit["location"]} “{body.target.quote}”'
+        row.pop("draft", None)
+        designs.save(db, work["design"], row)
+        designs.bump(db, work["design"])
+        return designs.unpack(db.execute(designs.SELECT + "r.design=? AND r.line=?", (work["design"], line)).fetchone())
+
+
+def submit(store, rid, body, address):
+    """이 신청에서 용어·약어를 갖춘 행만 거버넌스 승인으로 보낸다."""
+    with store.session() as db:
+        work = _work(db, rid)
+        lines = json.loads(work["lines"])
+        ready = [r["line"] for r in db.execute(
+            "SELECT line FROM design_rows WHERE design=? AND line IN (" + ",".join("?" * len(lines)) + ") AND state IN ('ready','reviewed')",
+            (work["design"], *lines))]
+        revision = designs.metadata(db, work["design"])["revision"]
+    wanted = [line for line in body.lines if line in ready] if body.lines else ready
+    if not wanted:
+        raise HTTPException(422, "신청할 수 있는 행이 없습니다. 용어와 영문 약어를 채운 행만 신청합니다.")
+    request = type("Request", (), {"author": body.author, "note": body.note, "revision": revision,
+                                    "lines": wanted, "filters": None, "count": None})()
+    return designs.requests(store, work["design"], request, address)

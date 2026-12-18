@@ -35,7 +35,14 @@
 | `GET /api/live/chunk-settings`, `PUT /api/live/chunk-settings` (2026-12-11) | 저장 청크 전략 `{strategy:{kind, name, params}, label, origin: saved\|default, key, default, default_label, indexing:{state, total, done, failed}}`. `PUT` 바디 `{strategy: {kind, params} \| null}`(null은 기본 전략). 바꾸면 모든 문서를 새 전략으로 다시 나눈다 | `200` | `422` 쓸 수 없는 전략(의미 기반 등)·`strategy` 없음 |
 | `GET /api/search?q=&limit=` (2026-12-11) | 저장 청크의 키워드 검색(§14). `{query, marks, terms, engine: fts5\|scan, results:[{doc_id, name, seq, format, index, line, regions, run_id, is_stale, chunk, score, exact, exact_total, matched, same:[{doc_id, name, seq, format, index, line, regions, run_id, same_file}]}]}`. `chunk`은 저장 청크 모양에 걸린 검수 지점(`qc`·`flags`)을 읽을 때 붙인 것. `limit` 1~50(기본 10) | `200` | `400` 빈 질문, `422` `limit` 범위 밖 |
 | `GET /api/standards/dictionary` (2026-12-14) | 넣은 표준 사전 요약 `{words, terms, domains, fields, labels, issue_labels}`. 사전마다 `{kind, label, saved_at, saved_by, saved_from, count, fingerprint, headers, columns, issue_counts, issue_labels, issues}` 또는 `null`(§15) | `200` | 없음 |
-| `GET /api/standards/dictionary/{kind}/entries?q=&offset=&limit=&column_filter=&facet=&value_q=` (2026-12-14) | `kind`는 `words`·`terms`·`domains`. `{total, matched, entries}`. `q`는 낱말마다 이름·약어·영문명 등에 모두 들어 있어야 맞는다. `column_filter`·`facet`·`value_q`는 아래 '열 필터' | `200` | `404` 모르는 사전, `422` 열 필터 오류 |
+| `GET /api/standards/dictionary/{kind}/entries?q=&offset=&limit=&column_filter=&facet=&value_q=&deleted=` (2026-12-14) | `kind`는 `words`·`terms`·`domains`. `{total, matched, deleted, entries}`(단어는 `sync`도). `q`는 낱말마다 이름·약어·영문명 등에 모두 들어 있어야 맞는다. `deleted`는 비우면 삭제 제외, `include`·`only`(§15 '삭제와 복원'). `column_filter`·`facet`·`value_q`는 아래 '열 필터' | `200` | `404` 모르는 사전, `422` 열 필터 오류 |
+| `GET·POST /api/standards/dictionary/sync?by=` (2026-12-18) | 계산 열 동기화 상태 `{synced, by, stale}` 조회·다시 세기(§15 '계산 열') | `200` | 없음 |
+| `POST /api/standards/dictionary/{kind}/restore` (2026-12-18) | `X-Standards-Key`와 `{lines, reviewer, note}`. 삭제(DEL_YN=Y)한 항목을 되살려 새 판을 내고 이력에 `restore`로 남긴다 | `200` `{count, fingerprint}` | `403` 키 불일치, `409` 삭제 항목이 아님·단어 중복 |
+| `GET /api/standards/designs/master`, `POST …/designs/{id}/rows?apply=`, `POST …/rows/remove?apply=&author=`, `POST …/designs/{id}/remove`, `POST …/designs/{id}/restore` (2026-12-18) | 원천 매핑 현황 목록 번호(처음이면 만들고 기존 작업표를 모음), 원천 행 더하기·Excel 목록으로 지우기(`apply` 없으면 수만 셈), 고른 행·필터 결과 지우기(DEL_YN=Y), 관리자 복원(§15 '원천 매핑 현황') | `200` | `403` 키 불일치, `409` 판·행 충돌·승인 대기 행, `422` 더할·지울 행 없음 |
+| `POST /api/standards/designs/{id}/registrations`, `GET …/designs/{id}/registrations`, `GET·PUT /api/standards/registrations/{rid}`, `POST …/registrations/{rid}/rows/{line}/suggest`, `POST …/rows/{line}/choose`, `POST …/registrations/{rid}/submit` (2026-12-18) | 용어 등록 신청: 행 넘기기(100행까지)·최근 목록·조회와 맥락(문서·지시) 저장·한 행 AI 추천·후보 고르기·신청(§15 '용어 등록 신청') | `200` | `404` 없는 신청·행, `409` 모델 미연결·행 판 충돌·인용 불일치, `422` 100행 초과·넘길 행 없음·신청할 행 없음 |
+| `GET /api/standards/rules` (2026-12-18) | 표준 규칙: `{groups, keeps, issues, states, rules, formats, classifiers, domain_groups}`. 규칙은 `{id, group, title, meaning, keep, how, examples, issues, states, tests}`이고 분류어·도메인 그룹은 지금 승인본에서 뽑는다 | `200` | 없음 |
+| `GET /api/standards/designs/template?mode=add\|remove` (2026-12-18) | 원천 행 추가·삭제 Excel 양식(머리글 한 줄과 '작성 안내' 시트). 열은 §15 '원천 매핑 현황' | `200` xlsx | `422` 모르는 mode |
+| `POST /api/standards/ai/similar` (2026-12-18) | `{lines}`(단어 1~5개). 단어마다 뜻이 가까운 다른 표준 단어 후보(§15 '유의어 후보') | `200` `{pairs, skipped, fingerprint}` | `409` 모델 미연결·사전 변경, `422` 단어 수 |
 | `POST /api/standards/dictionary/{kind}/preview` | 표와 선택한 열을 점검 | `200` 요약과 앞 20개 | `422` 잘못된 표 |
 | `POST /api/standards/dictionary/{kind}/proposals` | 변경 요청. 직접 저장 PUT 제거 | `200` batch, count, counts | `409` 판 충돌, `422` 변경 없음 등 |
 | `GET /api/standards/batches`, `GET /api/standards/changes` | 대기 묶음, 후보 및 이력. `changes`는 `status`·`batch`·`q`·`action`·`kind`와 `column_filter`·`facet`·`value_q`(열 필터) | `200` | `422` 잘못된 필터 |
@@ -647,20 +654,54 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 - `runtime/standards/governance.sqlite3`의 published는 승인본, batches와 changes는 요청과 처리 이력, sources·passages·source_files는 기준 폴더 업무자료의 색인(검색할 글과 인용 위치)이다. 원본 파일과 폴더 설명은 기준 폴더에 있다(아래 '기준 폴더'). 기존 words.json과 terms.json은 해당 사전의 첫 승인 전까지 읽고 보존한다. reset은 이 폴더를 지우지 않는다.
 - 표준 사전에서 편집한 셀은 기존 `proposals`에 `mode=cells`로 신청한다. `base`·`saved_by`·`label`과 `edits` 배열을 보낸다. 각 행은 승인본의 `line`과 바꿀 열만 담은 `values`로 지정한다. 빈 문자열은 값 지우기다. ID 수정은 행 편집을 사용한다. 서버가 지문·행·중복을 검사하고 한 묶음으로 접수한다. 오류가 있으면 전체를 취소한다.
-- 신청은 표와 `saved_by`, `base`(없으면 null), `label`, `mode`, `original`, `original_line`을 받는다. merge는 표에 빠진 항목과 빈 칸의 기존 값을 유지한다. replace는 누락 항목을 삭제 후보로 만든다. 단어의 삭제여부 Y로 제외된 이름은 보호한다. add·edit·delete는 한 항목이다. 같은 이름이 여러 개면 edit·delete는 원래 이름과 승인본의 `line`을 함께 지정한다.
-- `words`는 공백을 뺀 이름, `domains`는 분류어와 규격을 합친 이름으로 구별한다. `terms`는 ID가 있으면 그 ID, 없으면 정규화한 이름과 원천 경로 집합으로 구별한다. 같은 ID의 다른 열이 같으면 여러 행의 원천을 합치고 내용 충돌은 422다. 다른 원천의 동명 용어는 함께 승인할 수 있다. 이름만으로 한 항목을 고를 수 없으면 자동 확정하지 않는다. 컬럼 설계에서는 입력한 시스템·테이블·컬럼이 한 용어에 연결될 때 그 매핑을 먼저 쓴다.
+- 신청은 표와 `saved_by`, `base`(없으면 null), `label`, `mode`, `original`, `original_line`을 받는다. merge는 표에 빠진 항목과 빈 칸의 기존 값을 유지한다(DEL_YN이 빈 칸이면 기존 삭제 상태도 유지). replace는 누락 항목을 삭제 후보로 만든다. add·edit·delete는 한 항목이다. 같은 이름이 여러 개면 edit·delete는 원래 이름과 승인본의 `line`을 함께 지정한다.
+- `words`는 공백을 뺀 이름, `domains`는 분류어와 규격을 합친 이름으로 구별한다. `terms`는 ID가 있으면 그 ID, 없으면 정규화한 이름과 원천 경로 집합으로 구별한다. 같은 ID의 다른 열이 같으면 여러 행의 원천을 합치고 내용 충돌은 422다. 다른 원천의 동명 용어는 함께 승인할 수 있다. 이름만으로 한 항목을 고를 수 없으면 자동 확정하지 않는다. 원천 매핑 현황에서는 입력한 시스템·테이블·컬럼이 한 용어에 연결될 때 그 매핑을 먼저 쓴다.
 - 용어 조회는 `system`으로 특정 시스템을, `incomplete=true`로 원천 미연결·시스템 누락 용어를 거른다. `systems`는 전체 사전의 시스템별 용어 수이며 `incomplete`는 보완 대상 수다. 용어 조회에는 `parts`(승인 단어와 정의), `standard`(연결된 규격), `checks`(확인할 항목)가 붙는다. 신규 용어에 조합이 없으면 승인 단어로 확실하게 나뉘는 경우에 한해 보완한다. 조합이 용어명과 맞고 계산할 수 있으면 빈 영문명과 약어를 채운다. `bindings`에 요청 당시 참조 지문을 두고 승인 시 재검사한다. 명시한 조합이 없는 기존 용어는 사전으로 분해가 확실할 때 연결한다.
 - `review/impact`는 연쇄 변경될 용어와 도메인의 `before`, `after`, 대체 그룹 `group`과 그룹별 선택지 `choices`를 준다. 승인 시 `impact`에 미리보기의 `version`을 보내면 변경 범위가 달라졌을 때 409를 돌려준다. 사용 중인 도메인 삭제는 이 버전과 `replacements`(용어 line → 같은 분류어의 대체 도메인)가 필수다. 사용 중인 단어 삭제나 분류어 해제는 409다. 단어 이름·약어·영문명 변경은 연결된 조합과 계산값에, 분류어 이름 변경은 도메인에도 반영한다. 설명은 단어 정의와 용어 설명으로 나눠 보존한다. 각 사전의 연쇄 변경 묶음에는 원래 요청 번호를 남긴다.
 - changes는 status=pending 또는 history, batch, q, action(add·edit·delete·warning), offset, limit(기본 50, 최대 500)으로 조회한다. review는 X-Standards-Key 헤더와 batch, ids 또는 all_pending(남은 건수), decision(approved·rejected), reviewer, note(반려 시 필수)를 받는다. SQLite 쓰기 트랜잭션에서 현재 대기 상태와 승인 대상의 기존 행을 재검사한다. 충돌 시 전체 선택을 롤백한다. 승인한 사람과 주소가 saved_by와 saved_from이다. 승인 키는 환경변수 또는 사전 PC의 .admin-key에서 읽는다.
 - `fingerprint`: 줄 번호와 빈 값을 뺀 항목 내용의 SHA-256 앞 12자리. 같은 사전을 넣은 PC끼리 같고, 읽는 열이 늘어도 그 열이 비어 있으면 같다.
 - `issues`는 앞 500건, `issue_counts`는 전체 건수다.
 
-### 모델링 작업표와 승인
+### 삭제와 복원 (DEL_YN, 2026-12-18)
+
+- 사전 항목의 삭제는 승인해도 줄을 지우지 않고 `deleted: "Y"`로 남긴다. 승인본(`published`)에는 삭제 항목도 들어 있고, `store.read(kind)`는 기본으로 삭제 항목을 뺀 목록을 준다(이름 변환·용어 점검·사전 추천·관계 탐색·AI 근거가 이것을 쓴다). 승인·복원·내려받기·`entries?deleted=`만 전체를 본다. `count`는 쓰는 항목 수, `deleted`는 삭제 항목 수다.
+- 삭제 항목은 셀 수정·행 수정·삭제를 받지 않는다(409). 같은 이름을 `add`로 다시 신청하면 그 삭제 항목을 되살리는 수정(`edit`)이 된다. 단어의 중복 검사(약어·영문명·동의어)는 삭제 항목을 빼고 한다.
+- `restore`는 관리자 키로 바로 되살린다(승인 대기 없음). 변경 이력에는 `action: restore`, `before.deleted: "Y"`, `after.deleted: ""`로 남는다.
+- 대기 중인 변경의 `before`는 열이 늘기 전 승인본과도 같게 비교한다(빈 열·도메인의 채운 형식은 같은 값으로 본다).
+
+### 계산 열 (2026-12-18)
+
+- 단어의 `systems`(관련 시스템)·`usage`(용어 연결 현황, 그 단어로 만든 승인 용어 수)는 승인 용어마다 단어 조합을 풀어야 해서 `POST dictionary/sync`를 눌렀을 때 세어 `word_usage`에 둔다. `usage_sync`에 시각·누른 사람·그때의 단어·용어 판 지문을 두고, 지금 판과 다르면 `stale: true`다. 동기화한 적이 없으면 단어 목록에 두 값이 없다.
+- 용어의 `systems`는 그 용어의 원천 시스템을 바로 모은 값이다(동기화와 무관). 두 계산 열 모두 열 필터를 쓸 수 있고 사전에 저장하지 않는다.
+
+### 원천 매핑 현황 (2026-12-18)
+
+- 원천 컬럼은 한 목록(`mapping_master`가 가리키는 `designs` 한 개)이다. `designs/master`를 처음 부르면 목록을 만들고 그전에 만든 작업표의 행을 시스템·스키마·테이블·컬럼(대소문자·띄어쓰기 무시)으로 모은다. 같은 원천은 나중 작업표의 행을 쓰고, 행 번호를 1부터 다시 매긴다. 예전 작업표는 지우지 않는다.
+- `rows`는 `columns`와 같은 입력(`text`·`columns`·`samples`·`system`·`table`·`area`)을 받아 사전으로 채운다. 이미 있는 원천은 그대로 두고, 삭제된 원천은 되살리지 않고 `deleted`로 센다(관리자 복원). 테이블·컬럼이 빈 행은 `invalid_count`. `apply`가 없으면 저장하지 않는다.
+- `remove`는 `{author, revision, lines | filters·count}`로 고른 행을 `deleted: "Y"`(상태 `deleted`, 지운 사람·시각과 이전 상태)로 남긴다. 승인 대기 행이 섞이면 409. `rows/remove`는 Excel 목록과 같은 원천을 찾아 지운다. `restore`(관리자 키)는 이전 상태가 승인·반려였으면 그 상태와 신청 연결을 되돌린다. 삭제 행은 편집·신청하지 않는다.
+- 목록 조회의 `empty=true`는 용어가 빈 행만, `state=deleted`일 때만 삭제 행이 보인다. 응답의 `empty`는 용어가 빈 행 수(`system`을 주면 그 시스템 안에서), `systems`는 삭제 행을 뺀 시스템별 행 수다.
+- 원천 행 양식의 열은 고정이다. 추가는 원천 시스템·원천 스키마·원천 테이블·원천 컬럼·자료형·기존 한글명·기존 설명, 삭제는 앞 네 열이다(`designs.TEMPLATE`, 화면 `DesignImport.tsx`와 같다). 내려받은 원천 매핑 현황 Excel(시트 '원천 매핑 현황')도 같은 머리글로 읽힌다.
+- 상태 코드와 이름: `missing` 입력 필요, `ready` 사전으로 채움, `ai` AI 초안, `reviewed` 검토 완료, `linked` 이미 매핑됨, `pending` 승인 대기, `rejected` 반려, `approved` 승인 완료, `deleted` 삭제(`designs.STATES`, 화면 `designs.ts`와 같다). 뜻은 `GET rules`의 '원천 매핑 상태'.
+- 실습 사전은 '실습 사전 열기'(`practice/start`) 때 원천 매핑 현황에 합성 원천 약 4만 행을 한 번 넣는다(`practice_sources.py`, 표시 파일 `.practice-sources`). 실습 중에 지운 행은 다시 넣지 않는다.
+
+### 용어 등록 신청 (2026-12-18)
+
+- 원천 매핑 현황에서 `{author, lines}`(100행까지) 또는 `{author, filters}`(앞에서부터 100행)로 넘긴다. 승인 대기·승인 완료·삭제 행은 넘기지 않는다. `registrations`(넘긴 행·요청자·지시·문서)와 `registration_rows`(행마다 추천 결과)에 둔다. 응답의 `skipped`는 100행을 넘어 넘기지 못한 행 수다.
+- 조회의 `linked`는 행의 테이블·컬럼 이름(4자 이상 식별자)이 나오는 업무 자료와 연결된 행 수다. `documents`를 한 번도 저장하지 않았으면 `linked`를 모두 고른 것으로 본다. `PUT`은 `{prompt(2천 자), documents(60개)}`를 저장한다.
+- `suggest`는 한 행에 두 번 묻는다. **표준 추천**은 고른 문서에서 그 컬럼의 이름·테이블·기존 한글명·설명이 든 구간 8개와 담당자 지시를 보내고, 후보마다 인용(구간 번호와 연속 원문)을 서버가 확인해 맞는 것만 남긴다. **비표준 추천**은 문서·지시·사전 없이 컬럼 정보(시스템·스키마·테이블·컬럼·자료형·기존 한글명·기존 설명)만 보낸다. 후보 수는 모델이 정하고 각각 5개까지다. 영문명·영문 약어·단어 조합은 단어 사전으로 계산하고(사전에 없는 말이 있으면 비우고 `unknown`), 도메인은 마지막 단어의 도메인 그룹이 한 가지면 채우고 선택지는 `domains`, `compare`는 이름이나 약어가 같은 승인 용어다. 오류는 `errors.standard`·`errors.nonstandard`에 남기고 다른 쪽 추천은 유지한다.
+- `choose`는 `{line, version, name, english, abbr, definition, domain, origin, target?}`로 그 행에 적는다. 약어를 비우면 사전으로 계산한다. `origin`은 산출 기준(`AI 원문 인용`·`AI 비표준 추천`·`직접 수정`)이 되고, 표준 추천은 인용을 다시 확인한다. `submit`은 용어와 약어를 갖춘 행만 `requests`로 보낸다. 신청에는 인용 또는 `AI 비표준 추천 · 원문 없음`이 주의 항목으로 붙고, 영문명은 고른 값을 쓴다.
+- 승인 관리의 용어 신청(`changes?kind=terms`)에는 `compare`(이름·약어가 같은 다른 승인 용어)가 붙는다. 화면은 용어 등록 신청과 같은 열 순서(원천 컬럼 · 용어 · 영문명 · 영문 약어 · 용어 설명 · 도메인 · 비교)로 그린다.
+
+### 유의어 후보 (2026-12-18)
+
+- `ai/similar`는 단어마다 이름·정의의 두 글자 조각이 겹치는 다른 표준 단어 20개로 후보를 좁히고(이미 유의어·동의어·금칙어인 말은 뺌), 다섯 단어씩 모델에 묻는다. 모델이 후보에 없는 단어를 고르면 버리고 단어마다 3쌍까지다. 겹치는 단어가 없어 묻지 않은 단어는 `skipped`다. 확정은 화면에서 고른 쌍을 양쪽 단어의 `similar`에 더하는 셀 수정 신청(`mode=cells`)이고, 승인 관리의 단어 탭에서 처리한다.
+
+### 원천 매핑 현황의 편집과 신청
 
 - `columns`는 기본으로 저장 없이 전체 행을 반환한다. `shared=true`이면 `label`, `area`(업무 영역), `source`(자료 번호), `system`, `table`을 받고 `designs`와 `design_rows`에 작업표를 만든다. 원본 파일과 표본 값은 저장하지 않는다. 응답의 `samples`는 최초 요청에서만 행 번호별로 반환한다. 영문명·약어와 기존 원천으로 승인 용어를 찾고 단어 사전으로 조합한다. 마지막 단어의 도메인이 한 가지면 빈 도메인을 채운다.
 - **열 필터**(엑셀식 머리글 필터, 사전 표·작업표·승인 관리 공통, 구현 `app/standards/column_filters.py`): `column_filter`는 `{열: {mode:"contains", text} | {mode:"values", values:[…]}}` JSON이다(열마다 하나, 값은 최대 50개·글자 포함은 200자). 열은 사전은 표의 열 키(`name`·`abbr`·`domain`·`sources` 등), 작업표는 `column`·`state`·`name`·`definition`·`abbr`·`domain`·`system`·`table`·`words`·`basis`·`datatype`·`schema`·`korean`, 승인 관리는 `action`·`kind`·`name`·`author`·`label`·`batch`·`reviewer`·`status`·`content`다. 비교는 NFC·앞뒤 공백·대소문자를 무시하고 값 선택의 빈 문자열은 '빈 값'이다. 작업표 열은 AI 초안이 있으면 셀에 보이는 초안 값으로 거른다. 열 필터는 검색어·시스템·상태 같은 기존 조건과 **함께(AND)** 페이지를 나누기 전에 적용하므로 `total/matched/ready`와 신청 범위(`requests`의 `filters`, `targets`)도 같은 조건을 따른다. `facet=<열>`을 주면 목록 대신 그 열의 선택지 `{values, partial}`를 준다(다른 조건은 모두 적용하고 그 열의 조건만 뺀다. 값은 대소문자를 무시해 하나로 모아 최대 50개, 160자를 넘는 값은 빼고 `partial=true`), `value_q`는 선택지를 거르는 글자다. 모르는 열·깨진 JSON·빈 조건은 `422`.
 - `designs/{id}`는 `q`, `system`, `table`, `state`, `column_filter`, `offset`, `limit`(기본 100, 최대 200)으로 조회한다. `counts`는 표 전체, `matched`와 `ready`는 필터에 맞는 행과 그중 신청 가능한 행 수다. 검색어는 공백으로 나누어 모두 일치해야 한다. `PATCH`의 `edits`는 행마다 `line`, `version`, `values` 또는 `accept=true`를 담는다. 한 행이라도 바뀌었으면 전체를 되돌린다. 승인 대기와 승인 완료 행은 잠긴다.
-- `targets`는 미검토 중 용어·약어·설명이 비어 있는 행 번호와 판을 반환한다. `suggest`는 명시적으로 요청한 행의 초안을 저장한다. 연결한 자료의 일치 구간을 같은 영역에서 우선하고 인용을 확인한다. 표본 추정은 `allow_inference`와 표본, 명칭만으로 추정할 때는 `allow_name`이 필요하다. 적용 전에는 검토값과 분리한다.
+- `targets`는 미검토 중 용어·약어·설명이 비어 있는 행 번호와 판을 반환한다. 원천 매핑 현황 화면은 `targets`·`suggest`를 부르지 않는다(AI 추천은 '용어 등록 신청'). 예전 작업표에 저장된 초안은 화면에서 적용할 수 있다. `suggest`는 명시적으로 요청한 행의 초안을 저장한다. 연결한 자료의 일치 구간을 같은 영역에서 우선하고 인용을 확인한다. 표본 추정은 `allow_inference`와 표본, 명칭만으로 추정할 때는 `allow_name`이 필요하다. 적용 전에는 검토값과 분리한다.
 - `requests`는 `author`, `note`, `revision`과 `lines` 또는 `filters`·`count`를 받는다. `ready`·`reviewed`만 신청한다. 용어·약어·도메인이 같은 원천을 모으고 기존 용어에 추가할 때 승인 원천을 유지한다. 설명 충돌이나 동명 용어를 구별할 수 없는 경우 409를 반환한다. `changes`는 `kind`로 사전을 거를 수 있다. 관리자의 처리 결과는 연결한 작업표 행에 반영된다. 반려된 행은 수정 후 다시 신청한다.
 - 단어의 영문명·약어는 공백과 로마자 대소문자를 정규화해 중복 검사한다. 이음동의어·금칙어와 표준 단어 이름이 겹치는 경우도 양방향으로 확인한다. 신청과 승인 때 모두 변경될 사전을 검사하고 기존 충돌과 무관한 변경은 허용한다.
 - 화면이 열려 있을 때 10초마다 작업표 목록 또는 `updates`의 변경 번호를 확인한다. 웹을 통해 반영한 변경이 대상이다. 탐색기에서 파일을 직접 바꾼 경우에는 업무 자료 목록을 새로 읽어 색인을 맞춘다.
@@ -687,12 +728,12 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 | 사전 | 필드(별칭 예) | 자체 점검 `issues[].code` |
 |---|---|---|
-| `words` | `name` 표준단어명(필수), `abbr` 영문약어명, `english` 영문명, `synonyms` 이음동의어, `forbidden` 금칙어, `id` 단어 ID, `description` 단어 정의, `classifier` 분류어 여부(Y/N 또는 미지정) | `missing_name`, `missing_abbr`, `abbr_format`, `duplicate_name`, `repeated`, `shared_abbr`, `alias_is_word`, `invalid_classifier` |
-| `domains` | `name` 분류어, `domain` 표준도메인(둘 다 필수). 명과 V10 또는 명과 명 V10은 같은 규격이다. | `missing_name`, `missing_domain`, `repeated` |
-| `terms` | `name` 용어명(필수), `abbr` 영문약어, `words` 단어 조합, `english` 영문명, `domain` 도메인, `description` 용어설명, `id` 용어 ID, `sources` 원천매핑 | `missing_name`, `missing_abbr`, `abbr_format`, `invalid_source`, `missing_system`, `duplicate_term` |
+| `words` | `name` 단어명(필수), `abbr` 영문 약어, `english` 영문, `synonyms` 동의어(이음동의어, 표준 단어로 쓰지 않는 말), `similar` 유의어(뜻이 가까운 다른 표준 단어), `forbidden` 금칙어, `id` 단어 ID, `description` 단어 정의, `classifier` 분류어 여부(Y/N 또는 미지정), `note` 비고, `deleted` DEL_YN(삭제여부). `관련 시스템`·`용어 연결 현황` 열은 계산 열이라 읽지 않는다 | `missing_name`, `missing_abbr`, `abbr_format`, `duplicate_name`, `repeated`, `shared_abbr`, `alias_is_word`, `invalid_classifier`, `invalid_deleted`, `similar_unknown`, `similar_one_way` |
+| `domains` | `name` 도메인 그룹(분류어, 필수), `domain` 표준 도메인, `format` 형식(I·C·V·DTM·BIG·N·B), `type` TYPE, `length` LENGTH, `note` 비고, `deleted` DEL_YN. 명과 V10 또는 명과 명 V10은 같은 규격이다. 표준 도메인이 비면 형식과 LENGTH로 만들고(`N`+`12,2` → `N(12,2)`), 형식·TYPE·LENGTH가 비면 표준 도메인에서 채운다 | `missing_name`, `missing_domain`, `repeated`, `invalid_deleted`, `unknown_format`, `format_mismatch` |
+| `terms` | `name` 용어(필수), `abbr` 영문 약어, `words` 단어 조합, `english` 영문명, `domain` 도메인, `description` 용어 설명, `id` 용어 ID, `sources` 원천 매핑 현황, `note` 비고, `deleted` DEL_YN. `관련 시스템`은 계산 열이라 읽지 않는다 | `missing_name`, `missing_abbr`, `abbr_format`, `invalid_source`, `missing_system`, `duplicate_term`, `invalid_deleted` |
 
-- 원천은 `{system, table, column}` 배열로 보존한다. 원천매핑 열의 `시스템.테이블.컬럼`을 쉼표·세미콜론·줄바꿈으로 나누거나 각각의 열을 고른다. `테이블.컬럼`은 시스템이 비어 있음을 알린다. 잘못된 경로는 신청 시 422다. Excel 내려받기는 원천을 쉼표로 잇고 도메인 시트는 두 열만 쓴다.
-- 단어 시트에서만 A열 머리글이 ‘삭제여부’이면 앞뒤 공백과 대소문자를 무시해 Y인 행을 제외한다. 미리보기의 `excluded`는 제외 행 수다. 원래 행 번호는 보존한다.
+- 원천은 `{system, table, column}` 배열로 보존한다. 원천매핑 열의 `시스템.테이블.컬럼`을 쉼표·세미콜론·줄바꿈으로 나누거나 각각의 열을 고른다. `테이블.컬럼`은 시스템이 비어 있음을 알린다. 잘못된 경로는 신청 시 422다. Excel 내려받기는 원천을 쉼표로 잇고 사전마다 고정 열(화면 열 + 단어 조합·도메인 + DEL_YN, 삭제한 항목 포함)을 쓴다. 내려받은 Excel을 그대로 다시 넣으면 바뀐 항목이 없다.
+- DEL_YN(삭제여부) 열이 Y인 행은 버리지 않고 삭제 상태로 읽는다(모든 사전, 앞뒤 공백·대소문자 무시). 미리보기의 `count`는 쓰는 항목, `deleted`는 삭제 상태 행 수다. 같은 이름이 삭제 행과 쓰는 행으로 함께 있으면 쓰는 행을 둔다.
 - `cleanups`는 정의 앞 검토 문구 후보(`line, before, prefix, after`)다. 규칙은 검토·수정 요청 등이 든 맨 앞 괄호만 찾는다. 사용자가 AI로 확인하면 제외 행을 빼고 한 번에 최대 10행의 정의 앞 500자를 모델에 보낸다. 원문에 정확히 일치하는 앞부분만 제안한다. `next`는 다음 요청의 offset 또는 null이다. 사용자가 선택한 `prefixes`(행 번호 → 제거 문구)를 신청할 때 서버가 다시 검사한다. 원본 파일은 그대로 두며 뺀 문구는 승인 요청의 주의 항목으로 남긴다.
 
 ### 한글명 → 영문 약어 (`abbreviate`)
@@ -744,7 +785,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - 화면의 결과 시트는 빈 줄을 '빈 줄'로 남겨 붙여 넣은 줄과 1:1이다. 열: 약어 결과 `줄·한글명·표준 한글명·영문 약어·길이·기존 약어·기존 약어 출처·단어 분해·상태`, 신규 단어 후보 `사전에 없는 말·나온 줄 수·예시 한글명·나온 줄`, 한글 후보 `줄·컬럼명·한글 후보·표준 용어·용어 영문약어명·도메인·상태·근거`.
 
 
-### 업무 자료와 컬럼 설계
+### 업무 자료와 원천 컬럼 입력
 
 - 읽는 형식(PDF·Excel·CSV·TSV·TXT·MD) 말고 `library.KEPT`의 형식(PNG·JPG·JPEG·GIF·WEBP·BMP·TIF·TIFF·DOCX·DOC·PPTX·PPT·XLS·HWP·HWPX)도 올릴 수 있다. 글을 읽지 않으므로 `size`는 0이고 `error`는 비며(글자 없는 PDF와 같은 '원본만' 상태), 검색·AI에서 빠진다. `…/original`은 내려받기이고 `?inline=true`는 PNG·JPG·GIF·WEBP·BMP만 `inline`으로 CSP `sandbox`와 함께 보낸다(SVG는 받지 않는다). 그 밖의 확장자는 `422`다. 화면의 허용 형식(`standards/formats.ts`)은 이 목록과 같아야 한다.
 - `sources/file?filename=…&domain=…`은 바이트 본문으로 받아(크기 제한 없음) `업무자료/<domain>/<folder>/<filename>`에 파일로 쓴다. 같은 이름에 같은 바이트면 그 자료(`duplicate: true`), 내용이 다르면 `이름 (2).확장자`로 쓴다. 응답에 `path`(업무자료 기준 상대 경로)가 있다. PDF는 pypdfium2가 설치되어 있으면 별도 프로세스에서 글자 층만 읽는다. 쪽 수·글자 수 제한은 없고 10분 안에 읽지 못하면 원본만 보관한다. XLSX·XLSM·CSV·TSV는 시트와 행, TXT·MD는 줄을 남긴다. `sources/note`는 domain, title, text를 받아 UTF-8 메모로 쓴다. 제목의 .md 또는 .txt 확장자를 유지하고 없으면 .txt를 붙인다(파일 이름에 쓸 수 없는 글자는 `_`). 파일·메모 모두 선택 필드 `folder`를 받는다. 슬래시로 나눈 상대 폴더를 12단계까지 허용한다. 이름당 100자, 전체 500자까지이고 `.`으로 시작하거나 끝나는 이름, `<>:"|?*\\`와 제어 글자는 422다. 업무 영역도 같은 규칙의 이름 하나다. 파일 요청은 쿼리, 메모 요청은 JSON이다. 글자를 읽지 못하는 파일(DRM·암호·빈 시트·스캔·PDF 읽기 한도 초과)도 원본은 저장하고, 응답과 목록의 `error`에 이유를 남긴다(2026-12-15). 탐색기로 넣은 파일과 같다. 거절하는 것은 지원하지 않는 확장자와 쓸 수 없는 파일·폴더 이름뿐이다. OCR을 실행하지 않는다.
@@ -754,7 +795,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - **원본 보기**(2026-12-15): 원문과 대조의 '원본 문서'와 같은 그림을 표준 API로 준다. `app/original_view.py`(문서 처리 쪽, 파일 경로만 받음)를 `main.py`가 `app.state.standards_viewer`로 넘기고, 표준 라우터는 그것을 부를 뿐 문서 처리 모듈을 가져오지 않는다. `GET sources/{id}/sheet?sheet=&cell=A1`은 xlsx·xlsm 한 시트의 cell 둘레(문서함의 `source-preview`와 같은 모양: 서식·병합·숨김·도형·차트), `GET sources/{id}/media?part=xl/…`은 그 통합문서 안 그림, `GET sources/{id}/pages/{page}/find?text=&ignore_spaces=`는 PDF 그 쪽에서 찾은 글자의 상자(`pages/{page}` 그림에 대한 0~1 비율, 한 줄 안에서만 맞음)다. 형식이 맞지 않거나 그리지 못하면 409(이유 문구), 기준 폴더에 파일이 없으면 404다. 같은 망의 PC도 `/api/standards`라 열린다.
 - `GET sources/{id}/links?focus=…`는 같은 영역의 다른 자료에 저장한 연결 여부와 공통 식별자·근거 번호를 붙인다. 영문 대문자로 시작해 대문자·숫자·밑줄로 이뤄진 4~80자 코드 중 일반 자료형 등을 제외하고 앞 2만 개 안팎의 첫 구간을 색인한다. 일치 결과 상위 5천 건에서 상대 문서당 최대 6개를 보인다. `focus`는 우선 표시할 코드다. `POST sources/{id}/links`로 `{target, enabled}`를 보내면 양방향 연결을 저장하거나 해제한다. 같은 자료 또는 다른 영역은 422다. 연결 해제는 원본과 검색 결과에 영향을 주지 않는다.
 - `evidence?domain=…&q=…&source=…`는 같은 영역에서 검색어가 들어 있는 글을 최대 20개 반환한다. 자료 번호를 지정하면 해당 자료로 좁힌다. 검색어가 없으면 선택한 자료의 앞부분을 본다. 업무 영역은 접근 권한이나 용어의 데이터 도메인이 아니다.
-- `columns`는 원천 컬럼 목록 또는 samples=true인 조회 결과 표를 받는다. 후자는 첫 행이 컬럼명이며 처음 100행의 서로 다른 값 최대 5개를 보여 준다. 공유 작업표를 만들 때도 표본은 저장하지 않는다.
+- `columns`·`designs/{id}/rows`는 원천 컬럼 목록 또는 samples=true인 조회 결과 표를 받는다. 후자는 첫 행이 컬럼명이며 처음 100행의 서로 다른 값 최대 5개를 보여 준다. 원천 매핑 현황에 더할 때도 표본은 저장하지 않는다. Excel 내려받기 파일 이름은 `원천매핑_<번호>_<이름>.xlsx`다.
 - `advice`는 column, system, table, datatype, domain, korean, hint로 후보와 근거를 찾는다. generate=true일 때만 sample과 근거를 모델에 보낸다. `allow_inference=true`이고 표본이 있으면 근거가 없어도 모델이 표본 패턴으로 추정할 수 있다. 이때 `suggestion`은 `inferred: true`, `id: null`, 빈 `quote`이고 화면은 원문 인용 제안과 다른 색으로 '담당자 확인 필요'를 단다. 표본 없이 컬럼명으로 추정하는 경우는 allow_name=true로 따로 허용한다. 추정을 허용하지 않았는데 모델이 추정만 내면 422다. `suggestion`에는 `definition`(한 문장)도 있다. `definition`은 domain, name, abbr로 정의를 제안한다. 두 경로 모두 모델에 보낸 최대 6개 구간 중 실제 ID와 일치하는 인용문을 검사한다. 사전과 이력은 바꾸지 않는다. 생성 모델은 사전 PC의 첫 번째 설정 완료 연결이다.
 
 ### 기준 폴더 (2026-12-15)
