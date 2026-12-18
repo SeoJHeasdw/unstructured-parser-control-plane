@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from app.adapters.base import ParsedDocument, ParserError
+from app.adapters.pdf_columns import numbered_columns
 from app.adapters.docling import PICTURE_LABEL, PICTURE_SHARE, RENDER_SCALE, _pdf_pages, ocr_pages, ocr_pictures
 from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING, ModelOcr,
                               description_block, wants_description)
@@ -59,6 +60,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     from app.pdf_forms import form_lines
     from app.pdf_layers import observe, removed_warning, visible_text
     pages: dict[int, str] = {}
+    reordered: list[int] = []
     removed: dict[int, dict] = {}  # 쪽 → 화면에 보이지 않아 뺀 글자(CropBox 밖·가린 글자)
     pictures: dict[int, list[tuple[float, float, float, float]]] = {}  # 쪽 → 큰 그림 상자(왼쪽 위 기준, PDF 포인트)
     hidden: dict[int, list[dict]] = {}  # 쪽 → 그림 위의 보이지 않는 글자 묶음(화면 값으로 확인되지 않은 글자)
@@ -73,7 +75,10 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                     layers = observe(page, textpage)
                     text, cut = visible_text(page, textpage, layers, keep_covered=(options or {}).get("pdf_covered") == "include",
                                              keep_outside=(options or {}).get("pdf_cropped") == "include")
-                    pages[index + 1] = clean(text)
+                    ordered = text if cut or layers.regions else numbered_columns(page, textpage, text)
+                    if ordered != text:
+                        reordered.append(index + 1)
+                    pages[index + 1] = clean(ordered)
                     if cut:
                         removed[index + 1] = cut
                     if layers.regions:
@@ -146,6 +151,8 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
         lines.extend(text.split("\n"))
         locations.append(ResultLocation(start_line=start, end_line=len(lines), page=number))
     warnings = [FALLBACK_WARNING]
+    if reordered:
+        warnings.append(notice("other", "문단 번호와 글자 위치를 따라 왼쪽 단부터 읽은 PDF 쪽: " + ", ".join(map(str, reordered))))
     warnings += ocr.notes()
     if read:
         warnings.append(notice("ocr-read", "OCR 모델로 읽은 PDF 쪽: " + ", ".join(map(str, sorted(read))) + f" ({ocr.name}). "
@@ -179,7 +186,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
         warnings.append(notice("other", "PDF 양식 입력값(글 상자 값·체크 상태)을 쪽 끝 '[양식 입력값]'에 넣었습니다: " + ", ".join(map(str, sorted(forms)))
                         + "쪽. 글자 층에는 이름표만 있고 값은 양식 위젯에만 있습니다. 이름표는 위젯 옆 글자로 잡았으니 원본과 대조해 주세요."))
     warnings += [removed_warning(number, cut) for number, cut in sorted(removed.items())]
-    evidence = {"kind": "pdf", "pages": count, "hidden_layer_pages": sorted(hidden),
+    evidence = {"kind": "pdf", "pages": count, "hidden_layer_pages": sorted(hidden), "reordered_pages": reordered,
                 "removed": {str(page): cut for page, cut in removed.items()}, "form_pages": sorted(forms),
                 "hidden_regions": {str(page): regions for page, regions in hidden.items()},
                 "picture_ocr": {str(page): items for page, items in picture_ocr.items()}, "garbled_read": garbled_read,

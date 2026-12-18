@@ -1,6 +1,7 @@
 """File metadata, explicit parsing, and local result routes."""
 from importlib.util import find_spec
 import shutil
+from typing import Literal
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
@@ -100,6 +101,12 @@ def parser_catalog(request: Request):
 def qc_summary(request: Request):
     """처리 깔때기(반입 전체 → 파싱 완료 → 자동 대조 → 검수 필요·판정 불가·통과 후보)와 파싱하지 못한 사유별 수."""
     return request.app.state.documents.qc_summary()
+
+
+@summary_router.get("/qc-sample")
+def qc_sample(request: Request, mode: Literal["priority", "random"] = "priority",
+              limit: int = Query(20, ge=1, le=100), seed: int = Query(0, ge=0, le=2**32 - 1)):
+    return request.app.state.documents.qc_sample(mode, limit, seed)
 
 
 @summary_router.post("/batch-outcomes")

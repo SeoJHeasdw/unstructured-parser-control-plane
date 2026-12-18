@@ -446,3 +446,15 @@ export async function importFromFolder(root: number, paths: string[]): Promise<I
  if (!Array.isArray(body.items)) throw new Error('가져오기 응답 형식을 확인할 수 없습니다.');
  return body.items;
 }
+
+export type SampleMode = 'priority' | 'random';
+export type QcSample = {
+ mode: SampleMode; seed: number; population: number; high: number; rule_version: string;
+ items: Array<{ id: string; seq: number; name: string; format: string; run_id: string; check: string | null;
+   severity: 'high' | 'medium' | 'low' | null; kind: string; group_size: number }>;
+};
+
+export async function getQcSample(mode: SampleMode, limit: number, seed: number, signal: AbortSignal) {
+ const query = new URLSearchParams({ mode, limit: String(limit), seed: String(seed) });
+ return readResponse<QcSample>(await fetch('/api/live/qc-sample?' + query, { signal }));
+}

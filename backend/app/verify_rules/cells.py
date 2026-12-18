@@ -16,13 +16,14 @@ import re
 
 from app.verify_rules import UnitCheck
 from app.verify_rules.chart import same_value, value_text
-from app.verify_rules.normalize import (CHART_KIND, CONSOLE_LABEL, DESCRIPTION_MARK, HEADING, PICTURE_LABEL, PICTURE_PLACE, SEPARATOR,
+from app.verify_rules.normalize import (CHART_KIND, CONSOLE_LABEL, DESCRIPTION_MARK, HEADING, IMAGE_MARK, PICTURE_LABEL, PICTURE_PLACE, SEPARATOR,
                                         SUPPLEMENT_OCR, cell_texts as split_cell_texts, cells as split_cells, clip, compact, value_key)
 from app.verify_rules.severity import sensitive, verdict
 from app.xlsx_controls import column_letters
 
 _COLUMN = re.compile(r"([A-Z]{1,3})\d+")
 _CSV_COLUMN = re.compile(r"(\d+)열")
+_PICTURE_ADDRESS = re.compile(r"\[그림\s+([A-Z]{1,3})([1-9]\d{0,6})\]")
 
 
 def _appended(cell: str, choices: list[str], row_values: str) -> bool:
@@ -251,11 +252,16 @@ class CellRule:
                     expected.setdefault(category, []).append(shown)
         source_text = None
         sheets = self._sheet_names
+        has_picture = any(IMAGE_MARK in self.view.raw[n - 1] for n in region)
         for n in region:
             if n in self.view.supplement or n in mapped:
                 continue  # 원본 행과 맞춘 줄(같은 행의 나머지 줄·차트 제목처럼 행 위치만 받은 줄은 여기서 본다)
             raw = self.view.raw[n - 1]
             plain = self.view.plain[n].strip()
+            if has_picture and (address := _PICTURE_ADDRESS.fullmatch(raw.strip())):
+                entries = self.view.rows.get((unit.sheet, int(address[2])), ())
+                if (n, _column_index(address[1] + address[2]), 1) in entries:
+                    continue
             if CHART_KIND.match(plain) or (HEADING.match(raw) and CONSOLE_LABEL.match(plain)):
                 continue
             plain = CONSOLE_LABEL.sub("", plain).strip()

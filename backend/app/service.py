@@ -848,6 +848,10 @@ class DocumentService:
             return "needs_review"
         return row["settled"] or ("undetermined" if row["blocking"] else "pass_candidate")
 
+    def qc_sample(self, mode: str, limit: int, seed: int) -> dict:
+        version = qc.rule_key()
+        return {"rule_version": version, **self.repo.qc_sample(version, mode=mode, limit=limit, seed=seed)}
+
     def qc_summary(self) -> dict:
         """처리 깔때기: 반입 전체 → 파싱 완료 → 자동 대조 → 판정 상태. 마지막 단계만 보고 처리율을 말하지 않도록 분모를 함께 준다."""
         rows = self.repo.qc_overview_all(qc.rule_key())

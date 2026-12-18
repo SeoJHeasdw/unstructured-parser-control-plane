@@ -151,7 +151,8 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
     if (appliedFocus.current || reviews === null) return;
     const check = focus?.check;
     if (check && /^[SF]/.test(check) && !verifyState?.data && !verifyState?.error) return;
-    const target = check ? items.find(item => item.key === check || item.spot?.id === check) : undefined;
+    const target = check ? items.find(item => item.key === check || item.spot?.id === check ||
+      (item.runId === runId && item.review?.finding_id === check)) : undefined;
     appliedFocus.current = true;
     if (target) { choose(target); return; }
     if (check && /^(S\d+|F[0-9a-f]{12})$/.test(check) && verifyState?.data) {

@@ -69,3 +69,8 @@ def test_a_page_missing_from_a_located_result_is_an_empty_scope(gold):
     result = _result(gold, "1쪽 글 0.08 bar", fmt="PDF", locations=[{"start_line": 1, "end_line": 1, "page": 1}])
     assert result.check({"check": "has", "text": "0.08 bar", "page": 1})[0]
     assert not result.check({"check": "has", "text": "0.08 bar", "page": 2})[0]  # 문서 전체에서 찾아 맞다고 하지 않는다
+
+
+def test_micro_sign_and_greek_mu_match_but_milli_does_not(gold):
+    assert _find(gold, "1,250 µS/cm", "1250 μS/cm") >= 0
+    assert _find(gold, "1,250 µS/cm", "1250 mS/cm") < 0

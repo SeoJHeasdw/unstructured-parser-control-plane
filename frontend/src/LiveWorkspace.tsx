@@ -9,6 +9,7 @@ import { ArrowLeft } from 'lucide-react';
 import { DocumentRuns } from './compare/LiveCompare';
 import { QcStateBadge } from './compare/QcGate';
 import { QcFunnel, qcFilters } from './QcFunnel';
+import { QcSampler } from './QcSampler';
 import { workspaceHref, type WorkspaceRoute } from './navigation';
 import { WorkspaceLink } from './WorkspaceLink';
 import FolderImport from './FolderImport';
@@ -462,6 +463,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
         <button className="lw-btn is-primary" onClick={pickFiles} disabled={uploading}><FilePlus2 size={18} />파일 추가</button>
     </>} description={!documents.length && !filtersActive && !loading ? '파일을 이 컴퓨터에 저장하고, 문서를 열어 파싱을 실행하세요.' : undefined}/>
     <QcFunnel revision={summaryRevision} active={active} selected={qc} onSelect={setQc} />
+    <QcSampler />
     <div className="lw-sheet">
       <div className="lw-tools">
         <label className="lw-search"><Search size={17} /><input aria-label="실제 문서 검색" placeholder="파일명, D번호, 확장자 또는 ID 검색" value={query} onChange={event => setQuery(event.target.value)} /></label>

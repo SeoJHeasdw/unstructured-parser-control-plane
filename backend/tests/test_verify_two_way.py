@@ -306,3 +306,41 @@ def test_mail_headers_are_read_as_label_value_rows(tmp_path):
     source = read_source(path, "EML", None)
     headers = next(unit for unit in source.units if unit.key == "headers")
     assert ["보낸 사람", "qc@example.com"] in [line.columns for line in headers.lines]
+
+
+def test_partial_picture_ocr_does_not_clear_other_pdf_pages():
+    pages = [_unit(f"p{i}", f"{i}쪽", [f"설비 {i}"], page=i) for i in range(1, 4)]
+    for page in pages:
+        page.pictures = 1
+    source = SourceText("PDF", "test", pages)
+    text = "설비 1\n[그림 속 글자]\n10 bar\n설비 2\n설비 3\n[그림 속 글자]\n20 bar"
+    locations = [{"start_line": start, "end_line": end, "page": page} for page, start, end in [(1, 1, 3), (2, 4, 4), (3, 5, 7)]]
+    evidence = {"kind": "pdf", "picture_ocr": {"1": [{"text": "10 bar"}], "3": [{"text": "20 bar"}]}}
+    result = verify(source, text, locations, "pdf-text", "PDF", evidence)
+    assert [(s["kind"], s["page"]) for s in result["spots"] if s["kind"].startswith("image_")] == [
+        ("image_ocr", 1), ("image_unread", 2), ("image_ocr", 3)]
+
+
+def test_picture_address_outside_an_excel_table_is_not_an_added_number():
+    unit = SourceUnit(key="sheet:점검", label="시트 점검", sheet="점검", lines=[
+        SourceLine(text="A1 점검표", ref="1행", row=1, cells=[{"cell": "A1", "value": "점검표"}])])
+    source = SourceText("XLSX", "test", [unit])
+    locations = [{"sheet": "점검", "row": row, "column": col, "columns": 1, "start_line": n, "end_line": n}
+                 for row, col, n in [(1, 1, 1), (6, 2, 4)]]
+
+    def check(mark):
+        return verify(source, "| 점검표 |\n<!-- image -->\n\n" + mark, locations, "docling", "XLSX")
+
+    assert _spots(check("[그림 B6]")) == [("image_unread", "medium", 2)]
+    for added in ("[그림 C6]", "[그림 B6] 99 bar", "[그림 B6] 부적합"):
+        assert ("added", "high", 4) in _spots(check(added))
+
+
+def test_pdf_picture_ocr_proof_only_covers_as_many_as_were_read():
+    page = _unit("p1", "1쪽", ["압력"], page=1)
+    page.pictures = 2
+    source = SourceText("PDF", "test", [page])
+    evidence = {"kind": "pdf", "picture_ocr": {"1": [{"text": "10 bar", "bbox": [0, 0, 12, 34]}]}}
+    result = verify(source, "압력\n[그림 속 글자]\n10 bar", [{"start_line": 1, "end_line": 3, "page": 1}], "pdf-text", "PDF", evidence)
+    unread = [spot for spot in result["spots"] if spot["kind"] == "image_unread"]
+    assert len(unread) == 1 and "2개 중 1개" in unread[0]["message"]

@@ -284,3 +284,20 @@ def test_msg_through_the_api(client):
     assert doc["status"] == "completed" and doc["parser"] == "python-msg", doc
     report = client.get(f"/api/live/documents/{doc['id']}/verify").json()
     assert report["summary"]["coverage"] == 1.0 and report["gate"]["state"] == "no_findings"
+
+
+def test_stacked_html_headers_keep_each_row_and_repeat_vertical_spans(tmp_path):
+    pytest.importorskip("docling.document_converter")
+    path = tmp_path / "headers.html"
+    path.write_text("""<html><head><meta charset="utf-8"></head><body>
+        <table><thead><tr><th rowspan="2">설비</th><th colspan="2">허용 범위</th></tr>
+        <tr><th>최소</th><th>최대</th></tr></thead>
+        <tbody><tr><td>EQ-17</td><td>2 °C</td><td>8 °C</td></tr></tbody></table></body></html>""", encoding="utf-8")
+    settings = Settings(runtime_dir=tmp_path / "rt")
+    parsed = parse_html(path, "HTML", settings)
+    rows = [[c.strip() for c in row.strip("|").split("|")] for row in parsed.markdown.splitlines() if row.startswith("|")]
+    assert rows[0] == ["설비", "허용 범위", ""] and rows[2] == ["설비", "최소", "최대"]
+    source = read_source(path, "HTML", settings, None)
+    assert not verify(source, parsed.markdown, [], parsed.parser, "HTML", parsed.evidence)["spots"]
+    changed = parsed.markdown.replace("최소", "최대")
+    assert verify(source, changed, [], parsed.parser, "HTML", parsed.evidence)["spots"]

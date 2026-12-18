@@ -918,6 +918,26 @@ class DocumentRepository:
 
     _IDS_PER_QUERY = 500   # SQLite 3.32 전의 바인딩 변수 상한(999) 아래
 
+    def qc_sample(self, rule_version: str, *, mode: str, limit: int, seed: int) -> dict:
+        from app.qc_sample import draw
+
+        with self.connect() as conn:
+            rows = conn.execute(f"""
+                SELECT d.id, d.seq, d.name, d.format, q.run_id, q.spots_total, q.machine_state,
+                       f.finding_id, f.kind, f.severity,
+                       EXISTS(SELECT 1 FROM review_requests v WHERE v.document_id=d.id AND v.run_id=q.run_id) AS reviewed
+                FROM documents d JOIN qc_runs q ON q.document_id=d.id AND q.run_id={LATEST_RUN} AND q.rule_version=?
+                LEFT JOIN qc_findings f ON f.rowid=(
+                    SELECT t.rowid FROM qc_findings t
+                    WHERE t.document_id=d.id AND t.run_id=q.run_id AND t.rule_version=q.rule_version
+                      AND NOT EXISTS(SELECT 1 FROM review_requests r
+                                     WHERE r.document_id=d.id AND r.run_id=q.run_id
+                                       AND r.finding_id=t.finding_id AND r.status!='open')
+                    ORDER BY t.rank LIMIT 1)
+                WHERE d.status='completed' AND d.result_file IS NOT NULL AND q.state='done'
+                ORDER BY d.seq, d.id""", (rule_version,))
+            return draw(rows, limit=limit, mode=mode, seed=seed)
+
     def qc_overview_all(self, rule_version: str) -> list[dict[str, Any]]:
         """모든 문서의 원장 상태와 검수 요청 수: 처리 깔때기용 전체 조회."""
         with self.connect() as conn:

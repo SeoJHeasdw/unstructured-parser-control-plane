@@ -384,3 +384,25 @@ def test_slide_footer_placeholders_are_not_reported_missing_but_body_text_still_
     dropped = parsed.markdown.replace("둘째 슬라이드", "")
     spots = verify(source, dropped, locations, parsed.parser, "PPTX", parsed.evidence)["spots"]
     assert [spot["source_hit"] for spot in spots] == ["둘째 슬라이드"]
+
+
+def test_pdf_reorders_reversed_numbered_columns_only_with_matching_geometry(tmp_path):
+    from pathlib import Path
+    from app.source_text import read_source
+    from app.verify import verify
+
+    settings = Settings(runtime_dir=tmp_path / "rt")
+    path = Path(__file__).resolve().parents[2] / "samples/qc-gold/B1/inputs/07_교대점검_두단과쪽경계.pdf"
+    parsed = parse_pdf_text(path, settings)
+    first = parsed.markdown.split("\n\n")[0]
+    assert first.index("1.1 교대") < first.index("1.2 검토") < first.index("2.1 검토") < first.index("2.2 기준")
+    assert first.index("B-014 다음") < first.index("2.1 검토")
+    assert parsed.evidence["reordered_pages"] == [1]
+    source = read_source(path, "PDF", settings, None)
+    assert sorted(first.splitlines()) == sorted(line.text for line in source.units[0].lines)
+    report = verify(source, parsed.markdown, [loc.model_dump() for loc in parsed.locations], parsed.parser, "PDF", parsed.evidence)
+    assert not report["spots"]
+    path = tmp_path / "one.pdf"
+    original = ["2.1 First", "2.2 Second", "1.1 Third", "1.2 Last"]
+    path.write_bytes(text_pdf([original]))
+    assert parse_pdf_text(path, settings).markdown.splitlines() == original

@@ -72,6 +72,11 @@ def test_high_finding_outside_first_400_reaches_review(tmp_path, monkeypatch):
         # 우선순위 순: 문서 끝(마지막 시트)의 높음 1곳이 첫 상세다(문서 순서 앞 400곳만 주면 빠진다).
         first = checked["spots"][0]
         assert first["key"] == "S441" and first["severity"] == "high" and first["sheet"] == "S12"
+        sample = client.get("/api/live/qc-sample").json()
+        assert sample["population"] == 1 and sample["items"][0]["check"] == first["id"]
+        assert sample["items"][0]["run_id"] == checked["run_id"]
+        assert client.get("/api/live/qc-sample?limit=101").status_code == 422
+        assert client.get("/api/live/qc-sample?mode=other").status_code == 422
         assert checked["top"][0] == "S441" and checked["top_spots"][0]["key"] == "S441"
         assert len(checked["spots"]) == 400 and checked["page"]["next"] == 400 and checked["spots_matched"] == 441
         assert checked["gate"]["state"] == "needs_review" and checked["gate"]["unresolved_high"] == 1
@@ -100,6 +105,7 @@ def test_high_finding_outside_first_400_reaches_review(tmp_path, monkeypatch):
         after = client.get(f"/api/live/documents/{doc_id}/verify", params={"limit": 5}).json()
         assert after["gate"]["unresolved"] == 440 and after["gate"]["unresolved_high"] == 0
         assert after["verdicts"][first["id"]] == "correct"
+        assert client.get("/api/live/qc-sample").json()["items"][0]["severity"] == "low"
         unreviewed = client.get(f"/api/live/documents/{doc_id}/verify", params={"unreviewed": True, "limit": 1}).json()
         assert unreviewed["spots_matched"] == 440 and unreviewed["spots"][0]["key"] != "S441"
         summary = client.get("/api/live/qc-summary").json()

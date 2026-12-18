@@ -10,6 +10,7 @@ backend/app/adapters/html.py
 backend/app/adapters/markdown_edit.py
 backend/app/adapters/msg.py
 backend/app/adapters/ocr.py
+backend/app/adapters/pdf_columns.py
 backend/app/adapters/pdf_text.py
 backend/app/adapters/pptx_notes.py
 backend/app/adapters/registry.py
@@ -71,6 +72,7 @@ backend/app/pdf_forms.py
 backend/app/pdf_layers.py
 backend/app/pptx_layers.py
 backend/app/qc.py
+backend/app/qc_sample.py
 backend/app/repository.py
 backend/app/retrieval_jobs.py
 backend/app/routers/__init__.py
@@ -251,6 +253,7 @@ frontend/src/OcrTimingDetails.tsx
 frontend/src/ParseSettings.tsx
 frontend/src/ParserWorkspace.tsx
 frontend/src/QcFunnel.tsx
+frontend/src/QcSampler.tsx
 frontend/src/ResetGuide.tsx
 frontend/src/SearchPipeline.tsx
 frontend/src/SearchWorkspace.tsx

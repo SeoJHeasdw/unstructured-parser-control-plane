@@ -43,7 +43,7 @@ _SHEET_KEY = re.compile(r"^sheet:")
 def norm(text: str) -> tuple[str, list[bool]]:
     """대조 기준 글(compact)과 글자마다 '앞에 띄어쓰기·표 꾸밈이 있었는지'. 천 단위 쉼표는 뺀다."""
     from app.verify_rules.normalize import compact, fold
-    folded = _GROUPING.sub("", fold(text))
+    folded = _GROUPING.sub("", fold(text)).replace("µ", "μ")
     out, gaps, gap = [], [], True
     for ch in folded:
         kept = compact(ch)

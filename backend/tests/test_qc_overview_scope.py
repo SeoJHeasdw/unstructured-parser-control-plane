@@ -141,3 +141,38 @@ def test_one_document_lookup_does_not_grow_with_unrelated_reviews(repo, world):
     large, large_all = _vm_steps(repo, one), _vm_steps(repo, everything)
     assert large_all > small_all * 10            # 재는 방법이 행 수를 느낀다
     assert large <= small * 1.2, (small, large)  # 관계없는 문서·검수 요청이 20배가 되어도 한 문서 조회는 그대로
+
+
+def test_sampling_skips_old_results_and_goes_to_the_unjudged_finding(repo, world):
+    result = repo.qc_sample(KEY, limit=10, mode="priority", seed=1)
+    assert result["population"] == 1
+    [item] = result["items"]
+    assert item["id"] == world["A"] and item["check"] == "F3"
+    assert item["severity"] == "high" and item["kind"] == "changed"
+    with repo.connect() as conn:
+        _review(conn, item["id"], item["run_id"], "correct", "F3")
+    assert not repo.qc_sample(KEY, limit=10, mode="priority", seed=1)["items"]
+    assert repo.qc_sample(KEY, limit=10, mode="random", seed=1)["population"] == 1
+
+
+def test_priority_sampling_spreads_risks_and_keeps_blind_checks(repo):
+    with repo.connect() as conn:
+        for i in range(100):
+            run = _id()
+            doc = _doc(conn, run=run)
+            if i < 10:
+                _ledger(conn, doc, run, settled="no_findings")
+            else:
+                _ledger(conn, doc, run, findings=("F1",))
+                if i > 10:
+                    conn.execute("UPDATE qc_findings SET severity='medium', kind='image_unread' WHERE document_id=?", (doc,))
+    result = repo.qc_sample(KEY, limit=5, mode="priority", seed=123)
+    assert result["population"] == 100 and result["high"] == 1
+    items = result["items"]
+    assert len({r["id"] for r in items}) == 5
+    assert items[0]["kind"] == "changed"
+    assert sum(i["kind"] == "no_findings" for i in items) == 1
+    assert {i["group_size"] for i in items if i["kind"] == "image_unread"} == {89}
+    assert result == repo.qc_sample(KEY, limit=5, mode="priority", seed=123)
+    assert result["items"] != repo.qc_sample(KEY, limit=5, mode="priority", seed=124)["items"]
+    assert len(repo.qc_sample(KEY, limit=100, mode="random", seed=1)["items"]) == 100

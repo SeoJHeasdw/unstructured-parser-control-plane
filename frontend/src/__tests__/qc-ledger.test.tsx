@@ -23,7 +23,7 @@ const base = { id: doc.id, run_id: RUN, is_latest: true, document_status: 'compl
   units: [], top: ['S441'], notes: [], spots_total: 441, gate, reasons: gate.reasons,
   checks: [{ id: 'preserved', label: '제자리 셀 값', state: 'done', derived_from: 'same_layer', units: 12, checked: 12, excluded: 0, unverified: 0 }] };
 
-function serveReview(firstPage: unknown[], secondPage: unknown[], posted: Record<string, unknown>[]) {
+function serveReview(firstPage: unknown[], secondPage: unknown[], posted: Record<string, unknown>[], reviews: unknown[] = []) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const method = init?.method ?? 'GET';
@@ -41,7 +41,7 @@ function serveReview(firstPage: unknown[], secondPage: unknown[], posted: Record
     if (path === `/api/live/documents/${doc.id}/runs`) return json({ runs: [{ run_id: RUN, completed_at: '', parser: 'docling', parser_version: '2', ocr_enabled: null, is_latest: true }] });
     if (path === `/api/live/documents/${doc.id}/runs/${RUN}`) return json({ run_id: RUN, completed_at: '', parser: 'docling', parser_version: '2', ocr_enabled: null, is_latest: true,
       markdown: Array.from({ length: 520 }, (_, i) => `| 줄 ${i + 1} |`).join('\n'), warnings: [], locations: [] });
-    if (path.startsWith('/api/live/reviews?')) return json({ reviews: [], counts: {} });
+    if (path.startsWith('/api/live/reviews?')) return json({ reviews, counts: {} });
     if (path === `/api/live/documents/${doc.id}/verify/spots/S441?run=${RUN}`) return json({ ...high, run_id: RUN });
     if (path.startsWith(`/api/live/documents/${doc.id}/verify?`)) {
       const params = new URLSearchParams(path.split('?')[1]);
@@ -61,6 +61,15 @@ beforeEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('자동 대조 원장', () => {
+  it('표본의 finding ID가 이미 검수 요청으로 열려 있으면 같은 실행의 V번호를 선택한다', async () => {
+    const open = { ...high, id: 7, finding_id: high.id, spot: high.key, document_id: doc.id, run_id: RUN,
+      note: '이번 실행의 표본', status: 'open', origin: 'console' };
+    serveReview([high], [], [], [open, {...open, id: 8, run_id: 'b'.repeat(32), note: '다른 실행의 요청'}]);
+    history.replaceState(null, '', `/?view=live&doc=${doc.id}&review=source&run=${RUN}&check=${high.id}`);
+    render(<App />);
+    const bar = await screen.findByRole('region', { name: '확인할 곳' });
+    expect(await within(bar).findByText('이번 실행의 표본')).toBeTruthy();
+  });
   it('받은 쪽에 없는 S번호도 주소로 열고, finding ID로 검수 요청을 만들며, 판정 상태와 이유를 펼친다', async () => {
     const user = userEvent.setup();
     const posted: Record<string, unknown>[] = [];
@@ -365,4 +374,38 @@ describe('리뷰 후 점검에서 찾은 것', () => {
     expect(screen.getByText('문서1.xlsx')).toBeTruthy();                              // 이어 받은 행이 남아 있다
     expect(screen.queryByRole('button', { name: /더 보기/ })).toBeNull();
   });
+});
+
+it('표본 검수는 선택한 건수만 요청하고 원장 변경 없이 해당 실행의 의심점으로 연결한다', async () => {
+  const user = userEvent.setup();
+  const calls: URL[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), location.href);
+    if (url.pathname === '/api/live/qc-sample') {
+      calls.push(url);
+      return json({ mode: 'random', seed: 1, population: 50000, high: 300, rule_version: 'v', items: [
+        { ...doc, run_id: RUN, check: high.id, severity: 'high', kind: 'cell_changed', group_size: 300 },
+      ] });
+    }
+    if (url.pathname === '/api/live/documents') return json({ documents: [doc] });
+    return json({}, 404);
+  }));
+  render(<LiveWorkspace/>);
+  const panel = within(screen.getByRole('region', {name: '표본 검수'}));
+  expect(calls).toHaveLength(0);
+  await user.selectOptions(panel.getByLabelText('표본 추출 방식'), 'random');
+  await user.selectOptions(panel.getByLabelText('표본 크기'), '10');
+  await user.click(panel.getByRole('button', {name: '표본 뽑기'}));
+  const link = await panel.findByRole('link', {name: /압력기록/});
+  expect(calls[0].searchParams.get('mode')).toBe('random');
+  expect(calls[0].searchParams.get('limit')).toBe('10');
+  expect(link.getAttribute('href')).toContain('check=' + high.id);
+  expect(link.getAttribute('href')).toContain('run=' + RUN);
+  expect(panel.getByText(/대상 50,000건/)).toBeTruthy();
+  await user.selectOptions(panel.getByLabelText('D9 표본 기록'), '오류 발견');
+  await user.click(panel.getByRole('button', {name: '표본 접기'}));
+  await user.click(panel.getByRole('button', {name: /표본 펼치기/}));
+  expect(panel.getByRole('status').textContent).toContain('오류 발견 1');
+  expect(panel.getByText(/미판정 높음 300건 중 1건 추출/)).toBeTruthy();
+  expect(calls).toHaveLength(1);
 });
