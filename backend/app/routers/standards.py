@@ -884,7 +884,7 @@ def design_rows_remove(request: Request, design: int, body: Application):
 
 
 class Handover(BaseModel):
-    author: str = Body(..., max_length=40)
+    author: str = Body("", max_length=40)
     lines: list[int] = Body(default_factory=list, max_length=500)
     filters: Filters | None = None
 
@@ -939,6 +939,7 @@ class RegistrationSubmit(BaseModel):
     author: str = Body(..., min_length=1, max_length=40)
     note: str = Body("", max_length=120)
     lines: list[int] = Body(default_factory=list, max_length=register.LIMIT)
+    versions: dict[int, int] | None = None
 
 
 @router.post("/registrations/{rid}/submit")
@@ -958,9 +959,9 @@ def design_rows_restore(request: Request, design: int, body: RowLines):
 
 
 @router.get("/designs/{design}")
-def design_page(request: Request, design: int, filters: Filters = Depends(), offset: int = Query(0, ge=0),
+def design_page(request: Request, design: int, ready_only: bool = False, filters: Filters = Depends(), offset: int = Query(0, ge=0),
                 limit: int = Query(designs.PAGE, ge=1, le=200), facet: str = "", value_q: str = Query("", max_length=200)):
-    return designs.page(_store(request), design, offset, limit, facet=facet, value_q=value_q, **filters.model_dump())
+    return designs.page(_store(request), design, offset, limit, ready_only=ready_only, facet=facet, value_q=value_q, **filters.model_dump())
 
 
 @router.patch("/designs/{design}")

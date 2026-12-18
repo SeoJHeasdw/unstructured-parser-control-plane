@@ -160,8 +160,10 @@ def unpack(item):
 SELECT = """SELECT r.*,c.batch,c.note FROM design_rows r LEFT JOIN changes c ON c.id=r.change_id WHERE """
 
 
-def page(store, design, offset=0, limit=PAGE, facet="", value_q="", **filters):
+def page(store, design, offset=0, limit=PAGE, facet="", value_q="", ready_only=False, **filters):
     sql, params = where(design, facet=facet, **filters)
+    if ready_only:
+        sql += " AND r.state IN ('ready','reviewed')"
     with store.session() as db:
         info = metadata(db, design)
         if facet:
@@ -172,9 +174,11 @@ def page(store, design, offset=0, limit=PAGE, facet="", value_q="", **filters):
         system = filters.get("system") or ""
         empty = db.execute("""SELECT count(*) FROM design_rows WHERE design=? AND state!='deleted' AND (?='' OR system=?)
                               AND coalesce(json_extract(payload,'$.name'),'')=''""", (design, system, system)).fetchone()[0]
-        matched, ready = db.execute("SELECT count(*),sum(r.state IN ('ready','reviewed')) FROM design_rows r WHERE " + sql, params).fetchone()
+        matched, ready, available = db.execute(
+            "SELECT count(*),sum(r.state IN ('ready','reviewed')),sum(r.state NOT IN ('pending','approved','deleted')) "
+            "FROM design_rows r WHERE " + sql, params).fetchone()
         rows = db.execute(SELECT + sql + " ORDER BY r.line LIMIT ? OFFSET ?", (*params, limit, offset))
-        return {"design": info, "matched": matched, "ready": ready or 0, "counts": counts, "systems": systems, "empty": empty,
+        return {"design": info, "matched": matched, "ready": ready or 0, "available": available or 0, "counts": counts, "systems": systems, "empty": empty,
                 "rows": [unpack(item) for item in rows]}
 
 

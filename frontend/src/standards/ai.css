@@ -23,3 +23,7 @@
 .gov-ai-note { white-space: normal; }
 .gov-ai .gov-ai-warning, .gov-ai-note.is-warning, .gov-suggestion.is-inferred { color: var(--warn); }
 .gov-suggestion.is-inferred { background: var(--warn-soft); }
+
+.button-secondary.std-ai-action { display:inline-flex; align-items:center; gap:6px; color:#fff; background:#604297; border-color:#604297; font-weight:650; }
+.button-secondary.std-ai-action:hover:not(:disabled) { color:#fff; background:#4b307f; border-color:#4b307f; }
+.button-secondary.std-ai-action:disabled { opacity:1; background:#f5f1fc; border-color:#d4c9e8; color:#65567d; }

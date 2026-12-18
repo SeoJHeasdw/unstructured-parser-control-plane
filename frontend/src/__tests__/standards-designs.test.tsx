@@ -75,8 +75,11 @@ it('원천 매핑 현황 한 목록을 열어 선택한 행만 용어 신청하�
   expect(within(system).getAllByRole('option').map(o=>o.textContent)).toEqual(['전체 시스템 · 2,005','ERP · 5','SHOP · 2,000']);
   expect(screen.getByLabelText(/용어가 빈 행만/).closest('label')!.textContent).toContain('12');
   await user.click(await screen.findByLabelText('2행 선택'));
-  await user.click(screen.getByRole('button',{name:'선택 1건 용어 신청'}));
-  let dialog=within(screen.getByRole('dialog'));
+  await user.click(screen.getByRole('button',{name:'선택 1건 용어 신청 검토'}));
+  const dialog=within(screen.getByRole('dialog'));
+  expect(dialog.getByText('TEST_2')).toBeTruthy();
+  expect(dialog.queryByText('TEST_3')).toBeNull();
+  expect(sent).toHaveLength(0);
   await user.clear(dialog.getByLabelText('요청자'));
   await user.type(dialog.getByLabelText('요청자'),'모델링');
   await user.click(dialog.getByRole('button',{name:'1행 신청하기'}));
@@ -85,10 +88,8 @@ it('원천 매핑 현황 한 목록을 열어 선택한 행만 용어 신청하�
   await user.click(screen.getByLabelText(/용어가 빈 행만/));
   await waitFor(()=>expect(screen.getByRole('button',{name:/검색 결과 앞 100행 용어 등록 신청으로/})).toHaveProperty('disabled',false));
   await user.click(screen.getByRole('button',{name:/검색 결과 앞 100행 용어 등록 신청으로/}));
-  dialog=within(screen.getByRole('dialog'));
-  expect(dialog.getByText(/앞에서부터 100행만 넘깁니다/)).toBeTruthy();
-  await user.click(dialog.getByRole('button',{name:'100행 넘기기'}));
-  expect(handed).toEqual([{author:'모델링',filters:{q:'',state:'',system:'',column_filter:'',empty:true}}]);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(handed).toEqual([{filters:{q:'',state:'',system:'',column_filter:'',empty:true}}]);
   expect(navigate).toHaveBeenCalledWith({page:'register',work:5});
 });
 
@@ -177,4 +178,58 @@ it('빈 원천 매핑 현황도 목록 화면이고, 행 추가 창에서 고정
   expect(dialog.getByText(/삭제된 원천 1행/)).toBeTruthy();
   expect(dialog.getByRole('button',{name:/2행 더하기/})).toHaveProperty('disabled',false);
   expect(fetch.mock.calls.some(([url])=>url.includes('apply=true')||url.includes('/suggest'))).toBe(false);
+});
+
+it('검색 결과 신청 검토는 서버가 거른 대상만 페이지별로 읽고 취소하면 신청하지 않는다',async()=>{
+  const user=userEvent.setup(), design={id:7,revision:3,total:400};
+  const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/designs/master'))return json({design:7});
+    if(url.includes('/designs/7?')) {
+      const params=new URL(url,'http://x').searchParams;
+      const preview=params.has('ready_only');
+      return json({design,matched:preview?101:400,ready:101,systems:{},counts:{},rows:preview?[rows[params.get('offset')==='100'?1:0]]:rows});
+    }
+    return json({sources:[]});
+  });
+  vi.stubGlobal('fetch',fetch);
+  render(<StandardsMapping active onNavigate={vi.fn()}/>);
+  await user.click(await screen.findByRole('button',{name:'신청 가능 101건 용어 신청 검토'}));
+  const dialog=within(screen.getByRole('dialog'));
+  expect(await dialog.findByText('TEST_2')).toBeTruthy();
+  expect(dialog.queryByText('TEST_3')).toBeNull();
+  await user.click(dialog.getByRole('button',{name:'다음'}));
+  expect(await dialog.findByText('TEST_3')).toBeTruthy();
+  await user.click(dialog.getByRole('button',{name:'돌아가기'}));
+  expect(fetch.mock.calls.some(([url,init])=>url.includes('/suggest')||init?.method==='POST')).toBe(false);
+});
+
+it('상단 용어 등록 신청 탭도 선택한 행으로 팝업 없이 등록 작업만 연다', async()=>{
+  const {default: Shell}=await import('../standards/StandardsShell');
+  const user=userEvent.setup(), previous=window.location.href;
+  const design={id:7,revision:3,total:2};
+  let configured=false;
+  const writes:unknown[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/designs/master')) return json({design:7});
+    if(url.includes('/designs/7?')) return json({design,matched:2,ready:2,systems:{},counts:{},rows});
+    if(init?.method==='POST') {
+      writes.push([url,JSON.parse(String(init.body))]);
+      return json({id:4,count:1,skipped:0});
+    }
+    if(url.endsWith('/registrations/4'))return json({id:4,author:'담당',created:'',documents:[],rows:[rows[1]]});
+    return json({sources:[],configured});
+  }));
+  try {
+    window.history.replaceState({},'', '?view=mapping');
+    render(<Shell/>);
+    await user.click(await screen.findByLabelText('3행 선택'));
+    await user.click(screen.getByRole('link',{name:'용어 등록 신청'}));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(await screen.findByRole('heading',{name:'용어 등록 신청 #4'})).toBeTruthy();
+    expect(await screen.findByRole('button',{name:/추천 전 1행 AI 추천/})).toHaveProperty('disabled',true);
+    configured=true;
+    fireEvent.focus(window);
+    await waitFor(()=>expect(screen.getByRole('button',{name:/추천 전 1행 AI 추천/})).toHaveProperty('disabled',false));
+    expect(writes).toEqual([['/api/standards/designs/7/registrations',{lines:[3]}]]);
+  } finally { window.history.replaceState({},'',previous); }
 });

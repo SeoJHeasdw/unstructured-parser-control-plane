@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { BookA, ChevronRight } from 'lucide-react';
 import { PageHeader, TooltipLayer } from '../ui';
@@ -22,6 +22,7 @@ type View = typeof VIEWS[number];
 export default function StandardsShell() {
   const {route, go: navigate} = useWorkspaceRoute();
   const view = VIEWS.find(page => page === route.page) ?? 'dictionary';
+  const mapping = useRef<{offerSelection: () => boolean}>(null);
   const [visited, setVisited] = useState<View[]>([view]);
 
   useEffect(() => {
@@ -32,6 +33,7 @@ export default function StandardsShell() {
   function go(route: WorkspaceRoute) {
     const page = VIEWS.find(item => item === route.page);
     if (!page) return;
+    if (view === 'mapping' && page === 'register' && !route.work && mapping.current?.offerSelection()) return;
     navigate(route);
   }
   function link(event: MouseEvent<HTMLAnchorElement>, page: View) {
@@ -53,7 +55,7 @@ export default function StandardsShell() {
           <Icon size={19} aria-hidden="true"/><span>{destinations[page].label}</span></a></div>;
       })}</nav>
     </aside>
-    <main className="shell-main">
+    <main className="shell-main is-standards">
       <header className={practice ? "shell-header is-practice" : "shell-header"}><div className="shell-topbar">
         <span className="shell-breadcrumb">데이터 표준<ChevronRight size={14}/><strong>{destinations[view].label}</strong></span>
         {practice ? <div className="std-practice"><strong>실습 사전 · 합성 자료</strong>
@@ -68,7 +70,7 @@ export default function StandardsShell() {
         {view === 'candidates' && <StandardsReview key={route.batch} initialBatch={route.batch} onNavigate={go} />}
         {view === 'changes' && <StandardsReview history onNavigate={go} />}
         {visited.includes('evidence') && <div hidden={view !== 'evidence'}><StandardsEvidence route={route} active={view === 'evidence'} onNavigate={go} /></div>}
-        {visited.includes('mapping') && <div hidden={view !== 'mapping'}><StandardsMapping active={view === 'mapping'} onNavigate={go} /></div>}
+        {visited.includes('mapping') && <div hidden={view !== 'mapping'}><StandardsMapping ref={mapping} active={view === 'mapping'} onNavigate={go} /></div>}
         {visited.includes('register') && <div hidden={view !== 'register'}><StandardsRegister active={view === 'register'} work={route.work} onNavigate={go} /></div>}
         {visited.includes('dictionary') && <div hidden={view !== 'dictionary'}><StandardsDictionary active={view === 'dictionary'} onNavigate={go} /></div>}
         {visited.includes('termcheck') && <div hidden={view !== 'termcheck'}><StandardsTerms active={view === 'termcheck'} onNavigate={go} /></div>}

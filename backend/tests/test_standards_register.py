@@ -37,11 +37,13 @@ def test_handover_is_capped_at_one_hundred_rows(client):
     client.post(f"{ROOT}/designs/{design}/rows", params={"apply": True}, json={"text": text})
     url = f"{ROOT}/designs/{design}/registrations"
     assert client.post(url, json={"author": "모델링", "lines": list(range(1, 102))}).status_code == 422
-    whole = client.post(url, json={"author": "모델링", "filters": {"empty": True}}).json()
+    whole = client.post(url, json={"filters": {"empty": True}}).json()
     assert (whole["count"], whole["skipped"]) == (100, 30)
     work = client.get(f"{ROOT}/registrations/{whole['id']}").json()
     assert [r["line"] for r in work["rows"]][:3] == [1, 2, 3] and len(work["rows"]) == 100
-    assert [r["id"] for r in client.get(url).json()] == [whole["id"]]
+    assert not work["author"]
+    assert client.get(url).json()[0]["origin"] == "S.T.C000"
+    assert client.get(ROOT + "/changes").json()["total"] == 0
 
 
 def test_standard_choices_quote_chosen_documents_and_nonstandard_ones_see_only_the_column(client, publish_standard):
@@ -104,3 +106,50 @@ def test_a_chosen_candidate_is_written_to_the_mapping_row_and_submitted_for_appr
     pending = client.get(ROOT + "/changes", params={"kind": "terms"}).json()["items"]
     assert [(p["name"], p["after"]["english"], p["after"]["abbr"]) for p in pending] == [("설비 자산 번호", "Equipment Asset Number", "EQUIP_AST_NO")]
     assert any("순서대로 부여하는 번호" in w for w in pending[0]["warnings"])
+
+
+def test_ai_drafts_fill_gaps_but_cannot_replace_dictionary_values_or_claim_a_quote(client, publish_standard):
+    design, _, _ = setup(client, publish_standard)
+    rid = client.post(f"{ROOT}/designs/{design}/registrations", json={"author": "모델링", "lines": [2]}).json()["id"]
+    client.app.state.standards_chat = lambda: lambda *_: json.dumps({"terms": [
+        {"name": "설비 번호", "definition": "설비의 번호", "english": "Wrong", "abbr": "BAD", "domain": "번호 V9"},
+        {"name": "장비 번호", "definition": "장비의 번호", "english": "Device Number", "abbr": "dev_no",
+         "domain": "번호 V25", "comparison": "메모보다 식별자에 가깝다.", "citation": "위조"},
+        {"name": "장비 내용", "definition": "장비의 메모", "abbr": "1 - X", "domain": "설명 V500"}]})
+    known, partial, invalid = client.post(f"{ROOT}/registrations/{rid}/rows/2/suggest").json()["nonstandard"]
+    assert (known["english"], known["abbr"], known["domain"]) == ("Equipment Number", "EQUIP_NO", "번호 V25")
+    assert partial["draft_fields"] == {"english": "Device Number", "abbr": "DEV_NO"}
+    assert partial["comparison"] == "메모보다 식별자에 가깝다." and "citation" not in partial
+    assert not invalid["draft_fields"] and not invalid["domain"]
+    assert not client.get(f"{ROOT}/registrations/{rid}").json()["rows"][0]["name"]
+
+
+def test_review_pages_and_registration_submission_use_only_reviewed_versions(client, publish_standard):
+    design, _, _ = setup(client, publish_standard, "A\tORD\tMEMO\t\nA\tORD\tA1\t자산 번호\nA\tORD\tA2\t자산 번호\nB\tORD\tB1\t자산 번호")
+    url = f"{ROOT}/designs/{design}"
+    page = client.get(url, params={"system": "A", "ready_only": True, "limit": 1, "offset": 1}).json()
+    assert page["matched"] == 2 and page["rows"][0]["line"] == 3
+    rid = client.post(url + "/registrations", json={"author": "담당자", "lines": [2, 3]}).json()["id"]
+    submit = f"{ROOT}/registrations/{rid}/submit"
+    body = {"author": "담당자", "lines": [3], "versions": {"3": page["rows"][0]["version"]}}
+    assert client.post(submit, json={**body, "versions": {"3": 999}}).status_code == 409
+    assert client.post(submit, json=body).json()["count"] == 1
+    assert [r["state"] for r in client.get(f"{ROOT}/registrations/{rid}").json()["rows"]] == ["ready", "pending"]
+
+
+def test_mapping_review_shows_first_submitted_origin_and_keeps_one_decision(client, publish_standard):
+    design, _, _ = setup(client, publish_standard, "OPS\tEQUIP\tTAG_NO\t설비 번호\nOPS\tREPAIR\tEQ_NO\t설비 번호")
+    url = f"{ROOT}/designs/{design}"
+    rid = client.post(url + "/registrations", json={"lines": [1, 2]}).json()["id"]
+    submit = f"{ROOT}/registrations/{rid}/submit"
+    assert client.post(submit, json={"author": " "}).status_code == 422
+    receipt = client.post(submit, json={"author": "확인자"}).json()
+    assert receipt["count"] == 1
+    changes = ROOT + "/changes"
+    params = {"kind": "terms", "batch": receipt["batch"]}
+    item = client.get(changes, params=params).json()["items"][0]
+    assert item["author"] == "확인자"
+    assert item["mapping"]["line"] == 1 and item["mapping"]["column"] == "TAG_NO"
+    assert item["mapping"]["korean"] == "설비 번호" and len(item["after"]["sources"]) == 3
+    assert client.get(changes, params={**params, "facet": "abbr"}).json()["values"] == ["EQUIP_NO"]
+    assert client.get(changes, params={**params, "facet": "system"}).json()["values"] == ["OPS"]

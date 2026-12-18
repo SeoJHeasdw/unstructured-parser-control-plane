@@ -2,7 +2,7 @@ import { useUpdates } from './sync';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RelationExplorer from './RelationExplorer';
 import type { Point } from './RelationExplorer';
-import { Network, History, Maximize2, Plus, ArrowRight, BookOpen, Pencil, Trash2, ChevronDown, ClipboardPaste, FileSpreadsheet, LoaderCircle, Search, RefreshCw, Undo2 } from 'lucide-react';
+import { Network, History, Maximize2, Plus, ArrowRight, BookOpen, Pencil, Trash2, ChevronDown, ClipboardPaste, FileSpreadsheet, LoaderCircle, Search, Sparkles, RefreshCw, Undo2 } from 'lucide-react';
 import { Modal } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
@@ -19,7 +19,7 @@ import type { ColumnRules, FilterSource } from './columnFilters';
 import { DictionaryCell, EditBar, useCellEdits, cell } from './DictionaryCells';
 import EntryEditor from './EntryEditor';
 import SimilarWords from './SimilarWords';
-import { modelStatus } from './ai';
+import { useModelConfigured, setupHint } from './ai';
 import type { Edit } from './EntryEditor';
 import { propose, kinds, getBatches } from './governance';
 import type { Receipt } from './governance';
@@ -258,7 +258,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
   const [syncing, setSyncing] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [similar, setSimilar] = useState(false);
-  const [configured, setConfigured] = useState(false);
+  const configured = useModelConfigured(active);
   const [issuesOpen, setIssuesOpen] = useState(false);
   const [incoming, setIncoming] = useState<Incoming>(null);
   useFileDrop(active, useCallback((file: File) => { setIncoming({ file }); setImporting(true); }, []));
@@ -275,12 +275,6 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
     getSync().then(next => { if (live) setSync(next); }, () => {});
     return () => { live = false; };
   }, [active, state, refresh]);
-  useEffect(() => {
-    if (!active) return;
-    let live = true;
-    modelStatus().then(s => { if (live) setConfigured(s.configured); }, () => {});
-    return () => { live = false; };
-  }, [active]);
   async function recount() {
     setSyncing(true); setError('');
     try { setSync(await runSync(rememberedName())); setRefresh(n => n + 1); }
@@ -322,15 +316,31 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
             {!!edits.counts(k) && <em className="dict-count">수정 {edits.counts(k)}</em>}
           </button>)}</div>
         <span className="std-spacer"/>
-        <span className={'dict-sync' + (sync?.stale ? ' is-stale' : '')} data-tip="단어의 관련 시스템·용어 연결 현황은 승인된 용어를 모두 훑어 셉니다. 사전이 바뀐 뒤 눌러 다시 셉니다. 용어의 관련 시스템은 항상 최신입니다.">
-          계산 열 {sync?.synced ? savedAt(sync.synced) + (sync.by ? ' · ' + sync.by : '') : '동기화 전'}{sync?.synced && sync.stale && ' · 사전 변경 후 미반영'}
-          <button className="button-secondary" disabled={syncing || !state?.words} onClick={recount}>
-            <RefreshCw size={14} className={syncing ? 'ui-spin' : undefined}/>{syncing ? '세는 중…' : '동기화'}</button></span>
         {state?.practice_available && <button className="text-button" disabled={opening} onClick={openPractice}
           data-tip="이 PC에서 합성 Excel을 별도 사전에 불러옵니다. 기존 데이터는 유지됩니다.">{opening ? '준비 중…' : '실습 사전 열기'}</button>}
         {kind === 'terms' && <WorkspaceLink className="text-button" to={{page:'termcheck'}} onNavigate={onNavigate}>용어 점검</WorkspaceLink>}
         <WorkspaceLink className="text-button" to={{page:'candidates'}} onNavigate={onNavigate}>
           승인 대기 {pending.toLocaleString()}건 <ArrowRight size={14}/></WorkspaceLink>
+      </div>
+      <div className="dict-tools">
+        <div className={'dict-sync' + (sync?.stale || !sync?.synced ? ' is-stale' : '')}>
+          <button className="button-primary" disabled={syncing || !state?.words} onClick={recount}
+            data-tip={state?.words ? '승인된 용어를 기준으로 단어별 관련 시스템과 연결 용어 수를 다시 셉니다.' : '단어 사전을 먼저 등록하세요.'}>
+            <RefreshCw size={16} className={syncing ? 'ui-spin' : undefined}/>{syncing ? '동기화 중…' : '동기화'}</button>
+          <span role="status"><b>단어별 관련 시스템 · 연결 용어 수</b>
+            {sync?.synced ? (sync.stale ? '사전 변경 후 미반영 · ' : '마지막 동기화 · ') + savedAt(sync.synced) : '동기화 전'}
+            {sync?.by && ' · ' + sync.by}</span>
+        </div>
+        <div className="dict-ai">
+          {kind === 'words' ? <button type="button" className="button-secondary std-ai-action"
+            disabled={!configured || !list?.entries.length || removed === 'only'}
+            data-tip={configured ? '현재 목록에서 뜻이 가까운 단어 쌍을 찾습니다.' : setupHint}
+            onClick={() => setSimilar(true)}><Sparkles size={15}/>AI 유의어 후보</button> :
+            <WorkspaceLink className="button-secondary std-ai-action" to={{page:'register'}} onNavigate={onNavigate}>
+              <Sparkles size={15}/>AI 용어 추천</WorkspaceLink>}
+          <span>{configured ? (kind==='words' ? '단어 신청·수정에서 AI 영문명·약어와 정의 초안도 받을 수 있습니다.' : '원천 컬럼별 후보를 비교합니다.') : setupHint}</span>
+          {!configured && !practice && <a className="text-button" href="/?view=models&tab=chat" target="_blank" rel="noreferrer">모델 연결</a>}
+        </div>
       </div>
       <div className="std-dict-search">
         {summary && <>
@@ -348,8 +358,6 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
           {list && (query || system || columnFilter || removed) && <span>{list.matched.toLocaleString()} / {(list.total + (removed ? list.deleted ?? 0 : 0)).toLocaleString()}개</span>}
         </>}
         <span className="std-spacer"/>
-        {kind === 'words' && configured && summary && <button type="button" className="button-secondary" disabled={!list?.entries.length}
-          data-tip="지금 목록의 단어마다 뜻이 가까운 다른 표준 단어를 AI가 고릅니다. 사람이 확정한 쌍만 신청합니다." onClick={() => setSimilar(true)}>AI 유의어 후보</button>}
         {summary && <a className="button-quiet" href={dictionaryXlsx(kind)} download aria-label="Excel 내려받기" data-tip="승인된 사전 Excel 내려받기"><FileSpreadsheet size={16}/></a>}
         <button type="button" disabled={!state} className="button-secondary" onClick={() => setImporting(true)}>
           <ClipboardPaste size={15}/>{summary ? 'Excel 일괄 요청' : 'Excel 사전 넣기'}</button>

@@ -8,7 +8,7 @@ import type { Entry, Kind, Origin } from './api';
 import { actions, definition, kinds, propose } from './governance';
 import { useSources } from './useSources';
 import { AlertTriangle, CircleAlert, LockKeyhole, RotateCcw, Sparkles } from 'lucide-react';
-import { wordIdeas } from './ai';
+import { setupHint, wordIdeas } from './ai';
 import type { Option } from './ai';
 import type { Action, Draft, Receipt } from './governance';
 
@@ -158,11 +158,11 @@ export default function EntryEditor({ kind, edit, close, done }: {
           </label>;
         })}
       {!remove && kind === 'domains' && <p className="wide">도메인 그룹 하나에 여러 규격을 등록할 수 있습니다. 규격을 수정하면 연결된 용어도 함께 변경됩니다. 형식·TYPE·LENGTH를 비우면 표준 도메인에서 채웁니다.</p>}
-      {!remove && kind === 'words' && catalog.connected && <section className="wide gov-ai">
+      {!remove && kind === 'words' && <section className="wide gov-ai">
         <div className="gov-bar">
-          <button className="button-secondary" disabled={!catalog.connected || !values.name.trim()} onClick={recommend}>
+          <button className="button-secondary std-ai-action" disabled={!catalog.connected || !values.name.trim()} onClick={recommend}>
             <Sparkles size={15}/>{request === 'word' ? '추천 중…' : 'AI 영문명·약어 추천'}</button>
-          <span>한글명과 정의, 승인된 표기 예시를 참고합니다.</span>
+          <span>{catalog.connected ? '한글명과 정의, 승인된 표기 예시를 참고합니다.' : setupHint}</span>
         </div>
         {options.map(option => <div className="gov-ai-option" key={option.abbr}>
           <div className="gov-bar"><strong>{option.abbr}</strong>{option.english}<span className="std-spacer"/>
@@ -173,13 +173,13 @@ export default function EntryEditor({ kind, edit, close, done }: {
           {!!option.used.length && <p className="gov-ai-warning">같은 약어 사용 중 · {option.used.join(', ')}</p>}
         </div>)}
       </section>}
-      {!remove && catalog.connected && catalog.domains.length > 0 && <div className="wide">
-        <div className="gov-bar"><select aria-label="정의 근거 영역" value={area} onChange={e => {setScope(e.target.value);setDraft(undefined);}}>
+      {!remove && <div className="wide">
+        <div className="gov-bar">{catalog.domains.length > 0 && <select aria-label="정의 근거 영역" value={area} onChange={e => {setScope(e.target.value);setDraft(undefined);}}>
           {catalog.domains.length > 1 && <option value="">업무 영역 선택</option>}
-          {catalog.domains.map(d => <option key={d}>{d}</option>)}</select>
-          <button className="button-secondary" disabled={!area || !values.name.trim() || !catalog.connected} onClick={suggest}>
+          {catalog.domains.map(d => <option key={d}>{d}</option>)}</select>}
+          <button className="button-secondary std-ai-action" disabled={!area || !values.name.trim() || !catalog.connected} onClick={suggest}>
             {request === 'definition' ? '작성 중…' : 'AI 정의 초안'}</button>
-          <span>이름, 약어와 업무 근거를 모델에 보냅니다.</span>
+          <span>{!catalog.connected && kind !== 'words' ? setupHint : !catalog.domains.length ? '정의의 근거가 될 업무 자료를 등록하세요.' : '이름, 약어와 업무 근거를 모델에 보냅니다.'}</span>
         </div>
         {draft && <div className="gov-suggestion"><strong>{draft.definition}</strong><p>“{draft.quote}”</p>
           <span>{draft.title} · {draft.location}</span><button className="text-button" onClick={() => setReading(true)}>인용 원문 열기</button>

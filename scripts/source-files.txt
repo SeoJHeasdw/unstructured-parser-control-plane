@@ -412,6 +412,7 @@ frontend/src/standards/StandardsShell.tsx
 frontend/src/standards/StandardsTerms.tsx
 frontend/src/standards/TermColumns.tsx
 frontend/src/standards/TermControls.tsx
+frontend/src/standards/TermReview.tsx
 frontend/src/standards/Transfer.tsx
 frontend/src/standards/TreeMenu.tsx
 frontend/src/standards/ai.css

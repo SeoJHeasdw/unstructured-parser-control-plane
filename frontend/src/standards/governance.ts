@@ -15,6 +15,7 @@ type RequestInfo = { kind: Kind; author: string; label: string; submitted: strin
 export type Batch = RequestInfo & { id: number; count: number; additions: number; edits: number; deletions: number; warnings: number };
 export type Change = RequestInfo & {
   id: number; batch: number; linked_terms?: number; action: Action; name: string; before: Entry | null; after: Entry | null; warnings: string[];
+  mapping?: Pick<Column, 'column'|'line'|'system'|'table'|'datatype'|'schema'|'korean'|'basis'>;
   compare?: {relation: string; name: string; abbr: string; domain: string; id: string; sources: number; line: number}[];
   status: 'pending' | 'approved' | 'rejected'; reviewer: string; decided: string; note: string; fingerprint: string | null;
 };

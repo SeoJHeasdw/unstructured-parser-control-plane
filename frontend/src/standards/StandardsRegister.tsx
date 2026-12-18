@@ -1,27 +1,29 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, FileText, Quote, RefreshCw, Search, Send, Sparkles, X } from 'lucide-react';
 import { Modal } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
-import { RequestError, rememberedName, rememberName, savedAt } from './api';
-import { master, recentWork, stateHelp, states } from './designs';
+import { practice, RequestError, rememberedName, rememberName, savedAt } from './api';
+import { canSubmit, locked, master, recentWork, stateHelp, states } from './designs';
 import type { Work } from './designs';
-import { modelStatus, setupHint } from './ai';
+import { useModelConfigured, setupHint } from './ai';
 import { useSources } from './useSources';
+import TermReview from './TermReview';
 import { Transfer } from './Transfer';
 import DocumentReader from './DocumentReader';
 import type { SourceTarget } from './governance';
 import { chooseRow, configureWork, getWork, submitWork, suggestRow } from './register';
 import type { Candidate, Choice, WorkRow, WorkView } from './register';
-import { CompareCell, Description, OriginCell, SHARED_TERM_COLUMNS } from './TermColumns';
+import { CompareCell, Description, OriginCell, TERM_COLUMNS } from './TermColumns';
 import './standards.css';
 import './designs.css';
 
 type Props = {active: boolean; work?: number; onNavigate: (route: WorkspaceRoute) => void};
 
 function chosenOf(row: WorkRow): Candidate | undefined {
-  const all = [...row.proposal?.standard ?? [], ...row.proposal?.nonstandard ?? []];
-  return all.find(item => item.name === row.name && (row.basis === 'AI 원문 인용' ? item.origin === 'standard' : row.basis === 'AI 비표준 추천' ? item.origin === 'nonstandard' : true));
+  if (!['AI 원문 인용','AI 비표준 추천'].includes(row.basis)) return;
+  const list = row.basis === 'AI 원문 인용' ? row.proposal?.standard : row.proposal?.nonstandard;
+  return list?.find(item => item.name === row.name);
 }
 
 function Choices({row, items, error, kind, busy, pick, read}: {
@@ -29,7 +31,7 @@ function Choices({row, items, error, kind, busy, pick, read}: {
   pick: (item: Candidate) => void; read: (target: SourceTarget) => void;
 }) {
   if (!row.proposal) return <span className="std-blank">추천 전</span>;
-  if (!items.length) return <span className="std-blank" title={error}>{kind === 'standard' ? '근거 있는 후보 없음' : '후보 없음'}</span>;
+  if (!items.length) return <span className="std-blank">{error || (kind === 'standard' ? '근거 있는 후보 없음' : '후보 없음')}</span>;
   return <div className="term-choices">{items.map(item => {
     const on = chosenOf(row) === item;
     return <div key={item.name} className={'term-choice' + (on ? ' is-on' : '') + (kind === 'nonstandard' ? ' is-inferred' : '')}>
@@ -88,12 +90,14 @@ function ContextDialog({view, close, saved}: {view: WorkView; close: () => void;
   </Modal>;
 }
 
-function EditDialog({row, close, save}: {row: WorkRow; close: () => void; save: (choice: Choice) => Promise<void>}) {
-  const chosen = chosenOf(row);
-  const [values, setValues] = useState({name: row.name, english: row.english ?? chosen?.english ?? '', abbr: row.abbr,
-    definition: row.definition ?? '', domain: row.domain});
+function EditDialog({row, candidate, close, save}: {row: WorkRow; candidate?: Candidate; close: () => void; save: (choice: Choice) => Promise<void>}) {
+  const chosen = candidate ?? chosenOf(row);
+  const source = candidate ?? row;
+  const [values, setValues] = useState({name: source.name, english: source.english || candidate?.draft_fields?.english || '',
+    abbr: source.abbr || candidate?.draft_fields?.abbr || '', definition: source.definition ?? '',
+    domain: source.domain || candidate?.draft_fields?.domain || ''});
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const sameName = values.name.trim() === row.name;
+  const sameName = values.name.trim() === source.name;
   async function submit() {
     setBusy(true); setError('');
     try {
@@ -113,6 +117,9 @@ function EditDialog({row, close, save}: {row: WorkRow; close: () => void; save: 
       <button className="button-quiet" disabled={busy} onClick={close}>취소</button>
       <button className="button-primary" disabled={busy || !values.name.trim()} onClick={submit}>적용</button></div>}>
     <div className="gov-form">
+      {candidate?.draft_fields && <p className="wide std-note is-warn">AI 추정 · {[
+        candidate.draft_fields.english && '영문명', candidate.draft_fields.abbr && '영문 약어', candidate.draft_fields.domain && '도메인'
+      ].filter(Boolean).join(' · ')}을 확인한 뒤 적용하세요. 표준 단어 등록은 별도입니다.</p>}
       {field('name', '용어')}{field('english', '영문명')}{field('abbr', '영문 약어', '비우면 단어 사전으로 계산')}{field('domain', '도메인', '예) 번호 V25')}{field('definition', '용어 설명')}
     </div>
   </Modal>;
@@ -122,9 +129,9 @@ function EditDialog({row, close, save}: {row: WorkRow; close: () => void; save: 
 export default function StandardsRegister({active, work, onNavigate}: Props) {
   const [view, setView] = useState<WorkView>();
   const [recent, setRecent] = useState<Work[]>();
-  const [configured, setConfigured] = useState(false);
+  const configured = useModelConfigured(active);
   const [context, setContext] = useState(false);
-  const [editing, setEditing] = useState<WorkRow>();
+  const [editing, setEditing] = useState<{row: WorkRow; candidate?: Candidate}>();
   const [reading, setReading] = useState<SourceTarget>();
   const [asking, setAsking] = useState(false);
   const [by, setBy] = useState(rememberedName), [note, setNote] = useState('');
@@ -135,25 +142,20 @@ export default function StandardsRegister({active, work, onNavigate}: Props) {
   useEffect(() => {
     if (!active) return;
     let live = true;
-    modelStatus().then(s => { if (live) setConfigured(s.configured); }, () => { if (live) setConfigured(false); });
-    return () => { live = false; };
-  }, [active]);
-  useEffect(() => {
-    if (!active) return;
-    let live = true;
-    setError('');
+    setError(''); setMessage(''); setBatch(undefined); setAsking(false); setEditing(undefined); setContext(false);
+    setView(undefined); setBy(rememberedName()); setNote('');
     if (!work) {
-      setView(undefined);
       master().then(m => recentWork(m.design)).then(rows => { if (live) setRecent(rows); }, e => { if (live) setError((e as Error).message); });
     } else getWork(work).then(next => { if (live) setView(next); }, e => { if (live) setError((e as Error).message); });
     return () => { live = false; };
   }, [active, work]);
   const rows = useMemo(() => view?.rows ?? [], [view]);
-  const pending = rows.filter(row => !row.proposal);
-  const ready = rows.filter(row => row.state === 'ready' || row.state === 'reviewed');
-  function replace(row: WorkRow) { setView(prev => prev && {...prev, rows: prev.rows.map(r => r.line === row.line ? row : r)}); }
+  const editable = rows.filter(row => !locked(row));
+  const pending = editable.filter(row => !row.proposal);
+  const ready = rows.filter(canSubmit);
+  function replace(row: WorkRow) { setView(prev => prev && prev.id === work ? {...prev, rows: prev.rows.map(r => r.line === row.line ? row : r)} : prev); }
   async function run(targets: WorkRow[]) {
-    if (!view || !targets.length) return;
+    if (!view || !targets.length || !configured) return;
     stop.current = false; setStopping(false); setBusy(true); setError(''); setMessage('');
     let done = 0, failed = 0, first = '', index = 0;
     setProgress({done, total: targets.length});
@@ -180,17 +182,23 @@ export default function StandardsRegister({active, work, onNavigate}: Props) {
   }
   async function pick(row: WorkRow, item: Candidate) {
     setError('');
+    if (Object.keys(item.draft_fields ?? {}).length) {
+      setEditing({row, candidate: item});
+      return;
+    }
+    setBusy(true);
     try {
       await save({line: row.line, version: row.version, name: item.name, english: item.english, abbr: item.abbr, definition: item.definition,
         domain: item.domain, origin: item.origin, ...(item.target ? {target: item.target} : {})});
     } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
   }
-  async function submit() {
-    if (!view) return;
+  async function submit(selected: WorkRow[]) {
+    if (!view || !selected.length) return;
     setBusy(true); setError('');
     try {
-      const receipt = await submitWork(view.id, by.trim(), note);
-      rememberName(by); setAsking(false); setBatch(receipt.batch);
+      const receipt = await submitWork(view.id, by.trim(), note, selected);
+      rememberName(by); setNote(''); setAsking(false); setBatch(receipt.batch);
       setMessage('용어 ' + receipt.count.toLocaleString() + '건을 신청했습니다.');
       setView(await getWork(view.id));
     } catch (e) { setError((e as Error).message); }
@@ -198,18 +206,20 @@ export default function StandardsRegister({active, work, onNavigate}: Props) {
   }
   if (!work) return <div className="std-page term-register">
     {error && <p className="std-error" role="alert">{error}</p>}
-    <div className="gov-empty"><Sparkles size={26}/><h3>원천 매핑 현황에서 행을 골라 넘기세요</h3>
-      <p>용어가 빈 행을 거르고 고른 뒤 ‘용어 등록 신청으로’를 누르면 한 번에 100행까지 이곳으로 넘어옵니다.</p>
+    <div className="gov-empty"><Sparkles size={26}/><h3>AI 용어 추천과 신청</h3>
+      <p>원천 매핑 현황에서 최대 100행을 골라 넘기세요. 문서 인용 후보와 비표준 후보를 비교하고 영문명·약어·설명·도메인을 검토할 수 있습니다.</p>
+      <p>{configured ? '생성 모델 설정됨 · 작업을 열고 AI 추천을 누르면 실행합니다.' : setupHint}
+        {!configured && !practice && <a className="text-button" href="/?view=models&tab=chat" target="_blank" rel="noreferrer">모델 연결</a>}</p>
       <WorkspaceLink className="button-secondary" to={{page: 'mapping'}} onNavigate={onNavigate}><ArrowLeft size={15}/>원천 매핑 현황</WorkspaceLink></div>
     {!!recent?.length && <section className="design-recent" aria-label="최근 용어 등록 신청"><strong>최근 신청 작업</strong>
       {recent.slice(0, 6).map(item => <WorkspaceLink key={item.id} to={{page: 'register', work: item.id}} onNavigate={onNavigate}>
-        <b>#{item.id} · {item.author}</b><span>{item.count.toLocaleString()}행 · {savedAt(item.created).slice(5)}</span></WorkspaceLink>)}
+        <b>#{item.id}{item.origin && ' · ' + item.origin}{item.author && ' · ' + item.author}</b><span>{item.count.toLocaleString()}행 · {savedAt(item.created).slice(5)}</span></WorkspaceLink>)}
     </section>}
   </div>;
   return <div className="std-page term-register">
     <div className="gov-bar design-top">
       <h2>용어 등록 신청 #{work}</h2>
-      {view && <span>{rows.length.toLocaleString()}행 · {view.author} · {savedAt(view.created)}</span>}
+      {view && <span>{rows.length.toLocaleString()}행{view.author && ' · ' + view.author} · {savedAt(view.created)}</span>}
       <span className="std-spacer"/>
       <WorkspaceLink className="text-button" to={{page: 'mapping'}} onNavigate={onNavigate}><ArrowLeft size={14}/>원천 매핑 현황</WorkspaceLink>
     </div>
@@ -220,50 +230,54 @@ export default function StandardsRegister({active, work, onNavigate}: Props) {
     {!view ? !error && <p role="status">신청 작업을 읽는 중…</p> : <section className="panel design-sheet">
       <ol className="term-steps">
         <li><button className="button-secondary" disabled={busy} onClick={() => setContext(true)}><FileText size={15}/>맥락 문서 {view.documents.length}개 · 지시 {view.prompt ? '있음' : '없음'}</button></li>
-        <li><button className="button-secondary" disabled={busy || !configured || !rows.length} data-tip={configured ? undefined : setupHint}
-          onClick={() => run(pending.length ? pending : rows)}><Sparkles size={15}/>{pending.length ? '추천 전 ' + pending.length + '행' : '전체 ' + rows.length + '행 다시'} AI 추천</button></li>
-        <li><span>후보를 눌러 고르고, 필요하면 ‘고치기’로 설명·도메인을 다듬습니다.</span></li>
-        <li><button className="button-primary" disabled={busy || !ready.length} onClick={() => setAsking(true)}><Send size={15}/>{ready.length}행 신청</button></li>
+        <li><button className="button-secondary std-ai-action" disabled={busy || !configured || !editable.length} data-tip={configured ? undefined : setupHint}
+          onClick={() => run(pending.length ? pending : editable)}><Sparkles size={15}/>{pending.length ? '추천 전 ' + pending.length + '행' : '전체 ' + editable.length + '행 다시'} AI 추천</button></li>
+        <li><span>후보 선택 또는 직접 입력</span></li>
+        <li><button className="button-primary" disabled={busy || !ready.length} onClick={() => { setError(''); setAsking(true); }}><Send size={15}/>{ready.length}행 신청 검토</button></li>
       </ol>
-      {!configured && <p className="std-note">{setupHint}</p>}
+      {!configured && <p className="std-note">{setupHint} {!practice && <a className="text-button" href="/?view=models&tab=chat" target="_blank" rel="noreferrer">모델 연결</a>}</p>}
+      {configured && !view.documents.length && <p className="std-note is-warn">선택한 문서가 없어 비표준 후보만 추천합니다. 원문 인용 후보가 필요하면 맥락 문서를 선택하세요.</p>}
       <p className="std-note term-legend"><span><i className="term-swatch is-standard"/><b>AI 추천 용어</b> 고른 문서를 인용한 후보</span>
         <span><i className="term-swatch is-nonstandard"/><b>비표준 용어</b> 문서·지시 없이 컬럼 정보만으로 모델이 낸 후보 · 원문 없음</span>
-        <span>영문명·영문 약어·도메인·비교는 사전으로 계산합니다.</span></p>
+        <span>사전값을 우선합니다. AI 추정값은 확인 후 적용하세요. 후보를 고르면 원천 행에 저장됩니다.</span></p>
       <div className="std-table-wrap term-table-wrap"><table className="std-table term-table">
-        <thead><tr><th>원천 컬럼</th><th className="term-col is-standard">AI 추천 용어<small>문서 인용</small></th><th className="term-col is-nonstandard">비표준 용어<small>원문 없음</small></th>{SHARED_TERM_COLUMNS.map(label => <th key={label}>{label}</th>)}<th>상태</th></tr></thead>
+        <thead><tr><th>원천 컬럼</th><th className="term-col is-standard">AI 추천 용어<small>문서 인용</small></th><th className="term-col is-nonstandard">비표준 용어<small>원문 없음</small></th>{TERM_COLUMNS.map(label => <th key={label}>{label}</th>)}<th>상태</th></tr></thead>
         <tbody>{rows.map(row => {
           const chosen = chosenOf(row);
-          return <Fragment key={row.line}><tr>
-            <td><OriginCell sources={[{system: row.system ?? '', table: row.table, column: row.column}]} korean={row.korean}/></td>
-            <td className="term-col is-standard"><Choices row={row} kind="standard" items={row.proposal?.standard ?? []} error={row.proposal?.errors.standard} busy={busy} pick={item => pick(row, item)} read={setReading}/></td>
-            <td className="term-col is-nonstandard"><Choices row={row} kind="nonstandard" items={row.proposal?.nonstandard ?? []} error={row.proposal?.errors.nonstandard} busy={busy} pick={item => pick(row, item)} read={setReading}/></td>
-            <td className="term-english">{row.english || chosen?.english || <span className="std-blank">—</span>}</td>
-            <td>{row.abbr ? <code>{row.abbr}</code> : row.name ? <span className="std-code is-warn">약어 확인 필요</span> : <span className="std-blank">—</span>}</td>
-            <td className="std-desc"><Description text={row.definition}/></td>
-            <td className="term-domain">{row.domain || (chosen?.domains.length ? <span className="std-code is-warn">{chosen.domains.length}개 중 선택</span> : <span className="std-blank">—</span>)}</td>
-            <td className="term-compare-cell"><CompareCell items={chosen?.compare}/></td>
+          const preview = !locked(row) && !row.name && (row.proposal?.standard[0] ?? row.proposal?.nonstandard[0]);
+          const shown = preview || row;
+          const draft = preview ? preview.draft_fields : undefined;
+          const comparison = preview || chosen;
+          const matches = preview ? preview.compare : row.compare ?? chosen?.compare;
+          return <tr key={row.line}>
+            <td><OriginCell sources={[{system: row.system ?? '', table: row.table, column: row.column}]} korean={row.korean}/>
+              {preview && <small className="term-preview">미리보기 · {preview.name}</small>}
+              {row.name && <small>저장값 · {row.name}</small>}
+              {!locked(row) && <button className="text-button" disabled={busy} onClick={() => setEditing({row})}>{row.name ? '고치기' : '직접 입력'}</button>}
+            </td>
+            <td className="term-col is-standard"><Choices row={row} kind="standard" items={row.proposal?.standard ?? []} error={row.proposal?.errors.standard} busy={busy || locked(row)} pick={item => pick(row, item)} read={setReading}/></td>
+            <td className="term-col is-nonstandard"><Choices row={row} kind="nonstandard" items={row.proposal?.nonstandard ?? []} error={row.proposal?.errors.nonstandard} busy={busy || locked(row)} pick={item => pick(row, item)} read={setReading}/></td>
+            <td className="term-english">{shown.english || draft?.english || '—'}{draft?.english && <small>AI 추정</small>}</td>
+            <td>{shown.abbr || draft?.abbr ? <code>{shown.abbr || draft?.abbr}</code> : shown.name ? <span className="std-code is-warn">약어 확인 필요</span> : '—'}{draft?.abbr && <small>AI 추정</small>}</td>
+            <td className="std-desc"><Description text={shown.definition}/></td>
+            <td className="term-domain">{shown.domain || draft?.domain || (comparison?.domains.length ? <span className="std-code is-warn">{comparison.domains.length}개 중 선택</span> : '—')}{draft?.domain && <small>AI 추정</small>}</td>
+            <td className="term-compare-cell">{matches ? <>
+              {comparison?.comparison && <p>AI 의견 · {comparison.comparison}</p>}
+              <CompareCell items={matches}/></> : '—'}</td>
             <td><span className={'design-state is-' + row.state} data-tip={stateHelp[row.state]}>{states[row.state]}</span>
-              {row.name && <small>{row.name}{row.basis && ' · ' + row.basis}</small>}
+              {row.basis && <small>{row.basis}</small>}
               <div className="gov-row-actions">
-                {row.name && !['pending', 'approved'].includes(row.state) && <button className="text-button" disabled={busy} onClick={() => setEditing(row)}>고치기</button>}
-                {configured && row.proposal && !['pending', 'approved'].includes(row.state) && <button className="button-quiet" aria-label={row.column + ' 다시 추천'}
+                {configured && row.proposal && !locked(row) && <button className="button-quiet" aria-label={row.column + ' 다시 추천'}
                   data-tip="다시 추천" disabled={busy} onClick={() => run([row])}><RefreshCw size={14}/></button>}
               </div></td>
-          </tr></Fragment>;
+          </tr>;
         })}</tbody>
       </table></div>
     </section>}
     {active && context && view && <ContextDialog view={view} close={() => setContext(false)} saved={next => { setView(next); setContext(false); }}/>}
-    {active && editing && <EditDialog row={editing} close={() => setEditing(undefined)} save={save}/>}
-    {active && asking && <Modal open submitOnEnter title="용어 등록 신청" onClose={() => { if (!busy) setAsking(false); }}
-      footer={<div className="std-dialog-foot"><span className="std-spacer"/><button className="button-quiet" disabled={busy} onClick={() => setAsking(false)}>취소</button>
-        <button className="button-primary" disabled={busy || !by.trim()} onClick={submit}>{ready.length}행 신청하기</button></div>}>
-      <div className="gov-form"><p className="wide">용어와 영문 약어를 갖춘 {ready.length}행을 거버넌스팀 승인 관리의 용어 신청으로 보냅니다.
-        {rows.length - ready.length > 0 && ' 나머지 ' + (rows.length - ready.length) + '행(약어 확인 필요·추천 전)은 보내지 않습니다.'}</p>
-        <label className="wide">요청자<input maxLength={40} value={by} onChange={e => setBy(e.target.value)}/></label>
-        <label className="wide">신청 사유<input maxLength={120} value={note} onChange={e => setNote(e.target.value)}/></label>
-        {error && <p className="std-error wide" role="alert">{error}</p>}</div>
-    </Modal>}
+    {active && editing && <EditDialog {...editing} close={() => setEditing(undefined)} save={save}/>}
+    {active && asking && <TermReview rows={ready} by={by} setBy={setBy} note={note} setNote={setNote}
+      busy={busy} error={error} close={() => setAsking(false)} confirm={submit}/>}
     <Transfer title="AI 추천 중" value={progress && {stage: progress.done + ' / ' + progress.total + '행', percent: Math.floor(progress.done * 100 / progress.total)}}
       onStop={() => { stop.current = true; setStopping(true); }} stopping={stopping}/>
     {active && reading && <DocumentReader target={reading} close={() => setReading(undefined)}/>}

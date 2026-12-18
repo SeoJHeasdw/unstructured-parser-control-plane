@@ -174,8 +174,19 @@ CHANGE_COLUMNS = {
 }
 
 
+TERM_ENTRY = "(CASE WHEN c.action='delete' THEN c.prior ELSE c.proposed END)"
+TERM_COLUMNS = {
+    **CHANGE_COLUMNS,
+    **{key: f"json_extract({TERM_ENTRY},'$.{key}')" for key in ("description", "abbr", "domain", "english", "words")},
+    **{key: f"coalesce(json_extract(m.payload,'$.{key}'),json_extract({TERM_ENTRY},'$.sources[0].{key}'))"
+       for key in ("column", "system", "table")},
+    **{key: f"json_extract(m.payload,'$.{key}')" for key in ("datatype", "schema", "korean")},
+}
+
+
 def change_list(store, status, batch, q, offset, limit, action, kind="", column_filter="", facet="", value_q=""):
-    criteria = column_filters.read(column_filter, CHANGE_COLUMNS, facet)
+    fields = TERM_COLUMNS if kind == "terms" else CHANGE_COLUMNS
+    criteria = column_filters.read(column_filter, fields, facet)
     criteria.pop(facet, None)
     condition = ["c.status='pending'" if status == "pending" else "c.status!='pending'"]
     params = []
@@ -193,19 +204,29 @@ def change_list(store, status, batch, q, offset, limit, action, kind="", column_
     if q.strip():
         condition.append("instr(lower(c.name || ' ' || b.label || ' ' || b.author || ' ' || coalesce(c.reviewer,'') || ' ' || c.prior || ' ' || c.proposed),lower(?))>0")
         params.append(q.strip())
-    parts, values = column_filters.conditions(criteria, CHANGE_COLUMNS)
-    source = " FROM changes c JOIN batches b ON c.batch=b.id WHERE " + " AND ".join(condition + parts)
+    parts, values = column_filters.conditions(criteria, fields)
+    source = " FROM changes c JOIN batches b ON c.batch=b.id"
+    select = "SELECT c.*,b.kind,b.author,b.submitted,b.label"
+    if kind == "terms":
+        source += """ LEFT JOIN design_rows m ON m.rowid=(
+            SELECT r.rowid FROM design_rows r WHERE r.change_id=c.id ORDER BY r.line LIMIT 1)"""
+        select += ",m.payload AS mapping"
+    source += " WHERE " + " AND ".join(condition + parts)
     params += values
     order = "c.id" if status == "pending" else "c.decided DESC,c.id DESC"
     with store.session() as db:
         if facet:
-            return column_filters.sql_options(db, CHANGE_COLUMNS[facet], source, params, value_q)
+            return column_filters.sql_options(db, fields[facet], source, params, value_q)
         total = db.execute("SELECT count(*)" + source, params).fetchone()[0]
-        rows = db.execute("SELECT c.*,b.kind,b.author,b.submitted,b.label" + source + f" ORDER BY {order} LIMIT ? OFFSET ?",
+        rows = db.execute(select + source + f" ORDER BY {order} LIMIT ? OFFSET ?",
                           (*params, limit, offset))
         items = []
         for row in rows:
             entry = dict(row)
+            if payload := entry.pop("mapping", None):
+                mapping = json.loads(payload)
+                entry["mapping"] = {key: mapping.get(key, "") for key in
+                                    ("line", "column", "system", "table", "datatype", "schema", "korean", "basis")}
             for key, target in (("prior", "before"), ("proposed", "after"), ("warnings", "warnings")):
                 entry[target] = json.loads(entry.pop(key))
             items.append(entry)

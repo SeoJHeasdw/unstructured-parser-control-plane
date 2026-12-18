@@ -1,0 +1,62 @@
+import { useEffect, useState } from 'react';
+import { Send } from 'lucide-react';
+import { Modal } from '../ui';
+import { load, pageSize } from './designs';
+import type { Filter, Row } from './designs';
+
+type Props = {
+  rows: Row[]; filtered?: {id: number; revision: number; filter: Filter; count: number};
+  by: string; setBy: (value: string) => void; note: string; setNote: (value: string) => void;
+  busy: boolean; blocked?: boolean; error: string; close: () => void; confirm: (rows: Row[]) => void;
+};
+
+export default function TermReview({rows, filtered, by, setBy, note, setNote, busy, blocked, error, close, confirm}: Props) {
+  const [page, setPage] = useState(0);
+  const [preview, setPreview] = useState<Row[]>();
+  const [failure, setFailure] = useState('');
+  const [excluded, setExcluded] = useState<number[]>([]);
+  const {id, revision, filter, count} = filtered ?? {};
+  useEffect(() => {
+    if (!id || !filter) return;
+    let live = true;
+    load(id, filter, page, true).then(result => {
+      if (!live) return;
+      if (result.design.revision !== revision || result.matched !== count || !result.rows.length) {
+        setFailure('목록이 변경됐습니다. 닫고 최신 값을 확인하세요.');
+      } else setPreview(result.rows);
+    }, e => { if (live) setFailure((e as Error).message); });
+    return () => { live = false; };
+  }, [id, revision, filter, count, page]);
+  const shown = filtered ? preview : rows;
+  const selected = rows.filter(row => !excluded.includes(row.line));
+  const total = count ?? selected.length;
+  const pages = Math.ceil(total / pageSize);
+  function move(next: number) { setPreview(undefined); setPage(next); }
+  return <Modal open size="lg" title="용어 신청 최종 검토" onClose={() => { if (!busy) close(); }}
+    subtitle={(filtered ? '검색 결과 전체' : '선택한 원천') + '에서 신청 가능한 행만 표시합니다. 같은 용어·약어·도메인의 원천은 한 건으로 묶어 승인 관리로 보냅니다.'}
+    footer={<div className="std-dialog-foot"><strong>신청 대상 {total.toLocaleString()}행</strong><span className="std-spacer"/>
+      <button className="button-quiet" disabled={busy} onClick={close}>돌아가기</button>
+      <button className="button-primary" disabled={busy || blocked || !shown?.length || !!failure || !total || !by.trim()} onClick={() => confirm(selected)}>
+        <Send size={15}/>{total.toLocaleString()}행 신청하기</button></div>}>
+    {shown ? <div key={page} className="std-table-wrap term-review"><table className="std-table" aria-label="신청 가능 용어">
+      <thead><tr>{!filtered && <th>포함</th>}<th>원천 컬럼</th><th>용어 · 영문명</th><th>영문 약어</th><th>도메인</th><th>용어 설명 · 근거</th></tr></thead>
+      <tbody>{shown.map(row => <tr key={row.line} className={excluded.includes(row.line) ? 'is-excluded' : ''}>
+        {!filtered && <td><input type="checkbox" aria-label={row.line + '행 신청 포함'} checked={!excluded.includes(row.line)} disabled={busy}
+          onChange={e => setExcluded(e.target.checked ? excluded.filter(n => n !== row.line) : [...excluded,row.line])}/></td>}
+        <td><code>{row.column}</code><small>{[row.system,row.schema,row.table].filter(Boolean).join('.')}</small></td>
+        <td><b>{row.name}</b><small>{row.english}</small></td><td><code>{row.abbr}</code></td><td>{row.domain || '—'}</td>
+        <td>{row.definition || '—'}<small>{row.basis}{row.citation && ' · ' + row.citation}</small></td>
+      </tr>)}</tbody>
+    </table></div> : !failure && <p role="status">신청할 행을 읽는 중…</p>}
+    {filtered && pages > 1 && <div className="design-footer">
+      <button className="button-secondary" disabled={busy || !preview || !page} onClick={() => move(page-1)}>이전</button>
+      {page+1} / {pages}쪽
+      <button className="button-secondary" disabled={busy || !preview || page+1 >= pages} onClick={() => move(page+1)}>다음</button>
+      <span>일부만 신청하려면 돌아가서 행을 선택하세요.</span></div>}
+    <div className="gov-form term-review-fields">
+      <label>요청자<input maxLength={40} value={by} onChange={e => setBy(e.target.value)}/></label>
+      <label>신청 사유<input maxLength={120} value={note} onChange={e => setNote(e.target.value)}/></label>
+      {(failure || error) && <p className="std-error wide" role="alert">{failure || error}</p>}
+    </div>
+  </Modal>;
+}

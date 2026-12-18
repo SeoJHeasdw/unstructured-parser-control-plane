@@ -47,6 +47,9 @@ it('단어 사전은 고정한 열을 보이고 계산 열은 편집하지 않�
   expect(table.getByText('ERP, MES').closest('td')!.classList.contains('dict-writable')).toBe(false);
   expect(table.getByText('Receipt').closest('td')!.classList.contains('dict-writable')).toBe(true);
   expect(screen.getByText(/사전 변경 후 미반영/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'AI 유의어 후보' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('link', { name: '모델 연결' }).getAttribute('href')).toContain('view=models&tab=chat');
+  expect(screen.getByRole('button', { name: '동기화' }).className).toContain('button-primary');
   await user.click(screen.getByRole('button', { name: '동기화' }));
   await waitFor(() => expect(calls.some(([url, init]) => url.includes('/dictionary/sync') && init?.method === 'POST')).toBe(true));
   await waitFor(() => expect(screen.queryByText(/사전 변경 후 미반영/)).toBeNull());

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, FileSpreadsheet, Plus, RefreshCw, Search, Trash2, Undo2, X } from 'lucide-react';
 import { Modal } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
@@ -7,7 +7,8 @@ import { practice, rememberedName, rememberName } from './api';
 import type { Column, SourceTarget } from './governance';
 import ColumnInspector from './ColumnInspector';
 import DocumentReader from './DocumentReader';
-import DesignGrid, { extraColumns } from './DesignGrid';
+import DesignGrid from './DesignGrid';
+import { mappingLabels } from './TermColumns';
 import { FilterSummary } from './ColumnFilter';
 import { decodeRules, encodeRules } from './columnFilters';
 import type { FilterSource } from './columnFilters';
@@ -15,20 +16,19 @@ import DesignImport from './DesignImport';
 import * as api from './designs';
 import type { Edit, Filter, Page, Row } from './designs';
 import { useSources } from './useSources';
+import TermReview from './TermReview';
 import { Transfer } from './Transfer';
 import './standards.css';
 import './designs.css';
 
-type Props = {active:boolean; onNavigate:(route: WorkspaceRoute)=>void};
-const DESIGN_LABELS:Record<string,string> = {column:'원천 컬럼', state:'상태', name:'용어', definition:'용어 설명', abbr:'영문 컬럼명 / 약어', domain:'도메인',
-  system:'원천 시스템', table:'원천 테이블', ...Object.fromEntries(extraColumns)};
+type Props = {ref?: React.Ref<{offerSelection: () => boolean}>; active:boolean; onNavigate:(route: WorkspaceRoute)=>void};
 const LIMIT = 100;
-type Ask = {kind:'request'|'delete'|'restore'|'register'; scope:'selected'|'filtered'};
-const TITLES: Record<Ask['kind'], string> = {request:'용어 일괄 신청', delete:'원천 행 삭제', restore:'삭제한 행 복원', register:'용어 등록 신청으로 넘기기'};
-const VERBS: Record<Ask['kind'], string> = {request:'신청하기', delete:'삭제', restore:'복원', register:'넘기기'};
+type Ask = {kind:'request'|'delete'|'restore'; scope:'selected'|'filtered'};
+const TITLES: Record<Ask['kind'], string> = {request:'용어 일괄 신청', delete:'원천 행 삭제', restore:'삭제한 행 복원'};
+const VERBS: Record<Ask['kind'], string> = {request:'신청하기', delete:'삭제', restore:'복원'};
 
 /** 모델링팀의 원천 매핑 현황: 원천 컬럼 한 목록을 시스템별로 보고 사전으로 맞춘다. AI 추천은 용어 등록 신청에서 한다. */
-export default function StandardsMapping({active,onNavigate}:Props) {
+export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const catalog = useSources(active);
   const [id,setId] = useState<number>();
   const [data,setData] = useState<Page>();
@@ -55,7 +55,14 @@ export default function StandardsMapping({active,onNavigate}:Props) {
   const drafts = selected.filter(r=>r.draft);
   const ready = selected.filter(api.canSubmit);
   const removable = selected.filter(r=>r.state!=='pending' && r.state!=='deleted');
-  const open = selected.filter(r=>!['pending','approved','deleted'].includes(r.state));
+  const open = selected.filter(r=>!api.locked(r));
+  useImperativeHandle(ref, () => ({
+    offerSelection() {
+      if (!open.length || stale || locked && !moving.current) return false;
+      void handover();
+      return true;
+    },
+  }));
   const deletedView = filter.state==='deleted';
   useEffect(()=>{
     if (!active || id) return;
@@ -122,20 +129,35 @@ export default function StandardsMapping({active,onNavigate}:Props) {
   function accept(rows:Row[]) {
     save(rows.map(r=>({line:r.line,version:r.version,accept:true})));
   }
+  const available = data?.available ?? data?.matched ?? 0;
   const scope: Ask['scope'] = selection.length ? 'selected' : 'filtered';
   const counts: Record<Ask['kind'], number> = {
     request: ask?.scope==='selected' ? ready.length : data?.ready ?? 0,
     delete: ask?.scope==='selected' ? removable.length : data?.matched ?? 0,
     restore: selected.length,
-    register: ask?.scope==='selected' ? open.length : Math.min(LIMIT,data?.matched ?? 0),
   };
-  async function confirm() {
+  const moving = useRef(false);
+  const visible = useRef(active);
+  visible.current = active;
+  const canMove = !locked && !stale && (selection.length ? open.length > 0 && open.length <= LIMIT : available > 0);
+  async function handover() {
+    if (!sheet || !canMove || moving.current) return;
+    moving.current = true;
+    setBusy(true); clear();
+    try {
+      const result = await api.handover(sheet.id, selection.length ? {lines:open.map(row=>row.line)} : {filters:filter});
+      setSelection([]);
+      if (visible.current) onNavigate({page:'register', work:result.id});
+    } catch (e) { setError((e as Error).message); }
+    finally { moving.current = false; setBusy(false); }
+  }
+  async function confirm(reviewed:Row[] = []) {
     if (!sheet || !data || !ask || busy) return;
     setBusy(true);clear();
     try {
       const filtered={filters:filter,count:counts[ask.kind]};
       if (ask.kind==='request') {
-        const result=await api.apply(sheet.id,sheet.revision,by,note,ask.scope==='selected' ? {lines:ready.map(r=>r.line)} : filtered);
+        const result=await api.apply(sheet.id,sheet.revision,by,note,ask.scope==='selected' ? {lines:reviewed.map(r=>r.line)} : filtered);
         setBatch(result.batch);setMessage('용어 '+result.count.toLocaleString()+'건을 신청했습니다.');
       } else if (ask.kind==='delete') {
         const result=await api.remove(sheet.id,sheet.revision,by,ask.scope==='selected' ? {lines:removable.map(r=>r.line)} : filtered);
@@ -143,11 +165,6 @@ export default function StandardsMapping({active,onNavigate}:Props) {
       } else if (ask.kind==='restore') {
         const result=await api.restore(sheet.id,practice ? 'practice' : key,selected.map(r=>r.line));
         setMessage(result.count.toLocaleString()+'행을 복원했습니다.');
-      } else {
-        const result=await api.handover(sheet.id,by,ask.scope==='selected' ? {lines:open.map(r=>r.line)} : {filters:filter});
-        rememberName(by);setAsk(undefined);
-        onNavigate({page:'register',work:result.id});
-        return;
       }
       rememberName(by);setNote('');setKey('');setAsk(undefined);reload();
     } catch(e) {setError((e as Error).message);}
@@ -189,7 +206,7 @@ export default function StandardsMapping({active,onNavigate}:Props) {
           <option value="">전체 시스템 · {Object.values(data.systems).reduce((a,b)=>a+b,0).toLocaleString()}</option>
           {Object.entries(data.systems).sort().map(([name,n])=><option value={name} key={name}>{name} · {n.toLocaleString()}</option>)}
         </select>
-        <label className="std-check design-empty"><input type="checkbox" checked={filter.empty} disabled={cell || busy} onChange={e=>change({empty:e.target.checked})}/>
+        <label className={'std-check design-empty'+(filter.empty?' is-on':'')}><input type="checkbox" checked={filter.empty} disabled={cell || busy} onChange={e=>change({empty:e.target.checked})}/>
           용어가 빈 행만 <b>{(data.empty ?? 0).toLocaleString()}</b></label>
         <label className="search-box"><Search size={16}/><input type="search" aria-label="컬럼 검색" value={filter.q}
           disabled={cell || busy} maxLength={200} placeholder="테이블, 컬럼, 용어, 설명 검색" onChange={e=>change({q:e.target.value})}/></label>
@@ -210,18 +227,18 @@ export default function StandardsMapping({active,onNavigate}:Props) {
           <button className="button-secondary" disabled={locked || (selection.length ? !removable.length : !data.matched)}
             onClick={()=>{clear();setAsk({kind:'delete',scope});}}>
             <Trash2 size={15}/>{selection.length ? '선택 '+removable.length+'행' : '검색 결과 '+data.matched.toLocaleString()+'행'} 삭제</button>
-          <button className="button-secondary" disabled={locked || stale || (selection.length ? !open.length || open.length>LIMIT : !data.matched)}
-            data-tip={'용어가 빈 행을 골라 AI 추천을 받습니다. 한 번에 '+LIMIT+'행까지 넘깁니다.'}
-            onClick={()=>{clear();setAsk({kind:'register',scope});}}>
-            {selection.length ? '선택 '+open.length+'행' : '검색 결과 앞 '+Math.min(LIMIT,data.matched)+'행'} 용어 등록 신청으로<ArrowRight size={15}/></button>
-          <button className="button-primary" disabled={locked || stale || (selection.length?(!ready.length || !!drafts.length):!data.ready)}
+          <button className="button-secondary" disabled={locked || stale || (selection.length ? !ready.length : !data.ready)}
             onClick={()=>{clear();setAsk({kind:'request',scope});}}>
-            {selection.length?'선택 '+ready.length+'건':'신청 가능 '+data.ready.toLocaleString()+'건'} 용어 신청</button></>}
+            {selection.length?'선택 '+ready.length+'건':'신청 가능 '+data.ready.toLocaleString()+'건'} 용어 신청 검토</button>
+          <button className="button-primary" disabled={!canMove}
+            data-tip="선택한 원천을 최대 100행까지 옮겨 AI 추천을 받거나 직접 입력합니다."
+            onClick={handover}>
+            {moving.current ? '등록 작업 여는 중…' : (selection.length ? '선택 '+open.length+'행' : '검색 결과 앞 '+Math.min(LIMIT,available)+'행')+' 용어 등록 신청으로 · AI 추천'}<ArrowRight size={15}/></button></>}
       </div>
       <div className="design-info">
-        {cell ? 'Enter 저장 · Tab 다음 칸 · Esc 취소' : '두 번 클릭 또는 F2로 편집 · Excel 범위 붙여넣기 · 원천 컬럼을 눌러 근거 확인 · 사전으로 맞춘 행은 바로 신청하고, 용어가 빈 행은 용어 등록 신청으로 넘깁니다.'}
+        {cell ? 'Enter 저장 · Tab 다음 칸 · Esc 취소' : '용어·단어·도메인 사전으로 매핑합니다. AI 추천은 용어 등록 신청에서 받습니다. · 두 번 클릭 또는 F2로 편집 · Excel 범위 붙여넣기'}
       </div>
-      <FilterSummary rules={rules} labels={DESIGN_LABELS} show={(column,value)=>column==='state'?api.states[value as Row['state']] ?? value:value}
+      <FilterSummary rules={rules} labels={mappingLabels} show={(column,value)=>column==='state'?api.states[value as Row['state']] ?? value:value}
         change={next=>filters?.change(next)}/>
       {data.rows.length ? <DesignGrid key={[sheet.id,page,filter.q,filter.state,filter.system,filter.column_filter,filter.empty].join('|')} filters={filters} rows={data.rows} selected={selection}
         select={setSelection} disabled={loading || busy} editing={setCell} save={save} error={setError} detail={row=>{clear();setDetail(row);}}/> :
@@ -238,22 +255,23 @@ export default function StandardsMapping({active,onNavigate}:Props) {
         <button className="button-secondary" disabled={locked || page+1>=pages} onClick={()=>setPage(page+1)}>다음</button>
       </div>
     </section>}
-    {active && ask && sheet && <Modal open submitOnEnter title={TITLES[ask.kind]} onClose={()=>{if(!busy)setAsk(undefined);}}
+    {active && ask?.kind==='request' && sheet && <TermReview rows={ready}
+      filtered={ask.scope==='filtered' ? {id:sheet.id,revision:sheet.revision,filter,count:counts.request} : undefined}
+      by={by} setBy={setBy} note={note} setNote={setNote} busy={busy} blocked={stale}
+      error={stale ? '목록이 변경됐습니다. 최신 값을 확인하세요.' : error}
+      close={()=>setAsk(undefined)} confirm={confirm}/>}
+    {active && ask && ask.kind!=='request' && sheet && <Modal open submitOnEnter title={TITLES[ask.kind]} onClose={()=>{if(!busy)setAsk(undefined);}}
       footer={<div className="std-dialog-foot"><span className="std-spacer"/><button className="button-quiet" disabled={busy} onClick={()=>setAsk(undefined)}>취소</button>
-        <button className={'button-primary'+(ask.kind==='delete' ? ' gov-danger' : '')} onClick={confirm}
+        <button className={'button-primary'+(ask.kind==='delete' ? ' gov-danger' : '')} onClick={()=>confirm()}
           disabled={busy || stale || !counts[ask.kind] || (ask.kind==='restore' ? !practice && !key.trim() : !by.trim())}>
           {counts[ask.kind].toLocaleString()}행 {VERBS[ask.kind]}</button></div>}>
       <div className="gov-form">
         <p className="wide">{ask.scope==='filtered' ? '다른 페이지를 포함한 검색 결과' : '직접 선택한 행'} {counts[ask.kind].toLocaleString()}행입니다.{' '}
-          {ask.kind==='request' && '같은 용어·약어·도메인의 원천을 묶어 거버넌스팀에 보냅니다. 기존 용어의 원천과 설명이 바뀔 수 있습니다.'}
           {ask.kind==='delete' && '지운 행은 DEL_YN=Y로 남아 상태 ‘삭제’로 볼 수 있고, 관리자가 복원합니다. 승인 대기 행은 지우지 않습니다.'}
-          {ask.kind==='restore' && '관리자 키로 DEL_YN을 해제합니다. 승인됐던 행은 승인 상태로 돌아갑니다.'}
-          {ask.kind==='register' && (ask.scope==='filtered' && data && data.matched>LIMIT ? '앞에서부터 '+LIMIT+'행만 넘깁니다. 나머지는 다음에 넘기세요. ' : '') +
-            '승인 대기·승인 완료 행은 넘기지 않습니다. 용어 등록 신청에서 맥락 문서와 지시를 고른 뒤 AI 추천을 받습니다.'}</p>
+          {ask.kind==='restore' && '관리자 키로 DEL_YN을 해제합니다. 승인됐던 행은 승인 상태로 돌아갑니다.'}</p>
         {ask.kind==='restore' ? practice ? <p>실습 사전에만 반영됩니다.</p> : <label className="wide">관리자 키<input type="password" autoComplete="off" value={key}
           placeholder="사전 PC의 .admin-key 또는 지정한 키" onChange={e=>setKey(e.target.value)}/></label> :
           <label className="wide">요청자<input maxLength={40} value={by} onChange={e=>setBy(e.target.value)}/></label>}
-        {ask.kind==='request' && <label className="wide">신청 사유<input maxLength={120} value={note} onChange={e=>setNote(e.target.value)}/></label>}
         {(error || stale) && <p className="std-error wide" role="alert">{error || '목록이 변경됐습니다. 닫고 최신 값을 확인하세요.'}</p>}</div>
     </Modal>}
     <Transfer title={ask ? TITLES[ask.kind] : '처리 중'} value={busy && ask ? {stage:'서버에서 처리하는 중'} : undefined}/>

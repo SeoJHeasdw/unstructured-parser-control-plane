@@ -7,7 +7,7 @@ export const states = {missing:'입력 필요', ready:'사전으로 채움', ai:
 /** 상태 칩에 띄우는 한 줄 뜻. 자세한 것은 표준 규칙 화면의 '원천 매핑 상태'. */
 export const stateHelp: Record<keyof typeof states, string> = {
   missing: '용어·영문 약어·원천 테이블 중 빈 칸이 있습니다. 용어가 비었으면 용어 등록 신청으로 넘깁니다.',
-  ready: '컬럼명·기존 한글명을 단어 사전으로 풀어 채웠습니다. 맞으면 그대로 신청합니다.',
+  ready: '컬럼명·기존 한글명을 단어 사전으로 풀어 채웠습니다. 신청 전에 목록에서 검토합니다.',
   ai: '예전 AI 초안이 붙어 있습니다. 적용하거나 기존 값을 유지합니다.',
   reviewed: '사람이 고치거나 골라 확인했습니다. 신청할 수 있습니다.',
   linked: '승인된 용어의 원천 매핑 현황에 이미 있는 원천입니다. 새로 신청할 것이 없습니다.',
@@ -22,7 +22,7 @@ export type Version = {line:number; version:number};
 export type Row = Column & Version & {state:keyof typeof states; domain:string; words:string; draft?:Draft; batch?:number; note?:string;
   english?:string; area?:string; deleted?:string; deleted_by?:string; deleted_at?:string};
 export type Edit = Version & {values?:Record<string,string>; accept?:boolean; target?:SourceTarget; inference?:string; clear_target?:boolean};
-export type Page = {design:Design; matched:number; ready:number; empty?:number; counts:Partial<Record<keyof typeof states,number>>; systems:Record<string,number>; rows:Row[]};
+export type Page = {design:Design; matched:number; ready:number; available?:number; empty?:number; counts:Partial<Record<keyof typeof states,number>>; systems:Record<string,number>; rows:Row[]};
 /** empty: 용어가 빈 행만. state가 'deleted'일 때만 삭제(DEL_YN=Y)한 행이 보인다. */
 export type Filter = {q:string; state:string; system:string; column_filter:string; empty:boolean};
 export const emptyFilter: Filter = {q:'', state:'', system:'', column_filter:'', empty:false};
@@ -36,8 +36,8 @@ export const list = () => send<Design[]>(root);
 export const shape = (request:PasteRequest) => send<Shape>('/api/standards/columns/shape',json('POST',request));
 export const create = (input:PasteRequest & {label:string; samples:boolean; system:string; table:string; area:string; source?:number}) =>
   send<Page & {samples:Record<number,string>}>('/api/standards/columns',json('POST',{...input,shared:true}));
-export const load = (id:number,filter:Filter,page:number) =>
-  send<Page>(path(id)+'?'+new URLSearchParams([...query(filter),['offset',String(page*pageSize)]]));
+export const load = (id:number,filter:Filter,page:number,readyOnly=false) =>
+  send<Page>(path(id)+'?'+new URLSearchParams([...query(filter),['offset',String(page*pageSize)]]) + (readyOnly ? '&ready_only=true' : ''));
 export const choices = (id:number,filter:Filter,facet:string,valueQuery:string) =>
   send<Choices>(path(id)+'?'+new URLSearchParams([...query(filter),['facet',facet],['value_q',valueQuery]]));
 export const save = (id:number,edits:Edit[]) => send<Design>(path(id),json('PATCH',{edits}));
@@ -63,7 +63,7 @@ export function restore(id:number,key:string,lines:number[]) {
   const options=json('POST',{lines});
   return send<{count:number}>(path(id)+'/restore',{...options,headers:{...options.headers,'X-Standards-Key':key.trim()}});
 }
-export const handover = (id:number,author:string,scope:{lines:number[]}|{filters:Filter}) =>
-  send<{id:number;count:number;skipped:number}>(path(id)+'/registrations',json('POST',{author,...scope}));
-export type Work = {id:number; author:string; created:string; count:number};
+export const handover = (id:number,scope:{lines:number[]}|{filters:Filter}) =>
+  send<{id:number;count:number;skipped:number}>(path(id)+'/registrations',json('POST',scope));
+export type Work = {id:number; author:string; origin?:string; created:string; count:number};
 export const recentWork = (id:number) => send<Work[]>(path(id)+'/registrations');

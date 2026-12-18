@@ -1,10 +1,44 @@
+import type { ReactNode } from 'react';
+import { BookOpen } from 'lucide-react';
+import ColumnFilter from './ColumnFilter';
+import type { FilterSource } from './columnFilters';
+import { states } from './designs';
 import { sourcePathText } from './api';
 import type { Origin } from './api';
 import type { Similar } from './register';
 import './designs.css';
 
-/** 용어 등록 신청과 승인 관리(용어 탭)가 같은 순서로 보이는 열. 두 화면을 띄워 놓고 대화할 수 있게 맞춘다. */
-export const SHARED_TERM_COLUMNS = ['영문명', '영문 약어', '용어 설명', '도메인', '비교'] as const;
+export const TERM_COLUMNS = ['영문명', '영문 약어', '용어 설명', '도메인', '비교'] as const;
+export const fields = ['name','definition','abbr','domain','system','table'] as const;
+export const extraColumns = ['words','basis','datatype','schema','korean'] as const;
+export const mappingLabels = {
+  column:'원천 컬럼', state:'상태', name:'용어', definition:'용어 설명', abbr:'영문 컬럼명 / 약어',
+  domain:'도메인', system:'원천 시스템', table:'원천 테이블', words:'단어 조합', basis:'추천 근거',
+  datatype:'자료형', schema:'스키마', korean:'기존 한글명',
+};
+
+export function MappingHeaders({filters, review}: {filters?:FilterSource; review?:ReactNode}) {
+  return <>
+    <th>행</th>
+    <th>원천 컬럼<ColumnFilter column="column" label="원천 컬럼" source={filters}/></th>
+    <th>상태{review ?? <ColumnFilter column="state" label="상태" source={filters} text={false} show={value=>states[value as keyof typeof states] ?? value}/>}</th>
+    {[...fields,...extraColumns].map(key=><th key={key}>{mappingLabels[key]}
+      {!(review && key==='basis') && <ColumnFilter column={review && key==='definition'?'description':key} label={mappingLabels[key]} source={filters}/>}
+    </th>)}
+  </>;
+}
+
+export function MappingOrigin({column, system, table, more=0, disabled, expanded, onClick}: {
+  column:string; system?:string; table?:string; more?:number; disabled?:boolean; expanded?:boolean; onClick:()=>void;
+}) {
+  const path = [system,table].filter(Boolean).join('.');
+  return <button className="design-origin" onClick={onClick} disabled={disabled} aria-expanded={expanded}
+    aria-label={[(column || '원천 미연결'), path, more > 0 && '외 '+more+'개', expanded === undefined ? '업무 근거' : '신청 상세'].filter(Boolean).join(' ')}
+    data-tip={[path,column].filter(Boolean).join('.') || '원천 미연결'}>
+    <BookOpen size={14}/><span><b>{column || '미연결'}</b><small>{path || '테이블 미지정'}</small></span>
+    {more > 0 && <strong>+{more.toLocaleString()}</strong>}
+  </button>;
+}
 
 export function OriginCell({sources, korean}: {sources: Origin[]; korean?: string}) {
   return <div className="term-origin">

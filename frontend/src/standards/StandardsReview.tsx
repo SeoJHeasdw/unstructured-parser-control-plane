@@ -15,15 +15,16 @@ import { encodeRules } from './columnFilters';
 import type { ColumnRules, FilterSource } from './columnFilters';
 import type { Batch, Change, Decision, Impact } from './governance';
 import type { Kind } from './api';
-import { inspect, modelStatus, useQueue, setupHint } from './ai';
+import { inspect, useModelConfigured, useQueue, setupHint } from './ai';
 import { Transfer } from './Transfer';
-import { CompareCell, Description, OriginCell, SHARED_TERM_COLUMNS } from './TermColumns';
+import { states } from './designs';
+import { CompareCell, Description, MappingHeaders, MappingOrigin, mappingLabels } from './TermColumns';
 import type { Opinion } from './ai';
 import './standards.css';
 import './catalog.css';
 
 const PAGE = 50;
-const REVIEW_LABELS = {action: '변경', name: '대상', content: '변경 내용', author: '요청자', status: '처리 결과'};
+const REVIEW_LABELS = {...mappingLabels, description:'용어 설명', english:'영문명', action: '변경', content: '변경 내용', author: '요청자', status: '처리 결과'};
 const reviewValue = (column: string, value: string) => column === 'action' ? actions[value as keyof typeof actions] ?? value :
   column === 'status' ? value === 'approved' ? '승인' : value === 'rejected' ? '반려' : value : value;
 
@@ -143,7 +144,7 @@ function ReviewDialog({ batch, selection, close, done, ai }: {
     </div>}>
     <div className="gov-form">
       <div className="wide review-ai-tools">
-        <button className="button-secondary" disabled={!ai.configured || busy || !!ai.queue.progress || running} onClick={inspectBatch}>
+        <button className="button-secondary std-ai-action" disabled={!ai.configured || busy || !!ai.queue.progress || running} onClick={inspectBatch}>
           <Sparkles size={15}/>{count===1?'AI 검토':count.toLocaleString()+'건 AI 검토'}</button>
         <span>{ai.configured?'승인본과 비교해 유사 용어, 약어·정의 충돌, 도메인을 확인합니다.':setupHint}</span>
         <Transfer title="AI 검토 중" value={ai.queue.progress ? {stage: ai.queue.progress, percent: ai.queue.percent} : undefined}
@@ -243,7 +244,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [dialog, setDialog] = useState<{batch:Batch; selection: Change[] | null}>();
-  const [configured,setConfigured] = useState(false);
+  const configured = useModelConfigured(!history, refresh);
   const ai = useQueue<Opinion>(JSON.stringify([id,page,query,action,refresh,history,kind,columnFilter]));
   useUpdates(true, 'requests', () => {
     if (selection.length || dialog || expanded || ai.progress || Object.keys(ai.items).length) setUpdates(true);
@@ -255,12 +256,6 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       return Object.fromEntries(data.reviews.map(item => [item.id,item]));
     });
   }
-  useEffect(() => {
-    if (history) return;
-    let live = true;
-    modelStatus().then(data => {if (live) setConfigured(data.configured);}, () => {if (live) setConfigured(false);});
-    return () => {live = false;};
-  }, [history,refresh]);
 
   function listParams(from: number) {
     const params = new URLSearchParams({status: history ? 'history' : 'pending', offset: String(from * PAGE), q: query, action, kind});
@@ -314,6 +309,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const oneBatch = rows.length > 0 && rows.every(row => row.batch === rows[0].batch);
   const total = matchingBatches.reduce((sum,b) => sum+b.count,0);
   const terms = kind === 'terms';
+  const toggle = (id: number) => setExpanded(current => current === id ? undefined : id);
   return <div className="std-page review-page">
     {error && <p className="std-error" role="alert">{error}</p>}
     {message && <div className="gov-success" role="status">{message}
@@ -330,7 +326,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
     </div>
     <div className="review-filters">
       <label className="search-box"><Search size={15}/><input type="search" aria-label="변경 항목 검색" maxLength={200}
-        value={query} placeholder="이름, 약어, 요청자, 사유" onChange={e => {setQuery(e.target.value); setPage(0);}}/></label>
+        value={query} placeholder={terms ? '컬럼, 테이블, 용어, 약어, 요청자' : '이름, 약어, 요청자, 사유'} onChange={e => {setQuery(e.target.value); setPage(0);}}/></label>
       {!history && <select aria-label="신청 묶음" value={id ?? ''} onChange={e => {setId(Number(e.target.value) || undefined);setPage(0);}}>
         <option value="">전체 요청 · {total}건</option>
         {batches.filter(b => !kind || b.kind === kind).map(b => <option key={b.id} value={b.id}>#{b.id} {b.author} · {kinds[b.kind]} {b.count}건 {b.label}</option>)}
@@ -348,11 +344,12 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       <button className="button-quiet" aria-label="새로고침" data-tip="새로고침" onClick={reload}><RefreshCw size={15}/></button>
     </div>
     {!history && <div className="review-ai-tools">
-      <button className="button-secondary" disabled={!configured || !!ai.progress || (!selected.length&&!oneBatch)}
+      <button className="button-secondary std-ai-action" disabled={!configured || !!ai.progress || (!selected.length&&!oneBatch)}
         onClick={()=>review(selected.length?selection:rows.map(row=>row.id))}>
         <Sparkles size={15}/>{selected.length?'선택 '+selected.length+'건 AI 검토':oneBatch?'현재 페이지 '+rows.length+'건 AI 검토':'AI 검토'}</button>
       <span>{!configured?setupHint:!oneBatch&&!selected.length?'같은 신청 묶음에서 항목을 선택하거나 개별 검토 창에서 실행하세요.':
         '승인본과 유사한 이름, 약어·정의 충돌, 도메인 불일치를 확인합니다.'}</span>
+      {!configured && !practice && <a className="text-button" href="/?view=models&tab=chat" target="_blank" rel="noreferrer">모델 연결</a>}
       <Transfer title="AI 검토 중" value={ai.progress ? {stage: ai.progress, percent: ai.percent} : undefined} onStop={ai.stop} stopping={ai.stopping}/>
     </div>}
     {selectedBatch && <div className="review-selection">
@@ -362,18 +359,22 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       <button className="button-primary" onClick={() => setDialog({batch:selectedBatch,selection:selected})}>선택 {selection.length}건 처리</button>
     </div>}
 
-    <FilterSummary rules={rules} labels={REVIEW_LABELS} show={reviewValue} change={next => filters.change(next)}/>
+    <FilterSummary rules={rules} labels={terms ? REVIEW_LABELS : {...REVIEW_LABELS,name:'대상'}} show={reviewValue} change={next => filters.change(next)}/>
     {!list && !error && <span className="std-blank" role="status">불러오는 중…</span>}
     {list && !rows.length && (!history && !total ? <div className="gov-empty"><Inbox size={24}/><h3>승인 대기 중인 요청이 없습니다</h3>
       <WorkspaceLink className="text-button" to={{page:'dictionary'}} onNavigate={onNavigate}>표준 사전 열기</WorkspaceLink></div> :
       <p className="std-none">{history && !query && !action && !columnFilter ? '아직 처리한 요청이 없습니다.' : '조건에 맞는 항목이 없습니다.'}</p>)}
-    {!!rows.length && <div className="std-table-wrap review-scroll"><table className={'std-table review-table' + (terms ? ' term-table' : '')}>
+    {!!rows.length && <div className="std-table-wrap review-scroll"><table className={'std-table review-table' + (terms ? ' term-table mapping-grid' : '')}>
       <thead><tr>{!history && <th>{oneBatch ? <input type="checkbox" aria-label="현재 페이지 모두 선택"
         checked={selection.length === rows.length} onChange={e => setSelection(e.target.checked ? rows.map(i => i.id) : [])}/> : '선택'}</th>}
+        {terms ? <>
+          {history && <th aria-label="상세"/>}
+          <MappingHeaders filters={filters} review={<ColumnFilter column="action" label="변경" source={filters} show={value => actions[value as keyof typeof actions] ?? value}/>}/>
+          <th>영문명<ColumnFilter column="english" label="영문명" source={filters}/></th>
+          <th>비교</th>
+          <th>변경 내용<ColumnFilter column="content" label="변경 내용" source={filters} choices={false}/></th>
+        </> : <>
         <th>변경<ColumnFilter column="action" label="변경" source={filters} show={value => actions[value as keyof typeof actions] ?? value}/></th>
-        {terms ? <><th>원천 컬럼<ColumnFilter column="content" label="변경 내용" source={filters} choices={false}/></th>
-          <th>신청 용어<ColumnFilter column="name" label="대상" source={filters}/></th><th>근거</th>
-          {SHARED_TERM_COLUMNS.map(label => <th key={label}>{label}</th>)}</> : <>
         <th>대상<ColumnFilter column="name" label="대상" source={filters}/></th>
         <th>변경 내용 · 원천<ColumnFilter column="content" label="변경 내용" source={filters} choices={false}/></th></>}<th>확인 사항</th>
         <th>요청자<ColumnFilter column="author" label="요청자" source={filters}/></th>
@@ -382,6 +383,8 @@ export default function StandardsReview({ history = false, initialQuery = '', in
         const batch = byId.get(i.batch);
         const entry = i.after ?? i.before;
         const sources = entry?.sources ?? [];
+        const source = i.mapping ?? sources[0];
+        const state = i.status ?? 'pending';
         const checked = selection.includes(i.id);
         const open = i.id === expanded;
         const disabled = !!selectedBatch && selectedBatch.id !== i.batch;
@@ -390,22 +393,29 @@ export default function StandardsReview({ history = false, initialQuery = '', in
           <tr className={checked ? 'is-selected' : open ? 'is-expanded' : ''}>
             {!history && <td><input type="checkbox" aria-label={i.name + ' 선택'} checked={checked} disabled={disabled || !batch}
               onChange={e => setSelection(e.target.checked ? [...selection,i.id] : selection.filter(x => x !== i.id))}/></td>}
-            <td><span className={'review-action is-' + i.action}>{actions[i.action]}</span><small>{kinds[i.kind]}</small></td>
             {terms ? <>
-            <td><OriginCell sources={sources}/>{sources.length > 2 && <button className="text-button review-origins" aria-expanded={open}
-              onClick={() => setExpanded(open ? undefined : i.id)}>원천 {sources.length.toLocaleString()}개 모두 보기<ChevronDown size={13}/></button>}</td>
-            <td><button className="text-button gov-expand" aria-expanded={open} onClick={() => setExpanded(open ? undefined : i.id)}>
+            {history && <td><button className="button-quiet" aria-label={i.name+' 이력 상세'} aria-expanded={open} onClick={()=>toggle(i.id)}><ChevronDown size={14}/></button></td>}
+            <td>{i.mapping?.line ?? '—'}</td>
+            <td><MappingOrigin column={source?.column ?? ''} system={source?.system} table={source?.table}
+              more={sources.length-1} expanded={open} onClick={()=>toggle(i.id)}/></td>
+            <td><span className={'design-state is-'+state}>{states[state]}</span>
+              <small className={'review-action is-'+i.action}>{actions[i.action]} · #{i.batch}</small></td>
+            <td><button className="text-button gov-expand" aria-expanded={open} onClick={()=>toggle(i.id)}>
               <ChevronDown size={14}/>{i.name}</button>{entry?.id && <small className="review-id">{entry.id}</small>}
-              {i.action === 'edit' && <div className="review-summary">{summary(i)}</div>}
               {!history && <ReviewNote opinion={ai.items[i.id]}/>}</td>
+            <td><Description text={entry?.description}/></td>
+            <td title={entry?.abbr}>{entry?.abbr || '—'}</td>
+            <td>{entry?.domain || '—'}</td>
+            <td>{source?.system || '—'}</td><td>{source?.table || '—'}</td>
+            <td>{entry?.words || '—'}</td>
             <td>{(() => { const basis = basisOf(i); return <span className={'term-basis' + (basis.inferred ? ' is-inferred' : '')}
-              data-tip={basis.detail || undefined}>{basis.label}</span>; })()}</td>
-            <td className="term-english">{entry?.english || <span className="std-blank">—</span>}</td>
-            <td>{entry?.abbr ? <code>{entry.abbr}</code> : <span className="std-blank">—</span>}</td>
-            <td className="std-desc"><Description text={entry?.description}/></td>
-            <td className="term-domain">{entry?.domain || <span className="std-blank">—</span>}</td>
+              data-tip={basis.detail || undefined}>{i.mapping?.basis || basis.label}</span>; })()}</td>
+            <td>{i.mapping?.datatype || '—'}</td><td>{i.mapping?.schema || '—'}</td><td>{i.mapping?.korean || '—'}</td>
+            <td>{entry?.english || '—'}</td>
             <td className="term-compare-cell"><CompareCell items={i.compare}/></td>
+            <td><div className="review-summary">{summary(i)}</div></td>
             </> : <>
+            <td><span className={'review-action is-' + i.action}>{actions[i.action]}</span><small>{kinds[i.kind]}</small></td>
             <td><button className="text-button gov-expand" aria-expanded={open} onClick={() => setExpanded(open ? undefined : i.id)}>
               <ChevronDown size={14}/>{i.name}{i.kind === 'domains' && ' ' + (i.before ?? i.after)?.domain}</button>
               {entry?.id && <small className="review-id">{entry.id}</small>}</td>
@@ -419,9 +429,11 @@ export default function StandardsReview({ history = false, initialQuery = '', in
             <td>{history ? <><b>{i.status === 'approved' ? '승인' : '반려'} · {i.reviewer}</b>
               <small>{savedAt(i.decided)}</small>{i.note && <small>{i.note}</small>}</> :
               <button className="button-secondary" aria-label={i.name + ' 검토'} disabled={!batch}
-                onClick={() => batch && setDialog({batch,selection:[i]})}>검토</button>}</td>
+                data-tip={terms && notes.length ? notes.join(' · ') : undefined}
+                onClick={() => batch && setDialog({batch,selection:[i]})}>
+                {terms && !!notes.length && <CircleAlert className="review-warning" size={14}/>}검토</button>}</td>
           </tr>
-          {open && <tr><td className="review-detail" colSpan={(history ? 6 : 7) + (terms ? 6 : 0)}><RequestDetails item={i}/></td></tr>}
+          {open && <tr><td className="review-detail" colSpan={terms ? 21 : history ? 6 : 7}><RequestDetails item={i}/></td></tr>}
         </Fragment>;
       })}</tbody>
     </table></div>}

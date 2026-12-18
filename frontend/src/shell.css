@@ -98,6 +98,8 @@
 }
 .shell-finder-trigger kbd { margin-left: 10px; }
 .shell-content { max-width: 1510px; margin: 0 auto; padding: var(--page-inset) var(--shell-gutter) 40px; scroll-margin-top: var(--shell-header-height); }
+.shell-main.is-standards { --shell-gutter: clamp(10px, 1vw, 18px); }
+.shell-main.is-standards .shell-content { max-width: none; }
 .shell-content:focus { outline: none; }
 .shell-spinner { width: 23px; height: 23px; flex: none; border: 2px solid #dfe5fb; border-top-color: var(--accent); border-radius: 50%; }
 

@@ -478,3 +478,40 @@ it('체크하지 않아도 개별 검토 창에 AI 검토가 보이고 누른 �
   expect(calls).toEqual([[7]]);
   expect(popup.getByRole('button',{name:'승인하고 반영'})).toHaveProperty('disabled',true);
 });
+
+it('AI 초안은 확인 후 적용하고 최종 검토에서 체크한 행과 버전만 신청한다', async () => {
+  const user = userEvent.setup();
+  const base = {version:1,system:'MNT',table:'EQ',domain:'',abbr:'',name:'',state:'missing'};
+  const rows = [{...base,line:1,column:'DEV_ID',proposal:{standard:[],nonstandard:[{
+    name:'장비 번호',origin:'nonstandard',definition:'장비 식별자',comparison:'기존 명칭과 의미가 같습니다.',
+    unknown:['장비'],domains:[],draft_fields:{english:'Device Number',abbr:'DEV_NO'},compare:[],
+  }],errors:{}}},{...base,line:2,column:'OLD_NO',name:'기존 번호',abbr:'OLD_NO',state:'ready'},
+  {...base,line:3,column:'EMPTY'}];
+  const writes:unknown[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/ai/status')) return json({configured:true});
+    if(url.endsWith('/registrations/6')) return json({id:6,author:'담당',created:'',documents:[],rows});
+    const body=JSON.parse(String(init?.body));
+    writes.push(body);
+    if(url.endsWith('/choose')) return json({...body,column:'DEV_ID',state:'reviewed',basis:'AI 비표준 추천',version:2});
+    return json({batch:3,count:1});
+  }));
+  const {default: Register} = await import('../standards/StandardsRegister');
+  render(<Register active work={6} onNavigate={vi.fn()}/>);
+  expect(await screen.findByText('Device Number')).toBeTruthy();
+  expect(screen.getByText(/AI 의견 · 기존 명칭/)).toBeTruthy();
+  await click(user,'장비 번호');
+  expect(within(screen.getByRole('dialog')).getByDisplayValue('DEV_NO')).toBeTruthy();
+  expect(writes).toHaveLength(0);
+  await click(user,'적용');
+  await click(user,'2행 신청 검토');
+  const dialog=within(screen.getByRole('dialog'));
+  expect(dialog.queryByText('EMPTY')).toBeNull();
+  await user.click(dialog.getByLabelText('2행 신청 포함'));
+  const by=dialog.getByLabelText('요청자');
+  await user.clear(by);
+  await user.type(by,'검토자{Enter}');
+  expect(writes).toHaveLength(1);
+  await user.click(dialog.getByRole('button',{name:'1행 신청하기'}));
+  expect(writes[1]).toEqual({author:'검토자',note:'',lines:[1],versions:{1:2}});
+});

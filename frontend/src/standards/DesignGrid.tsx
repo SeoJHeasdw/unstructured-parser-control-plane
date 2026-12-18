@@ -1,16 +1,14 @@
 import { useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ClipboardEvent } from 'react';
-import { BookOpen, Check, Sparkles } from 'lucide-react';
+import { Check, Sparkles } from 'lucide-react';
 import { send } from './api';
 import { previewRows } from './shared';
-import ColumnFilter from './ColumnFilter';
+import { fields, mappingLabels, MappingHeaders, MappingOrigin } from './TermColumns';
 import type { FilterSource } from './columnFilters';
 import { locked, stateHelp, states } from './designs';
 import type { Row, Edit } from './designs';
 
-const fields = ['name','definition','abbr','domain','system','table'] as const;
-const labels = ['용어','용어 설명','영문 컬럼명 / 약어','도메인','원천 시스템','원천 테이블'];
-export const extraColumns = [['words','단어 조합'],['basis','추천 근거'],['datatype','자료형'],['schema','스키마'],['korean','기존 한글명']] as const;
+const labels = fields.map(key=>mappingLabels[key]);
 type Cell = {line:number; version:number; col:number; original:string; value:string};
 type Props = {
   rows:Row[]; selected:number[]; disabled:boolean;
@@ -77,20 +75,16 @@ export default function DesignGrid({rows,selected,disabled,select,detail,editing
   const all = onPage.length>0 && onPage.every(id=>selected.includes(id));
   return <div className="design-scroll" role="region" aria-label="원천 컬럼 작업표">
     <datalist id={listId}>{domains.map(d=><option key={d} value={d}/>)}</datalist>
-    <table className="design-grid" ref={grid}>
+    <table className="design-grid mapping-grid" ref={grid}>
       <thead><tr><th><input type="checkbox" aria-label="현재 페이지 선택" checked={all} disabled={disabled || !onPage.length || !!cell}
-        onChange={()=>select(all ? [] : onPage)}/></th><th>행</th><th>원천 컬럼<ColumnFilter column="column" label="원천 컬럼" source={filters}/></th>
-        <th>상태<ColumnFilter column="state" label="상태" source={filters} text={false} show={value=>states[value as keyof typeof states] ?? value}/></th>
-        {labels.map((label,j)=><th key={label}>{label}<ColumnFilter column={fields[j]} label={label} source={filters}/></th>)}
-        {extraColumns.map(([key,label])=><th key={key}>{label}<ColumnFilter column={key} label={label} source={filters}/></th>)}</tr></thead>
+        onChange={()=>select(all ? [] : onPage)}/></th><MappingHeaders filters={filters}/></tr></thead>
       <tbody>{rows.map((row,i)=>{
         const chosen=selected.includes(row.line), draft=row.draft;
         return <tr key={row.line} className={chosen?'marked':''}>
           <td><input type="checkbox" aria-label={row.line+'행 선택'} disabled={disabled || !!cell || row.state === 'pending'} checked={chosen}
             onChange={()=>select(chosen ? selected.filter(id=>id!==row.line) : [...selected,row.line])}/></td>
           <td>{row.line}</td>
-          <td><button className="design-origin" onClick={()=>detail(row)} disabled={!!cell || disabled} title="컬럼과 업무 근거 보기">
-            <BookOpen size={14}/><span><b>{row.column}</b><small>{[row.system,row.table].filter(Boolean).join('.') || '테이블 미지정'}</small></span></button></td>
+          <td><MappingOrigin column={row.column} system={row.system} table={row.table} disabled={!!cell || disabled} onClick={()=>detail(row)}/></td>
           <td><button className={'design-state is-'+row.state} disabled={!!cell || disabled} onClick={()=>detail(row)}
             data-tip={row.note ? '처리 의견: '+row.note : stateHelp[row.state]}>
             {draft && <Sparkles size={12}/>}{draft?.basis.includes('추정')?'AI 추정':states[row.state]}{row.batch && ' #'+row.batch}</button></td>

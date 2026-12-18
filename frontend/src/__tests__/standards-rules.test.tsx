@@ -26,11 +26,16 @@ const catalog = {
 };
 
 it('표준 규칙은 합의한 뜻과 지키는 방법, 지금 사전의 목록을 보이고 찾기·묶음으로 거른다', async () => {
-  const fetch = vi.fn(async () => new Response(JSON.stringify(catalog), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  const fetch = vi.fn(async (_url: string) => new Response(JSON.stringify(catalog), { status: 200, headers: { 'Content-Type': 'application/json' } }));
   vi.stubGlobal('fetch', fetch);
   const user = userEvent.setup();
   render(<StandardsRules active/>);
   const similar = within(await screen.findByRole('article', { name: '유의어' }));
+  const summary = similar.getByText('유의어').closest('summary')!;
+  expect(summary.parentElement).toHaveProperty('open', false);
+  await user.click(summary);
+  expect(summary.parentElement).toHaveProperty('open', true);
+  await user.click(screen.getByText(/형식 글자 · 승인된/));
   expect(similar.getByText('접수 ↔ 등록')).toBeTruthy();
   expect(similar.getByText('유의어가 한쪽 단어에만 적혀 있음')).toBeTruthy();
   expect(similar.getByText('사람이 판단')).toBeTruthy();

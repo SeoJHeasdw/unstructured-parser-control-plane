@@ -79,6 +79,7 @@ export default function App() {
   const [candidate, setCandidate] = useState<Preset | Preset[]>();
   const [transfer, setTransfer] = useState<ChunkTransfer | null>(null);
   const [workDoc, setWorkDoc] = useState<string>();
+  const mapping = useRef<{offerSelection: () => boolean}>(null);
   const [visited, setVisited] = useState<Page[]>([active]);
   const [sidebarOpen, setSidebarOpenState] = useState(readSidebarOpen);
   const [peek, setPeek] = useState(false);
@@ -161,6 +162,7 @@ export default function App() {
   }
   function openRoute(next: WorkspaceRoute) {
     setMobileMenu(false); setFinderOpen(false);
+    if (active === 'mapping' && next.page === 'register' && !next.work && mapping.current?.offerSelection()) return;
     focusContent.current = active !== 'evidence' || next.page !== 'evidence';
     go(next);
   }
@@ -208,7 +210,7 @@ export default function App() {
       {nav(expanded)}
       {settingsNav(expanded)}
     </aside>
-    <main className="shell-main">
+    <main className={'shell-main' + (info.group === '데이터 표준' ? ' is-standards' : '')}>
       <header className="shell-header"><div className="shell-topbar">
         <button className="shell-menu-toggle" aria-label="탐색 메뉴 열기" aria-expanded={mobileMenu} onClick={() => setMobileMenu(true)}><Menu size={21}/></button>
         <nav className="shell-breadcrumb" aria-label="현재 위치">{groupHome && (groupHome !== active || liveDetail) ? <WorkspaceLink className="shell-crumb is-group" to={{page:groupHome}} onNavigate={openRoute} data-tip={`${destinations[groupHome].label} 열기`}>{info.group}</WorkspaceLink> : <span>{info.group}</span>}
@@ -245,7 +247,7 @@ export default function App() {
         {active === 'candidates' && <Suspense fallback={<p role="status">검토 내역을 불러오는 중입니다.</p>}><StandardsReview key={route.batch} initialBatch={route.batch} onNavigate={openRoute}/></Suspense>}
         {active === 'changes' && <Suspense fallback={<p role="status">검토 내역을 불러오는 중입니다.</p>}><StandardsReview history onNavigate={openRoute}/></Suspense>}
         {keep('evidence', <StandardsEvidence route={route} active={active === 'evidence'} onNavigate={openRoute}/>)}
-        {keep('mapping', <StandardsMapping active={active === 'mapping'} onNavigate={openRoute}/>)}
+        {keep('mapping', <StandardsMapping ref={mapping} active={active === 'mapping'} onNavigate={openRoute}/>)}
         {keep('register', <StandardsRegister active={active === 'register'} work={route.work} onNavigate={openRoute}/>)}
         {keep('naming', <StandardsNaming active={active === 'naming'} onNavigate={openRoute}/>)}
         {keep('dictionary', <StandardsDictionary active={active === 'dictionary'} onNavigate={openRoute}/>)}

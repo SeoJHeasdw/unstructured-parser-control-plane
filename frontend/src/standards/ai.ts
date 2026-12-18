@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { json, send, RequestError } from './api';
+import { practice, json, send, RequestError } from './api';
 import type { Entry, Kind } from './api';
 import { sourcePath } from './governance';
 import type { Hit } from './governance';
 import './ai.css';
 
-export const setupHint = '생성 모델 미설정 · 사전 PC의 설정 → 모델 연결에서 등록하세요.';
+export const setupHint = practice ? '실습 사전에서는 AI 호출이 꺼져 있습니다. 일반 사전에서 사용할 수 있습니다.' : '생성 모델 미설정 · 사전 PC의 설정 → 모델 연결에서 등록하세요.';
 export type Citation = Omit<Hit, 'body'> & { quote: string };
 export type Answer = { answer: string; citations: Citation[]; searched: number };
 export type Concept = { kind: Kind; name: string; definition: string; known: boolean; citation: Citation };
@@ -25,6 +25,25 @@ export const wordIdeas = (name: string, definition: string) =>
 export const inspect = (ids: number[]) =>
   send<{reviews: Opinion[]}>('/api/standards/ai/review', json('POST', { ids }));
 export const modelStatus = () => send<{configured: boolean}>('/api/standards/ai/status');
+
+export function useModelConfigured(active: boolean, refresh = 0) {
+  const [configured, setConfigured] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    let serial = 0;
+    function check() {
+      const current = ++serial;
+      modelStatus().then(status => {
+        if (current === serial) setConfigured(!!status.configured);
+      }, () => { if (current === serial) setConfigured(false); });
+    }
+    check();
+    window.addEventListener('focus', check);
+    return () => { serial++; window.removeEventListener('focus', check); };
+  }, [active, refresh]);
+  return configured;
+}
+
 /** 유의어 후보 한 쌍. similar·other_similar는 두 단어에 지금 적힌 유의어다(확정하면 양쪽에 서로를 더한다). */
 export type SimilarPair = { line: number; word: string; similar: string[]; other_line: number; other: string; other_similar: string[]; reason: string };
 export const similarWords = (lines: number[]) =>
