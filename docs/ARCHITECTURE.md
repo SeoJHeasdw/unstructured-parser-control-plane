@@ -148,6 +148,8 @@ flowchart LR
 
 ## 5. 향후 목표 구조 — 제안, 미구현
 
+데이터 표준의 대량 추천은 [상세 설계](STANDARDS_AGENT_DESIGN.md)와 [구현 작업표](STANDARDS_AGENT_PLAN.md)를 따른다. 아래 문서 처리 파이프라인과 실행기를 분리하고, 자료 색인과 표준 사전으로 해결할 수 있는 범위를 먼저 측정하는 제안이다.
+
 ```mermaid
 flowchart LR
     U["운영 UI"] --> API["API / 작업 조회"]
