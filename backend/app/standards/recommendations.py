@@ -158,6 +158,13 @@ def _scope(body, ids):
                 include_linked=body.include_linked, prompt=body.prompt, documents=ids)
 
 
+def versions_for(store, db, documents, model, prompt):
+    return dict(documents=documents, model=model, rules=1, group_size=GROUP_SIZE,
+                    dictionary={k: (store.read(k, db) or {}).get("fingerprint") for k in ("words", "terms", "domains")},
+                    prompt=digest(prompt), templates=digest([assist.POLICY, assist.INSTRUCTIONS, registration_agent.PLAN,
+                                                                 register.STANDARD, register.NONSTANDARD, register.REVIEW]))
+
+
 def _snapshot(store, db, design, body, connection):
     counts, rows = _targets(db, design, body)
     linked = _linked(db, rows)
@@ -170,10 +177,7 @@ def _snapshot(store, db, design, body, connection):
     documents = _documents(store, db, ids)
     groups = _partition(rows)
     scope = _scope(body, ids)
-    versions = dict(documents=documents, model=connection(), rules=1, group_size=GROUP_SIZE,
-                    dictionary={k: (store.read(k, db) or {}).get("fingerprint") for k in ("words", "terms", "domains")},
-                    prompt=digest(body.prompt), templates=digest([assist.POLICY, assist.INSTRUCTIONS, registration_agent.PLAN,
-                                                                 register.STANDARD, register.NONSTANDARD, register.REVIEW]))
+    versions = versions_for(store, db, documents, connection(), body.prompt)
     evidence = _evidence(db, ids, rows)
     requires_choice = body.documents is None and len(linked) > register.DOCUMENTS
     fingerprint = digest([design, scope, versions, rows, requires_choice])
@@ -248,18 +252,10 @@ def recent(store, design):
         return [_job(r) for r in db.execute("SELECT * FROM recommend_jobs WHERE design=? ORDER BY id DESC LIMIT 20", (design,))]
 
 
-def view(store, job):
-    with store.session() as db:
-        row = db.execute("SELECT * FROM recommend_jobs WHERE id=?", (job,)).fetchone()
-        if not row:
-            raise HTTPException(404, "대량 추천 작업을 찾지 못했습니다.")
-        return {**_job(row), "prompt": json.loads(row["scope"])["prompt"], "budget": json.loads(row["budget"])}
-
-
 def page(store, job, after_line, limit):
     with store.session() as db:
         if not db.execute("SELECT 1 FROM recommend_jobs WHERE id=?", (job,)).fetchone():
             raise HTTPException(404, "대량 추천 작업을 찾지 못했습니다.")
-        rows = db.execute("SELECT payload FROM recommend_rows WHERE job=? AND line>? ORDER BY line LIMIT ?",
+        rows = db.execute("SELECT payload,state FROM recommend_rows WHERE job=? AND line>? ORDER BY line LIMIT ?",
                           (job, after_line, limit))
-        return {"rows": [json.loads(r[0]) for r in rows]}
+        return {"rows": [{**json.loads(r[0]), "execution_state": r[1]} for r in rows]}

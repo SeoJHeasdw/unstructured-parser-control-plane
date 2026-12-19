@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import hashlib
+import os
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,6 +23,7 @@ from app.routers.standards import mount_practice, router as standards_router
 from app.routers.vectordb import router as vectordb_router
 from app.service import DocumentService
 from app.standards import registration_metrics
+from app.standards.recommendation_runner import Runner
 from app.standards.assist import ThinkingOnly as StandardsCutOff
 from app.standards.store import StandardsStore
 
@@ -37,11 +39,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         runner = BatchRunner(service) if settings.batch_runner else None
         if runner:
             runner.start()
+        bulk = None
         try:
+            if os.environ.get("DOCOPS_STANDARDS_RUNNER") != "0":
+                bulk = Runner(app.state.standards, lambda: app.state.standards_model_revision(), bulk_chat)
+                bulk.start()
+            app.state.recommendation_runner = bulk
             with ThreadPoolExecutor(max_workers=MAX_PARALLEL_STRATEGIES, thread_name_prefix="chunk-bench") as pool:
                 app.state.chunk_pool = pool
                 yield
         finally:
+            if bulk:
+                bulk.stop()
             if runner:
                 runner.stop()
             service.stop()
@@ -53,11 +62,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def standards_connection():
         return next((c for c in store.chat_connections(settings.models) if c.configured), None)
 
-    def standards_model_revision():
-        conn = standards_connection()
+    def connection_digest(conn):
         if conn:
             return hashlib.sha256("\0".join((conn.key, conn.base_url, conn.model_id)).encode()).hexdigest()
         return None
+
+    def standards_model_revision():
+        return connection_digest(standards_connection())
+
+    def bulk_chat(model, before_send, observe):
+        conn = standards_connection()
+        if not conn or connection_digest(conn) != model:
+            return None
+        return lambda prompt, data: llm.answer(conn, prompt, data, max_tokens=1536,
+                                                before_send=before_send, observe=observe)
 
     def standards_chat():
         conn = standards_connection()

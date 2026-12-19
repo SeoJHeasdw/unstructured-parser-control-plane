@@ -2,7 +2,7 @@
 
 **설계 초안 · 2026-12-19 · 구현 기준 [10a6608](https://github.com/SeoJHeasdw/unstructured-parser-control-plane/commit/10a6608fa1a7feb3187367b547bc1df240b91b50)**
 
-원천 3만~5만 행을 필터로 좁힌 뒤 수백 개 컬럼의 표준·비표준 후보를 함께 검토하는 경우를 다룬다. **등록 도우미 계측과 대량 대상 고정·초안 저장·조회까지 구현했다.** [실제 API 계약](API_AND_DATA_CONTRACT.md#대량-용어-추천-초안-2026-12-20)을 기준으로 한다. 서버 실행과 복구 이후는 제안이다. 건수, 시간, 토큰, 동시성 예시는 합성 시험 조건이다. 현장 한도와 요금은 확인되지 않았다.
+원천 3만~5만 행을 필터로 좁힌 뒤 수백 개 컬럼의 표준·비표준 후보를 함께 검토하는 경우를 다룬다. **등록 도우미 계측과 대량 대상 고정·초안 저장·조회, 서버 실행·복구까지 구현했다.** [실제 API 계약](API_AND_DATA_CONTRACT.md#대량-용어-추천-초안-2026-12-20)을 기준으로 한다. 묶음별 검색 도구 이후는 제안이다. 아래 단계 설명은 설계 목표를 포함한다. 건수, 시간, 토큰, 동시성 예시는 합성 시험 조건이다. 현장 한도와 요금은 확인되지 않았다.
 
 다음 세션은 [단계별 작업표](STANDARDS_AGENT_PLAN.md)의 현재 위치와 관련된 절부터 읽는다.
 
@@ -218,7 +218,7 @@ sequenceDiagram
 
 ### 7.1 저장 제안
 
-기존 `governance.sqlite3`에 추가하는 논리 스키마다. 1단계에서 작업·행·묶음 세 표의 초안용 열만 만들었다. 실제 열은 [store.py](../backend/app/standards/store.py)를 보고 다음 단계에서 기존 DB에도 열을 추가한다. 기존 작업의 `registrations.lines`와 `registration_rows`를 덮어쓰거나 초기화하지 않는다. 작업 관리자용 테이블은 `backend/app/standards/store.py`의 초기화 방식에 맞춰 추가한다. 대량 결과 전체를 한 JSON으로 저장하지 않는다.
+기존 `governance.sqlite3`에 추가하는 논리 스키마다. 실제 열은 [store.py](../backend/app/standards/store.py)를 본다. 초안 세 표에 실행·명령·단계·전송·사건 표를 추가했다. 후보는 현재 행별 단계 결과에 둔다. 기존 작업의 `registrations.lines`와 `registration_rows`를 덮어쓰거나 초기화하지 않는다. 작업 관리자용 테이블은 `backend/app/standards/store.py`의 초기화 방식에 맞춰 추가한다. 대량 결과 전체를 한 JSON으로 저장하지 않는다.
 
 | 테이블 후보 | 핵심 열과 제약 |
 |---|---|

@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field as Body, PositiveInt
 
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
 from app.standards import practice, relations, designs, column_filters, usage, register, registration_agent, similar, rules
-from app.standards import recommendations, registration_metrics
+from app.standards import recommendation_jobs, recommendations, registration_metrics
 from app.standards.dictionary import ISSUES, KINDS, build_words, comparable, is_deleted, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
@@ -921,7 +921,48 @@ def recommendation_recent(request: Request, design: int):
 
 @router.get("/recommendations/{job}")
 def recommendation_view(request: Request, job: int):
-    return recommendations.view(_store(request), job)
+    return recommendation_jobs.summary(_store(request), job)
+
+
+class RecommendationCommand(BaseModel, extra="forbid"):
+    job_revision: PositiveInt
+    request_key: str = Body(min_length=1, max_length=128, pattern=r"\S")
+    budget: dict[Literal["attempts", "request_bytes", "seconds"], PositiveInt] = Body(default_factory=dict)
+
+
+class RecommendationRetry(RecommendationCommand):
+    group_id: PositiveInt
+    line: int = Body(ge=0)
+    stage: Literal["plan", "standard", "nonstandard", "review"]
+    confirm_delivery_risk: bool = False
+
+
+def _control(request, job, action, body):
+    runner = getattr(request.app.state, "recommendation_runner", None)
+    if not runner or runner.stopping.is_set():
+        raise HTTPException(409, "대량 추천 실행기가 연결되지 않았습니다.")
+    return recommendation_jobs.control(runner, job, action, body)
+
+
+@router.post("/recommendations/{job}/retry", status_code=202)
+def recommendation_retry(request: Request, job: int, body: RecommendationRetry):
+    return _control(request, job, "retry", body)
+
+
+@router.post("/recommendations/{job}/{action}", status_code=202)
+def recommendation_command(request: Request, job: int, action: Literal["start", "pause", "resume", "cancel"],
+                           body: RecommendationCommand):
+    return _control(request, job, action, body)
+
+
+@router.get("/recommendations/{job}/events")
+def recommendation_events(request: Request, job: int, after: int = Query(0, ge=0)):
+    return recommendation_jobs.events(_store(request), job, after)
+
+
+@router.get("/recommendations/{job}/rows/{line}")
+def recommendation_detail(request: Request, job: int, line: int):
+    return recommendation_jobs.detail(_store(request), job, line)
 
 
 @router.get("/recommendations/{job}/rows")

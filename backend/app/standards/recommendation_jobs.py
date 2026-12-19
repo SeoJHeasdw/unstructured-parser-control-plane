@@ -1,0 +1,194 @@
+"""대량 추천의 실행 명령, 판 검사와 진행 기록."""
+from collections import Counter
+import json
+from time import time
+
+from fastapi import HTTPException
+
+from app.standards import recommendations as drafts
+from app.standards.workflow import encode, now
+
+
+def get(db, job):
+    item = db.execute("SELECT * FROM recommend_jobs WHERE id=?", (job,)).fetchone()
+    if not item:
+        raise HTTPException(404, "대량 추천 작업을 찾지 못했습니다.")
+    return item
+
+
+def event(db, job, kind, step=None, reason=""):
+    step = step or {}
+    db.execute("""INSERT INTO recommend_events SELECT ?,coalesce(max(seq),0)+1,?,?,?,?,?,?
+                  FROM recommend_events WHERE job=?""",
+               (job, now(), kind, step.get("group_id"), step.get("line"), step.get("stage"), reason, job))
+
+
+def transition(db, job, status, reason=""):
+    db.execute("UPDATE recommend_jobs SET status=?,revision=revision+1 WHERE id=?", (status, job))
+    if status == "queued":
+        db.execute("UPDATE recommend_runs SET started=?,reason='' WHERE job=?", (time(), job))
+    elif status != "pausing":
+        db.execute("""UPDATE recommend_runs SET elapsed=elapsed+max(0,?-coalesce(started,?)),
+                      started=NULL,reason=? WHERE job=?""", (time(), time(), reason, job))
+    else:
+        db.execute("UPDATE recommend_runs SET reason=? WHERE job=?", (reason, job))
+    event(db, job, status, reason=reason)
+
+
+def pause(db, job, reason):
+    busy = db.execute("SELECT 1 FROM recommend_steps WHERE job=? AND status='running'", (job,)).fetchone()
+    transition(db, job, "pausing" if busy else "paused", reason)
+
+
+def check_inputs(store, item, model, group=None, line=None):
+    frozen = json.loads(item["input_versions"])
+    scope = json.loads(item["scope"])
+    with store.session() as db:
+        stamp = drafts._stamp(db, item["design"])
+        try:
+            docs = drafts._documents(store, db, scope["documents"])
+        except drafts._ChangedFiles:
+            raise HTTPException(409, drafts.STALE)
+        current = drafts.versions_for(store, db, docs, model, scope["prompt"])
+        if not frozen["model"]:
+            frozen["model"] = model
+        if current != frozen:
+            raise HTTPException(409, drafts.STALE)
+        sql = """SELECT f.payload,f.input_digest,d.version,d.state,d.payload AS live
+                 FROM recommend_rows f LEFT JOIN design_rows d ON d.design=? AND d.line=f.line
+                 WHERE f.job=?"""
+        args = [item["design"], item["id"]]
+        if group:
+            sql += " AND f.group_id=?"
+            args.append(group)
+        if line:
+            sql += " AND f.line=?"
+            args.append(line)
+        for record in db.execute(sql, args):
+            row = json.loads(record["payload"])
+            data = json.loads(record["live"] or "{}")
+            if (row["version"] != record["version"] or row["state"] != record["state"]
+                    or drafts.digest(row) != record["input_digest"]
+                    or any(data.get(k, [] if k == "candidates" else "") != row[k] for k in drafts.INPUT_FIELDS)):
+                raise HTTPException(409, drafts.STALE)
+        return stamp
+
+
+def usage(db, job):
+    run = db.execute("SELECT * FROM recommend_runs WHERE job=?", (job,)).fetchone()
+    seconds = run["elapsed"] + (max(0, time()-run["started"]) if run["started"] else 0) if run else 0
+    stats = db.execute("""SELECT count(*) AS attempts,coalesce(sum(request_bytes),0) AS request_bytes,
+                         coalesce(sum(outcome='sending'),0) AS reserved,
+                         coalesce(sum(CASE WHEN outcome='sending' THEN request_bytes ELSE 0 END),0) AS reserved_bytes,
+                         CASE WHEN count(prompt_tokens)=count(*) THEN sum(prompt_tokens) END AS prompt_tokens,
+                         CASE WHEN count(completion_tokens)=count(*) THEN sum(completion_tokens) END AS completion_tokens
+                         FROM recommend_calls c JOIN recommend_steps s ON s.id=c.step WHERE s.job=?""", (job,)).fetchone()
+    return {**dict(stats), "seconds": seconds}
+
+
+def summary(store, job):
+    with store.session() as db:
+        item = get(db, job)
+        counts = Counter(dict(db.execute("SELECT state,count(*) FROM recommend_rows WHERE job=? GROUP BY state", (job,))))
+        run = db.execute("SELECT reason FROM recommend_runs WHERE job=?", (job,)).fetchone()
+        used = usage(db, job)
+        budget = json.loads(item["budget"])
+        seq = db.execute("SELECT max(seq) FROM recommend_events WHERE job=?", (job,)).fetchone()[0]
+        return {**drafts._job(item), "prompt": json.loads(item["scope"])["prompt"], "budget": budget,
+                "usage": used, "remaining": {k: max(0, v-used[k]) for k, v in budget.items()},
+                "counts": counts, "last_seq": seq or 0, "reason": run[0] if run else ""}
+
+
+def events(store, job, after):
+    with store.session() as db:
+        get(db, job)
+        rows = [dict(r) for r in db.execute("""SELECT * FROM recommend_events WHERE job=? AND seq>?
+                                                ORDER BY seq LIMIT 200""", (job, after))]
+        return {"events": rows, "after": rows[-1]["seq"] if rows else after}
+
+
+def detail(store, job, line):
+    with store.session() as db:
+        item = get(db, job)
+        row = db.execute("SELECT * FROM recommend_rows WHERE job=? AND line=?", (job, line)).fetchone()
+        if not row:
+            raise HTTPException(404, "이 작업에 없는 행입니다.")
+        rows = db.execute("""SELECT stage,generation,status,reason,result FROM recommend_steps
+                             WHERE job=? AND line=? ORDER BY id""", (job, line))
+        steps = [{**dict(r), "result": json.loads(r["result"] or "null")} for r in rows]
+    try:
+        check_inputs(store, item, json.loads(item["input_versions"])["model"], row["group_id"], line)
+        stale = False
+    except HTTPException:
+        stale = True
+    return {"input": json.loads(row["payload"]), "state": "stale" if stale else row["state"], "steps": steps,
+            "proposal": None if stale or not steps else next((s["result"] for s in reversed(steps) if s["result"]), None)}
+
+
+def replay(db, job, key, signature):
+    result = db.execute("SELECT * FROM recommend_commands WHERE job=? AND request_key=?", (job, key)).fetchone()
+    if result:
+        if result["digest"] != signature:
+            raise HTTPException(409, "요청 키와 명령이 일치하지 않습니다.")
+        return json.loads(result["response"])
+
+
+def retry(db, job, body):
+    target = db.execute("""SELECT * FROM recommend_steps WHERE job=? AND group_id=? AND line=? AND stage=?
+                           AND status IN ('unknown_delivery','failed','needs_review')""",
+                        (job, body.group_id, body.line, body.stage)).fetchone()
+    if not target or (target["status"] == "unknown_delivery" and not body.confirm_delivery_risk):
+        raise HTTPException(409, "대상 단계와 중복 전송 가능성 확인이 필요합니다.")
+    db.execute("UPDATE recommend_steps SET status='queued',reason='',next_at=0 WHERE id=?", (target["id"],))
+    db.execute("""UPDATE recommend_rows SET state='queued' WHERE job=? AND group_id=? AND (?=0 OR line=?)""",
+               (job, body.group_id, body.line, body.line))
+
+
+def control(runner, job, action, body):
+    store = runner.store
+    signature = drafts.digest([action, body.model_dump()])
+    with store.session() as db:
+        item = get(db, job)
+        if saved := replay(db, job, body.request_key, signature):
+            return saved
+        run = db.execute("SELECT model FROM recommend_runs WHERE job=?", (job,)).fetchone()
+    executing = action in ("start", "resume", "retry")
+    if executing:
+        model = runner.model()
+        if not model or (run and model != run[0]):
+            raise HTTPException(409, "생성 모델 연결과 실행 당시 설정을 확인하세요.")
+        stamp = check_inputs(store, item, model)
+    with store.session(write=True) as db:
+        if saved := replay(db, job, body.request_key, signature):
+            return saved
+        current = get(db, job)
+        allowed = {"start": ("draft",), "pause": ("queued", "running"), "resume": ("paused",),
+                   "cancel": ("paused", "partial"), "retry": ("paused", "partial")}
+        if current["revision"] != body.job_revision or current["status"] not in allowed[action]:
+            raise HTTPException(409, "작업 판 또는 상태가 바뀌었습니다. 다시 조회하세요.")
+        if executing:
+            if stamp != drafts._stamp(db, item["design"]):
+                raise HTTPException(409, drafts.STALE)
+            if action == "start":
+                db.execute("INSERT INTO recommend_runs(job,model) VALUES(?,?)", (job, model))
+                db.execute("""INSERT INTO recommend_steps(job,group_id,line,stage)
+                              SELECT job,group_id,0,'plan' FROM recommend_groups WHERE job=?""", (job,))
+                db.execute("UPDATE recommend_rows SET state='queued' WHERE job=?", (job,))
+            elif action == "retry":
+                retry(db, job, body)
+            elif not db.execute("SELECT 1 FROM recommend_steps WHERE job=? AND status='queued'", (job,)).fetchone():
+                raise HTTPException(409, "자동 재개할 단계가 없습니다. 전송 내역과 재시도 대상을 확인하세요.")
+            if body.budget:
+                budget = {**json.loads(item["budget"]), **body.budget}
+                db.execute("UPDATE recommend_jobs SET budget=? WHERE id=?", (encode(budget), job))
+            transition(db, job, "queued")
+        elif action == "pause":
+            pause(db, job, "user")
+        else:
+            db.execute("UPDATE recommend_steps SET status='cancelled' WHERE job=? AND status='queued'", (job,))
+            db.execute("UPDATE recommend_rows SET state='cancelled' WHERE job=? AND state IN ('queued','running')", (job,))
+            transition(db, job, "cancelled")
+        response = drafts._job(get(db, job))
+        db.execute("INSERT INTO recommend_commands VALUES(?,?,?,?)", (job, body.request_key, signature, encode(response)))
+    runner.wake()
+    return response

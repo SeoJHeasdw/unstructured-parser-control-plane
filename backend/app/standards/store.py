@@ -95,6 +95,37 @@ CREATE TABLE IF NOT EXISTS recommend_rows(
     state TEXT NOT NULL DEFAULT 'draft', PRIMARY KEY(job,line),
     FOREIGN KEY(job,group_id) REFERENCES recommend_groups(job,group_id)
 );
+CREATE INDEX IF NOT EXISTS recommend_state ON recommend_rows(job,state,line);
+CREATE INDEX IF NOT EXISTS recommend_group_rows ON recommend_rows(job,group_id,line);
+CREATE TABLE IF NOT EXISTS recommend_runs(
+    job INTEGER PRIMARY KEY REFERENCES recommend_jobs, started REAL, elapsed REAL NOT NULL DEFAULT 0,
+    turn REAL NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '', model TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS recommend_commands(
+    job INTEGER NOT NULL, request_key TEXT NOT NULL, digest TEXT NOT NULL, response TEXT NOT NULL,
+    PRIMARY KEY(job,request_key)
+);
+CREATE TABLE IF NOT EXISTS recommend_steps(
+    id INTEGER PRIMARY KEY, job INTEGER NOT NULL, group_id INTEGER NOT NULL, line INTEGER NOT NULL,
+    stage TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'queued',
+    fence INTEGER NOT NULL DEFAULT 0, lease_until REAL, next_at REAL NOT NULL DEFAULT 0,
+    result TEXT, reason TEXT NOT NULL DEFAULT '', UNIQUE(job,group_id,line,stage,generation),
+    FOREIGN KEY(job,group_id) REFERENCES recommend_groups(job,group_id)
+);
+CREATE INDEX IF NOT EXISTS recommend_queue ON recommend_steps(status,next_at,job);
+CREATE INDEX IF NOT EXISTS recommend_pending ON recommend_steps(job,status,id);
+CREATE TABLE IF NOT EXISTS recommend_calls(
+    id INTEGER PRIMARY KEY, step INTEGER NOT NULL REFERENCES recommend_steps, fence INTEGER NOT NULL,
+    started REAL NOT NULL, finished REAL, request_bytes INTEGER NOT NULL, response_bytes INTEGER,
+    elapsed_ms REAL, status INTEGER, outcome TEXT NOT NULL DEFAULT 'sending',
+    prompt_tokens INTEGER, completion_tokens INTEGER, total_tokens INTEGER
+);
+CREATE INDEX IF NOT EXISTS recommend_attempts ON recommend_calls(step,fence);
+CREATE TABLE IF NOT EXISTS recommend_events(
+    job INTEGER NOT NULL REFERENCES recommend_jobs, seq INTEGER NOT NULL, at TEXT NOT NULL,
+    kind TEXT NOT NULL, group_id INTEGER, line INTEGER, stage TEXT, reason TEXT NOT NULL,
+    PRIMARY KEY(job,seq)
+);
 CREATE TABLE IF NOT EXISTS mapping_master(id INTEGER PRIMARY KEY CHECK(id=1), design INTEGER REFERENCES designs);
 CREATE TABLE IF NOT EXISTS word_usage(word TEXT PRIMARY KEY, systems TEXT NOT NULL, terms INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS usage_sync(id INTEGER PRIMARY KEY CHECK(id=1), synced TEXT, author TEXT, versions TEXT);

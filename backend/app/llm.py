@@ -80,6 +80,8 @@ def _call(conn: ModelConnection, method: str, path: str, body: dict | None = Non
         if attempt is not None:
             if isinstance(exc, error.HTTPError):
                 attempt.update(status=exc.code, error="http")
+                if exc.code in (429, 503) and exc.headers:
+                    attempt["retry_after"] = exc.headers.get("Retry-After")
             elif isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
                 attempt["error"] = "timeout"
             else:
@@ -142,13 +144,15 @@ def _content(message):
 
 
 def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
-                observe: Callable[[dict], None] | None = None) -> tuple[int, str, str]:
+                observe: Callable[[dict], None] | None = None, before_send=None) -> tuple[int, str, str]:
     key = (conn.base_url, conn.model_id)
     variant = _accepted.get(key, 0)
     while True:
         body = {"model": conn.model_id, "messages": messages, "max_tokens": max_tokens, "temperature": 0, **NO_THINKING[variant]}
         payload = None
         attempt = None if observe is None else dict(max_tokens=max_tokens, truncated=False, retry=False)
+        if before_send:
+            before_send(len(json.dumps(body).encode("utf-8")))
         try:
             if attempt is None:
                 status, text = _call(conn, "POST", "/chat/completions", body)
@@ -186,9 +190,9 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
 
 
 def answer(conn: ModelConnection, prompt: str, data: str, *, max_tokens: int,
-           observe: Callable[[dict], None] | None = None) -> str:
+           observe: Callable[[dict], None] | None = None, before_send=None) -> str:
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": data}]
-    return _completion(conn, messages, max_tokens, observe=observe)[2]
+    return _completion(conn, messages, max_tokens, observe=observe, before_send=before_send)[2]
 
 
 def suggest_boundary(conn: ModelConnection, prompt: str, lines: str, *, max_tokens: int = 256) -> str:

@@ -248,6 +248,53 @@ REVIEW = """추천 결과를 원천·근거와 대조하여 의미 오류, 중�
 "nonstandard":[{"name":"","definition":"","english":"","abbr":"","domain":"","comparison":"","reason":""}]}"""
 
 
+def inputs(store, row, hits, queries, instruction):
+    column = {"시스템": row.get("system", ""), "스키마": row.get("schema", ""), "테이블": row.get("table", ""),
+              "컬럼": row["column"], "자료형": row.get("datatype", ""), "기존 한글명": row.get("korean", ""),
+              "기존 설명": row.get("source_definition", "")}
+    finish = Finisher(store)
+    suffix = f"\n담당자 요청: {instruction}" if instruction else ""
+    context = {"컬럼": column, "근거": assist.placed(store, hits)}
+    dictionary = _lookup(finish, row, queries)
+    groups = sorted(finish.groups, key=lambda k: not any(k in name_key(q) for q in [*queries, row["name"]]))
+    payload = {**context, "사전": dictionary, "도메인 후보": [d for k in groups for d in finish.groups[k]][:80]}
+    return finish, suffix, payload
+
+
+def recommend(stage, chat, inputs, hits, proposal, errors):
+    finish, suffix, payload = inputs
+    if stage == "standard":
+        if not hits:
+            errors[stage] = "고른 업무 자료에서 이 컬럼과 맞는 구간을 찾지 못했습니다."
+            return
+        obj = metrics.ask(stage, chat, STANDARD + suffix, payload)
+        proposal[stage] = _verified(_terms(obj), hits, finish)
+        if not proposal[stage]:
+            errors[stage] = assist.UNSUPPORTED
+    elif stage == "nonstandard":
+        context = {key: payload[key] for key in ("컬럼", "근거")}
+        obj = metrics.ask(stage, chat, NONSTANDARD + suffix, context, policy=assist.INSTRUCTIONS)
+        proposal[stage] = [finish(item, stage) for item in _terms(obj)]
+        if not proposal[stage]:
+            errors[stage] = "모델이 추정할 단서를 찾지 못했습니다."
+    elif stage == "review":
+        verdict = metrics.ask(stage, chat, REVIEW + suffix, {**payload, "후보": proposal}, policy=assist.INSTRUCTIONS)
+        proposal["review"] = assist.string(verdict.get("note"), 600)
+        if not proposal["review"]:
+            errors[stage] = "검토 의견을 받지 못해 최초 후보를 유지했습니다."
+            return
+        for kind in ("standard", "nonstandard"):
+            if not verdict.get(kind):
+                continue
+            items = _terms({"terms": verdict[kind]})
+            revised = _verified(items, hits, finish) if kind == "standard" else [finish(i, kind) for i in items]
+            if revised:
+                proposal[kind] = revised
+                errors.pop(kind, None)
+            else:
+                errors[stage] = "수정안 검증 실패 · 해당 후보는 최초 추천을 유지했습니다."
+
+
 def suggest(store, rid, line, chat, options=None):
     with store.session() as db:
         work = _work(db, rid)
@@ -261,55 +308,19 @@ def suggest(store, rid, line, chat, options=None):
             d["id"] for d in linked_documents(db, [_row(db, work["design"], n) for n in lines])]
         queries = options.queries if options else []
         hits = _context(db, documents, row, queries=queries)
-    column = {"시스템": row.get("system", ""), "스키마": row.get("schema", ""), "테이블": row.get("table", ""),
-              "컬럼": row["column"], "자료형": row.get("datatype", ""), "기존 한글명": row.get("korean", ""),
-              "기존 설명": row.get("source_definition", "")}
-    finish = Finisher(store)
-    proposal, errors = {"standard": [], "nonstandard": []}, {}
     instruction = "\n".join(filter(None, [work["prompt"], options.instruction if options else ""]))
-    suffix = f"\n담당자 요청: {instruction}" if instruction else ""
-    context = {"컬럼": column, "근거": assist.placed(store, hits)}
-    dictionary = _lookup(finish, row, queries)
-    groups = sorted(finish.groups, key=lambda k: not any(k in name_key(q) for q in [*queries, row["name"]]))
-    payload = {**context, "사전": dictionary, "도메인 후보": [d for k in groups for d in finish.groups[k]][:80]}
-    if hits:
+    prepared = inputs(store, row, hits, queries, instruction)
+    proposal, errors = {"standard": [], "nonstandard": []}, {}
+    for stage in ("standard", "nonstandard", "review"):
+        if stage == "review" and not (options and any(proposal.values())):
+            break
         try:
-            obj = metrics.ask("standard", chat, STANDARD + suffix, payload)
-            proposal["standard"] = _verified(_terms(obj), hits, finish)
-            if not proposal["standard"]:
-                errors["standard"] = assist.UNSUPPORTED
+            recommend(stage, chat, prepared, hits, proposal, errors)
         except HTTPException as exc:
-            errors["standard"] = exc.detail
-    else:
-        errors["standard"] = "고른 업무 자료에서 이 컬럼과 맞는 구간을 찾지 못했습니다."
-    try:
-        obj = metrics.ask("nonstandard", chat, NONSTANDARD + suffix, context, policy=assist.INSTRUCTIONS)
-        proposal["nonstandard"] = [finish(item, "nonstandard") for item in _terms(obj)]
-        if not proposal["nonstandard"]:
-            errors["nonstandard"] = "모델이 추정할 단서를 찾지 못했습니다."
-    except HTTPException as exc:
-        if exc.status_code == 409:
-            raise
-        errors["nonstandard"] = exc.detail
-    if options and any(proposal.values()):
-        try:
-            verdict = metrics.ask("review", chat, REVIEW + suffix, {**payload, "후보": proposal}, policy=assist.INSTRUCTIONS)
-            proposal["review"] = assist.string(verdict.get("note"), 600)
-            if not proposal["review"]:
-                errors["review"] = "검토 의견을 받지 못해 최초 후보를 유지했습니다."
-            else:
-                for kind in ("standard", "nonstandard"):
-                    if kind not in verdict or not verdict[kind]:
-                        continue
-                    items = _terms({"terms": verdict[kind]})
-                    revised = _verified(items, hits, finish) if kind == "standard" else [finish(i, kind) for i in items]
-                    if revised:
-                        proposal[kind] = revised
-                        errors.pop(kind, None)
-                    else:
-                        errors["review"] = "수정안 검증 실패 · 해당 후보는 최초 추천을 유지했습니다."
-        except HTTPException as exc:
-            errors["review"] = exc.detail
+            if stage == "nonstandard" and exc.status_code == 409:
+                raise
+            errors[stage] = exc.detail
+    dictionary = prepared[2]["사전"]
     for candidate in proposal["standard"]:
         candidate["target"]["token"] = row["column"]
     proposal.update(errors=errors, at=now(), version=row["version"], prompt=work["prompt"],
