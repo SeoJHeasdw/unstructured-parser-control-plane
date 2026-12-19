@@ -78,6 +78,23 @@ CREATE TABLE IF NOT EXISTS registrations(
 CREATE TABLE IF NOT EXISTS registration_rows(
     registration INTEGER REFERENCES registrations, line INTEGER, payload TEXT NOT NULL, PRIMARY KEY(registration,line)
 );
+CREATE TABLE IF NOT EXISTS recommend_jobs(
+    id INTEGER PRIMARY KEY, design INTEGER NOT NULL REFERENCES designs, created TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft', revision INTEGER NOT NULL DEFAULT 1,
+    request_key TEXT NOT NULL UNIQUE, request_digest TEXT NOT NULL, scope TEXT NOT NULL,
+    input_versions TEXT NOT NULL, budget TEXT NOT NULL, summary TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS recommend_recent ON recommend_jobs(design,id);
+CREATE TABLE IF NOT EXISTS recommend_groups(
+    job INTEGER NOT NULL REFERENCES recommend_jobs, group_id INTEGER NOT NULL,
+    scope TEXT NOT NULL, documents TEXT NOT NULL, PRIMARY KEY(job,group_id)
+);
+CREATE TABLE IF NOT EXISTS recommend_rows(
+    job INTEGER NOT NULL, line INTEGER NOT NULL, group_id INTEGER NOT NULL,
+    source_version INTEGER NOT NULL, input_digest TEXT NOT NULL, payload TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'draft', PRIMARY KEY(job,line),
+    FOREIGN KEY(job,group_id) REFERENCES recommend_groups(job,group_id)
+);
 CREATE TABLE IF NOT EXISTS mapping_master(id INTEGER PRIMARY KEY CHECK(id=1), design INTEGER REFERENCES designs);
 CREATE TABLE IF NOT EXISTS word_usage(word TEXT PRIMARY KEY, systems TEXT NOT NULL, terms INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS usage_sync(id INTEGER PRIMARY KEY CHECK(id=1), synced TEXT, author TEXT, versions TEXT);

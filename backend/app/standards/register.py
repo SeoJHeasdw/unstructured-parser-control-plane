@@ -137,10 +137,14 @@ def configure(store, rid, body):
     return view(store, rid)
 
 
-def _context(db, documents, row, limit=8, queries=()):
+def context_tokens(row, queries=()):
     tokens = [row.get("column", ""), row.get("table", ""), *queries, *row.get("column", "").split("_"),
               *re.findall(r"[가-힣]{2,}", row.get("korean", "") + " " + row.get("source_definition", ""))]
-    tokens = list(dict.fromkeys(name_key(t).lower() for t in tokens if len(name_key(t)) > 1))[:10]
+    return list(dict.fromkeys(name_key(t).lower() for t in tokens if len(name_key(t)) > 1))[:10]
+
+
+def _context(db, documents, row, limit=8, queries=()):
+    tokens = context_tokens(row, queries)
     if not documents or not tokens:
         return []
     scores = " + ".join("CASE WHEN instr(replace(lower(p.body),' ',''),?) THEN ? ELSE 0 END" for _ in tokens)

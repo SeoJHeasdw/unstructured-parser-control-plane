@@ -8,11 +8,11 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path as Segment, Query, Request
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field as Body
+from pydantic import BaseModel, Field as Body, PositiveInt
 
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
 from app.standards import practice, relations, designs, column_filters, usage, register, registration_agent, similar, rules
-from app.standards import registration_metrics
+from app.standards import recommendations, registration_metrics
 from app.standards.dictionary import ISSUES, KINDS, build_words, comparable, is_deleted, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
@@ -884,6 +884,51 @@ def design_rows_remove(request: Request, design: int, body: Application):
     return designs.remove(_store(request), design, body)
 
 
+class RecommendationFilters(Filters, extra="forbid"):
+    pass
+
+
+class RecommendationScope(BaseModel, extra="forbid"):
+    revision: PositiveInt
+    lines: list[PositiveInt] | None = None
+    filters: RecommendationFilters | None = None
+    exclude_lines: list[PositiveInt] = Body(default_factory=list)
+    include_linked: bool = False
+    documents: list[PositiveInt] | None = None
+    prompt: str = Body("", max_length=2000)
+
+
+class RecommendationDraft(RecommendationScope):
+    scope_digest: str = Body(pattern="^[0-9a-f]{64}$")
+    request_key: str = Body(min_length=1, max_length=128, pattern=r"\S")
+    budget: dict[Literal["attempts", "request_bytes", "seconds"], PositiveInt] = Body(default_factory=dict)
+
+
+@router.post("/designs/{design}/recommendations/preview")
+def recommendation_preview(request: Request, design: int, body: RecommendationScope):
+    return recommendations.preview(_store(request), design, body, request.app.state.standards_model_revision)
+
+
+@router.post("/designs/{design}/recommendations")
+def recommendation_create(request: Request, design: int, body: RecommendationDraft):
+    return recommendations.create(_store(request), design, body, request.app.state.standards_model_revision)
+
+
+@router.get("/designs/{design}/recommendations")
+def recommendation_recent(request: Request, design: int):
+    return recommendations.recent(_store(request), design)
+
+
+@router.get("/recommendations/{job}")
+def recommendation_view(request: Request, job: int):
+    return recommendations.view(_store(request), job)
+
+
+@router.get("/recommendations/{job}/rows")
+def recommendation_rows(request: Request, job: int, after_line: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100)):
+    return recommendations.page(_store(request), job, after_line, limit)
+
+
 class Handover(BaseModel):
     author: str = Body("", max_length=40)
     lines: list[int] = Body(default_factory=list, max_length=500)
@@ -1095,6 +1140,7 @@ def mount_practice(app: FastAPI, runtime, viewer):
     session.state.standards = store
     session.state.standards_viewer = viewer
     session.state.standards_chat = lambda: None
+    session.state.standards_model_revision = lambda: None
 
     @session.post("/start")
     def start():

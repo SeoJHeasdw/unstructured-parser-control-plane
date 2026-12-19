@@ -11,17 +11,17 @@ import type { Row, Edit } from './designs';
 const labels = fields.map(key=>mappingLabels[key]);
 type Cell = {line:number; version:number; col:number; original:string; value:string};
 type Props = {
-  rows:Row[]; selected:number[]; disabled:boolean;
+  rows:Row[]; selected:number[]; selecting?:boolean; disabled:boolean;
   select:(ids:number[])=>void; detail:(row:Row)=>void; editing:(active:boolean)=>void;
   save:(items:Edit[])=>Promise<boolean>; error:(text:string)=>void; filters?:FilterSource;
 };
-export default function DesignGrid({rows,selected,disabled,select,detail,editing,save,error,filters}:Props) {
+export default function DesignGrid({rows,selected,selecting,disabled,select,detail,editing,save,error,filters}:Props) {
   const listId = useId();
   const grid = useRef<HTMLTableElement>(null);
   const [cell,setCell] = useState<Cell>();
   const [focus,setFocus] = useState([0,0]);
   const [domains,setDomains]=useState<string[]>([]);
-  const available = rows.filter(r => r.state !== 'pending');
+  const available = selecting ? rows : rows.filter(r => r.state !== 'pending');
   const onPage = available.map(r => r.line);
   function move(i:number,j:number) {
     const to = grid.current?.querySelector<HTMLElement>('[data-cell="'+i+'-'+j+'"]');
@@ -29,7 +29,7 @@ export default function DesignGrid({rows,selected,disabled,select,detail,editing
   }
   function begin(i:number,j:number) {
     const r = rows[i];
-    if (locked(r) || disabled || cell) return;
+    if (selecting || locked(r) || disabled || cell) return;
     setDomains([]);
     if (fields[j]==='domain' && r.name) {
       send<{domains:string[]}>('/api/standards/dictionary/compose?'+new URLSearchParams({name:r.name,words:r.words || ''}))
@@ -58,7 +58,7 @@ export default function DesignGrid({rows,selected,disabled,select,detail,editing
     if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); begin(i,j); }
   }
   function paste(e:ClipboardEvent,i:number,j:number) {
-    if (cell || disabled) return;
+    if (selecting || cell || disabled) return;
     e.preventDefault();
     const matrix = previewRows(e.clipboardData.getData('text/plain'),rows.length+1,'tsv');
     if (!matrix.length) return;
@@ -88,11 +88,11 @@ export default function DesignGrid({rows,selected,disabled,select,detail,editing
             title={[originLabels[source],detail,value].filter(Boolean).join(' · ')}>{value}</span>;
         }
         return <tr key={row.line} className={chosen?'marked':''}>
-          <td><input type="checkbox" aria-label={row.line+'행 선택'} disabled={disabled || !!cell || row.state === 'pending'} checked={chosen}
+          <td><input type="checkbox" aria-label={row.line+'행 선택'} disabled={disabled || !!cell || (!selecting && row.state === 'pending')} checked={chosen}
             onChange={()=>select(chosen ? selected.filter(id=>id!==row.line) : [...selected,row.line])}/></td>
           <td>{row.line}</td>
-          <td><MappingOrigin column={row.column} system={row.system} table={row.table} disabled={!!cell || disabled} onClick={()=>detail(row)}/></td>
-          <td><button className={'design-state is-'+row.state} disabled={!!cell || disabled} onClick={()=>detail(row)}
+          <td><MappingOrigin column={row.column} system={row.system} table={row.table} disabled={selecting || !!cell || disabled} onClick={()=>detail(row)}/></td>
+          <td><button className={'design-state is-'+row.state} disabled={selecting || !!cell || disabled} onClick={()=>detail(row)}
             data-tip={row.note ? '처리 의견: '+row.note : stateHelp[row.state]}>
             {draft && <Sparkles size={12}/>}{draft?.basis.includes('추정')?'AI 추정':states[row.state]}{row.batch && ' #'+row.batch}</button></td>
           {fields.map((key,j)=>{
@@ -100,9 +100,9 @@ export default function DesignGrid({rows,selected,disabled,select,detail,editing
             const value = draft && key!=='table' && key!=='system' ? draft[key] : row[key];
             return <td key={key} data-cell={i+'-'+j} tabIndex={i===Math.min(focus[0],rows.length-1) && j===focus[1]?0:-1}
               aria-label={row.line+'행 '+labels[j]} title={value || labels[j]}
-              className={(locked(row) ? 'fixed' : 'writable')+(draft && j<4?' suggested':'')+(active?' editing':'')}
-              onFocus={()=>setFocus([i,j])} onDoubleClick={()=>draft ? detail(row) : begin(i,j)}
-              onKeyDown={e=>{if (draft && ['Enter','F2'].includes(e.key)) detail(row); else keyboard(e,i,j);}}
+              className={(selecting || locked(row) ? 'fixed' : 'writable')+(draft && j<4?' suggested':'')+(active?' editing':'')}
+              onFocus={()=>setFocus([i,j])} onDoubleClick={()=>draft && !selecting ? detail(row) : begin(i,j)}
+              onKeyDown={e=>{if (draft && !selecting && ['Enter','F2'].includes(e.key)) detail(row); else keyboard(e,i,j);}}
               onPaste={e=>paste(e,i,j)}>
               {active && cell ? <div><input autoFocus list={key==='domain'?listId:undefined} aria-label={labels[j]+' 편집'} value={cell.value} readOnly={disabled}
                 onFocus={e=>e.target.select()} onChange={e=>setCell({...cell,value:e.target.value})}

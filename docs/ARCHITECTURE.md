@@ -137,7 +137,7 @@ flowchart LR
 | `backend/app/agent/`, `backend/docops.py` | 작업 에이전트 도구(2026-11-24, 2026-11-26 검수 보조로 바뀜): OpenCode용 stdio MCP 서버와 CLI. 실행 중인 콘솔 API를 HTTP로 부르는 클라이언트이며 저장소를 직접 열지 않는다. 파싱 외에 원본 읽기·자동 대조·검수 요청 올리기·사람 판정 읽기. 묶음 진행·D번호·호출 기록은 `runtime/agent/`, 검수 요청은 서버 DB([작업 에이전트 도구](AGENT_TOOLS.md)) | 2단계 청킹·평가, 3단계 Milvus 적재(승인), 4단계 검색(읽기 전용 묶음으로 분리) |
 | `backend/app/source_text.py`, `verify.py`, `verify_rules/`, `routers/reviews.py` | (2026-11-26) 원본 글자를 파서와 별개로 읽기(PDF 글자 층·Office XML·셀 값·텍스트·메일), 결과와 자동 대조해 의심 지점(S번호) 고르기(형식별 규칙은 `verify_rules/`, `verify.py`는 규칙 순서·판정 근거, 확정은 `qc.finalize`, 2026-12-10), 사람이 판정하는 검수 요청(V번호) 저장 | 실제 고객 문서로 대조 기준 다듬기, 표 구조·읽는 순서 대조, 그림 원본을 보는 모델 연결 |
 | `backend/app/qc.py`, `pdf_layers.py`, `xlsx_charts.py`, `chunk_qc.py`, `adapters/eml.py` | (2026-11-27) 자동 대조 원장의 규칙 버전·finding ID·우선순위·판정 상태(검수 필요·판정 불가·통과 후보, 기록 모드), PDF 그림 위 숨은 글자 층 관찰과 PDFium 직렬화 잠금, 통합문서 차트 표시값(numCache)과 참조 셀, 청크에 실행·원본 영역·미판정 의심점 잇기, EML 본문·첨부 목록. 원장 저장은 `repository.py`(`qc_runs`·`qc_findings`), 계산 시점은 `service.py`(파싱 직후 같은 작업자, 없으면 조회 때) | 형식군별 운영 승인(현장 표본·위험 상한), 숨은 층 영역 OCR 재판독, 표 헤더 계보, PDF 변환 프로세스 격리 |
-| `backend/app/standards/`, `routers/standards.py` | 사전 규칙과 Excel, SQLite 보관(store), 승인·이력(workflow), 영역별 자료(evidence, pdf_text), 기준 폴더 파일·폴더 동기화(library), 컬럼·정의 초안(columns), 원천 매핑 현황(designs), 용어 등록 신청(register), 유의어 후보(similar), 계산 열 동기화(usage), AI 보조(assist), 독립 stdio 서버(mcp) | 문서 처리 모듈과 서로 가져오지 않는다. main.py가 설정에서 첫 유효 생성 모델 호출 함수와 원본 보기 함수(`app/original_view.py`: 시트·통합문서 그림·PDF 쪽 찾기, 파일 경로만 받음)를 주입한다. 사전·색인·이력은 runtime/standards, 업무 자료 원본·폴더 설명·내려받은 결과는 기준 폴더(`DOCOPS_STANDARDS_ROOT`, 기본 `samples/standards`)에 둔다 |
+| `backend/app/standards/`, `routers/standards.py` | 사전 규칙과 Excel, SQLite 보관(store), 승인·이력(workflow), 영역별 자료(evidence, pdf_text), 기준 폴더 파일·폴더 동기화(library), 컬럼·정의 초안(columns), 원천 매핑 현황(designs), 대량 추천 초안(recommendations), 용어 등록 신청(register), 유의어 후보(similar), 계산 열 동기화(usage), AI 보조(assist), 독립 stdio 서버(mcp) | 문서 처리 모듈과 서로 가져오지 않는다. main.py가 설정에서 첫 유효 생성 모델 호출 함수와 원본 보기 함수(`app/original_view.py`: 시트·통합문서 그림·PDF 쪽 찾기, 파일 경로만 받음)를 주입한다. 사전·색인·이력은 runtime/standards, 업무 자료 원본·폴더 설명·내려받은 결과는 기준 폴더(`DOCOPS_STANDARDS_ROOT`, 기본 `samples/standards`)에 둔다 |
 | `app/standards/`의 `dictionary.py`, `import_sheet.py`, `links.py`, `workflow.py` | 사전 행과 원천 식별, 제외 행과 메모 인용 검사, 단어·도메인 참조와 연쇄 변경 계산, 충돌 검사·승인·이력 저장 | 원본 Excel은 그대로 둔다 |
 | `app/middleware.py` (`OriginGuard`), `launch_local.py` (2026-12-15) | 접속한 PC를 가리지 않고, 다른 사이트의 Origin이 붙은 `/api` 요청만 거절한다. 실행기는 `0.0.0.0`에서 받고 같은 망 주소를 찍는다(`127.0.0.1`의 같은 포트가 차 있으면 다음 포트) | 로그인·권한이 아니다. 사전 승인 키는 표준 API에서 검사한다 |
 | `backend/app/middleware.py` | 로컬 API의 Origin 및 요청 크기 제한, 모든 응답의 저장소 표식(`x-docops-runtime`) | 인증·인가의 대체가 아님. 배포 경계와 운영 보안은 별도 설계 |
@@ -148,7 +148,7 @@ flowchart LR
 
 ## 5. 향후 목표 구조 — 제안, 미구현
 
-데이터 표준의 대량 추천은 [상세 설계](STANDARDS_AGENT_DESIGN.md)와 [구현 작업표](STANDARDS_AGENT_PLAN.md)를 따른다. 기존 등록 요청의 단계별 계측은 구현했다. 대량 작업은 문서 처리 파이프라인과 실행기를 분리하는 제안이다.
+데이터 표준의 대량 추천은 [상세 설계](STANDARDS_AGENT_DESIGN.md)와 [구현 작업표](STANDARDS_AGENT_PLAN.md)를 따른다. 기존 등록 요청의 단계별 계측과 대량 추천 초안까지 구현했다. 원천 매핑 현황의 별도 대량 선택에서 `recommendations.py`가 자료·사전·행 판을 확인하고 `governance.sqlite3`에 작업·묶음·고정 행을 저장한다. 대량 추천 실행기와 재시작 복구는 설계 단계다.
 
 ```mermaid
 flowchart LR

@@ -229,3 +229,18 @@
   .term-agent { height:auto; max-height:460px; }
   .agent-feed { flex:auto; max-height:170px; }
 }
+
+.bulk-actions { background:var(--accent-soft); margin-top:6px; }
+.bulk-actions strong { color:var(--accent); font-variant-numeric:tabular-nums; }
+.bulk-fields { display:grid; min-width:0; gap:12px; padding:0; margin:0; border:0; overflow-wrap:anywhere; }
+.bulk-fields p { margin:0; }
+.bulk-fields .context-tree { max-height:26dvh; }
+.bulk-counts { display:grid; grid-template-columns:repeat(auto-fit,minmax(115px,1fr)); margin:0; gap:1px;
+  border:1px solid var(--rule); background:var(--rule); border-radius:var(--r-2); overflow:hidden; }
+.bulk-counts > div { padding:12px 16px; background:var(--surface-2); }
+.bulk-counts dt { color:var(--ink-3); font-size:var(--fs-xs); }
+.bulk-counts dd { font-weight:650; font-variant-numeric:tabular-nums; margin:4px 0 0; }
+.bulk-counts > div:last-child { background:var(--accent-soft); color:var(--accent); }
+.bulk-drafts { display:grid; gap:8px; }
+.bulk-drafts .button-secondary { justify-content:space-between; flex-wrap:wrap; height:auto; padding:12px; }
+.bulk-table { width:100%; }

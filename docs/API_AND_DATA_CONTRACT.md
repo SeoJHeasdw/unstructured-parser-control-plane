@@ -39,6 +39,7 @@
 | `GET·POST /api/standards/dictionary/sync?by=` (2026-12-18) | 계산 열 동기화 상태 `{synced, by, stale}` 조회·다시 세기(§15 '계산 열') | `200` | 없음 |
 | `POST /api/standards/dictionary/{kind}/restore` (2026-12-18) | `X-Standards-Key`와 `{lines, reviewer, note}`. 삭제(DEL_YN=Y)한 항목을 되살려 새 판을 내고 이력에 `restore`로 남긴다 | `200` `{count, fingerprint}` | `403` 키 불일치, `409` 삭제 항목이 아님·단어 중복 |
 | `GET /api/standards/designs/master`, `POST …/designs/{id}/rows?apply=`, `POST …/rows/remove?apply=&author=`, `POST …/designs/{id}/remove`, `POST …/designs/{id}/restore` (2026-12-18) | 원천 매핑 현황 목록 번호(처음이면 만들고 기존 작업표를 모음), 원천 행 더하기·Excel 목록으로 지우기(`apply` 없으면 수만 셈), 고른 행·필터 결과 지우기(DEL_YN=Y), 관리자 복원(§15 '원천 매핑 현황') | `200` | `403` 키 불일치, `409` 판·행 충돌·승인 대기 행, `422` 더할·지울 행 없음 |
+| `POST /api/standards/designs/{id}/recommendations/preview`, `POST·GET …/designs/{id}/recommendations`, `GET …/recommendations/{job}`, `GET …/recommendations/{job}/rows` | 대량 용어 추천 범위 계산·초안 저장·최근 목록·상세·고정 행 조회(§15) | `200` | `404` 목록·초안 없음, `409` 입력 판·요청 키 충돌, `422` 잘못된 범위·빈 대상 저장 |
 | `POST /api/standards/designs/{id}/registrations`, `GET …/designs/{id}/registrations`, `GET·PUT /api/standards/registrations/{rid}`, `POST …/registrations/{rid}/agent`, `POST …/registrations/{rid}/rows/{line}/suggest`, `POST …/rows/{line}/choose`, `POST …/registrations/{rid}/submit` (2026-12-18) | 용어 등록 신청: 행 넘기기(100행까지)·최근 목록·조회와 맥락(문서·지시) 저장·대화·한 행 AI 추천·후보 고르기·신청(§15 '용어 등록 신청') | `200` | `404` 없는 신청·행, `409` 모델 미연결·행 판 충돌·인용 불일치, `422` 100행 초과·넘길 행 없음·신청할 행 없음 |
 | `GET /api/standards/rules` (2026-12-18) | 표준 규칙: `{groups, keeps, issues, states, rules, formats, classifiers, domain_groups}`. 규칙은 `{id, group, title, meaning, keep, how, examples, issues, states, tests}`이고 분류어·도메인 그룹은 지금 승인본에서 뽑는다 | `200` | 없음 |
 | `GET /api/standards/designs/template?mode=add\|remove` (2026-12-18) | 원천 행 추가·삭제 Excel 양식(머리글 한 줄과 '작성 안내' 시트). 열은 §15 '원천 매핑 현황' | `200` xlsx | `422` 모르는 mode |
@@ -712,6 +713,15 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - 원천 행 양식의 열은 고정이다. 추가는 원천 시스템·원천 스키마·원천 테이블·원천 컬럼·자료형·기존 한글명·기존 설명, 삭제는 앞 네 열이다(`designs.TEMPLATE`, 화면 `DesignImport.tsx`와 같다). 내려받은 원천 매핑 현황 Excel(시트 '원천 매핑 현황')도 같은 머리글로 읽힌다.
 - 상태 코드와 이름: `missing` 입력 필요, `ready` 사전으로 채움, `ai` AI 초안, `reviewed` 검토 완료, `linked` 이미 매핑됨, `pending` 승인 대기, `rejected` 반려, `approved` 승인 완료, `deleted` 삭제(`designs.STATES`, 화면 `designs.ts`와 같다). 뜻은 `GET rules`의 '원천 매핑 상태'.
 - 실습 사전은 '실습 사전 열기'(`practice/start`) 때 원천 매핑 현황에 합성 원천 약 4만 행을 한 번 넣는다(`practice_sources.py`, 표시 파일 `.practice-sources`). 실습 중에 지운 행은 다시 넣지 않는다.
+
+### 대량 용어 추천 초안 (2026-12-20)
+
+- `POST designs/{id}/recommendations/preview`는 원천 목록의 `revision`과 `lines`(비어 있지 않은 행 번호 목록) 또는 `filters`(원천 목록과 같은 조건)를 받는다. `exclude_lines`는 범위 안에서만 뺀다. 중복 행 번호는 한 번만 센다. `matched = excluded + locked + retained + target`이다. 직접 제외 후 승인 대기·승인 완료·삭제 행을 잠김으로 센다. 나머지 중 이미 매핑된 행 수는 `linked`이며 기본은 유지(`retained`)다. `include_linked=true`이면 추천 대상에 넣는다.
+- `prompt`는 2천 자까지다. `documents` 생략 시 대상의 테이블·컬럼 식별자로 연결된 자료(`linked_documents`)를 고른다. 연결이 60개를 넘으면 `requires_document_choice=true`로 알리고 생성은 거절한다. 60개 이내의 문서 ID 목록 또는 자료를 쓰지 않는다는 `[]`로 다시 미리본다. 폴더는 화면에서 파일 ID로 펼친다. 자료 추출 실패(`failed_documents`)와 오류 없이 검색할 글이 없는 자료(`empty_documents`)는 별도로 센다.
+- 대상 중 선택한 자료에 기존 등록 검색어가 일치하는 행(`with_evidence`)과 없는 행(`without_evidence`)의 합은 `target`이다. 검색어 일치는 인용 검증 전의 추정이다. 시스템·스키마·테이블·업무 영역별로 행 번호 순 최대 100행씩 묶는다. `estimate.logical_calls_before_retries`는 묶음별 계획 한 번과 행별 비표준 추천·검토, 일치 행의 표준 추천을 더한 값이다. 재시도·추가 질문은 제외하며 `billing_tokens`와 `currency_cost`는 null이다.
+- `POST designs/{id}/recommendations`는 같은 조건과 미리보기의 `scope_digest`, `request_key`(1~128자)를 받는다. 선택 예산 `budget`의 `attempts`·`request_bytes`·`seconds`는 양의 정수로 저장만 한다. 목록 판, 원천 입력과 행 판, 승인 사전 세 종류, 선택 문서의 내용·경로·폴더 맥락·구간 색인, 지시·추천 규칙·프롬프트, 생성 모델 연결 식별 지문을 다시 비교한다. 변경 시 409로 다시 계산을 요구한다. 크기·수정 시각이 같아도 선택 파일의 내용이 달라졌으면 해당 색인을 갱신한다.
+- 저장은 `recommend_jobs`·`recommend_groups`·`recommend_rows`에 한 트랜잭션으로 한다. 동일 키·같은 요청은 기존 초안을 반환하고 같은 키에 다른 요청은 409다. 작업은 `draft`와 `job_revision=1`로 시작한다. 표본 값과 연결 비밀값은 보관하지 않는다. 미리보기·저장·조회에 모델 호출이나 승인 신청은 없다. 기존 등록 작업과 원천 값은 바뀌지 않는다.
+- `GET designs/{id}/recommendations`는 최근 20건, `GET recommendations/{job}`은 요약과 지시·예산, `GET recommendations/{job}/rows?after_line=0&limit=100`은 마지막으로 읽은 행 번호 다음부터 최대 100행의 고정 입력과 묶음 번호를 반환한다. 현재 실행·재개 API는 없다.
 
 ### 용어 등록 신청 (2026-12-18)
 

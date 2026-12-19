@@ -1,5 +1,5 @@
 import { useUpdates } from './sync';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { sources } from './governance';
 import type { FolderNote, Source } from './governance';
 
@@ -9,7 +9,8 @@ export function useSources(active: boolean) {
   const [catalog, setCatalog] = useState<Catalog>({sources:[], folders:[], connected:false});
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
-  useUpdates(active, 'sources', () => setRefresh(v => v+1));
+  const reload = useCallback(() => setRefresh(v => v+1), []);
+  useUpdates(active, 'sources', reload);
   useEffect(() => {
     if (!active) return;
     let live = true;
@@ -19,5 +20,5 @@ export function useSources(active: boolean) {
     return () => {live = false;};
   }, [active, refresh]);
   const domains = Array.from(new Set([...catalog.sources.map(i => i.domain), ...catalog.folders.map(f => f.domain)]));
-  return {...catalog, domains, error, reload: () => setRefresh(v => v+1)};
+  return {...catalog, domains, error, reload};
 }

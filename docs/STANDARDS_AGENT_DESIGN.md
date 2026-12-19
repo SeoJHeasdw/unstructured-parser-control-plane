@@ -2,7 +2,7 @@
 
 **설계 초안 · 2026-12-19 · 구현 기준 [10a6608](https://github.com/SeoJHeasdw/unstructured-parser-control-plane/commit/10a6608fa1a7feb3187367b547bc1df240b91b50)**
 
-원천 3만~5만 행을 필터로 좁힌 뒤 수백 개 컬럼의 표준·비표준 후보를 함께 검토하는 경우를 다룬다. **현재 구현은 §1과 §6.1의 등록 도우미 계측이다. 대량 작업 API와 서버 실행은 제안이다.** 건수, 시간, 토큰, 동시성 예시는 합성 시험 조건이다. 현장 한도와 요금은 확인되지 않았다.
+원천 3만~5만 행을 필터로 좁힌 뒤 수백 개 컬럼의 표준·비표준 후보를 함께 검토하는 경우를 다룬다. **등록 도우미 계측과 대량 대상 고정·초안 저장·조회까지 구현했다.** [실제 API 계약](API_AND_DATA_CONTRACT.md#대량-용어-추천-초안-2026-12-20)을 기준으로 한다. 서버 실행과 복구 이후는 제안이다. 건수, 시간, 토큰, 동시성 예시는 합성 시험 조건이다. 현장 한도와 요금은 확인되지 않았다.
 
 다음 세션은 [단계별 작업표](STANDARDS_AGENT_PLAN.md)의 현재 위치와 관련된 절부터 읽는다.
 
@@ -10,7 +10,7 @@
 
 | 위치 | 확인한 현재 동작 | 대량 처리에 미치는 영향 |
 |---|---|---|
-| [원천 목록](../backend/app/standards/designs.py) · [화면](../frontend/src/standards/StandardsMapping.tsx) | 서버에서 필터 후 100행씩 조회. 표의 선택은 페이지를 바꾸면 해제 | 화면에 표시한 100행과 필터를 만족한 전체 행을 구분해야 한다 |
+| [원천 목록](../backend/app/standards/designs.py) · [화면](../frontend/src/standards/StandardsMapping.tsx) | 서버에서 필터 후 100행씩 조회. 일반 선택은 페이지를 바꾸면 해제한다. 대량 선택은 누적 또는 필터 전체와 제외 행으로 관리한다 | 화면에 표시한 100행과 필터를 만족한 전체 행을 구분해야 한다 |
 | [등록 작업](../backend/app/standards/register.py) · [라우터](../backend/app/routers/standards.py) | `register.LIMIT=100`. 직접 지정 100행 초과는 거절하고 필터는 앞 100행과 `skipped`를 반환한다. 문서 60개, 기본 지시 2천 자. `Handover.lines`의 입력 검사 500개와 실제 작업 한도는 다르다 | 상수 한 개만 바꾸면 누락, 큰 응답, 신청 범위 오류가 생긴다 |
 | [도우미](../frontend/src/standards/RegistrationAgent.tsx) · [추천 계획](../backend/app/standards/registration_agent.py) | 브라우저가 계획 1회 후 두 행씩 요청한다. 검색어 계획은 프롬프트상 추가 검색이 필요한 최대 12행, 질문은 최대 10행. 탭을 떠나면 대화와 대기열이 사라진다 | 동료가 여러 탭에서 실행하면 동시성이 늘어난다. 재시작 시 어느 호출이 끝났는지 알기 어렵다 |
 | `register.suggest` · [저장소](../backend/app/standards/store.py) | 행마다 선택 문서에서 최대 8구간, 도메인 후보 최대 80개. 표준과 비표준 각 최대 5후보, 후보가 있으면 추가 검토. `registration_rows`는 같은 작업·행의 최신 응답을 교체한다 | 문서 검색과 같은 근거 전송이 반복된다. 재추천 전후 비교와 부분 재개가 어렵다 |
@@ -218,7 +218,7 @@ sequenceDiagram
 
 ### 7.1 저장 제안
 
-기존 `governance.sqlite3`에 추가하는 논리 스키마다. 기존 작업의 `registrations.lines`와 `registration_rows`를 덮어쓰거나 초기화하지 않는다. 작업 관리자용 테이블은 `backend/app/standards/store.py`의 초기화 방식에 맞춰 추가한다. 대량 결과 전체를 한 JSON으로 저장하지 않는다.
+기존 `governance.sqlite3`에 추가하는 논리 스키마다. 1단계에서 작업·행·묶음 세 표의 초안용 열만 만들었다. 실제 열은 [store.py](../backend/app/standards/store.py)를 보고 다음 단계에서 기존 DB에도 열을 추가한다. 기존 작업의 `registrations.lines`와 `registration_rows`를 덮어쓰거나 초기화하지 않는다. 작업 관리자용 테이블은 `backend/app/standards/store.py`의 초기화 방식에 맞춰 추가한다. 대량 결과 전체를 한 JSON으로 저장하지 않는다.
 
 | 테이블 후보 | 핵심 열과 제약 |
 |---|---|
@@ -286,7 +286,7 @@ stateDiagram-v2
 | `POST /recommendations/{job}/rows/{line}/choose` | 원천 행 판, 후보 판, 선택한 값 → 기존 검증을 거쳐 갱신된 원천. 사용자가 직접 적용 |
 | `POST /recommendations/{job}/submit` | 검토한 행과 각각의 적용 후 판, 요청자, 메모, 요청 키 → 기존 승인 관리 묶음. 충돌 시 전체 롤백 |
 
-**예시** — 아래는 미구현 미리보기 요청·응답의 합성 예다. 선택 행과 필터를 동시에 보내지 않는다.
+**예시** — 아래는 미리보기 요청·응답을 줄인 합성 예다. 실제 `scope_digest`는 서버가 반환한 64자리 값을 쓴다. 선택 행과 필터를 동시에 보내지 않는다.
 
 ```json
 {

@@ -268,3 +268,103 @@ it('시스템 필터를 연속 체크해도 창이 유지되고 늦게 도착한
   expect(await screen.findByText('10행')).toBeTruthy();
   expect(calls.at(-1)).toEqual(['']);
 });
+
+function bulkFixture(many=false) {
+  const design={id:7,revision:4,total:50000};
+  const previews:Record<string,unknown>[]=[], saved:Record<string,unknown>[]=[];
+  const summary={matched:327,excluded:1,locked:1,linked:82,retained:82,target:243,groups:3,group_size:100,
+    documents:[1],with_evidence:160,without_evidence:83,estimate:{logical_calls_before_retries:649},
+    scope_digest:'digest',revision:4,linked_documents:[{id:1,rows:160}]};
+  const job={...summary,id:17,created:'2026-12-19T00:00:00Z',prompt:'확인 지시'};
+  let conflict=false;
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/designs/master'))return json({design:7});
+    if(url.endsWith('/designs'))return json([design]);
+    if(url.endsWith('/sources'))return json({sources:[{id:1,folder:'',domain:'설비',title:'설계서'}]});
+    if(url.includes('/designs/7?')) {
+      const offset=Number(new URL(url,'http://test').searchParams.get('offset'));
+      return json({design,matched:327,ready:0,counts:{},systems:{SHOP:327},rows:rows.map(r=>({...r,line:r.line+offset}))});
+    }
+    if(url.endsWith('/recommendations/preview')) {
+      const body=JSON.parse(String(init?.body));previews.push(body);
+      if(many) return json({...summary,documents:body.documents ?? [],requires_document_choice:!body.documents,
+        linked_documents:Array.from({length:61},(_,i)=>({id:i+1,rows:2}))});
+      return json({...summary,documents:body.documents ?? [1],requires_document_choice:false});
+    }
+    if(url.endsWith('/recommendations') && init?.method==='POST') {
+      saved.push(JSON.parse(String(init.body)));
+      if(conflict)return new Response(JSON.stringify({detail:'원천 판 변경'}),{status:409});
+      return json(job);
+    }
+    if(url.endsWith('/recommendations')) return json([job]);
+    if(url.endsWith('/recommendations/17'))return json(job);
+    if(url.includes('recommendations/17/rows?'))return json({rows:[{...rows[0],column:url.includes('after_line=2')?'다음 컬럼':'첫 컬럼'}]});
+    return json({});
+  }));
+  render(<StandardsMapping active onNavigate={vi.fn()}/>);
+  return {previews,saved,conflict:()=>{conflict=true;}};
+}
+
+it('대량 선택은 여러 페이지에서 누적하고 필터 전체 전환과 제외를 구분한다',async()=>{
+  const user=userEvent.setup(), {previews,saved}=bulkFixture();
+  await user.click(await screen.findByLabelText('2행 선택'));
+  await user.click(screen.getByRole('button',{name:'대량 추천 준비'}));
+  expect(screen.queryByRole('button',{name:/행 삭제/})).toBeNull();
+  await user.click(screen.getByRole('button',{name:'다음'}));
+  await user.click(await screen.findByLabelText('102행 선택'));
+  await user.click(screen.getByRole('button',{name:'2행 미리보기'}));
+  await screen.findByText('원천 160행 연결');
+  expect(previews[0]).toMatchObject({lines:[2,102],revision:4});
+  await user.click(screen.getByRole('button',{name:'취소'}));
+  await user.click(screen.getByRole('button',{name:'필터 전체 선택'}));
+  await user.click(screen.getByLabelText('102행 선택'));
+  await user.click(screen.getByRole('button',{name:'326행 미리보기'}));
+  await screen.findByText('원천 160행 연결');
+  expect(previews[1]).toMatchObject({filters:{empty:false},exclude_lines:[102]});
+  expect(previews[1]).not.toHaveProperty('lines');
+  await user.click(screen.getByLabelText('설계서'));
+  await user.type(screen.getByLabelText('AI에게 줄 지시'),'확인 지시');
+  expect(screen.queryByRole('button',{name:/행 초안 저장/})).toBeNull();
+  await user.click(screen.getByRole('button',{name:'대상 다시 계산'}));
+  await user.click(await screen.findByRole('button',{name:'243행 초안 저장'}));
+  expect(saved).toEqual([{...previews[2],documents:[],prompt:'확인 지시',scope_digest:'digest',request_key:expect.any(String)}]);
+  await screen.findByText(/초안 #17에 243행을 저장/);
+  await user.click(screen.getByRole('button',{name:'대량 추천 초안'}));
+  await user.click(await screen.findByRole('button',{name:/초안 #17/}));
+  await screen.findByText('첫 컬럼');
+  await user.click(within(screen.getByRole('dialog')).getByRole('button',{name:'다음'}));
+  await screen.findByText('다음 컬럼');
+});
+
+it('필터 변경은 전체 선택을 해제하고 판 충돌 뒤에는 다시 계산해야 저장할 수 있다',async()=>{
+  const user=userEvent.setup(), state=bulkFixture();
+  await user.click(await screen.findByRole('button',{name:'대량 추천 준비'}));
+  await user.click(screen.getByRole('button',{name:'필터 전체 선택'}));
+  await user.click(screen.getByLabelText(/용어가 빈 행만/));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'0행 미리보기'})).toHaveProperty('disabled',true));
+  await user.click(screen.getByLabelText('현재 페이지 선택'));
+  await user.click(screen.getByRole('button',{name:'2행 미리보기'}));
+  await user.click(await screen.findByLabelText(/이미 매핑된 행도 재검토/));
+  await user.click(screen.getByRole('button',{name:'대상 다시 계산'}));
+  state.conflict();
+  await user.click(await screen.findByRole('button',{name:'243행 초안 저장'}));
+  expect(state.saved[0]).toMatchObject({lines:[2,3],include_linked:true,documents:[1]});
+  await screen.findByText('원천 판 변경');
+  expect(screen.queryByRole('button',{name:/행 초안 저장/})).toBeNull();
+});
+
+it('연결 문서 60개 초과 시 문서 범위를 명시해야 초안을 저장할 수 있다',async()=>{
+  const user=userEvent.setup(), state=bulkFixture(true);
+  await user.click(await screen.findByRole('button',{name:'대량 추천 준비'}));
+  await user.click(screen.getByLabelText('현재 페이지 선택'));
+  await user.click(screen.getByRole('button',{name:'2행 미리보기'}));
+  await screen.findByText(/연결 문서가 61개/);
+  expect(screen.getByRole('button',{name:/행 초안 저장/})).toHaveProperty('disabled',true);
+  await user.type(screen.getByLabelText('AI에게 줄 지시'),'기준');
+  await user.click(screen.getByRole('button',{name:'대상 다시 계산'}));
+  expect(await screen.findByRole('button',{name:/행 초안 저장/})).toHaveProperty('disabled',true);
+  await user.click(screen.getByLabelText('설계서'));
+  await user.click(screen.getByRole('button',{name:'대상 다시 계산'}));
+  await user.click(await screen.findByRole('button',{name:'243행 초안 저장'}));
+  expect(state.saved[0]).toMatchObject({documents:[1]});
+});

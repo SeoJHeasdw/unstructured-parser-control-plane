@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import threading
+from contextlib import nullcontext
 
 from fastapi import HTTPException
 
@@ -141,6 +142,26 @@ def _index(store, rel: str, data: bytes, mtime: float, parts, error: str) -> int
                        ((source, loc, text) for loc, text in snippets))
         index_keys(db, source)
     return source
+
+
+def refresh_changed(store, paths):
+    """내용 지문이 달라진 자료만 크기·수정 시각에 관계없이 다시 읽는다."""
+    with _syncing:
+        for rel in paths:
+            target = store.library / rel
+            try:
+                if not target.resolve().is_relative_to(store.library.resolve()):
+                    continue
+                stat = target.stat()
+                data = target.read_bytes()
+            except OSError:
+                continue
+            with store.session() as db:
+                row = db.execute("SELECT s.digest FROM source_files f JOIN sources s ON f.source=s.id WHERE f.path=?",
+                                 (rel,)).fetchone()
+            if row and row[0] != hashlib.sha256(rel.encode() + b"\0" + data).hexdigest():
+                parts, error = _read(rel, data)
+                _index(store, rel, data, stat.st_mtime, parts, error)
 
 
 def sync(store) -> None:
@@ -376,12 +397,12 @@ def save_result(store, filename: str, data: bytes) -> str:
     return target.relative_to(store.files).as_posix()
 
 
-def places(store, sources) -> dict:
+def places(store, sources, db=None) -> dict:
     """자료마다 폴더/파일 경로와, 영역부터 그 폴더까지 적어 둔 설명."""
     ids = sorted(set(sources))
     if not ids:
         return {}
-    with store.session() as db:
+    with (store.session() if db is None else nullcontext(db)) as db:
         rows = db.execute(f"""SELECT s.id,s.domain,s.title,coalesce(a.folder,'') AS folder FROM sources s
                     LEFT JOIN source_assets a ON a.source=s.id WHERE s.id IN ({",".join("?" * len(ids))})""", ids).fetchall()
     notes = {(f["domain"], f["path"]): f["note"] for f in folders(store) if f["note"]}

@@ -1,6 +1,7 @@
 """Local API; also serves the built frontend so the target PC needs Python only."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+import hashlib
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -49,8 +50,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.connection_store = store
     app.state.standards = StandardsStore(settings.runtime_dir, settings.standards_files)
 
+    def standards_connection():
+        return next((c for c in store.chat_connections(settings.models) if c.configured), None)
+
+    def standards_model_revision():
+        conn = standards_connection()
+        if conn:
+            return hashlib.sha256("\0".join((conn.key, conn.base_url, conn.model_id)).encode()).hexdigest()
+        return None
+
     def standards_chat():
-        conn = next((c for c in store.chat_connections(settings.models) if c.configured), None)
+        conn = standards_connection()
         if not conn:
             return None
 
@@ -62,6 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return chat
 
     app.state.standards_chat = standards_chat
+    app.state.standards_model_revision = standards_model_revision
     app.state.standards_viewer = original_view
     app.add_middleware(OriginGuard)
     app.add_middleware(RuntimeHeader, runtime_id=settings.runtime_id)

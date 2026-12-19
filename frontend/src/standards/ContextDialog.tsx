@@ -11,12 +11,34 @@ export default function ContextDialog({view, close, saved}: {view: WorkView; clo
   const catalog = useSources(true);
   const [picked, setPicked] = useState(view.documents);
   const [prompt, setPrompt] = useState(view.prompt);
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  async function save() {
+    setBusy(true); setError('');
+    try { saved(await configureWork(view.id, prompt, picked)); }
+    catch (e) { setError((e as Error).message); setBusy(false); }
+  }
+  return <Modal open size="lg" title="맥락 문서와 지시" onClose={() => { if (!busy) close(); }}
+    subtitle="두 추천 모두 선택한 문서와 지시를 참고합니다. 원천과 연결된 문서는 처음에 선택됩니다."
+    footer={<div className="std-dialog-foot">{(error || catalog.error) && <p className="std-error" role="alert">{error || catalog.error}</p>}
+      <span className="std-spacer"/><span>문서 {picked.length} / 60개</span>
+      <button className="button-quiet" disabled={busy} onClick={close}>취소</button>
+      <button className="button-primary" disabled={busy} onClick={save}>저장</button></div>}>
+    <ContextFields catalog={catalog} picked={picked} setPicked={setPicked} prompt={prompt} setPrompt={setPrompt}
+      links={view.linked} setError={setError}/>
+  </Modal>;
+}
+
+type ContextProps = {
+  catalog:ReturnType<typeof useSources>; links:{id:number;rows:number;tokens?:string[]}[];
+  picked:number[]; setPicked:(ids:number[])=>void; prompt:string; setPrompt:(text:string)=>void; setError:(text:string)=>void;
+};
+
+export function ContextFields({catalog,links,picked,setPicked,prompt,setPrompt,setError}:ContextProps) {
   const [query, setQuery] = useState('');
   const [only, setOnly] = useState(false);
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [reading, setReading] = useState<number>();
-  const [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const linked = new Map(view.linked.map(doc => [doc.id, doc]));
+  const linked = new Map(links.map(doc => [doc.id, doc]));
   const files = catalog.sources.filter(s => (!only || picked.includes(s.id)) &&
     [s.domain,s.folder,s.title].join('/').toLowerCase().includes(query.trim().toLowerCase()));
   const paths = catalog.domains.flatMap(area => mapRows(area,files,catalog.folders).filter(r=>r.count)
@@ -27,17 +49,7 @@ export default function ContextDialog({view, close, saved}: {view: WorkView; clo
     setError('');
     setPicked(next);
   }
-  async function save() {
-    setBusy(true); setError('');
-    try { saved(await configureWork(view.id, prompt, picked)); }
-    catch (e) { setError((e as Error).message); setBusy(false); }
-  }
-  return <><Modal open size="lg" title="맥락 문서와 지시" onClose={() => { if (!busy) close(); }}
-    subtitle="두 추천 모두 선택한 문서와 지시를 참고합니다. 원천과 연결된 문서는 처음에 선택됩니다."
-    footer={<div className="std-dialog-foot">{(error || catalog.error) && <p className="std-error" role="alert">{error || catalog.error}</p>}
-      <span className="std-spacer"/><span>문서 {picked.length} / 60개</span>
-      <button className="button-quiet" disabled={busy} onClick={close}>취소</button>
-      <button className="button-primary" disabled={busy} onClick={save}>저장</button></div>}>
+  return <>
     <div className="term-context">
       <div className="context-tools">
         <label className="search-box"><Search size={15}/><input type="search" aria-label="업무 자료 검색" value={query}
@@ -65,7 +77,7 @@ export default function ContextDialog({view, close, saved}: {view: WorkView; clo
             {open && group.filter(s=>s.folder===path).map(s=><div className="context-file" key={s.id} style={{paddingLeft:58+depth*22}}>
               <label className="std-check"><input type="checkbox" checked={picked.includes(s.id)} onChange={e=>toggle([s.id],e.target.checked)}/>
                 <FileText size={15}/>{s.title}</label>
-              {linked.has(s.id) && <small title={linked.get(s.id)?.tokens.join(', ')}>원천 {linked.get(s.id)?.rows}행 연결</small>}
+              {linked.has(s.id) && <small title={linked.get(s.id)?.tokens?.join(', ')}>원천 {linked.get(s.id)?.rows}행 연결</small>}
               <button className="button-quiet" aria-label={s.title+' 미리보기'} onClick={()=>setReading(s.id)}><Eye size={15}/></button>
             </div>)}
           </Fragment>;
@@ -76,7 +88,6 @@ export default function ContextDialog({view, close, saved}: {view: WorkView; clo
         <textarea rows={3} maxLength={2000} value={prompt} placeholder="예) 설비관리팀이 쓰는 표현을 우선하고, 인터뷰와 정의서가 다르면 정의서를 기준으로 검토해 주세요."
           onChange={e=>setPrompt(e.target.value)}/></label>
     </div>
-  </Modal>
     {reading && <DocumentReader target={{source:reading}} close={()=>setReading(undefined)}/>}
   </>;
 }
