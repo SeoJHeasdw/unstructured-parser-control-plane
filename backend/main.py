@@ -74,17 +74,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         conn = standards_connection()
         if not conn or connection_digest(conn) != model:
             return None
-        return lambda prompt, data: llm.answer(conn, prompt, data, max_tokens=1536,
-                                                before_send=before_send, observe=observe)
+
+        def chat(prompt, data, *, temperature=0):
+            return llm.answer(conn, prompt, data, max_tokens=1536, temperature=temperature,
+                              before_send=before_send, observe=observe)
+        return chat
 
     def standards_chat():
         conn = standards_connection()
         if not conn:
             return None
 
-        def chat(prompt, data):
+        def chat(prompt, data, *, temperature=0):
             try:
-                return llm.answer(conn, prompt, data, max_tokens=1536, observe=registration_metrics.attempt_observer())
+                return llm.answer(conn, prompt, data, max_tokens=1536, temperature=temperature,
+                                  observe=registration_metrics.attempt_observer())
             except llm.ThinkingOnly as exc:
                 raise StandardsCutOff() from exc
         return chat

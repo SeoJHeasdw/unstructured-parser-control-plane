@@ -53,7 +53,7 @@ def test_candidates_share_context_but_only_standard_names_require_quotes(client,
     assert view["documents"] == [doc] and view["linked"][0]["tokens"] == ["EQNO"] and view["linked"][0]["rows"] == 1
     calls = []
 
-    def chat(prompt, data):
+    def chat(prompt, data, **options):
         payload = json.loads(data)
         calls.append((prompt, payload))
         if "사전" in payload:
@@ -75,10 +75,11 @@ def test_candidates_share_context_but_only_standard_names_require_quotes(client,
     assert [(c["name"], c["abbr"], c["unknown"]) for c in nonstandard] == [("장비 고유 번호", "", ["장비", "고유"]), ("설비 번호", "EQUIP_NO", [])]
     assert nonstandard[1]["compare"][0]["relation"] == "같은 이름" and nonstandard[1]["compare"][0]["sources"] == 1
     standard_prompt, standard_data = calls[0]
-    assert "정비팀 표현을 우선한다" in standard_prompt and all("정비 인터뷰" in h["자료"] for h in standard_data["근거"])
+    assert "정비팀 표현을 우선한다" not in standard_prompt and standard_data["기본 지시"] == "정비팀 표현을 우선한다"
+    assert all("정비 인터뷰" in h["자료"] for h in standard_data["근거"])
     blind_prompt, blind_data = calls[1]
     assert blind_data["근거"] == standard_data["근거"]
-    assert "정비팀" in blind_prompt and set(blind_data) == {"컬럼", "근거"} and blind_data["컬럼"]["컬럼"] == "EQNO"
+    assert "정비팀" not in blind_prompt and set(blind_data) == {"컬럼", "근거", "기본 지시"} and blind_data["컬럼"]["컬럼"] == "EQNO"
     stored = client.get(f"{ROOT}/registrations/{work['id']}").json()["rows"][0]["proposal"]
     assert stored["standard"][0]["name"] == "설비 자산 번호"
     lonely = client.post(f"{ROOT}/registrations/{work['id']}/rows/2/suggest").json()
@@ -112,7 +113,7 @@ def test_a_chosen_candidate_is_written_to_the_mapping_row_and_submitted_for_appr
 def test_ai_drafts_fill_gaps_but_cannot_replace_dictionary_values_or_claim_a_quote(client, publish_standard):
     design, _, _ = setup(client, publish_standard)
     rid = client.post(f"{ROOT}/designs/{design}/registrations", json={"author": "모델링", "lines": [2]}).json()["id"]
-    client.app.state.standards_chat = lambda: lambda *_: json.dumps({"terms": [
+    client.app.state.standards_chat = lambda: lambda *_, **options: json.dumps({"terms": [
         {"name": "설비 번호", "definition": "설비의 번호", "english": "Wrong", "abbr": "BAD", "domain": "번호 V9"},
         {"name": "장비 번호", "definition": "장비의 번호", "english": "Device Number", "abbr": "dev_no",
          "domain": "번호 V25", "comparison": "메모보다 식별자에 가깝다.", "citation": "위조"},
@@ -163,7 +164,7 @@ def test_agent_scope_search_review_and_verified_question(client, publish_standar
     client.put(url, json={"documents": [doc], "prompt": "설비 기준"})
     calls = []
 
-    def chat(prompt, data):
+    def chat(prompt, data, **options):
         payload = json.loads(data)
         calls.append(payload)
         assert "회의 일정" not in data
@@ -172,7 +173,7 @@ def test_agent_scope_search_review_and_verified_question(client, publish_standar
         if "후보" in payload:
             return json.dumps({"note": "근거 확인", "standard": [{"name": "거짓", "definition": "거짓", "id": 1, "quote": "없는 구절"}],
                                "nonstandard": [{"name": "장비 번호", "definition": "번호 설명"}]})
-        assert "설비 기준" in prompt
+        assert "설비 기준" not in prompt and payload["기본 지시"] == "설비 기준"
         hit = payload["근거"][0]
         return json.dumps({"terms": [{"name": "설비 번호", "definition": "식별 번호", "id": hit["id"], "quote": "순서대로 부여하는 번호"}]})
 

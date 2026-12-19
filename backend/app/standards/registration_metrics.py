@@ -1,15 +1,16 @@
 """등록 도우미 요청 하나에서 발생한 논리 호출과 HTTP 전송 기록."""
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import partial
 import json
 from time import monotonic_ns
 
 from fastapi import HTTPException
 
-from app.standards import assist
+from app.standards import assist, registration_prompts as prompts
 
 _calls: ContextVar[list[dict] | None] = ContextVar("registration_calls", default=None)
-_FIELDS = ("기본 지시", "최근 대화", "선택 자료", "원천", "컬럼", "근거", "사전", "도메인 후보", "후보")
+_FIELDS = ("기본 지시", "담당자 요청", "추가 지시", "최근 대화", "선택 자료", "원천", "컬럼", "근거", "사전", "도메인 후보", "후보")
 
 
 @contextmanager
@@ -34,21 +35,24 @@ def attempt_observer():
     return calls[-1]["attempts"].append if calls else None
 
 
-def ask(stage, chat, task, payload, *, policy=assist.POLICY):
+def ask(stage, chat, task, payload, *, legacy=False):
+    prompt, payload, temperature = prompts.compose(stage, task, payload, legacy=legacy)
+    if temperature and chat:
+        chat = partial(chat, temperature=temperature)
     calls = _calls.get()
     if calls is None:
-        return assist.ask(chat, task, payload, policy=policy)
-    call = {"stage": stage, "attempts": [], "error": None, "verified": 0, "rejected": 0}
+        return assist.ask(chat, prompt, payload, policy="")
+    call = {"stage": stage, "temperature": temperature, "attempts": [], "error": None, "verified": 0, "rejected": 0}
     calls.append(call)
     try:
-        call["prompt_bytes"] = len((policy + task).encode())
+        call["prompt_bytes"] = len(prompt.encode())
         call["field_bytes"] = {key: len(json.dumps(payload[key], ensure_ascii=False).encode())
                                for key in _FIELDS if key in payload}
     except Exception:
         pass
     started = monotonic_ns()
     try:
-        return assist.ask(chat, task, payload, policy=policy)
+        return assist.ask(chat, prompt, payload, policy="")
     except HTTPException as exc:
         call["error"] = {409: "unconfigured", 422: "invalid_json", 502: "model"}.get(exc.status_code, "other")
         raise

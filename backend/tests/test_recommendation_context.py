@@ -48,7 +48,14 @@ def test_group_scope_across_all_calls_and_restored_draft(harness):
     assert until(client, path)["counts"] == {"completed": 2}
     assert len(gateway.sent) == 8
     for raw in gateway.sent:
-        payload = json.loads(json.loads(raw)["messages"][1]["content"])
+        body = json.loads(raw)
+        system, user = body["messages"]
+        payload = json.loads(user["content"])
+        if "원천" in payload:
+            assert "최근 대화" not in payload and '"action"' not in system["content"]
+            assert '"search"' in system["content"]
+        expression = "컬럼" in payload and "사전" not in payload
+        assert body["temperature"] == (0.3 if expression else 0)
         data = json.dumps(payload, ensure_ascii=False)
         assert "제외" not in data and "표본 제외" not in data
         assert ("ASSET_LOG" in data) != ("CHECK_LOG" in data)
@@ -106,7 +113,7 @@ def test_override_no_documents_and_tool_guard(harness, monkeypatch):
 
     def send(req, **kwargs):
         stream = gateway(req, **kwargs)
-        if "최근 대화" in json.loads(json.loads(req.data)["messages"][1]["content"]):
+        if "원천" in json.loads(json.loads(req.data)["messages"][1]["content"]):
             return reply({"search": [{"line": 86, "queries": ["설비", "설비"]}, {"line": 999, "queries": ["외부"]}],
                           "lines": [999], "documents": ids, "instruction": "허용 밖 명령"})
         return stream
@@ -191,7 +198,7 @@ def test_changed_file_during_plan_only_stales_its_group(harness, monkeypatch):
     def replace(req, **kwargs):
         stream = gateway(req, **kwargs)
         data = json.loads(json.loads(req.data)["messages"][1]["content"])
-        if "최근 대화" in data and "ASSET_LOG" in str(data):
+        if "원천" in data and "ASSET_LOG" in str(data):
             (store.library / "자료" / "설비" / "설비.txt").write_bytes(b"changed")
         return stream
 
@@ -221,3 +228,67 @@ def test_selection_rejects_cross_group_citation(harness, monkeypatch):
     assert until(client, path, "partial")["counts"] == {"completed": 1, "needs_review": 1}
     result = client.get(path+"/rows/86").json()["proposal"]
     assert not result["standard"] and result["errors"]["standard"] and result["nonstandard"]
+
+
+def test_policy_uses_evidence_and_review_feedback_without_extra_calls(harness, monkeypatch):
+    from urllib.error import HTTPError
+
+    client, gateway, _ = harness
+    url = create(client)
+    gateway.fault = "citation"
+    rejected = []
+
+    def send(req, **kwargs):
+        body = json.loads(req.data)
+        if body["temperature"] and not rejected:
+            rejected.append(body)
+            raise HTTPError(req.full_url, 400, "unknown option", {}, None)
+        return gateway(req, **kwargs)
+
+    monkeypatch.setattr(llm.request, "urlopen", send)
+    command(client, url)
+    job = until(client, url, "partial")
+    plan, standard, expression, review = map(json.loads, gateway.sent)
+    assert [b["temperature"] for b in (plan, standard, expression, review)] == [0, 0, 0.1, 0]
+    assert rejected == [{**expression, **llm.NO_THINKING[0]}]
+    assert job["usage"]["attempts"] == 5
+    assert "컬럼 직접 일치가 없다" in standard["messages"][0]["content"]
+    assert "검증된 표준 후보가 없다" in review["messages"][0]["content"]
+    assert "없는 인용" not in str(review)
+    assert not json.loads(review["messages"][1]["content"])["후보"]["standard"]
+
+
+def test_policy_is_frozen_at_preview_and_start(harness, monkeypatch):
+    from app.standards import registration_prompts as prompts
+
+    client, gateway, _ = harness
+    _, url, body, _ = prepare(client)
+    request = draft(client, url, body)
+    with monkeypatch.context() as change:
+        change.setitem(prompts.GUIDANCE, "empty", "다른 규칙")
+        assert client.post(url, json=request).status_code == 409
+    job = client.post(url, json=request).json()["id"]
+    path = f"{ROOT}/recommendations/{job}"
+    monkeypatch.setitem(prompts.EXPRESSION_TEMPERATURE, "supported", 0.2)
+    assert client.post(path+"/start", json={"job_revision": 1, "request_key": "start"}).status_code == 409
+    assert not gateway.sent
+
+
+def test_previous_prompt_revision_keeps_original_requests(harness):
+    client, gateway, _ = harness
+    store, url, body, _ = prepare(client)
+    body.update(prompt="기존 작업 기준", lines=[86])
+    job = client.post(url, json=draft(client, url, body)).json()["id"]
+    with store.session(write=True) as db:
+        db.execute("""UPDATE recommend_jobs SET scope=json_set(scope,'$.search_rules',?),
+                      input_versions=json_set(json_remove(input_versions,'$.agent'),'$.templates',?) WHERE id=?""",
+                   ("a1031e0604a3846bbe2e62e799d2c6083d49c508c22f06ab33b508d538653a3d",
+                    "8abc4cfb6356b01e759c3c08bf3664e56892c6a79d5f01f14343edca4af87392", job))
+    path = f"{ROOT}/recommendations/{job}"
+    command(client, path)
+    until(client, path)
+    plan, *rows = map(json.loads, gateway.sent)
+    assert len(rows) == 3 and '"action"' in plan["messages"][0]["content"]
+    assert all(b["temperature"] == 0 for b in rows)
+    assert all("기존 작업 기준" in b["messages"][0]["content"] for b in rows)
+    assert jobs.checked_proposal(store, job, 86)["standard"]

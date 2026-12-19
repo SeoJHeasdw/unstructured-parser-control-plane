@@ -2,7 +2,7 @@
 from fastapi import HTTPException
 
 from app.standards import registration_metrics as metrics
-from app.standards import assist, register
+from app.standards import assist, register, registration_prompts as prompts
 
 PLAN = """원천 용어 등록 작업을 돕는다. 각 행의 line은 원천 행 번호다. 담당자의 마지막 요청에 맞는 행과
 업무 자료·사전에서 검색할 한글 단어 또는 식별자를 고른다. 숫자로 행을 지목하면 line을 사용한다.
@@ -22,7 +22,7 @@ def candidates(row):
     return [*proposal.get("standard", []), *proposal.get("nonstandard", [])]
 
 
-def answer(store, documents, rows, queries, question, chat):
+def answer(store, documents, rows, queries, question, chat, instruction):
     if len(rows) > 10:
         raise HTTPException(422, "질문할 원천을 10행 이내로 좁혀 주세요.")
     facts = []
@@ -41,7 +41,7 @@ def answer(store, documents, rows, queries, question, chat):
                 facts.append({**hit, "passage": hit["id"]})
     hits = [{**fact, "id": n} for n, fact in enumerate(facts, 1)]
     evidence = [{"id": f["id"], "출처": f["title"] + " " + f["location"], "text": f["body"]} for f in hits]
-    result = metrics.ask("question", chat, ANSWER + "\n담당자 질문: " + question, {"근거": evidence})
+    result = metrics.ask("question", chat, ANSWER, {"기본 지시": instruction, "담당자 요청": question, "근거": evidence})
     proof = metrics.citation(result, hits)
     text = assist.string(result.get("answer"), 1600)
     if not text:
@@ -59,12 +59,12 @@ def plan(store, rid, body, chat):
         raise HTTPException(422, "등록 작업에 포함된 행을 선택하세요.")
     summary = [{"line": r["line"], "원천": [r.get(k, "") for k in ("system", "table", "column", "korean", "name")],
                 "후보": [i["name"] for i in candidates(r)]} for r in rows]
-    task = PLAN + "\n담당자 요청: " + body.message
+    task = PLAN
     if body.initial:
         task += "\n이번 요청은 입력한 모든 행에 대한 추천이다. all은 true, lines는 빈 배열로 반환한다."
-    payload = {"기본 지시": work["prompt"], "최근 대화": body.history,
+    payload = {"기본 지시": work["prompt"], "최근 대화": body.history, "담당자 요청": body.message,
                "선택 자료": [work["names"].get(str(i)) for i in work["documents"]], "원천": summary}
-    result = metrics.ask("plan", chat, task, payload, policy=assist.INSTRUCTIONS)
+    result = metrics.ask("plan", chat, task, payload)
     action = "suggest" if body.initial else result.get("action")
     if action not in ("suggest", "answer", "duplicates", "filter"):
         raise HTTPException(422, "요청을 구분하지 못했습니다. 원천 행 번호와 함께 다시 말씀해 주세요.")
@@ -85,19 +85,21 @@ def plan(store, rid, body, chat):
     response = {"action": action, "lines": [r["line"] for r in rows], "queries": queries,
                 "instruction": instruction, "message": f"{len(rows)}개 행을 찾았습니다."}
     if action == "answer":
-        question = "\n".join(filter(None, [work["prompt"], body.message]))
-        response.update(answer(store, work["documents"], rows, queries, question, chat))
+        response.update(answer(store, work["documents"], rows, queries, body.message, chat, work["prompt"]))
     return response
 
 
-GROUP_PLAN = PLAN + "\n모든 행을 추천한다. 추가 검색어만 정한다."
+LEGACY_GROUP_PLAN = PLAN + "\n모든 행을 추천한다. 추가 검색어만 정한다."
 
 
 def group_plan(context, chat):
     summary = [{"line": r["line"], "원천": [r[k] for k in ("system", "schema", "table", "column", "korean", "name")]}
                for r in context.rows.values()]
-    data = {"기본 지시": context.prompt, "최근 대화": "", "원천": summary, "선택 자료": context.list_folders()}
-    plan = assist.ask(chat, GROUP_PLAN, data, policy=assist.INSTRUCTIONS)
+    data = {"기본 지시": context.prompt, "원천": summary, "선택 자료": context.list_folders()}
+    if context.legacy:
+        data["최근 대화"] = ""
+    task = LEGACY_GROUP_PLAN if context.legacy else prompts.GROUP_PLAN
+    plan = metrics.ask("plan", chat, task, data, legacy=context.legacy)
     queries = {}
     for item in assist.objects(plan, "search", 12):
         line, words = item.get("line"), item.get("queries")

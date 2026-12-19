@@ -32,11 +32,11 @@ class Gateway:
             self.reject = False
             raise error.HTTPError(req.full_url, 400, "unknown option", {}, None)
         body = json.loads(req.data)
-        prompt, data = [m["content"] for m in body["messages"]]
-        payload = json.loads(data)
+        payload = json.loads(body["messages"][1]["content"])
         finish = "stop"
-        if "최근 대화" in payload:
-            result = {"action": "answer", "lines": [1]} if "근거는?" in prompt else {"action": "suggest", "all": True}
+        if "원천" in payload:
+            question = "근거는?" in payload.get("담당자 요청", "")
+            result = {"action": "answer", "lines": [1]} if question else {"action": "suggest", "all": True}
         elif "후보" in payload:
             result = {"note": "확인 완료"}
         elif "컬럼" not in payload:
@@ -132,11 +132,22 @@ def test_registration_call_contract_and_retry(harness, publish_standard, monkeyp
     assert len(logical) == 4 and len(gateway.sent) == 5
     bodies = list(map(json.loads, gateway.sent))
     assert bodies[0] == {**bodies[1], **llm.NO_THINKING[0]}
-    assert all(body["max_tokens"] == 1536 and body["temperature"] == 0 for body in bodies)
+    assert all(body["max_tokens"] == 1536 for body in bodies)
+    assert [body["temperature"] for body in bodies] == [0, 0, 0, 0.3, 0]
+    assert "동명 이의어" in bodies[-1]["messages"][0]["content"]
+    for body in bodies:
+        system, user = body["messages"]
+        assert system["role"] == "system" and user["role"] == "user"
+        assert "설비 기준" not in system["content"] and "설비 기준" in user["content"]
     assert [body["messages"][1]["content"] for body in bodies[1:]] == logical
     answer = client.post(url + "/agent", json={"message": "1행 근거는?", "lines": [1]}).json()
     assert answer["action"] == "answer" and "AI 후보" in answer["citation"]
     assert len(logical) == 6 and len(gateway.sent) == 7
+    for raw in gateway.sent[-2:]:
+        body = json.loads(raw)
+        assert body["temperature"] == 0
+        assert "1행 근거는?" not in body["messages"][0]["content"]
+        assert json.loads(body["messages"][1]["content"])["담당자 요청"] == "1행 근거는?"
     assert [c["stage"] for c in calls(reports)] == ["plan", "standard", "nonstandard", "review", "plan", "question"]
     attempts = [a for c in calls(reports) for a in c["attempts"]]
     assert [a["request_bytes"] for a in attempts] == list(map(len, gateway.sent))
@@ -147,6 +158,7 @@ def test_registration_call_contract_and_retry(harness, publish_standard, monkeyp
     assert attempts[0]["response_bytes"] is None and attempts[1]["response_bytes"] > 0
     for call, body in zip(calls(reports), map(json.loads, gateway.sent[1:]), strict=True):
         prompt, data = [m["content"] for m in body["messages"]]
+        assert call["temperature"] == body["temperature"]
         assert call["prompt_bytes"] == len(prompt.encode())
         assert call["field_bytes"] == {k: len(json.dumps(v, ensure_ascii=False).encode())
                                        for k, v in json.loads(data).items()}
@@ -163,11 +175,13 @@ def test_no_evidence_missing_usage_and_chat_double(harness, publish_standard):
     row = suggest(client, url)
     assert not row["standard"] and not row["hits"] and row["review"]
     assert [c["stage"] for c in calls(reports)] == ["plan", "nonstandard", "review"]
+    assert [json.loads(raw)["temperature"] for raw in gateway.sent] == [0, 0.1, 0]
+    assert "근거가 없다" in json.loads(gateway.sent[-1])["messages"][0]["content"]
     assert len(gateway.sent) == 3 and not any(c["verified"] for c in calls(reports))
     for stage in summarize(reports).values():
         assert stage["prompt_tokens"] is stage["completion_tokens"] is stage["total_tokens"] is None
     reports.clear()
-    client.app.state.standards_chat = lambda: lambda prompt, data: '{"terms":[]}'
+    client.app.state.standards_chat = lambda: lambda prompt, data, **options: '{"terms":[]}'
     assert not suggest(client, url)["nonstandard"]
     assert [(c["stage"], c["attempts"]) for c in calls(reports)] == [("nonstandard", [])]
 

@@ -6,6 +6,7 @@ import re
 from fastapi import HTTPException
 
 from app.standards import assist, designs, register, recommendation_jobs as jobs, recommendations as drafts
+from app.standards import registration_metrics as metrics, registration_prompts as prompts
 from app.standards.dictionary import TERM_ABBR, name_key, source_path
 from app.standards.workflow import encode, now
 
@@ -347,14 +348,12 @@ def conflict_for_step(db, step):
     return find_conflict(db, step["job"], key)
 
 
-def reconcile(store, step, chat):
+def reconcile(store, step, chat, *, legacy):
     with store.session() as db:
         group = conflict_for_step(db, step)
     facts = [{"id": i, "name": c["name"], "abbr": c["abbr"], "domain": c["domain"], "definition": c["definition"]}
              for i, c in enumerate(group["members"], 1)]
-    verdict = assist.ask(chat, """후보 설명을 대조해 같은 의미인지 다른 의미인지 검토한다. 모호하면 판단 보류로 적는다.
-검토 의견 note와 서로 다른 후보 두 개의 id 및 definition에서 연속 인용한 quote를 반환한다.
-{"note":"검토 의견","citations":[{"id":1,"quote":"인용"},{"id":2,"quote":"인용"}]}""", {"대조": facts})
+    verdict = metrics.ask("reconcile", chat, prompts.RECONCILE, {"대조": facts}, legacy=legacy)
     hits = [{"source": 0, "id": f["id"], "title": f["name"], "location": "후보 설명", "body": f["definition"]}
             for f in facts]
     citations = [assist.citation(c, hits) for c in assist.objects(verdict, "citations", 2)]

@@ -7,6 +7,7 @@ import json
 from fastapi import HTTPException
 
 from app.standards import assist, designs, library, register, registration_agent
+from app.standards import registration_prompts as prompts
 from app.standards.workflow import encode, now
 
 GROUP_SIZE = 100
@@ -152,9 +153,9 @@ def _partition(rows):
     return groups
 
 
-def search_revision():
+def search_revision(*, legacy=False):
     from app.standards.recommendation_context import RULES
-    return digest([RULES, registration_agent.GROUP_PLAN])
+    return digest([RULES, registration_agent.LEGACY_GROUP_PLAN if legacy else prompts.GROUP_PLAN])
 
 
 def group_scopes(db, groups, ids, overrides):
@@ -188,11 +189,17 @@ def _scope(body, ids):
                 include_linked=body.include_linked, prompt=body.prompt, documents=ids)
 
 
-def versions_for(store, db, documents, model, prompt):
-    return dict(documents=documents, model=model, rules=1, group_size=GROUP_SIZE,
-                dictionary={k: (store.read(k, db) or {}).get("fingerprint") for k in ("words", "terms", "domains")},
-                prompt=digest(prompt), templates=digest([assist.POLICY, assist.INSTRUCTIONS, registration_agent.PLAN,
-                                                                 register.STANDARD, register.NONSTANDARD, register.REVIEW]))
+def versions_for(store, db, documents, model, prompt, *, legacy=False):
+    tasks = [register.LEGACY_STANDARD if legacy else register.STANDARD, register.NONSTANDARD, register.REVIEW]
+    versions = dict(documents=documents, model=model, rules=1, group_size=GROUP_SIZE, prompt=digest(prompt),
+                    dictionary={k: (store.read(k, db) or {}).get("fingerprint") for k in ("words", "terms", "domains")})
+    if legacy:
+        versions["templates"] = digest([assist.POLICY, assist.INSTRUCTIONS, registration_agent.PLAN, *tasks])
+    else:
+        versions["agent"] = prompts.VERSION
+        versions["templates"] = digest([prompts.PREAMBLE, prompts.GUIDANCE, prompts.EXPRESSION_TEMPERATURE,
+                                        prompts.GROUP_PLAN, prompts.RECONCILE, *tasks])
+    return versions
 
 
 def _snapshot(store, db, design, body, connection):

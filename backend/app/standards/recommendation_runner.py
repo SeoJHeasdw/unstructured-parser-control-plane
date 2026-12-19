@@ -147,10 +147,10 @@ class Transfer:
             self.attempt = {}
 
 
-def execute(store, step, chat):
+def execute(store, step, chat, *, legacy):
     job, group, line, stage = (step[k] for k in ("job", "group_id", "line", "stage"))
     if stage == "reconcile":
-        return recommendation_review.reconcile(store, step, chat)
+        return recommendation_review.reconcile(store, step, chat, legacy=legacy)
     context = recommendation_context.Context(store, job, group)
     if stage == "plan":
         return registration_agent.group_plan(context, chat)
@@ -162,7 +162,7 @@ def execute(store, step, chat):
         if step["generation"] > 1:
             instruction = db.execute("""SELECT instruction FROM recommend_instructions
                 WHERE job=? AND line=? AND generation=?""", (job, line, step["generation"])).fetchone()[0]
-            context.prompt = instruction + "\n" + context.prompt
+            context.additional = instruction
     return recommendation_context.suggest(context, stage, line, previous, chat)
 
 
@@ -205,7 +205,7 @@ def perform(runner, step):
     result, reason, state, wait = None, "", "done", 0
     try:
         chat = runner.chat(step["model"], transfer.reserve, transfer.observe)
-        result = execute(store, step, chat)
+        result = execute(store, step, chat, legacy="agent" not in json.loads(item["input_versions"]))
         if step["stage"] == "standard" and not result["hits"]:
             state = "no_evidence"
         elif step["stage"] == "review" and (result["errors"].keys() - ({"standard"} if not result["hits"] else set())):

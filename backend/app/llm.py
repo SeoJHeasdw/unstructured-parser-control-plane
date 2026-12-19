@@ -143,12 +143,13 @@ def _content(message):
     return content
 
 
-def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
+def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *, temperature: float = 0,
                 observe: Callable[[dict], None] | None = None, before_send=None) -> tuple[int, str, str]:
     key = (conn.base_url, conn.model_id)
     variant = _accepted.get(key, 0)
     while True:
-        body = {"model": conn.model_id, "messages": messages, "max_tokens": max_tokens, "temperature": 0, **NO_THINKING[variant]}
+        body = {"model": conn.model_id, "messages": messages, "max_tokens": max_tokens,
+                "temperature": temperature, **NO_THINKING[variant]}
         payload = None
         attempt = None if observe is None else dict(max_tokens=max_tokens, truncated=False, retry=False)
         if before_send:
@@ -189,10 +190,10 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
         return status, str(payload.get("model") or conn.model_id), content.strip()
 
 
-def answer(conn: ModelConnection, prompt: str, data: str, *, max_tokens: int,
+def answer(conn: ModelConnection, prompt: str, data: str, *, max_tokens: int, temperature: float = 0,
            observe: Callable[[dict], None] | None = None, before_send=None) -> str:
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": data}]
-    return _completion(conn, messages, max_tokens, observe=observe, before_send=before_send)[2]
+    return _completion(conn, messages, max_tokens, temperature=temperature, observe=observe, before_send=before_send)[2]
 
 
 def suggest_boundary(conn: ModelConnection, prompt: str, lines: str, *, max_tokens: int = 256) -> str:

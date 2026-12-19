@@ -24,7 +24,9 @@ STANDARD = FIELDS + """원천 컬럼에 붙일 표준 용어 후보를 낸다. �
 용어는 한글 명사구이며 승인된 단어를 우선 쓰고 마지막 단어는 번호·코드·명·일자·일시·금액·수량 같은 분류어로 둔다.
 후보마다 업무 의미를 한 문장으로 설명하고, 근거의 id와 그 근거에서 연속된 원문 3~160자를 그대로 인용한다.
 인용할 근거가 없으면 terms를 빈 배열로 둔다. 다음 형식으로만 답한다.
-{"terms":[{"name":"용어","english":"","abbr":"","domain":"","comparison":"","definition":"설명","id":근거번호,"quote":"원문","reason":"고른 이유"}]}"""
+{"terms":[{"name":"용어","english":"","abbr":"","domain":"","comparison":"","definition":"설명","id":1,"quote":"원문","reason":"고른 이유"}]}"""
+
+LEGACY_STANDARD = STANDARD.replace('"id":1', '"id":근거번호')
 
 NONSTANDARD = FIELDS + """업무 자료와 담당자 지시를 반영해 실무에서 가장 자연스러운 한글 표현을 제안한다. 표준 사전 명칭이나 분류어 규칙에 얽매이지 않는다.
 담당자가 놓친 맥락을 찾으려는 것이다. 후보 수는 추정이 서는 만큼 1~5개로 정하고, 확실하면 적게 낸다.
@@ -248,37 +250,39 @@ REVIEW = """추천 결과를 원천·근거와 대조하여 의미 오류, 중�
 "nonstandard":[{"name":"","definition":"","english":"","abbr":"","domain":"","comparison":"","reason":""}]}"""
 
 
-def inputs(store, row, hits, queries, instruction, *, finish=None):
+def inputs(store, row, hits, queries, instruction, *, additional="", finish=None):
     column = {"시스템": row.get("system", ""), "스키마": row.get("schema", ""), "테이블": row.get("table", ""),
               "컬럼": row["column"], "자료형": row.get("datatype", ""), "기존 한글명": row.get("korean", ""),
               "기존 설명": row.get("source_definition", "")}
     finish = finish or Finisher(store)
-    suffix = f"\n담당자 요청: {instruction}" if instruction else ""
     context = {"컬럼": column, "근거": assist.placed(store, hits)}
+    if instruction:
+        context["기본 지시"] = instruction
+    if additional:
+        context["추가 지시"] = additional
     dictionary = _lookup(finish, row, queries)
     groups = sorted(finish.groups, key=lambda k: not any(k in name_key(q) for q in [*queries, row["name"]]))
     payload = {**context, "사전": dictionary, "도메인 후보": [d for k in groups for d in finish.groups[k]][:80]}
-    return finish, suffix, payload
+    return finish, context, payload
 
 
-def recommend(stage, chat, inputs, hits, proposal, errors, *, strict=False):
-    finish, suffix, payload = inputs
+def recommend(stage, chat, inputs, hits, proposal, errors, *, strict=False, legacy=False):
+    finish, context, payload = inputs
     if stage == "standard":
         if not hits:
             errors[stage] = "고른 업무 자료에서 이 컬럼과 맞는 구간을 찾지 못했습니다."
             return
-        obj = metrics.ask(stage, chat, STANDARD + suffix, payload)
+        obj = metrics.ask(stage, chat, LEGACY_STANDARD if legacy else STANDARD, payload, legacy=legacy)
         proposal[stage] = _verified(_terms(obj), hits, finish)
         if not proposal[stage]:
             errors[stage] = assist.UNSUPPORTED
     elif stage == "nonstandard":
-        context = {key: payload[key] for key in ("컬럼", "근거")}
-        obj = metrics.ask(stage, chat, NONSTANDARD + suffix, context, policy=assist.INSTRUCTIONS)
+        obj = metrics.ask(stage, chat, NONSTANDARD, context, legacy=legacy)
         proposal[stage] = [finish(item, stage) for item in _terms(obj)]
         if not proposal[stage]:
             errors[stage] = "모델이 추정할 단서를 찾지 못했습니다."
     elif stage == "review":
-        verdict = metrics.ask(stage, chat, REVIEW + suffix, {**payload, "후보": proposal}, policy=assist.INSTRUCTIONS)
+        verdict = metrics.ask(stage, chat, REVIEW, {**payload, "후보": proposal}, legacy=legacy)
         proposal["review"] = assist.string(verdict.get("note"), 600)
         if not proposal["review"]:
             errors[stage] = "검토 의견을 받지 못해 최초 후보를 유지했습니다."
@@ -309,7 +313,7 @@ def suggest(store, rid, line, chat, options=None):
         queries = options.queries if options else []
         hits = _context(db, documents, row, queries=queries)
     instruction = "\n".join(filter(None, [work["prompt"], options.instruction if options else ""]))
-    prepared = inputs(store, row, hits, queries, instruction)
+    prepared = inputs(store, row, hits, queries, work["prompt"], additional=options.instruction if options else "")
     proposal, errors = {"standard": [], "nonstandard": []}, {}
     for stage in ("standard", "nonstandard", "review"):
         if stage == "review" and not (options and any(proposal.values())):

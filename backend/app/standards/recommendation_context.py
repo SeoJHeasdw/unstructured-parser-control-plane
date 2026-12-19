@@ -29,10 +29,12 @@ class Context:
                 denied()
             scope = json.loads(item["scope"])
             self.prompt = scope["prompt"]
+            self.additional = ""
             self.ids = json.loads(item["documents"])
             if not set(self.ids) <= set(scope["documents"]):
                 denied()
             versions = json.loads(item["input_versions"])
+            self.legacy = "agent" not in versions
             self.versions = {d["id"]: d for d in versions["documents"] if d["id"] in self.ids}
             self.dictionary = versions["dictionary"]
             self.rows = {r[0]: json.loads(r[1]) for r in db.execute("""SELECT line,payload FROM recommend_rows
@@ -127,7 +129,7 @@ class Context:
         terms = list(dict.fromkeys(q for q in queries if assist.string(q, 60)))[:5]
 
         def search():
-            extra = re.findall(r"[가-힣]{2,}|[a-zA-Z][a-zA-Z0-9_]+", self.prompt)[:5]
+            extra = re.findall(r"[가-힣]{2,}|[a-zA-Z][a-zA-Z0-9_]+", self.additional + "\n" + self.prompt)[:5]
             for part in row["column"].split("_")[:5]:
                 for word, _ in self.finish.lexicon.abbrs.get(name_key(part), [])[:2]:
                     extra.extend([word.name, *word.synonyms[:2]])
@@ -149,13 +151,14 @@ def suggest(context, stage, line, previous, chat):
         target = candidate["target"]
         candidate["target"] = {k: target[k] for k in ("source", "passage", "quote")}
     errors = prior.get("errors", {})
-    prepared = register.inputs(context.store, row, hits, queries, context.prompt, finish=context.finish)
+    prepared = register.inputs(context.store, row, hits, queries, context.prompt,
+                               additional=context.additional, finish=context.finish)
     payload = prepared[2]
     payload["컬럼"]["관련 열"] = context.inspect_table(line)
     for ref, hit in zip(payload["근거"], hits):
         ref.update(위치=hit["location"], 일치=hit["reason"])
     if stage != "review" or any(proposal.values()):
-        register.recommend(stage, chat, prepared, hits, proposal, errors, strict=True)
+        register.recommend(stage, chat, prepared, hits, proposal, errors, strict=True, legacy=context.legacy)
     else:
         errors["review"] = "검토할 후보가 없습니다."
     for candidate in proposal["standard"]:

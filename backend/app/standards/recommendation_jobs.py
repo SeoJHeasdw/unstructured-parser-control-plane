@@ -52,10 +52,11 @@ class ChangedDocuments(HTTPException):
 
 def check_inputs(store, item, model, group=None, line=None, *, lines=None):
     frozen = json.loads(item["input_versions"])
+    legacy = "agent" not in frozen
     scope = json.loads(item["scope"])
     with store.session() as db:
         stamp = drafts._stamp(db, item["design"])
-        if "group_digest" in scope and (scope.get("search_rules") != drafts.search_revision()
+        if "group_digest" in scope and (scope.get("search_rules") != drafts.search_revision(legacy=legacy)
                 or drafts.digest(groups_for(db, item["id"])) != scope["group_digest"]):
             raise HTTPException(409, drafts.STALE)
         try:
@@ -71,7 +72,7 @@ def check_inputs(store, item, model, group=None, line=None, *, lines=None):
             raise ChangedDocuments() from exc
         if docs != frozen["documents"]:
             raise ChangedDocuments()
-        current = drafts.versions_for(store, db, docs, model, scope["prompt"])
+        current = drafts.versions_for(store, db, docs, model, scope["prompt"], legacy=legacy)
         if not frozen["model"]:
             frozen["model"] = model
         if current != frozen:
@@ -279,7 +280,8 @@ def control(runner, job, action, body):
                     groups = drafts.group_scopes(db, groups_for(db, job), scope["documents"], {})
                     db.executemany("UPDATE recommend_groups SET documents=? WHERE job=? AND group_id=?",
                                    ((encode(g["documents"]), job, g["group_id"]) for g in groups))
-                    scope.update(group_digest=drafts.digest(groups), search_rules=drafts.search_revision())
+                    legacy = "agent" not in json.loads(item["input_versions"])
+                    scope.update(group_digest=drafts.digest(groups), search_rules=drafts.search_revision(legacy=legacy))
                     db.execute("UPDATE recommend_jobs SET scope=? WHERE id=?", (encode(scope), job))
                 db.execute("INSERT INTO recommend_runs(job,model) VALUES(?,?)", (job, model))
                 db.execute("""INSERT INTO recommend_steps(job,group_id,line,stage)

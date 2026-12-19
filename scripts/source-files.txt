@@ -119,6 +119,7 @@ backend/app/standards/recommendations.py
 backend/app/standards/register.py
 backend/app/standards/registration_agent.py
 backend/app/standards/registration_metrics.py
+backend/app/standards/registration_prompts.py
 backend/app/standards/relations.py
 backend/app/standards/rules.py
 backend/app/standards/sheet_file.py
