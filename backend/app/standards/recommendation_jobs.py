@@ -49,7 +49,7 @@ class ChangedDocuments(HTTPException):
         super().__init__(409, drafts.STALE)
 
 
-def check_inputs(store, item, model, group=None, line=None):
+def check_inputs(store, item, model, group=None, line=None, *, lines=None):
     frozen = json.loads(item["input_versions"])
     scope = json.loads(item["scope"])
     with store.session() as db:
@@ -75,8 +75,10 @@ def check_inputs(store, item, model, group=None, line=None):
             frozen["model"] = model
         if current != frozen:
             raise HTTPException(409, drafts.STALE)
-        sql = """SELECT f.payload,f.input_digest,d.version,d.state,d.payload AS live
+        sql = """SELECT f.payload,f.input_digest,d.version,d.state,d.payload AS live,
+                        c.applied_version,c.applied_digest,c.batch
                  FROM recommend_rows f LEFT JOIN design_rows d ON d.design=? AND d.line=f.line
+                 LEFT JOIN recommend_choices c ON c.job=f.job AND c.line=f.line
                  WHERE f.job=?"""
         args = [item["design"], item["id"]]
         if group:
@@ -85,9 +87,17 @@ def check_inputs(store, item, model, group=None, line=None):
         if line:
             sql += " AND f.line=?"
             args.append(line)
+        if lines is not None:
+            sql += " AND f.line IN (SELECT value FROM json_each(?))"
+            args.append(encode(lines))
         for record in db.execute(sql, args):
             row = json.loads(record["payload"])
             data = json.loads(record["live"] or "{}")
+            if record["applied_version"] is not None:
+                if (not record["batch"] and (record["applied_version"] != record["version"]
+                        or record["applied_digest"] != drafts.digest(data))):
+                    raise HTTPException(409, drafts.STALE)
+                continue
             if (row["version"] != record["version"] or row["state"] != record["state"]
                     or drafts.digest(row) != record["input_digest"]
                     or any(data.get(k, [] if k == "candidates" else "") != row[k] for k in drafts.INPUT_FIELDS)):
@@ -112,12 +122,13 @@ def summary(store, job):
         item = get(db, job)
         counts = dict(db.execute("SELECT state,count(*) FROM recommend_rows WHERE job=? GROUP BY state", (job,)))
         run = db.execute("SELECT reason FROM recommend_runs WHERE job=?", (job,)).fetchone()
+        choices = db.execute("SELECT count(*),count(batch) FROM recommend_choices WHERE job=?", (job,)).fetchone()
         used = usage(db, job)
         budget = json.loads(item["budget"])
         seq = db.execute("SELECT max(seq) FROM recommend_events WHERE job=?", (job,)).fetchone()[0]
         return {**drafts._job(item), "group_scopes": groups_for(db, job), "prompt": json.loads(item["scope"])["prompt"], "budget": budget,
                 "usage": used, "remaining": {k: max(0, v-used[k]) for k, v in budget.items()},
-                "counts": counts, "last_seq": seq or 0, "reason": run[0] if run else ""}
+                "applied": choices[0], "submitted": choices[1], "counts": counts, "last_seq": seq or 0, "reason": run[0] if run else ""}
 
 
 def events(store, job, after):
@@ -128,12 +139,24 @@ def events(store, job, after):
         return {"events": rows, "after": rows[-1]["seq"] if rows else after}
 
 
+def candidate_revision(job, line, generation, proposal):
+    return drafts.digest([job, line, generation, proposal])
+
+
 def detail(store, job, line):
     with store.session() as db:
         item = get(db, job)
         row = db.execute("SELECT * FROM recommend_rows WHERE job=? AND line=?", (job, line)).fetchone()
         if not row:
             raise HTTPException(404, "이 작업에 없는 행입니다.")
+        choice = db.execute("SELECT * FROM recommend_choices WHERE job=? AND line=?", (job, line)).fetchone()
+        selected = None
+        if choice:
+            live = db.execute("SELECT payload FROM design_rows WHERE design=? AND line=?", (item["design"], line)).fetchone()
+            if live and drafts.digest(json.loads(live[0])) == choice["applied_digest"]:
+                data = json.loads(live[0])
+                selected = {k: data.get(k) for k in ("name", "abbr", "english", "domain", "definition", "words",
+                                                   "origins", "basis", "target", "citation")}
         rows = db.execute("""SELECT stage,generation,status,reason,result FROM recommend_steps
                              WHERE job=? AND line=? ORDER BY id""", (job, line))
         steps = [{**dict(r), "result": json.loads(r["result"] or "null")} for r in rows]
@@ -142,7 +165,12 @@ def detail(store, job, line):
         stale = False
     except (HTTPException, OSError):
         stale = True
-    return {"input": json.loads(row["payload"]), "state": "stale" if stale else row["state"], "steps": steps,
+    last = steps[-1] if steps else None
+    revision = None
+    if not stale and last and last["stage"] == "review" and last["status"] == "done":
+        revision = candidate_revision(job, line, last["generation"], last["result"])
+    return {"candidate_revision": revision, "choice": dict(choice) if choice else None, "selected": selected,
+            "input": json.loads(row["payload"]), "state": "stale" if stale else row["state"], "steps": steps,
             "proposal": None if stale or not steps else next((s["result"] for s in reversed(steps) if s["result"]), None)}
 
 
@@ -153,20 +181,24 @@ def checked_proposal(store, job, line):
         raise HTTPException(409, "검토가 끝난 최신 추천이 필요합니다.")
     with store.session() as db:
         group = result["input"]["group_id"]
-        ids = json.loads(db.execute("SELECT documents FROM recommend_groups WHERE job=? AND group_id=?",
-                                    (job, group)).fetchone()[0])
-        versions = json.loads(get(db, job)["input_versions"])["documents"]
-        allowed = {v["id"]: v for v in versions if v["id"] in ids}
-        for candidate in proposal["standard"]:
-            target = candidate["target"]
-            source = target["source"]
-            hit = db.execute("SELECT body,location FROM passages WHERE id=? AND source=?",
-                             (target["passage"], source)).fetchone()
-            if (not hit or source not in allowed or target["quote"] not in hit["body"]
-                    or target.get("location") != hit["location"]
-                    or any(target.get(k) != allowed[source][k] for k in ("digest", "index", "context"))):
-                raise HTTPException(409, "선택한 자료의 인용과 판을 다시 확인하세요.")
+        verify_citations(db, job, group, proposal)
     return proposal
+
+
+def verify_citations(db, job, group, proposal):
+    ids = json.loads(db.execute("SELECT documents FROM recommend_groups WHERE job=? AND group_id=?",
+                                (job, group)).fetchone()[0])
+    versions = json.loads(get(db, job)["input_versions"])["documents"]
+    allowed = {v["id"]: v for v in versions if v["id"] in ids}
+    for candidate in proposal["standard"]:
+        target = candidate["target"]
+        source = target["source"]
+        hit = db.execute("SELECT body,location FROM passages WHERE id=? AND source=?",
+                         (target["passage"], source)).fetchone()
+        if (not hit or source not in allowed or target["quote"] not in hit["body"]
+                or target.get("location") != hit["location"]
+                or any(target.get(k) != allowed[source][k] for k in ("digest", "index", "context"))):
+            raise HTTPException(409, "선택한 자료의 인용과 판을 다시 확인하세요.")
 
 
 def replay(db, job, key, signature):
@@ -178,6 +210,15 @@ def replay(db, job, key, signature):
 
 
 def retry(db, job, body):
+    if body.stage == "reconcile":
+        result = db.execute("""UPDATE recommend_steps SET status='queued',next_at=0,reason=''
+                               WHERE job=? AND group_id=? AND line=? AND stage='reconcile'
+                               AND status='unknown_delivery' AND id IN
+                               (SELECT step FROM recommend_conflict_reviews WHERE job=? AND conflict=?)""",
+                            (job, body.group_id, body.line, job, body.conflict))
+        if not result.rowcount or not body.confirm_delivery_risk:
+            raise HTTPException(409, "충돌 검토 대상과 중복 전송 가능성을 확인하세요.")
+        return
     target = db.execute("""SELECT * FROM recommend_steps WHERE job=? AND group_id=? AND line=? AND stage=?
                            AND status IN ('unknown_delivery','failed','needs_review')""",
                         (job, body.group_id, body.line, body.stage)).fetchone()

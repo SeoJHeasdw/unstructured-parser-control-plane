@@ -121,6 +121,16 @@ CREATE TABLE IF NOT EXISTS recommend_calls(
     prompt_tokens INTEGER, completion_tokens INTEGER, total_tokens INTEGER
 );
 CREATE INDEX IF NOT EXISTS recommend_attempts ON recommend_calls(step,fence);
+CREATE TABLE IF NOT EXISTS recommend_choices(
+    job INTEGER NOT NULL, line INTEGER NOT NULL, candidate_revision TEXT NOT NULL, generation INTEGER NOT NULL,
+    origin TEXT NOT NULL, number INTEGER NOT NULL, applied_version INTEGER NOT NULL, applied_digest TEXT NOT NULL,
+    applied_at TEXT NOT NULL, batch INTEGER REFERENCES batches, PRIMARY KEY(job,line),
+    FOREIGN KEY(job,line) REFERENCES recommend_rows(job,line)
+);
+CREATE TABLE IF NOT EXISTS recommend_conflict_reviews(
+    job INTEGER NOT NULL, conflict TEXT NOT NULL, step INTEGER NOT NULL UNIQUE REFERENCES recommend_steps,
+    PRIMARY KEY(job,conflict)
+);
 CREATE TABLE IF NOT EXISTS recommend_events(
     job INTEGER NOT NULL REFERENCES recommend_jobs, seq INTEGER NOT NULL, at TEXT NOT NULL,
     kind TEXT NOT NULL, group_id INTEGER, line INTEGER, stage TEXT, reason TEXT NOT NULL,

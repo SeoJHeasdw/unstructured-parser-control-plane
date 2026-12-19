@@ -293,6 +293,8 @@ def page(store, job, after_line, limit):
     with store.session() as db:
         if not db.execute("SELECT 1 FROM recommend_jobs WHERE id=?", (job,)).fetchone():
             raise HTTPException(404, "대량 추천 작업을 찾지 못했습니다.")
-        rows = db.execute("SELECT payload,state FROM recommend_rows WHERE job=? AND line>? ORDER BY line LIMIT ?",
-                          (job, after_line, limit))
-        return {"rows": [{**json.loads(r[0]), "execution_state": r[1]} for r in rows]}
+        rows = db.execute("""SELECT f.payload,f.state,c.applied_version,c.batch
+                             FROM recommend_rows f LEFT JOIN recommend_choices c ON c.job=f.job AND c.line=f.line
+                             WHERE f.job=? AND f.line>? ORDER BY f.line LIMIT ?""", (job, after_line, limit))
+        return {"rows": [{**json.loads(r[0]), "execution_state": r[1], "applied_version": r[2], "batch": r[3]}
+                         for r in rows]}

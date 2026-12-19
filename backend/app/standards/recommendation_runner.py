@@ -8,7 +8,7 @@ from time import time
 
 from fastapi import HTTPException
 
-from app.standards import recommendations as drafts, recommendation_context, registration_agent
+from app.standards import recommendations as drafts, recommendation_context, recommendation_review, registration_agent
 from app.standards import recommendation_jobs as jobs
 from app.standards.workflow import encode
 
@@ -32,6 +32,8 @@ def recover(db, expired=False):
 
 
 def mark(db, step, state):
+    if step["stage"] == "reconcile":
+        return
     db.execute("""UPDATE recommend_rows SET state=? WHERE job=? AND group_id=? AND (line=? OR ?=0)""",
                (state, step["job"], step["group_id"], step["line"], step["line"]))
 
@@ -93,6 +95,10 @@ class Transfer:
     def validate(self):
         if self.runner.model() != self.step["model"]:
             raise HTTPException(409, "모델 설정 변경")
+        if self.step["stage"] == "reconcile":
+            with self.store.session() as db:
+                recommendation_review.conflict_for_step(db, self.step)
+            return jobs.check_inputs(self.store, self.item, self.step["model"])
         return jobs.check_inputs(self.store, self.item, self.step["model"], self.step["group_id"], self.step["line"])
 
     def reserve(self, size):
@@ -130,6 +136,8 @@ class Transfer:
 
 def execute(store, step, chat):
     job, group, line, stage = (step[k] for k in ("job", "group_id", "line", "stage"))
+    if stage == "reconcile":
+        return recommendation_review.reconcile(store, step, chat)
     context = recommendation_context.Context(store, job, group)
     if stage == "plan":
         return registration_agent.group_plan(context, chat)
@@ -166,7 +174,9 @@ def advance(db, step, result, state, reason, wait):
         jobs.transition(db, job, "paused", why)
     elif not pending:
         partial = db.execute("SELECT 1 FROM recommend_rows WHERE job=? AND state!='completed'", (job,)).fetchone()
-        jobs.transition(db, job, "partial" if partial else "completed")
+        failed_review = db.execute("SELECT 1 FROM recommend_steps WHERE job=? AND stage='reconcile' AND status!='done'",
+                                   (job,)).fetchone()
+        jobs.transition(db, job, "partial" if partial or failed_review else "completed")
 
 
 def perform(runner, step):
@@ -202,6 +212,8 @@ def perform(runner, step):
             return
         if uncertain:
             state, reason = "unknown_delivery", "confirm_before_retry"
+        elif step["stage"] == "reconcile" and stamp != drafts._stamp(db, item["design"]):
+            result, state, reason = None, "stale", "conflict"
         elif changed_documents:
             result, state, reason = None, "stale", "documents"
             db.execute("""UPDATE recommend_steps SET status='stale',reason='documents'

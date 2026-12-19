@@ -39,6 +39,7 @@
 | `GET·POST /api/standards/dictionary/sync?by=` (2026-12-18) | 계산 열 동기화 상태 `{synced, by, stale}` 조회·다시 세기(§15 '계산 열') | `200` | 없음 |
 | `POST /api/standards/dictionary/{kind}/restore` (2026-12-18) | `X-Standards-Key`와 `{lines, reviewer, note}`. 삭제(DEL_YN=Y)한 항목을 되살려 새 판을 내고 이력에 `restore`로 남긴다 | `200` `{count, fingerprint}` | `403` 키 불일치, `409` 삭제 항목이 아님·단어 중복 |
 | `GET /api/standards/designs/master`, `POST …/designs/{id}/rows?apply=`, `POST …/rows/remove?apply=&author=`, `POST …/designs/{id}/remove`, `POST …/designs/{id}/restore` (2026-12-18) | 원천 매핑 현황 목록 번호(처음이면 만들고 기존 작업표를 모음), 원천 행 더하기·Excel 목록으로 지우기(`apply` 없으면 수만 셈), 고른 행·필터 결과 지우기(DEL_YN=Y), 관리자 복원(§15 '원천 매핑 현황') | `200` | `403` 키 불일치, `409` 판·행 충돌·승인 대기 행, `422` 더할·지울 행 없음 |
+| `GET /api/standards/recommendations/{job}/conflicts`, `POST …/conflicts/{conflict}/review`, `POST …/rows/{line}/choose`, `POST …/submit` | 대량 후보 대조·추가 검토·원천 반영·신청(§15) | `200`, 추가 검토 접수 `202` | `404` 작업·행 없음, `409` 충돌·확인 필요, `422` 입력 오류 |
 | `POST /api/standards/recommendations/{job}/start·pause·resume·cancel·retry`, `GET …/events`, `GET …/rows/{line}` | 대량 실행 제어·진행·결과(§15) | `202` / `200` | `404` 작업·행 없음, `409` 상태·판 충돌, `422` 입력 오류 |
 | `POST /api/standards/designs/{id}/recommendations/preview`, `POST·GET …/designs/{id}/recommendations`, `GET …/recommendations/{job}`, `GET …/recommendations/{job}/rows` | 대량 용어 추천 범위 계산·초안 저장·최근 목록·상세·고정 행 조회(§15) | `200` | `404` 목록·초안 없음, `409` 입력 판·요청 키 충돌, `422` 잘못된 범위·빈 대상 저장 |
 | `POST /api/standards/designs/{id}/registrations`, `GET …/designs/{id}/registrations`, `GET·PUT /api/standards/registrations/{rid}`, `POST …/registrations/{rid}/agent`, `POST …/registrations/{rid}/rows/{line}/suggest`, `POST …/rows/{line}/choose`, `POST …/registrations/{rid}/submit` (2026-12-18) | 용어 등록 신청: 행 넘기기(100행까지)·최근 목록·조회와 맥락(문서·지시) 저장·대화·한 행 AI 추천·후보 고르기·신청(§15 '용어 등록 신청') | `200` | `404` 없는 신청·행, `409` 모델 미연결·행 판 충돌·인용 불일치, `422` 100행 초과·넘길 행 없음·신청할 행 없음 |
@@ -739,7 +740,23 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - 미리보기·생성에 선택적으로 `group_documents`를 넣는다. 예를 들어 `{"1":[12],"2":[]}`는 첫 묶음에 선택 자료 12만, 둘째에는 문서 없이 진행한다. 지정하지 않은 묶음은 기본 목록을 쓴다. 작업에 없는 묶음이나 선택 밖 자료는 422다. 최종 허용 목록과 검색 규칙 판이 범위 지문에 포함된다. 이 기능 전의 초안은 최초 시작 때 저장된 자료 안에서 기본 목록을 계산한다.
 - 계획 응답에서 현재 묶음의 최대 12행에 대한 검색어만 읽는다. 행마다 최대 5개, 각 60자다. 모델이 제시한 작업·문서·추가 명령은 실행하지 않는다. `recommendation_context.Context`의 읽기 범위는 작업·묶음마다 고정된다. 단계별 조회는 최대 12회, 결과 합계 32,768바이트로 제한한다. 동일 조회는 그 문맥 안에서 재사용한다. 시트 조회는 색인의 행 범위가 겹치는 구간을 `unit=passage`로 반환한다. 숨김 시트는 색인 대상에서 빠진다.
 - 행 검색은 선택 구간의 컬럼·테이블을 우선하고 열 이름의 단어, 사전 약어에 대응하는 표준어·동의어, 담당자 지시와 계획 검색어로 보완한다. 자료별 상위 구간을 비교해 같은 자료 안의 반복을 줄이고 다른 자료의 근거를 함께 남긴다. 최대 8개 구간의 ID·자료·위치·일치 이유를 저장하고 같은 행의 후속 단계는 해당 구간을 다시 읽는다. 미리보기의 근거 수는 보완 검색 전 추정치다.
-- 표준 후보의 `target`에는 실제 인용문·구간·자료·위치와 내용·색인·폴더 설명 지문을 둔다. 비표준의 `basis`는 선택 자료 기반 또는 원천 정보 기반 추정이다. 검토 전후는 단계별 결과로 분리한다. 수정 목록 검증에 실패하면 해당 종류의 최초 검증본을 보존하고 `needs_review`로 남긴다. 행 상세의 `steps`는 과거 기록이므로 적용에 쓰지 않는다. 자료가 바뀌면 영향받는 묶음의 현재 제안은 차단하며 실행 중 다른 묶음은 계속 처리할 수 있다. 대량 적용·신청 API는 아직 없다.
+- 표준 후보의 `target`에는 실제 인용문·구간·자료·위치와 내용·색인·폴더 설명 지문을 둔다. 비표준의 `basis`는 선택 자료 기반 또는 원천 정보 기반 추정이다. 검토 전후는 단계별 결과로 분리한다. 수정 목록 검증에 실패하면 해당 종류의 최초 검증본을 보존하고 `needs_review`로 남긴다. 행 상세의 `steps`는 과거 기록이므로 적용에 쓰지 않는다. 자료가 바뀌면 영향받는 묶음의 현재 제안은 차단하며 실행 중 다른 묶음은 계속 처리할 수 있다. 적용·신청은 아래의 별도 요청이다.
+
+### 대량 후보 통합 검토와 신청
+
+이 절의 경로는 `/api/standards/recommendations/{job}` 아래다. 조회·추천 완료·추가 검토로는 원천과 승인 요청이 바뀌지 않는다. 세 POST는 모두 작업 안에서 고유한 `request_key`를 받는다. 응답 유실 시 같은 본문과 키로 다시 보내면 최초 응답을 돌려준다. 같은 키와 다른 명령·본문은 409다.
+
+**후보와 충돌 조회**
+
+- `GET rows/{line}`의 `input.version`은 초안 당시 원천 판이다. 검토 완료 행의 `candidate_revision`은 작업·행·세대·검토 결과에서 만든 지문이다. `proposal`의 표준·비표준 목록에서 각각 1부터 후보 번호를 센다. 최초 추천과 수정안은 `steps`에서 비교한다. `choice`는 선택한 판·종류·번호, 적용 후 판과 신청 번호를, `selected`는 적용 당시와 내용이 일치하는 원천 값을 준다. 작업 요약의 `applied`는 신청한 행을 포함한 적용 수, `submitted`는 신청한 행 수다. 페이지별 행에도 `applied_version`·`batch`가 있다.
+- `GET conflicts?offset=0&limit=30`은 작업 전체에서 아직 신청하지 않은 검토 완료 행을 모은다. 적용 전에는 모든 후보, 적용 후에는 실제 선택값을 비교한다. 이름·약어·설명·승인 경로별로 모아 동명 이의 가능성, 규격 차이, 동일 설명의 다른 이름, 스키마 충돌과 중복을 표시한다. 판이 바뀌거나 처리가 끝나지 않은 행은 `missing`에서 확인한다. `total`은 비교 묶음 수다. `items`는 최대 100묶음씩 읽으며 각 묶음의 `members`에는 원천, 행 번호, 인용, 후보 판과 추정 필드가 있다. 설명의 문자열 일치는 의미 동일성의 증명이 아니다.
+- `POST conflicts/{conflict}/review`는 목록의 충돌 ID와 본문의 `job_revision`, `request_key`, 선택적 `budget`으로 완료·부분 완료 작업에서 의미 대조를 한 번 요청한다. 단순 중복과 스키마 문제, 후보 12개 초과는 사람이 확인한다. 공용 대기열의 `reconcile` 단계가 후보 번호·이름·약어·도메인·설명만 보낸다. 서로 다른 행 두 개의 후보 설명 인용을 확인한 의견만 `items[].review.opinion`으로 반환한다. 의견은 업무 자료 직접 인용이나 자동 병합 결정이 아니다. 전송 미확인 시 `retry`에 `stage="reconcile"`, 첫 후보의 `group_id`, `line=0`, `conflict`, `confirm_delivery_risk=true`를 추가한다.
+
+**원천 반영과 신청**
+
+1. `POST rows/{line}/choose`는 `version`(첫 선택은 입력 판, 재선택은 직전 적용 판), `candidate_revision`, `origin`(`standard` 또는 `nonstandard`), `number`, `request_key`를 받는다. 서버 저장 후보만 선택하며 클라이언트가 인용이나 단어 조합을 지정할 수 없다. `accept_estimates=true`일 때만 후보의 추정 필드를 함께 채운다. `values`로 이름·영문명·약어·도메인·설명(`name, english, abbr, domain, definition`)을 직접 보완한다. 이름 변경 시 단어·영문명·약어·도메인을 다시 계산하고 인용을 떼며 설명을 다시 받는다. 유효한 약어와 설명이 필요하다. 직접 편집한 값이 바뀌면 409의 `detail.differences`를 대조한 뒤에만 `confirm_replace=true`로 확인한다. 성공 응답의 `applied_version`을 보관한다.
+2. `POST submit`은 `author`, 선택적 `note`, `request_key`, 중복 없는 전체 `lines`와 각 행의 적용 후 판 `versions`를 받는다. 100행을 넘겨도 한 번에 보낸다. 예를 들어 `{"author":"신청자","request_key":"request-1","lines":[185,186],"versions":{"185":2,"186":2}}`다. 같은 이름에서 설명·약어·규격·영문명·단어 조합이 다르거나 승인 경로가 겹치면 409다. 같은 뜻으로 합칠 수 있는 다른 테이블·영역은 409의 `detail.merge_groups`를 확인하고 해당 행 묶음만 `merge_groups`에 지정한다. 기존 승인 용어를 수정할 경우 `detail.existing_terms`의 원천 행 번호와 승인 용어 줄 번호를 대조해 `existing_terms`에 명시한다. 화면 연결 시 이 확인값은 담당자가 검토한 뒤 전송한다.
+3. 원천·후보·자료·인용·사전 판이 바뀌었거나 이미 신청한 행이 있으면 전체를 거절한다. 승인 대기 중인 같은 이름·약어·도메인의 중복 요청도 막는다. 기존 승인 관리에 변경 요청, 원천 상태, 신청 번호, 사건과 응답을 한 트랜잭션으로 저장한다. 응답의 `batch`는 승인 요청 번호, `count`는 용어 수, `rows`는 원천 수다. 승인은 관리자가 기존 승인 키로 별도 처리한다.
 
 ### 용어 등록 신청 (2026-12-18)
 

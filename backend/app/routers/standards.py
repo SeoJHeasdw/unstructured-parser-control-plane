@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field as Body, PositiveInt
 
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
 from app.standards import practice, relations, designs, column_filters, usage, register, registration_agent, similar, rules
-from app.standards import recommendation_jobs, recommendations, registration_metrics
+from app.standards import recommendation_jobs, recommendation_review, recommendations, registration_metrics
 from app.standards.dictionary import ISSUES, KINDS, build_words, comparable, is_deleted, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
@@ -934,20 +934,74 @@ class RecommendationCommand(BaseModel, extra="forbid"):
 class RecommendationRetry(RecommendationCommand):
     group_id: PositiveInt
     line: int = Body(ge=0)
-    stage: Literal["plan", "standard", "nonstandard", "review"]
+    stage: Literal["plan", "standard", "nonstandard", "review", "reconcile"]
+    conflict: str | None = None
     confirm_delivery_risk: bool = False
 
 
-def _control(request, job, action, body):
+def _runner(request):
     runner = getattr(request.app.state, "recommendation_runner", None)
     if not runner or runner.stopping.is_set():
         raise HTTPException(409, "대량 추천 실행기가 연결되지 않았습니다.")
-    return recommendation_jobs.control(runner, job, action, body)
+    return runner
+
+
+def _control(request, job, action, body):
+    return recommendation_jobs.control(_runner(request), job, action, body)
+
+
+@router.post("/recommendations/{job}/conflicts/{conflict}/review", status_code=202)
+def recommendation_reconcile(request: Request, job: int, conflict: str, body: RecommendationCommand):
+    return recommendation_review.schedule(_runner(request), job, conflict, body)
 
 
 @router.post("/recommendations/{job}/retry", status_code=202)
 def recommendation_retry(request: Request, job: int, body: RecommendationRetry):
     return _control(request, job, "retry", body)
+
+
+class CandidateEdits(BaseModel, extra="forbid"):
+    name: str | None = Body(None, max_length=80)
+    english: str | None = Body(None, max_length=200)
+    abbr: str | None = Body(None, max_length=128)
+    definition: str | None = Body(None, max_length=4000)
+    domain: str | None = Body(None, max_length=200)
+
+
+class CandidateChoice(BaseModel, extra="forbid"):
+    request_key: str = Body(min_length=1, max_length=128, pattern=r"\S")
+    version: PositiveInt
+    candidate_revision: str = Body(pattern="^[0-9a-f]{64}$")
+    origin: Literal["standard", "nonstandard"]
+    number: PositiveInt
+    values: CandidateEdits = Body(default_factory=CandidateEdits)
+    accept_estimates: bool = False
+    confirm_replace: bool = False
+
+
+class RecommendationSubmit(BaseModel, extra="forbid"):
+    request_key: str = Body(min_length=1, max_length=128, pattern=r"\S")
+    author: str = Body(min_length=1, max_length=40)
+    note: str = Body("", max_length=120)
+    lines: list[PositiveInt] = Body(min_length=1)
+    versions: dict[PositiveInt, PositiveInt]
+    merge_groups: list[list[PositiveInt]] = Body(default_factory=list)
+    existing_terms: dict[PositiveInt, PositiveInt] = Body(default_factory=dict)
+
+
+@router.get("/recommendations/{job}/conflicts")
+def recommendation_conflicts(request: Request, job: int, offset: int = Query(0, ge=0), limit: int = Query(30, ge=1, le=100)):
+    return recommendation_review.report(_store(request), job, offset, limit)
+
+
+@router.post("/recommendations/{job}/rows/{line}/choose")
+def recommendation_choose(request: Request, job: int, line: int, body: CandidateChoice):
+    return recommendation_review.choose(_store(request), job, line, body)
+
+
+@router.post("/recommendations/{job}/submit")
+def recommendation_submit(request: Request, job: int, body: RecommendationSubmit):
+    return recommendation_review.submit(_store(request), job, body, request.client.host if request.client else "")
 
 
 @router.post("/recommendations/{job}/{action}", status_code=202)

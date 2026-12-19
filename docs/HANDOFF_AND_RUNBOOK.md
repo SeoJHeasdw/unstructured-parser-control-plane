@@ -98,7 +98,7 @@
 
 ### 다음 후보
 
-**대량 용어 추천을 이어갈 때** [단계별 작업표](STANDARDS_AGENT_PLAN.md)의 현재 위치부터 확인한다. 등록 작업당 100행·브라우저 두 행 동시 실행은 유지된다. 요청별 전송 계측과 [합성 기준표](STANDARDS_AGENT_DESIGN.md#현행-합성-기준표)를 추가했다. `backend/`에서 `.venv/bin/python -m pytest -q -p no:cacheprovider -s tests/test_registration_metrics.py::test_synthetic_baseline`으로 외부 연결 없이 재현한다. 현장 설정 변경·초기화는 필요 없다. 서버 실행·복구와 묶음별 격리·검색까지 구현했다. 미리보기의 `group_scopes`를 확인한다. 테이블과 영역만으로 가르기 어려운 자료는 [묶음별 허용 목록](API_AND_DATA_CONTRACT.md#묶음별-자료와-검색)을 API에 명시한다. 이전 초안은 시작할 때 저장된 선택 자료 안에서 묶음별 범위를 정한다. 다음은 **4단계 통합 검토와 신청**이다. `recommendation_jobs.checked_proposal`에서 완료 상태와 인용 판을 확인한 뒤 별도 쓰기 트랜잭션에서 행·후보 판을 다시 검사하도록 연결한다. 현재 대량 결과는 원천·승인 요청을 변경하지 않는다.
+**대량 용어 추천을 이어갈 때** [단계별 작업표](STANDARDS_AGENT_PLAN.md)의 현재 위치부터 확인한다. 등록 작업당 100행·브라우저 두 행 동시 실행은 유지된다. 요청별 전송 계측과 [합성 기준표](STANDARDS_AGENT_DESIGN.md#현행-합성-기준표)를 추가했다. `backend/`에서 `.venv/bin/python -m pytest -q -p no:cacheprovider -s tests/test_registration_metrics.py::test_synthetic_baseline`으로 외부 연결 없이 재현한다. 현장 설정 변경·초기화는 필요 없다. 서버 실행·복구, 묶음별 격리·검색과 통합 검토·신청 API까지 구현했다. 미리보기의 `group_scopes`를 확인한다. 테이블과 영역만으로 가르기 어려운 자료는 [묶음별 허용 목록](API_AND_DATA_CONTRACT.md#묶음별-자료와-검색)을 API에 명시한다. 이전 초안은 시작할 때 저장된 선택 자료 안에서 묶음별 범위를 정한다. [통합 검토와 신청](API_AND_DATA_CONTRACT.md#대량-후보-통합-검토와-신청)은 충돌 조회 → 후보 선택·원천 반영 → 적용한 행의 판과 요청자 확인 → 한 번에 신청 → 승인 관리 순서다. 다른 테이블의 동명 용어와 기존 승인 용어 변경은 별도 확인한다. 다음은 **5단계 대화와 작업표**다. 대량 실행·검토는 현재 API로만 가능하다. 기존 화면의 등록 대기열과 대량 서버 실행을 구분한다.
 
 0번은 사용자가 정한 방향이고(2026-12-11, [결정](DECISIONS.md) §2.6), 1번부터는 추천일 뿐 사용자가 확정한 지시가 아니다.
 

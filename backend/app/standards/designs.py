@@ -375,17 +375,24 @@ def requests(store, design, body, address):
         rows = [json.loads(item[0]) for item in db.execute("SELECT payload FROM design_rows r WHERE " + sql + " ORDER BY line", params)]
         if not rows or len(rows) != (len(body.lines) or body.count):
             raise HTTPException(409, "신청할 수 있는 행이 달라졌습니다. 원천 테이블·용어명·영문 약어를 확인하세요.")
-        current = store.read("terms", db) or {}
-        book = links.catalog(store, db)
-        changes, groups = grouped_changes(rows, current, book)
-        proposal = SimpleNamespace(label=(info["label"] + " · " + body.note.strip())[:120].rstrip(" ·"),
-                                   saved_by=body.author, base=current.get("fingerprint"))
-        receipt = workflow.enqueue(store, db, "terms", proposal, address, changes, book)
-        ids = [r[0] for r in db.execute("SELECT id FROM changes WHERE batch=? ORDER BY id", (receipt["batch"],))]
-        db.executemany("UPDATE design_rows SET version=version+1,state='pending',change_id=? WHERE design=? AND line=?",
-                       ((cid, design, line) for cid, lines in zip(ids, groups, strict=True) for line in lines))
-        bump(db, design)
-        return receipt
+        return enqueue_rows(store, db, info, rows, body, address)
+
+
+def enqueue_rows(store, db, info, rows, body, address, *, validate=None):
+    design = info["id"]
+    current = store.read("terms", db) or {}
+    book = links.catalog(store, db)
+    changes, groups = grouped_changes(rows, current, book)
+    if validate:
+        validate(changes, groups)
+    proposal = SimpleNamespace(label=(info["label"] + " · " + body.note.strip())[:120].rstrip(" ·"),
+                               saved_by=body.author, base=current.get("fingerprint"))
+    receipt = workflow.enqueue(store, db, "terms", proposal, address, changes, book)
+    ids = [r[0] for r in db.execute("SELECT id FROM changes WHERE batch=? ORDER BY id", (receipt["batch"],))]
+    db.executemany("UPDATE design_rows SET version=version+1,state='pending',change_id=? WHERE design=? AND line=?",
+                   ((cid, design, line) for cid, lines in zip(ids, groups, strict=True) for line in lines))
+    bump(db, design)
+    return receipt
 
 
 def grouped_changes(rows, current, book):
