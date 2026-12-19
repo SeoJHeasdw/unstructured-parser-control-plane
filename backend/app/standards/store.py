@@ -97,6 +97,10 @@ CREATE TABLE IF NOT EXISTS recommend_rows(
 );
 CREATE INDEX IF NOT EXISTS recommend_state ON recommend_rows(job,state,line);
 CREATE INDEX IF NOT EXISTS recommend_group_rows ON recommend_rows(job,group_id,line);
+CREATE TABLE IF NOT EXISTS recommend_instructions(
+    job INTEGER NOT NULL, line INTEGER NOT NULL, generation INTEGER NOT NULL, instruction TEXT NOT NULL,
+    PRIMARY KEY(job,line,generation), FOREIGN KEY(job,line) REFERENCES recommend_rows(job,line)
+);
 CREATE TABLE IF NOT EXISTS recommend_runs(
     job INTEGER PRIMARY KEY REFERENCES recommend_jobs, started REAL, elapsed REAL NOT NULL DEFAULT 0,
     turn REAL NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '', model TEXT NOT NULL

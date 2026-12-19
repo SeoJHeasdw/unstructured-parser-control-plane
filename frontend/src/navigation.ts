@@ -31,7 +31,7 @@ export type ReviewMode = 'source' | 'runs';
 /** 원문 대조를 열 때 짚을 곳: 원본의 쪽(PDF)·슬라이드(PPTX)·시트·셀, 결과 줄, 검수 요청(V번호)·자동 대조 지점(S번호), 실행. */
 export type ReviewFocus = { page?: number; sheet?: string; cell?: string; line?: number; check?: string; run?: string };
 /** policy: 파싱 설정에서 짚을 항목 키, edge: 엣지 케이스에서 펼칠 항목 ID, rule: 표준 규칙에서 짚을 규칙 ID. */
-export type WorkspaceRoute = { page: Page; batch?: number; work?: number; source?: number; passage?: number; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; rule?: string; modelTab?: ModelTabId; vectorTab?:'semantic' };
+export type WorkspaceRoute = { page: Page; batch?: number; work?: number; bulk?: number; source?: number; passage?: number; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; rule?: string; modelTab?: ModelTabId; vectorTab?:'semantic' };
 /** 사이드바 한 항목 아래 탭으로 묶은 화면 */
 export const standardPages = ['dictionary', 'rules', 'candidates', 'changes', 'evidence', 'mapping', 'register', 'termcheck', 'naming'] as const;
 export const standardMenu = ['dictionary','evidence','mapping','candidates'] as const;
@@ -69,7 +69,7 @@ function readRoute(): WorkspaceRoute {
   if (requested && !Object.hasOwn(destinations, requested)) return { page: 'live' };
   const page = requested ? requested as Page : 'live';
   if (page === 'candidates') return {page, batch:positive(params.get('batch'))};
-  if (page === 'register') return {page, work:positive(params.get('work'))};
+  if (page === 'register') return positive(params.get('bulk')) ? {page, bulk:positive(params.get('bulk'))} : {page, work:positive(params.get('work'))};
   if (page === 'evidence') {
     const source = Number(params.get('source')), passage = Number(params.get('passage'));
     return {page, source: Number.isSafeInteger(source) && source > 0 ? source : undefined,
@@ -92,10 +92,11 @@ function readRoute(): WorkspaceRoute {
 
 export function workspaceHref(route: WorkspaceRoute) {
   const url = new URL(window.location.href);
-  for (const key of ['view', 'batch', 'work', 'source', 'passage', 'doc', 'tab', 'review', 'format', 'sample', 'page', 'sheet', 'cell', 'line', 'check', 'run', 'policy', 'edge', 'rule']) url.searchParams.delete(key);
+  for (const key of ['view', 'batch', 'work', 'bulk', 'source', 'passage', 'doc', 'tab', 'review', 'format', 'sample', 'page', 'sheet', 'cell', 'line', 'check', 'run', 'policy', 'edge', 'rule']) url.searchParams.delete(key);
   url.searchParams.set('view', route.page);
   if (route.page === 'candidates' && route.batch) url.searchParams.set('batch',String(route.batch));
-  if (route.page === 'register' && route.work) url.searchParams.set('work',String(route.work));
+  if (route.page === 'register' && route.bulk) url.searchParams.set('bulk',String(route.bulk));
+  else if (route.page === 'register' && route.work) url.searchParams.set('work',String(route.work));
   if (route.page === 'evidence' && route.source) {
     url.searchParams.set('source', String(route.source));
     if (route.passage) url.searchParams.set('passage', String(route.passage));

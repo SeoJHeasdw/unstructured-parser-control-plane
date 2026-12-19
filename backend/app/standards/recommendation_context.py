@@ -93,7 +93,9 @@ class Context:
         def compare():
             with self.store.session() as db:
                 row = db.execute("""SELECT result FROM recommend_steps WHERE job=? AND group_id=? AND line=?
-                                  AND stage='review' AND status='done' ORDER BY generation DESC LIMIT 1""",
+                                  AND stage='review' AND status='done' AND generation=(SELECT max(generation)
+                                  FROM recommend_steps newer WHERE newer.job=recommend_steps.job
+                                  AND newer.group_id=recommend_steps.group_id AND newer.line=recommend_steps.line)""",
                                  (self.job, self.group, line)).fetchone()
                 result = json.loads(row[0]) if row else {}
             return [{"name": c["name"], "compare": c["compare"]} for k in ("standard", "nonstandard")

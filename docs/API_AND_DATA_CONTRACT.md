@@ -39,6 +39,7 @@
 | `GET·POST /api/standards/dictionary/sync?by=` (2026-12-18) | 계산 열 동기화 상태 `{synced, by, stale}` 조회·다시 세기(§15 '계산 열') | `200` | 없음 |
 | `POST /api/standards/dictionary/{kind}/restore` (2026-12-18) | `X-Standards-Key`와 `{lines, reviewer, note}`. 삭제(DEL_YN=Y)한 항목을 되살려 새 판을 내고 이력에 `restore`로 남긴다 | `200` `{count, fingerprint}` | `403` 키 불일치, `409` 삭제 항목이 아님·단어 중복 |
 | `GET /api/standards/designs/master`, `POST …/designs/{id}/rows?apply=`, `POST …/rows/remove?apply=&author=`, `POST …/designs/{id}/remove`, `POST …/designs/{id}/restore` (2026-12-18) | 원천 매핑 현황 목록 번호(처음이면 만들고 기존 작업표를 모음), 원천 행 더하기·Excel 목록으로 지우기(`apply` 없으면 수만 셈), 고른 행·필터 결과 지우기(DEL_YN=Y), 관리자 복원(§15 '원천 매핑 현황') | `200` | `403` 키 불일치, `409` 판·행 충돌·승인 대기 행, `422` 더할·지울 행 없음 |
+| `GET /api/standards/recommendations/{job}/board`, `GET …/metrics`, `POST …/messages`, `POST …/resuggest` | 작업표·집계·근거 질문·추가 지시 미리보기와 확인 후 재추천 | 조회·대화 `200`, 재추천 `202` | `404` 작업 없음, `409` 판·상태·근거 불일치, `422` 입력 오류 |
 | `GET /api/standards/recommendations/{job}/conflicts`, `POST …/conflicts/{conflict}/review`, `POST …/rows/{line}/choose`, `POST …/submit` | 대량 후보 대조·추가 검토·원천 반영·신청(§15) | `200`, 추가 검토 접수 `202` | `404` 작업·행 없음, `409` 충돌·확인 필요, `422` 입력 오류 |
 | `POST /api/standards/recommendations/{job}/start·pause·resume·cancel·retry`, `GET …/events`, `GET …/rows/{line}` | 대량 실행 제어·진행·결과(§15) | `202` / `200` | `404` 작업·행 없음, `409` 상태·판 충돌, `422` 입력 오류 |
 | `POST /api/standards/designs/{id}/recommendations/preview`, `POST·GET …/designs/{id}/recommendations`, `GET …/recommendations/{job}`, `GET …/recommendations/{job}/rows` | 대량 용어 추천 범위 계산·초안 저장·최근 목록·상세·고정 행 조회(§15) | `200` | `404` 목록·초안 없음, `409` 입력 판·요청 키 충돌, `422` 잘못된 범위·빈 대상 저장 |
@@ -721,7 +722,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - `POST designs/{id}/recommendations/preview`는 원천 목록의 `revision`과 `lines`(비어 있지 않은 행 번호 목록) 또는 `filters`(원천 목록과 같은 조건)를 받는다. `exclude_lines`는 범위 안에서만 뺀다. 중복 행 번호는 한 번만 센다. `matched = excluded + locked + retained + target`이다. 직접 제외 후 승인 대기·승인 완료·삭제 행을 잠김으로 센다. 나머지 중 이미 매핑된 행 수는 `linked`이며 기본은 유지(`retained`)다. `include_linked=true`이면 추천 대상에 넣는다.
 - `prompt`는 2천 자까지다. `documents` 생략 시 대상의 테이블·컬럼 식별자로 연결된 자료(`linked_documents`)를 고른다. 연결이 60개를 넘으면 `requires_document_choice=true`로 알리고 생성은 거절한다. 60개 이내의 문서 ID 목록 또는 자료를 쓰지 않는다는 `[]`로 다시 미리본다. 폴더는 화면에서 파일 ID로 펼친다. 자료 추출 실패(`failed_documents`)와 오류 없이 검색할 글이 없는 자료(`empty_documents`)는 별도로 센다.
 - 대상 중 선택한 자료에 기존 등록 검색어가 일치하는 행(`with_evidence`)과 없는 행(`without_evidence`)의 합은 `target`이다. 검색어 일치는 인용 검증 전의 추정이다. 시스템·스키마·테이블·업무 영역별로 행 번호 순 최대 100행씩 묶는다. `estimate.logical_calls_before_retries`는 묶음별 계획 한 번과 행별 비표준 추천·검토, 일치 행의 표준 추천을 더한 값이다. 재시도·추가 질문은 제외하며 `billing_tokens`와 `currency_cost`는 null이다.
-- `POST designs/{id}/recommendations`는 같은 조건과 미리보기의 `scope_digest`, `request_key`(1~128자)를 받는다. 선택 예산 `budget`의 `attempts`·`request_bytes`·`seconds`는 양의 정수로 저장하고 실행 중 적용한다. 목록 판, 원천 입력과 행 판, 승인 사전 세 종류, 선택 문서의 내용·경로·폴더 맥락·구간 색인, 지시·추천 규칙·프롬프트, 생성 모델 연결 식별 지문을 다시 비교한다. 변경 시 409로 다시 계산을 요구한다. 크기·수정 시각이 같아도 선택 파일의 내용이 달라졌으면 해당 색인을 갱신한다.
+- `POST designs/{id}/recommendations`는 같은 조건과 미리보기의 `scope_digest`, `request_key`(1~128자)를 받는다. 선택 항목 `author`(40자 이내)는 최근 목록과 요약에 표시할 작성자다. 선택 예산 `budget`의 `attempts`·`request_bytes`·`seconds`는 양의 정수로 저장하고 실행 중 적용한다. 목록 판, 원천 입력과 행 판, 승인 사전 세 종류, 선택 문서의 내용·경로·폴더 맥락·구간 색인, 지시·추천 규칙·프롬프트, 생성 모델 연결 식별 지문을 다시 비교한다. 변경 시 409로 다시 계산을 요구한다. 크기·수정 시각이 같아도 선택 파일의 내용이 달라졌으면 해당 색인을 갱신한다.
 - 저장은 `recommend_jobs`·`recommend_groups`·`recommend_rows`에 한 트랜잭션으로 한다. 동일 키·같은 요청은 기존 초안을 반환하고 같은 키에 다른 요청은 409다. 작업은 `draft`와 `job_revision=1`로 시작한다. 표본 값과 연결 비밀값은 보관하지 않는다. 미리보기·저장·조회에 모델 호출이나 승인 신청은 없다. 기존 등록 작업과 원천 값은 바뀌지 않는다.
 - `GET designs/{id}/recommendations`는 최근 20건, `GET recommendations/{job}`은 요약과 지시·예산, `GET recommendations/{job}/rows?after_line=0&limit=100`은 마지막으로 읽은 행 번호 다음부터 최대 100행의 고정 입력과 묶음 번호를 반환한다. 고정 입력의 `state`와 작업 행의 `execution_state`는 별개다.
 
@@ -733,6 +734,22 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - 시작·재개·재시도에 선택적으로 `budget`을 넣어 지정 항목의 **총한도**를 정한다. 기본은 초안에 명시한 항목만 적용한다. 전송 시도·직렬화 요청 본문 바이트는 옵션 재전송도 예약한다. 시간은 정지 구간을 뺀 실행 시간으로 전송 직전에 검사하며 이미 시작한 응답은 기다린다. 429·503은 단계당 총 3회까지 Retry-After를 적용한다. 인증 오류는 정지한다.
 - 서버 시작 시 진행하던 작업은 복구 대기한다. 전송 예약 뒤 결과 저장 전 종료·타임아웃은 `unknown_delivery`다. `retry`는 정지·부분 완료 때 대상 `group_id, line, stage`(계획은 0행, `plan`)를 지정해 실패·검토 미완료·미확인 단계 하나를 다시 대기열에 넣고 작업을 재개한다. 미확인 전송은 `confirm_delivery_risk=true`가 필요하다. 재전송은 추가 비용이 생길 수 있다.
 - 상세에 `counts`(상태별 행 수), `last_seq`, `reason`, `usage`(예약 포함 횟수·바이트, 그중 진행 중인 `reserved`·`reserved_bytes`, 경과 초, 제공된 입력·출력 토큰 합계), `remaining`을 포함한다. 일부 사용량 미제공 시 해당 합은 null이다. `GET recommendations/{job}/events?after=0`은 다음 사건 최대 200건과 다음 조회용 `after`를 준다. `GET recommendations/{job}/rows/{line}`은 고정 행, 단계별 결과와 마지막 제안을 준다. 입력이 달라졌으면 `stale`과 빈 현재 제안을 반환한다.
+
+### 대량 작업표와 추가 지시
+
+경로는 `/api/standards/recommendations/{job}` 아래다. 기존 초안·등록 작업과 호환된다.
+
+- 요약의 `progress`는 각 묶음의 `group_id,total,done`, `retryable`은 단계별 `group_id,line,stage,status,reason,conflict`를 준다. 행별 재시도는 최신 세대만 가능하다. 계획과 충돌 대조는 0행이며 서로의 결과를 참조하지 않는다.
+- `GET board?filter=all&offset=0&limit=100`은 전체 일치 수와 최대 100행을 반환한다. 원천 경로·묶음·저장명·현재 후보명·실행 상태와 적용값·적용 판·신청 번호를 표시한다. `completed`는 검토 완료, `unsupported`는 완료 중 표준 인용 후보 없음, `duplicate`는 전체 작업에서 규칙으로 찾은 충돌 행, `stale`은 판 변경, `failed`는 실패·검토 미완료·전송 미확인, `applied`는 신청 가능한 적용 행이다. 후보의 인용·비교·검토 전후는 행 상세에서 읽는다.
+- `POST messages`는 `message`(1~2,000자)와 선택적 `lines`를 받는다. 모델을 부르지 않는다. 중복 조회는 `filter`, 이유·차이 질문은 최대 12행의 현재 검토 결과와 검증된 인용·원천 경로·추정 후보를 담은 `answer`다. 원천 행 번호를 쓰며 순번과 혼동될 수 있는 ‘몇 번’, 작업 밖 행, 특정할 수 없는 범위는 `clarify`다. 추가 지시는 체크한 행, 명시한 행 또는 ‘관리번호는 …’처럼 기존 한글명·컬럼·저장명·후보명·적용명과 일치하는 행으로 좁힌다. `suggest`에 대상 `rows`, 재시도 전 최대 전송 수 `estimate`, `job_revision`, `scope_digest`를 준다.
+- `POST resuggest`는 확인한 `lines`, 동일한 `message`, 위 작업 판·지문, `request_key`, 선택적 총한도 `budget`을 받는다. 진행·완료·부분 완료 작업의 미신청 완료·검토 미완료·실패 행만 가능하다. 작업 판·행 판·자료·사전·모델과 대상 지문을 다시 검사한다. 계획이 실패했으면 계획 단계부터 재시도한다. 전송 미확인은 확인 없는 재추천으로 우회할 수 없다.
+- 추가 지시는 실행한 행과 세대별로 `recommend_instructions`에만 저장하고 상세 `instructions`에서 돌려준다. 질문, 지시 원문과 후보를 사건 로그에 남기지 않는다. 고정된 묶음 계획을 재사용해 해당 행의 검색부터 다시 한다. 새 지시와 초안 지시를 사용하며 최신 세대의 선행 단계만 읽는다. `steps`에는 이전 기록도 있다. 현재 검토가 실패하거나 대기 중일 때 예전 후보 판으로 새로 적용할 수 없다. 기존 적용값은 직접 다시 적용할 때까지 해당 선택 세대에 연결한다. 통합 대조와 신청은 그 세대를 재검증한다.
+
+### 대량 추천 측정값
+
+`GET recommendations/{job}/metrics`는 조회 시점의 행 상태, 예약 포함 전송량·실행 시간(`usage`), 결과별 합계(`outcomes`), 429·5xx 수, 단계별 전송·요청 바이트와 응답 지연(`stages`), 전체 지연(`latency_ms`)을 반환한다. 지연은 측정값이 있는 전송(`timed`)만 오름차순으로 놓고 백분위별 올림 순번(p50·p95·p99)을 쓴다. 측정 전은 null이다. `first_review_ms`는 첫 실행 대기부터 첫 행 검토 완료 사건까지의 시간으로 중지 시간도 포함한다. 밀리초 기록이 없는 작업은 null이다. `usage.seconds`는 일시 정지 구간을 제외한 누적 실행 시간이다.
+
+`missing`과 `conflict_reasons`는 저장된 미신청 후보와 적용값의 대조 제외 행 수와 사유별 묶음 수다. 사유는 겹칠 수 있다. 집계에서 외부 파일을 다시 읽지 않으므로 적용 전에는 충돌 조회와 행 상세에서 판을 확인한다. `choices`는 직접 보완을 포함한 현재 선택의 후보 종류별 수다. 사람 채택률은 화면에서 직접 평가한 행 수와 수정 없이 채택한 수를 입력한 경우에만 내려받는 JSON의 `human_acceptance`에 포함한다. 비우면 null이다. 집계에는 문서·원문·지시·원천 이름·모델 식별자·요청자·비밀값을 넣지 않는다.
 
 ### 묶음별 자료와 검색
 
@@ -755,7 +772,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 **원천 반영과 신청**
 
 1. `POST rows/{line}/choose`는 `version`(첫 선택은 입력 판, 재선택은 직전 적용 판), `candidate_revision`, `origin`(`standard` 또는 `nonstandard`), `number`, `request_key`를 받는다. 서버 저장 후보만 선택하며 클라이언트가 인용이나 단어 조합을 지정할 수 없다. `accept_estimates=true`일 때만 후보의 추정 필드를 함께 채운다. `values`로 이름·영문명·약어·도메인·설명(`name, english, abbr, domain, definition`)을 직접 보완한다. 이름 변경 시 단어·영문명·약어·도메인을 다시 계산하고 인용을 떼며 설명을 다시 받는다. 유효한 약어와 설명이 필요하다. 직접 편집한 값이 바뀌면 409의 `detail.differences`를 대조한 뒤에만 `confirm_replace=true`로 확인한다. 성공 응답의 `applied_version`을 보관한다.
-2. `POST submit`은 `author`, 선택적 `note`, `request_key`, 중복 없는 전체 `lines`와 각 행의 적용 후 판 `versions`를 받는다. 100행을 넘겨도 한 번에 보낸다. 예를 들어 `{"author":"신청자","request_key":"request-1","lines":[185,186],"versions":{"185":2,"186":2}}`다. 같은 이름에서 설명·약어·규격·영문명·단어 조합이 다르거나 승인 경로가 겹치면 409다. 같은 뜻으로 합칠 수 있는 다른 테이블·영역은 409의 `detail.merge_groups`를 확인하고 해당 행 묶음만 `merge_groups`에 지정한다. 기존 승인 용어를 수정할 경우 `detail.existing_terms`의 원천 행 번호와 승인 용어 줄 번호를 대조해 `existing_terms`에 명시한다. 화면 연결 시 이 확인값은 담당자가 검토한 뒤 전송한다.
+2. `POST submit`은 `author`, 선택적 `note`, `request_key`, 중복 없는 전체 `lines`와 각 행의 적용 후 판 `versions`를 받는다. 100행을 넘겨도 한 번에 보낸다. 예를 들어 `{"author":"신청자","request_key":"request-1","lines":[185,186],"versions":{"185":2,"186":2}}`다. 같은 이름에서 설명·약어·규격·영문명·단어 조합이 다르거나 승인 경로가 겹치면 409다. 같은 뜻으로 합칠 수 있는 다른 테이블·영역은 409의 `detail.merge_groups`를 확인하고 해당 행 묶음만 `merge_groups`에 지정한다. 기존 승인 용어를 수정할 경우 `detail.existing_terms`의 원천 행 번호와 승인 용어 줄 번호를 대조해 `existing_terms`에 명시한다. 담당자가 각각 확인하고 다시 신청할 때만 해당 필드를 전송한다.
 3. 원천·후보·자료·인용·사전 판이 바뀌었거나 이미 신청한 행이 있으면 전체를 거절한다. 승인 대기 중인 같은 이름·약어·도메인의 중복 요청도 막는다. 기존 승인 관리에 변경 요청, 원천 상태, 신청 번호, 사건과 응답을 한 트랜잭션으로 저장한다. 응답의 `batch`는 승인 요청 번호, `count`는 용어 수, `rows`는 원천 수다. 승인은 관리자가 기존 승인 키로 별도 처리한다.
 
 ### 용어 등록 신청 (2026-12-18)

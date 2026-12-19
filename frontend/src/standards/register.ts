@@ -5,7 +5,7 @@ import type { Receipt } from './governance';
 export type Similar = {relation: string; name: string; abbr: string; domain: string; id: string; sources: number; line: number};
 type Quote = {source: number; passage: number; quote: string; token?: string};
 export type Candidate = {
-  origins?: Row['origins']; name: string; origin: 'standard' | 'nonstandard'; definition: string; reason: string; words: string; abbr: string; english: string;
+  basis?: string; origins?: Row['origins']; name: string; origin: 'standard' | 'nonstandard'; definition: string; reason: string; words: string; abbr: string; english: string;
   draft_fields?: Partial<Record<'english' | 'abbr' | 'domain', string>>; comparison?: string;
   unknown: string[]; domain: string; domains: string[]; compare: Similar[]; citation?: string; target?: Quote;
 };

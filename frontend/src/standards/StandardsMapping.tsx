@@ -42,6 +42,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const [selection,setSelection] = useState<number[]>([]);
   const [bulk,setBulk] = useState<{all:boolean; ids:number[]; revision:number}>();
   const [preview,setPreview] = useState<Scope>();
+  const [savedJob,setSavedJob] = useState<number>();
   const [showJobs,setShowJobs] = useState(false);
   const [loading,setLoading] = useState(false), [busy,setBusy] = useState(false);
   const [cell,setCell] = useState(false);
@@ -116,7 +117,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     },typing ? 180 : 0);
     return ()=>{serial.current++;window.clearTimeout(timer);};
   },[active,id,filter,page,refresh]);
-  function clear() { setMessage('');setError('');setBatch(undefined); }
+  function clear() { setMessage('');setError('');setBatch(undefined);setSavedJob(undefined); }
   function reload() {setRefresh(n=>n+1);}
   function change(patch:Partial<Filter>) {setPage(0);setSelection([]);setFilter({...filter,...patch});}
   useEffect(()=>{
@@ -219,6 +220,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     </div>
     {(error || catalog.error) && !ask && !detail && <p className="std-error" role="alert">{error || catalog.error}</p>}
     {message && <div className="gov-success" role="status">{message}
+      {savedJob && <WorkspaceLink className="text-button" to={{page:'register',bulk:savedJob}} onNavigate={onNavigate}>작업표 열기</WorkspaceLink>}
       {batch && <WorkspaceLink className="text-button" to={{page:'candidates',batch}} onNavigate={onNavigate}>신청 #{batch} 보기</WorkspaceLink>}
       <button className="button-quiet" aria-label="알림 닫기" onClick={clear}><X size={15}/></button></div>}
     {stale && <div className="std-note is-warn">팀원이 원천 매핑 현황을 변경했습니다. <button className="text-button" disabled={locked} onClick={reload}>최신 값 불러오기</button></div>}
@@ -312,11 +314,11 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
         <button className="button-secondary" disabled={locked || page+1>=pages} onClick={()=>setPage(page+1)}>다음</button>
       </div>
     </section>}
-    {active && id && showJobs && <DraftList design={id} close={()=>setShowJobs(false)}/>}
+    {active && id && showJobs && <DraftList design={id} onNavigate={onNavigate} close={()=>setShowJobs(false)}/>}
     {active && id && preview && <RecommendationDialog design={id} catalog={catalog} scope={preview} stale={stale}
       close={()=>setPreview(undefined)} saved={job=>{
-        setPreview(undefined); setBulk(undefined);
-        setMessage('대량 추천 초안 #'+job.id+'에 '+job.target.toLocaleString()+'행을 저장했습니다. 상단 대량 추천 초안에서 확인하세요.');
+        setPreview(undefined); setBulk(undefined); setSavedJob(job.id);
+        setMessage('대량 추천 초안 #'+job.id+'에 '+job.target.toLocaleString()+'행을 저장했습니다.');
       }}/>}
     {active && ask?.kind==='request' && sheet && <TermReview rows={ready}
       filtered={ask.scope==='filtered' ? {id:sheet.id,revision:sheet.revision,filter,count:counts.request} : undefined}

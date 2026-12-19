@@ -9,6 +9,7 @@ import type { Work } from './designs';
 import { useModelConfigured, setupHint } from './ai';
 import RegistrationAgent, { useRegistrationAgent } from './RegistrationAgent';
 import ContextDialog from './ContextDialog';
+import RecommendationBoard, { RecentJobs } from './RecommendationBoard';
 import TermReview from './TermReview';
 import DocumentReader from './DocumentReader';
 import type { SourceTarget } from './governance';
@@ -86,7 +87,12 @@ function EditDialog({row, candidate, close, save}: {row: WorkRow; candidate?: Ca
 }
 
 /** 원천 매핑 현황에서 넘긴 행(100행까지)에 AI 추천 용어·비표준 용어를 받아 고르고 신청한다. */
-export default function StandardsRegister({active, work, onNavigate}: Props) {
+export default function StandardsRegister({bulk,...props}: Props & {bulk?:number}) {
+  if (bulk) return props.active ? <RecommendationBoard key={bulk} id={bulk} onNavigate={props.onNavigate}/> : null;
+  return <Registration {...props}/>;
+}
+
+function Registration({active, work, onNavigate}: Props) {
   const [view, setView] = useState<WorkView>();
   const [recent, setRecent] = useState<Work[]>();
   const configured = useModelConfigured(active);
@@ -161,6 +167,7 @@ export default function StandardsRegister({active, work, onNavigate}: Props) {
       <p>{configured ? '생성 모델 설정됨 · 작업을 열고 AI 추천을 누르면 실행합니다.' : setupHint}
         {!configured && !practice && <a className="text-button" href="/?view=models&tab=chat" target="_blank" rel="noreferrer">모델 연결</a>}</p>
       <WorkspaceLink className="button-secondary" to={{page: 'mapping'}} onNavigate={onNavigate}><ArrowLeft size={15}/>원천 매핑 현황</WorkspaceLink></div>
+    {active && <RecentJobs onNavigate={onNavigate}/>}
     {!!recent?.length && <section className="design-recent" aria-label="최근 용어 등록 신청"><strong>최근 신청 작업</strong>
       {recent.slice(0, 6).map(item => <WorkspaceLink key={item.id} to={{page: 'register', work: item.id}} onNavigate={onNavigate}>
         <b>#{item.id}{item.origin && ' · ' + item.origin}{item.author && ' · ' + item.author}</b><span>{item.count.toLocaleString()}행 · {savedAt(item.created).slice(5)}</span></WorkspaceLink>)}

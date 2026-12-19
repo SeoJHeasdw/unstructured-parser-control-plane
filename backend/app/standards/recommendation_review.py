@@ -11,19 +11,23 @@ from app.standards.workflow import encode, now
 
 FIELDS = ("name", "abbr", "domain", "definition", "english", "words")
 CHANGED = "추천 판 또는 적용한 원천이 바뀌었습니다. 행 상세를 다시 확인하세요."
-REVIEWED = """SELECT f.line,f.group_id,f.state,f.payload AS frozen,s.generation,s.result,
+_ROWS = """SELECT f.line,f.group_id,f.state,f.payload AS frozen,s.generation,s.result,
                      c.candidate_revision,c.origin,c.number,c.applied_version,c.applied_digest,c.batch,
                      d.version,d.state AS live_state,d.payload AS live
               FROM recommend_rows f JOIN recommend_jobs j ON j.id=f.job
-              LEFT JOIN recommend_steps s ON s.id=(SELECT id FROM recommend_steps
-                  WHERE job=f.job AND group_id=f.group_id AND line=f.line AND stage='review'
-                  AND status='done' ORDER BY generation DESC LIMIT 1)
               LEFT JOIN recommend_choices c ON c.job=f.job AND c.line=f.line
+              LEFT JOIN recommend_steps s ON s.job=f.job AND s.group_id=f.group_id AND s.line=f.line
+                  AND s.stage='review' AND s.status='done' AND s.generation=({generation})
               LEFT JOIN design_rows d ON d.design=j.design AND d.line=f.line WHERE f.job=?"""
 
 
-def validated(db, job, record, revision):
-    if not record or record["state"] != "completed" or not record["result"] or record["batch"]:
+LATEST = "SELECT max(generation) FROM recommend_steps WHERE job=f.job AND group_id=f.group_id AND line=f.line"
+ACCEPTED = _ROWS.format(generation=f"coalesce(c.generation,({LATEST}))")
+REVIEWED = _ROWS.format(generation=LATEST)
+
+
+def validated(db, job, record, revision, *, applied=False):
+    if (not record or (not applied and record["state"] != "completed") or not record["result"] or record["batch"]):
         raise HTTPException(409, CHANGED)
     proposal = json.loads(record["result"])
     if jobs.candidate_revision(job, record["line"], record["generation"], proposal) != revision:
@@ -44,12 +48,12 @@ def entry(record, row, candidate, revision, kind, number):
 
 def collect(db, job):
     entries, missing = [], []
-    for record in db.execute(REVIEWED + " ORDER BY f.line", (job,)):
+    for record in db.execute(ACCEPTED + " ORDER BY f.line", (job,)):
         if record["batch"]:
             continue
         line = record["line"]
         row = json.loads(record["frozen"])
-        if record["state"] != "completed" or not record["result"]:
+        if (not record["applied_version"] and record["state"] != "completed") or not record["result"]:
             missing.append({"line": line, "state": record["state"]})
             continue
         proposal = json.loads(record["result"])
@@ -270,16 +274,17 @@ def submit(store, job, body, address):
         info = designs.metadata(db, item["design"])
         if {stamp[1] for stamp in stamps} != {drafts._stamp(db, info["id"])[1]}:
             raise HTTPException(409, CHANGED)
-        records = db.execute(REVIEWED + " AND f.line IN (SELECT value FROM json_each(?)) ORDER BY f.line",
+        records = db.execute(ACCEPTED + " AND f.line IN (SELECT value FROM json_each(?)) ORDER BY f.line",
                              (job, encode(body.lines))).fetchall()
         if len(records) != len(body.lines):
             raise HTTPException(409, CHANGED)
         rows = []
         for record in records:
-            if (record["live_state"] != "reviewed" or record["version"] != body.versions[record["line"]]
+            if (record["state"] in ("running", "queued", "unknown_delivery", "stale")
+                    or record["live_state"] != "reviewed" or record["version"] != body.versions[record["line"]]
                     or record["applied_version"] != record["version"]):
                 raise HTTPException(409, CHANGED)
-            validated(db, job, record, record["candidate_revision"])
+            validated(db, job, record, record["candidate_revision"], applied=True)
             live = json.loads(record["live"])
             if record["applied_digest"] != drafts.digest(live):
                 raise HTTPException(409, CHANGED)

@@ -109,8 +109,10 @@ backend/app/standards/pdf_text.py
 backend/app/standards/practice.py
 backend/app/standards/practice_sources.py
 backend/app/standards/reader.py
+backend/app/standards/recommendation_board.py
 backend/app/standards/recommendation_context.py
 backend/app/standards/recommendation_jobs.py
+backend/app/standards/recommendation_metrics.py
 backend/app/standards/recommendation_review.py
 backend/app/standards/recommendation_runner.py
 backend/app/standards/recommendations.py
@@ -157,6 +159,7 @@ backend/app/xlsx_table_styles.py
 backend/app/xlsx_tables.py
 backend/app/xlsx_view.py
 backend/tests/__init__.py
+backend/tests/benchmark_recommendations.py
 backend/tests/conftest.py
 backend/tests/edge_case_files.py
 backend/tests/fake_ocr.py
@@ -210,6 +213,7 @@ backend/tests/test_qc_ledger.py
 backend/tests/test_qc_overview_scope.py
 backend/tests/test_qc_upgrade.py
 backend/tests/test_recommendation_context.py
+backend/tests/test_recommendation_messages.py
 backend/tests/test_recommendation_review.py
 backend/tests/test_recommendation_runner.py
 backend/tests/test_recommendations.py
@@ -295,6 +299,7 @@ frontend/src/__tests__/model-workspace.test.tsx
 frontend/src/__tests__/office-source.test.tsx
 frontend/src/__tests__/parse-settings.test.tsx
 frontend/src/__tests__/qc-ledger.test.tsx
+frontend/src/__tests__/recommendation-board.test.tsx
 frontend/src/__tests__/review-desk.test.tsx
 frontend/src/__tests__/search-pipeline.test.tsx
 frontend/src/__tests__/search.test.tsx
@@ -413,7 +418,10 @@ frontend/src/standards/FolderMap.tsx
 frontend/src/standards/ImpactPreview.tsx
 frontend/src/standards/LibraryTree.tsx
 frontend/src/standards/QuickName.tsx
+frontend/src/standards/RecommendationAgent.tsx
+frontend/src/standards/RecommendationBoard.tsx
 frontend/src/standards/RecommendationDialog.tsx
+frontend/src/standards/RecommendationReview.tsx
 frontend/src/standards/RecordActions.tsx
 frontend/src/standards/RegistrationAgent.tsx
 frontend/src/standards/RelationDetails.tsx
@@ -448,6 +456,7 @@ frontend/src/standards/formats.ts
 frontend/src/standards/governance.ts
 frontend/src/standards/main.tsx
 frontend/src/standards/reader.css
+frontend/src/standards/recommendation.css
 frontend/src/standards/recommendations.ts
 frontend/src/standards/register.ts
 frontend/src/standards/relations.css

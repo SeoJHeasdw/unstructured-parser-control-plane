@@ -162,7 +162,7 @@ export default function App() {
   }
   function openRoute(next: WorkspaceRoute) {
     setMobileMenu(false); setFinderOpen(false);
-    if (active === 'mapping' && next.page === 'register' && !next.work && mapping.current?.offerSelection()) return;
+    if (active === 'mapping' && next.page === 'register' && !next.work && !next.bulk && mapping.current?.offerSelection()) return;
     focusContent.current = active !== 'evidence' || next.page !== 'evidence';
     go(next);
   }
@@ -248,7 +248,7 @@ export default function App() {
         {active === 'changes' && <Suspense fallback={<p role="status">검토 내역을 불러오는 중입니다.</p>}><StandardsReview history onNavigate={openRoute}/></Suspense>}
         {keep('evidence', <StandardsEvidence route={route} active={active === 'evidence'} onNavigate={openRoute}/>)}
         {keep('mapping', <StandardsMapping ref={mapping} active={active === 'mapping'} onNavigate={openRoute}/>)}
-        {keep('register', <StandardsRegister active={active === 'register'} work={route.work} onNavigate={openRoute}/>)}
+        {keep('register', <StandardsRegister active={active === 'register'} work={route.work} bulk={route.bulk} onNavigate={openRoute}/>)}
         {keep('naming', <StandardsNaming active={active === 'naming'} onNavigate={openRoute}/>)}
         {keep('dictionary', <StandardsDictionary active={active === 'dictionary'} onNavigate={openRoute}/>)}
         {keep('termcheck', <StandardsTerms active={active === 'termcheck'} onNavigate={openRoute}/>)}

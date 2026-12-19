@@ -64,7 +64,7 @@ export type TermResult = Shape & {
 export type TermRequest = PasteRequest & { max_length?: number };
 
 export class RequestError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  constructor(message: string, readonly status: number, readonly detail?: unknown) { super(message); }
 }
 
 export async function send<T>(url: string, init?: RequestInit): Promise<T> {
@@ -73,7 +73,8 @@ export async function send<T>(url: string, init?: RequestInit): Promise<T> {
   const body = await response.json().catch(() => null) as (T & { detail?: unknown }) | null;
   if (!response.ok) {
     const detail = body?.detail;
-    throw new RequestError(typeof detail === 'string' ? detail : Array.isArray(detail) ? '입력 값을 확인해 주세요.' : `HTTP ${response.status}`, response.status);
+    const problem = detail && typeof detail === 'object' && 'message' in detail ? String(detail.message) : '';
+    throw new RequestError(typeof detail === 'string' ? detail : Array.isArray(detail) ? '입력 값을 확인해 주세요.' : problem || `HTTP ${response.status}`, response.status, detail);
   }
   if (body === null) throw new Error('응답 형식을 확인할 수 없습니다.');
   return body;

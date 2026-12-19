@@ -4,13 +4,15 @@ import { Modal } from '../ui';
 import { load, pageSize } from './designs';
 import type { Filter, Row } from './designs';
 
-type Props = {
-  rows: Row[]; filtered?: {id: number; revision: number; filter: Filter; count: number};
+type ReviewRow = Pick<Row,'line'|'system'|'schema'|'table'|'column'|'name'|'english'|'abbr'|'domain'|'definition'|'basis'|'citation'>;
+type Props<T extends ReviewRow> = {
+  checks?: React.ReactNode; selectionChanged?: () => void;
+  rows: T[]; filtered?: {id: number; revision: number; filter: Filter; count: number};
   by: string; setBy: (value: string) => void; note: string; setNote: (value: string) => void;
-  busy: boolean; blocked?: boolean; error: string; close: () => void; confirm: (rows: Row[]) => void;
+  busy: boolean; blocked?: boolean; error: string; close: () => void; confirm: (rows: T[]) => void;
 };
 
-export default function TermReview({rows, filtered, by, setBy, note, setNote, busy, blocked, error, close, confirm}: Props) {
+export default function TermReview<T extends ReviewRow>({checks, selectionChanged, rows, filtered, by, setBy, note, setNote, busy, blocked, error, close, confirm}: Props<T>) {
   const [page, setPage] = useState(0);
   const [preview, setPreview] = useState<Row[]>();
   const [failure, setFailure] = useState('');
@@ -42,8 +44,8 @@ export default function TermReview({rows, filtered, by, setBy, note, setNote, bu
       <thead><tr>{!filtered && <th>포함</th>}<th>원천 컬럼</th><th>용어 · 영문명</th><th>영문 약어</th><th>도메인</th><th>용어 설명 · 근거</th></tr></thead>
       <tbody>{shown.map(row => <tr key={row.line} className={excluded.includes(row.line) ? 'is-excluded' : ''}>
         {!filtered && <td><input type="checkbox" aria-label={row.line + '행 신청 포함'} checked={!excluded.includes(row.line)} disabled={busy}
-          onChange={e => setExcluded(e.target.checked ? excluded.filter(n => n !== row.line) : [...excluded,row.line])}/></td>}
-        <td><code>{row.column}</code><small>{[row.system,row.schema,row.table].filter(Boolean).join('.')}</small></td>
+          onChange={e => {selectionChanged?.(); setExcluded(e.target.checked ? excluded.filter(n => n !== row.line) : [...excluded,row.line]);}}/></td>}
+        <td>{checks !== undefined && row.line+"행 "}<code>{row.column}</code><small>{[row.system,row.schema,row.table].filter(Boolean).join('.')}</small></td>
         <td><b>{row.name}</b><small>{row.english}</small></td><td><code>{row.abbr}</code></td><td>{row.domain || '—'}</td>
         <td>{row.definition || '—'}<small>{row.basis}{row.citation && ' · ' + row.citation}</small></td>
       </tr>)}</tbody>
@@ -53,9 +55,10 @@ export default function TermReview({rows, filtered, by, setBy, note, setNote, bu
       {page+1} / {pages}쪽
       <button className="button-secondary" disabled={busy || !preview || page+1 >= pages} onClick={() => move(page+1)}>다음</button>
       <span>일부만 신청하려면 돌아가서 행을 선택하세요.</span></div>}
+    {checks}
     <div className="gov-form term-review-fields">
-      <label>요청자<input maxLength={40} value={by} onChange={e => setBy(e.target.value)}/></label>
-      <label>신청 사유<input maxLength={120} value={note} onChange={e => setNote(e.target.value)}/></label>
+      <label>요청자<input disabled={busy} maxLength={40} value={by} onChange={e => setBy(e.target.value)}/></label>
+      <label>신청 사유<input disabled={busy} maxLength={120} value={note} onChange={e => setNote(e.target.value)}/></label>
       {(failure || error) && <p className="std-error wide" role="alert">{failure || error}</p>}
     </div>
   </Modal>;

@@ -1,11 +1,12 @@
 """대량 추천의 실행 명령, 판 검사와 진행 기록."""
 import json
+from datetime import datetime, timezone
 from time import time
 
 from fastapi import HTTPException
 
 from app.standards import recommendations as drafts
-from app.standards.workflow import encode, now
+from app.standards.workflow import encode
 
 
 def get(db, job):
@@ -19,7 +20,7 @@ def event(db, job, kind, step=None, reason=""):
     step = step or {}
     db.execute("""INSERT INTO recommend_events SELECT ?,coalesce(max(seq),0)+1,?,?,?,?,?,?
                   FROM recommend_events WHERE job=?""",
-               (job, now(), kind, step.get("group_id"), step.get("line"), step.get("stage"), reason, job))
+               (job, datetime.now(timezone.utc).isoformat(timespec="milliseconds"), kind, step.get("group_id"), step.get("line"), step.get("stage"), reason, job))
 
 
 def transition(db, job, status, reason=""):
@@ -75,34 +76,38 @@ def check_inputs(store, item, model, group=None, line=None, *, lines=None):
             frozen["model"] = model
         if current != frozen:
             raise HTTPException(409, drafts.STALE)
-        sql = """SELECT f.payload,f.input_digest,d.version,d.state,d.payload AS live,
-                        c.applied_version,c.applied_digest,c.batch
-                 FROM recommend_rows f LEFT JOIN design_rows d ON d.design=? AND d.line=f.line
-                 LEFT JOIN recommend_choices c ON c.job=f.job AND c.line=f.line
-                 WHERE f.job=?"""
-        args = [item["design"], item["id"]]
-        if group:
-            sql += " AND f.group_id=?"
-            args.append(group)
-        if line:
-            sql += " AND f.line=?"
-            args.append(line)
-        if lines is not None:
-            sql += " AND f.line IN (SELECT value FROM json_each(?))"
-            args.append(encode(lines))
-        for record in db.execute(sql, args):
-            row = json.loads(record["payload"])
-            data = json.loads(record["live"] or "{}")
-            if record["applied_version"] is not None:
-                if (not record["batch"] and (record["applied_version"] != record["version"]
-                        or record["applied_digest"] != drafts.digest(data))):
-                    raise HTTPException(409, drafts.STALE)
-                continue
-            if (row["version"] != record["version"] or row["state"] != record["state"]
-                    or drafts.digest(row) != record["input_digest"]
-                    or any(data.get(k, [] if k == "candidates" else "") != row[k] for k in drafts.INPUT_FIELDS)):
-                raise HTTPException(409, drafts.STALE)
+        check_rows(db, item, group, line, lines)
         return stamp
+
+
+def check_rows(db, item, group, line, lines=None):
+    sql = """SELECT f.payload,f.input_digest,d.version,d.state,d.payload AS live,
+                    c.applied_version,c.applied_digest,c.batch
+             FROM recommend_rows f LEFT JOIN design_rows d ON d.design=? AND d.line=f.line
+             LEFT JOIN recommend_choices c ON c.job=f.job AND c.line=f.line
+             WHERE f.job=?"""
+    args = [item["design"], item["id"]]
+    if group:
+        sql += " AND f.group_id=?"
+        args.append(group)
+    if line:
+        sql += " AND f.line=?"
+        args.append(line)
+    if lines is not None:
+        sql += " AND f.line IN (SELECT value FROM json_each(?))"
+        args.append(encode(lines))
+    for record in db.execute(sql, args):
+        row = json.loads(record["payload"])
+        data = json.loads(record["live"] or "{}")
+        if record["applied_version"] is not None:
+            if (not record["batch"] and (record["applied_version"] != record["version"]
+                    or record["applied_digest"] != drafts.digest(data))):
+                raise HTTPException(409, drafts.STALE)
+            continue
+        if (row["version"] != record["version"] or row["state"] != record["state"]
+                or drafts.digest(row) != record["input_digest"]
+                or any(data.get(k, [] if k == "candidates" else "") != row[k] for k in drafts.INPUT_FIELDS)):
+            raise HTTPException(409, drafts.STALE)
 
 
 def usage(db, job):
@@ -126,7 +131,15 @@ def summary(store, job):
         used = usage(db, job)
         budget = json.loads(item["budget"])
         seq = db.execute("SELECT max(seq) FROM recommend_events WHERE job=?", (job,)).fetchone()[0]
-        return {**drafts._job(item), "group_scopes": groups_for(db, job), "prompt": json.loads(item["scope"])["prompt"], "budget": budget,
+        retryable = [dict(r) for r in db.execute("""SELECT s.group_id,s.line,s.stage,s.status,s.reason,c.conflict
+            FROM recommend_steps s LEFT JOIN recommend_conflict_reviews c ON c.step=s.id
+            WHERE s.job=? AND (s.status='unknown_delivery' OR
+              (s.status IN ('failed','needs_review') AND s.stage!='reconcile'))
+            AND NOT EXISTS (SELECT 1 FROM recommend_steps newer WHERE newer.job=s.job AND newer.group_id=s.group_id
+              AND newer.line=s.line AND newer.generation>s.generation AND s.line>0) ORDER BY s.id""", (job,))]
+        progress = [dict(r) for r in db.execute("""SELECT group_id,count(*) AS total,sum(state='completed') AS done
+            FROM recommend_rows WHERE job=? GROUP BY group_id ORDER BY group_id""", (job,))]
+        return {"retryable": retryable, "progress": progress, **drafts._job(item), "group_scopes": groups_for(db, job), "prompt": json.loads(item["scope"])["prompt"], "budget": budget,
                 "usage": used, "remaining": {k: max(0, v-used[k]) for k, v in budget.items()},
                 "applied": choices[0], "submitted": choices[1], "counts": counts, "last_seq": seq or 0, "reason": run[0] if run else ""}
 
@@ -157,6 +170,8 @@ def detail(store, job, line):
                 data = json.loads(live[0])
                 selected = {k: data.get(k) for k in ("name", "abbr", "english", "domain", "definition", "words",
                                                    "origins", "basis", "target", "citation")}
+        instructions = dict(db.execute("SELECT generation,instruction FROM recommend_instructions WHERE job=? AND line=?",
+                                       (job, line)))
         rows = db.execute("""SELECT stage,generation,status,reason,result FROM recommend_steps
                              WHERE job=? AND line=? ORDER BY id""", (job, line))
         steps = [{**dict(r), "result": json.loads(r["result"] or "null")} for r in rows]
@@ -166,12 +181,13 @@ def detail(store, job, line):
     except (HTTPException, OSError):
         stale = True
     last = steps[-1] if steps else None
+    current = [s for s in steps if s["generation"] == last["generation"]] if last else []
     revision = None
     if not stale and last and last["stage"] == "review" and last["status"] == "done":
         revision = candidate_revision(job, line, last["generation"], last["result"])
-    return {"candidate_revision": revision, "choice": dict(choice) if choice else None, "selected": selected,
+    return {"instructions": instructions, "candidate_revision": revision, "choice": dict(choice) if choice else None, "selected": selected,
             "input": json.loads(row["payload"]), "state": "stale" if stale else row["state"], "steps": steps,
-            "proposal": None if stale or not steps else next((s["result"] for s in reversed(steps) if s["result"]), None)}
+            "proposal": None if stale or not steps else next((s["result"] for s in reversed(current) if s["result"]), None)}
 
 
 def checked_proposal(store, job, line):
@@ -220,6 +236,9 @@ def retry(db, job, body):
             raise HTTPException(409, "충돌 검토 대상과 중복 전송 가능성을 확인하세요.")
         return
     target = db.execute("""SELECT * FROM recommend_steps WHERE job=? AND group_id=? AND line=? AND stage=?
+                           AND generation=(SELECT max(generation) FROM recommend_steps newer WHERE newer.job=recommend_steps.job
+                               AND newer.group_id=recommend_steps.group_id AND newer.line=recommend_steps.line
+                               AND newer.stage!='reconcile')
                            AND status IN ('unknown_delivery','failed','needs_review')""",
                         (job, body.group_id, body.line, body.stage)).fetchone()
     if not target or (target["status"] == "unknown_delivery" and not body.confirm_delivery_risk):

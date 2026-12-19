@@ -14,6 +14,7 @@ from app.standards.workflow import encode
 
 NEXT = {"standard": "nonstandard", "nonstandard": "review"}
 LEASE = 600
+SLOTS = 2
 
 
 def recover(db, expired=False):
@@ -101,13 +102,25 @@ class Transfer:
             return jobs.check_inputs(self.store, self.item, self.step["model"])
         return jobs.check_inputs(self.store, self.item, self.step["model"], self.step["group_id"], self.step["line"])
 
+    def unchanged(self, db, stamp):
+        current = drafts._stamp(db, self.item["design"])
+        if current == stamp:
+            return True
+        if not stamp or stamp[1] != current[1] or self.step["stage"] == "reconcile":
+            return False
+        try:
+            jobs.check_rows(db, self.item, self.step["group_id"], self.step["line"])
+        except HTTPException:
+            return False
+        return True
+
     def reserve(self, size):
         self.blocked = "stale"
         stamp = self.validate()
         job = self.step["job"]
         with self.store.session(write=True) as db:
             current = jobs.get(db, job)
-            if stamp != drafts._stamp(db, current["design"]):
+            if not self.unchanged(db, stamp):
                 raise HTTPException(409, drafts.STALE)
             if current["status"] != "running" or not owned(db, self.step) or self.runner.stopping.is_set():
                 self.blocked = "paused"
@@ -143,8 +156,13 @@ def execute(store, step, chat):
         return registration_agent.group_plan(context, chat)
     with store.session() as db:
         previous = {r[0]: json.loads(r[1]) for r in db.execute("""SELECT stage,result FROM recommend_steps
-                     WHERE job=? AND group_id=? AND line IN (0,?) AND status IN ('done','no_evidence')""",
-                                                              (job, group, line))}
+                     WHERE job=? AND group_id=? AND ((line=0 AND stage='plan') OR (line=? AND generation=?))
+                     AND status IN ('done','no_evidence')""",
+                                                              (job, group, line, step["generation"]))}
+        if step["generation"] > 1:
+            instruction = db.execute("""SELECT instruction FROM recommend_instructions
+                WHERE job=? AND line=? AND generation=?""", (job, line, step["generation"])).fetchone()[0]
+            context.prompt = instruction + "\n" + context.prompt
     return recommendation_context.suggest(context, stage, line, previous, chat)
 
 
@@ -160,8 +178,8 @@ def advance(db, step, result, state, reason, wait):
                        (job, step["group_id"]))
         elif stage in NEXT:
             mark(db, step, "queued")
-            db.execute("INSERT INTO recommend_steps(job,group_id,line,stage) VALUES(?,?,?,?)",
-                       (job, step["group_id"], step["line"], NEXT[stage]))
+            db.execute("INSERT INTO recommend_steps(job,group_id,line,stage,generation) VALUES(?,?,?,?,?)",
+                       (job, step["group_id"], step["line"], NEXT[stage], step["generation"]))
         else:
             mark(db, step, "completed")
     else:
@@ -219,7 +237,7 @@ def perform(runner, step):
             db.execute("""UPDATE recommend_steps SET status='stale',reason='documents'
                           WHERE job=? AND group_id=? AND status='queued'""", (job, step["group_id"]))
             db.execute("UPDATE recommend_rows SET state='stale' WHERE job=? AND group_id=?", (job, step["group_id"]))
-        elif stamp != drafts._stamp(db, item["design"]) or transfer.blocked == "stale":
+        elif not transfer.unchanged(db, stamp) or transfer.blocked == "stale":
             result, state, reason = None, "stale", "inputs"
         elif transfer.blocked:
             state, reason = "queued", transfer.blocked
@@ -248,7 +266,7 @@ class Runner:
         if self.store.database.exists():
             with self.store.session(write=True) as db:
                 recover(db)
-        for _ in range(2):
+        for _ in range(SLOTS):
             thread = Thread(target=self.work, name="standards-recommend", daemon=True)
             self.threads.append(thread)
             thread.start()

@@ -329,6 +329,7 @@ it('대량 선택은 여러 페이지에서 누적하고 필터 전체 전환과
   await user.click(await screen.findByRole('button',{name:'243행 초안 저장'}));
   expect(saved).toEqual([{...previews[2],documents:[],prompt:'확인 지시',scope_digest:'digest',request_key:expect.any(String)}]);
   await screen.findByText(/초안 #17에 243행을 저장/);
+  expect(screen.getByRole('link',{name:'작업표 열기'}).getAttribute('href')).toContain('view=register&bulk=17');
   await user.click(screen.getByRole('button',{name:'대량 추천 초안'}));
   await user.click(await screen.findByRole('button',{name:/초안 #17/}));
   await screen.findByText('첫 컬럼');

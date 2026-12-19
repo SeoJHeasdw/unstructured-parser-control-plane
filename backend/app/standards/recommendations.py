@@ -251,6 +251,8 @@ def _stamp(db, design):
 
 def create(store, design, body, connection):
     request = body.model_dump()
+    if not request["author"]:
+        request.pop("author")
     if not request["group_documents"]:
         request.pop("group_documents")
     signature = digest([design, request])
@@ -265,6 +267,7 @@ def create(store, design, body, connection):
         raise HTTPException(422, "추천 대상이 없습니다. 제외 행과 기존 매핑 유지 조건을 확인하세요.")
     if requires_choice:
         raise HTTPException(422, "연결 문서가 60개를 넘습니다. 사용할 문서를 직접 골라 주세요.")
+    summary["author"] = body.author.strip()
     frozen = [(r["line"], r["group_id"], r["version"], digest(r), encode(r)) for r in rows]
     if versions["model"] != connection():
         raise HTTPException(409, STALE)

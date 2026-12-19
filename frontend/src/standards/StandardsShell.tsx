@@ -33,7 +33,7 @@ export default function StandardsShell() {
   function go(route: WorkspaceRoute) {
     const page = VIEWS.find(item => item === route.page);
     if (!page) return;
-    if (view === 'mapping' && page === 'register' && !route.work && mapping.current?.offerSelection()) return;
+    if (view === 'mapping' && page === 'register' && !route.work && !route.bulk && mapping.current?.offerSelection()) return;
     navigate(route);
   }
   function link(event: MouseEvent<HTMLAnchorElement>, page: View) {
@@ -71,7 +71,7 @@ export default function StandardsShell() {
         {view === 'changes' && <StandardsReview history onNavigate={go} />}
         {visited.includes('evidence') && <div hidden={view !== 'evidence'}><StandardsEvidence route={route} active={view === 'evidence'} onNavigate={go} /></div>}
         {visited.includes('mapping') && <div hidden={view !== 'mapping'}><StandardsMapping ref={mapping} active={view === 'mapping'} onNavigate={go} /></div>}
-        {visited.includes('register') && <div hidden={view !== 'register'}><StandardsRegister active={view === 'register'} work={route.work} onNavigate={go} /></div>}
+        {visited.includes('register') && <div hidden={view !== 'register'}><StandardsRegister active={view === 'register'} work={route.work} bulk={route.bulk} onNavigate={go} /></div>}
         {visited.includes('dictionary') && <div hidden={view !== 'dictionary'}><StandardsDictionary active={view === 'dictionary'} onNavigate={go} /></div>}
         {visited.includes('termcheck') && <div hidden={view !== 'termcheck'}><StandardsTerms active={view === 'termcheck'} onNavigate={go} /></div>}
         {visited.includes('naming') && <div hidden={view !== 'naming'}><StandardsNaming active={view === 'naming'} onNavigate={go} /></div>}

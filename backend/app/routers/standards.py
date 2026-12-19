@@ -12,7 +12,8 @@ from pydantic import BaseModel, Field as Body, PositiveInt
 
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
 from app.standards import practice, relations, designs, column_filters, usage, register, registration_agent, similar, rules
-from app.standards import recommendation_jobs, recommendation_review, recommendations, registration_metrics
+from app.standards import recommendation_board, recommendation_jobs, recommendation_metrics, recommendation_review
+from app.standards import recommendations, registration_metrics
 from app.standards.dictionary import ISSUES, KINDS, build_words, comparable, is_deleted, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
@@ -900,6 +901,7 @@ class RecommendationScope(BaseModel, extra="forbid"):
 
 
 class RecommendationDraft(RecommendationScope):
+    author: str = Body("", max_length=40)
     scope_digest: str = Body(pattern="^[0-9a-f]{64}$")
     request_key: str = Body(min_length=1, max_length=128, pattern=r"\S")
     budget: dict[Literal["attempts", "request_bytes", "seconds"], PositiveInt] = Body(default_factory=dict)
@@ -1002,6 +1004,37 @@ def recommendation_choose(request: Request, job: int, line: int, body: Candidate
 @router.post("/recommendations/{job}/submit")
 def recommendation_submit(request: Request, job: int, body: RecommendationSubmit):
     return recommendation_review.submit(_store(request), job, body, request.client.host if request.client else "")
+
+
+class RecommendationMessage(BaseModel, extra="forbid"):
+    message: str = Body(min_length=1, max_length=2000)
+    lines: list[PositiveInt] = Body(default_factory=list)
+
+
+class RecommendationAgain(RecommendationCommand, RecommendationMessage):
+    lines: list[PositiveInt] = Body(min_length=1)
+    scope_digest: str = Body(pattern="^[0-9a-f]{64}$")
+
+
+@router.get("/recommendations/{job}/metrics")
+def recommendation_metrics_view(request: Request, job: int):
+    return recommendation_metrics.measure(_store(request), job)
+
+
+@router.get("/recommendations/{job}/board")
+def recommendation_board_page(request: Request, job: int, offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100),
+                              filter: Literal["all", "completed", "unsupported", "duplicate", "stale", "failed", "applied"] = "all"):
+    return recommendation_board.board(_store(request), job, filter, offset, limit)
+
+
+@router.post("/recommendations/{job}/messages")
+def recommendation_message(request: Request, job: int, body: RecommendationMessage):
+    return recommendation_board.message(_store(request), job, body)
+
+
+@router.post("/recommendations/{job}/resuggest", status_code=202)
+def recommendation_again(request: Request, job: int, body: RecommendationAgain):
+    return recommendation_board.resuggest(_runner(request), job, body)
 
 
 @router.post("/recommendations/{job}/{action}", status_code=202)

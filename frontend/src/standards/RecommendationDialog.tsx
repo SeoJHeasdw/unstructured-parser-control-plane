@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Modal } from '../ui';
+import { WorkspaceLink } from '../WorkspaceLink';
+import type { WorkspaceRoute } from '../navigation';
 import { RequestError } from './api';
 import { ContextFields } from './ContextDialog';
 import * as api from './recommendations';
@@ -31,6 +33,7 @@ export function RecommendationDialog({design,scope,catalog,stale,close,saved}:Pr
   const [links,setLinks] = useState<api.Preview['linked_documents']>([]);
   const [error,setError] = useState('');
   const [busy,setBusy] = useState<'preview'|'saving'>();
+  const [author,setAuthor] = useState('');
   const [key,setKey] = useState('');
   const [check,setCheck] = useState<api.Input>(input);
   const {reload} = catalog;
@@ -57,7 +60,7 @@ export function RecommendationDialog({design,scope,catalog,stale,close,saved}:Pr
   async function save() {
     if(!preview || !key || busy || stale || preview.requires_document_choice) return;
     setBusy('saving'); setError('');
-    try { saved(await api.create(design,input,preview.scope_digest,key)); }
+    try { saved(await api.create(design,input,preview.scope_digest,key,author.trim())); }
     catch(e) {
       setError((e as Error).message);
       if(e instanceof RequestError && e.status===409) {setPreview(undefined); catalog.reload();}
@@ -84,13 +87,14 @@ export function RecommendationDialog({design,scope,catalog,stale,close,saved}:Pr
         연결 문서가 {links.length}개여서 자동 선택하지 않았습니다. 사용할 문서를 60개 이내로 골라 주세요.{' '}
         <button className="text-button" onClick={()=>change({documents:[]})}>문서 없이 진행</button></p>}
       {input.documents?.length===0 && <p className="std-note is-warn">선택한 자료가 없어 원문 인용 후보를 만들 수 없습니다.</p>}
+      <label>작업 작성자 (선택) <input maxLength={40} value={author} onChange={e=>setAuthor(e.target.value)}/></label>
       <ContextFields catalog={catalog} links={links} picked={input.documents ?? []} setPicked={documents=>change({documents})}
         prompt={input.prompt} setPrompt={prompt=>change({prompt})} setError={setError}/>
     </fieldset>
   </Modal>;
 }
 
-export function DraftList({design,close}:{design:number;close:()=>void}) {
+export function DraftList({design,close,onNavigate}:{design:number;close:()=>void;onNavigate:(route:WorkspaceRoute)=>void}) {
   const [list,setList]=useState<api.Job[]>();
   const [detail,setDetail]=useState<Awaited<ReturnType<typeof api.view>>>();
   const [page,setPage]=useState<Awaited<ReturnType<typeof api.rows>>>();
@@ -110,17 +114,19 @@ export function DraftList({design,close}:{design:number;close:()=>void}) {
     } catch(e) {setError((e as Error).message);}
     finally {setBusy(false);}
   }
-  return <Modal open size="lg" title={detail?'대량 추천 초안 #'+detail.id:'대량 추천 초안'} onClose={close}
-    subtitle="저장한 원천과 작업 조건을 확인합니다. 아직 추천을 실행하지 않은 초안입니다."
+  return <Modal open size="lg" title={detail?'대량 추천 #'+detail.id:'최근 대량 추천'} onClose={close}
+    subtitle="저장 당시 원천과 작업 조건을 확인하고 용어 등록 신청에서 실행·검토합니다."
     footer={<div className="std-dialog-foot">
       {detail && page && <>
-        <button className="text-button" disabled={busy} onClick={()=>{setDetail(undefined);setError('');}}>초안 목록</button>
+        <button className="text-button" disabled={busy} onClick={()=>{setDetail(undefined);setError('');}}>최근 목록</button>
         <span className="std-spacer"/>
         <button className="button-secondary" disabled={busy || starts.length===1} onClick={()=>open(detail.id,starts.slice(0,-1))}>이전</button>
         <span>{starts.length} / {Math.ceil(detail.target/100)}</span>
         <button className="button-secondary" disabled={busy || starts.length*100>=detail.target}
           onClick={()=>open(detail.id,[...starts,page.rows[page.rows.length-1].line])}>다음</button>
       </>}
+      {detail && <WorkspaceLink className="button-primary" to={{page:'register',bulk:detail.id}}
+        onNavigate={route=>{close();onNavigate(route);}}>작업표 열기</WorkspaceLink>}
       <button className="button-quiet" onClick={close}>닫기</button>
     </div>}>
     {error && <p className="std-error" role="alert">{error}</p>}
@@ -134,7 +140,7 @@ export function DraftList({design,close}:{design:number;close:()=>void}) {
       </table></div>
     </div> : <div className="bulk-drafts">
       {list?.map(job=><button className="button-secondary" key={job.id} disabled={busy} onClick={()=>open(job.id,[0])}>
-        <strong>초안 #{job.id}</strong><span>{job.target.toLocaleString()}행 · {job.groups}묶음 · 문서 {job.documents.length}개</span>
+        <strong>{api.label(job.status || 'draft')} #{job.id} {job.author}</strong><span>{job.target.toLocaleString()}행 · {job.groups}묶음 · 문서 {job.documents.length}개</span>
         <span>{new Date(job.created).toLocaleString()}</span></button>)}
       {!error && (!list || !list.length) && <p>{list?'저장한 초안이 없습니다.':'목록을 읽는 중…'}</p>}
     </div>}
