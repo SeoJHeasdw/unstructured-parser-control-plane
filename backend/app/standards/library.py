@@ -108,7 +108,8 @@ def _read(rel: str, data: bytes):
 
 def _forget(db, sources):
     for source in sources:
-        for sql in ("DELETE FROM source_keys WHERE source=?", "DELETE FROM passages WHERE source=?",
+        for sql in ("DELETE FROM sheet_keys WHERE source=?", "DELETE FROM passage_indexes WHERE source=?",
+                    "DELETE FROM source_keys WHERE source=?", "DELETE FROM passages WHERE source=?",
                     "DELETE FROM source_links WHERE first=? OR second=?", "DELETE FROM source_assets WHERE source=?",
                     "DELETE FROM source_files WHERE source=?", "DELETE FROM sources WHERE id=?"):
             db.execute(sql, (source,) * sql.count("?"))
@@ -140,7 +141,7 @@ def _index(store, rel: str, data: bytes, mtime: float, parts, error: str) -> int
                        (source, rel, len(data), mtime, error))
         db.executemany("INSERT INTO passages(source,location,body) VALUES(?,?,?)",
                        ((source, loc, text) for loc, text in snippets))
-        index_keys(db, source)
+        index_keys(db, source, sheet=kind in ("xlsx", "xlsm", "csv", "tsv"))
     return source
 
 
@@ -170,12 +171,17 @@ def sync(store) -> None:
         found = scan(store)
         with store.session() as db:
             known = {r["path"]: (r["source"], r["bytes"], r["mtime"]) for r in db.execute("SELECT * FROM source_files")}
+            pending = {r[0] for r in db.execute("""SELECT source FROM source_files
+                        WHERE source NOT IN (SELECT source FROM passage_indexes)""")}
         gone = [source for path, (source, _, _) in known.items() if path not in found]
         if gone:
             with store.session(write=True) as db:
                 _forget(db, gone)
         for rel, (size, mtime) in found.items():
             if rel in known and known[rel][1:] == (size, mtime):
+                if known[rel][0] in pending:
+                    with store.session(write=True) as db:
+                        index_keys(db, known[rel][0], sheet=Path(rel).suffix.lower() in (".xlsx", ".xlsm", ".csv", ".tsv"))
                 continue
             try:
                 data = (store.library / rel).read_bytes()

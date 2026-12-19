@@ -74,7 +74,8 @@ def _draft(request: Request, body: dict) -> tuple[str, ModelConnection]:
             model = str(body.get("model") or (models[0] if models else "")).strip()
             stored = find_connection("embed", _store(request).environ())
         elif kind == "chat" and body.get("key") in CHAT_KEYS:
-            model = clean_patch({"model_id": body.get("model_id")}, embed=False)["model_id"]
+            patch = clean_patch(body, embed=False)
+            model = patch["model_id"]
             stored = next((c for c in _chat(request) if c.key == body["key"]), None)
         else:
             raise HTTPException(400, "확인할 연결 종류가 올바르지 않습니다.")
@@ -90,7 +91,8 @@ def _draft(request: Request, body: dict) -> tuple[str, ModelConnection]:
         key = stored.api_key if stored else ""
     if kind in ROLES:
         return kind, ProbeConnection(kind, "확인", url, key, model, patch["protocol"])
-    return kind, ModelConnection(str(body.get("key") or "embed"), "확인", url, key, model)
+    reasoning = patch.get("reasoning", stored.reasoning if stored else "auto") if kind == "chat" else "auto"
+    return kind, ModelConnection(str(body.get("key") or "embed"), "확인", url, key, model, reasoning=reasoning)
 
 
 def _ocr_draft(request: Request, body: dict) -> OcrConnection:

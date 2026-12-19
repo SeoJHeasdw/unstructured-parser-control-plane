@@ -6,7 +6,7 @@ import re
 from fastapi import HTTPException
 
 from app.standards import registration_metrics as metrics
-from app.standards import assist, designs, library, links, naming
+from app.standards import assist, designs, evidence, library, links, naming
 from app.standards.dictionary import TERM_ABBR, domain_label, name_key
 from app.standards.workflow import encode, now
 
@@ -149,6 +149,9 @@ def _context(db, documents, row, limit=8, queries=()):
     tokens = context_tokens(row, queries)
     if not documents or not tokens:
         return []
+    if db.execute("SELECT 1 FROM passage_indexes WHERE sheet=1 AND source IN (SELECT value FROM json_each(?))",
+                  (encode(documents),)).fetchone():
+        return evidence.ranked(db, documents, row, tokens, [])[:limit]
     scores = " + ".join("CASE WHEN instr(replace(lower(p.body),' ',''),?) THEN ? ELSE 0 END" for _ in tokens)
     params = [v for t in tokens for v in (t, min(len(t), 15))]
     marks = ",".join("?" * len(documents))
@@ -268,12 +271,13 @@ def inputs(store, row, hits, queries, instruction, *, additional="", finish=None
 
 def recommend(stage, chat, inputs, hits, proposal, errors, *, strict=False, legacy=False):
     finish, context, payload = inputs
+    sent = set()
     if stage == "standard":
         if not hits:
             errors[stage] = "고른 업무 자료에서 이 컬럼과 맞는 구간을 찾지 못했습니다."
             return
-        obj = metrics.ask(stage, chat, LEGACY_STANDARD if legacy else STANDARD, payload, legacy=legacy)
-        proposal[stage] = _verified(_terms(obj), hits, finish)
+        obj = metrics.ask(stage, chat, LEGACY_STANDARD if legacy else STANDARD, payload, legacy=legacy, sent=sent)
+        proposal[stage] = _verified(_terms(obj), [h for h in hits if h["id"] in sent], finish)
         if not proposal[stage]:
             errors[stage] = assist.UNSUPPORTED
     elif stage == "nonstandard":
@@ -282,7 +286,8 @@ def recommend(stage, chat, inputs, hits, proposal, errors, *, strict=False, lega
         if not proposal[stage]:
             errors[stage] = "모델이 추정할 단서를 찾지 못했습니다."
     elif stage == "review":
-        verdict = metrics.ask(stage, chat, REVIEW, {**payload, "후보": proposal}, legacy=legacy)
+        verdict = metrics.ask(stage, chat, REVIEW, {**payload, "후보": proposal}, legacy=legacy, sent=sent)
+        hits = [h for h in hits if h["id"] in sent]
         proposal["review"] = assist.string(verdict.get("note"), 600)
         if not proposal["review"]:
             errors[stage] = "검토 의견을 받지 못해 최초 후보를 유지했습니다."

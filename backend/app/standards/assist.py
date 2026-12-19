@@ -22,8 +22,14 @@ DOC_WINDOW = 8
 RELATION_WINDOW = 5
 
 
-class ThinkingOnly(Exception):
-    """모델이 출력 한도를 추론에 다 쓰고 답을 내지 않았다."""
+class IncompleteReply(HTTPException):
+    def __init__(self):
+        super().__init__(422, "모델 응답이 잘렸거나 요청하지 않은 도구 호출을 반환했습니다. 입력과 추론 설정을 확인하세요.")
+
+
+class ThinkingOnly(HTTPException):
+    def __init__(self):
+        super().__init__(502, "모델이 추론만 하고 답을 내지 않았습니다. 생성 모델의 추론 방식과 출력 한도를 확인하세요.")
 
 
 def ask(chat, task, payload, *, policy=POLICY):
@@ -31,8 +37,8 @@ def ask(chat, task, payload, *, policy=POLICY):
         raise HTTPException(409, "사전 PC의 설정에서 생성 모델을 연결해 주세요.")
     try:
         raw = chat(policy + task, json.dumps(payload, ensure_ascii=False))
-    except ThinkingOnly:
-        raise HTTPException(502, "모델이 추론만 하다 출력 한도에서 끊겨 답을 내지 않았습니다. 게이트웨이에서 이 모델의 추론을 끌 수 있는지 확인해 주세요.")
+    except (ThinkingOnly, IncompleteReply):
+        raise
     except Exception:
         raise HTTPException(502, "생성 모델에 연결하지 못했습니다. 사전 PC에서 모델 연결을 확인해 주세요.")
     try:

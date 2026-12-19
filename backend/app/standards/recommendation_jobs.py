@@ -5,7 +5,7 @@ from time import time
 
 from fastapi import HTTPException
 
-from app.standards import recommendations as drafts
+from app.standards import recommendations as drafts, registration_budget
 from app.standards.workflow import encode
 
 
@@ -54,6 +54,8 @@ def check_inputs(store, item, model, group=None, line=None, *, lines=None):
     frozen = json.loads(item["input_versions"])
     legacy = "agent" not in frozen
     scope = json.loads(item["scope"])
+    if "input_bytes" in scope and scope["input_bytes"] != registration_budget.input_bytes():
+        raise HTTPException(409, drafts.STALE)
     with store.session() as db:
         stamp = drafts._stamp(db, item["design"])
         if "group_digest" in scope and (scope.get("search_rules") != drafts.search_revision(legacy=legacy)

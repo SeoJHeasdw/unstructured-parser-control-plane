@@ -4,7 +4,7 @@ import re
 
 from fastapi import HTTPException
 
-from app.standards import assist, evidence, library, register
+from app.standards import assist, evidence, library, register, registration_budget
 from app.standards.dictionary import name_key
 from app.standards.workflow import encode
 
@@ -65,16 +65,21 @@ class Context:
         return values
 
     def list_folders(self):
-        return self.bounded("places", lambda: [{"id": i, **self.places[i],
+        return self.bounded("places", lambda: registration_budget.folders([{"id": i, **self.places[i],
                              "상태": "추출 오류" if self.versions[i]["failed"] else
                              "검색 가능" if self.versions[i]["passages"] else "본문 미추출"}
-                            for i in self.ids])
+                            for i in self.ids], self.remaining))
 
     def inspect_table(self, line):
         self.row(line)
-        return self.bounded(("table", line), lambda: [
-            {k: r[k] for k in ("line", "column", "datatype", "korean")}
-            for r in sorted(self.rows.values(), key=lambda r: abs(r["line"]-line))[:8]])
+
+        def nearby():
+            rows = [{k: r[k] for k in ("line", "column", "datatype", "korean")}
+                    for r in sorted(self.rows.values(), key=lambda r: abs(r["line"]-line))[:8]]
+            while rows and registration_budget.size(rows) > self.remaining:
+                rows.pop()
+            return rows
+        return self.bounded(("table", line), nearby)
 
     def lookup_dictionary(self, kind, query):
         if kind not in ("words", "terms", "domains") or not assist.string(query, 80):
@@ -134,7 +139,10 @@ class Context:
                 for word, _ in self.finish.lexicon.abbrs.get(name_key(part), [])[:2]:
                     extra.extend([word.name, *word.synonyms[:2]])
             with self.store.session() as db:
-                return evidence.ranked(db, self.ids, row, register.context_tokens(row, terms), extra)
+                hits = evidence.ranked(db, self.ids, row, register.context_tokens(row, terms), extra)
+            while len(hits) > 1 and registration_budget.size(hits) > self.remaining:
+                hits.pop()
+            return hits
         return self.bounded(("search", line, *terms), search)
 
 

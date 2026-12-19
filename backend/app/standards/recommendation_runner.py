@@ -9,7 +9,7 @@ from time import time
 from fastapi import HTTPException
 
 from app.standards import recommendations as drafts, recommendation_context, recommendation_review, registration_agent
-from app.standards import recommendation_jobs as jobs
+from app.standards import assist, recommendation_jobs as jobs, registration_budget
 from app.standards.workflow import encode
 
 NEXT = {"standard": "nonstandard", "nonstandard": "review"}
@@ -210,6 +210,12 @@ def perform(runner, step):
             state = "no_evidence"
         elif step["stage"] == "review" and (result["errors"].keys() - ({"standard"} if not result["hits"] else set())):
             state = "needs_review"
+    except registration_budget.ContextLimit:
+        state, reason = "failed", "context_limit"
+    except assist.ThinkingOnly:
+        state, reason = "failed", "thinking_only"
+    except assist.IncompleteReply:
+        state, reason = "failed", "incomplete_reply"
     except HTTPException as exc:
         state, reason = "failed", "invalid_response" if exc.status_code == 422 else "model"
     except Exception:

@@ -52,6 +52,18 @@ CREATE TABLE IF NOT EXISTS passages(
     id INTEGER PRIMARY KEY, source INTEGER REFERENCES sources, location TEXT, body TEXT
 );
 CREATE INDEX IF NOT EXISTS by_source ON passages(source);
+CREATE TABLE IF NOT EXISTS passage_indexes(
+    source INTEGER PRIMARY KEY, digest TEXT NOT NULL, count INTEGER NOT NULL, sheet INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sheet_keys(
+    source INTEGER, token TEXT, passage INTEGER, PRIMARY KEY(source,token,passage)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS passage_insert AFTER INSERT ON passages
+BEGIN DELETE FROM passage_indexes WHERE source=NEW.source; END;
+CREATE TRIGGER IF NOT EXISTS passage_delete AFTER DELETE ON passages
+BEGIN DELETE FROM passage_indexes WHERE source=OLD.source; END;
+CREATE TRIGGER IF NOT EXISTS passage_update AFTER UPDATE ON passages
+BEGIN DELETE FROM passage_indexes WHERE source IN (OLD.source,NEW.source); END;
 CREATE INDEX IF NOT EXISTS by_domain ON sources(domain);
 CREATE TABLE IF NOT EXISTS source_assets(
     source INTEGER PRIMARY KEY REFERENCES sources, folder TEXT NOT NULL, format TEXT NOT NULL,

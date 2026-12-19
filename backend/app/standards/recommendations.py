@@ -6,8 +6,8 @@ import json
 
 from fastapi import HTTPException
 
-from app.standards import assist, designs, library, register, registration_agent
-from app.standards import registration_prompts as prompts
+from app.standards import assist, designs, evidence, library, register, registration_agent
+from app.standards import registration_budget, registration_prompts as prompts
 from app.standards.workflow import encode, now
 
 GROUP_SIZE = 100
@@ -101,13 +101,9 @@ def _documents(store, db, ids):
         if content.hexdigest() != file["digest"]:
             changed.append(file["path"])
             continue
-        index = hashlib.sha256()
-        count = 0
-        for passage in db.execute("SELECT id,location,body FROM passages WHERE source=? ORDER BY id", (source,)):
-            index.update(encode(list(passage)).encode())
-            count += 1
+        index, count = evidence.index_version(db, source)
         versions.append(dict(id=source, digest=file["digest"], context=digest(places[source]),
-                             index=index.hexdigest(), passages=count, failed=bool(file["error"])))
+                             index=index, passages=count, failed=bool(file["error"])))
     if changed:
         raise _ChangedFiles(changed)
     return versions
@@ -145,11 +141,17 @@ def _partition(rows):
     for row in rows:
         buckets[tuple(row[k] for k in GROUP_FIELDS)].append(row)
     groups = []
+    row_budget = registration_budget.input_bytes() // 2
     for key, members in sorted(buckets.items()):
-        for start in range(0, len(members), GROUP_SIZE):
-            groups.append(dict(zip(GROUP_FIELDS, key)))
-            for row in members[start:start+GROUP_SIZE]:
-                row["group_id"] = len(groups)
+        count = used = 0
+        for row in members:
+            size = registration_budget.size(registration_agent.plan_row(row)) + 2
+            if not count or count >= GROUP_SIZE or used + size > row_budget:
+                groups.append(dict(zip(GROUP_FIELDS, key)))
+                count = used = 0
+            count += 1
+            used += size
+            row["group_id"] = len(groups)
     return groups
 
 
@@ -215,7 +217,7 @@ def _snapshot(store, db, design, body, connection):
     groups = _partition(rows)
     groups = group_scopes(db, groups, ids, body.group_documents)
     scope = _scope(body, ids)
-    scope.update(group_digest=digest(groups), search_rules=search_revision())
+    scope.update(group_digest=digest(groups), search_rules=search_revision(), input_bytes=registration_budget.input_bytes())
     versions = versions_for(store, db, documents, connection(), body.prompt)
     by_documents = defaultdict(list)
     for row in rows:

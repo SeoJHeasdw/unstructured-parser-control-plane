@@ -24,7 +24,7 @@ from app.routers.vectordb import router as vectordb_router
 from app.service import DocumentService
 from app.standards import registration_metrics
 from app.standards.recommendation_runner import Runner
-from app.standards.assist import ThinkingOnly as StandardsCutOff
+from app.standards import assist as standards_assist
 from app.standards.store import StandardsStore
 
 
@@ -42,7 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         bulk = None
         try:
             if os.environ.get("DOCOPS_STANDARDS_RUNNER") != "0":
-                bulk = Runner(app.state.standards, lambda: app.state.standards_model_revision(), bulk_chat)
+                bulk = Runner(app.state.standards, lambda: app.state.standards_model_revision(), standards_chat)
                 bulk.start()
             app.state.recommendation_runner = bulk
             with ThreadPoolExecutor(max_workers=MAX_PARALLEL_STRATEGIES, thread_name_prefix="chunk-bench") as pool:
@@ -64,33 +64,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def connection_digest(conn):
         if conn:
-            return hashlib.sha256("\0".join((conn.key, conn.base_url, conn.model_id)).encode()).hexdigest()
+            fields = [conn.key, conn.base_url, conn.model_id]
+            if conn.reasoning != "auto":
+                fields.append(conn.reasoning)
+            return hashlib.sha256("\0".join(fields).encode()).hexdigest()
         return None
 
     def standards_model_revision():
         return connection_digest(standards_connection())
 
-    def bulk_chat(model, before_send, observe):
+    def standards_chat(model=None, before_send=None, observe=None):
         conn = standards_connection()
-        if not conn or connection_digest(conn) != model:
-            return None
-
-        def chat(prompt, data, *, temperature=0):
-            return llm.answer(conn, prompt, data, max_tokens=1536, temperature=temperature,
-                              before_send=before_send, observe=observe)
-        return chat
-
-    def standards_chat():
-        conn = standards_connection()
-        if not conn:
+        if not conn or (model is not None and connection_digest(conn) != model):
             return None
 
         def chat(prompt, data, *, temperature=0):
             try:
-                return llm.answer(conn, prompt, data, max_tokens=1536, temperature=temperature,
-                                  observe=registration_metrics.attempt_observer())
+                return llm.answer(conn, prompt, data, max_tokens=4096 if conn.reasoning == "low" else 1536,
+                                  temperature=temperature, require_complete=True, before_send=before_send,
+                                  observe=observe or registration_metrics.attempt_observer())
             except llm.ThinkingOnly as exc:
-                raise StandardsCutOff() from exc
+                raise standards_assist.ThinkingOnly() from exc
+            except llm.IncompleteReply as exc:
+                raise standards_assist.IncompleteReply() from exc
         return chat
 
     app.state.standards_chat = standards_chat

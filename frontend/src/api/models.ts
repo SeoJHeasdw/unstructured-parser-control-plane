@@ -1,4 +1,5 @@
-export type ChatConnection = { key: 'primary' | 'secondary'; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; saved?: boolean };
+export type Reasoning = 'auto' | 'low' | 'template';
+export type ChatConnection = { reasoning?: Reasoning; key: 'primary' | 'secondary'; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; saved?: boolean };
 export type EmbeddingConnection = { key: string; label: string; base_url: string; models: string[]; api_key_set: boolean; configured: boolean; saved?: boolean };
 /** auto: 서버가 고름, region: 레이아웃 영역마다 호출, page: 쪽 전체를 한 번 호출 */
 export type OcrMode = 'auto' | 'region' | 'page';
@@ -21,7 +22,7 @@ export type ModelTabId = 'chat' | 'embed' | 'ocr' | ProbeSlot;
 export type Listing = Partial<Record<ProbeSlot, ProbeConnection>> & { connections: ChatConnection[]; embedding: EmbeddingConnection | null; ocr?: OcrConnection | null };
 export type Slot = ProbeSlot | 'primary' | 'secondary' | 'embedding' | 'ocr';
 export type Check = { ok: boolean; status: number | null; latency_ms: number; reply?: string; model?: string; models?: string[]; dims?: number; tokens?: number | null; error?: string; note?: string };
-export type Draft = { protocol?: Protocol; label: string; base_url: string; model_id: string; models: string[]; api_key: string; clear_api_key: boolean } & Partial<OcrPrompts & { mode: OcrMode; model_kind: OcrKind; concurrency: string }>;
+export type Draft = { reasoning?: Reasoning; protocol?: Protocol; label: string; base_url: string; model_id: string; models: string[]; api_key: string; clear_api_key: boolean } & Partial<OcrPrompts & { mode: OcrMode; model_kind: OcrKind; concurrency: string }>;
 
 async function readError(response: Response) {
   const body = await response.json().catch(() => null) as { detail?: unknown } | null;
@@ -53,10 +54,10 @@ const ocrFields = (draft: Draft) => ({
 });
 
 export const saveConnection = (slot: Slot, draft: Draft) => send<Listing>(`/api/models/${slot}`, jsonInit('PUT', slot === 'ocr' ? ocrFields(draft) : {
-  label: draft.label, base_url: draft.base_url, protocol: draft.protocol, ...(slot === 'embedding' ? { models: draft.models } : { model_id: draft.model_id }), ...keyPatch(draft),
+  label: draft.label, base_url: draft.base_url, protocol: draft.protocol, reasoning: draft.reasoning, ...(slot === 'embedding' ? { models: draft.models } : { model_id: draft.model_id }), ...keyPatch(draft),
 }));
 export const forgetConnection = (slot: Slot) => send<Listing>(`/api/models/${slot}/saved`, { method: 'DELETE' });
 export const draftBody = (slot: Slot, draft: Draft, model?: string) => slot === 'ocr' ? { kind: 'ocr', ...ocrFields(draft) } : {
-  kind: slot === 'embedding' ? 'embed' : slot === 'reranker' || slot === 'decision' ? slot : 'chat', protocol: draft.protocol, key: slot === 'embedding' ? undefined : slot, base_url: draft.base_url,
+  kind: slot === 'embedding' ? 'embed' : slot === 'reranker' || slot === 'decision' ? slot : 'chat', protocol: draft.protocol, reasoning: draft.reasoning, key: slot === 'embedding' ? undefined : slot, base_url: draft.base_url,
   model_id: draft.model_id, models: draft.models, model, ...keyPatch(draft),
 };

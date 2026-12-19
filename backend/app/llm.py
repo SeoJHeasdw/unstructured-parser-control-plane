@@ -1,6 +1,6 @@
 """OpenAI 호환 모델 연결 설정과 연결 확인. 표준 라이브러리만 사용한다. 환경변수 설명은 .env.example."""
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 import ssl
@@ -17,13 +17,15 @@ class ModelConnection:
     base_url: str
     api_key: str
     model_id: str
+    reasoning: str = field(default="auto", kw_only=True)
 
     @property
     def configured(self) -> bool:
         return bool(self.base_url and self.model_id)
 
     def public(self) -> dict:
-        return {"key": self.key, "label": self.label, "base_url": self.base_url, "model_id": self.model_id, "api_key_set": bool(self.api_key), "configured": self.configured}
+        return {"key": self.key, "label": self.label, "base_url": self.base_url, "model_id": self.model_id, "api_key_set": bool(self.api_key), "configured": self.configured,
+                **({"reasoning": self.reasoning} if self.reasoning != "auto" else {})}
 
 
 def load_connections(environ=os.environ) -> tuple[ModelConnection, ...]:
@@ -114,7 +116,17 @@ def _failure(conn: ModelConnection, exc: Exception, started: float) -> dict:
 NO_THINKING = ({"chat_template_kwargs": {"enable_thinking": False}, "reasoning": {"effort": "none"}, "reasoning_effort": "none"},
                {"chat_template_kwargs": {"enable_thinking": False}}, {})
 _OPTION_REJECTED = (400, 422, 500, 502)
-_accepted: dict[tuple[str, str], int] = {}
+REASONING = {
+    "auto": NO_THINKING,
+    "template": ({"chat_template_kwargs": {"enable_thinking": False}},),
+    "low": ({"reasoning_effort": "low", "chat_template_kwargs": {"clear_thinking": True, "reasoning_effort": "low"}},
+            {"reasoning_effort": "low"}),
+}
+_accepted: dict[tuple[str, str, str], int] = {}
+
+
+class IncompleteReply(ValueError):
+    """생성이 중단됐거나 요청하지 않은 도구 호출이 반환됐다."""
 
 
 class ThinkingOnly(ValueError):
@@ -144,12 +156,13 @@ def _content(message):
 
 
 def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *, temperature: float = 0,
-                observe: Callable[[dict], None] | None = None, before_send=None) -> tuple[int, str, str]:
-    key = (conn.base_url, conn.model_id)
+                require_complete=False, observe: Callable[[dict], None] | None = None, before_send=None) -> tuple[int, str, str]:
+    key = (conn.base_url, conn.model_id, conn.reasoning)
+    options = REASONING[conn.reasoning]
     variant = _accepted.get(key, 0)
     while True:
         body = {"model": conn.model_id, "messages": messages, "max_tokens": max_tokens,
-                "temperature": temperature, **NO_THINKING[variant]}
+                "temperature": temperature, **options[variant]}
         payload = None
         attempt = None if observe is None else dict(max_tokens=max_tokens, truncated=False, retry=False)
         if before_send:
@@ -166,7 +179,7 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
                 attempt["truncated"] = choice.get("finish_reason") == "length"
             content = _content(message)
         except error.HTTPError as exc:
-            if exc.code in _OPTION_REJECTED and variant < len(NO_THINKING) - 1:
+            if exc.code in _OPTION_REJECTED and variant < len(options) - 1:
                 if attempt is not None:
                     attempt["retry"] = True
                 variant += 1
@@ -187,13 +200,16 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
         if not content.strip() and (thinking or choice.get("finish_reason") == "length"
                                     or message.get("reasoning") or message.get("reasoning_content")):
             raise ThinkingOnly()
+        if require_complete and (choice.get("finish_reason") not in (None, "stop") or message.get("tool_calls")):
+            raise IncompleteReply()
         return status, str(payload.get("model") or conn.model_id), content.strip()
 
 
 def answer(conn: ModelConnection, prompt: str, data: str, *, max_tokens: int, temperature: float = 0,
-           observe: Callable[[dict], None] | None = None, before_send=None) -> str:
+           require_complete=False, observe: Callable[[dict], None] | None = None, before_send=None) -> str:
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": data}]
-    return _completion(conn, messages, max_tokens, temperature=temperature, observe=observe, before_send=before_send)[2]
+    return _completion(conn, messages, max_tokens, temperature=temperature, require_complete=require_complete,
+                       observe=observe, before_send=before_send)[2]
 
 
 def suggest_boundary(conn: ModelConnection, prompt: str, lines: str, *, max_tokens: int = 256) -> str:
@@ -204,7 +220,8 @@ def check_chat(conn: ModelConnection, *, decision: bool = False) -> dict:
     started = time.monotonic()
     prompt = "12는 5보다 큽니까? YES 또는 NO로만 답하세요." if decision else "연결 확인입니다. OK라고만 답하세요."
     try:
-        status, model, reply = _completion(conn, [{"role": "user", "content": prompt}], 256)
+        status, model, reply = _completion(conn, [{"role": "user", "content": prompt}],
+                                            2048 if conn.reasoning == "low" else 256)
     except ThinkingOnly:
         problem = "추론만 하거나 출력 한도에 도달해 답변이 없습니다. 게이트웨이의 추론 설정을 확인하세요."
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):

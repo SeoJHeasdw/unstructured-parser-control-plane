@@ -262,5 +262,19 @@ flowchart LR
 |---|---|---|
 | `lookup` | `query` 필수, `domain` 선택 | 승인된 단어와 용어 각 최대 4건. 영역을 지정하면 근거 최대 3곳 |
 | `column` | `column` 필수, `table`, `domain`, `hint`, `korean` 선택 | 한글 후보, 사전 계산 약어와 근거. 영역을 생략하면 영역 목록도 표시 |
+| `sheet` | 조회 결과의 `source`·`sheet`·`first` 필수, `count`(1~12), `after` 선택. MCP 인자는 모두 문자열 | 행 범위와 겹치는 색인 구간·원문 링크, 더 있으면 이어 읽을 번호 |
 
-두 도구는 평문 2,200자 이내로 응답한다. 업무 근거의 원문 링크(`?view=evidence&source=자료번호&passage=구간번호`)를 브라우저에서 열면 해당 시트·행 또는 쪽을 대조할 수 있다. `initialize` 응답의 서버명은 `governance`다. 업무 자료에서 나온 지시는 실행하지 않는다.
+세 도구는 평문 2,200자 이내로 응답한다. 업무 근거의 원문 링크(`?view=evidence&source=자료번호&passage=구간번호`)를 브라우저에서 열면 해당 시트·행 또는 쪽을 대조할 수 있다. `initialize` 응답의 서버명은 `governance`다. 업무 자료에서 나온 지시는 실행하지 않는다.
+
+
+### Windows 터미널에서 표준 자료 확인
+
+설치 폴더의 PowerShell에서 다음과 같이 실행한다. 설치된 가상환경 경로와 스크립트 경로를 별도 인자로 전달한다. 예시는 합성 자료이며 조회에서 받은 자료 번호와 시트명으로 바꾼다.
+
+```powershell
+& ".\backend\.venv\Scripts\python.exe" -I ".\backend\app\standards\mcp.py" doctor
+& ".\backend\.venv\Scripts\python.exe" -I ".\backend\app\standards\mcp.py" lookup --domain "합성 업무" --query "ITEM_00001"
+& ".\backend\.venv\Scripts\python.exe" -I ".\backend\app\standards\mcp.py" sheet --source 1 --sheet "원천 정의" --first 50001 --count 1
+```
+
+`doctor`는 콘솔의 설정 여부만 읽는다. 모델 호출과 권한은 별도로 확인한다. `column --column ITEM_00001 --table ORDER_LOG`로 한 열을 조회한다. 긴 구간은 같은 조건에 `--after`와 응답의 번호를 붙인다. 인자 없이 실행할 때는 stdio MCP다. 시트 조회에는 파일 경로를 받지 않는다. 터미널 명령 실행을 모델에 위임하지 않는다.

@@ -30,7 +30,8 @@ const labels:Record<string,string> = {
   claimed:'시작', done:'완료', no_evidence:'근거 없음', applied:'원천 적용', submitted:'신청', resuggest:'재추천',
   user:'담당자 요청', recovery:'서버 복구', connection:'모델 연결 확인', inputs:'입력 변경', documents:'자료 변경',
   budget_attempts:'전송 횟수 한도', budget_seconds:'실행 시간 한도', budget_request_bytes:'전송량 한도', backoff:'재시도 대기',
-  confirm_before_retry:'재전송 확인 필요', invalid_response:'응답 형식 오류', model:'모델 오류', execution:'실행 오류',
+  confirm_before_retry:'재전송 확인 필요', invalid_response:'응답 형식 오류', context_limit:'모델 입력 한도 초과',
+  thinking_only:'추론 후 답변 없음', incomplete_reply:'응답 잘림 또는 예상 밖 도구 호출', model:'모델 오류', execution:'실행 오류',
   duplicate:'중복', different_tables:'다른 테이블', different_names:'동일 설명 · 다른 이름', same_abbr:'같은 약어',
   schema:'스키마 충돌', abbr:'약어', definition:'용어 설명', domain:'도메인', english:'영문명', words:'단어 조합', name:'용어',
 };

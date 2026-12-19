@@ -84,14 +84,16 @@ describe('모델 연결 화면', () => {
     await user.clear(url); await user.type(url, 'http://10.0.0.5:8000/v1');
     await user.clear(within(dialog).getByRole('textbox', { name: '이름' })); await user.type(within(dialog).getByRole('textbox', { name: '이름' }), '사내 게이트웨이');
     await user.clear(within(dialog).getByRole('textbox', { name: '모델 ID' })); await user.type(within(dialog).getByRole('textbox', { name: '모델 ID' }), 'granite');
+    await user.selectOptions(within(dialog).getByRole('combobox', {name: /추론 방식/}), 'low');
+    expect(within(dialog).getByText(/4,096토큰/)).toBeTruthy();
     expect(within(dialog).getByLabelText('API 키').getAttribute('placeholder')).toContain('저장된 키 유지');
     await user.click(within(dialog).getByRole('button', { name: '저장 전 확인' }));
     expect(await within(dialog).findByText('31 ms')).toBeTruthy();
-    expect(calls.find(c => c.url === '/api/models/draft/test')?.body).toMatchObject({ kind: 'chat', key: 'primary', base_url: 'http://10.0.0.5:8000/v1', model_id: 'granite' });
+    expect(calls.find(c => c.url === '/api/models/draft/test')?.body).toMatchObject({ kind: 'chat', key: 'primary', base_url: 'http://10.0.0.5:8000/v1', model_id: 'granite', reasoning: 'low' });
     expect(calls.find(c => c.url === '/api/models/draft/test')?.body).not.toHaveProperty('api_key');
     await user.click(within(dialog).getByRole('button', { name: '저장' }));
     const put = calls.find(c => c.method === 'PUT')!;
-    expect(put.body).toEqual({ label: '사내 게이트웨이', base_url: 'http://10.0.0.5:8000/v1', model_id: 'granite' });
+    expect(put.body).toEqual({ label: '사내 게이트웨이', base_url: 'http://10.0.0.5:8000/v1', model_id: 'granite', reasoning: 'low' });
     expect(await screen.findByRole('region', { name: '사내 게이트웨이' })).toBeTruthy();
     expect(screen.getByText(/설정을 저장했습니다/)).toBeTruthy();
     expect(screen.getByText('화면에서 저장')).toBeTruthy();

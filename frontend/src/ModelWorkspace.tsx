@@ -9,7 +9,7 @@ type Operation = 'test' | 'list';
 type Outcome = Check & { checkedAt: Date };
 type Results = Partial<Record<Slot, Partial<Record<Operation, Outcome>>>>;
 type OcrEditing = OcrPrompts & { mode: OcrMode; kind: OcrKind; defaults: OcrPrompts; general?: OcrPrompts; concurrency?: number };
-type Editing = { slot: Slot; protocol?: Protocol; label: string; base_url: string; model_id: string; models: string[]; api_key_set: boolean; saved: boolean; ocr?: OcrEditing };
+type Editing = { reasoning?: Draft['reasoning']; slot: Slot; protocol?: Protocol; label: string; base_url: string; model_id: string; models: string[]; api_key_set: boolean; saved: boolean; ocr?: OcrEditing };
 const PROTOCOLS: Record<ProbeSlot, {value: Protocol; name: string; path: string}[]> = {
   reranker: [{value: 'rerank', name: 'Cohere 호환', path: '/rerank'}, {value: 'ranking', name: 'NVIDIA NIM', path: '/ranking'}],
   decision: [{value: 'chat', name: '채팅 호환 · YES / NO', path: '/chat/completions'}, {value: 'classify', name: '분류 확률', path: '/classify'}],
@@ -166,7 +166,7 @@ function Gateway({ conn, slot, forStandards, running, result, blocked, edit, run
   const check = result?.test;
   const checkLabel = embed ? '임베딩 확인' : ocr ? 'OCR 확인' : slot === 'reranker' ? '순위 확인' : slot === 'decision' ? '판단 확인' : '연결 확인';
   const open = () => edit({
-    slot, protocol, label: conn.label, base_url: conn.base_url, model_id: embed ? '' : model, models: embed?.models ?? [],
+    slot, protocol, reasoning: 'reasoning' in conn ? conn.reasoning : undefined, label: conn.label, base_url: conn.base_url, model_id: embed ? '' : model, models: embed?.models ?? [],
     api_key_set: conn.api_key_set, saved: !!conn.saved,
     ocr: ocr && { mode: ocr.mode, text_prompt: ocr.text_prompt, table_prompt: ocr.table_prompt, page_prompt: ocr.page_prompt,
       kind: ocr.model_kind ?? 'document', defaults: ocrDefaults(ocr, 'document'), general: ocr.general_defaults, concurrency: ocr.concurrency },
@@ -352,7 +352,7 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
   const [verify, setVerify] = useState(false);
   const promptDefaults = (kind: OcrKind): OcrPrompts => (kind === 'general' ? ocr?.general : ocr?.defaults) ?? OCR_DEFAULTS;
   const custom = (key: keyof OcrPrompts) => ocr && ocr[key] !== promptDefaults(ocr.kind)[key] ? ocr[key] : '';
-  const [draft, setDraft] = useState<Draft>({ protocol: value.protocol, label: value.label, base_url: value.base_url, model_id: value.model_id, models: value.models, api_key: '', clear_api_key: false,
+  const [draft, setDraft] = useState<Draft>({ reasoning: value.reasoning, protocol: value.protocol, label: value.label, base_url: value.base_url, model_id: value.model_id, models: value.models, api_key: '', clear_api_key: false,
     ...(ocr ? { mode: ocr.mode, ...(ocr.general ? { model_kind: ocr.kind } : {}), text_prompt: custom('text_prompt'), table_prompt: custom('table_prompt'), page_prompt: custom('page_prompt'),
       ...(ocr.concurrency ? { concurrency: String(ocr.concurrency) } : {}) } : {}) });
   const readingByKind = useRef<Partial<Record<OcrKind, Partial<Draft>>>>({});
@@ -519,6 +519,16 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
               </>}
           </div>}
         </div>
+        {(value.slot === 'primary' || value.slot === 'secondary') && <label className="mw-field">
+          <span>추론 방식</span>
+          <select className="mw-select" value={draft.reasoning ?? 'auto'}
+            onChange={e => set({reasoning: e.target.value as Draft['reasoning']})}>
+            <option value="auto">자동 · 추론 끄기 옵션 순차 확인</option>
+            <option value="low">낮음 · reasoning_effort=low</option>
+            <option value="template">템플릿으로 끄기 · enable_thinking=false</option>
+          </select>
+          <small>{draft.reasoning === 'low' ? '데이터 표준 응답은 추론을 포함해 최대 4,096토큰입니다.' : '데이터 표준 응답은 최대 1,536토큰입니다.'} 게이트웨이 지원 여부를 확인하세요.</small>
+        </label>}
         <label className="mw-verify"><input type="checkbox" checked={verify} onChange={e => setVerify(e.target.checked)} />
           <span>저장 후 바로 연결 확인<small>저장한 설정으로 {ocr ? '시험 그림 한 장을' : '시험 문장을'} 보냅니다. 확인에 실패해도 설정은 유지됩니다.</small></span>
         </label>

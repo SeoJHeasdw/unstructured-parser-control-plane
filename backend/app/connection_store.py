@@ -10,7 +10,7 @@ from pathlib import Path
 import threading
 from urllib.parse import urlsplit
 
-from app.llm import ModelConnection
+from app.llm import ModelConnection, REASONING
 from app.model_probes import ROLES
 from app.ocr_model import CONCURRENCY_MAX
 
@@ -77,6 +77,10 @@ def clean_patch(body: dict, embed: bool) -> dict:
         patch["models"] = clean_models(body.get("models"))
     else:
         patch["model_id"] = _text(body.get("model_id"), "Model ID", 200)
+        if "reasoning" in body:
+            if not isinstance(body["reasoning"], str) or body["reasoning"] not in REASONING:
+                raise StoreError("생성 모델의 추론 방식을 확인하세요.")
+            patch["reasoning"] = body["reasoning"]
     if body.get("clear_api_key") is True:
         patch["api_key"] = ""
     elif isinstance(body.get("api_key"), str) and body["api_key"].strip():
@@ -204,7 +208,8 @@ class ConnectionStore:
             base = base or ModelConnection(slot, f"모델 {index}", "", "", "")
             if entry:
                 base = ModelConnection(slot, entry.get("label") or base.label, (entry["base_url"] if "base_url" in entry else base.base_url).rstrip("/"),
-                                       entry["api_key"] if "api_key" in entry else base.api_key, entry["model_id"] if "model_id" in entry else base.model_id)
+                                       entry["api_key"] if "api_key" in entry else base.api_key, entry["model_id"] if "model_id" in entry else base.model_id,
+                                       reasoning=entry.get("reasoning", base.reasoning))
             out.append(base)
         return out
 

@@ -7,7 +7,7 @@ from time import monotonic_ns
 
 from fastapi import HTTPException
 
-from app.standards import assist, registration_prompts as prompts
+from app.standards import assist, registration_budget, registration_prompts as prompts
 
 _calls: ContextVar[list[dict] | None] = ContextVar("registration_calls", default=None)
 _FIELDS = ("기본 지시", "담당자 요청", "추가 지시", "최근 대화", "선택 자료", "원천", "컬럼", "근거", "사전", "도메인 후보", "후보")
@@ -35,8 +35,11 @@ def attempt_observer():
     return calls[-1]["attempts"].append if calls else None
 
 
-def ask(stage, chat, task, payload, *, legacy=False):
+def ask(stage, chat, task, payload, *, legacy=False, sent=None):
     prompt, payload, temperature = prompts.compose(stage, task, payload, legacy=legacy)
+    payload = registration_budget.fit(prompt, payload)
+    if sent is not None:
+        sent.update(h["id"] for h in payload["근거"])
     if temperature and chat:
         chat = partial(chat, temperature=temperature)
     calls = _calls.get()

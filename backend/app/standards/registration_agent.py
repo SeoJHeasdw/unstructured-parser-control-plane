@@ -41,8 +41,9 @@ def answer(store, documents, rows, queries, question, chat, instruction):
                 facts.append({**hit, "passage": hit["id"]})
     hits = [{**fact, "id": n} for n, fact in enumerate(facts, 1)]
     evidence = [{"id": f["id"], "출처": f["title"] + " " + f["location"], "text": f["body"]} for f in hits]
-    result = metrics.ask("question", chat, ANSWER, {"기본 지시": instruction, "담당자 요청": question, "근거": evidence})
-    proof = metrics.citation(result, hits)
+    sent = set()
+    result = metrics.ask("question", chat, ANSWER, {"기본 지시": instruction, "담당자 요청": question, "근거": evidence}, sent=sent)
+    proof = metrics.citation(result, [h for h in hits if h["id"] in sent])
     text = assist.string(result.get("answer"), 1600)
     if not text:
         raise HTTPException(422, assist.UNSUPPORTED)
@@ -92,9 +93,12 @@ def plan(store, rid, body, chat):
 LEGACY_GROUP_PLAN = PLAN + "\n모든 행을 추천한다. 추가 검색어만 정한다."
 
 
+def plan_row(row):
+    return {"line": row["line"], "원천": [row[k] for k in ("system", "schema", "table", "column", "korean", "name")]}
+
+
 def group_plan(context, chat):
-    summary = [{"line": r["line"], "원천": [r[k] for k in ("system", "schema", "table", "column", "korean", "name")]}
-               for r in context.rows.values()]
+    summary = [plan_row(r) for r in context.rows.values()]
     data = {"기본 지시": context.prompt, "원천": summary, "선택 자료": context.list_folders()}
     if context.legacy:
         data["최근 대화"] = ""

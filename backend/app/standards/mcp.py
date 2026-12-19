@@ -1,4 +1,5 @@
 """거버넌스팀의 독립 stdio MCP 서버."""
+import argparse
 import json
 import os
 import sys
@@ -8,7 +9,7 @@ from urllib.request import build_opener, ProxyHandler, Request
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 TOOLS = [
     {"name": name, "description": description, "inputSchema": {
-        "type": "object", "required": [required], "additionalProperties": False,
+        "type": "object", "required": required.split(), "additionalProperties": False,
         "properties": {key: {"type": "string", "description": value} for key, value in fields.items()}},
      "annotations": {"readOnlyHint": True, "destructiveHint": False}}
     for name, description, required, fields in (
@@ -16,6 +17,8 @@ TOOLS = [
          {"query": "한글명이나 영문 약어", "domain": "업무 영역 이름"}),
         ("column", "원천 컬럼 하나의 한글·영문 후보와 업무 근거를 확인합니다.", "column",
          {"column": "원천 컬럼명", "table": "테이블명", "domain": "업무 영역 이름", "hint": "관련 업무 용어", "korean": "검토할 한글명"}),
+        ("sheet", "조회 결과의 자료 번호·시트명·시작 행으로 원문 구간을 읽습니다.", "source sheet first",
+         {"source": "자료 번호", "sheet": "시트명", "first": "첫 행 번호", "count": "행 수 1~12", "after": "이어 읽을 때 받은 번호"}),
     )
 ]
 
@@ -32,6 +35,30 @@ def api(path, payload=None):
         return json.load(response)
 
 
+def sheet_text(args):
+    source = int(args["source"])
+    first, count, after = int(args["first"]), int(args.get("count", "1")), int(args.get("after", "0"))
+    if not (0 < source < 2**63 and 1 <= first <= 1048576 and 1 <= count <= 12 and 0 <= after < 2**63):
+        raise ValueError()
+    params = urlencode({"sheet": args["sheet"], "first": first, "count": count, "after": after})
+    result = api(f"sources/{source}/sheet-excerpts?" + params)
+    text, last = "", None
+    for hit in result["items"]:
+        href = server() + "/?" + urlencode({"view": "evidence", "source": source, "passage": hit["id"]})
+        entry = f'[{hit["location"]}] {hit["body"]}\n원문 {href}\n'
+        if len(text) + len(entry) > 2100:
+            if last is None:
+                raise ValueError()
+            break
+        text += entry
+        last = hit["id"]
+    else:
+        last = result["next"]
+    if last is not None:
+        text += f"같은 조건으로 이어 읽기 after={last}"
+    return text.strip() or "해당 시트·행에 색인된 구간이 없습니다."
+
+
 def call(name, args):
     tool = next((t for t in TOOLS if t["name"] == name), None)
     if isinstance(args, str):
@@ -41,8 +68,10 @@ def call(name, args):
     schema = tool["inputSchema"]
     if any(k not in schema["properties"] or not isinstance(v, str) for k, v in args.items()):
         raise ValueError()
-    if not args.get(schema["required"][0], "").strip():
+    if any(not args.get(k, "").strip() for k in schema["required"]):
         raise ValueError()
+    if name == "sheet":
+        return sheet_text(args)
     domain = args.get("domain", "").strip()
     lines, hits = [], []
     if name == "lookup":
@@ -61,7 +90,7 @@ def call(name, args):
         hits = data["hits"]
     for hit in hits[:3]:
         href = server() + "/?" + urlencode({"view": "evidence", "source": hit["source"], "passage": hit["id"]})
-        lines.append(f"[{hit['title']} · {hit['location']}] {hit['body'][:320]}\n원문 {href}")
+        lines.append(f"[자료 {hit['source']} · {hit['title']} · {hit['location']}] {hit['body'][:320]}\n원문 {href}")
     if not hits:
         if not domain:
             domains = list(dict.fromkeys(item["domain"] for item in api("sources")["sources"]))
@@ -105,7 +134,31 @@ def respond(message):
     return {**reply, "result": result}
 
 
+def cli():
+    parser = argparse.ArgumentParser(description="표준 사전과 업무 자료 읽기")
+    commands = parser.add_subparsers(dest="tool", required=True)
+    commands.add_parser("doctor", help="콘솔과 생성 모델 설정 여부만 확인")
+    for tool in TOOLS:
+        command = commands.add_parser(tool["name"], help=tool["description"])
+        schema = tool["inputSchema"]
+        for key, field in schema["properties"].items():
+            command.add_argument("--"+key, required=key in schema["required"], help=field["description"])
+    args = vars(parser.parse_args())
+    name = args.pop("tool")
+    try:
+        if name == "doctor":
+            configured = api("ai/status")["configured"]
+            print("콘솔 연결 성공 · 생성 모델 " + ("설정됨" if configured else "미설정"))
+        else:
+            print(call(name, {k: v for k, v in args.items() if v is not None}))
+    except (ValueError, OSError, KeyError, TypeError):
+        parser.error("자료 번호·입력값과 콘솔 연결을 확인하세요.")
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        cli()
+        sys.exit()
     for line in sys.stdin.buffer:
         try:
             reply = respond(json.loads(line))

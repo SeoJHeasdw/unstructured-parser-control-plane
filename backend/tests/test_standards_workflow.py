@@ -119,7 +119,7 @@ def test_evidence_domains_sources_and_citations(client, publish_standard):
     assert rows[0]["name"] == "고객번호" and rows[0]["sample"] == "101" and rows[0]["table"] == "SALE"
 
 
-def test_mcp_uses_only_standards_lookup_and_column(client, monkeypatch, publish_standard):
+def test_mcp_uses_only_read_tools(client, monkeypatch, publish_standard):
     from app.standards import mcp
 
     publish_standard(client, "words", WORDS)
@@ -127,7 +127,7 @@ def test_mcp_uses_only_standards_lookup_and_column(client, monkeypatch, publish_
         assert not payload or payload["generate"] is False
         return (client.get(ROOT + "/" + path) if payload is None else client.post(ROOT + "/" + path, json=payload)).json()
     monkeypatch.setattr(mcp, "api", api)
-    assert {tool["name"] for tool in mcp.TOOLS} == {"lookup", "column"}
+    assert {tool["name"] for tool in mcp.TOOLS} == {"lookup", "column", "sheet"}
     assert "CUST" in mcp.call("lookup", {"query": "고객"})
     assert "고객번호" in mcp.call("column", {"column": "CUST_NO"})
     assert mcp.respond({"id": 1, "method": "tools/call", "params": {"name": "review"}})["result"]["isError"]

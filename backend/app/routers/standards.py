@@ -733,6 +733,17 @@ def link_sources(request: Request, source: int, body: SourceLink):
     return reader.connect(_store(request), source, body.target, body.enabled)
 
 
+@router.get("/sources/{source}/sheet-excerpts")
+def sheet_excerpts(request: Request, source: int, sheet: str = Query(..., min_length=1, max_length=255),
+                   first: int = Query(..., ge=1, le=1048576), count: int = Query(1, ge=1, le=12),
+                   after: int = Query(0, ge=0, le=2**63-1)):
+    with _store(request).session() as db:
+        if reader.metadata(db, source)["format"] not in ("xlsx", "xlsm", "csv", "tsv"):
+            raise HTTPException(422, "표 자료를 선택하세요.")
+        hits = evidence.sheet_excerpts(db, source, sheet, first, count, after=after, limit=13)
+    return {"items": hits[:12], "next": hits[11]["id"] if len(hits) > 12 else None}
+
+
 @router.get("/evidence")
 def search_evidence(request: Request, domain: str = Query(..., min_length=1, max_length=80),
                     q: str = Query("", max_length=250), source: int | None = None):

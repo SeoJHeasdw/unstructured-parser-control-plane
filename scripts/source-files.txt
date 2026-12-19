@@ -118,6 +118,7 @@ backend/app/standards/recommendation_runner.py
 backend/app/standards/recommendations.py
 backend/app/standards/register.py
 backend/app/standards/registration_agent.py
+backend/app/standards/registration_budget.py
 backend/app/standards/registration_metrics.py
 backend/app/standards/registration_prompts.py
 backend/app/standards/relations.py
@@ -218,6 +219,7 @@ backend/tests/test_recommendation_messages.py
 backend/tests/test_recommendation_review.py
 backend/tests/test_recommendation_runner.py
 backend/tests/test_recommendations.py
+backend/tests/test_registration_large_sources.py
 backend/tests/test_registration_metrics.py
 backend/tests/test_scale_regressions.py
 backend/tests/test_search.py
