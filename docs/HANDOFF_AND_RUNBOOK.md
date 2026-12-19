@@ -96,7 +96,7 @@
 
 ### 다음 후보
 
-**대량 용어 추천을 이어갈 때** [단계별 작업표](STANDARDS_AGENT_PLAN.md)의 현재 위치부터 확인한다. [상세 설계](STANDARDS_AGENT_DESIGN.md)는 제안이며, 현재는 등록 작업당 100행·브라우저 두 행 동시 실행이다. 첫 단계는 기존 경로의 전송량 측정이다. 서버 대기열·서브 에이전트 격리·재시작 복구는 아직 구현되지 않았다.
+**대량 용어 추천을 이어갈 때** [단계별 작업표](STANDARDS_AGENT_PLAN.md)의 현재 위치부터 확인한다. 등록 작업당 100행·브라우저 두 행 동시 실행은 유지된다. 요청별 전송 계측과 [합성 기준표](STANDARDS_AGENT_DESIGN.md#현행-합성-기준표)를 추가했다. `backend/`에서 `.venv/bin/python -m pytest -q -p no:cacheprovider -s tests/test_registration_metrics.py::test_synthetic_baseline`으로 외부 연결 없이 재현한다. 현장 설정 변경·초기화는 필요 없다. 다음은 대량 대상 고정이며 서버 대기열·묶음 격리·재시작 복구는 아직 구현되지 않았다.
 
 0번은 사용자가 정한 방향이고(2026-12-11, [결정](DECISIONS.md) §2.6), 1번부터는 추천일 뿐 사용자가 확정한 지시가 아니다.
 

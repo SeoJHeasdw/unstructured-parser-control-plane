@@ -20,6 +20,7 @@ from app.routers.search import router as search_router
 from app.routers.standards import mount_practice, router as standards_router
 from app.routers.vectordb import router as vectordb_router
 from app.service import DocumentService
+from app.standards import registration_metrics
 from app.standards.assist import ThinkingOnly as StandardsCutOff
 from app.standards.store import StandardsStore
 
@@ -55,7 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         def chat(prompt, data):
             try:
-                return llm.answer(conn, prompt, data, max_tokens=1536)
+                return llm.answer(conn, prompt, data, max_tokens=1536, observe=registration_metrics.attempt_observer())
             except llm.ThinkingOnly as exc:
                 raise StandardsCutOff() from exc
         return chat

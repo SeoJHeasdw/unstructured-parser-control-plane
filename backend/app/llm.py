@@ -1,4 +1,5 @@
 """OpenAI 호환 모델 연결 설정과 연결 확인. 표준 라이브러리만 사용한다. 환경변수 설명은 .env.example."""
+from collections.abc import Callable
 from dataclasses import dataclass
 import json
 import os
@@ -48,7 +49,7 @@ def _timeout() -> float:
         return 30.0
 
 
-def _call(conn: ModelConnection, method: str, path: str, body: dict | None = None) -> tuple[int, str]:
+def _call(conn: ModelConnection, method: str, path: str, body: dict | None = None, *, attempt=None) -> tuple[int, str]:
     base = conn.base_url
     if path == "/models":
         for suffix in ("/chat/completions", "/embeddings", "/rerank", "/ranking", "/classify"):
@@ -63,8 +64,30 @@ def _call(conn: ModelConnection, method: str, path: str, body: dict | None = Non
         headers["Authorization"] = f"Bearer {conn.api_key}"
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = request.Request(url, data=data, headers=headers, method=method)
-    with request.urlopen(req, timeout=_timeout(), context=_context()) as response:
-        return response.status, response.read(512_000).decode("utf-8", "replace")
+    timeout, context = _timeout(), _context()
+    if attempt is not None:
+        attempt.update(request_bytes=len(data or b""), response_bytes=None, status=None, error=None)
+        started = time.monotonic_ns()
+    try:
+        with request.urlopen(req, timeout=timeout, context=context) as response:
+            if attempt is not None:
+                attempt["status"] = response.status
+            raw = response.read(512_000)
+            if attempt is not None:
+                attempt["response_bytes"] = len(raw)
+            return response.status, raw.decode("utf-8", "replace")
+    except Exception as exc:
+        if attempt is not None:
+            if isinstance(exc, error.HTTPError):
+                attempt.update(status=exc.code, error="http")
+            elif isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
+                attempt["error"] = "timeout"
+            else:
+                attempt["error"] = "transport"
+        raise
+    finally:
+        if attempt is not None:
+            attempt["elapsed_ms"] = (time.monotonic_ns() - started) / 1_000_000
 
 
 def _scrub(conn: ModelConnection, text: str) -> str:
@@ -96,26 +119,60 @@ class ThinkingOnly(ValueError):
     """출력 한도를 추론에 다 쓰고 답을 내지 않았다."""
 
 
-def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int) -> tuple[int, str, str]:
+def _notify(observe, attempt, payload):
+    if observe is None or "request_bytes" not in attempt:
+        return
+    try:
+        usage = payload.get("usage") if isinstance(payload, dict) else None
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            value = usage.get(key) if isinstance(usage, dict) else None
+            attempt[key] = value if type(value) is int and value >= 0 else None
+        observe(attempt)
+    except Exception:
+        pass
+
+
+def _content(message):
+    content = message.get("content") or ""
+    if isinstance(content, list):
+        content = "".join(part["text"] for part in content if isinstance(part, dict) and part.get("type", "text") == "text")
+    if not isinstance(content, str):
+        raise ValueError()
+    return content
+
+
+def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
+                observe: Callable[[dict], None] | None = None) -> tuple[int, str, str]:
     key = (conn.base_url, conn.model_id)
     variant = _accepted.get(key, 0)
     while True:
         body = {"model": conn.model_id, "messages": messages, "max_tokens": max_tokens, "temperature": 0, **NO_THINKING[variant]}
+        payload = None
+        attempt = None if observe is None else dict(max_tokens=max_tokens, truncated=False, retry=False)
         try:
-            status, text = _call(conn, "POST", "/chat/completions", body)
+            if attempt is None:
+                status, text = _call(conn, "POST", "/chat/completions", body)
+            else:
+                status, text = _call(conn, "POST", "/chat/completions", body, attempt=attempt)
+            payload = json.loads(text)
+            choice = payload["choices"][0]
+            message = choice["message"]
+            if attempt is not None:
+                attempt["truncated"] = choice.get("finish_reason") == "length"
+            content = _content(message)
         except error.HTTPError as exc:
             if exc.code in _OPTION_REJECTED and variant < len(NO_THINKING) - 1:
+                if attempt is not None:
+                    attempt["retry"] = True
                 variant += 1
                 continue
             raise
-        payload = json.loads(text)
-        choice = payload["choices"][0]
-        message = choice["message"]
-        content = message.get("content") or ""
-        if isinstance(content, list):
-            content = "".join(part["text"] for part in content if isinstance(part, dict) and part.get("type", "text") == "text")
-        if not isinstance(content, str):
-            raise ValueError()
+        except Exception:
+            if attempt is not None and attempt.get("response_bytes") is not None:
+                attempt["error"] = "response"
+            raise
+        finally:
+            _notify(observe, attempt, payload)
         _accepted[key] = variant
         thinking = content.lstrip().startswith("<think>")
         if "</think>" in content:
@@ -128,9 +185,10 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int) ->
         return status, str(payload.get("model") or conn.model_id), content.strip()
 
 
-def answer(conn: ModelConnection, prompt: str, data: str, *, max_tokens: int) -> str:
+def answer(conn: ModelConnection, prompt: str, data: str, *, max_tokens: int,
+           observe: Callable[[dict], None] | None = None) -> str:
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": data}]
-    return _completion(conn, messages, max_tokens)[2]
+    return _completion(conn, messages, max_tokens, observe=observe)[2]
 
 
 def suggest_boundary(conn: ModelConnection, prompt: str, lines: str, *, max_tokens: int = 256) -> str:

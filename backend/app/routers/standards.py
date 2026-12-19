@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field as Body
 
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
 from app.standards import practice, relations, designs, column_filters, usage, register, registration_agent, similar, rules
+from app.standards import registration_metrics
 from app.standards.dictionary import ISSUES, KINDS, build_words, comparable, is_deleted, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
@@ -924,7 +925,8 @@ class AgentRequest(BaseModel):
 
 @router.post("/registrations/{rid}/agent")
 def registration_plan(request: Request, rid: int, body: AgentRequest):
-    return registration_agent.plan(_store(request), rid, body, request.app.state.standards_chat())
+    with registration_metrics.collect(getattr(request.app.state, "registration_observer", None), rid):
+        return registration_agent.plan(_store(request), rid, body, request.app.state.standards_chat())
 
 
 class RecommendationRequest(BaseModel):
@@ -937,7 +939,8 @@ class RecommendationRequest(BaseModel):
 def registration_suggest(request: Request, rid: int, line: int, body: RecommendationRequest | None = None):
     if body and any(len(q) > 60 for q in body.queries):
         raise HTTPException(422, "검색어는 60자까지입니다.")
-    return register.suggest(_store(request), rid, line, request.app.state.standards_chat(), body)
+    with registration_metrics.collect(getattr(request.app.state, "registration_observer", None), rid, line):
+        return register.suggest(_store(request), rid, line, request.app.state.standards_chat(), body)
 
 
 class Choice(RowVersion):

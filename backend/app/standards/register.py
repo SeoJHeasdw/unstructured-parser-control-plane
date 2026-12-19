@@ -5,6 +5,7 @@ import re
 
 from fastapi import HTTPException
 
+from app.standards import registration_metrics as metrics
 from app.standards import assist, designs, library, links, naming
 from app.standards.dictionary import TERM_ABBR, domain_label, name_key
 from app.standards.workflow import encode, now
@@ -211,7 +212,7 @@ def _verified(items, hits, finish):
     result = []
     for item in items:
         try:
-            proof = assist.citation(item, hits)
+            proof = metrics.citation(item, hits)
         except HTTPException:
             continue
         cited = {"citation": f'{proof["title"]} · {proof["location"]} “{proof["quote"]}”',
@@ -269,7 +270,7 @@ def suggest(store, rid, line, chat, options=None):
     payload = {**context, "사전": dictionary, "도메인 후보": [d for k in groups for d in finish.groups[k]][:80]}
     if hits:
         try:
-            obj = assist.ask(chat, STANDARD + suffix, payload)
+            obj = metrics.ask("standard", chat, STANDARD + suffix, payload)
             proposal["standard"] = _verified(_terms(obj), hits, finish)
             if not proposal["standard"]:
                 errors["standard"] = assist.UNSUPPORTED
@@ -278,7 +279,7 @@ def suggest(store, rid, line, chat, options=None):
     else:
         errors["standard"] = "고른 업무 자료에서 이 컬럼과 맞는 구간을 찾지 못했습니다."
     try:
-        obj = assist.ask(chat, NONSTANDARD + suffix, context, policy=assist.INSTRUCTIONS)
+        obj = metrics.ask("nonstandard", chat, NONSTANDARD + suffix, context, policy=assist.INSTRUCTIONS)
         proposal["nonstandard"] = [finish(item, "nonstandard") for item in _terms(obj)]
         if not proposal["nonstandard"]:
             errors["nonstandard"] = "모델이 추정할 단서를 찾지 못했습니다."
@@ -288,7 +289,7 @@ def suggest(store, rid, line, chat, options=None):
         errors["nonstandard"] = exc.detail
     if options and any(proposal.values()):
         try:
-            verdict = assist.ask(chat, REVIEW + suffix, {**payload, "후보": proposal}, policy=assist.INSTRUCTIONS)
+            verdict = metrics.ask("review", chat, REVIEW + suffix, {**payload, "후보": proposal}, policy=assist.INSTRUCTIONS)
             proposal["review"] = assist.string(verdict.get("note"), 600)
             if not proposal["review"]:
                 errors["review"] = "검토 의견을 받지 못해 최초 후보를 유지했습니다."

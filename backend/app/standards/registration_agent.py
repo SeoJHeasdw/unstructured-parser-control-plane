@@ -1,6 +1,7 @@
 """등록 작업 안에서 검색할 용어와 대상 행을 정하고, 후속 질문에는 확인한 근거를 붙인다."""
 from fastapi import HTTPException
 
+from app.standards import registration_metrics as metrics
 from app.standards import assist, register
 
 PLAN = """원천 용어 등록 작업을 돕는다. 각 행의 line은 원천 행 번호다. 담당자의 마지막 요청에 맞는 행과
@@ -39,9 +40,9 @@ def answer(store, documents, rows, queries, question, chat):
             for hit in register._context(db, documents, row, 3, queries.get(line, [])):
                 facts.append({**hit, "passage": hit["id"]})
     hits = [{**fact, "id": n} for n, fact in enumerate(facts, 1)]
-    result = assist.ask(chat, ANSWER + "\n담당자 질문: " + question,
-                        {"근거": [{"id": f["id"], "출처": f["title"] + " " + f["location"], "text": f["body"]} for f in hits]})
-    proof = assist.citation(result, hits)
+    evidence = [{"id": f["id"], "출처": f["title"] + " " + f["location"], "text": f["body"]} for f in hits]
+    result = metrics.ask("question", chat, ANSWER + "\n담당자 질문: " + question, {"근거": evidence})
+    proof = metrics.citation(result, hits)
     text = assist.string(result.get("answer"), 1600)
     if not text:
         raise HTTPException(422, assist.UNSUPPORTED)
@@ -61,9 +62,9 @@ def plan(store, rid, body, chat):
     task = PLAN + "\n담당자 요청: " + body.message
     if body.initial:
         task += "\n이번 요청은 입력한 모든 행에 대한 추천이다. all은 true, lines는 빈 배열로 반환한다."
-    result = assist.ask(chat, task, {"기본 지시": work["prompt"], "최근 대화": body.history,
-                                    "선택 자료": [work["names"].get(str(i)) for i in work["documents"]],
-                                    "원천": summary}, policy=assist.INSTRUCTIONS)
+    payload = {"기본 지시": work["prompt"], "최근 대화": body.history,
+               "선택 자료": [work["names"].get(str(i)) for i in work["documents"]], "원천": summary}
+    result = metrics.ask("plan", chat, task, payload, policy=assist.INSTRUCTIONS)
     action = "suggest" if body.initial else result.get("action")
     if action not in ("suggest", "answer", "duplicates", "filter"):
         raise HTTPException(422, "요청을 구분하지 못했습니다. 원천 행 번호와 함께 다시 말씀해 주세요.")
