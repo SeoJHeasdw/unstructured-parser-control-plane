@@ -88,3 +88,19 @@ def plan(store, rid, body, chat):
         question = "\n".join(filter(None, [work["prompt"], body.message]))
         response.update(answer(store, work["documents"], rows, queries, question, chat))
     return response
+
+
+GROUP_PLAN = PLAN + "\n모든 행을 추천한다. 추가 검색어만 정한다."
+
+
+def group_plan(context, chat):
+    summary = [{"line": r["line"], "원천": [r[k] for k in ("system", "schema", "table", "column", "korean", "name")]}
+               for r in context.rows.values()]
+    data = {"기본 지시": context.prompt, "최근 대화": "", "원천": summary, "선택 자료": context.list_folders()}
+    plan = assist.ask(chat, GROUP_PLAN, data, policy=assist.INSTRUCTIONS)
+    queries = {}
+    for item in assist.objects(plan, "search", 12):
+        line, words = item.get("line"), item.get("queries")
+        if type(line) is int and line in context.rows and line not in queries and isinstance(words, list):
+            queries[line] = list(dict.fromkeys(q for w in words[:5] if (q := assist.string(w, 60))))
+    return queries

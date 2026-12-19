@@ -1,4 +1,5 @@
 """업무 영역별로 구분하는 근거 자료와 출처 검색."""
+from collections import defaultdict
 import json
 from pathlib import Path
 import re
@@ -114,3 +115,60 @@ def search(store, domain, query, source=None, limit=6, related_to=None):
           FROM sources s JOIN passages p ON p.source=s.id WHERE {condition} AND score>0
           ORDER BY {priority} score DESC,s.id DESC,p.id LIMIT ?""", (*params, limit))
         return [dict(row) for row in rows]
+
+
+def sheet_excerpts(db, source, sheet, first_row, count):
+    location = re.compile(re.escape(sheet) + r" · (\d+)~(\d+)행")
+    found = []
+    for record in db.execute("SELECT id,location,body FROM passages WHERE source=? ORDER BY id", (source,)):
+        span = location.fullmatch(record["location"])
+        if span and int(span[1]) < first_row + count and int(span[2]) >= first_row:
+            found.append({**dict(record), "unit": "passage"})
+            if len(found) == 8:
+                break
+    return found
+
+
+def ranked(db, ids, row, tokens, extra):
+    """선택 자료에서 식별자 일치, 보조어 일치, 같은 파일의 반복 순으로 비교한다."""
+    if not ids:
+        return []
+    column = row["column"].lower().replace(" ", "")
+    table = row["table"].lower().replace(" ", "")
+    words = list(dict.fromkeys([*tokens, *(w.lower().replace(" ", "") for w in extra if len(w) > 1)]))[:32]
+    if not words:
+        return []
+    buckets = defaultdict(list)
+    sql = """SELECT p.id,p.source,p.location,p.body,s.title FROM passages p JOIN sources s ON s.id=p.source
+             WHERE p.source IN (SELECT value FROM json_each(?)) ORDER BY p.id"""
+    for record in db.execute(sql, (json.dumps(ids),)):
+        text = record["body"].lower().replace(" ", "")
+        matched = [w for w in words if w and w in text]
+        if not matched:
+            continue
+        direct, related = bool(column and column in text), bool(table and table in text)
+        reason = "컬럼·테이블" if direct and related else "컬럼" if direct else "테이블" if related else "보조어"
+        score = 1000 * direct + 500 * related + sum(min(len(w), 12) for w in matched)
+        best = buckets[record["source"]]
+        if len(best) == 16 and score <= best[-1]["score"]:
+            continue
+        if any(h["body"] == record["body"] for h in best):
+            continue
+        best.append({**dict(record), "reason": reason, "score": score})
+        best.sort(key=lambda h: -h["score"])
+        del best[16:]
+    hits = [hit for best in buckets.values() for hit in best]
+    hits.sort(key=lambda h: -h["score"])
+    chosen, repeats = [], []
+    for hit in hits:
+        same = [h for h in chosen + repeats if h["source"] == hit["source"]]
+        if any(h["body"] == hit["body"] or (h["location"] == hit["location"] and
+               (h["body"][-80:] == hit["body"][:80] or hit["body"][-80:] == h["body"][:80])) for h in same):
+            continue
+        if not same:
+            chosen.append(hit)
+        elif len(repeats) < 8:
+            repeats.append(hit)
+        if len(chosen) == 8:
+            break
+    return (chosen + repeats)[:8]

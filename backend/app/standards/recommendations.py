@@ -152,6 +152,36 @@ def _partition(rows):
     return groups
 
 
+def search_revision():
+    from app.standards.recommendation_context import RULES
+    return digest([RULES, registration_agent.GROUP_PLAN])
+
+
+def group_scopes(db, groups, ids, overrides):
+    if any(n < 1 or n > len(groups) or not set(docs) <= set(ids) for n, docs in overrides.items()):
+        raise HTTPException(422, "묶음 번호와 미리보기에서 선택한 자료 범위를 확인하세요.")
+    tables = {g["table"].strip().upper() for g in groups if g["table"].strip()}
+    areas = {g["area"].strip() for g in groups if g["area"].strip()}
+    matches = defaultdict(set)
+    domains = {}
+    if ids:
+        for source, domain in db.execute("SELECT id,domain FROM sources WHERE id IN (SELECT value FROM json_each(?))",
+                                         (encode(ids),)):
+            domains[source] = domain
+        for source, token in db.execute("""SELECT source,token FROM source_keys WHERE source IN
+                (SELECT value FROM json_each(?)) AND token IN (SELECT value FROM json_each(?))""",
+                                        (encode(ids), encode(sorted(tables)))):
+            matches[source].add(token)
+    scopes = []
+    for n, group in enumerate(groups, 1):
+        table = group["table"].strip().upper()
+        area = group["area"].strip()
+        relevant = [i for i in ids if (not matches[i] or table in matches[i])
+                    and (not area or domains.get(i) not in areas or domains[i] == area)]
+        scopes.append({"group_id": n, **group, "documents": sorted(set(overrides.get(n, relevant)))})
+    return scopes
+
+
 def _scope(body, ids):
     return dict(revision=body.revision, filters=body.filters.model_dump() if body.filters else None,
                 lines=sorted(set(body.lines or [])), exclude_lines=sorted(set(body.exclude_lines)),
@@ -160,8 +190,8 @@ def _scope(body, ids):
 
 def versions_for(store, db, documents, model, prompt):
     return dict(documents=documents, model=model, rules=1, group_size=GROUP_SIZE,
-                    dictionary={k: (store.read(k, db) or {}).get("fingerprint") for k in ("words", "terms", "domains")},
-                    prompt=digest(prompt), templates=digest([assist.POLICY, assist.INSTRUCTIONS, registration_agent.PLAN,
+                dictionary={k: (store.read(k, db) or {}).get("fingerprint") for k in ("words", "terms", "domains")},
+                prompt=digest(prompt), templates=digest([assist.POLICY, assist.INSTRUCTIONS, registration_agent.PLAN,
                                                                  register.STANDARD, register.NONSTANDARD, register.REVIEW]))
 
 
@@ -176,9 +206,14 @@ def _snapshot(store, db, design, body, connection):
         raise HTTPException(422, "맥락 문서는 60개 이내로 다시 골라 주세요.")
     documents = _documents(store, db, ids)
     groups = _partition(rows)
+    groups = group_scopes(db, groups, ids, body.group_documents)
     scope = _scope(body, ids)
+    scope.update(group_digest=digest(groups), search_rules=search_revision())
     versions = versions_for(store, db, documents, connection(), body.prompt)
-    evidence = _evidence(db, ids, rows)
+    by_documents = defaultdict(list)
+    for row in rows:
+        by_documents[tuple(groups[row["group_id"]-1]["documents"])].append(row)
+    evidence = sum(_evidence(db, selected, members) for selected, members in by_documents.items())
     requires_choice = body.documents is None and len(linked) > register.DOCUMENTS
     fingerprint = digest([design, scope, versions, rows, requires_choice])
     estimate = dict(logical_calls_before_retries=len(groups) + len(rows) * 2 + evidence, billing_tokens=None, currency_cost=None)
@@ -192,8 +227,8 @@ def _snapshot(store, db, design, body, connection):
 
 def preview(store, design, body, connection):
     with _read_inputs(store) as db:
-        summary, _, _, _, _, linked, requires_choice = _snapshot(store, db, design, body, connection)
-        return {**summary, "linked_documents": linked, "requires_document_choice": requires_choice}
+        summary, _, _, groups, _, linked, requires_choice = _snapshot(store, db, design, body, connection)
+        return {**summary, "group_scopes": groups, "linked_documents": linked, "requires_document_choice": requires_choice}
 
 
 def _job(item):
@@ -215,7 +250,10 @@ def _stamp(db, design):
 
 
 def create(store, design, body, connection):
-    signature = digest([design, body.model_dump()])
+    request = body.model_dump()
+    if not request["group_documents"]:
+        request.pop("group_documents")
+    signature = digest([design, request])
     with _read_inputs(store) as db:
         if job := _existing(db, body.request_key, signature):
             return job
@@ -228,7 +266,6 @@ def create(store, design, body, connection):
     if requires_choice:
         raise HTTPException(422, "연결 문서가 60개를 넘습니다. 사용할 문서를 직접 골라 주세요.")
     frozen = [(r["line"], r["group_id"], r["version"], digest(r), encode(r)) for r in rows]
-    documents = encode(scope["documents"])
     if versions["model"] != connection():
         raise HTTPException(409, STALE)
     with store.session(write=True) as db:
@@ -240,7 +277,7 @@ def create(store, design, body, connection):
                             VALUES(?,?,?,?,?,?,?,?)""", (design, now(), body.request_key, signature, encode(scope),
                                                           encode(versions), encode(body.budget), encode(summary))).lastrowid
         db.executemany("INSERT INTO recommend_groups(job,group_id,scope,documents) VALUES(?,?,?,?)",
-                       ((job, n, encode(group), documents) for n, group in enumerate(groups, 1)))
+                       ((job, g["group_id"], encode({k: g[k] for k in GROUP_FIELDS}), encode(g["documents"])) for g in groups))
         db.executemany("""INSERT INTO recommend_rows(job,line,group_id,source_version,input_digest,payload)
                           VALUES(?,?,?,?,?,?)""", ((job, *row) for row in frozen))
         return _existing(db, body.request_key, signature)

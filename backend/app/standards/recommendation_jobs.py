@@ -1,5 +1,4 @@
 """대량 추천의 실행 명령, 판 검사와 진행 기록."""
-from collections import Counter
 import json
 from time import time
 
@@ -40,15 +39,37 @@ def pause(db, job, reason):
     transition(db, job, "pausing" if busy else "paused", reason)
 
 
+def groups_for(db, job):
+    return [{**json.loads(r["scope"]), "group_id": r["group_id"], "documents": json.loads(r["documents"])}
+            for r in db.execute("SELECT * FROM recommend_groups WHERE job=? ORDER BY group_id", (job,))]
+
+
+class ChangedDocuments(HTTPException):
+    def __init__(self):
+        super().__init__(409, drafts.STALE)
+
+
 def check_inputs(store, item, model, group=None, line=None):
     frozen = json.loads(item["input_versions"])
     scope = json.loads(item["scope"])
     with store.session() as db:
         stamp = drafts._stamp(db, item["design"])
-        try:
-            docs = drafts._documents(store, db, scope["documents"])
-        except drafts._ChangedFiles:
+        if "group_digest" in scope and (scope.get("search_rules") != drafts.search_revision()
+                or drafts.digest(groups_for(db, item["id"])) != scope["group_digest"]):
             raise HTTPException(409, drafts.STALE)
+        try:
+            ids = scope["documents"]
+            if group:
+                ids = json.loads(db.execute("SELECT documents FROM recommend_groups WHERE job=? AND group_id=?",
+                                            (item["id"], group)).fetchone()[0])
+                if not set(ids) <= set(scope["documents"]):
+                    raise HTTPException(409, drafts.STALE)
+                frozen["documents"] = [d for d in frozen["documents"] if d["id"] in ids]
+            docs = drafts._documents(store, db, ids)
+        except (drafts._ChangedFiles, HTTPException, OSError) as exc:
+            raise ChangedDocuments() from exc
+        if docs != frozen["documents"]:
+            raise ChangedDocuments()
         current = drafts.versions_for(store, db, docs, model, scope["prompt"])
         if not frozen["model"]:
             frozen["model"] = model
@@ -89,12 +110,12 @@ def usage(db, job):
 def summary(store, job):
     with store.session() as db:
         item = get(db, job)
-        counts = Counter(dict(db.execute("SELECT state,count(*) FROM recommend_rows WHERE job=? GROUP BY state", (job,))))
+        counts = dict(db.execute("SELECT state,count(*) FROM recommend_rows WHERE job=? GROUP BY state", (job,)))
         run = db.execute("SELECT reason FROM recommend_runs WHERE job=?", (job,)).fetchone()
         used = usage(db, job)
         budget = json.loads(item["budget"])
         seq = db.execute("SELECT max(seq) FROM recommend_events WHERE job=?", (job,)).fetchone()[0]
-        return {**drafts._job(item), "prompt": json.loads(item["scope"])["prompt"], "budget": budget,
+        return {**drafts._job(item), "group_scopes": groups_for(db, job), "prompt": json.loads(item["scope"])["prompt"], "budget": budget,
                 "usage": used, "remaining": {k: max(0, v-used[k]) for k, v in budget.items()},
                 "counts": counts, "last_seq": seq or 0, "reason": run[0] if run else ""}
 
@@ -119,10 +140,33 @@ def detail(store, job, line):
     try:
         check_inputs(store, item, json.loads(item["input_versions"])["model"], row["group_id"], line)
         stale = False
-    except HTTPException:
+    except (HTTPException, OSError):
         stale = True
     return {"input": json.loads(row["payload"]), "state": "stale" if stale else row["state"], "steps": steps,
             "proposal": None if stale or not steps else next((s["result"] for s in reversed(steps) if s["result"]), None)}
+
+
+def checked_proposal(store, job, line):
+    result = detail(store, job, line)
+    proposal = result["proposal"]
+    if not proposal or result["state"] != "completed":
+        raise HTTPException(409, "검토가 끝난 최신 추천이 필요합니다.")
+    with store.session() as db:
+        group = result["input"]["group_id"]
+        ids = json.loads(db.execute("SELECT documents FROM recommend_groups WHERE job=? AND group_id=?",
+                                    (job, group)).fetchone()[0])
+        versions = json.loads(get(db, job)["input_versions"])["documents"]
+        allowed = {v["id"]: v for v in versions if v["id"] in ids}
+        for candidate in proposal["standard"]:
+            target = candidate["target"]
+            source = target["source"]
+            hit = db.execute("SELECT body,location FROM passages WHERE id=? AND source=?",
+                             (target["passage"], source)).fetchone()
+            if (not hit or source not in allowed or target["quote"] not in hit["body"]
+                    or target.get("location") != hit["location"]
+                    or any(target.get(k) != allowed[source][k] for k in ("digest", "index", "context"))):
+                raise HTTPException(409, "선택한 자료의 인용과 판을 다시 확인하세요.")
+    return proposal
 
 
 def replay(db, job, key, signature):
@@ -170,6 +214,13 @@ def control(runner, job, action, body):
             if stamp != drafts._stamp(db, item["design"]):
                 raise HTTPException(409, drafts.STALE)
             if action == "start":
+                scope = json.loads(item["scope"])
+                if "group_digest" not in scope:
+                    groups = drafts.group_scopes(db, groups_for(db, job), scope["documents"], {})
+                    db.executemany("UPDATE recommend_groups SET documents=? WHERE job=? AND group_id=?",
+                                   ((encode(g["documents"]), job, g["group_id"]) for g in groups))
+                    scope.update(group_digest=drafts.digest(groups), search_rules=drafts.search_revision())
+                    db.execute("UPDATE recommend_jobs SET scope=? WHERE id=?", (encode(scope), job))
                 db.execute("INSERT INTO recommend_runs(job,model) VALUES(?,?)", (job, model))
                 db.execute("""INSERT INTO recommend_steps(job,group_id,line,stage)
                               SELECT job,group_id,0,'plan' FROM recommend_groups WHERE job=?""", (job,))

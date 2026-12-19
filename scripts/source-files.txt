@@ -109,6 +109,7 @@ backend/app/standards/pdf_text.py
 backend/app/standards/practice.py
 backend/app/standards/practice_sources.py
 backend/app/standards/reader.py
+backend/app/standards/recommendation_context.py
 backend/app/standards/recommendation_jobs.py
 backend/app/standards/recommendation_runner.py
 backend/app/standards/recommendations.py
@@ -207,6 +208,7 @@ backend/tests/test_qc_gold.py
 backend/tests/test_qc_ledger.py
 backend/tests/test_qc_overview_scope.py
 backend/tests/test_qc_upgrade.py
+backend/tests/test_recommendation_context.py
 backend/tests/test_recommendation_runner.py
 backend/tests/test_recommendations.py
 backend/tests/test_registration_metrics.py

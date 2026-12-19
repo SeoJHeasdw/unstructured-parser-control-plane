@@ -8,7 +8,7 @@ from time import time
 
 from fastapi import HTTPException
 
-from app.standards import assist, library, recommendations as drafts, register, registration_agent
+from app.standards import recommendations as drafts, recommendation_context, registration_agent
 from app.standards import recommendation_jobs as jobs
 from app.standards.workflow import encode
 
@@ -128,44 +128,16 @@ class Transfer:
             self.attempt = {}
 
 
-def execute(store, step, item, chat):
+def execute(store, step, chat):
     job, group, line, stage = (step[k] for k in ("job", "group_id", "line", "stage"))
-    prompt = json.loads(item["scope"])["prompt"]
-    with store.session() as db:
-        ids = json.loads(db.execute("SELECT documents FROM recommend_groups WHERE job=? AND group_id=?",
-                                    (job, group)).fetchone()[0])
-        rows = [json.loads(r[0]) for r in db.execute("""SELECT payload FROM recommend_rows
-                    WHERE job=? AND group_id=? ORDER BY line""", (job, group))]
-        if stage == "plan":
-            names = library.places(store, ids, db)
-        else:
-            row = next(r for r in rows if r["line"] == line)
-            previous = {r[0]: json.loads(r[1]) for r in db.execute("""SELECT stage,result FROM recommend_steps
-                         WHERE job=? AND group_id=? AND line IN (0,?) AND status IN ('done','no_evidence')""",
-                                                                  (job, group, line))}
-            queries = previous["plan"].get(str(line), [])
-            hits = register._context(db, ids, row, queries=queries)
+    context = recommendation_context.Context(store, job, group)
     if stage == "plan":
-        summary = [{"line": r["line"], "원천": [r[k] for k in ("system", "schema", "table", "column", "korean", "name")]}
-                   for r in rows]
-        data = {"기본 지시": prompt, "최근 대화": "", "원천": summary, "선택 자료": [names[i]["자료"] for i in ids]}
-        plan = assist.ask(chat, registration_agent.PLAN + "\n모든 행을 추천한다. 추가 검색어만 정한다.",
-                          data, policy=assist.INSTRUCTIONS)
-        allowed = {r["line"] for r in rows}
-        return {q["line"]: [v for w in q["queries"][:5] if (v := assist.string(w, 60))]
-                for q in assist.objects(plan, "search", 12) if type(q.get("line")) is int
-                and q["line"] in allowed and isinstance(q.get("queries"), list)}
-    prior = previous.get("nonstandard", previous.get("standard", {}))
-    proposal = {k: prior.get(k, []) for k in ("standard", "nonstandard")}
-    errors = prior.get("errors", {})
-    prepared = register.inputs(store, row, hits, queries, prompt)
-    if stage != "review" or any(proposal.values()):
-        register.recommend(stage, chat, prepared, hits, proposal, errors)
-    else:
-        errors["review"] = "검토할 후보가 없습니다."
-    for candidate in proposal["standard"]:
-        candidate["target"]["token"] = row["column"]
-    return {**proposal, "errors": errors, "hits": len(hits), "queries": queries}
+        return registration_agent.group_plan(context, chat)
+    with store.session() as db:
+        previous = {r[0]: json.loads(r[1]) for r in db.execute("""SELECT stage,result FROM recommend_steps
+                     WHERE job=? AND group_id=? AND line IN (0,?) AND status IN ('done','no_evidence')""",
+                                                              (job, group, line))}
+    return recommendation_context.suggest(context, stage, line, previous, chat)
 
 
 def advance(db, step, result, state, reason, wait):
@@ -205,7 +177,7 @@ def perform(runner, step):
     result, reason, state, wait = None, "", "done", 0
     try:
         chat = runner.chat(step["model"], transfer.reserve, transfer.observe)
-        result = execute(store, step, item, chat)
+        result = execute(store, step, chat)
         if step["stage"] == "standard" and not result["hits"]:
             state = "no_evidence"
         elif step["stage"] == "review" and (result["errors"].keys() - ({"standard"} if not result["hits"] else set())):
@@ -214,8 +186,11 @@ def perform(runner, step):
         state, reason = "failed", "invalid_response" if exc.status_code == 422 else "model"
     except Exception:
         state, reason = "failed", "execution"
+    changed_documents = False
     try:
         stamp = transfer.validate()
+    except jobs.ChangedDocuments:
+        stamp, changed_documents = None, True
     except (HTTPException, OSError, ValueError):
         stamp = None
     attempt = transfer.attempt
@@ -227,6 +202,11 @@ def perform(runner, step):
             return
         if uncertain:
             state, reason = "unknown_delivery", "confirm_before_retry"
+        elif changed_documents:
+            result, state, reason = None, "stale", "documents"
+            db.execute("""UPDATE recommend_steps SET status='stale',reason='documents'
+                          WHERE job=? AND group_id=? AND status='queued'""", (job, step["group_id"]))
+            db.execute("UPDATE recommend_rows SET state='stale' WHERE job=? AND group_id=?", (job, step["group_id"]))
         elif stamp != drafts._stamp(db, item["design"]) or transfer.blocked == "stale":
             result, state, reason = None, "stale", "inputs"
         elif transfer.blocked:
@@ -238,7 +218,8 @@ def perform(runner, step):
                                (step["id"],)).fetchone()[0]
             if count < 3:
                 state, reason, wait = "queued", "backoff", delay(attempt.get("retry_after"))
-        if (state in ("unknown_delivery", "stale") or reason in ("connection", "paused")) and jobs.get(db, job)["status"] == "running":
+        stop = state == "unknown_delivery" or reason in ("connection", "paused", "inputs")
+        if stop and jobs.get(db, job)["status"] == "running":
             jobs.pause(db, job, reason)
         advance(db, step, result, state, reason, wait)
     runner.wake()

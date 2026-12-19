@@ -889,6 +889,7 @@ class RecommendationFilters(Filters, extra="forbid"):
 
 
 class RecommendationScope(BaseModel, extra="forbid"):
+    group_documents: dict[PositiveInt, list[PositiveInt]] = Body(default_factory=dict)
     revision: PositiveInt
     lines: list[PositiveInt] | None = None
     filters: RecommendationFilters | None = None

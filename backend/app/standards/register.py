@@ -248,11 +248,11 @@ REVIEW = """추천 결과를 원천·근거와 대조하여 의미 오류, 중�
 "nonstandard":[{"name":"","definition":"","english":"","abbr":"","domain":"","comparison":"","reason":""}]}"""
 
 
-def inputs(store, row, hits, queries, instruction):
+def inputs(store, row, hits, queries, instruction, *, finish=None):
     column = {"시스템": row.get("system", ""), "스키마": row.get("schema", ""), "테이블": row.get("table", ""),
               "컬럼": row["column"], "자료형": row.get("datatype", ""), "기존 한글명": row.get("korean", ""),
               "기존 설명": row.get("source_definition", "")}
-    finish = Finisher(store)
+    finish = finish or Finisher(store)
     suffix = f"\n담당자 요청: {instruction}" if instruction else ""
     context = {"컬럼": column, "근거": assist.placed(store, hits)}
     dictionary = _lookup(finish, row, queries)
@@ -261,7 +261,7 @@ def inputs(store, row, hits, queries, instruction):
     return finish, suffix, payload
 
 
-def recommend(stage, chat, inputs, hits, proposal, errors):
+def recommend(stage, chat, inputs, hits, proposal, errors, *, strict=False):
     finish, suffix, payload = inputs
     if stage == "standard":
         if not hits:
@@ -288,7 +288,7 @@ def recommend(stage, chat, inputs, hits, proposal, errors):
                 continue
             items = _terms({"terms": verdict[kind]})
             revised = _verified(items, hits, finish) if kind == "standard" else [finish(i, kind) for i in items]
-            if revised:
+            if revised and (not strict or len(revised) == len(verdict[kind])):
                 proposal[kind] = revised
                 errors.pop(kind, None)
             else:

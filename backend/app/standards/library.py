@@ -405,12 +405,18 @@ def places(store, sources, db=None) -> dict:
     with (store.session() if db is None else nullcontext(db)) as db:
         rows = db.execute(f"""SELECT s.id,s.domain,s.title,coalesce(a.folder,'') AS folder FROM sources s
                     LEFT JOIN source_assets a ON a.source=s.id WHERE s.id IN ({",".join("?" * len(ids))})""", ids).fetchall()
-    notes = {(f["domain"], f["path"]): f["note"] for f in folders(store) if f["note"]}
+    notes = {}
     out = {}
     for row in rows:
         parts = row["folder"].split("/") if row["folder"] else []
         chain = [("", row["domain"]), *(("/".join(parts[:i+1]), parts[i]) for i in range(len(parts)))]
-        described = [f"{name}: {notes[(row['domain'], path)]}" for path, name in chain if (row["domain"], path) in notes]
+        described = []
+        for path, name in chain:
+            key = row["domain"], path
+            if key not in notes:
+                notes[key] = _note(place(store, *key))
+            if notes[key]:
+                described.append(f"{name}: {notes[key]}")
         out[row["id"]] = {"자료": "/".join([*parts, row["title"]]), **({"폴더 설명": " > ".join(described)[:400]} if described else {})}
     return out
 
