@@ -12,7 +12,7 @@ export const TERM_COLUMNS = ['영문명', '영문 약어', '용어 설명', '도
 export const fields = ['name','definition','abbr','domain','system','table'] as const;
 export const extraColumns = ['words','basis','datatype','schema','korean'] as const;
 export const mappingLabels = {
-  column:'원천 컬럼', state:'상태', name:'용어', definition:'용어 설명', abbr:'영문 컬럼명 / 약어',
+  english:'영문명', column:'원천 컬럼', state:'상태', name:'용어', definition:'용어 설명', abbr:'영문 컬럼명 / 약어',
   domain:'도메인', system:'원천 시스템', table:'원천 테이블', words:'단어 조합', basis:'추천 근거',
   datatype:'자료형', schema:'스키마', korean:'기존 한글명',
 };
@@ -25,6 +25,7 @@ export function MappingHeaders({filters, review}: {filters?:FilterSource; review
     {[...fields,...extraColumns].map(key=><th key={key}>{mappingLabels[key]}
       {!(review && key==='basis') && <ColumnFilter column={review && key==='definition'?'description':key} label={mappingLabels[key]} source={filters}/>}
     </th>)}
+    {!review && <th>영문명<ColumnFilter column="english" label="영문명" source={filters}/></th>}
   </>;
 }
 

@@ -1,8 +1,4 @@
-"""용어 등록 신청: 원천 매핑 현황에서 넘긴 행(한 번에 100행까지)에 생성 모델이 용어 후보를 낸다.
-
-표준 추천은 고른 업무 자료와 담당자 지시를 근거로 원문을 인용한 후보만 받는다. 비표준 추천은 자료와 지시 없이 컬럼 정보만으로
-모델이 추정한 후보다. 사전으로 채우지 못한 영문명·약어·도메인 초안은 따로 둔다.
-"""
+"""용어 등록 신청의 작업표와 문서 인용·비표준 후보 검증."""
 from collections import defaultdict
 import json
 import re
@@ -29,7 +25,7 @@ STANDARD = FIELDS + """원천 컬럼에 붙일 표준 용어 후보를 낸다. �
 인용할 근거가 없으면 terms를 빈 배열로 둔다. 다음 형식으로만 답한다.
 {"terms":[{"name":"용어","english":"","abbr":"","domain":"","comparison":"","definition":"설명","id":근거번호,"quote":"원문","reason":"고른 이유"}]}"""
 
-NONSTANDARD = FIELDS + """사내 표준 사전과 업무 자료 없이, 주어진 컬럼 정보와 일반 지식만으로 이 컬럼이 무엇을 담는지 추정해 한글 용어 후보를 낸다.
+NONSTANDARD = FIELDS + """업무 자료와 담당자 지시를 반영해 실무에서 가장 자연스러운 한글 표현을 제안한다. 표준 사전 명칭이나 분류어 규칙에 얽매이지 않는다.
 담당자가 놓친 맥락을 찾으려는 것이다. 후보 수는 추정이 서는 만큼 1~5개로 정하고, 확실하면 적게 낸다.
 후보마다 뜻을 한 문장으로 설명하고 추정의 단서를 reason에 적는다. 단서가 없으면 terms를 빈 배열로 둔다. 다음 형식으로만 답한다.
 {"terms":[{"name":"용어","english":"","abbr":"","domain":"","comparison":"","definition":"설명","reason":"추정 단서"}]}"""
@@ -140,10 +136,10 @@ def configure(store, rid, body):
     return view(store, rid)
 
 
-def _context(db, documents, row, limit=8):
-    tokens = [row.get("column", ""), row.get("table", ""), *row.get("column", "").split("_"),
-              *re.findall(r"[가-힣]{2,}", row.get("korean", "") + " " + row.get("definition", ""))]
-    tokens = list(dict.fromkeys(t.casefold() for t in tokens if len(t) > 1))[:10]
+def _context(db, documents, row, limit=8, queries=()):
+    tokens = [row.get("column", ""), row.get("table", ""), *queries, *row.get("column", "").split("_"),
+              *re.findall(r"[가-힣]{2,}", row.get("korean", "") + " " + row.get("source_definition", ""))]
+    tokens = list(dict.fromkeys(name_key(t).lower() for t in tokens if len(name_key(t)) > 1))[:10]
     if not documents or not tokens:
         return []
     scores = " + ".join("CASE WHEN instr(replace(lower(p.body),' ',''),?) THEN ? ELSE 0 END" for _ in tokens)
@@ -176,6 +172,12 @@ class Finisher:
         choices = self.groups.get(last, [])
         abbr = "" if unknown else result["abbr"]
         english = "" if unknown else links.computed(self.book.words, parts, "english")
+        term = self.lexicon.terms_by_name.get(name_key(name))
+        if term:
+            abbr = term.abbr or abbr
+            english = term.english or english
+            if term.domain:
+                choices = [term.domain]
         draft = {}
         suggested_abbr = assist.string(item.get("abbr"), 128).upper()
         if not abbr and TERM_ABBR.fullmatch(suggested_abbr):
@@ -184,7 +186,11 @@ class Finisher:
             draft["english"] = value
         if len(choices) > 1 and item.get("domain") in choices:
             draft["domain"] = item["domain"]
-        return {"name": name, "origin": origin, "definition": item["definition"], "reason": item.get("reason", ""),
+        origins = {"name": "ai", "definition": "ai", "words": "ai" if unknown else "words",
+                   "abbr": "term" if term and term.abbr else "words", "english": "term" if term and term.english else "words",
+                   "domain": "term" if term and term.domain else "domain"}
+        origins.update({key: "ai" for key in draft})
+        return {"name": name, "origin": origin, "origins": origins, "definition": item["definition"], "reason": item.get("reason", ""),
                 "words": "+".join(parts), "abbr": abbr, "english": english, "draft_fields": draft,
                 "comparison": assist.string(item.get("comparison")),
                 "unknown": unknown, "domain": choices[0] if len(choices) == 1 else "", "domains": choices,
@@ -201,37 +207,70 @@ def _terms(obj):
     return out
 
 
-def suggest(store, rid, line, chat):
-    """한 행의 표준 추천과 비표준 추천. 표준 추천은 인용을 확인한 후보만 남긴다."""
+def _verified(items, hits, finish):
+    result = []
+    for item in items:
+        try:
+            proof = assist.citation(item, hits)
+        except HTTPException:
+            continue
+        cited = {"citation": f'{proof["title"]} · {proof["location"]} “{proof["quote"]}”',
+                 "target": {"source": proof["source"], "passage": proof["id"], "quote": proof["quote"]}}
+        result.append(finish({**item, **cited}, "standard"))
+    return result
+
+
+def _lookup(finish, row, queries):
+    lex = finish.lexicon
+    keys = dict.fromkeys(name_key(k) for k in [row["column"], row.get("korean", ""), row["name"],
+                                              *queries, *row.get("candidates", []), *row["column"].split("_")] if k)
+    terms, words = {}, {}
+    for key in keys:
+        for group in (lex.term_groups, lex.terms_by_abbr, lex.terms_by_english):
+            for term in group.get(key, [])[:4]:
+                terms[term.line] = [term.name, term.abbr, term.domain, term.description[:200]]
+        for group in (lex.names, lex.abbrs, lex.english):
+            for word, _ in group.get(key, [])[:4]:
+                words[word.name] = [word.name, word.english, word.abbr]
+    return {"용어": list(terms.values())[:12], "단어": list(words.values())[:20]}
+
+
+REVIEW = """추천 결과를 원천·근거와 대조하여 의미 오류, 중복, 도메인 적합성을 검토한다.
+비표준 표현은 사전 규칙 위반으로 감점하지 않는다. note에 검토 의견과 수정 이유를 한두 문장으로 적는다.
+수정이 필요하면 standard 또는 nonstandard에 교체할 후보 목록을 완전하게 적고, 유지할 쪽은 생략한다.
+표준 후보는 반드시 해당 근거 id와 연속 원문 quote를 포함한다.
+{"note":"검토 의견","standard":[{"name":"","definition":"","english":"","abbr":"","domain":"","comparison":"","reason":"","id":1,"quote":""}],
+"nonstandard":[{"name":"","definition":"","english":"","abbr":"","domain":"","comparison":"","reason":""}]}"""
+
+
+def suggest(store, rid, line, chat, options=None):
     with store.session() as db:
         work = _work(db, rid)
-        if line not in json.loads(work["lines"]):
+        lines = json.loads(work["lines"])
+        if line not in lines:
             raise HTTPException(404, "이 신청에 없는 행입니다.")
         row = _row(db, work["design"], line)
-        if row["state"] not in OPEN:
-            raise HTTPException(409, "승인 대기·승인 완료·삭제 행은 추천할 수 없습니다.")
-        documents = json.loads(work["documents"]) if work["documents"] is not None else \
-            [d["id"] for d in linked_documents(db, [row])]
-        hits = _context(db, documents, row)
+        if row["state"] not in OPEN or (options and options.version != row["version"]):
+            raise HTTPException(409, "원천 행이 바뀌었습니다. 최신 값을 확인하세요.")
+        documents = json.loads(work["documents"]) if work["documents"] is not None else [
+            d["id"] for d in linked_documents(db, [_row(db, work["design"], n) for n in lines])]
+        queries = options.queries if options else []
+        hits = _context(db, documents, row, queries=queries)
     column = {"시스템": row.get("system", ""), "스키마": row.get("schema", ""), "테이블": row.get("table", ""),
               "컬럼": row["column"], "자료형": row.get("datatype", ""), "기존 한글명": row.get("korean", ""),
               "기존 설명": row.get("source_definition", "")}
     finish = Finisher(store)
     proposal, errors = {"standard": [], "nonstandard": []}, {}
+    instruction = "\n".join(filter(None, [work["prompt"], options.instruction if options else ""]))
+    suffix = f"\n담당자 요청: {instruction}" if instruction else ""
+    context = {"컬럼": column, "근거": assist.placed(store, hits)}
+    dictionary = _lookup(finish, row, queries)
+    groups = sorted(finish.groups, key=lambda k: not any(k in name_key(q) for q in [*queries, row["name"]]))
+    payload = {**context, "사전": dictionary, "도메인 후보": [d for k in groups for d in finish.groups[k]][:80]}
     if hits:
-        task = STANDARD + (f"\n담당자 요청: {work['prompt'][:1000]}" if work["prompt"] else "")
         try:
-            domains = [label for group in finish.groups.values() for label in group]
-            obj = assist.ask(chat, task, {"컬럼": column, "사전 후보": row.get("candidates", [])[:10], "도메인 후보": domains[:80],
-                                          "근거": assist.placed(store, hits)})
-            for item in _terms(obj):
-                try:
-                    proof = assist.citation(item, hits)
-                except HTTPException:
-                    continue
-                cited = {"citation": f'{proof["title"]} · {proof["location"]} “{proof["quote"]}”',
-                         "target": {"source": proof["source"], "passage": proof["id"], "quote": proof["quote"], "token": row["column"]}}
-                proposal["standard"].append(finish({**item, **cited}, "standard"))
+            obj = assist.ask(chat, STANDARD + suffix, payload)
+            proposal["standard"] = _verified(_terms(obj), hits, finish)
             if not proposal["standard"]:
                 errors["standard"] = assist.UNSUPPORTED
         except HTTPException as exc:
@@ -239,7 +278,7 @@ def suggest(store, rid, line, chat):
     else:
         errors["standard"] = "고른 업무 자료에서 이 컬럼과 맞는 구간을 찾지 못했습니다."
     try:
-        obj = assist.ask(chat, NONSTANDARD, {"컬럼": column}, policy=assist.INSTRUCTIONS)
+        obj = assist.ask(chat, NONSTANDARD + suffix, context, policy=assist.INSTRUCTIONS)
         proposal["nonstandard"] = [finish(item, "nonstandard") for item in _terms(obj)]
         if not proposal["nonstandard"]:
             errors["nonstandard"] = "모델이 추정할 단서를 찾지 못했습니다."
@@ -247,8 +286,35 @@ def suggest(store, rid, line, chat):
         if exc.status_code == 409:
             raise
         errors["nonstandard"] = exc.detail
-    proposal.update(errors=errors, at=now(), documents=documents)
+    if options and any(proposal.values()):
+        try:
+            verdict = assist.ask(chat, REVIEW + suffix, {**payload, "후보": proposal}, policy=assist.INSTRUCTIONS)
+            proposal["review"] = assist.string(verdict.get("note"), 600)
+            if not proposal["review"]:
+                errors["review"] = "검토 의견을 받지 못해 최초 후보를 유지했습니다."
+            else:
+                for kind in ("standard", "nonstandard"):
+                    if kind not in verdict or not verdict[kind]:
+                        continue
+                    items = _terms({"terms": verdict[kind]})
+                    revised = _verified(items, hits, finish) if kind == "standard" else [finish(i, kind) for i in items]
+                    if revised:
+                        proposal[kind] = revised
+                        errors.pop(kind, None)
+                    else:
+                        errors["review"] = "수정안 검증 실패 · 해당 후보는 최초 추천을 유지했습니다."
+        except HTTPException as exc:
+            errors["review"] = exc.detail
+    for candidate in proposal["standard"]:
+        candidate["target"]["token"] = row["column"]
+    proposal.update(errors=errors, at=now(), version=row["version"], prompt=work["prompt"],
+                    documents=documents, queries=queries, hits=len(hits),
+                    matches=sum(map(len, dictionary.values())), instruction=instruction)
     with store.session(write=True) as db:
+        designs.checked(db, work["design"], line, row["version"])
+        latest = _work(db, rid)
+        if any(latest[k] != work[k] for k in ("prompt", "documents")):
+            raise HTTPException(409, "맥락 문서 또는 지시가 변경됐습니다. 다시 추천해 주세요.")
         db.execute("INSERT OR REPLACE INTO registration_rows VALUES(?,?,?)", (rid, line, encode(proposal)))
     return proposal
 
@@ -272,7 +338,9 @@ def choose(store, rid, line, body):
                    english=body.english.strip(), words="+".join(p["name"] or p["text"] for p in computed["pieces"]),
                    basis=basis, reviewed=True, citation="", target=None)
         if body.origin == "standard":
-            if not body.target or len(body.target.quote.strip()) < 3:
+            selected = json.loads(work["documents"]) if work["documents"] is not None else [
+                d["id"] for d in linked_documents(db, [_row(db, work["design"], n) for n in json.loads(work["lines"])])]
+            if not body.target or body.target.source not in selected or len(body.target.quote.strip()) < 3:
                 raise HTTPException(409, "표준 추천의 인용 원문을 확인하세요.")
             hit = db.execute("SELECT s.title,p.location,p.body FROM passages p JOIN sources s ON s.id=p.source WHERE p.id=? AND s.id=?",
                              (body.target.passage, body.target.source)).fetchone()
@@ -280,6 +348,21 @@ def choose(store, rid, line, body):
                 raise HTTPException(409, "인용한 원문을 확인할 수 없습니다. 다시 추천을 받아 주세요.")
             row["target"] = {**body.target.model_dump(), "token": row["column"]}
             row["citation"] = f'{hit["title"]} · {hit["location"]} “{body.target.quote}”'
+        saved = db.execute("SELECT payload FROM registration_rows WHERE registration=? AND line=?", (rid, line)).fetchone()
+        candidates = json.loads(saved[0]).get(body.origin, []) if saved else []
+        candidate = next((i for i in candidates if i["name"] == name), {})
+        row["origins"] = {}
+        row["manual"] = {}
+        for key in ("name", "definition", "english", "abbr", "domain", "words"):
+            value = candidate.get(key) or candidate.get("draft_fields", {}).get(key)
+            source = candidate.get("origins", {}).get(key, "ai") if value == row[key] else "manual"
+            if key == "words" and not candidate:
+                source = "words" if known else "manual"
+            if key == "abbr" and not body.abbr.strip() and known:
+                source = "words"
+            row["origins"][key] = source
+            if source == "manual" and key in ("definition", "domain") and row[key]:
+                row["manual"][key] = row[key]
         row.pop("draft", None)
         designs.save(db, work["design"], row)
         designs.bump(db, work["design"])

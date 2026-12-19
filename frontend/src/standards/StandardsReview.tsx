@@ -221,7 +221,7 @@ function basisOf(item: Change) {
   const quoted = item.warnings.find(w => w.includes('“'));
   if (quoted) return {label: 'AI 추천 · 원문 인용', detail: quoted, inferred: false};
   const guess = item.warnings.find(w => w.startsWith('AI '));
-  if (guess) return {label: guess.includes('비표준') ? 'AI 비표준 추천' : guess.split(' · ')[0], detail: '원문 없음 · 담당자 확인 필요', inferred: true};
+  if (guess) return {label: guess.includes('비표준') ? 'AI 비표준 추천' : guess.split(' · ')[0], detail: '검증된 인용 없음 · 담당자 확인 필요', inferred: true};
   return {label: '사전·직접 입력', detail: '', inferred: false};
 }
 
@@ -364,7 +364,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
     {list && !rows.length && (!history && !total ? <div className="gov-empty"><Inbox size={24}/><h3>승인 대기 중인 요청이 없습니다</h3>
       <WorkspaceLink className="text-button" to={{page:'dictionary'}} onNavigate={onNavigate}>표준 사전 열기</WorkspaceLink></div> :
       <p className="std-none">{history && !query && !action && !columnFilter ? '아직 처리한 요청이 없습니다.' : '조건에 맞는 항목이 없습니다.'}</p>)}
-    {!!rows.length && <div className="std-table-wrap review-scroll"><table className={'std-table review-table' + (terms ? ' term-table mapping-grid' : '')}>
+    {(!!rows.length || !!columnFilter) && <div className="std-table-wrap review-scroll"><table className={'std-table review-table' + (terms ? ' term-table mapping-grid' : '')}>
       <thead><tr>{!history && <th>{oneBatch ? <input type="checkbox" aria-label="현재 페이지 모두 선택"
         checked={selection.length === rows.length} onChange={e => setSelection(e.target.checked ? rows.map(i => i.id) : [])}/> : '선택'}</th>}
         {terms ? <>

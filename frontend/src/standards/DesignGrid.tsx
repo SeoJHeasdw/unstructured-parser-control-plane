@@ -5,7 +5,7 @@ import { send } from './api';
 import { previewRows } from './shared';
 import { fields, mappingLabels, MappingHeaders, MappingOrigin } from './TermColumns';
 import type { FilterSource } from './columnFilters';
-import { locked, stateHelp, states } from './designs';
+import { originLabels, locked, stateHelp, states } from './designs';
 import type { Row, Edit } from './designs';
 
 const labels = fields.map(key=>mappingLabels[key]);
@@ -80,6 +80,13 @@ export default function DesignGrid({rows,selected,disabled,select,detail,editing
         onChange={()=>select(all ? [] : onPage)}/></th><MappingHeaders filters={filters}/></tr></thead>
       <tbody>{rows.map((row,i)=>{
         const chosen=selected.includes(row.line), draft=row.draft;
+        function display(key:string, value?:string) {
+          const source = draft && !['system','table'].includes(key) ? 'ai' : row.origins?.[key];
+          if (!value || !source) return value;
+          const detail = source==='words' ? row.words : source==='term' ? row.name : '';
+          return <span className="mapping-value" data-origin={source}
+            title={[originLabels[source],detail,value].filter(Boolean).join(' · ')}>{value}</span>;
+        }
         return <tr key={row.line} className={chosen?'marked':''}>
           <td><input type="checkbox" aria-label={row.line+'행 선택'} disabled={disabled || !!cell || row.state === 'pending'} checked={chosen}
             onChange={()=>select(chosen ? selected.filter(id=>id!==row.line) : [...selected,row.line])}/></td>
@@ -91,7 +98,7 @@ export default function DesignGrid({rows,selected,disabled,select,detail,editing
           {fields.map((key,j)=>{
             const active = cell?.line===row.line && cell.col===j;
             const value = draft && key!=='table' && key!=='system' ? draft[key] : row[key];
-            return <td key={key} data-cell={i+'-'+j} tabIndex={i===focus[0] && j===focus[1]?0:-1}
+            return <td key={key} data-cell={i+'-'+j} tabIndex={i===Math.min(focus[0],rows.length-1) && j===focus[1]?0:-1}
               aria-label={row.line+'행 '+labels[j]} title={value || labels[j]}
               className={(locked(row) ? 'fixed' : 'writable')+(draft && j<4?' suggested':'')+(active?' editing':'')}
               onFocus={()=>setFocus([i,j])} onDoubleClick={()=>draft ? detail(row) : begin(i,j)}
@@ -107,10 +114,10 @@ export default function DesignGrid({rows,selected,disabled,select,detail,editing
                 }}/>
                 <button aria-label="셀 저장" disabled={disabled} onClick={()=>commit(i,j)}><Check size={15}/></button>
                 <button aria-label="셀 편집 취소" disabled={disabled} onClick={close}>×</button></div> :
-                value || <span className="design-blank">{!locked(row) && !value && [0,2,5].includes(j) ? '입력 필요' : '—'}</span>}
+                display(key,value) || <span className="design-blank">{!locked(row) && !value && [0,2,5].includes(j) ? '입력 필요' : '—'}</span>}
             </td>;
           })}
-          <td>{draft?.words ?? row.words}</td><td>{draft?.basis ?? row.basis}</td><td>{row.datatype}</td><td>{row.schema}</td><td>{row.korean}</td>
+          <td>{display('words',draft?.words ?? row.words)}</td><td>{draft?.basis ?? row.basis}</td><td>{row.datatype}</td><td>{row.schema}</td><td>{row.korean}</td><td>{!draft && display('english',row.english)}</td>
         </tr>;
       })}</tbody>
     </table>

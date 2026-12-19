@@ -77,10 +77,17 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
   const listed = found?.values ?? [];
   const extra = picked.filter(value => !listed.includes(value) && (!lower || show(value).toLowerCase().includes(lower)));
   const shown = [...extra, ...listed];
+  function choose(values:string[]) {
+    if (values.length > 50) {setError('한 열에 최대 50개까지 선택할 수 있습니다.'); return;}
+    setError('');
+    setPicked(values);
+    setKind('values');
+    setNeedle('');
+    source.change(withRule(source.rules, column, values.length ? {mode:'values', values} : undefined));
+  }
   function apply() {
     const typed = needle.trim();
-    source.change(withRule(source.rules, column, kind === 'contains' ? typed ? {mode:'contains', text:typed} : undefined :
-      picked.length ? {mode:'values', values:picked} : undefined));
+    if (kind === 'contains') source.change(withRule(source.rules, column, typed ? {mode:'contains', text:typed} : undefined));
     close();
   }
   function key(event:KeyboardEvent) {
@@ -94,7 +101,7 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
       const next = event.relatedTarget as Node | null;
       if (next && !panel.current?.contains(next) && !anchor.current?.contains(next)) close();
     }}>
-    <strong>{label}</strong>
+    <strong>{label}</strong>{choices && <small>체크 즉시 반영 · {picked.length}개 선택</small>}
     {text && <label className={kind === 'contains' ? 'is-chosen' : ''}><span>포함하는 글자</span>
       <input autoFocus type="search" maxLength={200} value={needle} aria-label={label + ' 포함 글자'} placeholder="예: 고객"
         onChange={event => {setNeedle(event.target.value); setKind('contains');}}/></label>}
@@ -103,12 +110,12 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
         onChange={event => setQuery(event.target.value)}/>
       <div className="col-filter-tools">
         <button type="button" className="text-button" disabled={!found || found.partial || !listed.length}
-          onClick={() => {setPicked(Array.from(new Set([...picked, ...listed]))); setKind('values');}}>목록 전체 선택</button>
-        <button type="button" className="text-button" disabled={!picked.length} onClick={() => {setPicked([]); setKind('values');}}>선택 해제</button>
+          onClick={() => {choose(Array.from(new Set([...picked, ...listed])));}}>목록 전체 선택</button>
+        <button type="button" className="text-button" disabled={!picked.length} onClick={() => {choose([]);}}>선택 해제</button>
       </div>
       <ul aria-label={label + ' 값 목록'}>
         {shown.map(value => <li key={value}><label><input type="checkbox" checked={picked.includes(value)}
-          onChange={event => {setPicked(event.target.checked ? [...picked, value] : picked.filter(item => item !== value)); setKind('values');}}/>
+          onChange={event => {choose(event.target.checked ? [...picked, value] : picked.filter(item => item !== value));}}/>
           <span className={value ? '' : 'std-blank'}>{show(value) || BLANK}</span></label></li>)}
         {found && !shown.length && <li className="std-blank">{query ? '일치하는 값이 없습니다.' : '값이 없습니다.'}</li>}
         {!found && !error && <li className="std-blank" role="status">불러오는 중…</li>}
@@ -119,7 +126,7 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
     <div className="col-filter-foot">
       <button type="button" className="text-button" disabled={!rule} onClick={() => {source.change(withRule(source.rules, column)); close();}}>이 열 필터 해제</button>
       <span className="std-spacer"/>
-      <button type="button" className="button-primary" onClick={apply}>적용</button>
+      <button type="button" className="button-primary" onClick={apply}>{kind === 'contains' && (needle.trim() || rule?.mode === 'contains') ? '글자 적용' : '닫기'}</button>
     </div>
   </div>, document.body);
 }

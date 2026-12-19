@@ -1,4 +1,4 @@
-"""용어 등록 신청: 100행 한도, 연결 자료 기본 선택, 표준(인용 확인)·비표준(맥락 없음) 추천, 사전으로 계산한 약어, 신청."""
+"""용어 등록 신청: 100행 한도, 연결 자료 기본 선택, 표준(인용 확인)·비표준(업무 표현) 추천, 사전으로 계산한 약어, 신청."""
 import json
 
 import pytest
@@ -46,7 +46,7 @@ def test_handover_is_capped_at_one_hundred_rows(client):
     assert client.get(ROOT + "/changes").json()["total"] == 0
 
 
-def test_standard_choices_quote_chosen_documents_and_nonstandard_ones_see_only_the_column(client, publish_standard):
+def test_candidates_share_context_but_only_standard_names_require_quotes(client, publish_standard):
     design, doc, other = setup(client, publish_standard)
     work = client.post(f"{ROOT}/designs/{design}/registrations", json={"author": "모델링", "lines": [1, 2]}).json()
     view = client.get(f"{ROOT}/registrations/{work['id']}").json()
@@ -56,7 +56,7 @@ def test_standard_choices_quote_chosen_documents_and_nonstandard_ones_see_only_t
     def chat(prompt, data):
         payload = json.loads(data)
         calls.append((prompt, payload))
-        if "근거" in payload:
+        if "사전" in payload:
             hit = payload["근거"][0]["id"]
             return json.dumps({"terms": [
                 {"name": "설비 자산 번호", "definition": "설비 자산을 식별하는 번호", "id": hit, "quote": "순서대로 부여하는 번호", "reason": "인터뷰"},
@@ -77,7 +77,8 @@ def test_standard_choices_quote_chosen_documents_and_nonstandard_ones_see_only_t
     standard_prompt, standard_data = calls[0]
     assert "정비팀 표현을 우선한다" in standard_prompt and all("정비 인터뷰" in h["자료"] for h in standard_data["근거"])
     blind_prompt, blind_data = calls[1]
-    assert "정비팀" not in blind_prompt and set(blind_data) == {"컬럼"} and blind_data["컬럼"]["컬럼"] == "EQNO"
+    assert blind_data["근거"] == standard_data["근거"]
+    assert "정비팀" in blind_prompt and set(blind_data) == {"컬럼", "근거"} and blind_data["컬럼"]["컬럼"] == "EQNO"
     stored = client.get(f"{ROOT}/registrations/{work['id']}").json()["rows"][0]["proposal"]
     assert stored["standard"][0]["name"] == "설비 자산 번호"
     lonely = client.post(f"{ROOT}/registrations/{work['id']}/rows/2/suggest").json()
@@ -153,3 +154,66 @@ def test_mapping_review_shows_first_submitted_origin_and_keeps_one_decision(clie
     assert item["mapping"]["korean"] == "설비 번호" and len(item["after"]["sources"]) == 3
     assert client.get(changes, params={**params, "facet": "abbr"}).json()["values"] == ["EQUIP_NO"]
     assert client.get(changes, params={**params, "facet": "system"}).json()["values"] == ["OPS"]
+
+
+def test_agent_scope_search_review_and_verified_question(client, publish_standard):
+    design, doc, other = setup(client, publish_standard)
+    rid = client.post(f"{ROOT}/designs/{design}/registrations", json={"lines": [1, 2]}).json()["id"]
+    url = f"{ROOT}/registrations/{rid}"
+    client.put(url, json={"documents": [doc], "prompt": "설비 기준"})
+    calls = []
+
+    def chat(prompt, data):
+        payload = json.loads(data)
+        calls.append(payload)
+        assert "회의 일정" not in data
+        if "최근 대화" in payload:
+            return json.dumps({"action": "suggest", "lines": [2], "search": [{"line": 2, "queries": ["설비"]}]})
+        if "후보" in payload:
+            return json.dumps({"note": "근거 확인", "standard": [{"name": "거짓", "definition": "거짓", "id": 1, "quote": "없는 구절"}],
+                               "nonstandard": [{"name": "장비 번호", "definition": "번호 설명"}]})
+        assert "설비 기준" in prompt
+        hit = payload["근거"][0]
+        return json.dumps({"terms": [{"name": "설비 번호", "definition": "식별 번호", "id": hit["id"], "quote": "순서대로 부여하는 번호"}]})
+
+    client.app.state.standards_chat = lambda: chat
+    request = {"lines": [1, 2], "message": "2행만 다시 추천해줘"}
+    plan = client.post(url + "/agent", json=request).json()
+    assert plan["lines"] == [2]
+    row_url = url + "/rows/2/suggest"
+    body = {"version": 1, "queries": plan["queries"]["2"]}
+    result = client.post(row_url, json=body).json()
+    assert result["hits"] and result["matches"] and result["review"] == "근거 확인"
+    assert "검증 실패" in result["errors"]["review"]
+    assert result["standard"][0]["name"] == "설비 번호"
+    assert result["nonstandard"][0]["name"] == "장비 번호"
+    assert "사전" not in calls[2] and calls[1]["근거"] == calls[2]["근거"]
+    assert client.get(url).json()["rows"][1]["name"] == ""
+    assert client.post(row_url, json={**body, "version": 9}).status_code == 409
+    assert client.post(url + "/agent", json={**request, "lines": [1]}).status_code == 422
+    assert client.post(url + "/agent", json={**request, "lines": [999]}).status_code == 422
+
+    client.app.state.standards_chat = lambda: lambda *_: '{"action":"duplicates"}'
+    assert client.post(url + "/agent", json=request).json()["lines"] == [2]
+    for quote, status in (("설비 번호", 200), ("없는 내용", 422)):
+        def answer(prompt, data):
+            if "최근 대화" in json.loads(data):
+                return '{"action":"answer","lines":[2]}'
+            return json.dumps({"answer": "추천 이유", "id": 2, "quote": quote})
+        client.app.state.standards_chat = lambda: answer
+        response = client.post(url + "/agent", json={**request, "message": "2행의 근거는?"})
+        assert response.status_code == status
+        if status == 200:
+            assert "AI 후보" in response.json()["citation"]
+
+
+def test_mapping_reports_origin_per_field_and_keeps_edits(client, publish_standard):
+    design, _, _ = setup(client, publish_standard, "S\tT\tEQUIP_NO\t설비 번호\nS\tT\tAST_NO\t자산 번호")
+    url = f"{ROOT}/designs/{design}"
+    first, second = client.get(url).json()["rows"]
+    assert first["origins"]["name"] == "term"
+    assert second["origins"]["abbr"] == "words" and second["origins"]["domain"] == "domain"
+    assert second["english"] == "Asset Number"
+    assert client.patch(url, json={"edits": [{"line": 2, "version": 1, "values": {"definition": "확인한 설명"}}]}).is_success
+    edited = client.get(url).json()["rows"][1]
+    assert edited["origins"]["definition"] == "manual" and edited["origins"]["abbr"] == "words"

@@ -72,6 +72,8 @@ it('원천 매핑 현황 한 목록을 열어 선택한 행만 용어 신청하�
   }));
   render(<StandardsMapping active onNavigate={navigate}/>);
   const system=await screen.findByRole('combobox',{name:'원천 시스템 필터'});
+  expect(screen.getByRole('button',{name:'선택 행 삭제'})).toHaveProperty('disabled',true);
+  expect(screen.queryByRole('button',{name:/검색 결과.*삭제/})).toBeNull();
   expect(within(system).getAllByRole('option').map(o=>o.textContent)).toEqual(['전체 시스템 · 2,005','ERP · 5','SHOP · 2,000']);
   expect(screen.getByLabelText(/용어가 빈 행만/).closest('label')!.textContent).toContain('12');
   await user.click(await screen.findByLabelText('2행 선택'));
@@ -232,4 +234,37 @@ it('상단 용어 등록 신청 탭도 선택한 행으로 팝업 없이 등록 
     await waitFor(()=>expect(screen.getByRole('button',{name:/추천 전 1행 AI 추천/})).toHaveProperty('disabled',false));
     expect(writes).toEqual([['/api/standards/designs/7/registrations',{lines:[3]}]]);
   } finally { window.history.replaceState({},'',previous); }
+});
+
+it('시스템 필터를 연속 체크해도 창이 유지되고 늦게 도착한 이전 결과는 무시한다', async()=>{
+  const user=userEvent.setup(), design={id:7,area:'',label:'원천 매핑 현황',revision:1,total:14,created:''};
+  const page={design,matched:14,ready:2,systems:{'':10,ERP:2,SHOP:2},counts:{ready:2},rows};
+  let release:(response:Response)=>void=()=>{};
+  const slow=new Promise<Response>(resolve=>{release=resolve;});
+  const calls:string[][]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+    if(url.endsWith('/designs/master')) return json({design:7});
+    if(!url.includes('/designs/7?')) return json({});
+    const params=new URL(url,'http://x').searchParams;
+    if(params.has('facet')) return json({values:['','ERP','SHOP'],partial:false});
+    const values=JSON.parse(params.get('column_filter')||'{}').system?.values ?? [];
+    calls.push(values);
+    if(values.length===1 && values[0]==='ERP') return slow;
+    return json({...page,matched:values.length===2?4:values[0]===''?10:14});
+  }));
+  render(<StandardsMapping active onNavigate={vi.fn()}/>);
+  const select=await screen.findByRole('combobox',{name:'원천 시스템 필터'});
+  expect(within(select).getByText('전체 시스템 · 14')).toBeTruthy();
+  await user.click(screen.getByRole('button',{name:'원천 시스템 필터'}));
+  const dialog=within(screen.getByRole('dialog'));
+  await user.click(await dialog.findByLabelText('ERP'));
+  await waitFor(()=>expect(calls.at(-1)).toEqual(['ERP']));
+  await user.click(dialog.getByLabelText('SHOP'));
+  expect(await screen.findByText('4행')).toBeTruthy();
+  release(json({...page,matched:2}));
+  await user.click(dialog.getByText('닫기'));
+  expect(screen.getByText('4행')).toBeTruthy();
+  await user.selectOptions(select,within(select).getByText('미지정 · 10'));
+  expect(await screen.findByText('10행')).toBeTruthy();
+  expect(calls.at(-1)).toEqual(['']);
 });

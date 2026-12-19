@@ -10,7 +10,7 @@ import DocumentReader from './DocumentReader';
 import DesignGrid from './DesignGrid';
 import { mappingLabels } from './TermColumns';
 import { FilterSummary } from './ColumnFilter';
-import { decodeRules, encodeRules } from './columnFilters';
+import { decodeRules, encodeRules, withRule } from './columnFilters';
 import type { FilterSource } from './columnFilters';
 import DesignImport from './DesignImport';
 import * as api from './designs';
@@ -48,6 +48,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const [ask,setAsk] = useState<Ask>();
   const [stale,setStale] = useState(false);
   const sheet=data?.design;
+  const [loadFailed,setLoadFailed] = useState(false);
   const locked = busy || cell || loading;
   const current = useRef({sheet,locked,detail,ask,adding,selection});
   current.current = {sheet,locked,detail,ask,adding,selection};
@@ -90,27 +91,37 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     document.addEventListener('visibilitychange',poll);
     return ()=>{live=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',poll);};
   },[active,id]);
+  const previousQuery = useRef('');
   const serial = useRef(0);
   useEffect(()=>{
     if (!id || !active) return;
     const mine=++serial.current;
+    const typing = previousQuery.current !== filter.q;
+    previousQuery.current = filter.q;
     setLoading(true);
     const timer=window.setTimeout(()=>{
       api.load(id,filter,page).then(result=>{
         if (mine!==serial.current) return;
         if (page && !result.rows.length) {setPage(0);return;}
-        setData(result);setStale(false);setSelection([]);
-      },e=>{if(mine===serial.current)setError(e.message);}).finally(()=>{if(mine===serial.current)setLoading(false);});
-    },filter.q ? 180 : 0);
+        setData(result);setStale(false);setLoadFailed(false);setError('');setSelection([]);
+      },e=>{if(mine===serial.current){setError(e.message);setLoadFailed(true);}}).finally(()=>{if(mine===serial.current)setLoading(false);});
+    },typing ? 180 : 0);
     return ()=>{serial.current++;window.clearTimeout(timer);};
   },[active,id,filter,page,refresh]);
   function clear() { setMessage('');setError('');setBatch(undefined); }
   function reload() {setRefresh(n=>n+1);}
   function change(patch:Partial<Filter>) {setPage(0);setSelection([]);setFilter({...filter,...patch});}
   const rules = useMemo(()=>decodeRules(filter.column_filter),[filter.column_filter]);
+  const systemRule = rules.system;
+  const unassigned = systemRule?.mode==='values' && systemRule.values.length===1 && systemRule.values[0]==='';
+  const systemValue = systemRule ? unassigned ? 'empty' : 'filtered' : filter.system ? 'name:'+filter.system : '';
+  function changeSystem(value:string) {
+    change({system:value.startsWith('name:')?value.slice(5):'',
+      column_filter:encodeRules(withRule(rules,'system',value==='empty'?{mode:'values',values:['']}:undefined))});
+  }
   const filters = useMemo<FilterSource|undefined>(()=>id ? {rules,
-    change:next=>{setPage(0);setSelection([]);setFilter(now=>({...now,column_filter:encodeRules(next)}));},
-    choices:(column,valueQuery)=>api.choices(id,filter,column,valueQuery)} : undefined,[id,rules,filter]);
+    change:next=>{setPage(0);setSelection([]);setFilter(now=>({...now,system:next.system?'':now.system,column_filter:encodeRules(next)}));},
+    choices:(column,valueQuery)=>api.choices(id,column==='system'?{...filter,system:''}:filter,column,valueQuery)} : undefined,[id,rules,filter]);
   async function save(edits:Edit[]) {
     if (!id || busy) return false;
     clear();setBusy(true);
@@ -133,13 +144,13 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const scope: Ask['scope'] = selection.length ? 'selected' : 'filtered';
   const counts: Record<Ask['kind'], number> = {
     request: ask?.scope==='selected' ? ready.length : data?.ready ?? 0,
-    delete: ask?.scope==='selected' ? removable.length : data?.matched ?? 0,
+    delete: removable.length,
     restore: selected.length,
   };
   const moving = useRef(false);
   const visible = useRef(active);
   visible.current = active;
-  const canMove = !locked && !stale && (selection.length ? open.length > 0 && open.length <= LIMIT : available > 0);
+  const canMove = !locked && !loadFailed && !stale && (selection.length ? open.length > 0 && open.length <= LIMIT : available > 0);
   async function handover() {
     if (!sheet || !canMove || moving.current) return;
     moving.current = true;
@@ -160,7 +171,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
         const result=await api.apply(sheet.id,sheet.revision,by,note,ask.scope==='selected' ? {lines:reviewed.map(r=>r.line)} : filtered);
         setBatch(result.batch);setMessage('용어 '+result.count.toLocaleString()+'건을 신청했습니다.');
       } else if (ask.kind==='delete') {
-        const result=await api.remove(sheet.id,sheet.revision,by,ask.scope==='selected' ? {lines:removable.map(r=>r.line)} : filtered);
+        const result=await api.remove(sheet.id,sheet.revision,by,{lines:removable.map(r=>r.line)});
         setMessage(result.count.toLocaleString()+'행을 삭제(DEL_YN=Y)했습니다. 상태 ‘삭제’로 거르면 볼 수 있습니다.');
       } else if (ask.kind==='restore') {
         const result=await api.restore(sheet.id,practice ? 'practice' : key,selected.map(r=>r.line));
@@ -175,7 +186,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   return <div className="std-page design-page">
     <div className="gov-bar design-top">
       <h2>원천 매핑 현황</h2>
-      {data && <span>{data.design.total.toLocaleString()}행 · 시스템 {Object.keys(data.systems).length.toLocaleString()}개</span>}
+      {data && <span>{data.design.total.toLocaleString()}행 · 시스템 {Object.keys(data.systems).filter(Boolean).length.toLocaleString()}개{data.systems[''] ? ' · 미지정 '+data.systems[''].toLocaleString()+'행' : ''}</span>}
       <span className="std-spacer"/>
       <span className="design-sync">10초마다 변경 확인</span>
       {id && !empty && <><a className="button-secondary" href={api.excel(id)}><FileSpreadsheet size={15}/>Excel 내려받기</a>
@@ -202,9 +213,11 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     </section>}
     {data && sheet && !empty && <section className="panel design-sheet">
       <div className="design-filters">
-        <select aria-label="원천 시스템 필터" className="design-system" disabled={cell || busy} value={filter.system} onChange={e=>change({system:e.target.value})}>
+        <select aria-label="원천 시스템 필터" className="design-system" disabled={cell || busy} value={systemValue} onChange={e=>changeSystem(e.target.value)}>
           <option value="">전체 시스템 · {Object.values(data.systems).reduce((a,b)=>a+b,0).toLocaleString()}</option>
-          {Object.entries(data.systems).sort().map(([name,n])=><option value={name} key={name}>{name} · {n.toLocaleString()}</option>)}
+          {systemRule && !unassigned && <option value="filtered" disabled>시스템 열 필터 적용 중</option>}
+          {(!!data.systems[''] || unassigned) && <option value="empty">미지정 · {(data.systems[''] ?? 0).toLocaleString()}</option>}
+          {Object.entries(data.systems).filter(([name])=>name).sort().map(([name,n])=><option value={'name:'+name} key={name}>{name} · {n.toLocaleString()}</option>)}
         </select>
         <label className={'std-check design-empty'+(filter.empty?' is-on':'')}><input type="checkbox" checked={filter.empty} disabled={cell || busy} onChange={e=>change({empty:e.target.checked})}/>
           용어가 빈 행만 <b>{(data.empty ?? 0).toLocaleString()}</b></label>
@@ -214,20 +227,22 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
           <option value="">모든 상태</option>
           {Object.entries(api.states).map(([state,label])=><option key={state} value={state}>{label} · {(data.counts[state as Row['state']] ?? 0).toLocaleString()}</option>)}
         </select>
+        {(filter.q || filter.system || filter.empty || filter.state || filter.column_filter) &&
+          <button className="text-button" disabled={cell || busy} onClick={()=>change(api.emptyFilter)}>전체 필터 해제</button>}
         <WorkspaceLink className="text-button design-state-help" to={{page:'rules',rule:'state-missing'}} onNavigate={onNavigate}>상태 뜻</WorkspaceLink>
         <button className="button-quiet" aria-label="목록 새로고침" disabled={locked} onClick={()=>{clear();reload();}}><RefreshCw size={15}/></button>
       </div>
       <div className="design-actions">
-        <strong>{loading?'조회 중…':data.matched.toLocaleString()+'행'}</strong>
+        <strong>{loading?'조회 중…':loadFailed?'조회 실패 · 이전 결과':data.matched.toLocaleString()+'행'}</strong>
         {selection.length>0 && <span>{selection.length}행 선택</span>}
         <span className="std-spacer"/>
         {deletedView ? <button className="button-secondary" disabled={locked || !selected.length} onClick={()=>{clear();setAsk({kind:'restore',scope:'selected'});}}>
           <Undo2 size={15}/>선택 {selected.length}행 복원</button> : <>
           {drafts.length>0 && <button className="button-secondary" disabled={locked} onClick={()=>accept(drafts)}><Check size={15}/>초안 {drafts.length}건 적용</button>}
-          <button className="button-secondary" disabled={locked || (selection.length ? !removable.length : !data.matched)}
-            onClick={()=>{clear();setAsk({kind:'delete',scope});}}>
-            <Trash2 size={15}/>{selection.length ? '선택 '+removable.length+'행' : '검색 결과 '+data.matched.toLocaleString()+'행'} 삭제</button>
-          <button className="button-secondary" disabled={locked || stale || (selection.length ? !ready.length : !data.ready)}
+          <button className="button-secondary" disabled={locked || loadFailed || stale || !removable.length}
+            onClick={()=>{clear();setAsk({kind:'delete',scope:'selected'});}}>
+            <Trash2 size={15}/>{removable.length ? '선택 '+removable.length+'행' : '선택 행'} 삭제</button>
+          <button className="button-secondary" disabled={locked || loadFailed || stale || (selection.length ? !ready.length : !data.ready)}
             onClick={()=>{clear();setAsk({kind:'request',scope});}}>
             {selection.length?'선택 '+ready.length+'건':'신청 가능 '+data.ready.toLocaleString()+'건'} 용어 신청 검토</button>
           <button className="button-primary" disabled={!canMove}
@@ -236,12 +251,15 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
             {moving.current ? '등록 작업 여는 중…' : (selection.length ? '선택 '+open.length+'행' : '검색 결과 앞 '+Math.min(LIMIT,available)+'행')+' 용어 등록 신청으로 · AI 추천'}<ArrowRight size={15}/></button></>}
       </div>
       <div className="design-info">
-        {cell ? 'Enter 저장 · Tab 다음 칸 · Esc 취소' : '용어·단어·도메인 사전으로 매핑합니다. AI 추천은 용어 등록 신청에서 받습니다. · 두 번 클릭 또는 F2로 편집 · Excel 범위 붙여넣기'}
+        {!cell && <span className="mapping-legend">{(['term','words','domain','manual','ai'] as const).map(key=>
+          <span className="mapping-value" key={key} data-origin={key}>{api.originLabels[key]}</span>)}</span>}
+        {cell ? 'Enter 저장 · Tab 다음 칸 · Esc 취소' : '셀 위에 마우스를 올려 출처 확인 · 두 번 클릭 또는 F2로 편집'}
       </div>
       <FilterSummary rules={rules} labels={mappingLabels} show={(column,value)=>column==='state'?api.states[value as Row['state']] ?? value:value}
         change={next=>filters?.change(next)}/>
-      {data.rows.length ? <DesignGrid key={[sheet.id,page,filter.q,filter.state,filter.system,filter.column_filter,filter.empty].join('|')} filters={filters} rows={data.rows} selected={selection}
-        select={setSelection} disabled={loading || busy} editing={setCell} save={save} error={setError} detail={row=>{clear();setDetail(row);}}/> :
+      <DesignGrid key={sheet.id} filters={filters} rows={data.rows} selected={selection}
+        select={setSelection} disabled={loading || busy || loadFailed} editing={setCell} save={save} error={setError} detail={row=>{clear();setDetail(row);}}/>
+      {!data.rows.length &&
         <p className="std-none">조건에 맞는 컬럼이 없습니다. <button className="text-button" onClick={()=>change(api.emptyFilter)}>필터 지우기</button></p>}
       <div className="design-footer">
         {selection.length ? <button className="text-button" disabled={locked} onClick={()=>setSelection([])}>{selection.length}행 선택 해제</button> :

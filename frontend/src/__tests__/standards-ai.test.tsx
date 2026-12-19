@@ -128,16 +128,22 @@ it('용어 등록 신청은 추천 전 행만 AI에 묻고 표준·비표준 후
   const candidate = (name: string, origin: string, extra = {}) => ({name,origin,definition:name+' 설명',reason:'',words:'',abbr:origin==='standard'?'EQUIP_AST_NO':'',
     english:origin==='standard'?'Equipment Asset Number':'',unknown:origin==='standard'?[]:['장비'],domain:'번호 V25',domains:['번호 V25'],compare:[],...extra});
   const rows = [{...base,line:1,column:'EQNO',state:'missing',proposal:null},
-    {...base,line:2,column:'MEMO_TXT',state:'missing',proposal:{standard:[],nonstandard:[],errors:{standard:'없음'},at:'',documents:[]}}];
+    {...base,line:2,column:'MEMO_TXT',state:'missing',proposal:{standard:[],nonstandard:[],errors:{standard:'없음'},at:'',documents:[9]}}];
   const asked: number[] = [], chosen: Record<string, unknown>[] = [];
   vi.stubGlobal('fetch',vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/ai/status')) return json({configured:true});
     if (url.endsWith('/registrations/5')) return json({id:5,design:{id:7,revision:1,total:2},author:'모델링',created:'2026-12-18T00:00:00+00:00',
       prompt:'',documents:[9],linked:[{id:9,tokens:['EQNO'],rows:1,자료:'인터뷰/정비'}],names:{9:'인터뷰/정비'},rows});
+    if (url.endsWith('/agent')) {
+      const body=JSON.parse(String(init?.body));
+      if (!body.initial) return json({action:'answer',message:'번호의 목적입니다.',citation:'1행 · 설비 자산 번호'});
+      return json({action:'suggest',lines:[1],queries:{1:['설비']},instruction:'정비'});
+    }
     if (url.endsWith('/suggest')) {
+      expect(JSON.parse(String(init?.body))).toMatchObject({queries:['설비'],version:1,instruction:'정비'});
       asked.push(Number(url.split('/rows/')[1].split('/')[0]));
       return json({standard:[candidate('설비 자산 번호','standard',{citation:'정비 · 1~8줄 “순서대로”',target:{source:9,passage:3,quote:'순서대로'}})],
-        nonstandard:[candidate('장비 고유 번호','nonstandard')],errors:{},at:'',documents:[9]});
+        nonstandard:[candidate('장비 고유 번호','nonstandard')],errors:{},at:'',documents:[9],version:1});
     }
     if (url.endsWith('/choose')) {
       const body = JSON.parse(String(init?.body));
@@ -164,6 +170,10 @@ it('용어 등록 신청은 추천 전 행만 AI에 묻고 표준·비표준 후
   expect(await screen.findByText('EQUIP_AST_NO')).toBeTruthy();
   expect(screen.getByRole('button',{name:'설비 자산 번호'}).getAttribute('aria-pressed')).toBe('true');
   expect(screen.getByRole('button',{name:/1행 신청/})).toHaveProperty('disabled',false);
+  await u.type(screen.getByLabelText('표준화 도우미에게 요청'),'1행 추천 이유가 뭐야?{Enter}');
+  expect(await screen.findByText(/번호의 목적입니다/)).toBeTruthy();
+  expect(asked).toEqual([1]);
+  expect(chosen).toHaveLength(1);
 });
 
 it('빈 자료실에는 예시 폴더 구성을 보여 주고, 누르면 그 구성대로 폴더와 설명을 만든다', async () => {
@@ -514,4 +524,57 @@ it('AI 초안은 확인 후 적용하고 최종 검토에서 체크한 행과 �
   expect(writes).toHaveLength(1);
   await user.click(dialog.getByRole('button',{name:'1행 신청하기'}));
   expect(writes[1]).toEqual({author:'검토자',note:'',lines:[1],versions:{1:2}});
+});
+
+it('맥락 문서 트리에서 연결 문서와 하위 폴더를 묶어 선택하고 개별 해제한다', async()=>{
+  const user=userEvent.setup();
+  const saved=vi.fn();
+  const sources=['설계','설계/인터뷰','공통'].map((folder,i)=>({folder,domain:'설비',title:'문서'+i,id:i+1}));
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/sources')) return json({sources,folders:[{domain:'설비',path:'설계',note:'작성 기준'}]});
+    if(url.endsWith('/ai/status')) return json({configured:true});
+    if(init?.method==='PUT') saved(JSON.parse(String(init.body)));
+    return json({id:7,created:'',prompt:'',documents:[1],linked:[{id:1,rows:2,tokens:['EQNO']}],rows:[]});
+  }));
+  const {default:Register}=await import('../standards/StandardsRegister');
+  render(<Register active work={7} onNavigate={vi.fn()}/>);
+  await user.click(await screen.findByRole('button',{name:/맥락 문서 1개/}));
+  expect(await screen.findByText('원천 2행 연결')).toBeTruthy();
+  const folder=screen.getByLabelText('설비/설계 하위 문서 선택');
+  expect(folder).toHaveProperty('indeterminate',true);
+  await user.click(folder);
+  expect(screen.getByLabelText('문서1')).toHaveProperty('checked',true);
+  expect(screen.getByLabelText('문서2')).toHaveProperty('checked',false);
+  await user.click(screen.getByLabelText('문서0'));
+  await user.click(screen.getByRole('button',{name:'저장'}));
+  expect(saved).toHaveBeenCalledWith({documents:[2],prompt:''});
+});
+
+it('추천을 중지하면 실행 중인 행만 마치고, 먼저 끝난 행의 검토가 가능하다',async()=>{
+  const user=userEvent.setup();
+  const rows=[1,2,3,4].map(line=>({line,column:'C'+line,version:1,name:'',domain:'',abbr:'',state:'missing',table:'T'}));
+  const asked:number[]=[];
+  let release:(response:Response)=>void=()=>{};
+  const slow=new Promise<Response>(resolve=>{release=resolve;});
+  const result={standard:[],nonstandard:[{name:'검토용 번호',origin:'nonstandard',unknown:[],domains:[],compare:[],abbr:'NO'}],
+    review:'기준과 일치',errors:{},hits:0,matches:1};
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+    if(url.endsWith('/ai/status')) return json({configured:true});
+    if(url.endsWith('/agent')) return json({action:'suggest',lines:[1,2,3,4],queries:{},instruction:''});
+    if(url.endsWith('/suggest')) {
+      const line=Number(url.split('/rows/')[1].split('/')[0]);
+      asked.push(line);
+      return line===1?json(result):(await slow).clone();
+    }
+    return json({id:8,created:'',prompt:'',documents:[],linked:[],rows});
+  }));
+  const {default:Register}=await import('../standards/StandardsRegister');
+  render(<Register active work={8} onNavigate={vi.fn()}/>);
+  await user.click(await screen.findByRole('button',{name:'추천 전 4행 AI 추천'}));
+  expect(await screen.findByRole('button',{name:'검토용 번호'})).toHaveProperty('disabled',false);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await user.click(screen.getByRole('button',{name:'중지'}));
+  release(json(result));
+  expect(await screen.findByText(/중지 · 추천 3행 · 자체 검토 3행 · 미처리 1행/)).toBeTruthy();
+  expect(asked).toEqual([1,2,3]);
 });

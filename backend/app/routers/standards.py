@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field as Body
 
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
-from app.standards import practice, relations, designs, column_filters, usage, register, similar, rules
+from app.standards import practice, relations, designs, column_filters, usage, register, registration_agent, similar, rules
 from app.standards.dictionary import ISSUES, KINDS, build_words, comparable, is_deleted, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
@@ -915,9 +915,29 @@ def registration_configure(request: Request, rid: int, body: RegistrationContext
     return register.configure(_store(request), rid, body)
 
 
+class AgentRequest(BaseModel):
+    message: str = Body(min_length=1, max_length=2000)
+    history: str = Body("", max_length=4000)
+    lines: list[int] = Body(min_length=1, max_length=register.LIMIT)
+    initial: bool = False
+
+
+@router.post("/registrations/{rid}/agent")
+def registration_plan(request: Request, rid: int, body: AgentRequest):
+    return registration_agent.plan(_store(request), rid, body, request.app.state.standards_chat())
+
+
+class RecommendationRequest(BaseModel):
+    version: int
+    instruction: str = Body("", max_length=3000)
+    queries: list[str] = Body(default_factory=list, max_length=5)
+
+
 @router.post("/registrations/{rid}/rows/{line}/suggest")
-def registration_suggest(request: Request, rid: int, line: int):
-    return register.suggest(_store(request), rid, line, request.app.state.standards_chat())
+def registration_suggest(request: Request, rid: int, line: int, body: RecommendationRequest | None = None):
+    if body and any(len(q) > 60 for q in body.queries):
+        raise HTTPException(422, "검색어는 60자까지입니다.")
+    return register.suggest(_store(request), rid, line, request.app.state.standards_chat(), body)
 
 
 class Choice(RowVersion):

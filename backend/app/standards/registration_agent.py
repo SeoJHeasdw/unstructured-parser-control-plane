@@ -1,0 +1,89 @@
+"""등록 작업 안에서 검색할 용어와 대상 행을 정하고, 후속 질문에는 확인한 근거를 붙인다."""
+from fastapi import HTTPException
+
+from app.standards import assist, register
+
+PLAN = """원천 용어 등록 작업을 돕는다. 각 행의 line은 원천 행 번호다. 담당자의 마지막 요청에 맞는 행과
+업무 자료·사전에서 검색할 한글 단어 또는 식별자를 고른다. 숫자로 행을 지목하면 line을 사용한다.
+질문은 answer, 중복 조회는 duplicates, 일부만 보기 요청은 filter, 명시적인 추천·수정 요청은 suggest다.
+전 행 대상일 때만 all을 true로 한다. 특정 대상이 없으면 lines를 비운다. 검색어는 행별 최대 5개다.
+출력 한도 때문에 search에는 추가 검색이 필요한 최대 12행만 넣고, 나머지 행은 원천 식별자로 검색한다.
+instruction에는 이전 지시를 고려한 이번 추천 기준만 쓴다. 처리 완료를 주장하지 않는다.
+{"action":"answer","all":false,"lines":[1],"search":[{"line":1,"queries":["설비","관리번호"]}],"instruction":""}"""
+
+ANSWER = """담당자의 질문에 답한다. 추천 근거와 차이를 간결하게 설명한다. 입력에 없는 사실은 추측하지 않는다.
+반드시 답을 뒷받침하는 근거의 id와 그 안의 연속된 원문을 인용한다. 근거가 없으면 {}로 답한다.
+{"answer":"설명","id":1,"quote":"원문"}"""
+
+
+def candidates(row):
+    proposal = row.get("proposal") or {}
+    return [*proposal.get("standard", []), *proposal.get("nonstandard", [])]
+
+
+def answer(store, documents, rows, queries, question, chat):
+    if len(rows) > 10:
+        raise HTTPException(422, "질문할 원천을 10행 이내로 좁혀 주세요.")
+    facts = []
+    with store.session() as db:
+        for row in rows:
+            line = row["line"]
+            values = [row, *candidates(row)]
+            for item in values:
+                values_text = " · ".join(str(item.get(k) or item.get("draft_fields", {}).get(k) or "")
+                                         for k in ("name", "definition", "english", "abbr", "domain", "reason", "comparison"))
+                if item.get("compare"):
+                    values_text += " · 사전 대조 " + ", ".join(d["name"] + " " + d["relation"] for d in item["compare"])
+                facts.append({"title": f'{line}행 {row["column"]}', "body": f'{row["column"]} · {values_text}',
+                              "location": "저장값" if item is row else "AI 후보", "source": 0})
+            for hit in register._context(db, documents, row, 3, queries.get(line, [])):
+                facts.append({**hit, "passage": hit["id"]})
+    hits = [{**fact, "id": n} for n, fact in enumerate(facts, 1)]
+    result = assist.ask(chat, ANSWER + "\n담당자 질문: " + question,
+                        {"근거": [{"id": f["id"], "출처": f["title"] + " " + f["location"], "text": f["body"]} for f in hits]})
+    proof = assist.citation(result, hits)
+    text = assist.string(result.get("answer"), 1600)
+    if not text:
+        raise HTTPException(422, assist.UNSUPPORTED)
+    source = hits[proof["id"] - 1]
+    target = {"source": source["source"], "passage": source["passage"], "quote": proof["quote"]} if source["source"] else None
+    return {"message": text, "citation": f'{proof["title"]} · {proof["location"]} “{proof["quote"]}”', "target": target}
+
+
+def plan(store, rid, body, chat):
+    work = register.view(store, rid)
+    scope = set(body.lines)
+    rows = [r for r in work["rows"] if r["line"] in scope]
+    if not rows or len(rows) != len(scope):
+        raise HTTPException(422, "등록 작업에 포함된 행을 선택하세요.")
+    summary = [{"line": r["line"], "원천": [r.get(k, "") for k in ("system", "table", "column", "korean", "name")],
+                "후보": [i["name"] for i in candidates(r)]} for r in rows]
+    task = PLAN + "\n담당자 요청: " + body.message
+    if body.initial:
+        task += "\n이번 요청은 입력한 모든 행에 대한 추천이다. all은 true, lines는 빈 배열로 반환한다."
+    result = assist.ask(chat, task, {"기본 지시": work["prompt"], "최근 대화": body.history,
+                                    "선택 자료": [work["names"].get(str(i)) for i in work["documents"]],
+                                    "원천": summary}, policy=assist.INSTRUCTIONS)
+    action = "suggest" if body.initial else result.get("action")
+    if action not in ("suggest", "answer", "duplicates", "filter"):
+        raise HTTPException(422, "요청을 구분하지 못했습니다. 원천 행 번호와 함께 다시 말씀해 주세요.")
+    if action == "duplicates":
+        rows = [r for r in rows if r.get("compare") or any(i.get("compare") for i in candidates(r))]
+        action = "filter"
+    elif not body.initial and result.get("all") is not True:
+        wanted = result.get("lines")
+        if not isinstance(wanted, list) or not wanted or any(type(n) is not int or n not in scope for n in wanted):
+            raise HTTPException(422, "대상 행을 찾지 못했습니다. 표시된 행 번호를 확인하세요.")
+        rows = [r for r in rows if r["line"] in wanted]
+    queries = {}
+    for item in assist.objects(result, "search", register.LIMIT):
+        n, words = item.get("line"), item.get("queries")
+        if type(n) is int and n in scope and isinstance(words, list):
+            queries[n] = [q for w in words[:5] if (q := assist.string(w, 60))]
+    instruction = assist.string(result.get("instruction"), 800)
+    response = {"action": action, "lines": [r["line"] for r in rows], "queries": queries,
+                "instruction": instruction, "message": f"{len(rows)}개 행을 찾았습니다."}
+    if action == "answer":
+        question = "\n".join(filter(None, [work["prompt"], body.message]))
+        response.update(answer(store, work["documents"], rows, queries, question, chat))
+    return response

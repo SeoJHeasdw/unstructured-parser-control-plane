@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 
 from app.standards import column_filters, columns, links, workflow
-from app.standards.dictionary import TERM_ABBR, Term, domain_label, name_key, source_path, to_dict
+from app.standards.dictionary import FORMATS, TERM_ABBR, Term, domain_code, domain_label, name_key, source_path, to_dict
 from app.standards.workflow import encode
 
 PAGE = 100
@@ -50,10 +50,39 @@ def state(row):
 
 def fields(row):
     search = " ".join(row.get(key, "") for key in ("system", "schema", "table", "column", "korean", "name",
-                                                  "abbr", "definition", "domain", "words", "datatype")).casefold()
+                                                  "abbr", "definition", "domain", "words", "datatype", "english")).casefold()
     if row.get("draft"):
         search += " " + " ".join(row["draft"].get(k, "") for k in ("name", "abbr", "definition", "domain")).casefold()
     return encode(row), search, row.get("system", ""), row.get("table", ""), state(row)
+
+
+def matching_domain(choices, datatype):
+    if len(choices) == 1:
+        return domain_label(choices[0])
+    match = re.fullmatch(r"([A-Z0-9]+)(?:\((\d+(?:,\d+)?)\))?", name_key(datatype))
+    if not match:
+        return ""
+    compatible = [domain_label(d) for d in choices if (code := domain_code(d))
+                  and match[1] in FORMATS[code[0]][1] and (match[2] or "") == code[1]]
+    return compatible[0] if len(compatible) == 1 else ""
+
+
+def provenance(row):
+    if "origins" in row:
+        return row["origins"]
+    if row.get("reviewed"):
+        return {k: "manual" for k in row.get("manual", {})}
+    exact = row.get("basis") in {"원천 매핑 일치", "용어 영문명 일치", "표준 용어"}
+    result = {}
+    if row.get("abbr") and (exact or row.get("basis") == "단어 조합"):
+        result["name"] = result["abbr"] = "term" if exact else "words"
+    if row.get("words"):
+        result["words"] = "words"
+    if row.get("domain") and not row.get("source_domain"):
+        result["domain"] = "dictionary" if exact else "domain"
+    if exact and row.get("definition") and row["definition"] != row.get("source_definition"):
+        result["definition"] = "term"
+    return result
 
 
 class Recommendations:
@@ -63,22 +92,37 @@ class Recommendations:
         self.domains = defaultdict(list)
         self.cache = {}
         for domain in book.domains.values():
-            self.domains[name_key(domain["name"])].append(domain_label(domain))
+            self.domains[name_key(domain["name"])].append(domain)
 
     def complete(self, row):
         path = name_key(source_path(origin(row)))
         matches = self.lexicon.by_source.get(path, ())
         term = matches[0] if len(matches) == 1 and name_key(matches[0].name) == name_key(row["name"]) else None
         term = term or self.lexicon.terms_by_name.get(name_key(row["name"]))
-        key = (row["name"], term.line if term else None)
+        key = (row["name"], term.line if term else None, row.get("datatype", ""))
         if key not in self.cache:
             parts = self.book.parts({"name": row["name"], "words": term.words if term else ""}) if row["name"] else []
             choices = self.domains.get(name_key(parts[-1]), []) if parts else []
-            self.cache[key] = ("+".join(parts), choices[0] if len(choices) == 1 else "")
-        words, domain = self.cache[key]
+            self.cache[key] = ("+".join(parts), matching_domain(choices, key[2]),
+                               links.computed(self.book.words, parts, "english"))
+        words, domain, english = self.cache[key]
         row["words"] = words
+        row["english"] = (term.english if term else "") or english
         row["domain"] = row.get("domain") or (term.domain if term else "") or domain
         row["definition"] = (term.description if term else "") or row.get("definition", "")
+        origins = row["origins"] = {}
+        if term or (row["abbr"] and words):
+            origins["name"] = "term" if term else "words"
+        if row["abbr"]:
+            origins["abbr"] = "term" if term and term.abbr else "words"
+        if words:
+            origins["words"] = "term" if term and term.words else "words"
+        if row["english"]:
+            origins["english"] = "term" if term and term.english else "words"
+        if row["domain"] and not row.get("source_domain"):
+            origins["domain"] = "term" if term and term.domain else "domain"
+        if term and term.description:
+            origins["definition"] = "term"
 
 
 def prepare(store, body, rows):
@@ -127,7 +171,7 @@ def shown(key):
 
 
 DRAFTED = {"name", "definition", "abbr", "domain", "words", "basis"}
-COLUMNS = {key: shown(key) for key in ("column", "name", "definition", "abbr", "domain", "words", "basis",
+COLUMNS = {key: shown(key) for key in ("column", "name", "definition", "abbr", "domain", "words", "basis", "english",
                                       "datatype", "schema", "korean")}
 COLUMNS |= {"line": "r.line", "state": "r.state", "system": "r.system", "table": "r.tbl"}
 
@@ -153,7 +197,8 @@ def where(design, q="", state="", system="", table="", column_filter="", facet="
 
 
 def unpack(item):
-    return {**json.loads(item["payload"]), "version": item["version"], "state": item["state"],
+    row = json.loads(item["payload"])
+    return {**row, "origins": provenance(row), "version": item["version"], "state": item["state"],
             "batch": item["batch"], "note": item["note"]}
 
 
@@ -168,12 +213,23 @@ def page(store, design, offset=0, limit=PAGE, facet="", value_q="", ready_only=F
         info = metadata(db, design)
         if facet:
             return column_filters.sql_options(db, COLUMNS[facet], f" FROM design_rows r WHERE {sql}", params, value_q)
-        counts = dict(db.execute("SELECT state,count(*) FROM design_rows WHERE design=? GROUP BY state", (design,)))
-        systems = dict(db.execute("""SELECT system,count(*) FROM design_rows WHERE design=? AND system!='' AND state!='deleted'
-                                     GROUP BY system""", (design,)))
         system = filters.get("system") or ""
-        empty = db.execute("""SELECT count(*) FROM design_rows WHERE design=? AND state!='deleted' AND (?='' OR system=?)
-                              AND coalesce(json_extract(payload,'$.name'),'')=''""", (design, system, system)).fetchone()[0]
+        rule = column_filters.read(filters.get("column_filter"), COLUMNS).get("system")
+
+        def included(value):
+            return (not system or system == value) and (not rule or column_filters.matches(
+                value, {"system": str}, {"system": rule}))
+
+        counts, systems = defaultdict(int), defaultdict(int)
+        for value, status, size in db.execute("""SELECT system,state,count(*) FROM design_rows
+                                                 WHERE design=? GROUP BY system,state""", (design,)):
+            if status != "deleted":
+                systems[value] += size
+            if included(value):
+                counts[status] += size
+        empty = sum(size for value, size in db.execute("""SELECT system,count(*) FROM design_rows
+                    WHERE design=? AND state!='deleted' AND coalesce(json_extract(payload,'$.name'),'')=''
+                    GROUP BY system""", (design,)) if included(value))
         matched, ready, available = db.execute(
             "SELECT count(*),sum(r.state IN ('ready','reviewed')),sum(r.state NOT IN ('pending','approved','deleted')) "
             "FROM design_rows r WHERE " + sql, params).fetchone()
@@ -205,6 +261,7 @@ def edit(store, design, edits):
         rules = Recommendations(links.catalog(store, db), lexicon)
         for patch in edits:
             row = checked(db, design, patch.line, patch.version)
+            row["origins"] = provenance(row)
             values = {k: v.strip() for k, v in patch.values.items()}
             if not values.keys() <= EDITABLE or any(len(v) > (4000 if k == "definition" else 200) for k, v in values.items()):
                 raise HTTPException(422, f"{patch.line}행의 수정 항목과 글자 수를 확인해 주세요.")
@@ -214,6 +271,8 @@ def edit(store, design, edits):
                     raise HTTPException(409, "적용할 AI 초안이 없습니다.")
                 row.update(citation="", target=None)
                 row.update(draft)
+                row["english"] = ""
+                row["origins"] = {k: "ai" for k in draft if draft[k]}
             elif not values:
                 raise HTTPException(422, "수정할 셀이 없습니다.")
             if "name" in values and values["name"] != row["name"]:
@@ -222,9 +281,11 @@ def edit(store, design, edits):
                 row["abbr"] = columns.resolve(lexicon, row["name"])["abbr"]
                 rules.complete(row)
                 row.update(row.get("manual", {}))
+                row["origins"].update({k: "manual" for k in row.get("manual", {})})
             if "abbr" in values:
                 values["abbr"] = values["abbr"].upper()
             row.update(values)
+            row["origins"].update({k: "ai" if patch.inference else "manual" for k in values})
             row["reviewed"] = True
             if not patch.accept:
                 for key in ("definition", "domain"):
@@ -365,7 +426,7 @@ def grouped_changes(rows, current, book):
         if row.get("citation"):
             notes.add(row["citation"])
         elif row["basis"].startswith("AI"):
-            notes.add(row["basis"] + " · 원문 없음")
+            notes.add(row["basis"] + " · 검증된 인용 없음")
     changes, groups = [], []
     for prior, after, sources, lines, notes in grouped.values():
         after["sources"] = list(sources.values())

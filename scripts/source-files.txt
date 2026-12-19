@@ -110,6 +110,7 @@ backend/app/standards/practice.py
 backend/app/standards/practice_sources.py
 backend/app/standards/reader.py
 backend/app/standards/register.py
+backend/app/standards/registration_agent.py
 backend/app/standards/relations.py
 backend/app/standards/rules.py
 backend/app/standards/sheet_file.py
@@ -389,6 +390,7 @@ frontend/src/searchPipeline.css
 frontend/src/shell.css
 frontend/src/standards/ColumnFilter.tsx
 frontend/src/standards/ColumnInspector.tsx
+frontend/src/standards/ContextDialog.tsx
 frontend/src/standards/DefinitionCleanup.tsx
 frontend/src/standards/DesignGrid.tsx
 frontend/src/standards/DesignImport.tsx
@@ -401,6 +403,7 @@ frontend/src/standards/ImpactPreview.tsx
 frontend/src/standards/LibraryTree.tsx
 frontend/src/standards/QuickName.tsx
 frontend/src/standards/RecordActions.tsx
+frontend/src/standards/RegistrationAgent.tsx
 frontend/src/standards/RelationDetails.tsx
 frontend/src/standards/RelationExplorer.tsx
 frontend/src/standards/SimilarWords.tsx

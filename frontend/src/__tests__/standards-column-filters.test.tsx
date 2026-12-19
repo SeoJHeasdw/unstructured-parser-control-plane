@@ -39,9 +39,8 @@ it('사전 표 머리글에서 값을 골라 거르고, 글자 포함으로 바�
   expect(await panel.findByRole('checkbox', { name: '(빈 값)' })).toBeTruthy();
   expect(new URL(calls.find(url => url.includes('facet=note'))!, 'http://x').searchParams.get('column_filter')).toBeNull();
   await user.click(panel.getByRole('checkbox', { name: '번호 V10' }));
-  await user.click(panel.getByRole('button', { name: '적용' }));
   await waitFor(() => expect(rules(calls.at(-1)!)).toEqual({ note: { mode: 'values', values: ['번호 V10'] } }));
-  expect(screen.queryByRole('dialog', { name: '비고 필터' })).toBeNull();
+  await user.click(panel.getByRole('button', { name: '닫기' }));
   const summary = within(await screen.findByRole('group', { name: '적용 중인 열 필터' }));
   expect(summary.getByText(/번호 V10/)).toBeTruthy();
   expect(screen.getByRole('button', { name: '비고 필터 적용 중' })).toBeTruthy();
@@ -69,8 +68,11 @@ it('작업표 상태 열은 값 선택만 주고 화면에 보이는 이름으�
   const panel = within(await screen.findByRole('dialog', { name: '상태 필터' }));
   expect(panel.queryByLabelText('상태 포함 글자')).toBeNull();
   await user.click(await panel.findByRole('checkbox', { name: '입력 필요' }));
-  await user.click(panel.getByRole('button', { name: '적용' }));
   expect(change).toHaveBeenCalledWith({ state: { mode: 'values', values: ['missing'] } });
+  await user.click(panel.getByRole('checkbox', {name:'사전으로 채움'}));
+  expect(change).toHaveBeenLastCalledWith({state:{mode:'values',values:['missing','ready']}});
+  await user.click(panel.getByRole('button', {name:'선택 해제'}));
+  expect(change).toHaveBeenLastCalledWith({});
   expect(choices).toHaveBeenCalledWith('state', '');
 });
 
@@ -103,7 +105,6 @@ it('승인 관리 요청자 필터는 현재 검색·묶음 조건과 함께 선
   const facet = new URL(calls.find(url => url.includes('facet=author'))!, 'http://x').searchParams;
   expect(facet.get('status')).toBe('pending');
   await user.click(panel.getByRole('checkbox', { name: '가' }));
-  await user.click(panel.getByRole('button', { name: '적용' }));
   await waitFor(() => expect(rules(calls.at(-1)!)).toEqual({ author: { mode: 'values', values: ['가'] } }));
   expect(new URL(calls.at(-1)!, 'http://x').searchParams.get('offset')).toBe('0');
   expect(screen.queryByRole('button', { name: /요청 #5 전체/ })).toBeNull();

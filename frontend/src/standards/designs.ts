@@ -19,7 +19,8 @@ export const stateHelp: Record<keyof typeof states, string> = {
 export type Design = {id:number; label:string; created:string; total:number; area:string; source?:number; revision:number};
 export type Draft = Pick<Column,'name'|'abbr'|'definition'|'basis'|'citation'|'target'> & {words:string; domain:string; reason:string};
 export type Version = {line:number; version:number};
-export type Row = Column & Version & {state:keyof typeof states; domain:string; words:string; draft?:Draft; batch?:number; note?:string;
+export const originLabels = {term:'용어 사전', words:'단어 조합', domain:'도메인 사전', dictionary:'사전값', manual:'직접 입력', ai:'AI 추천'};
+export type Row = Column & Version & {origins?:Record<string, keyof typeof originLabels>; state:keyof typeof states; domain:string; words:string; draft?:Draft; batch?:number; note?:string;
   english?:string; area?:string; deleted?:string; deleted_by?:string; deleted_at?:string};
 export type Edit = Version & {values?:Record<string,string>; accept?:boolean; target?:SourceTarget; inference?:string; clear_target?:boolean};
 export type Page = {design:Design; matched:number; ready:number; available?:number; empty?:number; counts:Partial<Record<keyof typeof states,number>>; systems:Record<string,number>; rows:Row[]};

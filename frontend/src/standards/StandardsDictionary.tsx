@@ -383,12 +383,13 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
           {Object.values(summary.issue_counts).reduce((a, b) => a + b, 0) > summary.issues.length && <li className="std-blank">앞 {summary.issues.length}건만 보입니다.</li>}</ul>}
         {!edits.draft && <div className="dict-hint">셀을 두 번 클릭하거나 F2로 편집하세요. Enter로 확정하고 Tab으로 이동합니다. 수정한 셀은 모아서 신청할 수 있습니다.</div>}
         <FilterSummary rules={rules} labels={Object.fromEntries(COLUMNS[kind].map(column => [column.key, column.label]))} change={next => filters.change(next)}/>
-        {list && (list.entries.length ? <EntryTable key={kind} filters={filters} edits={edits} kind={kind} entries={list.entries} history={setHistory}
+        {(list || columnFilter) && <EntryTable key={kind} filters={filters} edits={edits} kind={kind} entries={list?.entries ?? []} history={setHistory}
           explore={(entry,path) => setTrace({kind:path ? 'origin' : kind, line:path ? 0 : entry.line, path, version:summary.fingerprint})}
           duplicate={({name,words,abbr,english}) => setEdit({mode:'add',seed:{name,words,abbr,english},base:summary.fingerprint})}
           restore={entry => setRestoring([entry])}
           edit={(entry, remove) =>
-          setEdit({entry, mode:remove ? 'delete':'edit', base:summary.fingerprint})} /> : <p className="std-none">맞는 항목이 없습니다.</p>)}
+          setEdit({entry, mode:remove ? 'delete':'edit', base:summary.fingerprint})} />}
+        {list && !list.entries.length && <p className="std-none">맞는 항목이 없습니다.</p>}
         {removed === 'only' && list && list.entries.length > 1 && <div className="std-more">
           <button className="button-secondary" onClick={() => setRestoring(list.entries)}><Undo2 size={15}/>이 페이지 {list.entries.length.toLocaleString()}건 복원</button></div>}
         {list && list.matched > PAGE && <div className="std-more">

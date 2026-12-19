@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS design_rows(
     system TEXT, tbl TEXT, state TEXT, change_id INTEGER REFERENCES changes, PRIMARY KEY(design,line)
 );
 CREATE INDEX IF NOT EXISTS design_filter ON design_rows(design,state,line);
+CREATE INDEX IF NOT EXISTS design_system ON design_rows(design,system,state,line);
+CREATE INDEX IF NOT EXISTS design_empty ON design_rows(design,system) WHERE state!='deleted' AND coalesce(json_extract(payload,'$.name'),'')='';
 CREATE INDEX IF NOT EXISTS design_change ON design_rows(change_id);
 CREATE TABLE IF NOT EXISTS updates(topic TEXT PRIMARY KEY, version INTEGER DEFAULT 0);
 INSERT OR IGNORE INTO updates(topic) VALUES('sources'),('requests'),('dictionary');

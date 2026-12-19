@@ -1,4 +1,5 @@
 """원천 매핑 현황: 한 목록으로 모으기, 원천 키로 행 더하기, DEL_YN 삭제와 관리자 복원, 용어가 빈 행 거르기."""
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -137,3 +138,10 @@ def test_practice_fills_tens_of_thousands_of_synthetic_source_rows_once(tmp_path
     practice.prepare(store)
     again = designs.page(store, design)
     assert again["matched"] == first["matched"] - 1 and again["counts"]["deleted"] == 1
+
+
+def test_system_counts_include_unassigned_and_match_header_selection(client):
+    design = sheet(client, "MES\tA\tT\tA\t\nERP\tB\tT\tB\t\n\tC\tT\tC\t", "합성")
+    assert page(client, design)["systems"] == {"MES": 1, "ERP": 1, "": 1}
+    picked = page(client, design, column_filter=json.dumps({"system": {"mode": "values", "values": ["", "MES"]}}))
+    assert picked["empty"] == picked["matched"] == sum(picked["counts"].values()) == 2
