@@ -317,7 +317,7 @@ def schedule(runner, job, conflict, body):
         if saved := jobs.replay(db, job, body.request_key, signature):
             return saved
         run = db.execute("SELECT model FROM recommend_runs WHERE job=?", (job,)).fetchone()
-    if not run or runner.model() != run[0]:
+    if not run or runner.model(run[0]) != run[0]:
         raise HTTPException(409, "실행 당시 모델 설정을 확인하세요.")
     stamp = jobs.check_inputs(store, item, run[0])
     with store.session(write=True) as db:

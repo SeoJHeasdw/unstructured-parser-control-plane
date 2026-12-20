@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Send } from 'lucide-react';
+import { ArrowUp, Sparkles } from 'lucide-react';
+import { efforts } from './AgentPanel';
 import { Modal } from '../ui';
-import { practice, RequestError } from './api';
+import { practice, RequestError, standardsUrl } from './api';
 import type { SourceTarget } from './governance';
 import * as api from './recommendations';
 
@@ -49,7 +50,6 @@ export function CommandDialog({job,command,close,refresh}:{job:api.Detail;comman
   </Modal>;
 }
 
-const active = (status:string)=>['queued','running','pausing'].includes(status);
 export function useProgress(id:number) {
   const [job,setJob]=useState<api.Detail>();
   const [events,setEvents]=useState<api.Event[]>([]);
@@ -57,37 +57,53 @@ export function useProgress(id:number) {
   const [revision,setRevision]=useState(0);
   const refresh=()=>setRevision(n=>n+1);
   useEffect(()=>{
-    let live=true, cursor=0, timer:number;
-    async function update(initial:boolean) {
+    let live=true, timer:number, source:EventSource|undefined, cursor=0;
+    let loading=false, dirty=false, reconnecting=false;
+    function reconnect(message:string) {
+      reconnecting=true;source?.close();
+      clearTimeout(timer);
+      setError(message+' · 다시 연결하는 중…');
+      timer=window.setTimeout(refresh,2000);
+    }
+    async function update() {
+      loading=true;dirty=false;
       try {
-        let data=initial ? await api.view(id) : undefined;
-        if(!live)return;
-        if(data) cursor=Math.max(0,data.last_seq-12);
-        let batch=await api.events(id,cursor);
-        if(!live)return;
-        if(batch.events.length || initial) {
-          const gap=batch.events.some((event,i)=>event.seq!==cursor+i+1);
-          if(!data || batch.after>data.last_seq || gap) {
-            data=await api.view(id);
+        const data=await api.view(id);
+        if(!live || reconnecting)return;
+        if(!source) {
+          const batch=await api.events(id,Math.max(0,data.last_seq-12));
+          if(!live || reconnecting)return;
+          cursor=data.last_seq;
+          setEvents(batch.events.filter(e=>e.seq<=cursor).slice(-12));
+          if(typeof EventSource!=='undefined') {
+            source=new EventSource(standardsUrl('/api/standards/recommendations/'+id+'/stream?after='+cursor));
+            source.onerror=()=>{if(live)reconnect('진행 연결이 끊겼습니다');};
+            source.addEventListener('progress',event=>{
+              if(!live || reconnecting)return;
+              const received=JSON.parse((event as MessageEvent).data) as api.Event[];
+              const next=received.filter(e=>e.seq>cursor);
+              if(!next.length)return;
+              if(next.some((e,i)=>e.seq!==cursor+i+1)){refresh();return;}
+              cursor=next.at(-1)!.seq;
+              setEvents(old=>[...old,...next].slice(-12));
+              if(!next.some(e=>!['search','dictionary','verify'].includes(e.kind)))return;
+              if(loading)dirty=true;
+              else {loading=true;timer=window.setTimeout(update,130);}
+            });
           }
-          if(!live)return;
-          if(gap || data.last_seq>batch.after) batch=await api.events(id,Math.max(0,data.last_seq-12));
-          if(!live)return;
-          cursor=Math.min(data.last_seq,batch.after);
-          setEvents(old=>[...(initial || gap?[]:old.filter(e=>e.seq<(batch.events[0]?.seq ?? Infinity))),...batch.events.filter(e=>e.seq<=cursor)].slice(-12));
-          setJob(data);
         }
-        setError('');
-        if(!data || active(data.status)) timer=window.setTimeout(()=>update(false),1200);
+        setJob(data);setError('');
+        loading=false;
+        if(dirty) {loading=true;timer=window.setTimeout(update,130);}
       } catch(e) {
-        if(!live)return;
-        setError((e as Error).message);
-        if(!(e instanceof RequestError && e.status<500))timer=window.setTimeout(()=>update(true),3000);
+        if(!live || reconnecting)return;
+        if(e instanceof RequestError && e.status<500)setError(e.message);
+        else reconnect((e as Error).message);
       }
     }
-    void update(true);
+    void update();
     window.addEventListener('focus',refresh);window.addEventListener('online',refresh);
-    return ()=>{live=false;clearTimeout(timer);window.removeEventListener('focus',refresh);window.removeEventListener('online',refresh);};
+    return ()=>{live=false;source?.close();clearTimeout(timer);window.removeEventListener('focus',refresh);window.removeEventListener('online',refresh);};
   },[id,revision]);
   return {job,events,error,refresh};
 }
@@ -118,14 +134,16 @@ export function RecommendationAgent({job,events,lines,filter,command,read,open}:
   const done=job.counts.completed || 0;
   const last=events.at(-1);
   return <aside className="term-agent bulk-agent" aria-label="대량 표준화 도우미">
-    <header>표준화 도우미</header>
+    <header><Sparkles size={17}/>표준화 도우미<span className="std-spacer"/><small>{job.groups}묶음</small></header>
     <div className="agent-progress">
       <b>{done} / {job.target}행 완료 · 진행 {job.counts.running || 0} · 대기 {job.counts.queued || 0}</b>
       <progress aria-label="추천 완료" max={job.target} value={done}/>
+      {last?.group_id && <span>묶음 {last.group_id} · {last.line?last.line+'행 · ':''}{api.label(last.stage)} {api.label(last.kind)}</span>}
       <span>{job.usage.attempts.toLocaleString()}회 전송 · 응답 대기 {job.usage.reserved}회 · {Math.floor(job.usage.seconds)}초</span>
       {limits.map(k=>job.remaining[k]!==undefined && <small key={k}>남은 {budgetLabels[k]} {Math.floor(job.remaining[k]!).toLocaleString()}</small>)}
     </div>
-    <details className="agent-trace"><summary>묶음 {job.groups}개 · 사용량과 지시</summary>
+    <details className="agent-trace"><summary>묶음별 진행 · 사용량과 지시</summary>
+      <p>생성 모델 · {job.connection==='primary'?'기본 연결':job.connection==='secondary'?'보조 연결':'첫 번째 연결'} · 추론 {job.effort?efforts[job.effort]:'연결 설정'}</p>
       <p>입력 {job.usage.request_bytes.toLocaleString()}바이트 · 입력 / 출력 토큰 {job.usage.prompt_tokens ?? '미확인'} / {job.usage.completion_tokens ?? '미확인'}</p>
       <p>담당자 지시 · {job.prompt || '없음'}</p>
       {job.group_scopes.map((g,i)=><p key={g.group_id}>#{g.group_id} {g.area} {g.table} · {job.progress[i]?.done}/{job.progress[i]?.total} · 자료 {g.documents.join(', ') || '없음'}</p>)}
@@ -163,7 +181,9 @@ export function RecommendationAgent({job,events,lines,filter,command,read,open}:
       <textarea aria-label="작업 질문 또는 추가 지시" placeholder={'중복만 보여 줘\n'+(lines.length?lines.length+'행 선택 · 다시 추천':'행 번호를 적고 추천 이유 묻기')}
         value={text} maxLength={2000} onChange={e=>setText(e.target.value)}
         onKeyDown={e=>{if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();void ask();}}}/>
-      <button className="button-primary" aria-label="질문 보내기" disabled={!text.trim() || busy} onClick={ask}><Send size={16}/></button>
+      <div className="agent-tools"><small>{lines.length?lines.length+'행 선택':'저장된 후보에서 조회'}</small>
+        <button className="button-primary" aria-label="질문 보내기" data-tip="질문 보내기 · Shift + Enter로 줄바꿈" disabled={!text.trim() || busy} onClick={ask}><ArrowUp size={18}/></button>
+      </div>
     </div>
   </aside>;
 }

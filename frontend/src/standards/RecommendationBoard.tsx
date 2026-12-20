@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AgentPanel, FoldAgent } from './AgentPanel';
 import { RefreshCw } from 'lucide-react';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
@@ -138,7 +139,7 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
       notice && <div className="gov-success" role="status">{notice}</div>}
     <section className="panel design-sheet">
       <div className="term-toolbar">
-        <button className="text-button" onClick={()=>setFolded(!folded)}>{folded?'도우미 열기':'도우미 접기'}</button>
+        <FoldAgent folded={folded} toggle={()=>setFolded(!folded)}/>
         <button className="button-secondary" aria-pressed={compare} onClick={()=>setCompare(!compare)}>{compare?'작업표 보기':'충돌 검토'}</button>
         <span>선택 {lines.length}행 · 적용 전 {lines.length-ready.length}행</span>
         {!!lines.length && <button className="text-button" onClick={()=>setSelected({})}>선택 해제</button>}
@@ -146,7 +147,7 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
         <button className="button-primary" disabled={!ready.length} data-tip={!ready.length?'적용한 행을 선택하세요.':undefined}
           onClick={()=>setAsking(ready)}>{ready.length}행 신청 검토</button>
       </div>
-      <div className={'registration-layout'+(folded?' is-folded':'')}>
+      <AgentPanel folded={folded}>
         <RecommendationAgent job={job} events={events} lines={lines} filter={filter} command={setCommand} read={setReading} open={setLine}/>
         {compare ? <Conflicts job={job} open={setLine} review={(key,revision)=>setCommand({
           title:'AI 의미 대조',path:'conflicts/'+key+'/review',revision,description:'후보 설명을 한 번 대조합니다. 합치기 여부는 직접 결정합니다.'})}/> :
@@ -181,7 +182,7 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
               <button className="button-secondary" disabled={!result || (page+1)*100>=result.total} onClick={()=>move(page+1)}>다음</button>
             </div>
           </div>}
-      </div>
+      </AgentPanel>
     </section>
     {metrics && <MetricsDialog id={id} close={()=>setMetrics(false)}/>}
     {command && <CommandDialog job={job} command={command} close={()=>setCommand(undefined)} refresh={refresh}/>}

@@ -1,40 +1,49 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, FileText, Sparkles, Square } from 'lucide-react';
-import { RequestError } from './api';
+import { ArrowUp, CheckCheck, FileText, ListPlus, Sparkles, Square, Timer } from 'lucide-react';
+import { ModelPicker } from './AgentPanel';
+import type { ModelChoice, ModelStatus } from './ai';
+import { setupHint } from './ai';
+import { practice, RequestError } from './api';
 import { locked } from './designs';
 import type { SourceTarget } from './governance';
 import { planWork, suggestRow } from './register';
 import type { Proposal, WorkRow, WorkView } from './register';
 
 type Message = {user?:boolean; text:string; citation?:string; target?:SourceTarget; error?:boolean};
-type Progress = {done:number; total:number; active:number[]; waiting:number[]; stage:string};
+type Progress = {done:number; total:number; active:number[]; waiting:number[]; stage:string; steps:Record<number,string>};
 
 export function useRegistrationAgent(view:WorkView|undefined, active:boolean, update:(line:number, proposal:Proposal)=>void) {
   const [messages,setMessages] = useState<Message[]>([]);
   const [progress,setProgress] = useState<Progress>();
   const [stopping,setStopping] = useState(false);
   const [visible,setVisible] = useState<number[]>();
-  const task = useRef<{stop:boolean} | null>(null);
+  const [choice,setChoice]=useState<ModelChoice>({});
+  const task = useRef<{stop:boolean;controller:AbortController} | null>(null);
   useEffect(()=>{
     setMessages([]); setProgress(undefined); setVisible(undefined); setStopping(false);
-    return ()=>{task.current=null;};
+    setChoice({});
+    return ()=>{task.current?.controller.abort();task.current=null;};
   },[view?.id,active]);
   function stop() {
     if(task.current) {task.current.stop=true;setStopping(true);}
   }
-  async function run(rows:WorkRow[], request?:string) {
+  async function run(rows:WorkRow[], request?:string, preview?:(draft:string)=>void) {
     if(!view || !rows.length || task.current) return;
-    const current={stop:false};
+    const current={stop:false,controller:new AbortController()};
     task.current=current;
     const live=()=>task.current===current;
     const log=(message:Message)=>{if(live()) setMessages(prev=>[...prev,message]);};
-    const text=request || (rows.length===1 ? rows[0].line+'행' : rows.length+'행')+'의 용어를 추천하고 검토해 주세요.';
-    const history=messages.slice(-10).map(m=>(m.user?'담당자':'도우미')+' · '+m.text).join('\n').slice(-4000);
+    const text=request || (rows.length===1 ? rows[0].line+'행' : rows.length+'개 행')+'의 용어를 추천하고 검토해 주세요.';
+    const history=messages.filter(m=>!m.error).slice(-10).map(m=>(m.user?'담당자':'도우미')+' · '+m.text).join('\n').slice(-4000);
     log({user:true,text});
     setStopping(false);
-    setProgress({stage:request?'요청 분석 및 근거 조회':'행별 검색어 선정',total:0,done:0,active:[],waiting:rows.map(r=>r.line)});
+    setProgress({stage:'요청 전송 중',steps:{},total:0,done:0,active:[],waiting:rows.map(r=>r.line)});
+    let partial='';
+    const options={choice,signal:current.controller.signal,
+      delta:(value:string)=>{if(live())preview?.(partial+=value);}};
     try {
-      const plan=await planWork(view.id,text,history,rows.map(r=>r.line),!request);
+      const plan=await planWork(view.id,text,history,rows.map(r=>r.line),!request,{...options,
+        stage:value=>{if(live())setProgress(prev=>prev && {...prev,stage:value});}});
       if(!live()) return;
       if(current.stop) {log({text:'작업을 중지했습니다.'});return;}
       if(plan.action==='answer') {
@@ -53,13 +62,15 @@ export function useRegistrationAgent(view:WorkView|undefined, active:boolean, up
       const instruction=[request,plan.instruction].filter(Boolean).join('\n');
       let next=0,done=0,failed=0,reviewed=0,hits=0,matches=0;
       const running=new Set<number>();
-      const report=()=>{if(live()) setProgress({stage:'자료 검색 · 사전 대조 · 추천 및 자체 검토',total:targets.length,done,active:[...running],waiting:targets.slice(next).map(r=>r.line)});};
+      const steps:Record<number,string>={};
+      const report=()=>{if(live()) setProgress({stage:'',steps:{...steps},total:targets.length,done,active:[...running],waiting:targets.slice(next).map(r=>r.line)});};
       async function worker() {
         while(live() && !current.stop && next<targets.length) {
           const row=targets[next++];
           running.add(row.line); report();
           try {
-            const result=await suggestRow(view!.id,row,plan.queries[row.line] ?? [],instruction);
+            const result=await suggestRow(view!.id,row,plan.queries[row.line] ?? [],instruction,{...options,
+              stage:value=>{steps[row.line]=value;report();}});
             if(!live()) return;
             update(row.line,result);
             hits+=result.hits ?? 0;
@@ -84,15 +95,9 @@ export function useRegistrationAgent(view:WorkView|undefined, active:boolean, up
       log({text:(current.stop?'중지 · ':'')+'추천 '+(done-failed)+'행 · 자체 검토 '+reviewed+'행'+(failed?' · 후보 없음 또는 실패 '+failed+'행':'')+
         (done<targets.length?' · 미처리 '+(targets.length-done)+'행':'')});
     } catch(e) {log({error:true,text:(e as Error).message});}
-    finally {if(live()){task.current=null;setProgress(undefined);setStopping(false);}}
+    finally {if(live()){task.current=null;preview?.('');setProgress(undefined);setStopping(false);}}
   }
-  function duplicates() {
-    const matches=(view?.rows ?? []).filter(r=>r.compare?.length ||
-      [...(r.proposal?.standard ?? []),...(r.proposal?.nonstandard ?? [])].some(c=>c.compare?.length));
-    setVisible(matches.map(r=>r.line));
-    setMessages(prev=>[...prev,{user:true,text:'사전 중복 후보만 보기'},{text:'승인 용어와 이름 또는 약어가 같은 행이 '+matches.length+'개 있습니다.'}]);
-  }
-  return {messages,progress,stopping,visible,duplicates,reset:()=>setVisible(undefined),stop,run};
+  return {choice,setChoice,messages,progress,stopping,visible,reset:()=>setVisible(undefined),stop,run};
 }
 
 function Elapsed() {
@@ -102,43 +107,74 @@ function Elapsed() {
     const timer=window.setInterval(()=>setSeconds(Math.floor((Date.now()-started)/1000)),1000);
     return ()=>window.clearInterval(timer);
   },[]);
-  return <span aria-hidden="true">{Math.floor(seconds/60)}분 {seconds%60}초 경과</span>;
+  return <span className="agent-clock" aria-hidden="true"><Timer size={13}/>{Math.floor(seconds/60)}분 {seconds%60}초</span>;
 }
 
-export default function RegistrationAgent({agent,view,disabled,context,read}:{
+export default function RegistrationAgent({agent,view,disabled,context,read,models,targets,again,editing}:{
   agent:ReturnType<typeof useRegistrationAgent>;view:WorkView;disabled:boolean;context:()=>void;read:(target:SourceTarget)=>void;
+  models:ModelStatus;targets:WorkRow[];again:boolean;editing:boolean;
 }) {
   const [text,setText]=useState('');
   const feed=useRef<HTMLDivElement>(null);
+  const input=useRef<HTMLTextAreaElement>(null);
+  const follow=useRef(true);
+  const [draft,setDraft]=useState('');
   const {messages,progress,stopping}=agent;
-  useEffect(()=>{if(feed.current) feed.current.scrollTop=feed.current.scrollHeight;},[messages]);
+  useEffect(()=>{
+    if(feed.current && follow.current)feed.current.scrollTop=feed.current.scrollHeight;
+  },[messages,draft]);
   function send() {
-    if(!text.trim() || disabled || progress) return;
-    void agent.run(view.rows,text.trim());setText('');
+    if(!text.trim() || disabled || progress)return;
+    follow.current=true;
+    void agent.run(view.rows,text.trim(),setDraft);setText('');
   }
+  const sample=view.rows.find(r=>r.proposal) ?? targets[0];
+  const example=sample && (sample.line+(sample.proposal?'행의 추천 근거를 알려 줘':'행의 용어를 추천해 줘'));
+  const scope=again?'표시된 행 중 편집 가능한 모든 행을 다시 추천합니다.':'표시된 행 중 후보가 없거나 문서·지시가 바뀐 행을 추천합니다.';
   return <aside className="term-agent" aria-label="표준화 도우미">
-    <header><Sparkles size={16}/>표준화 도우미</header>
-    <button className="button-secondary" disabled={!!progress} onClick={context}><FileText size={15}/>맥락 문서 {view.documents.length}개 · 지시 {view.prompt?'있음':'없음'}</button>
-    <div className="agent-feed" ref={feed} role="log" aria-label="작업 대화">
-      {view.prompt && <p className="agent-prompt"><b>기본 지시</b>{view.prompt}</p>}
-      {!messages.length && <p>선택 문서와 사전을 찾아 용어를 추천합니다. 추천 근거를 묻거나 특정 행만 다시 검토할 수 있습니다.</p>}
+    <header><Sparkles size={17}/>표준화 도우미<span className="std-spacer"/>
+      <button className="agent-context" disabled={editing || !!progress} onClick={context}
+        data-tip="맥락 문서와 기본 지시 편집" aria-label={'맥락 문서 '+view.documents.length+'개 · 기본 지시 편집'}>
+        <FileText size={15}/>문서 {view.documents.length}{view.prompt && <i/>}
+      </button>
+    </header>
+    {view.prompt && <details className="agent-trace"><summary>기본 지시</summary><p>{view.prompt}</p></details>}
+    <div className="agent-feed" ref={feed} role="log" aria-label="작업 대화"
+      onScroll={e=>{const n=e.currentTarget;follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<45;}}>
+      {!messages.length && <div className="agent-welcome">
+        <b>어떤 용어를 검토할까요?</b>
+        <span>행 번호와 함께 질문하거나 추천 기준을 적어 보내세요.</span>
+        {models.configured && example && <button disabled={disabled} onClick={()=>{setText(example);input.current?.focus();}}>{example}</button>}
+        {models.configured && !view.documents.length && <small>문서를 선택하면 원문 인용 후보도 받을 수 있습니다.</small>}
+      </div>}
       {messages.map((m,i)=><p key={i} className={m.user?'from-user':m.error?'is-error':''}>
+        {m.citation && <strong className="agent-verified" data-tip="인용한 글이 제공한 근거에 있는지 확인했습니다."><CheckCheck size={14}/>인용 확인 완료</strong>}
         {m.text}{m.citation && (m.target?<button className="text-button" onClick={()=>read(m.target!)}>{m.citation}</button>:<small>{m.citation}</small>)}</p>)}
+      {draft && <div className="agent-draft" aria-live="off"><b>작성 중 · 인용 미확인</b>{draft}</div>}
     </div>
-    {progress && <div className="agent-progress" role="status">
-      <b>{progress.total ? progress.done+' / '+progress.total+'행' : '요청 처리 중'}</b>
-      <progress max={progress.total || 1} value={progress.total?progress.done:undefined}/>
-      {stopping?'현재 요청이 끝나면 중지합니다.':progress.stage}
-      {!!progress.active.length && <span>진행 중 · {progress.active.join(', ')}행</span>}
-      <button className="text-button" disabled={stopping} onClick={agent.stop}><Square size={12}/>중지</button>
+    {progress ? <div className="agent-progress" role="status">
+      <div><b>{progress.total ? progress.done+' / '+progress.total+'행' : progress.stage}</b><Elapsed/></div>
+      <progress aria-label="추천 진행" max={progress.total || 1} value={progress.total?progress.done:undefined}/>
+      {progress.active.map(line=><span key={line}>{line}행 · {progress.steps[line] || '요청 전송 중'}</span>)}
+      {stopping && <span>현재 요청이 끝나면 중지합니다.</span>}
+    </div> : text.trim() ? <div className="agent-batch"><small>Enter로 보내기 · Shift + Enter로 줄바꿈</small></div> : <div className="agent-batch">
+      <button disabled={disabled || !targets.length} data-tip={scope}
+        onClick={()=>{follow.current=true;void agent.run(targets);}}>
+        <ListPlus size={16}/>{targets.length}개 행 일괄 {again?'재추천':'추천'}</button>
+      <small>{again?'편집 가능한 행 전체':'미완료 · 맥락 변경 행'}</small>
     </div>}
     <div className="agent-compose">
-      <button className="text-button" disabled={!!progress} onClick={agent.duplicates}>사전 중복 후보만 보기</button>
-      <textarea disabled={disabled} aria-label="표준화 도우미에게 요청" rows={3} maxLength={2000} value={text} onChange={e=>setText(e.target.value)}
-        placeholder="행 번호와 함께 질문하거나 다시 추천할 기준을 적으세요." onKeyDown={e=>{
+      <textarea ref={input} disabled={disabled} aria-label="표준화 도우미에게 요청" rows={2} maxLength={2000} value={text} onChange={e=>setText(e.target.value)}
+        placeholder={models.configured?'질문 또는 특정 행 추천 요청':'생성 모델을 연결하면 사용할 수 있어요'} onKeyDown={e=>{
           if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {e.preventDefault();send();}
         }}/>
-      <button className="button-primary" aria-label="요청 보내기" disabled={disabled || !!progress || !text.trim()} onClick={send}><ArrowUp size={16}/></button>
+      <div className="agent-tools">
+        {!models.configured && (practice?<small>{setupHint}</small>:
+          <a className="text-button" href="/?view=models&tab=chat" target="_blank" rel="noreferrer" data-tip={setupHint}>생성 모델 연결하기</a>)}
+        <ModelPicker models={models} choice={agent.choice} change={agent.setChoice} disabled={editing || !!progress}/>
+        {progress?<button className="button-primary" aria-label="중지" data-tip="진행 중인 요청 후 중지" disabled={stopping} onClick={agent.stop}><Square size={14}/></button>:
+          <button className="button-primary" aria-label="요청 보내기" data-tip="요청 보내기 · Shift + Enter로 줄바꿈" disabled={disabled || !text.trim()} onClick={send}><ArrowUp size={18}/></button>}
+      </div>
     </div>
   </aside>;
 }

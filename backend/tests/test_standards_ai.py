@@ -50,7 +50,8 @@ def test_gateway_slot_used_on_explicit_action_only(tmp_path, monkeypatch):
               ModelConnection("secondary", "모델 2", "http://example.invalid", "private-key", "local-model"))
     with TestClient(create_app(Settings(runtime_dir=tmp_path, models=models)),
                     client=("10.20.0.2", 5000)) as c:
-        assert c.get(ROOT + "/ai/status").json() == {"configured": True}
+        assert c.get(ROOT + "/ai/status").json() == {"configured": True, "connections": [
+            {"key": "secondary", "label": "모델 2", "model_id": "local-model", "reasoning": "auto"}]}
         listing = c.get(ROOT + "/sources").json()
         assert (listing["sources"], listing["folders"], listing["connected"]) == ([], [], True)
         note(c, "메모", "고객 번호는 고객별로 부여합니다.")

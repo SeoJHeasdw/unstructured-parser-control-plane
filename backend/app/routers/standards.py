@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field as Body, PositiveInt
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
 from app.standards import practice, relations, designs, column_filters, usage, register, registration_agent, similar, rules
 from app.standards import recommendation_board, recommendation_jobs, recommendation_metrics, recommendation_review
-from app.standards import recommendations, registration_metrics
+from app.standards import recommendations, registration_metrics, registration_stream
 from app.standards.dictionary import ISSUES, KINDS, build_words, comparable, is_deleted, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
@@ -900,7 +900,27 @@ class RecommendationFilters(Filters, extra="forbid"):
     pass
 
 
-class RecommendationScope(BaseModel, extra="forbid"):
+class ModelChoice(BaseModel):
+    connection: Literal["", "primary", "secondary"] = ""
+    effort: Literal["", "auto", "template", "low", "medium", "high"] = ""
+
+
+def _revision(request, body):
+    model = request.app.state.standards_model_revision
+    if not body or not (body.connection or body.effort):
+        return model
+
+    def selected():
+        if not request.app.state.standards_connections:
+            raise HTTPException(409, "실습 사전에서는 모델을 실행할 수 없습니다.")
+        value = model(body.connection, body.effort)
+        if not value:
+            raise HTTPException(409, "선택한 생성 모델 연결을 확인하세요.")
+        return value
+    return selected
+
+
+class RecommendationScope(ModelChoice, extra="forbid"):
     group_documents: dict[PositiveInt, list[PositiveInt]] = Body(default_factory=dict)
     revision: PositiveInt
     lines: list[PositiveInt] | None = None
@@ -920,12 +940,12 @@ class RecommendationDraft(RecommendationScope):
 
 @router.post("/designs/{design}/recommendations/preview")
 def recommendation_preview(request: Request, design: int, body: RecommendationScope):
-    return recommendations.preview(_store(request), design, body, request.app.state.standards_model_revision)
+    return recommendations.preview(_store(request), design, body, _revision(request, body))
 
 
 @router.post("/designs/{design}/recommendations")
 def recommendation_create(request: Request, design: int, body: RecommendationDraft):
-    return recommendations.create(_store(request), design, body, request.app.state.standards_model_revision)
+    return recommendations.create(_store(request), design, body, _revision(request, body))
 
 
 @router.get("/designs/{design}/recommendations")
@@ -1054,6 +1074,14 @@ def recommendation_command(request: Request, job: int, action: Literal["start", 
     return _control(request, job, action, body)
 
 
+@router.get("/recommendations/{job}/stream")
+def recommendation_stream(request: Request, job: int, after: int = Query(0, ge=0)):
+    store = _store(request)
+    with store.session() as db:
+        recommendation_jobs.get(db, job)
+    return registration_stream.response(registration_stream.bulk(store, job, after))
+
+
 @router.get("/recommendations/{job}/events")
 def recommendation_events(request: Request, job: int, after: int = Query(0, ge=0)):
     return recommendation_jobs.events(_store(request), job, after)
@@ -1101,31 +1129,66 @@ def registration_configure(request: Request, rid: int, body: RegistrationContext
     return register.configure(_store(request), rid, body)
 
 
-class AgentRequest(BaseModel):
+class StreamRequest(ModelChoice):
+    stream_key: str | None = Body(None, pattern="^[a-f0-9]{32}$")
+
+
+class AgentRequest(StreamRequest):
     message: str = Body(min_length=1, max_length=2000)
     history: str = Body("", max_length=4000)
     lines: list[int] = Body(min_length=1, max_length=register.LIMIT)
     initial: bool = False
 
 
+async def _registration(request, rid, body, line=None):
+    store = _store(request)
+    state = request.app.state
+
+    def execute():
+        with registration_metrics.collect(getattr(state, "registration_observer", None), rid, line):
+            chat = (state.standards_chat(_revision(request, body)()) if body and (body.connection or body.effort)
+                    else state.standards_chat())
+            if line is None:
+                return registration_agent.plan(store, rid, body, chat)
+            return register.suggest(store, rid, line, chat, body)
+
+    if body and body.stream_key:
+        return state.registration_streams.start(rid, body.stream_key, execute)
+    return await run_in_threadpool(execute)
+
+
+@router.get("/registrations/{rid}/streams/{key}")
+async def registration_resume(request: Request, rid: int, key: str, after: int = Query(0, ge=0)):
+    return request.app.state.registration_streams.resume(rid, key, after)
+
+
 @router.post("/registrations/{rid}/agent")
-def registration_plan(request: Request, rid: int, body: AgentRequest):
-    with registration_metrics.collect(getattr(request.app.state, "registration_observer", None), rid):
-        return registration_agent.plan(_store(request), rid, body, request.app.state.standards_chat())
+async def registration_plan(request: Request, rid: int, body: AgentRequest):
+    return await _registration(request, rid, body)
 
 
-class RecommendationRequest(BaseModel):
+class RecommendationRequest(StreamRequest):
     version: int
     instruction: str = Body("", max_length=3000)
     queries: list[str] = Body(default_factory=list, max_length=5)
 
 
 @router.post("/registrations/{rid}/rows/{line}/suggest")
-def registration_suggest(request: Request, rid: int, line: int, body: RecommendationRequest | None = None):
+async def registration_suggest(request: Request, rid: int, line: int, body: RecommendationRequest | None = None):
     if body and any(len(q) > 60 for q in body.queries):
         raise HTTPException(422, "검색어는 60자까지입니다.")
-    with registration_metrics.collect(getattr(request.app.state, "registration_observer", None), rid, line):
-        return register.suggest(_store(request), rid, line, request.app.state.standards_chat(), body)
+    return await _registration(request, rid, body, line)
+
+
+class RegistrationCell(BaseModel, extra="forbid"):
+    version: PositiveInt
+    field: Literal["standard", "nonstandard", "english", "abbr", "definition"]
+    value: str = Body(max_length=4000)
+
+
+@router.patch("/registrations/{rid}/rows/{line}")
+def registration_edit(request: Request, rid: int, line: int, body: RegistrationCell):
+    return register.edit_cell(_store(request), rid, line, body)
 
 
 class Choice(RowVersion):
@@ -1231,7 +1294,9 @@ class Inspection(BaseModel):
 
 @router.get("/ai/status")
 def ai_status(request: Request):
-    return {"configured": bool(request.app.state.standards_chat())}
+    connections = request.app.state.standards_connections
+    models = connections() if connections else []
+    return {"configured": bool(request.app.state.standards_chat()), **({"connections": models} if models else {})}
 
 
 @router.post("/ai/question")
@@ -1279,6 +1344,8 @@ def mount_practice(app: FastAPI, runtime, viewer):
     session = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     session.state.standards = store
     session.state.standards_viewer = viewer
+    session.state.registration_streams = registration_stream.Streams()
+    session.state.standards_connections = None
     session.state.standards_chat = lambda: None
     session.state.standards_model_revision = lambda: None
 

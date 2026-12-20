@@ -51,7 +51,7 @@ def _timeout() -> float:
         return 30.0
 
 
-def _call(conn: ModelConnection, method: str, path: str, body: dict | None = None, *, attempt=None) -> tuple[int, str]:
+def _call(conn: ModelConnection, method: str, path: str, body: dict | None = None, *, attempt=None, preview=None) -> tuple[int, str]:
     base = conn.base_url
     if path == "/models":
         for suffix in ("/chat/completions", "/embeddings", "/rerank", "/ranking", "/classify"):
@@ -59,7 +59,7 @@ def _call(conn: ModelConnection, method: str, path: str, body: dict | None = Non
                 base = base.removesuffix(suffix)
                 break
     url = base if base.endswith(path) else base + path
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "text/event-stream" if preview else "application/json"}
     if body is not None:
         headers["Content-Type"] = "application/json"
     if conn.api_key:
@@ -74,6 +74,8 @@ def _call(conn: ModelConnection, method: str, path: str, body: dict | None = Non
         with request.urlopen(req, timeout=timeout, context=context) as response:
             if attempt is not None:
                 attempt["status"] = response.status
+            if preview and "application/json" not in getattr(response, "headers", {}).get("Content-Type", "").lower():
+                return response.status, _read_stream(response, preview, attempt)
             raw = response.read(512_000)
             if attempt is not None:
                 attempt["response_bytes"] = len(raw)
@@ -122,6 +124,7 @@ REASONING = {
     "low": ({"reasoning_effort": "low", "chat_template_kwargs": {"clear_thinking": True, "reasoning_effort": "low"}},
             {"reasoning_effort": "low"}),
 }
+_CHAT_OPTIONS = {**REASONING, "medium": ({"reasoning_effort": "medium"},), "high": ({"reasoning_effort": "high"},)}
 _accepted: dict[tuple[str, str, str], int] = {}
 
 
@@ -155,20 +158,76 @@ def _content(message):
     return content
 
 
+def _read_stream(response, preview, attempt):
+    fields = []
+    total = 0
+    text = ""
+    finish = None
+    thinking = False
+    payload = {}
+    while True:
+        line = response.readline(512_001)
+        total += len(line)
+        if attempt is not None:
+            attempt["response_bytes"] = total
+        if len(line) > 512_000 or total > 16_000_000:
+            raise IncompleteReply()
+        if not line:
+            if finish is None:
+                raise IncompleteReply()
+            break
+        if total == len(line) and line.startswith(b"{"):
+            return line.decode("utf-8")
+        line = line.rstrip(b"\r\n")
+        if line.startswith(b"data:"):
+            fields.append(line[5:].lstrip())
+        if line or not fields:
+            continue
+        data = b"\n".join(fields)
+        fields.clear()
+        if data == b"[DONE]":
+            break
+        part = json.loads(data)
+        if "error" in part:
+            raise IncompleteReply()
+        if part.get("usage"):
+            payload["usage"] = part["usage"]
+        for choice in part.get("choices", []):
+            if choice.get("index", 0) != 0:
+                continue
+            delta = choice.get("delta") or {}
+            if delta.get("tool_calls") or delta.get("function_call"):
+                raise IncompleteReply()
+            thinking |= bool(delta.get("reasoning_content") or delta.get("reasoning"))
+            content = _content(delta)
+            if content:
+                text += content
+                if len(text) > 512_000:
+                    raise IncompleteReply()
+                preview(text)
+            finish = choice.get("finish_reason") or finish
+    payload["choices"] = [{"message": {"content": text, "reasoning": thinking}, "finish_reason": finish}]
+    return json.dumps(payload)
+
+
 def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *, temperature: float = 0,
-                require_complete=False, observe: Callable[[dict], None] | None = None, before_send=None) -> tuple[int, str, str]:
+                require_complete=False, observe: Callable[[dict], None] | None = None, before_send=None, preview=None) -> tuple[int, str, str]:
     key = (conn.base_url, conn.model_id, conn.reasoning)
-    options = REASONING[conn.reasoning]
+    options = _CHAT_OPTIONS[conn.reasoning]
     variant = _accepted.get(key, 0)
     while True:
         body = {"model": conn.model_id, "messages": messages, "max_tokens": max_tokens,
                 "temperature": temperature, **options[variant]}
+        if preview:
+            body["stream"] = True
         payload = None
         attempt = None if observe is None else dict(max_tokens=max_tokens, truncated=False, retry=False)
         if before_send:
             before_send(len(json.dumps(body).encode("utf-8")))
         try:
-            if attempt is None:
+            if preview:
+                status, text = _call(conn, "POST", "/chat/completions", body, attempt=attempt, preview=preview)
+            elif attempt is None:
                 status, text = _call(conn, "POST", "/chat/completions", body)
             else:
                 status, text = _call(conn, "POST", "/chat/completions", body, attempt=attempt)
@@ -206,10 +265,10 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
 
 
 def answer(conn: ModelConnection, prompt: str, data: str, *, max_tokens: int, temperature: float = 0,
-           require_complete=False, observe: Callable[[dict], None] | None = None, before_send=None) -> str:
+           require_complete=False, observe: Callable[[dict], None] | None = None, before_send=None, preview=None) -> str:
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": data}]
     return _completion(conn, messages, max_tokens, temperature=temperature, require_complete=require_complete,
-                       observe=observe, before_send=before_send)[2]
+                       observe=observe, before_send=before_send, preview=preview)[2]
 
 
 def suggest_boundary(conn: ModelConnection, prompt: str, lines: str, *, max_tokens: int = 256) -> str:

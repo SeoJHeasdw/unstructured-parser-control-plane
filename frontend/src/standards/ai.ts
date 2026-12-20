@@ -24,24 +24,30 @@ export const wordIdeas = (name: string, definition: string) =>
   send<{options: Option[]}>('/api/standards/ai/word', json('POST', { name, definition }));
 export const inspect = (ids: number[]) =>
   send<{reviews: Opinion[]}>('/api/standards/ai/review', json('POST', { ids }));
-export const modelStatus = () => send<{configured: boolean}>('/api/standards/ai/status');
+export type ModelChoice = {connection?:string; effort?:string};
+export type ModelStatus = {configured:boolean; connections?:{key:string;label:string;model_id:string;reasoning:string}[]};
+export const modelStatus = () => send<ModelStatus>('/api/standards/ai/status');
 
 export function useModelConfigured(active: boolean, refresh = 0) {
-  const [configured, setConfigured] = useState(false);
+  return useModels(active,refresh).configured;
+}
+
+export function useModels(active:boolean,refresh=0) {
+  const [models,setModels]=useState<ModelStatus>({configured:false});
   useEffect(() => {
     if (!active) return;
     let serial = 0;
     function check() {
       const current = ++serial;
       modelStatus().then(status => {
-        if (current === serial) setConfigured(!!status.configured);
-      }, () => { if (current === serial) setConfigured(false); });
+        if (current === serial) setModels(status);
+      }, () => { if (current === serial) setModels({configured:false}); });
     }
     check();
     window.addEventListener('focus', check);
     return () => { serial++; window.removeEventListener('focus', check); };
   }, [active, refresh]);
-  return configured;
+  return models;
 }
 
 /** 유의어 후보 한 쌍. similar·other_similar는 두 단어에 지금 적힌 유의어다(확정하면 양쪽에 서로를 더한다). */

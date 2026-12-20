@@ -1,6 +1,7 @@
 """Local API; also serves the built frontend so the target PC needs Python only."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from dataclasses import replace
 import hashlib
 import os
 from fastapi import FastAPI
@@ -22,7 +23,7 @@ from app.routers.search import router as search_router
 from app.routers.standards import mount_practice, router as standards_router
 from app.routers.vectordb import router as vectordb_router
 from app.service import DocumentService
-from app.standards import registration_metrics
+from app.standards import registration_metrics, registration_stream
 from app.standards.recommendation_runner import Runner
 from app.standards import assist as standards_assist
 from app.standards.store import StandardsStore
@@ -42,7 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         bulk = None
         try:
             if os.environ.get("DOCOPS_STANDARDS_RUNNER") != "0":
-                bulk = Runner(app.state.standards, lambda: app.state.standards_model_revision(), standards_chat)
+                bulk = Runner(app.state.standards, current_revision, standards_chat)
                 bulk.start()
             app.state.recommendation_runner = bulk
             with ThreadPoolExecutor(max_workers=MAX_PARALLEL_STRATEGIES, thread_name_prefix="chunk-bench") as pool:
@@ -59,8 +60,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.connection_store = store
     app.state.standards = StandardsStore(settings.runtime_dir, settings.standards_files)
 
-    def standards_connection():
-        return next((c for c in store.chat_connections(settings.models) if c.configured), None)
+    def configured():
+        return [c for c in store.chat_connections(settings.models) if c.configured]
+
+    def standards_connection(key="", effort=""):
+        conn = next((c for c in configured() if not key or c.key == key), None)
+        return replace(conn, reasoning=effort) if conn and effort else conn
 
     def connection_digest(conn):
         if conn:
@@ -70,17 +75,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return hashlib.sha256("\0".join(fields).encode()).hexdigest()
         return None
 
-    def standards_model_revision():
-        return connection_digest(standards_connection())
+    def revision(conn, key, effort):
+        digest = connection_digest(conn)
+        return f"{key}:{effort}:{digest}" if digest and (key or effort) else digest
+
+    def standards_model_revision(key="", effort=""):
+        return revision(standards_connection(key, effort), key, effort)
+
+    def options(model):
+        return model.split(":", 2)[:2] if model and model.count(":") == 2 else ("", "")
+
+    def current_revision(model=None):
+        key, effort = options(model)
+        if key or effort:
+            return app.state.standards_model_revision(key, effort)
+        return app.state.standards_model_revision()
 
     def standards_chat(model=None, before_send=None, observe=None):
-        conn = standards_connection()
-        if not conn or (model is not None and connection_digest(conn) != model):
+        key, effort = options(model)
+        conn = standards_connection(key, effort)
+        if not conn or (model is not None and revision(conn, key, effort) != model):
             return None
 
         def chat(prompt, data, *, temperature=0):
             try:
-                return llm.answer(conn, prompt, data, max_tokens=4096 if conn.reasoning == "low" else 1536,
+                return llm.answer(conn, prompt, data, max_tokens=4096 if conn.reasoning in ("low", "medium", "high") else 1536,
+                                  preview=registration_stream.answer_callback(),
                                   temperature=temperature, require_complete=True, before_send=before_send,
                                   observe=observe or registration_metrics.attempt_observer())
             except llm.ThinkingOnly as exc:
@@ -89,6 +109,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise standards_assist.IncompleteReply() from exc
         return chat
 
+    app.state.registration_streams = registration_stream.Streams()
+    app.state.standards_connections = lambda: [
+        dict(key=c.key, label=c.label, model_id=c.model_id, reasoning=c.reasoning) for c in configured()]
     app.state.standards_chat = standards_chat
     app.state.standards_model_revision = standards_model_revision
     app.state.standards_viewer = original_view

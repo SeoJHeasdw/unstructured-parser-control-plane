@@ -218,3 +218,61 @@ def test_mapping_reports_origin_per_field_and_keeps_edits(client, publish_standa
     assert client.patch(url, json={"edits": [{"line": 2, "version": 1, "values": {"definition": "확인한 설명"}}]}).is_success
     edited = client.get(url).json()["rows"][1]
     assert edited["origins"]["definition"] == "manual" and edited["origins"]["abbr"] == "words"
+
+
+def test_registration_cell_edits_preserve_sources_and_check_version(client, publish_standard):
+    design, doc, _ = setup(client, publish_standard)
+    rid = client.post(f"{ROOT}/designs/{design}/registrations", json={"lines": [1]}).json()["id"]
+    url = f"{ROOT}/registrations/{rid}/rows/1"
+    client.app.state.standards_chat = lambda: lambda *_, **kw: json.dumps({"terms": [
+        {"name": "설비 자산 번호", "definition": "설비를 식별하는 번호", "id": 1, "quote": "순서대로 부여하는 번호"}]})
+    proposed = client.post(url + "/suggest").json()
+    candidate = proposed["standard"][0]
+    saved = client.post(url + "/choose", json={**candidate, "line": 1, "version": 1}).json()
+    assert saved["target"]["source"] == doc
+
+    def edit(field, value, version):
+        return client.patch(url, json={"field": field, "version": version, "value": value})
+
+    updated = edit("definition", "담당자가 수정한 설명", 2).json()
+    assert updated["origins"]["definition"] == "manual" and updated["origins"]["english"] == "words"
+    assert updated["target"] == saved["target"]
+    assert edit("english", "Stale", 2).status_code == 409
+    assert edit("abbr", "bad!", 3).status_code == 422
+    assert edit("standard", "English", 3).status_code == 422
+    renamed = edit("nonstandard", "자산 번호", 3).json()
+    assert renamed["basis"] == "직접 수정" and not renamed["target"] and not renamed["citation"]
+    assert renamed["english"] == "Asset Number" and renamed["abbr"] == "AST_NO"
+    assert renamed["definition"] == "담당자가 수정한 설명"
+    assert renamed["manual_column"] == "nonstandard"
+    assert edit("abbr", "item_no", 4).json()["abbr"] == "ITEM_NO"
+    view = client.get(f"{ROOT}/registrations/{rid}").json()["rows"][0]
+    assert view["proposal"] == proposed and view["origins"]["abbr"] == "manual"
+    assert client.patch(url[:-1]+"2", json={"field": "english", "value": "Not allowed", "version": 1}).status_code == 404
+
+
+def test_registration_can_start_with_english_and_submit_it_for_existing_term(client, publish_standard):
+    design, _, _ = setup(client, publish_standard)
+    rid = client.post(f"{ROOT}/designs/{design}/registrations", json={"lines": [2]}).json()["id"]
+    url = f"{ROOT}/registrations/{rid}"
+    path = url + "/rows/2"
+    first = client.patch(path, json={"field": "english", "value": "Machine Number", "version": 1}).json()
+    assert first["state"] == "missing" and first["origins"]["english"] == "manual"
+    row = client.patch(path, json={"field": "standard", "value": "설비 번호", "version": 2}).json()
+    assert row["english"] == "Machine Number" and row["abbr"] == "EQUIP_NO"
+    client.post(url+"/submit", json={"author": "담당", "lines": [2], "versions": {"2": 3}}).raise_for_status()
+    pending = client.get(ROOT+"/changes", params={"kind": "terms"}).json()["items"]
+    assert pending[0]["after"]["english"] == "Machine Number"
+    assert client.patch(path, json={"field": "english", "value": "Later", "version": 4}).status_code == 409
+
+
+def test_registration_conflicting_english_is_not_silently_merged(client, publish_standard):
+    design, _, _ = setup(client, publish_standard)
+    rid = client.post(f"{ROOT}/designs/{design}/registrations", json={"lines": [1, 2]}).json()["id"]
+    url = f"{ROOT}/registrations/{rid}"
+    for line, english in enumerate(["Equipment Code", "Machine Code"], 1):
+        client.post(f"{url}/rows/{line}/choose", json={"line": line, "version": 1, "name": "설비 코드",
+                                                       "abbr": "EQ_CD", "english": english}).raise_for_status()
+    response = client.post(url+"/submit", json={"author": "담당", "lines": [1, 2]})
+    assert response.status_code == 409 and "영문명" in response.json()["detail"]
+    assert not client.get(ROOT+"/changes", params={"kind": "terms"}).json()["items"]

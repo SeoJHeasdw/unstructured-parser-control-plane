@@ -1,10 +1,11 @@
+import type { ModelChoice } from './ai';
 import { json, send } from './api';
 import type { Candidate, Proposal } from './register';
 import type { Filter } from './designs';
 
 export type Scope = {revision:number} & ({lines:number[]} | {filters:Filter;exclude_lines:number[]});
-export type Input = Scope & {documents?:number[];prompt:string;include_linked:boolean};
-export type Summary = {
+export type Input = Scope & ModelChoice & {documents?:number[];prompt:string;include_linked:boolean};
+export type Summary = ModelChoice & {
   revision:number; matched:number; excluded:number; locked:number; linked:number; retained:number; target:number;
   groups:number; group_size:number; documents:number[]; with_evidence:number; without_evidence:number;
   failed_documents:number; empty_documents:number; scope_digest:string;
@@ -23,6 +24,7 @@ export const view = (id:number) => send<Detail>(job(id));
 export const rows = (id:number, after:number) => send<{rows:Frozen[]}>(job(id)+'/rows?after_line='+after+'&limit=100');
 
 const labels:Record<string,string> = {
+  search:'업무 자료 검색',dictionary:'사전 조회',verify:'인용 대조',
   received:'응답 수신',option_retry:'옵션 재전송',sending:'전송 중',http:'HTTP 오류',response:'응답 오류',
   timeout:'시간 초과',transport:'연결 오류',draft:'초안', queued:'대기', running:'진행 중', pausing:'응답 대기 후 정지', paused:'일시 정지', cancelled:'취소',
   partial:'일부 완료', completed:'완료', stale:'판 변경', failed:'실패', unknown_delivery:'전송 미확인', needs_review:'검토 미완료',

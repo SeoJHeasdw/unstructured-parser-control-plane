@@ -5,6 +5,7 @@ import re
 
 from fastapi import HTTPException
 
+from app.standards import registration_stream
 from app.standards import registration_metrics as metrics
 from app.standards import assist, designs, evidence, library, links, naming
 from app.standards.dictionary import TERM_ABBR, domain_label, name_key
@@ -263,6 +264,7 @@ def inputs(store, row, hits, queries, instruction, *, additional="", finish=None
         context["기본 지시"] = instruction
     if additional:
         context["추가 지시"] = additional
+    registration_stream.stage("dictionary")
     dictionary = _lookup(finish, row, queries)
     groups = sorted(finish.groups, key=lambda k: not any(k in name_key(q) for q in [*queries, row["name"]]))
     payload = {**context, "사전": dictionary, "도메인 후보": [d for k in groups for d in finish.groups[k]][:80]}
@@ -316,6 +318,7 @@ def suggest(store, rid, line, chat, options=None):
         documents = json.loads(work["documents"]) if work["documents"] is not None else [
             d["id"] for d in linked_documents(db, [_row(db, work["design"], n) for n in lines])]
         queries = options.queries if options else []
+        registration_stream.stage("search")
         hits = _context(db, documents, row, queries=queries)
     instruction = "\n".join(filter(None, [work["prompt"], options.instruction if options else ""]))
     prepared = inputs(store, row, hits, queries, work["prompt"], additional=options.instruction if options else "")
@@ -344,17 +347,69 @@ def suggest(store, rid, line, chat, options=None):
     return proposal
 
 
+def _editable(db, rid, line, version):
+    work = _work(db, rid)
+    if line not in json.loads(work["lines"]):
+        raise HTTPException(404, "이 신청에 없는 행입니다.")
+    return work, designs.checked(db, work["design"], line, version)
+
+
+def _name(value):
+    name = re.sub(r"\s+", " ", value).strip()
+    if not NAME.fullmatch(name) or not re.search("[가-힣]", name):
+        raise HTTPException(422, "용어는 한글을 포함해 80자 이내로 입력하세요.")
+    return name
+
+
+def _save(db, design, row, lexicon):
+    row.pop("draft", None)
+    designs.save(db, design, row)
+    designs.bump(db, design)
+    saved = _row(db, design, row["line"])
+    saved["compare"] = naming.similar_terms(lexicon, row["name"], row["abbr"]) if row["name"] else []
+    return saved
+
+
+def edit_cell(store, rid, line, body):
+    lexicon = store.lexicon()
+    with store.session(write=True) as db:
+        work, row = _editable(db, rid, line, body.version)
+        key, value = body.field, body.value.strip()
+        row["origins"] = designs.provenance(row)
+        if key in ("standard", "nonstandard"):
+            name = _name(value)
+            if name != row["name"]:
+                manual = {k: row[k] for k in ("english", "abbr") if row["origins"].get(k) == "manual" and row.get(k)}
+                designs.rename(row, name, designs.Recommendations(links.catalog(store, db), lexicon))
+                row.update(manual)
+                row["origins"].update({k: "manual" for k in manual})
+            row.update(manual_column=key, basis="직접 수정", citation="", target=None)
+            row["origins"]["name"] = "manual"
+        else:
+            if key == "abbr":
+                value = value.upper()
+                if value and (len(value) > 128 or not TERM_ABBR.fullmatch(value)):
+                    raise HTTPException(422, "약어는 영문으로 시작하고 영문·숫자·밑줄로 입력하세요.")
+            if key == "english" and len(value) > 200:
+                raise HTTPException(422, "영문명은 200자 이내로 입력하세요.")
+            row[key] = value
+            row["origins"][key] = "manual"
+            if key == "definition":
+                row.setdefault("manual", {})[key] = value
+            if not row["basis"].startswith("AI"):
+                row["basis"] = "직접 수정"
+        row["reviewed"] = True
+        return _save(db, work["design"], row, lexicon)
+
+
 def choose(store, rid, line, body):
     """고른 후보(또는 직접 고친 값)를 원천 매핑 현황의 그 행에 적는다. 영문 약어는 사전으로 다시 계산한다."""
     lexicon = store.lexicon()
     with store.session(write=True) as db:
-        work = _work(db, rid)
-        if line not in json.loads(work["lines"]):
-            raise HTTPException(404, "이 신청에 없는 행입니다.")
-        row = designs.checked(db, work["design"], line, body.version)
-        name = re.sub(r"\s+", " ", body.name).strip()
-        if not NAME.fullmatch(name) or not re.search("[가-힣]", name):
-            raise HTTPException(422, "용어는 한글을 포함해 80자 이내로 입력하세요.")
+        work, row = _editable(db, rid, line, body.version)
+        name = _name(body.name)
+        if body.origin != "manual" or name != row["name"]:
+            row.pop("manual_column", None)
         computed = naming.abbreviate_one(name, lexicon)
         known = not any(p["kind"] == "unknown" for p in computed["pieces"])
         abbr = body.abbr.strip().upper() or (computed["abbr"] if known else "")
@@ -388,12 +443,7 @@ def choose(store, rid, line, body):
             row["origins"][key] = source
             if source == "manual" and key in ("definition", "domain") and row[key]:
                 row["manual"][key] = row[key]
-        row.pop("draft", None)
-        designs.save(db, work["design"], row)
-        designs.bump(db, work["design"])
-        saved = _row(db, work["design"], line)
-        saved["compare"] = naming.similar_terms(lexicon, name, abbr)
-        return saved
+        return _save(db, work["design"], row, lexicon)
 
 
 def submit(store, rid, body, address):

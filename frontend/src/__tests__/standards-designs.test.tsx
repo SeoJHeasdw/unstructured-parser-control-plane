@@ -228,10 +228,10 @@ it('상단 용어 등록 신청 탭도 선택한 행으로 팝업 없이 등록 
     await user.click(screen.getByRole('link',{name:'용어 등록 신청'}));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(await screen.findByRole('heading',{name:'용어 등록 신청 #4'})).toBeTruthy();
-    expect(await screen.findByRole('button',{name:/추천 전 1행 AI 추천/})).toHaveProperty('disabled',true);
+    expect(await screen.findByRole('button',{name:/1개 행 일괄 추천/})).toHaveProperty('disabled',true);
     configured=true;
     fireEvent.focus(window);
-    await waitFor(()=>expect(screen.getByRole('button',{name:/추천 전 1행 AI 추천/})).toHaveProperty('disabled',false));
+    await waitFor(()=>expect(screen.getByRole('button',{name:/1개 행 일괄 추천/})).toHaveProperty('disabled',false));
     expect(writes).toEqual([['/api/standards/designs/7/registrations',{lines:[3]}]]);
   } finally { window.history.replaceState({},'',previous); }
 });

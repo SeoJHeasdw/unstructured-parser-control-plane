@@ -261,7 +261,7 @@ def control(runner, job, action, body):
         run = db.execute("SELECT model FROM recommend_runs WHERE job=?", (job,)).fetchone()
     executing = action in ("start", "resume", "retry")
     if executing:
-        model = runner.model()
+        model = runner.model(run[0] if run else json.loads(item["input_versions"])["model"])
         if not model or (run and model != run[0]):
             raise HTTPException(409, "생성 모델 연결과 실행 당시 설정을 확인하세요.")
         stamp = check_inputs(store, item, model)

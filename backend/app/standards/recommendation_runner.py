@@ -9,7 +9,7 @@ from time import time
 from fastapi import HTTPException
 
 from app.standards import recommendations as drafts, recommendation_context, recommendation_review, registration_agent
-from app.standards import assist, recommendation_jobs as jobs, registration_budget
+from app.standards import assist, recommendation_jobs as jobs, registration_budget, registration_stream
 from app.standards.workflow import encode
 
 NEXT = {"standard": "nonstandard", "nonstandard": "review"}
@@ -93,8 +93,16 @@ class Transfer:
         self.attempt = {}
         self.blocked = ""
 
+    def report(self, name):
+        if name not in ("search", "dictionary", "verify") or name == getattr(self, "last_tool", None):
+            return
+        self.last_tool = name
+        with self.store.session(write=True) as db:
+            if owned(db, self.step):
+                jobs.event(db, self.step["job"], name, self.step)
+
     def validate(self):
-        if self.runner.model() != self.step["model"]:
+        if self.runner.model(self.step["model"]) != self.step["model"]:
             raise HTTPException(409, "모델 설정 변경")
         if self.step["stage"] == "reconcile":
             with self.store.session() as db:
@@ -132,6 +140,7 @@ class Transfer:
                     jobs.pause(db, job, self.blocked)
                     break
             else:
+                jobs.event(db, job, "sending", self.step)
                 self.call = db.execute("""INSERT INTO recommend_calls(step,fence,started,request_bytes)
                                           VALUES(?,?,?,?)""", (self.step["id"], self.step["fence"], time(), size)).lastrowid
                 self.blocked = ""
@@ -205,7 +214,8 @@ def perform(runner, step):
     result, reason, state, wait = None, "", "done", 0
     try:
         chat = runner.chat(step["model"], transfer.reserve, transfer.observe)
-        result = execute(store, step, chat, legacy="agent" not in json.loads(item["input_versions"]))
+        with registration_stream.track(transfer):
+            result = execute(store, step, chat, legacy="agent" not in json.loads(item["input_versions"]))
         if step["stage"] == "standard" and not result["hits"]:
             state = "no_evidence"
         elif step["stage"] == "review" and (result["errors"].keys() - ({"standard"} if not result["hits"] else set())):

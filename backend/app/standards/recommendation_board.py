@@ -172,7 +172,7 @@ def resuggest(runner, job, body):
             return saved
         item = jobs.get(db, job)
         run = db.execute("SELECT model FROM recommend_runs WHERE job=?", (job,)).fetchone()
-    if not run or runner.model() != run[0]:
+    if not run or runner.model(run[0]) != run[0]:
         raise HTTPException(409, "실행 당시 모델 설정을 확인하세요.")
     with store.session() as db:
         groups = [r[0] for r in db.execute("""SELECT DISTINCT group_id FROM recommend_rows

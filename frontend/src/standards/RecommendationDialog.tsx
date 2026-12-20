@@ -3,6 +3,8 @@ import { Modal } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import { RequestError } from './api';
+import { ModelPicker } from './AgentPanel';
+import { useModels } from './ai';
 import { ContextFields } from './ContextDialog';
 import * as api from './recommendations';
 import type { useSources } from './useSources';
@@ -28,6 +30,7 @@ type Props = {
 };
 
 export function RecommendationDialog({design,scope,catalog,stale,close,saved}:Props) {
+  const models=useModels(true);
   const [input,setInput] = useState<api.Input>({...scope,prompt:'',include_linked:false});
   const [preview,setPreview] = useState<api.Preview>();
   const [links,setLinks] = useState<api.Preview['linked_documents']>([]);
@@ -87,6 +90,8 @@ export function RecommendationDialog({design,scope,catalog,stale,close,saved}:Pr
         연결 문서가 {links.length}개여서 자동 선택하지 않았습니다. 사용할 문서를 60개 이내로 골라 주세요.{' '}
         <button className="text-button" onClick={()=>change({documents:[]})}>문서 없이 진행</button></p>}
       {input.documents?.length===0 && <p className="std-note is-warn">선택한 자료가 없어 원문 인용 후보를 만들 수 없습니다.</p>}
+      {!!models.connections?.length && <div className="bulk-model"><strong>실행 모델 · 초안에 고정</strong>
+        <ModelPicker models={models} choice={input} change={change}/></div>}
       <label>작업 작성자 (선택) <input maxLength={40} value={author} onChange={e=>setAuthor(e.target.value)}/></label>
       <ContextFields catalog={catalog} links={links} picked={input.documents ?? []} setPicked={documents=>change({documents})}
         prompt={input.prompt} setPrompt={prompt=>change({prompt})} setError={setError}/>

@@ -7,6 +7,7 @@ from time import monotonic_ns
 
 from fastapi import HTTPException
 
+from app.standards import registration_stream
 from app.standards import assist, registration_budget, registration_prompts as prompts
 
 _calls: ContextVar[list[dict] | None] = ContextVar("registration_calls", default=None)
@@ -36,6 +37,7 @@ def attempt_observer():
 
 
 def ask(stage, chat, task, payload, *, legacy=False, sent=None):
+    registration_stream.stage(stage)
     prompt, payload, temperature = prompts.compose(stage, task, payload, legacy=legacy)
     payload = registration_budget.fit(prompt, payload)
     if sent is not None:
@@ -64,6 +66,7 @@ def ask(stage, chat, task, payload, *, legacy=False, sent=None):
 
 
 def citation(item, hits):
+    registration_stream.stage("verify")
     calls = _calls.get()
     try:
         proof = assist.citation(item, hits)

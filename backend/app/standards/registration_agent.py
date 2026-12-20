@@ -1,6 +1,7 @@
 """등록 작업 안에서 검색할 용어와 대상 행을 정하고, 후속 질문에는 확인한 근거를 붙인다."""
 from fastapi import HTTPException
 
+from app.standards import registration_stream
 from app.standards import registration_metrics as metrics
 from app.standards import assist, register, registration_prompts as prompts
 
@@ -13,7 +14,7 @@ instruction에는 이전 지시를 고려한 이번 추천 기준만 쓴다. 처
 {"action":"answer","all":false,"lines":[1],"search":[{"line":1,"queries":["설비","관리번호"]}],"instruction":""}"""
 
 ANSWER = """담당자의 질문에 답한다. 추천 근거와 차이를 간결하게 설명한다. 입력에 없는 사실은 추측하지 않는다.
-반드시 답을 뒷받침하는 근거의 id와 그 안의 연속된 원문을 인용한다. 근거가 없으면 {}로 답한다.
+반드시 답을 뒷받침하는 근거의 id와 그 안의 연속된 원문을 인용한다. 근거가 없으면 {}로 답한다. 답이 있으면 answer를 첫 필드로 쓴다.
 {"answer":"설명","id":1,"quote":"원문"}"""
 
 
@@ -25,6 +26,7 @@ def candidates(row):
 def answer(store, documents, rows, queries, question, chat, instruction):
     if len(rows) > 10:
         raise HTTPException(422, "질문할 원천을 10행 이내로 좁혀 주세요.")
+    registration_stream.stage("search")
     facts = []
     with store.session() as db:
         for row in rows:
@@ -45,7 +47,7 @@ def answer(store, documents, rows, queries, question, chat, instruction):
     result = metrics.ask("question", chat, ANSWER, {"기본 지시": instruction, "담당자 요청": question, "근거": evidence}, sent=sent)
     proof = metrics.citation(result, [h for h in hits if h["id"] in sent])
     text = assist.string(result.get("answer"), 1600)
-    if not text:
+    if not text or "<think>" in text or "</think>" in text:
         raise HTTPException(422, assist.UNSUPPORTED)
     source = hits[proof["id"] - 1]
     target = {"source": source["source"], "passage": source["passage"], "quote": proof["quote"]} if source["source"] else None
@@ -53,6 +55,7 @@ def answer(store, documents, rows, queries, question, chat, instruction):
 
 
 def plan(store, rid, body, chat):
+    registration_stream.stage("load")
     work = register.view(store, rid)
     scope = set(body.lines)
     rows = [r for r in work["rows"] if r["line"] in scope]

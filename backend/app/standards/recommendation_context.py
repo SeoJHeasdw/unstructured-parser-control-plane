@@ -4,7 +4,7 @@ import re
 
 from fastapi import HTTPException
 
-from app.standards import assist, evidence, library, register, registration_budget
+from app.standards import assist, evidence, library, register, registration_budget, registration_stream
 from app.standards.dictionary import name_key
 from app.standards.workflow import encode
 
@@ -153,6 +153,7 @@ def suggest(context, stage, line, previous, chat):
     if "evidence" in prior:
         hits = [{**context.read_passage(h["id"]), "reason": h["reason"]} for h in prior["evidence"]]
     else:
+        registration_stream.stage("search")
         hits = context.search_documents(line, queries)
     proposal = {k: prior.get(k, []) for k in ("standard", "nonstandard")}
     for candidate in proposal["standard"]:

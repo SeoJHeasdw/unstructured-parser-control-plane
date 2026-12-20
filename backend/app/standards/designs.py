@@ -255,6 +255,16 @@ def bump(db, design):
     return metadata(db, design)
 
 
+def rename(row, name, rules):
+    row.update(name=name, domain=row.get("source_domain", ""),
+               definition=row.get("source_definition", ""), citation="", target=None)
+    row["abbr"] = columns.resolve(rules.lexicon, row["name"])["abbr"]
+    rules.complete(row)
+    row.update(row.get("manual", {}))
+    row["origins"].update({k: "manual" for k in row.get("manual", {})})
+    row.pop("manual_column", None)
+
+
 def edit(store, design, edits):
     lexicon = store.lexicon()
     with store.session(write=True) as db:
@@ -276,12 +286,7 @@ def edit(store, design, edits):
             elif not values:
                 raise HTTPException(422, "수정할 셀이 없습니다.")
             if "name" in values and values["name"] != row["name"]:
-                row.update(name=values["name"], domain=row.get("source_domain", ""),
-                           definition=row.get("source_definition", ""), citation="", target=None)
-                row["abbr"] = columns.resolve(lexicon, row["name"])["abbr"]
-                rules.complete(row)
-                row.update(row.get("manual", {}))
-                row["origins"].update({k: "manual" for k in row.get("manual", {})})
+                rename(row, values["name"], rules)
             if "abbr" in values:
                 values["abbr"] = values["abbr"].upper()
             row.update(values)
@@ -401,7 +406,7 @@ def grouped_changes(rows, current, book):
         by_name[name_key(entry["name"])].append(entry)
         for source in entry.get("sources", []):
             by_path[name_key(source_path(source))].append(entry)
-    grouped, owners = {}, {}
+    grouped, owners, english_by_group = {}, {}, {}
     for row in rows:
         source = origin(row)
         if any(re.search(r"[.,;、\r\n]", v) for v in source.values()):
@@ -424,6 +429,15 @@ def grouped_changes(rows, current, book):
                 after["english"] = row.get("english") or links.computed(book.words, book.parts(after), "english")
             grouped[group] = (prior, after, {name_key(source_path(s)): s for s in after.get("sources", [])}, [], set())
         _, after, sources, lines, notes = grouped[group]
+        english = row.get("english")
+        if english:
+            first_line, first_value = english_by_group.setdefault(group, (row["line"], english))
+            if first_value != english:
+                raise HTTPException(409, f'{row["line"]}행과 {first_line}행의 영문명이 다릅니다. 따로 신청하거나 값을 맞추세요.')
+            if not prior or row.get("origins", {}).get("english") == "manual":
+                if prior and english != prior.get("english"):
+                    notes.add("직접 입력한 영문명으로 변경")
+                after["english"] = english
         if row["abbr"] != after["abbr"] or (key[2] and key[2] != name_key(after["domain"])) or (
                 row["definition"] and after["description"] and row["definition"] != after["description"]):
             raise HTTPException(409, f'{row["line"]}행과 {lines[0]}행의 용어 설명·약어·도메인이 다릅니다. 따로 신청하거나 값을 맞추세요.')

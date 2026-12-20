@@ -207,6 +207,17 @@ class StandardsStore:
         self._lexicon = None
         self._lock = threading.Lock()
         self._initialized = False
+        self._listeners = set()
+
+    @contextmanager
+    def on_commit(self, callback):
+        with self._lock:
+            self._listeners.add(callback)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._listeners.discard(callback)
 
     @contextmanager
     def session(self, *, write=False):
@@ -221,6 +232,10 @@ class StandardsStore:
             with db:
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 yield db
+            if write and db.total_changes:
+                with self._lock:
+                    for notify in self._listeners:
+                        notify()
 
     def admin_key(self):
         configured_key = os.getenv("DOCOPS_STANDARDS_ADMIN_KEY", "").strip()

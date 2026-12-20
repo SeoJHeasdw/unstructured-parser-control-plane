@@ -231,6 +231,8 @@ def _snapshot(store, db, design, body, connection):
                    failed_documents=sum(d["failed"] for d in documents),
                    empty_documents=sum(not d["failed"] and not d["passages"] for d in documents),
                    scope_digest=fingerprint, estimate=estimate)
+    if body.connection or body.effort:
+        summary.update(connection=body.connection, effort=body.effort)
     return summary, scope, versions, groups, rows, linked, requires_choice
 
 
@@ -260,6 +262,9 @@ def _stamp(db, design):
 
 def create(store, design, body, connection):
     request = body.model_dump()
+    for field in ("connection", "effort"):
+        if not request[field]:
+            request.pop(field)
     if not request["author"]:
         request.pop("author")
     if not request["group_documents"]:

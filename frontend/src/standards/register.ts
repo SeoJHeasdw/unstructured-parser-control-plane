@@ -1,3 +1,5 @@
+import { registrationRequest } from './stream';
+import type { LiveRequest } from './stream';
 import { json, send } from './api';
 import type { Design, Row } from './designs';
 import type { Receipt } from './governance';
@@ -10,7 +12,8 @@ export type Candidate = {
   unknown: string[]; domain: string; domains: string[]; compare: Similar[]; citation?: string; target?: Quote;
 };
 export type Proposal = {version?:number; prompt?:string; standard: Candidate[]; nonstandard: Candidate[]; errors: {standard?: string; nonstandard?: string; review?:string}; review?:string; hits?:number; matches?:number; queries?:string[]; instruction?:string; at: string; documents: number[]};
-export type WorkRow = Row & {compare?: Similar[]; proposal?: Proposal | null};
+export type RegistrationField = Candidate['origin'] | 'english' | 'abbr' | 'definition';
+export type WorkRow = Row & {manual_column?:Candidate['origin']; compare?: Similar[]; proposal?: Proposal | null};
 export type Linked = {id: number; tokens: string[]; rows: number; 자료?: string};
 export type WorkView = {
   id: number; design: Design; author: string; created: string; prompt: string; documents: number[];
@@ -24,10 +27,12 @@ export const getWork = (id: number) => send<WorkView>(root + id);
 export const configureWork = (id: number, prompt: string, documents: number[]) => send<WorkView>(root + id, json('PUT', {prompt, documents}));
 export type Plan = {action:'suggest'|'answer'|'filter'; message:string; citation?:string; target?:Quote; instruction:string;
   lines:number[]; queries:Record<number,string[]>};
-export const planWork = (id:number, message:string, history:string, lines:number[], initial:boolean) =>
-  send<Plan>(root+id+'/agent',json('POST',{message,history,lines,initial}));
-export const suggestRow = (id:number, row:WorkRow, queries:string[], instruction:string) =>
-  send<Proposal>(root + id + '/rows/' + row.line + '/suggest',json('POST',{version:row.version,queries,instruction}));
+export const planWork = (id:number, message:string, history:string, lines:number[], initial:boolean, live:LiveRequest) =>
+  registrationRequest<Plan>(root+id,'/agent',{message,history,lines,initial},live);
+export const suggestRow = (id:number, row:WorkRow, queries:string[], instruction:string, live:LiveRequest) =>
+  registrationRequest<Proposal>(root+id,'/rows/'+row.line+'/suggest',{version:row.version,queries,instruction},live);
+export const editRegistrationCell = (id:number,row:WorkRow,field:RegistrationField,value:string) =>
+  send<WorkRow>(root+id+'/rows/'+row.line,json('PATCH',{version:row.version,field,value}));
 export const chooseRow = (id: number, choice: Choice) => send<WorkRow>(root + id + '/rows/' + choice.line + '/choose', json('POST', choice));
 export const submitWork = (id: number, author: string, note: string, rows: Row[]) =>
   send<Receipt>(root + id + '/submit', json('POST', {author, note, lines: rows.map(r => r.line),

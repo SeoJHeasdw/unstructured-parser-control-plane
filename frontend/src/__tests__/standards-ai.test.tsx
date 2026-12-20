@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import StandardsEvidence from '../standards/StandardsEvidence';
@@ -154,7 +154,7 @@ it('용어 등록 신청은 추천 전 행만 AI에 묻고 표준·비표준 후
   }));
   const {default: Register} = await import('../standards/StandardsRegister');
   render(<Register active work={5} onNavigate={() => {}}/>);
-  await click(u,/추천 전 1행 AI 추천/);
+  await click(u,/1개 행 일괄 추천/);
   await waitFor(() => expect(asked).toEqual([1]));
   const standard = await screen.findByRole('button',{name:'설비 자산 번호'});
   expect(screen.getByRole('button',{name:'장비 고유 번호'}).closest('.term-choice')!.className).toContain('is-inferred');
@@ -511,7 +511,7 @@ it('AI 초안은 확인 후 적용하고 최종 검토에서 체크한 행과 �
   expect(await screen.findByText('Device Number')).toBeTruthy();
   expect(screen.getByText(/AI 의견 · 기존 명칭/)).toBeTruthy();
   await click(user,'장비 번호');
-  expect(within(screen.getByRole('dialog')).getByDisplayValue('DEV_NO')).toBeTruthy();
+  expect(within(await screen.findByRole('dialog')).getByDisplayValue('DEV_NO')).toBeTruthy();
   expect(writes).toHaveLength(0);
   await click(user,'적용');
   await click(user,'2행 신청 검토');
@@ -570,11 +570,145 @@ it('추천을 중지하면 실행 중인 행만 마치고, 먼저 끝난 행의 
   }));
   const {default:Register}=await import('../standards/StandardsRegister');
   render(<Register active work={8} onNavigate={vi.fn()}/>);
-  await user.click(await screen.findByRole('button',{name:'추천 전 4행 AI 추천'}));
+  await user.click(await screen.findByRole('button',{name:'4개 행 일괄 추천'}));
   expect(await screen.findByRole('button',{name:'검토용 번호'})).toHaveProperty('disabled',false);
   expect(screen.queryByRole('dialog')).toBeNull();
   await user.click(screen.getByRole('button',{name:'중지'}));
   release(json(result));
   expect(await screen.findByText(/중지 · 추천 3행 · 자체 검토 3행 · 미처리 1행/)).toBeTruthy();
   expect(asked).toEqual([1,2,3]);
+});
+
+it('등록의 두 용어 칸에서 후보를 두 번 누르면 즉시 적용하지 않고 직접 수정한다',async()=>{
+  const user=userEvent.setup();
+  const candidates=['standard','nonstandard'].map((origin,n)=>({origin,name:n?'장비 번호':'설비 번호',english:'Equipment Number',abbr:'EQ_NO',
+    definition:'설비 식별자',origins:{english:'words',abbr:'term',definition:'ai'},unknown:[],domains:[],compare:[]}));
+  const row={line:7,column:'EQUIP',table:'T',name:'',abbr:'',state:'missing',version:1,
+    proposal:{standard:[candidates[0]],nonstandard:[candidates[1]],errors:{},version:1,documents:[]}};
+  const writes:unknown[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/ai/status'))return json({configured:false});
+    if(!init?.method)return json({id:4,created:'',documents:[],rows:[row]});
+    const body=JSON.parse(String(init.body));
+    writes.push([init.method,url,body]);
+    return json({...row,name:body.value,basis:'직접 수정',origins:{name:'manual'},manual_column:body.field,version:2});
+  }));
+  const {default:Register}=await import('../standards/StandardsRegister');
+  render(<Register active work={4} onNavigate={vi.fn()}/>);
+  expect((await screen.findByLabelText('7행 영문명')).dataset.origin).toBe('words');
+  expect(screen.getByLabelText('7행 영문 약어').dataset.origin).toBe('term');
+  expect(screen.getByLabelText('7행 용어 설명').dataset.origin).toBe('ai');
+  await user.dblClick(screen.getByRole('button',{name:'설비 번호'}));
+  expect(screen.getByLabelText('7행 AI 추천 용어 편집')).toHaveProperty('value','설비 번호');
+  await user.keyboard('{Escape}');
+  await user.dblClick(screen.getByRole('button',{name:'장비 번호'}));
+  const editor=screen.getByLabelText('7행 비표준 용어 편집');
+  await user.clear(editor);
+  await user.type(editor,'장비 관리 번호{Enter}');
+  await screen.findByText('장비 관리 번호');
+  expect(screen.getByRole('button',{name:'장비 번호'})).toBeTruthy();
+  expect(writes).toEqual([['PATCH','/api/standards/registrations/4/rows/7',{field:'nonstandard',value:'장비 관리 번호',version:1}]]);
+});
+
+it('영문명부터 입력하고 약어와 여러 줄 설명을 저장한다. 한글 조합·취소·잠긴 행은 전송하지 않는다',async()=>{
+  const user=userEvent.setup();
+  let row={line:3,column:'CODE',table:'T',name:'',abbr:'',version:1,state:'missing',origins:{}};
+  const writes:unknown[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/ai/status'))return json({configured:false});
+    if(!init?.method)return json({id:4,created:'',documents:[],rows:[row,{...row,line:4,state:'pending'}]});
+    const body=JSON.parse(String(init.body));
+    writes.push(body);
+    if(body.value==='Taken')return json({detail:'원천 행이 변경됐습니다.'},409);
+    row={...row,[body.field]:body.value,version:row.version+1,origins:{...row.origins,[body.field]:'manual'}};
+    return json(row);
+  }));
+  const {default:Register}=await import('../standards/StandardsRegister');
+  render(<Register active work={4} onNavigate={vi.fn()}/>);
+  const english=await screen.findByLabelText('3행 영문명');
+  english.focus();
+  await user.keyboard('{Enter}Asset Number{Tab}');
+  await waitFor(()=>expect(document.activeElement).toBe(screen.getByLabelText('3행 영문 약어')));
+  expect(english.dataset.origin).toBe('manual');
+  await user.keyboard('{F2}AST_NO{Enter}');
+  await screen.findByText('AST_NO');
+  await user.dblClick(screen.getByLabelText('3행 용어 설명'));
+  const editor=screen.getByLabelText('3행 용어 설명 편집');
+  fireEvent.keyDown(editor,{key:'Enter',isComposing:true});
+  expect(writes).toHaveLength(2);
+  await user.keyboard('관리 번호{Shift>}{Enter}{/Shift}두 번째 줄{Enter}');
+  await waitFor(()=>expect(writes).toHaveLength(3));
+  expect(writes[2]).toEqual({field:'definition',value:'관리 번호\n두 번째 줄',version:3});
+  await user.dblClick(english);
+  await user.clear(screen.getByLabelText('3행 영문명 편집'));
+  await user.keyboard('Taken{Enter}');
+  await screen.findByRole('alert');
+  expect(screen.getByLabelText('3행 영문명 편집')).toHaveProperty('value','Taken');
+  await user.keyboard('{Escape}');
+  expect(screen.getByText('Asset Number')).toBeTruthy();
+  await user.dblClick(screen.getByLabelText('4행 영문명'));
+  expect(screen.queryByLabelText('4행 영문명 편집')).toBeNull();
+  expect(writes).toHaveLength(4);
+});
+
+it('사전 중복이 없으면 작업표와 대화를 유지하고 반복해도 토스트 하나만 띄운다',async()=>{
+  const {default:Register}=await import('../standards/StandardsRegister');
+  const user=userEvent.setup();
+  const rows=[{line:1,column:'NEW_FIELD',state:'missing',name:'',version:1}];
+  const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/ai/status'))return json({configured:true});
+    if(url.endsWith('/agent'))return json({action:'answer',message:'확인했습니다.',citation:'저장값'});
+    return json({id:5,documents:[],created:'',rows});
+  });
+  vi.stubGlobal('fetch',fetch);
+  render(<Register active work={5} onNavigate={vi.fn()}/>);
+  const button=await screen.findByRole('button',{name:'사전 중복 후보만 보기'});
+  const log=screen.getByRole('log').textContent;
+  const calls=fetch.mock.calls.length;
+  await user.click(button);
+  await user.click(button);
+  expect(screen.getByRole('status').textContent).toContain('일치하는 행이 없습니다');
+  expect(screen.getByText('NEW_FIELD')).toBeTruthy();
+  expect(button.getAttribute('aria-pressed')).toBe('false');
+  expect(screen.getByRole('log').textContent).toBe(log);
+  expect(fetch.mock.calls.length).toBe(calls);
+  await user.click(screen.getByRole('button',{name:'토스트 닫기'}));
+  expect(screen.queryByRole('status')).toBeNull();
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(button);
+    act(()=>{vi.advanceTimersByTime(2000);});
+    fireEvent.click(button);
+    act(()=>{vi.advanceTimersByTime(2000);});
+    expect(screen.getByRole('status')).toBeTruthy();
+    act(()=>{vi.advanceTimersByTime(1000);});
+    expect(screen.queryByRole('status')).toBeNull();
+  } finally {vi.useRealTimers();}
+  await user.type(screen.getByLabelText('표준화 도우미에게 요청'),'1행 근거는?{Enter}');
+  await screen.findByText('확인했습니다.');
+  const body=fetch.mock.calls.find(([url])=>url.endsWith('/agent'))![1]!.body;
+  expect(JSON.parse(String(body)).history).toBe('');
+});
+
+it('사전 중복 필터는 저장값과 다른 후보까지 비교하고 다시 누르면 해제한다',async()=>{
+  const {default:Register}=await import('../standards/StandardsRegister');
+  const user=userEvent.setup();
+  const same=[{line:8,relation:'같은 약어',name:'기존 관리 번호',abbr:'M_NO',sources:1}];
+  const base={name:'',version:1,state:'missing',table:'T'};
+  const rows=[{...base,line:1,column:'A1',name:'관리 번호',compare:same},
+    {...base,line:2,column:'B2',proposal:{standard:[],errors:{},nonstandard:['신규 번호','기계 번호'].map((name,i)=>({
+      name,origin:'nonstandard',unknown:[],compare:i?same:[],domains:[],definition:'설명'}))}},
+    {...base,line:3,column:'C3'}];
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/ai/status')?json({configured:false}):json({id:5,documents:[],created:'',rows})));
+  render(<Register active work={5} onNavigate={vi.fn()}/>);
+  const button=await screen.findByRole('button',{name:'사전 중복 후보만 보기'});
+  await user.click(button);
+  expect(button.getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('status').textContent).toContain('2행');
+  expect(screen.queryByText('C3')).toBeNull();
+  expect(screen.getAllByText('같은 약어')).toHaveLength(2);
+  expect(screen.getByRole('log').textContent).not.toContain('사전 중복');
+  await user.click(button);
+  expect(screen.getByText('C3')).toBeTruthy();
+  expect(button.getAttribute('aria-pressed')).toBe('false');
 });
