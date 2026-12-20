@@ -5,6 +5,7 @@ import StandardsMapping from '../standards/StandardsMapping';
 import DesignGrid from '../standards/DesignGrid';
 import type { Row } from '../standards/designs';
 import { readSheetFile } from '../standards/api';
+import { ToastLayer } from '../ui';
 
 const rows:Row[] = [2,3].map(line=>({
   column:'TEST_'+line, line, version:1, system:'SHOP', schema:'', table:'ORD', name:'고객번호', abbr:'CUST_NO',
@@ -40,18 +41,21 @@ it('편집 중 다른 사람이 같은 행을 저장해도 편집을 시작할 �
 
 it('설명 셀에 붙여넣은 쉼표는 다음 열의 약어를 바꾸지 않는다',()=>{
   const save=vi.fn(async()=>true);
-  vi.spyOn(window,'confirm').mockReturnValue(true);
   render(<DesignGrid rows={rows} selected={[]} disabled={false} save={save} select={vi.fn()} detail={vi.fn()} editing={vi.fn()} error={vi.fn()}/>);
   fireEvent.paste(screen.getByLabelText('2행 용어 설명'),{clipboardData:{getData:()=> '구매자, 주문자 식별 번호'}});
   expect(save).toHaveBeenCalledWith([{line:2,version:1,values:{definition:'구매자, 주문자 식별 번호'}}]);
 });
 
 it('Excel 2행을 한 번에 붙이고 페이지 경계를 넘으면 일부만 쓰지 않는다',async()=>{
-  const save=vi.fn(async()=>true), error=vi.fn();
-  vi.spyOn(window,'confirm').mockReturnValue(true);
+  const user=userEvent.setup(), save=vi.fn(async()=>true), error=vi.fn();
   render(<DesignGrid rows={rows} selected={[]} disabled={false} save={save} select={vi.fn()} detail={vi.fn()} editing={vi.fn()} error={error}/>);
   const data={clipboardData:{getData:()=> '설명1\tA_NO\r\n설명2\tB_NO\r\n'}};
   fireEvent.paste(screen.getByLabelText('2행 용어 설명'),data);
+  const ask=within(await screen.findByRole('dialog',{name:'여러 칸 붙여넣기'}));
+  expect(save).not.toHaveBeenCalled();
+  expect(ask.getByText(/2행 · 2열을 2행 용어 설명 칸부터/)).toBeTruthy();
+  await user.click(ask.getByRole('button',{name:'2행에 붙여넣고 저장'}));
+  expect(screen.queryByRole('dialog')).toBeNull();
   expect(save).toHaveBeenCalledWith([{line:2,version:1,values:{definition:'설명1',abbr:'A_NO'}},
     {line:3,version:1,values:{definition:'설명2',abbr:'B_NO'}}]);
   fireEvent.paste(screen.getByLabelText('3행 용어 설명'),data);
@@ -70,9 +74,9 @@ it('원천 매핑 현황 한 목록을 열어 선택한 행만 용어 신청하�
     if(url.endsWith('/registrations')) {handed.push(JSON.parse(String(init?.body)));return json({id:5,count:2,skipped:0});}
     return json({});
   }));
-  render(<StandardsMapping active onNavigate={navigate}/>);
+  render(<><StandardsMapping active onNavigate={navigate}/><ToastLayer/></>);
   const system=await screen.findByRole('combobox',{name:'원천 시스템 필터'});
-  expect(screen.getByRole('button',{name:'선택 행 삭제'})).toHaveProperty('disabled',true);
+  expect(screen.queryByRole('button',{name:/행 삭제/})).toBeNull();
   expect(screen.queryByRole('button',{name:/검색 결과.*삭제/})).toBeNull();
   expect(within(system).getAllByRole('option').map(o=>o.textContent)).toEqual(['전체 시스템 · 2,005','ERP · 5','SHOP · 2,000']);
   expect(screen.getByLabelText(/용어가 빈 행만/).closest('label')!.textContent).toContain('12');
@@ -88,8 +92,9 @@ it('원천 매핑 현황 한 목록을 열어 선택한 행만 용어 신청하�
   expect(sent).toEqual([{author:'모델링',note:'',revision:3,lines:[2]}]);
   expect((await screen.findByText('신청 #13 보기')).getAttribute('href')).toContain('view=candidates&batch=13');
   await user.click(screen.getByLabelText(/용어가 빈 행만/));
-  await waitFor(()=>expect(screen.getByRole('button',{name:/검색 결과 앞 100행 용어 등록 신청으로/})).toHaveProperty('disabled',false));
-  await user.click(screen.getByRole('button',{name:/검색 결과 앞 100행 용어 등록 신청으로/}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:/앞 100행 용어 등록 신청/})).toHaveProperty('disabled',false));
+  expect(screen.getByRole('button',{name:/앞 100행 용어 등록 신청/}).dataset.tip).toContain('검색 결과 앞에서부터 최대 100행');
+  await user.click(screen.getByRole('button',{name:/앞 100행 용어 등록 신청/}));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(handed).toEqual([{filters:{q:'',state:'',system:'',column_filter:'',empty:true}}]);
   expect(navigate).toHaveBeenCalledWith({page:'register',work:5});
@@ -110,7 +115,7 @@ it('목록에서 고른 행은 DEL_YN으로 지우고 삭제 상태에서 관리
     if(url.endsWith('/restore')) return json({count:1});
     return json({});
   }));
-  render(<StandardsMapping active onNavigate={vi.fn()}/>);
+  render(<><StandardsMapping active onNavigate={vi.fn()}/><ToastLayer/></>);
   await user.click(await screen.findByLabelText('2행 선택'));
   await user.click(screen.getByRole('button',{name:'선택 1행 삭제'}));
   let dialog=within(screen.getByRole('dialog'));
@@ -162,7 +167,7 @@ it('빈 원천 매핑 현황도 목록 화면이고, 행 추가 창에서 고정
     url.includes('/columns/shape')?json({headers:['시스템','테이블','컬럼'],has_header:true,columns:{system:0,table:1,column:2},fields:[]}):
     json({sources:[],connected:true}));
   vi.stubGlobal('fetch',fetch);
-  render(<StandardsMapping active onNavigate={vi.fn()}/>);
+  render(<><StandardsMapping active onNavigate={vi.fn()}/><ToastLayer/></>);
   expect(await screen.findByRole('heading',{name:'원천 컬럼이 아직 없습니다'})).toBeTruthy();
   expect(screen.queryByText('컬럼 목록 · 입력 형식 예시')).toBeNull();
   expect(screen.getByRole('link',{name:'추가 양식 내려받기'}).getAttribute('href')).toContain('/designs/template?mode=add');
@@ -194,7 +199,7 @@ it('검색 결과 신청 검토는 서버가 거른 대상만 페이지별로 �
     return json({sources:[]});
   });
   vi.stubGlobal('fetch',fetch);
-  render(<StandardsMapping active onNavigate={vi.fn()}/>);
+  render(<><StandardsMapping active onNavigate={vi.fn()}/><ToastLayer/></>);
   await user.click(await screen.findByRole('button',{name:'신청 가능 101건 용어 신청 검토'}));
   const dialog=within(screen.getByRole('dialog'));
   expect(await dialog.findByText('TEST_2')).toBeTruthy();
@@ -252,7 +257,7 @@ it('시스템 필터를 연속 체크해도 창이 유지되고 늦게 도착한
     if(values.length===1 && values[0]==='ERP') return slow;
     return json({...page,matched:values.length===2?4:values[0]===''?10:14});
   }));
-  render(<StandardsMapping active onNavigate={vi.fn()}/>);
+  render(<><StandardsMapping active onNavigate={vi.fn()}/><ToastLayer/></>);
   const select=await screen.findByRole('combobox',{name:'원천 시스템 필터'});
   expect(within(select).getByText('전체 시스템 · 14')).toBeTruthy();
   await user.click(screen.getByRole('button',{name:'원천 시스템 필터'}));
@@ -301,7 +306,7 @@ function bulkFixture(many=false) {
     if(url.includes('recommendations/17/rows?'))return json({rows:[{...rows[0],column:url.includes('after_line=2')?'다음 컬럼':'첫 컬럼'}]});
     return json({});
   }));
-  render(<StandardsMapping active onNavigate={vi.fn()}/>);
+  render(<><StandardsMapping active onNavigate={vi.fn()}/><ToastLayer/></>);
   return {previews,saved,conflict:()=>{conflict=true;}};
 }
 

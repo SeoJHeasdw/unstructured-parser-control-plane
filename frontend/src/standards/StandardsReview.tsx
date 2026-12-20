@@ -1,8 +1,9 @@
 import { useUpdates } from './sync';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Check, Network, CircleAlert, ChevronDown, Inbox, RefreshCw, Search, Sparkles } from 'lucide-react';
-import { Modal } from '../ui';
+import { Modal, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
+import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
 import RelationExplorer from './RelationExplorer';
 import type { Point } from './RelationExplorer';
@@ -242,7 +243,6 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const [expanded, setExpanded] = useState<number>();
   const [list, setList] = useState<{total: number; items: Change[]} | null>(null);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
   const [dialog, setDialog] = useState<{batch:Batch; selection: Change[] | null}>();
   const configured = useModelConfigured(!history, refresh);
   const ai = useQueue<Opinion>(JSON.stringify([id,page,query,action,refresh,history,kind,columnFilter]));
@@ -310,12 +310,10 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const total = matchingBatches.reduce((sum,b) => sum+b.count,0);
   const terms = kind === 'terms';
   const toggle = (id: number) => setExpanded(current => current === id ? undefined : id);
+  const notesOf = (i: Change) => terms ? i.warnings.filter(w => !w.includes('“') && !w.startsWith('AI ')) : i.warnings;
+  const showNotes = !history || rows.some(i => notesOf(i).length || i.linked_terms != null);
   return <div className="std-page review-page">
     {error && <p className="std-error" role="alert">{error}</p>}
-    {message && <div className="gov-success" role="status">{message}
-      <WorkspaceLink className="text-button" to={{page:'changes'}} onNavigate={onNavigate}>변경 이력 보기</WorkspaceLink>
-      <WorkspaceLink className="text-button" to={{page:'dictionary'}} onNavigate={onNavigate}>사전 확인</WorkspaceLink>
-      <button className="button-quiet" onClick={() => setMessage('')}>닫기</button></div>}
     {updates && <div className="std-note">다른 사람이 신청하거나 처리한 항목이 있습니다. <button className="text-button" onClick={reload}>선택 해제 후 새로 읽기</button></div>}
     <div className="catalog-tabs review-kinds">
       <div role="group" aria-label="사전 종류">{(history ? ['' as const, ...TABS] : TABS).map(k => {
@@ -344,12 +342,11 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       <button className="button-quiet" aria-label="새로고침" data-tip="새로고침" onClick={reload}><RefreshCw size={15}/></button>
     </div>
     {!history && <div className="review-ai-tools">
-      <button className="button-secondary std-ai-action" disabled={!configured || !!ai.progress || (!selected.length&&!oneBatch)}
+      <button className="button-secondary std-ai-action" disabled={!configured || !!ai.progress || (!selected.length&&!oneBatch)} data-tip={configured ? undefined : setupHint}
         onClick={()=>review(selected.length?selection:rows.map(row=>row.id))}>
         <Sparkles size={15}/>{selected.length?'선택 '+selected.length+'건 AI 검토':oneBatch?'현재 페이지 '+rows.length+'건 AI 검토':'AI 검토'}</button>
-      <span>{!configured?setupHint:!oneBatch&&!selected.length?'같은 신청 묶음에서 항목을 선택하거나 개별 검토 창에서 실행하세요.':
-        '승인본과 유사한 이름, 약어·정의 충돌, 도메인 불일치를 확인합니다.'}</span>
-      {!configured && !practice && <a className="text-button" href="/?view=models&tab=chat" target="_blank" rel="noreferrer">모델 연결</a>}
+      {configured && <span>{!oneBatch&&!selected.length?'같은 신청 묶음에서 항목을 선택하거나 개별 검토 창에서 실행하세요.':
+        '승인본과 유사한 이름, 약어·정의 충돌, 도메인 불일치를 확인합니다.'}</span>}
       <Transfer title="AI 검토 중" value={ai.progress ? {stage: ai.progress, percent: ai.percent} : undefined} onStop={ai.stop} stopping={ai.stopping}/>
     </div>}
     {selectedBatch && <div className="review-selection">
@@ -376,7 +373,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
         </> : <>
         <th>변경<ColumnFilter column="action" label="변경" source={filters} show={value => actions[value as keyof typeof actions] ?? value}/></th>
         <th>대상<ColumnFilter column="name" label="대상" source={filters}/></th>
-        <th>변경 내용 · 원천<ColumnFilter column="content" label="변경 내용" source={filters} choices={false}/></th></>}<th>확인 사항</th>
+        <th>변경 내용 · 원천<ColumnFilter column="content" label="변경 내용" source={filters} choices={false}/></th></>}{showNotes && <th>확인 사항</th>}
         <th>요청자<ColumnFilter column="author" label="요청자" source={filters}/></th>
         <th>{history ? '처리 결과' : '처리'}{history && <ColumnFilter column="status" label="처리 결과" source={filters} text={false} show={value => value === 'approved' ? '승인' : value === 'rejected' ? '반려' : value}/>}</th></tr></thead>
       <tbody>{rows.map(i => {
@@ -388,7 +385,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
         const checked = selection.includes(i.id);
         const open = i.id === expanded;
         const disabled = !!selectedBatch && selectedBatch.id !== i.batch;
-        const notes = terms ? i.warnings.filter(w => !w.includes('“') && !w.startsWith('AI ')) : i.warnings;
+        const notes = notesOf(i);
         return <Fragment key={i.id}>
           <tr className={checked ? 'is-selected' : open ? 'is-expanded' : ''}>
             {!history && <td><input type="checkbox" aria-label={i.name + ' 선택'} checked={checked} disabled={disabled || !batch}
@@ -423,8 +420,8 @@ export default function StandardsReview({ history = false, initialQuery = '', in
               {!!sources.length && <button className="text-button review-origins" aria-expanded={open} onClick={() => setExpanded(open ? undefined : i.id)}>
                 원천 {sources.length.toLocaleString()}개 · <code>{sourcePathText(sources[0])}</code><ChevronDown size={13}/></button>}
               {!history && <ReviewNote opinion={ai.items[i.id]}/>}</td></>}
-            <td>{!!notes.length && <span className="review-warning">{notes[0]}{notes.length > 1 && ' 외 ' + (notes.length - 1) + '건'}</span>}
-              {i.linked_terms != null ? <span className="review-links">연결 용어 {i.linked_terms}건</span> : !notes.length && <span className="std-blank">—</span>}</td>
+            {showNotes && <td>{!!notes.length && <span className="review-warning">{notes[0]}{notes.length > 1 && ' 외 ' + (notes.length - 1) + '건'}</span>}
+              {i.linked_terms != null ? <span className="review-links">연결 용어 {i.linked_terms}건</span> : !notes.length && <span className="std-blank">—</span>}</td>}
             <td>{i.author} <small>#{i.batch} · {savedAt(i.submitted).slice(5)}</small></td>
             <td>{history ? <><b>{i.status === 'approved' ? '승인' : '반려'} · {i.reviewer}</b>
               <small>{savedAt(i.decided)}</small>{i.note && <small>{i.note}</small>}</> :
@@ -442,6 +439,6 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       {page+1} / {Math.ceil(list.total/PAGE)} 페이지
       <button className="button-secondary" disabled={(page+1)*PAGE >= list.total} onClick={() => setPage(page+1)}>다음</button>
       {!history && '페이지를 옮기면 선택이 해제됩니다.'}</div>}
-    {dialog && <ReviewDialog {...dialog} ai={{configured,queue:ai,run:review}} close={() => setDialog(undefined)} done={msg => {setMessage(msg);setDialog(undefined);reload();}}/>}
+    {dialog && <ReviewDialog {...dialog} ai={{configured,queue:ai,run:review}} close={() => setDialog(undefined)} done={msg => {toast(msg,{action:{label:'변경 이력 보기',href:workspaceHref({page:'changes'}),run:() => onNavigate({page:'changes'})}});setDialog(undefined);reload();}}/>}
   </div>;
 }

@@ -39,10 +39,10 @@ export function AskDocuments({domain, connected, changed}: {domain: string; conn
       <strong><Sparkles size={16}/>업무 자료에 질문</strong>
       <input className="gov-hint" aria-label="업무 자료에 질문" placeholder="컬럼명이나 용어를 넣어 질문하세요" value={query} disabled={!domain || busy}
         maxLength={500} onChange={e => {setQuery(e.target.value);setAnswer(undefined);setError('');}}/>
-      <button className="button-secondary" disabled={!ready}>{busy ? '원문 확인 중…' : 'AI에게 묻기'}<ArrowRight size={15}/></button>
+      <button className="button-secondary" disabled={!ready} data-tip={!connected ? setupHint : undefined}>{busy ? '원문 확인 중…' : 'AI에게 묻기'}<ArrowRight size={15}/></button>
     </form>
-    <small>{!connected ? setupHint : !domain ? '생성 모델 설정됨 · 업무 영역 폴더로 들어가면 그 영역의 자료에 질문할 수 있습니다.' :
-      domain + ' 전체 폴더에서 질문과 관련된 구간을 찾아 생성 모델에 보냅니다.'}</small>
+    {connected && <small>{!domain ? '업무 영역 폴더로 들어가면 그 영역의 자료에 질문할 수 있습니다.' :
+      domain + ' 전체 폴더에서 질문과 관련된 구간을 찾아 생성 모델에 보냅니다.'}</small>}
     {error && <p className="std-error" role="alert">{error}</p>}
     {answer && <div className="gov-ai-answer" role="status">
       <strong>AI 답변 · {answer.searched}개 구간 참고</strong><p>{answer.answer}</p>

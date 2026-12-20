@@ -7,7 +7,7 @@ import { WorkspaceLink } from './WorkspaceLink';
 import { WorkspaceFinder } from './WorkspaceFinder';
 import type { FinderItem } from './WorkspaceFinder';
 import { ResetGuide } from './ResetGuide';
-import { Modal, PageHeader, TooltipLayer } from './ui';
+import { Modal, PageHeader, ToastLayer, TooltipLayer } from './ui';
 import { destinations, sectionOf, standardHome, standardGroups, standardMenu, useWorkspaceRoute, workspaceHref } from './navigation';
 import type { ChunkTransfer, Preset } from './api/retrieval';
 import type { Page, WorkspaceRoute } from './navigation';
@@ -32,6 +32,8 @@ const StandardsNaming = lazy(() => import('./standards/StandardsNaming'));
 const StandardsDictionary = lazy(() => import('./standards/StandardsDictionary'));
 const StandardsTerms = lazy(() => import('./standards/StandardsTerms'));
 const StandardsRules = lazy(() => import('./standards/StandardsRules'));
+const PendingBadge = lazy(() => import('./standards/StandardsStatus').then(module => ({ default: module.PendingBadge })));
+const AiStatus = lazy(() => import('./standards/StandardsStatus').then(module => ({ default: module.AiStatus })));
 
 /** 둥근 막대가 사이드바, 화살표가 누를 때 갈 방향이다(움직임은 shell.css). */
 function SidebarGlyph() {
@@ -172,7 +174,8 @@ export default function App() {
   }
   function navLink(page: Page, label: string, Icon: typeof FolderOpen, isCurrent: boolean, expanded: boolean) {
     return <a href={workspaceHref({ page })} onClick={e => link(e, page)} className={'shell-nav-item' + (isCurrent ? ' is-active' : '')}
-      aria-current={isCurrent ? 'location' : undefined} aria-label={label} data-tip={expanded ? undefined : label} data-tip-side="right"><Icon size={20} strokeWidth={1.75} aria-hidden="true"/><span>{label}</span></a>;
+      aria-current={isCurrent ? 'location' : undefined} aria-label={label} data-tip={expanded ? undefined : label} data-tip-side="right"><Icon size={20} strokeWidth={1.75} aria-hidden="true"/><span>{label}</span>
+      {page === 'candidates' && <Suspense fallback={null}><PendingBadge active={info.group === '데이터 표준'}/></Suspense>}</a>;
   }
   const chunkSource = active !== 'chunking' ? undefined
     : route.doc ? `doc:${route.doc}` as const : route.sample ? `sample:${route.sample}` as const : undefined;
@@ -216,7 +219,7 @@ export default function App() {
         <nav className="shell-breadcrumb" aria-label="현재 위치">{groupHome && (groupHome !== active || liveDetail) ? <WorkspaceLink className="shell-crumb is-group" to={{page:groupHome}} onNavigate={openRoute} data-tip={`${destinations[groupHome].label} 열기`}>{info.group}</WorkspaceLink> : <span>{info.group}</span>}
           <ChevronRight size={14}/>{liveDetail ? <WorkspaceLink className="shell-crumb" to={{page:'live'}} onNavigate={openRoute} data-tip="문서 목록으로">{info.label}</WorkspaceLink> : <strong aria-current="page">{info.label}</strong>}
           {liveDetail && <><ChevronRight size={14}/><strong aria-current="page">{liveDetail}</strong></>}</nav>
-        <div className="shell-top-right">{uploading && active !== 'live' && <a href={workspaceHref({page:'live'})} onClick={e => link(e, 'live')}>파일 저장 중</a>}
+        <div className="shell-top-right">{info.group === '데이터 표준' && <Suspense fallback={null}><AiStatus newTab={false}/></Suspense>}{uploading && active !== 'live' && <a href={workspaceHref({page:'live'})} onClick={e => link(e, 'live')}>파일 저장 중</a>}
           <button className="shell-finder-trigger" aria-label="화면 찾기" aria-keyshortcuts="Meta+K Control+K" onClick={() => setFinderOpen(true)}><Search size={17}/><span>화면 찾기</span><kbd>{shortcut}</kbd></button></div>
       </div></header>
       <div id="workspace-content" ref={content} tabIndex={-1} className={'shell-content' + (reviewing ? ' is-review' : chunking ? ' is-chunking' : '')}>
@@ -257,6 +260,7 @@ export default function App() {
     </main>
     {mobileMenu && <Modal open title="탐색 메뉴" size="sm" onClose={() => setMobileMenu(false)}><div className="shell-mobile-nav">{nav(true)}{settingsNav(true)}</div></Modal>}
     <TooltipLayer/>
+    <ToastLayer/>
     {finderOpen && <WorkspaceFinder items={finderItems()} onClose={() => setFinderOpen(false)}/>}
     {resetGuide && <ResetGuide onClose={() => setResetGuide(false)}/>}
   </div>;

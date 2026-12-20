@@ -1,8 +1,9 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import StandardsDictionary from '../standards/StandardsDictionary';
+import StandardsDictionary, { rowChecks } from '../standards/StandardsDictionary';
 import type { DictionarySummary, Kind } from '../standards/api';
+import { ToastLayer } from '../ui';
 
 const json = (value: unknown) => new Response(JSON.stringify(value));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -38,7 +39,7 @@ it('단어 사전은 고정한 열을 보이고 계산 열은 편집하지 않�
   const user = userEvent.setup();
   const calls: [string, RequestInit | undefined][] = [];
   server(calls);
-  render(<StandardsDictionary active onNavigate={() => {}}/>);
+  render(<><StandardsDictionary active onNavigate={() => {}}/><ToastLayer/></>);
   await user.click(await screen.findByRole('button', { name: '단어' }));
   const table = within((await screen.findByText('Receipt')).closest('table')!);
   expect(table.getAllByRole('columnheader').map(th => th.textContent?.replace(/필터.*$/, '').trim())).toEqual(
@@ -48,18 +49,20 @@ it('단어 사전은 고정한 열을 보이고 계산 열은 편집하지 않�
   expect(table.getByText('Receipt').closest('td')!.classList.contains('dict-writable')).toBe(true);
   expect(screen.getByText(/사전 변경 후 미반영/)).toBeTruthy();
   expect(screen.getByRole('button', { name: 'AI 유의어 후보' })).toHaveProperty('disabled', true);
-  expect(screen.getByRole('link', { name: '모델 연결' }).getAttribute('href')).toContain('view=models&tab=chat');
+  expect(screen.getByRole('button', { name: 'AI 유의어 후보' }).dataset.tip).toContain('생성 모델 미설정');
+  expect(screen.queryByRole('link', { name: '모델 연결' })).toBeNull();
   expect(screen.getByRole('button', { name: '동기화' }).className).toContain('button-primary');
   await user.click(screen.getByRole('button', { name: '동기화' }));
   await waitFor(() => expect(calls.some(([url, init]) => url.includes('/dictionary/sync') && init?.method === 'POST')).toBe(true));
   await waitFor(() => expect(screen.queryByText(/사전 변경 후 미반영/)).toBeNull());
+  expect(screen.getByRole('button', { name: '동기화' }).className).toContain('button-secondary');
 });
 
 it('삭제한 항목은 따로 골라 보고 관리자 키로 복원한다', async () => {
   const user = userEvent.setup();
   const calls: [string, RequestInit | undefined][] = [];
   server(calls);
-  render(<StandardsDictionary active onNavigate={() => {}}/>);
+  render(<><StandardsDictionary active onNavigate={() => {}}/><ToastLayer/></>);
   await user.click(await screen.findByRole('button', { name: '단어' }));
   await screen.findByText('Receipt');
   expect(screen.queryByText('수량')).toBeNull();
@@ -103,4 +106,13 @@ it('AI 유의어 후보는 고른 쌍만 양쪽 단어의 유의어로 더해 �
   await waitFor(() => expect(done).toHaveBeenCalled());
   expect(bodies.at(-1)).toMatchObject({ mode: 'cells', base: 'w1', saved_by: '표준팀',
     edits: [{ line: 1, values: { similar: '등록' } }, { line: 2, values: { similar: '기록, 접수' } }] });
+});
+
+it('용어 확인 표시는 행에 이미 보이는 원천 미연결을 빼고, 목록 전체에 같은 확인은 한 번만 적는다', () => {
+  const term = (line: number, checks: string[], deleted = '') => ({ line, name: '용어' + line, abbr: '', checks, deleted });
+  const checks = rowChecks([term(1, ['원천 미연결', '도메인 미지정']), term(2, ['도메인 미지정', '구성 단어 확인 필요']), term(3, ['원천 미연결'], 'Y')]);
+  expect(checks.shared).toEqual(['도메인 미지정']);
+  expect(checks.of(term(1, ['원천 미연결', '도메인 미지정']))).toEqual([]);
+  expect(checks.of(term(2, ['도메인 미지정', '구성 단어 확인 필요']))).toEqual(['구성 단어 확인 필요']);
+  expect(rowChecks([term(1, ['도메인 미지정'])]).shared).toEqual([]);
 });

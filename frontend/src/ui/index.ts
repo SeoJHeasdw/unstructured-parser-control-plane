@@ -7,3 +7,8 @@ export { HoverMenu } from './HoverMenu';
 export type { HoverMenuItem } from './HoverMenu';
 export { usePresence, prefersReducedMotion } from './usePresence';
 export { PageHeader } from './PageHeader';
+export { ToastLayer, toast, dismissToast } from './Toast';
+export type { ToastAction, ToastOptions } from './Toast';
+export { useConfirm } from './Confirm';
+export type { ConfirmOptions } from './Confirm';
+export { HelpTip } from './HelpTip';

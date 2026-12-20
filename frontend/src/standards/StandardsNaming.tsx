@@ -1,7 +1,7 @@
 import { useCallback, useId, useState } from 'react';
 import { ClipboardCopy, FileSpreadsheet, LoaderCircle, Play, SpellCheck } from 'lucide-react';
 import { QuickName } from './QuickName';
-import { Segmented } from '../ui';
+import { Segmented, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import { abbreviate, downloadXlsx, interpret, stamp, toTsv } from './api';
@@ -145,7 +145,6 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
   const [filter, setFilter] = useState('all');
   const [shown, setShown] = useState(PAGE);
   const [picks, setPicks] = useState<Record<number, number>>({});
-  const [copied, setCopied] = useState('');
   const [incoming, setIncoming] = useState<Incoming>(null);
   useFileDrop(active, useCallback((file: File) => {setBulk(true);setIncoming({ file });}, []));
 
@@ -160,7 +159,7 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
     const length = Number(maxLength);
     if (mode === 'abbreviate' && !(Number.isInteger(length) && length >= 1 && length <= 128)) { setError('최대 길이는 1~128 사이 정수로 넣어 주세요.'); return; }
     if (source === 'paste' && !texts[mode].trim()) { setError('붙여 넣은 내용이 없습니다.'); return; }
-    setBusy(true); setError(''); setCopied('');
+    setBusy(true); setError('');
     try {
       if (mode === 'abbreviate') {
         setNames(await abbreviate(source === 'terms' ? { text: '', source, max_length: length } : { text: texts.abbreviate, ...choice, max_length: length }));
@@ -185,7 +184,8 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
     } else if (mode === 'interpret' && columns) {
       text = kind === 'column' ? columns.rows.map(columnName).join('\r\n') : toTsv([COLUMN_HEADERS, ...columnRows(columns, false)]);
     }
-    setCopied(await copyText(text) ? (kind === 'column' ? '한 열을 복사했습니다. 원래 표의 첫 데이터 줄 옆에 붙여 넣으세요.' : '표를 머리글과 함께 복사했습니다.') : '복사하지 못했습니다. 브라우저의 클립보드 권한을 확인해 주세요.');
+    if (await copyText(text)) toast(kind === 'column' ? '한 열을 복사했습니다. 원래 표의 첫 데이터 줄 옆에 붙여 넣으세요.' : '표를 머리글과 함께 복사했습니다.');
+    else toast('복사하지 못했습니다. 브라우저의 클립보드 권한을 확인해 주세요.', { tone: 'warn', hold: true });
   }
 
   async function download(kind: 'result' | 'new_words') {
@@ -201,16 +201,15 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
       filename = `한글후보_${stamp()}.xlsx`;
     }
     if (!sheets.length) return;
-    setCopied('');
     try {
       await downloadXlsx(filename, sheets);
-      setCopied(`${filename}을 내려받았습니다.${kind === 'result' ? ' 빈 줄도 남겨 붙여 넣은 줄과 같은 순서입니다.' : ''}`);
+      toast(`${filename}을 내려받았습니다.${kind === 'result' ? ' 빈 줄도 남겨 붙여 넣은 줄과 같은 순서입니다.' : ''}`);
     } catch (e) {
-      setCopied(`내려받지 못했습니다: ${(e as Error).message}`);
+      toast(`내려받지 못했습니다: ${(e as Error).message}`, { tone: 'warn', hold: true });
     }
   }
 
-  const changeMode = (next: Mode) => { setMode(next); setIncoming(null); setFilter('all'); setShown(PAGE); setError(''); setCopied(''); };
+  const changeMode = (next: Mode) => { setMode(next); setIncoming(null); setFilter('all'); setShown(PAGE); setError(''); };
   const total = result ? result.rows.filter(row => mode === 'abbreviate' ? !(row as NameRow).codes.includes('empty') : (row as ColumnRow).status !== 'empty').length : 0;
   const filtered = !result ? 0 : mode === 'abbreviate' && names
     ? names.rows.filter(row => filter === 'all' || tone(row, names) === filter || row.codes.includes(filter)).length
@@ -298,7 +297,6 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
             <FileSpreadsheet size={15} aria-hidden="true" />Excel 내려받기</button>
         </div>
       </div>
-      {copied && <p className="std-note" role="status">{copied}</p>}
       {stale && <p className="std-note is-warn" role="status">붙여 넣은 글이 바뀌었습니다. 다시 실행하면 결과가 바뀝니다.</p>}
       {outdated && <p className="std-note is-warn" role="status">이 결과를 만든 뒤 단어 사전이 바뀌었습니다(판 {usedWords ?? '없음'} → {nowWords ?? '없음'}). 다시 실행해 주세요.</p>}
       {mode === 'abbreviate' && names && ran.abbreviate === null && <p className="std-note">저장한 표준 용어 사전 {total.toLocaleString()}개를 검사했습니다. 기존 약어는 용어 사전의 영문약어명입니다.</p>}

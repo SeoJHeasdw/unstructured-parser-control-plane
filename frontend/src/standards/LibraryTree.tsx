@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, FileSpreadsheet, FileText, Folder, FolderOpen, FolderPlus, FolderTree } from 'lucide-react';
+import { HelpTip } from '../ui';
 import type { FolderNote, Source } from './governance';
 import { dragFolder } from './dropFiles';
 import { mapRows } from './FolderMap';
@@ -72,11 +73,11 @@ export default function LibraryTree({domains,folders,sources,current,at,choose,o
 
   return <nav className="rel-tree" aria-label="업무 자료 트리" onContextMenu={event => {if (!(event.target as HTMLElement).closest('li')) menu('',null,event);}}>
     <header><FolderTree size={17}/><b>폴더</b>
-      <button aria-label={current ? '새 폴더 만들기' : '새 업무 영역 만들기'} title={current ? '선택한 폴더 안에 새 폴더' : '새 업무 영역'} onClick={create}><FolderPlus size={16}/></button>
-      <button aria-label="폴더 모두 펼치기" title="모두 펼치기" onClick={() => setExpanded(tree.paths)}><ChevronsUpDown size={16}/></button>
-      <button aria-label="폴더 모두 접기" title="모두 접기" onClick={() => setExpanded([])}><ChevronsDownUp size={16}/></button>
+      <HelpTip text="폴더를 오른쪽 클릭하면 만들기·올리기 메뉴가 나옵니다. 탐색기의 파일이나 폴더를 폴더 위로 끌어다 놓아도 올라갑니다."/>
+      <button aria-label={current ? '새 폴더 만들기' : '새 업무 영역 만들기'} data-tip={current ? '선택한 폴더 안에 새 폴더' : '새 업무 영역'} onClick={create}><FolderPlus size={16}/></button>
+      <button aria-label="폴더 모두 펼치기" data-tip="모두 펼치기" onClick={() => setExpanded(tree.paths)}><ChevronsUpDown size={16}/></button>
+      <button aria-label="폴더 모두 접기" data-tip="모두 접기" onClick={() => setExpanded([])}><ChevronsDownUp size={16}/></button>
     </header>
     {branch('')}
-    <p className="rel-hint">폴더를 오른쪽 클릭하면 만들기·올리기 메뉴가 나옵니다. 탐색기의 파일이나 폴더를 폴더 위로 끌어다 놓아도 올라갑니다.</p>
   </nav>;
 }

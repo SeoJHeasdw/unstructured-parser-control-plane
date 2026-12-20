@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { FileSpreadsheet, LoaderCircle, Play, SpellCheck } from 'lucide-react';
+import { HelpTip, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import { checkTerms, downloadTermCheck, downloadXlsx, stamp, toTsv } from './api';
@@ -66,7 +67,6 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
   const [result, setResult] = useState<TermResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
   const [filter, setFilter] = useState('all');
   const [shown, setShown] = useState(PAGE);
   const [incoming, setIncoming] = useState<Incoming>(null);
@@ -83,7 +83,7 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
     const length = Number(maxLength);
     if (!(Number.isInteger(length) && length >= 1 && length <= 128)) { setError('최대 길이는 1~128 사이 정수로 넣어 주세요.'); return; }
     if (!text.trim()) { setError('붙여 넣은 내용이 없습니다.'); return; }
-    setBusy(true); setError(''); setMessage('');
+    setBusy(true); setError('');
     try {
       setResult(await checkTerms({ text, ...choice, max_length: length }));
       setRan(text); setFilter('all'); setShown(PAGE);
@@ -97,12 +97,11 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
   async function download() {
     if (!result || ran === null) return;
     const filename = `용어점검_${stamp()}.xlsx`;
-    setMessage('');
     try {
       await downloadTermCheck(filename, { text: ran, has_header: result.has_header, columns: result.columns, max_length: result.max_length });
-      setMessage(`${filename}을 내려받았습니다. 붙여 넣은 시트 그대로에 빈 칸만 채우고, 맨 뒤에 점검 열을 더했습니다.`);
+      toast(`${filename}을 내려받았습니다. 붙여 넣은 시트 그대로에 빈 칸만 채우고, 맨 뒤에 점검 열을 더했습니다.`);
     } catch (e) {
-      setMessage(`내려받지 못했습니다: ${(e as Error).message}`);
+      toast(`내려받지 못했습니다: ${(e as Error).message}`, { tone: 'warn', hold: true });
     }
   }
 
@@ -111,15 +110,16 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
     const headers = newWordHeaders('예시 용어');
     const rows = newWordRows(result.new_words);
     if (kind === 'copy') {
-      setMessage(await copyText(toTsv([headers, ...rows])) ? '신규 단어 후보를 머리글과 함께 복사했습니다.' : '복사하지 못했습니다. 브라우저의 클립보드 권한을 확인해 주세요.');
+      if (await copyText(toTsv([headers, ...rows]))) toast('신규 단어 후보를 머리글과 함께 복사했습니다.');
+      else toast('복사하지 못했습니다. 브라우저의 클립보드 권한을 확인해 주세요.', { tone: 'warn', hold: true });
       return;
     }
     const filename = `신규단어후보_${stamp()}.xlsx`;
     try {
       await downloadXlsx(filename, [{ name: '신규 단어 후보', headers, rows }]);
-      setMessage(`${filename}을 내려받았습니다.`);
+      toast(`${filename}을 내려받았습니다.`);
     } catch (e) {
-      setMessage(`내려받지 못했습니다: ${(e as Error).message}`);
+      toast(`내려받지 못했습니다: ${(e as Error).message}`, { tone: 'warn', hold: true });
     }
   }
 
@@ -136,12 +136,11 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
 
     <section className="panel std-input" aria-label="입력">
       <Guide steps={[
-        <>용어 사전 <b>Excel 파일</b>을 올립니다(시트가 여럿이면 고릅니다). 열 순서나 이름이 조금 달라도 됩니다.</>,
-        <><b>점검하기</b>를 누릅니다. 단어 조합을 단어 사전과 맞춰 약어·LEN·영문명이 다른 줄, 사전에 없는 단어, 중복, 승인된 용어 사전에 이미 있는 용어·약어를 짚습니다.</>,
-        <><b>Excel 내려받기</b>는 붙여 넣은 시트 그대로에 <b>빈 칸만</b>(단어 조합·LEN·구성 단어 ID·구성 단어 정의) 채우고 맨 뒤에 점검 열을 더한 파일입니다.</>,
+        <>용어 사전 <b>Excel 파일</b>을 올립니다. <HelpTip text="시트가 여럿이면 올린 뒤 고릅니다. 머리글로 열을 알아보므로(용어·단어 조합·LEN·영문명·약어·구성 단어 ID·구성 단어 정의 등) 열 순서나 이름이 조금 달라도 되고, 점검한 뒤 아래에서 열을 바꿀 수 있습니다."/></>,
+        <><b>점검하기</b>로 단어 사전과 맞춰 봅니다. <HelpTip text="약어·LEN·영문명이 다른 줄, 사전에 없는 단어, 중복, 승인된 용어 사전에 이미 있는 용어·약어를 짚습니다."/></>,
+        <><b>Excel 내려받기</b>는 올린 시트에 <b>빈 칸만</b> 채웁니다. <HelpTip text="붙여 넣은 시트 그대로에 빈 칸(단어 조합·LEN·구성 단어 ID·구성 단어 정의)만 채우고 맨 뒤에 점검 열을 더합니다. 이미 적힌 값은 바꾸지 않습니다."/></>,
       ]} />
       <PasteBox label="용어 사전 시트" value={text} placeholder={PLACEHOLDER} onChange={setText} disabled={busy} start="file" prefer="용어" incoming={incoming}
-        hint="머리글로 열을 알아봅니다(용어·단어 조합·LEN·영문명·약어·구성 단어 ID·구성 단어 정의 등). 점검한 뒤 아래에서 열을 바꿀 수 있습니다."
         shape={result && !stale ? result : null} onShape={choice => run(choice)} />
       <div className="std-actions">
         <label className="std-length"><span>약어 최대 길이</span>
@@ -176,7 +175,6 @@ export default function StandardsTerms({ active, onNavigate }: { active: boolean
         </div>
       </div>
       <p className="std-note">붙여 넣은 칸의 값은 바꾸지 않습니다. 사전과 다른 값은 고치지 않고 점검 내용에 적습니다. 단어를 확정하지 못한 줄은 채우지 않습니다.</p>
-      {message && <p className="std-note" role="status">{message}</p>}
       {stale && <p className="std-note is-warn" role="status">붙여 넣은 글이 바뀌었습니다. 다시 점검하면 결과가 바뀝니다.</p>}
       {outdated && <p className="std-note is-warn" role="status">이 결과를 만든 뒤 단어 사전이나 용어 사전이 바뀌었습니다. 다시 점검해 주세요.</p>}
       <TermTable result={result} filter={filter} shown={shown} />

@@ -5,6 +5,7 @@ import StandardsEvidence from '../standards/StandardsEvidence';
 import StandardsMapping from '../standards/StandardsMapping';
 import StandardsReview from '../standards/StandardsReview';
 import { memoryStorage } from './testEnv';
+import { ToastLayer } from '../ui';
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {status});
 const source = {id:7, title:'판매.xlsx', domain:'판매', folder:'원천', format:'xlsx', size:100, links:0, pages:0, created:''};
@@ -14,7 +15,7 @@ const right = {source:9,title:memo.title,id:11,location:'메모',quote:'고객 �
 const catalog = {sources:[source,memo],connected:true};
 const click = async (u: ReturnType<typeof userEvent.setup>, name: string | RegExp) =>
   u.click(await screen.findByRole('button',{name}));
-const evidence = () => render(<StandardsEvidence active route={{page:'evidence'}} onNavigate={() => {}}/>);
+const evidence = () => render(<><StandardsEvidence active route={{page:'evidence'}} onNavigate={() => {}}/><ToastLayer/></>);
 const open = async (u: ReturnType<typeof userEvent.setup>, name: string) => u.click(await screen.findByRole('button',{name:'폴더 ' + name}));
 
 afterEach(() => {cleanup();vi.unstubAllGlobals();});
@@ -113,7 +114,7 @@ it('선택한 후보만 다섯 건씩 나눠 의견을 붙이며 관리자의 �
     calls.push(ids);
     return json({reviews:ids.map((id: number) => ({id,note:'중복 의견 '+id,attention:true,comparison:{name:'고객',abbr:'CUST'}}))});
   }));
-  render(<StandardsReview onNavigate={() => {}}/>);
+  render(<><StandardsReview onNavigate={() => {}}/><ToastLayer/></>);
   await u.click(await screen.findByLabelText('현재 페이지 모두 선택'));
   expect(calls).toHaveLength(0);
   await click(u,'선택 6건 AI 검토');
@@ -153,7 +154,7 @@ it('용어 등록 신청은 추천 전 행만 AI에 묻고 표준·비표준 후
     return json({sources:[],connected:true});
   }));
   const {default: Register} = await import('../standards/StandardsRegister');
-  render(<Register active work={5} onNavigate={() => {}}/>);
+  render(<><Register active work={5} onNavigate={() => {}}/><ToastLayer/></>);
   await click(u,/1개 행 일괄 추천/);
   await waitFor(() => expect(asked).toEqual([1]));
   const standard = await screen.findByRole('button',{name:'설비 자산 번호'});
@@ -406,9 +407,9 @@ it('사진은 바로 보여 주고 Word 같은 원본 보관 파일은 내려받
     if (url.includes('/links')) return json([]);
     return json({});
   }));
-  const view = render(<StandardsEvidence active route={{page:'evidence',source:21}} onNavigate={() => {}}/>);
+  const view = render(<><StandardsEvidence active route={{page:'evidence',source:21}} onNavigate={() => {}}/><ToastLayer/></>);
   expect((await screen.findByAltText('현장.jpg')).getAttribute('src')).toContain('/sources/21/original?inline=true');
-  view.rerender(<StandardsEvidence active route={{page:'evidence',source:22}} onNavigate={() => {}}/>);
+  view.rerender(<><StandardsEvidence active route={{page:'evidence',source:22}} onNavigate={() => {}}/><ToastLayer/></>);
   expect(await screen.findByText(/DOCX 파일은 화면에서 미리 보지 않습니다/)).toBeTruthy();
   expect(screen.getAllByText(/원본만 보관한 자료입니다/).length).toBeGreaterThan(0);
 });
@@ -479,7 +480,7 @@ it('체크하지 않아도 개별 검토 창에 AI 검토가 보이고 누른 �
     if(url.endsWith('/review/impact'))return json({version:'1',terms:[],domains:[],choices:{}});
     return json({});
   }));
-  render(<StandardsReview onNavigate={vi.fn()}/>);
+  render(<><StandardsReview onNavigate={vi.fn()}/><ToastLayer/></>);
   await click(u,'구매자 검토');
   const popup=within(screen.getByRole('dialog'));
   expect(calls).toEqual([]);
@@ -507,7 +508,7 @@ it('AI 초안은 확인 후 적용하고 최종 검토에서 체크한 행과 �
     return json({batch:3,count:1});
   }));
   const {default: Register} = await import('../standards/StandardsRegister');
-  render(<Register active work={6} onNavigate={vi.fn()}/>);
+  render(<><Register active work={6} onNavigate={vi.fn()}/><ToastLayer/></>);
   expect(await screen.findByText('Device Number')).toBeTruthy();
   expect(screen.getByText(/AI 의견 · 기존 명칭/)).toBeTruthy();
   await click(user,'장비 번호');
@@ -537,7 +538,7 @@ it('맥락 문서 트리에서 연결 문서와 하위 폴더를 묶어 선택�
     return json({id:7,created:'',prompt:'',documents:[1],linked:[{id:1,rows:2,tokens:['EQNO']}],rows:[]});
   }));
   const {default:Register}=await import('../standards/StandardsRegister');
-  render(<Register active work={7} onNavigate={vi.fn()}/>);
+  render(<><Register active work={7} onNavigate={vi.fn()}/><ToastLayer/></>);
   await user.click(await screen.findByRole('button',{name:/맥락 문서 1개/}));
   expect(await screen.findByText('원천 2행 연결')).toBeTruthy();
   const folder=screen.getByLabelText('설비/설계 하위 문서 선택');
@@ -569,7 +570,7 @@ it('추천을 중지하면 실행 중인 행만 마치고, 먼저 끝난 행의 
     return json({id:8,created:'',prompt:'',documents:[],linked:[],rows});
   }));
   const {default:Register}=await import('../standards/StandardsRegister');
-  render(<Register active work={8} onNavigate={vi.fn()}/>);
+  render(<><Register active work={8} onNavigate={vi.fn()}/><ToastLayer/></>);
   await user.click(await screen.findByRole('button',{name:'4개 행 일괄 추천'}));
   expect(await screen.findByRole('button',{name:'검토용 번호'})).toHaveProperty('disabled',false);
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -594,7 +595,7 @@ it('등록의 두 용어 칸에서 후보를 두 번 누르면 즉시 적용하�
     return json({...row,name:body.value,basis:'직접 수정',origins:{name:'manual'},manual_column:body.field,version:2});
   }));
   const {default:Register}=await import('../standards/StandardsRegister');
-  render(<Register active work={4} onNavigate={vi.fn()}/>);
+  render(<><Register active work={4} onNavigate={vi.fn()}/><ToastLayer/></>);
   expect((await screen.findByLabelText('7행 영문명')).dataset.origin).toBe('words');
   expect(screen.getByLabelText('7행 영문 약어').dataset.origin).toBe('term');
   expect(screen.getByLabelText('7행 용어 설명').dataset.origin).toBe('ai');
@@ -624,7 +625,7 @@ it('영문명부터 입력하고 약어와 여러 줄 설명을 저장한다. �
     return json(row);
   }));
   const {default:Register}=await import('../standards/StandardsRegister');
-  render(<Register active work={4} onNavigate={vi.fn()}/>);
+  render(<><Register active work={4} onNavigate={vi.fn()}/><ToastLayer/></>);
   const english=await screen.findByLabelText('3행 영문명');
   english.focus();
   await user.keyboard('{Enter}Asset Number{Tab}');
@@ -661,7 +662,7 @@ it('사전 중복이 없으면 작업표와 대화를 유지하고 반복해도 
     return json({id:5,documents:[],created:'',rows});
   });
   vi.stubGlobal('fetch',fetch);
-  render(<Register active work={5} onNavigate={vi.fn()}/>);
+  render(<><Register active work={5} onNavigate={vi.fn()}/><ToastLayer/></>);
   const button=await screen.findByRole('button',{name:'사전 중복 후보만 보기'});
   const log=screen.getByRole('log').textContent;
   const calls=fetch.mock.calls.length;
@@ -672,7 +673,7 @@ it('사전 중복이 없으면 작업표와 대화를 유지하고 반복해도 
   expect(button.getAttribute('aria-pressed')).toBe('false');
   expect(screen.getByRole('log').textContent).toBe(log);
   expect(fetch.mock.calls.length).toBe(calls);
-  await user.click(screen.getByRole('button',{name:'토스트 닫기'}));
+  await user.click(screen.getByRole('button',{name:'알림 닫기'}));
   expect(screen.queryByRole('status')).toBeNull();
   vi.useFakeTimers();
   try {
@@ -700,7 +701,7 @@ it('사전 중복 필터는 저장값과 다른 후보까지 비교하고 다시
       name,origin:'nonstandard',unknown:[],compare:i?same:[],domains:[],definition:'설명'}))}},
     {...base,line:3,column:'C3'}];
   vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/ai/status')?json({configured:false}):json({id:5,documents:[],created:'',rows})));
-  render(<Register active work={5} onNavigate={vi.fn()}/>);
+  render(<><Register active work={5} onNavigate={vi.fn()}/><ToastLayer/></>);
   const button=await screen.findByRole('button',{name:'사전 중복 후보만 보기'});
   await user.click(button);
   expect(button.getAttribute('aria-pressed')).toBe('true');

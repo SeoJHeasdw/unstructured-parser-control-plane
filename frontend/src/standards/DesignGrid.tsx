@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ClipboardEvent } from 'react';
 import { Check, Sparkles } from 'lucide-react';
+import { useConfirm } from '../ui';
 import { send } from './api';
 import { previewRows } from './shared';
 import { fields, mappingLabels, MappingHeaders, MappingOrigin } from './TermColumns';
@@ -19,6 +20,7 @@ export default function DesignGrid({rows,selected,selecting,disabled,select,deta
   const listId = useId();
   const grid = useRef<HTMLTableElement>(null);
   const [cell,setCell] = useState<Cell>();
+  const [confirmDialog,ask] = useConfirm();
   const [focus,setFocus] = useState([0,0]);
   const [domains,setDomains]=useState<string[]>([]);
   const available = selecting ? rows : rows.filter(r => r.state !== 'pending');
@@ -57,7 +59,7 @@ export default function DesignGrid({rows,selected,selecting,disabled,select,deta
     if (offset) {e.preventDefault(); move(i+offset[0],j+offset[1]);}
     if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); begin(i,j); }
   }
-  function paste(e:ClipboardEvent,i:number,j:number) {
+  async function paste(e:ClipboardEvent,i:number,j:number) {
     if (selecting || cell || disabled) return;
     e.preventDefault();
     const matrix = previewRows(e.clipboardData.getData('text/plain'),rows.length+1,'tsv');
@@ -70,10 +72,12 @@ export default function DesignGrid({rows,selected,selecting,disabled,select,deta
       if (locked(row) || row.draft) return error(row.line+'행의 승인 상태 또는 AI 초안을 확인하세요. 붙여넣은 값은 저장되지 않았습니다.');
       edits.push({line:row.line,version:row.version,values:Object.fromEntries(values.map((value,k)=>[fields[j+k],value]))});
     }
-    if (edits.length*matrix[0].length===1 || window.confirm(matrix.length+'행에 붙여넣고 공유 작업표에 저장할까요?')) save(edits);
+    if (edits.length*matrix[0].length===1 || await ask({title:'여러 칸 붙여넣기',confirm:matrix.length+'행에 붙여넣고 저장',
+      body:matrix.length+'행 · '+matrix[0].length+'열을 '+rows[i].line+'행 '+labels[j]+' 칸부터 붙여 넣고 공유 작업표에 바로 저장합니다. 다른 PC에서도 바로 보입니다.'})) save(edits);
   }
   const all = onPage.length>0 && onPage.every(id=>selected.includes(id));
   return <div className="design-scroll" role="region" aria-label="원천 컬럼 작업표">
+    {confirmDialog}
     <datalist id={listId}>{domains.map(d=><option key={d} value={d}/>)}</datalist>
     <table className="design-grid mapping-grid" ref={grid}>
       <thead><tr><th><input type="checkbox" aria-label="현재 페이지 선택" checked={all} disabled={disabled || !onPage.length || !!cell}
@@ -114,7 +118,7 @@ export default function DesignGrid({rows,selected,selecting,disabled,select,deta
                 }}/>
                 <button aria-label="셀 저장" disabled={disabled} onClick={()=>commit(i,j)}><Check size={15}/></button>
                 <button aria-label="셀 편집 취소" disabled={disabled} onClick={close}>×</button></div> :
-                display(key,value) || <span className="design-blank">{!locked(row) && !value && [0,2,5].includes(j) ? '입력 필요' : '—'}</span>}
+                display(key,value) || <span className={'design-blank'+(!locked(row) && !value && [0,2,5].includes(j) ? ' is-required' : '')}>—</span>}
             </td>;
           })}
           <td>{display('words',draft?.words ?? row.words)}</td><td>{draft?.basis ?? row.basis}</td><td>{row.datatype}</td><td>{row.schema}</td><td>{row.korean}</td><td>{!draft && display('english',row.english)}</td>

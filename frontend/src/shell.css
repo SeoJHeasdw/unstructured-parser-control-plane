@@ -336,3 +336,14 @@
 }
 
 .shell-nav-caption { display: block; padding: 1px 10px 4px; color: var(--ink-3); font-size: var(--type-meta); letter-spacing: .015em; }
+
+/* 데이터 표준 상단 바·사이드바 상태 표시 */
+.std-ai-off { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: var(--r-1); border: 1px solid #ecd9b4;
+  background: var(--warn-soft); color: var(--warn); font-size: var(--type-meta); font-weight: 700; white-space: nowrap; text-decoration: none; }
+a.std-ai-off:hover { border-color: #d9b878; }
+.std-ai-off:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
+:is(.std-shared, .std-practice) + .std-ai-off { margin-left: 8px; }
+.shell-nav-item .std-nav-count { flex: none; min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: #fff;
+  font-size: var(--type-meta); font-weight: 700; line-height: 1.45; text-align: center; font-variant-numeric: tabular-nums; }
+.shell-collapsed:not(.shell-peek) .shell-sidebar .shell-nav-item .std-nav-count {
+  position: absolute; top: 1px; right: 0; min-width: 16px; padding: 0 4px; opacity: 1; translate: none; line-height: 1.35; pointer-events: none; }

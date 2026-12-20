@@ -21,4 +21,9 @@ describe('데이터 표준과 문서 처리 화면의 경계', () => {
     for (const [, text] of standards.filter(([, text]) => text.includes("'../api/live'")))
       expect(text).toMatch(/import type \{[^}]*\} from '\.\.\/api\/live'/);
   });
+
+  it('데이터 표준 화면은 성공 알림을 공통 토스트로, 확인은 공통 팝업으로 띄운다(브라우저 기본 창과 화면을 미는 성공 띠를 쓰지 않는다)', () => {
+    const offenders = standards.filter(([path, text]) => !path.endsWith('.css') && /window\.(confirm|alert|prompt)\(|gov-success/.test(text)).map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
 });

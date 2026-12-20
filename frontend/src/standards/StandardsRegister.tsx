@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Info, ListFilter, Pencil, RefreshCw, Send, Sparkles, X } from 'lucide-react';
-import { Modal } from '../ui';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ListFilter, Pencil, RefreshCw, Send, Sparkles, X } from 'lucide-react';
+import { Modal, dismissToast, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
+import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
-import { practice, rememberedName, rememberName, savedAt } from './api';
+import { rememberedName, rememberName, savedAt } from './api';
 import { canSubmit, locked, master, recentWork, stateHelp, states } from './designs';
 import type { Work } from './designs';
 import { AgentPanel, FoldAgent } from './AgentPanel';
-import { useModels, setupHint } from './ai';
+import { useModels } from './ai';
 import RegistrationAgent, { useRegistrationAgent } from './RegistrationAgent';
 import ContextDialog from './ContextDialog';
 import RecommendationBoard, { RecentJobs } from './RecommendationBoard';
@@ -94,13 +95,8 @@ function Registration({active, work, onNavigate}: Props) {
   const [busy, setBusy] = useState(false);
   const [folded,setFolded] = useState(false);
   const [duplicatesOnly,setDuplicatesOnly]=useState(false);
-  const [toast,setToast]=useState<{text:string}>();
-  useEffect(()=>{
-    if(!toast)return;
-    const timeout=window.setTimeout(()=>setToast(undefined),3000);
-    return ()=>window.clearTimeout(timeout);
-  },[toast]);
-  const [error, setError] = useState(''), [message, setMessage] = useState(''), [batch, setBatch] = useState<number>();
+  const filterNote=useRef<number>(undefined);
+  const [error, setError] = useState('');
   const agent = useRegistrationAgent(view,active,(line,proposal)=>setView(prev=>prev && prev.id===work ?
     {...prev,rows:prev.rows.map(r=>r.line===line?{...r,proposal}:r)}:prev));
   const running = !!agent.progress;
@@ -108,7 +104,7 @@ function Registration({active, work, onNavigate}: Props) {
   useEffect(() => {
     if (!active) return;
     let live = true;
-    setError(''); setMessage(''); setBatch(undefined); setAsking(false); setEditing(undefined); setCellOpen(false); setContext(false);
+    setError(''); setAsking(false); setEditing(undefined); setCellOpen(false); setContext(false);
     setFolded(false); setReading(undefined); setView(undefined); setBy(rememberedName()); setNote('');
     if (!work) {
       master().then(m => recentWork(m.design)).then(rows => { if (live) setRecent(rows); }, e => { if (live) setError((e as Error).message); });
@@ -122,16 +118,17 @@ function Registration({active, work, onNavigate}: Props) {
   const shownRows=filtered?duplicateRows:scopedRows;
   useEffect(()=>{
     setDuplicatesOnly(false);
-    setToast(undefined);
+    if(filterNote.current)dismissToast(filterNote.current);
   },[work,active,agent.visible]);
   useEffect(()=>{
     if(duplicatesOnly && !duplicateRows.length)setDuplicatesOnly(false);
   },[duplicatesOnly,duplicateRows.length]);
   function toggleDuplicates() {
     setDuplicatesOnly(!filtered && duplicateRows.length>0);
-    setToast({text:filtered?'사전 중복 필터를 해제했습니다.':duplicateRows.length
+    if(filterNote.current)dismissToast(filterNote.current);
+    filterNote.current=toast(filtered?'사전 중복 필터를 해제했습니다.':duplicateRows.length
       ? '승인 용어와 이름 또는 약어가 같은 '+duplicateRows.length+'행을 표시합니다.'
-      : '승인 용어와 이름 또는 약어가 일치하는 행이 없습니다.'});
+      : '승인 용어와 이름 또는 약어가 일치하는 행이 없습니다.',{tone:'info'});
   }
   const editable = shownRows.filter(row => !locked(row));
   function previousContext(row: WorkRow) {
@@ -189,8 +186,10 @@ function Registration({active, work, onNavigate}: Props) {
     setBusy(true); setError('');
     try {
       const receipt = await submitWork(view.id, by.trim(), note, selected);
-      rememberName(by); setNote(''); setAsking(false); setBatch(receipt.batch);
-      setMessage('용어 ' + receipt.count.toLocaleString() + '건을 신청했습니다.');
+      rememberName(by); setNote(''); setAsking(false);
+      const route: WorkspaceRoute = {page: 'candidates', batch: receipt.batch};
+      toast('용어 ' + receipt.count.toLocaleString() + '건을 신청했습니다.',
+        {action: {label: '신청 #' + receipt.batch + ' 보기', href: workspaceHref(route), run: () => onNavigate(route)}});
       setView(await getWork(view.id));
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
@@ -199,8 +198,7 @@ function Registration({active, work, onNavigate}: Props) {
     {error && <p className="std-error" role="alert">{error}</p>}
     <div className="gov-empty"><Sparkles size={26}/><h3>AI 용어 추천과 신청</h3>
       <p>원천 매핑 현황에서 최대 100행을 골라 넘기세요. 문서 인용 후보와 비표준 후보를 비교하고 영문명·약어·설명·도메인을 검토할 수 있습니다.</p>
-      <p>{configured ? '작업을 열고 도우미에서 질문하거나 여러 행을 일괄 추천할 수 있습니다.' : setupHint}
-        {!configured && !practice && <a className="text-button" href="/?view=models&tab=chat" target="_blank" rel="noreferrer">모델 연결</a>}</p>
+      {configured && <p>작업을 열고 도우미에서 질문하거나 여러 행을 일괄 추천할 수 있습니다.</p>}
       <WorkspaceLink className="button-secondary" to={{page: 'mapping'}} onNavigate={onNavigate}><ArrowLeft size={15}/>원천 매핑 현황</WorkspaceLink></div>
     {active && <RecentJobs onNavigate={onNavigate}/>}
     {!!recent?.length && <section className="design-recent" aria-label="최근 용어 등록 신청"><strong>최근 신청 작업</strong>
@@ -216,9 +214,6 @@ function Registration({active, work, onNavigate}: Props) {
       <WorkspaceLink className="text-button" to={{page: 'mapping'}} onNavigate={onNavigate}><ArrowLeft size={14}/>원천 매핑 현황</WorkspaceLink>
     </div>
     {error && <p className="std-error" role="alert">{error}</p>}
-    {message && <div className="gov-success" role="status">{message}
-      {batch && <WorkspaceLink className="text-button" to={{page: 'candidates', batch}} onNavigate={onNavigate}>신청 #{batch} 보기</WorkspaceLink>}
-      <button className="button-quiet" aria-label="알림 닫기" onClick={() => { setMessage(''); setBatch(undefined); }}><X size={15}/></button></div>}
     {!view ? !error && <p role="status">신청 작업을 읽는 중…</p> : <section className="panel design-sheet">
       <div className="term-toolbar">
         <FoldAgent folded={folded} toggle={()=>setFolded(!folded)}/>
@@ -293,10 +288,6 @@ function Registration({active, work, onNavigate}: Props) {
       {!shownRows.length && <p className="std-none">조건에 맞는 행이 없습니다. <button className="text-button" disabled={cellOpen} onClick={agent.reset}>전체 보기</button></p>}
       </div></AgentPanel>
     </section>}
-    {active && toast && <div className="term-toast" role="status" aria-atomic="true">
-      <Info size={16}/><span>{toast.text}</span>
-      <button className="plain-icon" aria-label="토스트 닫기" onClick={()=>setToast(undefined)}><X size={14}/></button>
-    </div>}
     {active && context && view && <ContextDialog view={view} close={() => setContext(false)} saved={next => { setView(next); setContext(false); }}/>}
     {active && editing && <EditDialog {...editing} close={() => setEditing(undefined)} save={save}/>}
     {active && asking && <TermReview rows={ready} by={by} setBy={setBy} note={note} setNote={setNote}

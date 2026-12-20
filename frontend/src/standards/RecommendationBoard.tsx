@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { AgentPanel, FoldAgent } from './AgentPanel';
 import { RefreshCw } from 'lucide-react';
 import { WorkspaceLink } from '../WorkspaceLink';
+import { toast } from '../ui';
+import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
 import { practice, savedAt } from './api';
 import { master } from './designs';
@@ -50,9 +52,7 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
   const [command,setCommand]=useState<Command>();
   const [asking,setAsking]=useState<AppliedRow[]>();
   const [busy,setBusy]=useState(false);
-  const [receipt,setReceipt]=useState<{batch:number;count:number;rows:number}>();
   const [metrics,setMetrics]=useState(false);
-  const [notice,setNotice]=useState('');
   const lines=Object.keys(selected).map(Number);
   const ready=Object.values(selected).filter((r):r is AppliedRow=>!!r);
   useEffect(()=>{
@@ -134,9 +134,6 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
         })}>재시도 확인</button></p>;
       })}
     </details>}
-    {receipt ? <div className="gov-success" role="status">원천 {receipt.rows}행 · 용어 {receipt.count}건을 신청했습니다.
-      <WorkspaceLink className="text-button" to={{page:'candidates',batch:receipt.batch}} onNavigate={onNavigate}>신청 #{receipt.batch} 보기</WorkspaceLink></div> :
-      notice && <div className="gov-success" role="status">{notice}</div>}
     <section className="panel design-sheet">
       <div className="term-toolbar">
         <FoldAgent folded={folded} toggle={()=>setFolded(!folded)}/>
@@ -187,10 +184,12 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
     {metrics && <MetricsDialog id={id} close={()=>setMetrics(false)}/>}
     {command && <CommandDialog job={job} command={command} close={()=>setCommand(undefined)} refresh={refresh}/>}
     {line && <RowReview key={line} id={id} line={line} close={()=>setLine(undefined)} read={setReading} again={again}
-      applied={row=>{setSelected({...selected,[row.line]:row});setLine(undefined);setReceipt(undefined);
-        setNotice(row.line+'행에 '+row.name+'을 적용하고 신청 대상으로 선택했습니다.');refresh();}}/>}
+      applied={row=>{setSelected({...selected,[row.line]:row});setLine(undefined);
+        toast(row.line+'행에 '+row.name+'을 적용하고 신청 대상으로 선택했습니다.');refresh();}}/>}
     {reading && <DocumentReader target={reading} close={()=>setReading(undefined)}/>}
     {asking && <SubmitReview rows={asking} id={id} unfinished={job.target-(job.counts.completed || 0)}
-      close={()=>setAsking(undefined)} done={r=>{setReceipt(r);setSelected({});setAsking(undefined);refresh();}}/>}
+      close={()=>setAsking(undefined)} done={r=>{const route:WorkspaceRoute={page:'candidates',batch:r.batch};
+        toast('원천 '+r.rows+'행 · 용어 '+r.count+'건을 신청했습니다.',{action:{label:'신청 #'+r.batch+' 보기',href:workspaceHref(route),run:()=>onNavigate(route)}});
+        setSelected({});setAsking(undefined);refresh();}}/>}
   </div>;
 }

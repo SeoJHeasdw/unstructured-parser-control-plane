@@ -140,7 +140,18 @@
 .request-origins :is(th,td) { padding:6px 10px; text-align:left; border-bottom:1px solid var(--rule); font-family:ui-monospace,Consolas,monospace; }
 .request-origins th { position:sticky; top:0; background:var(--surface-3); font-family:inherit; }
 .request-origins button { color:var(--accent); padding-inline:6px; }
-.dict-hint { font-size:var(--fs-xs); color:var(--ink-3); margin:8px 0; }
+.dict-hint { display:flex; align-items:center; gap:6px; font-size:var(--fs-xs); color:var(--warn); margin:8px 0; }
+.catalog-check { display:inline-flex; align-items:center; gap:3px; margin-left:6px; padding:0 4px; border-radius:4px; color:var(--warn);
+  font-size:11px; font-weight:650; font-variant-numeric:tabular-nums; vertical-align:middle; cursor:help; }
+.catalog-check:hover { background:var(--warn-soft); }
+.catalog-check:focus-visible { outline:2px solid var(--accent-ring); outline-offset:1px; }
+.std-table th .ui-help { margin-left:4px; }
+.std-dict-search .ui-help { margin-right:4px; }
+/* 행 동작은 그 행을 가리키거나 초점이 들어갈 때만 진하게 그린다(터치 화면은 늘 진하게). */
+@media (hover: hover) {
+  .std-table.is-compact .gov-row-actions > * { opacity:.42; transition:opacity var(--dur-1); }
+  .std-table.is-compact tr:is(:hover, :focus-within) .gov-row-actions > * { opacity:1; }
+}
 .dict-count { font-size:var(--fs-xs); font-style:normal; color:var(--accent); }
 .dict-edit-bar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:8px; padding:6px 10px; background:var(--accent-soft); color:var(--accent); font-size:var(--fs-sm); }
 .dict-edit-bar [role=alert] { color:var(--bad); }

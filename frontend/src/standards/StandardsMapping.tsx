@@ -1,7 +1,8 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, FileSpreadsheet, Plus, RefreshCw, Search, Trash2, Undo2, X } from 'lucide-react';
-import { Modal } from '../ui';
+import { ArrowRight, Check, FileSpreadsheet, Keyboard, Plus, RefreshCw, Search, Trash2, Undo2 } from 'lucide-react';
+import { HelpTip, Modal, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
+import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
 import { practice, rememberedName, rememberName } from './api';
 import type { Column, SourceTarget } from './governance';
@@ -42,12 +43,11 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const [selection,setSelection] = useState<number[]>([]);
   const [bulk,setBulk] = useState<{all:boolean; ids:number[]; revision:number}>();
   const [preview,setPreview] = useState<Scope>();
-  const [savedJob,setSavedJob] = useState<number>();
   const [showJobs,setShowJobs] = useState(false);
   const [loading,setLoading] = useState(false), [busy,setBusy] = useState(false);
   const [cell,setCell] = useState(false);
-  const [message,setMessage] = useState(''), [error,setError] = useState('');
-  const [batch,setBatch] = useState<number>();
+  const [error,setError] = useState('');
+  const [legend,setLegend] = useState(false);
   const [detail,setDetail] = useState<Row>();
   const [reading,setReading] = useState<SourceTarget>();
   const [by,setBy] = useState(rememberedName), [note,setNote] = useState(''), [key,setKey] = useState('');
@@ -110,14 +110,15 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
         if (mine!==serial.current) return;
         if (page && !result.rows.length) {setPage(0);return;}
         if(current.current.bulk && current.current.bulk.revision!==result.design.revision) {
-          setBulk(undefined); setMessage('목록 판이 바뀌어 대량 선택을 해제했습니다. 최신 목록에서 다시 선택하세요.');
+          setBulk(undefined); toast('목록 판이 바뀌어 대량 선택을 해제했습니다. 최신 목록에서 다시 선택하세요.',{tone:'warn'});
         }
         setData(result);setStale(false);setLoadFailed(false);setError('');setSelection([]);
       },e=>{if(mine===serial.current){setError(e.message);setLoadFailed(true);}}).finally(()=>{if(mine===serial.current)setLoading(false);});
     },typing ? 180 : 0);
     return ()=>{serial.current++;window.clearTimeout(timer);};
   },[active,id,filter,page,refresh]);
-  function clear() { setMessage('');setError('');setBatch(undefined);setSavedJob(undefined); }
+  function clear() { setError(''); }
+  function linkTo(route: WorkspaceRoute, label: string) { return {label, href:workspaceHref(route), run:() => onNavigate(route)}; }
   function reload() {setRefresh(n=>n+1);}
   function change(patch:Partial<Filter>) {setPage(0);setSelection([]);setFilter({...filter,...patch});}
   useEffect(()=>{
@@ -193,13 +194,13 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
       const filtered={filters:filter,count:counts[ask.kind]};
       if (ask.kind==='request') {
         const result=await api.apply(sheet.id,sheet.revision,by,note,ask.scope==='selected' ? {lines:reviewed.map(r=>r.line)} : filtered);
-        setBatch(result.batch);setMessage('용어 '+result.count.toLocaleString()+'건을 신청했습니다.');
+        toast('용어 '+result.count.toLocaleString()+'건을 신청했습니다.',{action:linkTo({page:'candidates',batch:result.batch},'신청 #'+result.batch+' 보기')});
       } else if (ask.kind==='delete') {
         const result=await api.remove(sheet.id,sheet.revision,by,{lines:removable.map(r=>r.line)});
-        setMessage(result.count.toLocaleString()+'행을 삭제(DEL_YN=Y)했습니다. 상태 ‘삭제’로 거르면 볼 수 있습니다.');
+        toast(result.count.toLocaleString()+'행을 삭제(DEL_YN=Y)했습니다. 상태 ‘삭제’로 거르면 볼 수 있습니다.');
       } else if (ask.kind==='restore') {
         const result=await api.restore(sheet.id,practice ? 'practice' : key,selected.map(r=>r.line));
-        setMessage(result.count.toLocaleString()+'행을 복원했습니다.');
+        toast(result.count.toLocaleString()+'행을 복원했습니다.');
       }
       rememberName(by);setNote('');setKey('');setAsk(undefined);reload();
     } catch(e) {setError((e as Error).message);}
@@ -213,21 +214,17 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
       {data && <span>{data.design.total.toLocaleString()}행 · 시스템 {Object.keys(data.systems).filter(Boolean).length.toLocaleString()}개{data.systems[''] ? ' · 미지정 '+data.systems[''].toLocaleString()+'행' : ''}</span>}
       <span className="std-spacer"/>
       {id && <button className="text-button" disabled={locked} onClick={()=>setShowJobs(true)}>대량 추천 초안</button>}
-      <span className="design-sync">10초마다 변경 확인</span>
-      {id && !empty && <><a className="button-secondary" href={api.excel(id)}><FileSpreadsheet size={15}/>Excel 내려받기</a>
-        <button className="button-secondary" disabled={locked || !!adding || !!bulk} onClick={()=>{clear();setAdding('remove');}}><Trash2 size={15}/>Excel로 삭제</button></>}
+      {id && !empty && <><button className="text-button" disabled={locked || !!adding || !!bulk} onClick={()=>{clear();setAdding('remove');}}
+        data-tip="지울 원천 목록 Excel을 올려 한 번에 삭제(DEL_YN=Y)합니다.">Excel로 삭제</button>
+        <a className="button-quiet" href={api.excel(id)} aria-label="Excel 내려받기" data-tip="현재 원천 매핑 현황 전체를 Excel로 내려받기"><FileSpreadsheet size={16}/></a></>}
       {id && <button className="button-secondary" disabled={locked || !!adding || !!bulk} onClick={()=>{clear();setAdding('add');}}><Plus size={15}/>행 추가</button>}
     </div>
     {(error || catalog.error) && !ask && !detail && <p className="std-error" role="alert">{error || catalog.error}</p>}
-    {message && <div className="gov-success" role="status">{message}
-      {savedJob && <WorkspaceLink className="text-button" to={{page:'register',bulk:savedJob}} onNavigate={onNavigate}>작업표 열기</WorkspaceLink>}
-      {batch && <WorkspaceLink className="text-button" to={{page:'candidates',batch}} onNavigate={onNavigate}>신청 #{batch} 보기</WorkspaceLink>}
-      <button className="button-quiet" aria-label="알림 닫기" onClick={clear}><X size={15}/></button></div>}
     {stale && <div className="std-note is-warn">팀원이 원천 매핑 현황을 변경했습니다. <button className="text-button" disabled={locked} onClick={reload}>최신 값 불러오기</button></div>}
     {!data && !error && <p role="status">원천 매핑 현황을 읽는 중…</p>}
     {active && id && adding && <Modal open size="lg" title={adding==='remove' ? '원천 행 삭제' : '원천 컬럼 더하기'} onClose={()=>setAdding(undefined)}>
       <DesignImport key={adding} design={id} mode={adding} sources={catalog.sources} domains={catalog.domains} cancel={()=>setAdding(undefined)}
-        done={(text,values)=>{setAdding(undefined);setMessage(text);if(values)setSamples(prev=>({...prev,...values}));reload();}}/></Modal>}
+        done={(text,values)=>{setAdding(undefined);toast(text);if(values)setSamples(prev=>({...prev,...values}));reload();}}/></Modal>}
     {data && sheet && empty && <section className="panel design-sheet design-empty-state">
       <h3>원천 컬럼이 아직 없습니다</h3>
       <p>원천 매핑 현황은 원천 DB의 컬럼 한 줄마다 시스템·스키마·테이블·컬럼과 매핑된 용어를 담는 목록입니다. 처음에는 고정 열 양식에 원천 목록을 채워 한 번 올리고, 그 뒤로는 바뀐 행만 더하거나 지웁니다.</p>
@@ -269,32 +266,38 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
         <button className="button-primary" disabled={locked || loadFailed || stale || bulkCount<=0}
           onClick={()=>setPreview(bulk.all ? {revision:bulk.revision,filters:filter,exclude_lines:bulk.ids} :
             {revision:bulk.revision,lines:bulk.ids})}>{bulkCount.toLocaleString()}행 미리보기<ArrowRight size={15}/></button>
-      </div> : <div className="design-actions">
+      </div> : <div className={'design-actions'+(selection.length ? ' is-selecting' : '')}>
         <strong>{loading?'조회 중…':loadFailed?'조회 실패 · 이전 결과':data.matched.toLocaleString()+'행'}</strong>
-        {selection.length>0 && <span>{selection.length}행 선택</span>}
+        {selection.length>0 && <span className="design-picked">{selection.length}행 선택</span>}
         <span className="std-spacer"/>
         {deletedView ? <button className="button-secondary" disabled={locked || !selected.length} onClick={()=>{clear();setAsk({kind:'restore',scope:'selected'});}}>
           <Undo2 size={15}/>선택 {selected.length}행 복원</button> : <>
           {drafts.length>0 && <button className="button-secondary" disabled={locked} onClick={()=>accept(drafts)}><Check size={15}/>초안 {drafts.length}건 적용</button>}
-          <button className="button-secondary" disabled={locked || loadFailed || stale || !removable.length}
+          {removable.length>0 && <button className="button-secondary" disabled={locked || loadFailed || stale}
             onClick={()=>{clear();setAsk({kind:'delete',scope:'selected'});}}>
-            <Trash2 size={15}/>{removable.length ? '선택 '+removable.length+'행' : '선택 행'} 삭제</button>
-          <button className="button-secondary" disabled={locked || loadFailed || stale || (selection.length ? !ready.length : !data.ready)}
+            <Trash2 size={15}/>선택 {removable.length}행 삭제</button>}
+          {(selection.length ? ready.length>0 : data.ready>0) && <button className="button-secondary" disabled={locked || loadFailed || stale}
+            data-tip="사전으로 채워 바로 신청할 수 있는 행을 검토하고 승인 관리로 보냅니다."
             onClick={()=>{clear();setAsk({kind:'request',scope});}}>
-            {selection.length?'선택 '+ready.length+'건':'신청 가능 '+data.ready.toLocaleString()+'건'} 용어 신청 검토</button>
-          <button className="button-secondary" disabled={locked || loadFailed || stale || !data.matched} onClick={()=>{
+            {selection.length?'선택 '+ready.length+'건':'신청 가능 '+data.ready.toLocaleString()+'건'} 용어 신청 검토</button>}
+          <button className="button-secondary" disabled={locked || loadFailed || stale || !data.matched}
+            data-tip="100행이 넘는 원천을 페이지를 넘나들며 골라 대량 추천 초안을 만듭니다."
+            onClick={()=>{
             clear(); setBulk({all:false,ids:selection,revision:sheet.revision}); setSelection([]);
           }}>대량 추천 준비</button>
           <button className="button-primary" disabled={!canMove}
-            data-tip="선택한 원천을 최대 100행까지 옮겨 AI 추천을 받거나 직접 입력합니다."
+            data-tip={(selection.length ? '고른 행을' : '검색 결과 앞에서부터 최대 '+LIMIT+'행을')+' 용어 등록 신청으로 옮겨 AI 추천을 받거나 직접 입력합니다.'}
             onClick={handover}>
-            {moving.current ? '등록 작업 여는 중…' : (selection.length ? '선택 '+open.length+'행' : '검색 결과 앞 '+Math.min(LIMIT,available)+'행')+' 용어 등록 신청으로 · AI 추천'}<ArrowRight size={15}/></button></>}
+            {moving.current ? '등록 작업 여는 중…' : (selection.length ? '선택 '+open.length+'행' : '앞 '+Math.min(LIMIT,available)+'행')+' 용어 등록 신청'}<ArrowRight size={15}/></button></>}
       </div>}
       <div className="design-info">
-        {!cell && !bulk && <span className="mapping-legend">{(['term','words','domain','manual','ai'] as const).map(key=>
+        {!cell && !bulk && <button type="button" className="text-button design-legend-toggle" aria-expanded={legend} onClick={()=>setLegend(!legend)}>
+          <span className="mapping-swatches" aria-hidden="true">{(['term','words','domain','manual','ai'] as const).map(key=><i key={key} data-origin={key}/>)}</span>출처 색</button>}
+        {!cell && !bulk && legend && <span className="mapping-legend">{(['term','words','domain','manual','ai'] as const).map(key=>
           <span className="mapping-value" key={key} data-origin={key}>{api.originLabels[key]}</span>)}</span>}
         {bulk ? (bulk.all ? '체크를 해제한 행은 제외됩니다. 필터를 바꾸면 전체 선택이 해제됩니다.' :
-          '페이지와 필터를 바꿔도 선택을 유지합니다. 필터 전체 선택은 누적 선택을 대체합니다.') : cell ? 'Enter 저장 · Tab 다음 칸 · Esc 취소' : '셀 위에 마우스를 올려 출처 확인 · 두 번 클릭 또는 F2로 편집'}
+          '페이지와 필터를 바꿔도 선택을 유지합니다. 필터 전체 선택은 누적 선택을 대체합니다.') : cell ? 'Enter 저장 · Tab 다음 칸 · Esc 취소' :
+          <HelpTip icon={<Keyboard size={15} aria-hidden="true"/>} text="셀 위에 마우스를 올리면 값의 출처가 보입니다. 두 번 클릭하거나 F2로 편집하고, Excel에서 여러 칸을 복사해 붙여 넣을 수 있습니다.">셀 편집</HelpTip>}
       </div>
       <FilterSummary rules={rules} labels={mappingLabels} show={(column,value)=>column==='state'?api.states[value as Row['state']] ?? value:value}
         change={next=>filters?.change(next)}/>
@@ -317,8 +320,8 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     {active && id && showJobs && <DraftList design={id} onNavigate={onNavigate} close={()=>setShowJobs(false)}/>}
     {active && id && preview && <RecommendationDialog design={id} catalog={catalog} scope={preview} stale={stale}
       close={()=>setPreview(undefined)} saved={job=>{
-        setPreview(undefined); setBulk(undefined); setSavedJob(job.id);
-        setMessage('대량 추천 초안 #'+job.id+'에 '+job.target.toLocaleString()+'행을 저장했습니다.');
+        setPreview(undefined); setBulk(undefined);
+        toast('대량 추천 초안 #'+job.id+'에 '+job.target.toLocaleString()+'행을 저장했습니다.',{action:linkTo({page:'register',bulk:job.id},'작업표 열기')});
       }}/>}
     {active && ask?.kind==='request' && sheet && <TermReview rows={ready}
       filtered={ask.scope==='filtered' ? {id:sheet.id,revision:sheet.revision,filter,count:counts.request} : undefined}

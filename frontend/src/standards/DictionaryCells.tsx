@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { RotateCcw, Send } from 'lucide-react';
-import { Modal } from '../ui';
+import { Modal, useConfirm } from '../ui';
 import { json, rememberName, rememberedName, send, sourcePathText } from './api';
 import type { Entry, Kind } from './api';
 import { kinds } from './governance';
@@ -109,6 +109,7 @@ function payload(rows:Pending[]) {
 export function EditBar({kind,columns,edits,done,active}:{kind:Kind;columns:Column[];edits:Edits;done:(r:Receipt)=>void;active:boolean}) {
   const {pending,draft,stale,clear,update}=edits;
   const [open,setOpen]=useState(false), [busy,setBusy]=useState(false);
+  const [confirmDialog,ask]=useConfirm();
   const [by,setBy]=useState(rememberedName), [reason,setReason]=useState(''), [error,setError]=useState('');
   const [conflict,setConflict]=useState('');
   useEffect(()=>{
@@ -145,10 +146,12 @@ export function EditBar({kind,columns,edits,done,active}:{kind:Kind;columns:Colu
       <b>{pending.length}행 · {cells.length}셀 수정 중</b>
       {warning && <span role="alert">{warning}</span>}
       <span className="std-spacer"/>
-      <button className="text-button" onClick={()=>{if(window.confirm('이 사전에서 수정한 '+cells.length+'개 셀을 모두 되돌릴까요?'))clear();}}>
+      <button className="text-button" onClick={async()=>{if(await ask({title:'수정한 셀 모두 되돌리기',confirm:cells.length+'셀 되돌리기',danger:true,
+        body:'이 사전에서 아직 신청하지 않은 수정 '+pending.length+'행 · '+cells.length+'셀을 승인본 값으로 되돌립니다. 되돌린 뒤에는 다시 입력해야 합니다.'}))clear();}}>
         <RotateCcw size={14}/>모두 되돌리기</button>
       <button className="button-primary" onClick={()=>setOpen(true)}><Send size={14}/>{stale?'수정 내역 보기':'수정 신청 올리기'}</button>
     </div>
+    {confirmDialog}
     {active && open && <Modal open size="lg" title={kinds[kind]+' 수정 신청'} onClose={()=>{if(!busy)setOpen(false);}}
       subtitle={'승인 후 사전에 반영됩니다. '+pending.length+'행 · '+cells.length+'셀'}
       footer={<div className="std-dialog-foot">

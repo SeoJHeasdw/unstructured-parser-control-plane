@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { HoverMenu, ListBox, Modal, Segmented, Tabs, TooltipLayer } from '../ui';
+import { HelpTip, HoverMenu, ListBox, Modal, Segmented, Tabs, ToastLayer, TooltipLayer, toast, useConfirm } from '../ui';
+import type { ConfirmOptions } from '../ui';
 
 afterEach(() => cleanup());
 
@@ -170,5 +171,72 @@ describe('툴팁과 호버 메뉴', () => {
     await user.keyboard('{Enter}');
     expect(onSelect).toHaveBeenCalledWith('LR');
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+function ConfirmHarness({ options, result }: { options: ConfirmOptions; result: (ok: boolean) => void }) {
+  const [dialog, ask] = useConfirm();
+  return <><button onClick={async () => result(await ask(options))}>지우기</button>{dialog}</>;
+}
+
+describe('알림과 확인 팝업', () => {
+  it('토스트는 같은 글을 하나로 합쳐 3초 뒤 닫고, 마우스가 올라가 있는 동안은 기다린다', () => {
+    vi.useFakeTimers();
+    try {
+      render(<ToastLayer />);
+      act(() => { toast('저장했습니다.'); });
+      act(() => { vi.advanceTimersByTime(2000); toast('저장했습니다.'); });
+      expect(screen.getAllByRole('status')).toHaveLength(1);
+      act(() => { vi.advanceTimersByTime(2500); });
+      expect(screen.getByRole('status').textContent).toContain('저장했습니다.');
+      act(() => { screen.getByRole('status').dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); });
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(screen.getByRole('status')).toBeTruthy();
+      act(() => { screen.getByRole('status').dispatchEvent(new PointerEvent('pointerout', { bubbles: true })); });
+      act(() => { vi.advanceTimersByTime(3000); });
+      expect(screen.queryByRole('status')).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('토스트의 이동 링크는 주소를 갖고 누르면 화면을 옮기며 닫힌다. 꼭 읽을 경고는 닫을 때까지 남는다', async () => {
+    const user = userEvent.setup(); const run = vi.fn();
+    render(<ToastLayer />);
+    act(() => { toast('요청 #12 · 3건을 보냈습니다.', { action: { label: '내 신청 보기', href: '/?view=candidates&batch=12', run } }); });
+    const link = screen.getByRole('link', { name: '내 신청 보기' });
+    expect(link.getAttribute('href')).toBe('/?view=candidates&batch=12');
+    await user.click(link);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('status')).toBeNull();
+    vi.useFakeTimers();
+    try {
+      act(() => { toast('2건을 올리지 못했습니다.', { tone: 'warn', hold: true }); });
+      act(() => { vi.advanceTimersByTime(60000); });
+      expect(screen.getByRole('status').className).toContain('is-warn');
+    } finally { vi.useRealTimers(); }
+    await user.click(screen.getByRole('button', { name: '알림 닫기' }));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('확인 팝업은 지우는 동작이면 취소에 초점을 두고, Esc는 거절로 본다', async () => {
+    const user = userEvent.setup(); const result = vi.fn();
+    render(<ConfirmHarness options={{ title: '셀 되돌리기', body: '3셀을 되돌립니다.', confirm: '3셀 되돌리기', danger: true }} result={result} />);
+    await user.click(screen.getByRole('button', { name: '지우기' }));
+    const dialog = screen.getByRole('dialog', { name: '셀 되돌리기' });
+    expect(dialog.textContent).toContain('3셀을 되돌립니다.');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '취소' }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(result).toHaveBeenCalledWith(false));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '지우기' }));
+    await user.click(screen.getByRole('button', { name: '3셀 되돌리기' }));
+    await waitFor(() => expect(result).toHaveBeenLastCalledWith(true));
+  });
+
+  it('도움말 아이콘은 키보드로 닿고 설명을 이름으로 읽는다', () => {
+    render(<HelpTip text="셀을 두 번 눌러 편집합니다.">셀 편집</HelpTip>);
+    const help = screen.getByRole('img', { name: '셀을 두 번 눌러 편집합니다.' });
+    expect(help.tabIndex).toBe(0);
+    expect(help.dataset.tip).toBe('셀을 두 번 눌러 편집합니다.');
+    expect(help.textContent).toBe('셀 편집');
   });
 });

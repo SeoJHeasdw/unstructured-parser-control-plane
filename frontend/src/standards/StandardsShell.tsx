@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { BookA, ChevronRight } from 'lucide-react';
-import { PageHeader, TooltipLayer } from '../ui';
+import { PageHeader, ToastLayer, TooltipLayer } from '../ui';
 import { destinations, useWorkspaceRoute, workspaceHref, sectionOf, standardGroups, standardMenu, standardHome, standardPages as VIEWS } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
 import { practice } from './api';
@@ -15,6 +15,7 @@ import StandardsEvidence from './StandardsEvidence';
 import StandardsMapping from './StandardsMapping';
 import StandardsRegister from './StandardsRegister';
 import StandardsRules from './StandardsRules';
+import { AiStatus, PendingBadge } from './StandardsStatus';
 
 type View = typeof VIEWS[number];
 
@@ -52,7 +53,7 @@ export default function StandardsShell() {
         const Icon = destinations[page].icon;
         return <div key={page}>{standardGroups[page] && <strong className="shell-nav-caption">{standardGroups[page]}</strong>}<a className={'shell-nav-item' + (home === page ? ' is-active' : '')} href={workspaceHref({page})}
           onClick={event => link(event, page)} aria-current={home === page ? 'location' : undefined}>
-          <Icon size={19} aria-hidden="true"/><span>{destinations[page].label}</span></a></div>;
+          <Icon size={19} aria-hidden="true"/><span>{destinations[page].label}</span>{page === 'candidates' && <PendingBadge active/>}</a></div>;
       })}</nav>
     </aside>
     <main className="shell-main is-standards">
@@ -61,6 +62,7 @@ export default function StandardsShell() {
         {practice ? <div className="std-practice"><strong>실습 사전 · 합성 자료</strong>
           <a href="/?view=dictionary">기존 사전으로 돌아가기</a></div> : <span className="std-shared" data-tip="같은 망의 여러 PC가 이 서버의 사전을 함께 씁니다. 열려 있는 화면에서 10초마다 변경 여부를 확인합니다.">
           <i aria-hidden="true" />함께 쓰는 사전</span>}
+        <AiStatus/>
       </div></header>
       <div id="workspace-content" className="shell-content" tabIndex={-1}>
         <PageHeader title={destinations[section ? home : view].label} description={destinations[view].description}
@@ -79,5 +81,6 @@ export default function StandardsShell() {
       </div>
     </main>
     <TooltipLayer />
+    <ToastLayer />
   </div>;
 }

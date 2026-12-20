@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } fr
 import type { DragEvent as ReactDragEvent, ReactNode } from 'react';
 import { BookA, ClipboardCopy, FileSpreadsheet, FolderOpen, LoaderCircle, RefreshCw } from 'lucide-react';
 import EntryEditor from './EntryEditor';
+import { toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import { readSource } from './governance';
@@ -248,7 +249,7 @@ export function PasteBox({ label, hint, example, value, onChange, placeholder, s
             aria-describedby={`${id}-hint`} onChange={event => onChange(event.target.value)} />}
     <Transfer title="표 파일 읽는 중" value={progress}/>
     <p id={`${id}-hint`} className="std-paste-hint">
-      {!file && <>{mode === 'file' ? '파일 전송이 막힌 PC는 ' : '다른 방법: '}{others(mode)}. </>}
+      {!file && <>{mode === 'file' ? '파일을 올릴 수 없으면 ' : '다른 방법: '}{others(mode)}. </>}
       {hint}</p>
     {error && <p className="std-error" role="alert">{error}</p>}
     {error && !file && mode !== 'paste' && <button className="button-secondary" onClick={() => {setError(''); setMode('paste');}}>Excel에서 복사한 표 붙여넣기</button>}
@@ -338,7 +339,6 @@ export function newWordRows(words: NewWord[]): (string | number)[][] {
 export function NewWords({ words, example, onCopy, onDownload, base }: { base: string | null; words: NewWord[]; example: string; onCopy: () => void; onDownload: () => void }) {
   const [all, setAll] = useState(false);
   const [word, setWord] = useState('');
-  const [receipt, setReceipt] = useState('');
   const shown = all ? words : words.slice(0, 8);
   return <section className="panel std-newwords" aria-label="신규 단어 후보">
     <div className="std-newwords-head">
@@ -359,9 +359,8 @@ export function NewWords({ words, example, onCopy, onDownload, base }: { base: s
         <td><button className="text-button" onClick={() => setWord(word.text)}>단어 추가 요청</button></td>
       </tr>)}</tbody>
     </table></div>
-    {receipt && <p className="gov-success" role="status">{receipt}</p>}
     {word && <EntryEditor kind="words" edit={{mode:'add',base,entry:{name:word,line:1,abbr:''}}}
-      close={() => setWord('')} done={r => {setReceipt(word + ' · 승인 관리에 요청 #' + r.batch + '을 보냈습니다.');setWord('');}}/>}
+      close={() => setWord('')} done={r => {toast(word + ' · 승인 관리에 요청 #' + r.batch + '을 보냈습니다.');setWord('');}}/>}
     {words.length > 8 && <div className="std-more"><button type="button" className="button-secondary" aria-expanded={all} onClick={() => setAll(!all)}>
       {all ? '앞 8개만 보기' : `모두 보기 (${words.length.toLocaleString()})`}</button></div>}
   </section>;
