@@ -31,3 +31,14 @@ it('폴더 항목을 못 읽는 환경에서는 파일 목록만 쓴다', async 
   expect(found.files.map(i => i.file.name)).toEqual(['메모.txt']);
   expect(found.skipped).toEqual(['설치.exe']);
 });
+
+it('폴더 하나가 읽히지 않아도 나머지 폴더와 상대 경로가 있는 파일을 빠뜨리지 않는다',async () => {
+  const missing = {name:'잠김',isFile:false,isDirectory:true,createReader:() => {throw Error('읽기 실패');}};
+  const extra = new File(['x'],'참고.txt');
+  Object.defineProperty(extra,'webkitRelativePath',{value:'추가/하위/참고.txt'});
+  const data = transfer(missing,folder('첫째',file('파일.txt')),folder('둘째',folder('빈 폴더')));
+  const found = await collect({...data,items:[...data.items,{kind:'file',webkitGetAsEntry:() => null,getAsFile:() => extra}]} as unknown as DataTransfer);
+  expect(found.errors[0]).toContain('잠김');
+  expect(found.folders).toEqual(['첫째','둘째','둘째/빈 폴더']);
+  expect(found.files.map(f => f.dir)).toEqual(['첫째','추가/하위']);
+});

@@ -27,7 +27,7 @@ export function PlaceDialog({title, subtitle, places, here, action, pick, close}
     <fieldset className="gov-form" disabled={busy}>
       <label className="wide"><span>대상 폴더</span>
         <select value={target} onChange={event => setTarget(event.target.value)}>
-          {open.map(place => <option key={key(place)} value={key(place)}>{placeText(place)}</option>)}
+          {open.map(place => <option key={key(place)} value={key(place)}>{placeText(place) || '업무자료 (최상위)'}</option>)}
         </select></label>
       <p className="wide">문서 연결과 고정한 근거는 옮겨도 그대로입니다. 끌어다 놓거나 잘라내기·붙여넣기(Ctrl+X, Ctrl+V)로도 옮길 수 있습니다.</p>
       {error && <p className="std-error wide" role="alert">{error}</p>}
@@ -76,6 +76,27 @@ export function DeleteDialog({files, confirm, close}: {files: Source[]; confirm:
     <div className="gov-form">
       <p className="wide std-note is-warn" role="alert">기준 폴더의 원본 파일과 검색 색인이 지워지고 되돌릴 수 없습니다.
         {!!links && ' 맺어 둔 문서 연결 ' + links + '건도 함께 지워집니다.'} 이 파일을 근거로 고정한 용어 표시도 사라집니다.</p>
+      {error && <p className="std-error wide" role="alert">{error}</p>}
+    </div>
+  </Modal>;
+}
+
+export function FolderTrashDialog({folder,count,confirm,close}: {
+  folder:FolderRef; count:number; confirm:()=>Promise<void>; close:()=>void;
+}) {
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  async function run() {
+    setBusy(true);
+    try {await confirm();} catch (e) {setError((e as Error).message);setBusy(false);}
+  }
+  return <Modal open size="sm" title="폴더 삭제" subtitle={placeText(folder)} onClose={() => !busy && close()}
+    footer={<div className="std-dialog-foot"><span className="std-spacer"/>
+      <button className="button-quiet" disabled={busy} onClick={close}>취소</button>
+      <button className="button-primary gov-danger" disabled={busy} onClick={run}><Trash2 size={15}/>휴지통으로 이동</button></div>}>
+    <div className="gov-form">
+      <p className="wide">하위 폴더와 파일 {count}개, 설명을 서버의 업무자료/.휴지통으로 옮깁니다. 모든 팀원의 목록에서 사라집니다.</p>
+      {!!count && <p className="wide std-note is-warn">문서 연결과 고정한 근거는 삭제됩니다. 원본을 다시 가져와도 연결은 복원되지 않습니다.</p>}
       {error && <p className="std-error wide" role="alert">{error}</p>}
     </div>
   </Modal>;

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { FileSpreadsheet, FileText, Folder, FolderPlus, Trash2 } from 'lucide-react';
+import { FileSpreadsheet, FileText, Folder, FolderPlus } from 'lucide-react';
 import { Modal } from '../ui';
-import { removeFolder, saveFolder } from './governance';
+import { saveFolder } from './governance';
 import type { FolderNote, Source } from './governance';
 
 export type MapRow = {path: string; name: string; depth: number; note: string; count: number};
@@ -67,7 +67,7 @@ export function FolderGuide({initial, create, done}: {initial: string; create: (
       </div>)}
     </div>
     <div className="lib-guide-foot">
-      <label className="fi-search lib-area"><span>업무 영역</span><input aria-label="업무 영역" value={domain} maxLength={80} disabled={busy} onChange={e => setDomain(e.target.value)}/></label>
+      <label className="fi-search lib-area"><span>최상위 폴더</span><input aria-label="최상위 폴더" value={domain} maxLength={80} disabled={busy} onChange={e => setDomain(e.target.value)}/></label>
       <button type="button" className="fi-primary" disabled={busy || !domain.trim()} onClick={build}><FolderPlus size={15} aria-hidden="true"/>{busy ? '만드는 중…' : '이 구성으로 폴더 만들기'}</button>
       <button type="button" className="button-secondary lib-btn" disabled={busy} onClick={create}>직접 만들기</button>
     </div>
@@ -77,9 +77,8 @@ export function FolderGuide({initial, create, done}: {initial: string; create: (
 
 export type FolderEdit = {domain: string; path: string; note: string; count: number; create?: boolean};
 
-export function FolderEditor({edit, close, done}: {edit: FolderEdit; close: () => void; done: (domain: string, path: string, message: string, removed?: boolean) => void}) {
+export function FolderEditor({edit, close, done}: {edit: FolderEdit; close: () => void; done: (domain: string, path: string, message: string) => void}) {
   const area = !edit.domain;
-  const [confirm,setConfirm] = useState(false);
   const [name, setName] = useState('');
   const [note, setNote] = useState(edit.create ? '' : edit.note);
   const [busy, setBusy] = useState(false);
@@ -87,34 +86,27 @@ export function FolderEditor({edit, close, done}: {edit: FolderEdit; close: () =
   const domain = area ? name.trim() : edit.domain;
   const target = edit.create && !area ? [edit.path, name.trim()].filter(Boolean).join('/') : edit.path;
   const where = [edit.domain, edit.path].filter(Boolean).join(' / ');
-  async function run(action: 'save' | 'remove') {
+  async function run() {
     setBusy(true); setError('');
     try {
-      if (action === 'save') {
-        const saved = await saveFolder(domain, target, note);
-        done(saved.domain, saved.path, (saved.path || saved.domain) + (edit.create ? ' 폴더를 만들었습니다.' : ' 설명을 저장했습니다.'));
-      } else {
-        await removeFolder(edit.domain, edit.path);
-        done(edit.domain, edit.path, (edit.path || edit.domain) + ' 폴더를 지웠습니다.', true);
-      }
+      const saved = await saveFolder(domain, target, edit.create && !note.trim() ? null : note);
+      done(saved.domain, saved.path, (saved.path || saved.domain) + (edit.create ? ' 폴더를 만들었습니다.' : ' 설명을 저장했습니다.'));
     } catch (e) {setError((e as Error).message);}
     finally {setBusy(false);}
   }
-  const title = edit.create ? (area ? '새 업무 영역' : '새 폴더') : edit.path ? '폴더 설명' : '업무 영역 설명';
+  const title = edit.create ? '새 폴더' : '폴더 설명';
   return <Modal open size="sm" submitOnEnter title={title} subtitle={edit.create ? (area ? '기준 폴더의 업무자료 아래에 만듭니다.' : '위치: ' + where) : where}
     onClose={() => !busy && close()}
     footer={<div className="std-dialog-foot">
-      {!edit.create && !edit.count && <button className="button-quiet" disabled={busy} onClick={() => confirm ? run('remove') : setConfirm(true)}><Trash2 size={15}/>{confirm ? '삭제 확인' : '빈 폴더 지우기'}</button>}
       <span className="std-spacer"/>
       <button className="button-quiet" disabled={busy} onClick={close}>닫기</button>
-      <button className="button-primary" disabled={busy || !domain || (edit.create && !name.trim())} onClick={() => run('save')}>{edit.create ? '만들기' : '저장'}</button></div>}>
+      <button className="button-primary" disabled={busy || !domain || (edit.create && !name.trim())} onClick={run}>{edit.create ? '만들기' : '저장'}</button></div>}>
     <fieldset className="gov-form" disabled={busy}>
-      {confirm && <p className="wide std-note is-warn" role="alert">‘{where}’ 폴더와 설명이 지워집니다. 유지하려면 닫기를 누르세요.</p>}
-      {edit.create && <label className="wide"><span>{area ? '업무 영역 이름' : '폴더 이름'}</span><input required value={name} maxLength={area ? 80 : 100}
+      {edit.create && <label className="wide"><span>폴더 이름</span><input required value={name} maxLength={area ? 80 : 100}
         placeholder={area ? '예: 설비관리' : '예: 정의서'} onChange={e => setName(e.target.value)}/></label>}
       <label className="wide">설명 · 이 폴더에 넣을 자료와 그 성격<textarea rows={3} value={note} maxLength={300}
         placeholder="예: 담당자 구두 설명. 확정 전이라 정의서와 다르면 확인" onChange={e => setNote(e.target.value)}/></label>
-      <p className="wide">폴더 안의 .설명.txt에 저장합니다. AI가 이 폴더의 글을 근거로 받을 때 경로와 이 설명을 함께 받습니다.{!edit.create && !!edit.count && ' 파일이 든 폴더는 지울 수 없습니다.'}</p>
+      <p className="wide">폴더 안의 .설명.txt에 저장합니다. AI가 이 폴더의 글을 근거로 받을 때 경로와 이 설명을 함께 받습니다.</p>
       {error && <p className="std-error wide" role="alert">{error}</p>}
     </fieldset>
   </Modal>;

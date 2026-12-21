@@ -45,10 +45,10 @@ export type Hit = { id: number; source: number; title: string; location: string;
 type Registration = { id: number; duplicate: boolean; size: number; empty: number; error?: string };
 export type FolderNote = { domain: string; path: string; note: string };
 export const sources = () => send<{sources: Source[]; folders: FolderNote[]; root?: string; root_setting?: string; connected: boolean}>('/api/standards/sources');
-export const saveFolder = (domain: string, path: string, note: string) =>
+export const trashFolder = (domain: string, path: string, sources: number[]) =>
+  send<{removed: number; trash: string}>('/api/standards/folders/trash', json('POST', {domain, path, sources}));
+export const saveFolder = (domain: string, path: string, note: string | null) =>
   send<FolderNote>('/api/standards/folders', json('POST', {domain, path, note}));
-export const removeFolder = (domain: string, path: string) =>
-  send<{removed: number}>('/api/standards/folders?' + new URLSearchParams({domain, path}), {method: 'DELETE'});
 export const note = (domain: string, title: string, text: string, folder = '') => send<Registration>('/api/standards/sources/note', json('POST', {domain, title, text, folder}));
 export async function upload(domain: string, file: File, folder = '', report?: Report) {
   const url = '/api/standards/sources/file?' + new URLSearchParams({ domain, folder, filename: file.name });

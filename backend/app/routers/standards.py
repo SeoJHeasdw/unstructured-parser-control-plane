@@ -568,7 +568,13 @@ class Advice(BaseModel):
 class FolderNote(BaseModel):
     domain: str = Body(..., min_length=1, max_length=80)
     path: str = Body("", max_length=500)
-    note: str = Body("", max_length=300)
+    note: str | None = Body("", max_length=300)
+
+
+class FolderTrash(BaseModel):
+    domain: str = Body(..., min_length=1, max_length=80)
+    path: str = Body("", max_length=500)
+    sources: list[PositiveInt]
 
 
 class SourceMove(BaseModel):
@@ -620,6 +626,11 @@ def save_folder(request: Request, body: FolderNote):
 @router.delete("/folders")
 def remove_folder(request: Request, domain: str = Query(..., min_length=1, max_length=80), path: str = Query("", max_length=500)):
     return library.remove_folder(_store(request), domain, path)
+
+
+@router.post("/folders/trash")
+def trash_folder(request: Request, body: FolderTrash):
+    return library.trash_folder(_store(request), body.domain, body.path, body.sources)
 
 
 @router.post("/folders/move")

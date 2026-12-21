@@ -463,6 +463,7 @@ frontend/src/standards/dropFiles.ts
 frontend/src/standards/explorer.css
 frontend/src/standards/formats.ts
 frontend/src/standards/governance.ts
+frontend/src/standards/libraryUpload.ts
 frontend/src/standards/main.tsx
 frontend/src/standards/reader.css
 frontend/src/standards/recommendation.css

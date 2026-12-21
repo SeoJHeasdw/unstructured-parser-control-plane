@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import threading
+from uuid import uuid4
 from contextlib import nullcontext
 
 from fastapi import HTTPException
@@ -37,7 +38,7 @@ def _visible(name: str) -> bool:
 def area(domain: str) -> str:
     name = directory(domain)
     if not name or "/" in name:
-        raise HTTPException(422, "업무 영역은 폴더 이름 하나로 적어 주세요.")
+        raise HTTPException(422, "최상위 폴더 이름을 확인해 주세요.")
     return name
 
 
@@ -222,8 +223,8 @@ def save(store, domain: str, folder: str, title: str, data: bytes) -> dict:
         raise HTTPException(422, "PDF, Excel, CSV, TSV, TXT, MD와 원본 보관용 Word·PowerPoint·한글·이미지만 올릴 수 있습니다.")
     parts, error = _read(title, data)
     _, size, empty = _snippets(parts)
-    target, duplicate = _unique(place(store, domain, folder), title, data)
     with _syncing:
+        target, duplicate = _unique(place(store, domain, folder), title, data)
         if not duplicate:
             _write(target, data)
         rel = target.relative_to(store.library).as_posix()
@@ -259,15 +260,73 @@ def folders(store) -> list[dict]:
     return out
 
 
-def save_folder(store, domain: str, path: str, note: str) -> dict:
+def save_folder(store, domain: str, path: str, note: str | None) -> dict:
     target = place(store, domain, path)
-    target.mkdir(parents=True, exist_ok=True)
-    note = " ".join(note.split())
-    if note:
-        (target / NOTE).write_text(note + "\n", encoding="utf-8")
-    else:
-        (target / NOTE).unlink(missing_ok=True)
+    with _syncing:
+        target.mkdir(parents=True, exist_ok=True)
+        if note is None:
+            note = _note(target)
+        else:
+            note = " ".join(note.split())
+            if note:
+                (target / NOTE).write_text(note + "\n", encoding="utf-8")
+            else:
+                (target / NOTE).unlink(missing_ok=True)
     return {"domain": area(domain), "path": directory(path), "note": note}
+
+
+def trash_folder(store, domain: str, path: str, sources: list[int]) -> dict:
+    target = place(store, domain, path)
+    rel = target.relative_to(store.library)
+    trash = store.library / ".휴지통"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:10]
+    dest = trash / stamp / rel
+    with _syncing:
+        if not target.is_dir():
+            raise HTTPException(404, "폴더가 없습니다.")
+        base = store.library.resolve()
+        if target.resolve() != base / rel or trash.resolve() != base / trash.name:
+            raise HTTPException(409, "연결된 폴더는 휴지통으로 옮길 수 없습니다.")
+        prefix = rel.as_posix() + "/"
+        with store.session() as db:
+            rows = db.execute("SELECT f.source,f.path,f.bytes,f.mtime,s.digest FROM source_files f "
+                              "JOIN sources s ON s.id=f.source WHERE substr(f.path,1,?)=?",
+                              (len(prefix), prefix)).fetchall()
+        known = {r["path"]: (r["bytes"], r["mtime"]) for r in rows}
+        changed = HTTPException(409, "폴더 내용이 바뀌었거나 목록에 없는 파일이 있습니다. 새로고침 후 확인해 주세요.")
+        if sorted(sources) != sorted(r["source"] for r in rows):
+            raise changed
+
+        def unreadable(exc):
+            raise changed from exc
+
+        try:
+            for root, dirs, files in os.walk(target, onerror=unreadable):
+                for name in dirs + files:
+                    item = Path(root) / name
+                    if item.is_symlink() or getattr(item, "is_junction", lambda: False)():
+                        raise changed
+                for name in files:
+                    if name in DISPOSABLE:
+                        continue
+                    item = Path(root) / name
+                    stat = item.stat()
+                    if known.pop(item.relative_to(store.library).as_posix(), None) != (stat.st_size, stat.st_mtime):
+                        raise changed
+            if known:
+                raise changed
+            dest.parent.mkdir(parents=True)
+            target.rename(dest)
+        except OSError as exc:
+            raise HTTPException(409, "폴더를 휴지통으로 옮기지 못했습니다. 열려 있는 파일을 확인해 주세요.") from exc
+        try:
+            with store.session(write=True) as db:
+                db.executemany("DELETE FROM term_evidence WHERE digest=?", ((r["digest"],) for r in rows))
+                _forget(db, sources)
+        except Exception:
+            dest.rename(target)
+            raise
+    return {"removed": len(sources), "trash": dest.relative_to(store.library).as_posix()}
 
 
 def remove_folder(store, domain: str, path: str) -> dict:
@@ -362,24 +421,22 @@ def copy_file(store, source: int, domain: str, folder: str) -> dict:
 
 def move_folder(store, domain: str, path: str, to_domain: str, to_path: str) -> dict:
     """폴더(또는 업무 영역)를 새 경로로 옮기거나 이름을 바꾼다. 안의 파일은 자료 번호를 유지한다."""
-    old, target = place(store, domain, path), place(store, to_domain, to_path)
-    if not directory(path) and directory(to_path):
-        raise HTTPException(422, "업무 영역은 폴더 안으로 옮길 수 없습니다. 이름만 바꿀 수 있습니다.")
-    if not old.is_dir():
-        raise HTTPException(404, "폴더가 없습니다.")
-    if target == old:
-        return {"domain": area(to_domain), "path": directory(to_path), "moved": False}
-    if old in target.parents:
-        raise HTTPException(422, "폴더를 자기 아래로 옮길 수 없습니다.")
-    if not target.parent.is_dir():
-        raise HTTPException(404, "옮길 위치의 폴더가 없습니다.")
-    if target.exists():
-        raise HTTPException(409, "그 위치에 같은 이름의 폴더가 이미 있습니다.")
-    depth = len(target.relative_to(store.library).parts) - len(old.relative_to(store.library).parts)
-    deepest = max((len(Path(root).relative_to(old).parts) for root, _, _ in os.walk(old)), default=0)
-    if len(old.relative_to(store.library).parts) + deepest + depth > MAX_DEPTH:
-        raise HTTPException(422, "폴더가 너무 깊어집니다. 12단계까지 가능합니다.")
     with _syncing:
+        old, target = place(store, domain, path), place(store, to_domain, to_path)
+        if not old.is_dir():
+            raise HTTPException(404, "폴더가 없습니다.")
+        if target == old:
+            return {"domain": area(to_domain), "path": directory(to_path), "moved": False}
+        if old in target.parents:
+            raise HTTPException(422, "폴더를 자기 아래로 옮길 수 없습니다.")
+        if not target.parent.is_dir():
+            raise HTTPException(404, "옮길 위치의 폴더가 없습니다.")
+        if target.exists():
+            raise HTTPException(409, "그 위치에 같은 이름의 폴더가 이미 있습니다.")
+        depth = len(target.relative_to(store.library).parts) - len(old.relative_to(store.library).parts)
+        deepest = max((len(Path(root).relative_to(old).parts) for root, _, _ in os.walk(old)), default=0)
+        if len(old.relative_to(store.library).parts) + deepest + depth > MAX_DEPTH:
+            raise HTTPException(422, "폴더가 너무 깊어집니다. 12단계까지 가능합니다.")
         _relocate(store, old, target)
     return {"domain": area(to_domain), "path": directory(to_path), "moved": True}
 

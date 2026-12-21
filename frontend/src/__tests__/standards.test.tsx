@@ -561,7 +561,7 @@ describe('데이터 표준 문서 대조와 이름 변환', () => {
     render(<StandardsShell/>);
     await user.click(screen.getByRole('button',{name:'파일 올리기'}));
     const dialog = within(screen.getByRole('dialog'));
-    await user.type(dialog.getByLabelText('업무 영역'),'설비');
+    await user.type(dialog.getByLabelText('저장할 폴더'),'설비');
     await user.click(dialog.getByText('폴더째 올리기'));
     const file = new File(['EQNO'],'원천.txt');
     Object.defineProperty(file,'webkitRelativePath',{value:'자료/인터뷰/원천.txt'});
@@ -876,11 +876,11 @@ it('폴더가 다른 미연결 문서를 먼저 비교하고 화면에서 선택
   }));
   render(<StandardsShell/>);
   const click = async (name:string) => user.click(await screen.findByRole('button',{name}));
-  await user.click(await screen.findByLabelText('인수인계.txt 비교 선택'));
+  await user.click(await screen.findByLabelText('인수인계.txt 선택'));
   expect(screen.getByRole('button',{name:'나란히 보기'})).toHaveProperty('disabled',true);
   await click('폴더 모두 펼치기');
-  await user.click(screen.getByLabelText('트리에서 점검.md 비교 선택'));
-  expect(screen.getByLabelText('제외.txt 비교 선택')).toHaveProperty('disabled',true);
+  await user.click(screen.getByLabelText('트리에서 점검.md 선택'));
+  expect(screen.getByLabelText('제외.txt 선택')).toHaveProperty('disabled',false);
   await click('나란히 보기');
   expect((await screen.findByLabelText('비교')).textContent).toContain('점검.md의 내용');
   const left = within(screen.getByLabelText('기준'));
@@ -890,8 +890,8 @@ it('폴더가 다른 미연결 문서를 먼저 비교하고 화면에서 선택
   expect(screen.getByLabelText('비교').textContent).toContain('점검.md의 내용');
   await click('비교 자료 변경');
   await click('제외.txt 나란히 보기');
-  expect(screen.getByLabelText('제외.txt 비교 선택')).toHaveProperty('checked',true);
-  expect(screen.getByLabelText('트리에서 점검.md 비교 선택')).toHaveProperty('checked',false);
+  expect(screen.getByLabelText('제외.txt 선택')).toHaveProperty('checked',true);
+  expect(screen.getByLabelText('트리에서 점검.md 선택')).toHaveProperty('checked',false);
   expect((await screen.findByLabelText('비교')).textContent).toContain('제외.txt의 내용');
   expect(within(screen.getByLabelText('기준')).getByLabelText('문서 안에서 찾기')).toHaveProperty('value','인수');
   await click('비교 닫기');
@@ -911,7 +911,7 @@ it('폴더가 다른 미연결 문서를 먼저 비교하고 화면에서 선택
   expect(writes).toEqual([{target:2,enabled:true},{target:2,enabled:true},{target:2,enabled:false}]);
   await user.keyboard('{Escape}');
   await click('선택 해제');
-  expect(screen.getByLabelText('인수인계.txt 비교 선택')).toHaveProperty('checked',false);
+  expect(screen.getByLabelText('인수인계.txt 선택')).toHaveProperty('checked',false);
   window.history.replaceState(null,'','/');
 });
 
@@ -926,7 +926,7 @@ it('업무 영역이 다른 원본은 나란히 읽되 연결 저장을 제안�
   }));
   render(<Reader target={{source:1}} compareWith={{source:2}} close={vi.fn()}/>);
   expect((await screen.findByLabelText('비교')).textContent).toContain('인사');
-  expect(screen.getByText(/다른 업무 영역의 문서와는 비교만/)).toBeTruthy();
+  expect(screen.getByText(/다른 최상위 폴더의 문서와는 비교만/)).toBeTruthy();
   expect(screen.queryByRole('button',{name:'두 문서 연결'})).toBeNull();
 });
 

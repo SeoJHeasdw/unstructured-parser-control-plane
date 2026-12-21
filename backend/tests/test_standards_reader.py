@@ -159,7 +159,7 @@ def test_copies_get_their_own_id_and_folders_move_or_rename_with_every_file_insi
     (library / "설비관리" / "기존").mkdir()
     assert client.post(move, json={"domain": "설비관리", "path": "코드", "to_domain": "설비관리", "to_path": "기존"}).status_code == 409
     assert client.post(move, json={"domain": "설비관리", "path": "코드", "to_domain": "설비관리", "to_path": "없음/하위"}).status_code == 404
-    assert client.post(move, json={"domain": "설비관리", "path": "", "to_domain": "설비", "to_path": "아래"}).status_code == 422
+    assert client.post(move, json={"domain": "설비관리", "path": "", "to_domain": "설비", "to_path": "아래"}).status_code == 404
     assert client.post(move, json={"domain": "설비관리", "path": "", "to_domain": "설비", "to_path": ""}).json()["moved"]
     listed = {s["id"]: s for s in client.get(ROOT).json()["sources"]}
     assert (listed[sheet]["domain"], listed[sheet]["folder"]) == ("설비", "코드/원천/정의서")
@@ -250,3 +250,34 @@ def test_original_view_draws_workbooks_and_marks_pdf_pages(client):
     inline = client.get(f"{ROOT}/{key}/original", params={"inline": True})
     assert inline.headers["content-type"] == "application/pdf" and inline.headers["content-disposition"].startswith("inline")
     assert inline.content == pdf
+
+
+def test_top_folder_can_be_nested_promoted_and_trashed_only_after_confirming_its_files(client, tmp_path):
+    sheet = upload(client, "4_원천컬럼.xlsx", "정의서")
+    note = upload(client, "5_업무메모.txt", "")
+    client.post(f"{ROOT}/{sheet}/links", json={"target": note, "enabled": True}).raise_for_status()
+    folders = "/api/standards/folders"
+    client.post(folders, json={"domain": "보관", "note": "기존 설명"}).raise_for_status()
+    assert client.post(folders, json={"domain": "보관", "note": None}).json()["note"] == "기존 설명"
+    origin = {"domain": "설비관리", "path": ""}
+    client.post(folders + "/move", json={**origin, "to_domain": "보관", "to_path": "설비관리"}).raise_for_status()
+    rows = {s["id"]: s for s in client.get(ROOT).json()["sources"]}
+    assert (rows[sheet]["domain"], rows[sheet]["folder"], rows[note]["links"]) == ("보관", "설비관리/정의서", 1)
+    client.post(folders + "/move", json={"domain": "보관", "path": "설비관리", "to_domain": "설비관리", "to_path": ""}).raise_for_status()
+    trash = folders + "/trash"
+    assert client.post(trash, json={**origin, "sources": [sheet]}).status_code == 409
+    disk = LIBRARY(tmp_path) / "설비관리"
+    assert disk.is_dir()
+    change = disk / "추가.txt"
+    change.write_text("새 자료", encoding="utf-8")
+    confirmed = {**origin, "sources": [sheet, note]}
+    assert client.post(trash, json=confirmed).status_code == 409
+    assert change.is_file()
+    more = next(s["id"] for s in client.get(ROOT).json()["sources"] if s["title"] == change.name)
+    confirmed["sources"].append(more)
+    response = client.post(trash, json=confirmed)
+    assert response.is_success, response.text
+    assert not disk.exists()
+    assert (LIBRARY(tmp_path) / response.json()["trash"] / "정의서" / "4_원천컬럼.xlsx").read_bytes() == SAMPLE["4_원천컬럼.xlsx"].read_bytes()
+    assert client.get(ROOT).json()["sources"] == []
+    assert [f["domain"] for f in client.get(ROOT).json()["folders"]] == ["보관"]

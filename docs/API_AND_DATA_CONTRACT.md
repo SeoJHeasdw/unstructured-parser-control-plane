@@ -58,7 +58,8 @@
 | `POST /api/standards/relations/evidence` | 용어 행과 지문, 자료의 인용 위치와 문장을 확인하고 직접 연결·해제 | `200` enabled | `409` 사전·문서 변경 또는 인용 불일치 |
 | `GET /api/standards/sources`, `POST /api/standards/sources/file`, `POST /api/standards/sources/note`, `GET /api/standards/evidence` | 기준 폴더를 다시 읽은 자료 목록(`sources`)·폴더와 설명(`folders`)·업무자료 경로(`root`)·모델 연결 여부, 파일·메모를 기준 폴더에 저장, 업무 영역 검색 | `200` | `415` 본문 형식, `422` 자료 오류 |
 | `POST /api/standards/folders`, `DELETE /api/standards/folders?domain=&path=` (2026-12-15) | 기준 폴더에 폴더 만들기·설명 저장(`{domain, path, note}`, 있으면 설명만 바꿈), 파일이 없는 폴더 지우기(하위 폴더 포함) | `200` `{domain, path, note}` / `{removed}` | `404` 없는 폴더, `409` 파일이 든 폴더, `422` 경로 형식 |
-| `POST /api/standards/sources/{id}/move`, `POST …/copy`, `DELETE /api/standards/sources/{id}`, `POST /api/standards/folders/move` (2026-12-15) | 자료 파일을 다른 폴더·영역으로 옮기기(`{domain, folder}` → `{id, path, moved}`, 이미 그 폴더면 `moved: false`)·복사하기(같은 본문을 새 자료 번호로, → `{id, path}`)·지우기(`{removed}`), 폴더·업무 영역을 새 경로로 옮기거나 이름 바꾸기(`{domain, path, to_domain, to_path}` → `{domain, path, moved}`) | `200` | `404` 없는 자료·파일·폴더·대상 위치, `409` 대상에 같은 이름의 파일·폴더이거나 다른 프로그램이 쓰는 중, `422` 영역 이름 오류·기준 폴더 밖·폴더를 자기 아래로·영역을 폴더 안으로·12단계 초과 |
+| `POST /api/standards/folders/trash` | 확인한 폴더와 하위 자료를 휴지통으로 이동 | `200` `{removed, trash}` | `404` 없는 폴더, `409` 내용 불일치·이동 불가, `422` 잘못된 경로 |
+| `POST /api/standards/sources/{id}/move`, `POST …/copy`, `DELETE /api/standards/sources/{id}`, `POST /api/standards/folders/move` (2026-12-15) | 자료 파일을 다른 폴더·영역으로 옮기기(`{domain, folder}` → `{id, path, moved}`, 이미 그 폴더면 `moved: false`)·복사하기(같은 본문을 새 자료 번호로, → `{id, path}`)·지우기(`{removed}`), 폴더·업무 영역을 새 경로로 옮기거나 이름 바꾸기(`{domain, path, to_domain, to_path}` → `{domain, path, moved}`) | `200` | `404` 없는 자료·파일·폴더·대상 위치, `409` 대상에 같은 이름의 파일·폴더이거나 다른 프로그램이 쓰는 중, `422` 영역 이름 오류·기준 폴더 밖·폴더를 자기 아래로·12단계 초과 |
 | `GET /api/standards/batches/{batch}/pending` | 묶음 전체 AI 검토 대상 | `200` 대기 중인 항목의 ID와 이름 | `422` 번호 형식 오류 |
 | `GET /api/standards/updates`, `GET /api/standards/designs` | 자료·신청·사전의 변경 번호, 공유 작업표 목록과 판 번호 | `200` | 없음 |
 | `POST /api/standards/dictionary/words/check` | 단어 한 건은 original_line을 제외한 승인본과 대조한다. 셀 수정은 base와 edits를 받아 여러 행을 적용했을 때의 중복을 함께 확인한다. | `200` conflict | `422` 행 형식 |
@@ -916,9 +917,10 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 ### 폴더와 자료 지도 (2026-12-15)
 
-- 폴더는 기준 폴더의 실제 폴더다. 맨 위가 업무 영역이다. `POST folders`는 폴더를 만들고(있으면 그대로) 설명(`note`, 300자, 줄바꿈은 공백 하나)을 그 폴더의 `.설명.txt`에 쓴다. 빈 설명이면 `.설명.txt`를 지운다. 업무 영역 자체의 설명은 `path: ''`다.
+- 폴더는 기준 폴더의 실제 폴더다. 맨 위가 업무 영역이다. `POST folders`는 폴더를 만들고(있으면 그대로) 설명(`note`, 300자, 줄바꿈은 공백 하나)을 그 폴더의 `.설명.txt`에 쓴다. 빈 설명이나 생략은 `.설명.txt`를 지운다. 업로드 중 폴더만 확보할 때는 `note: null`로 기존 설명을 보존한다. 업무 영역 자체의 설명은 `path: ''`다.
 - `DELETE folders`는 그 아래에 `.설명.txt`·`.DS_Store`·`Thumbs.db`·`desktop.ini` 말고 다른 파일이 하나라도 있으면 409이고, 없으면 폴더째 지운다.
-- `POST sources/{id}/move`는 디스크에서 파일을 옮기고 같은 자료 번호의 경로·폴더·영역·`digest`(경로가 든 해시)를 바꾼다. 문서 연결(`source_links`)은 번호로 이어져 유지되고, 고정한 근거(`term_evidence`)는 `digest`를 새 값으로 옮긴다. 색인 갱신이 실패하면 파일을 원래 자리로 되돌린다. 대상 폴더는 있어야 하고(만들지 않는다) 같은 이름이 있으면 덮어쓰지 않고 409다. `DELETE sources/{id}`는 파일, 그 자료의 색인·문서 연결·고정한 근거를 함께 지우며 되돌릴 수 없다. 복사(`copy`)는 대상 폴더에 같은 이름이 있으면 `이름 (2).확장자`로 쓰고 새 자료 번호로 색인한다(내용이 같아도 새로 만든다). `POST folders/move`는 폴더를 디스크에서 옮긴 뒤 그 아래 모든 자료의 경로·영역·`digest`를 같은 방식으로 맞추고 자료 번호·문서 연결을 유지한다(`to_path`가 같은 부모의 다른 이름이면 이름 바꾸기, 업무 영역은 `path`가 비고 `to_path`도 비어야 한다). 폴더 지우기는 계속 빈 폴더만 된다.
+- `POST sources/{id}/move`는 디스크에서 파일을 옮기고 같은 자료 번호의 경로·폴더·영역·`digest`(경로가 든 해시)를 바꾼다. 문서 연결(`source_links`)은 번호로 이어져 유지되고, 고정한 근거(`term_evidence`)는 `digest`를 새 값으로 옮긴다. 색인 갱신이 실패하면 파일을 원래 자리로 되돌린다. 대상 폴더는 있어야 하고(만들지 않는다) 같은 이름이 있으면 덮어쓰지 않고 409다. `DELETE sources/{id}`는 파일, 그 자료의 색인·문서 연결·고정한 근거를 함께 지우며 되돌릴 수 없다. 복사(`copy`)는 대상 폴더에 같은 이름이 있으면 `이름 (2).확장자`로 쓰고 새 자료 번호로 색인한다(내용이 같아도 새로 만든다). `POST folders/move`는 폴더를 디스크에서 옮긴 뒤 그 아래 모든 자료의 경로·영역·`digest`를 같은 방식으로 맞추고 자료 번호·문서 연결을 유지한다(`to_path`가 같은 부모의 다른 이름이면 이름 바꾸기, 최상위에서 옮기면 `path`가 비고 최상위로 옮기면 `to_path`가 빈다).
+- 화면에서 폴더 삭제를 확인하면 `POST folders/trash`로 `{domain, path, sources}`를 보낸다. 하위 전체 자료 번호 목록과 색인, 디스크의 경로·크기·수정 시각을 대조한다. 미등록 파일이나 링크가 있으면 중단한다. 설명·운영체제 표식은 함께 옮긴다. `removed`는 파일 자료 수, `trash`는 업무자료 기준 `.휴지통/<시각-식별자>/<원래 경로>`다. 색인·문서 연결·고정 근거를 지우며 DB 처리 실패 시 원본을 되돌린다. 휴지통은 동기화 대상에서 빠진다.
 - 모델에 보내는 근거(`질문`·`advice`·`definition`)에는 구간마다 `자료`(폴더/파일 이름)와, 설명이 있으면 `폴더 설명`(영역부터 그 폴더까지 `이름: 설명`을 ` > `로 이은 것, 400자)이 붙는다. 문서 분석은 문서 하나의 `자료`·`폴더 설명`을 한 번만, 연결 추천은 기준 문서(`기준 자료`)와 비교 문서마다 붙인다. 질문에는 영역의 `자료 지도`(폴더마다 `경로 · n건 · 설명`, 40줄)도 함께 간다. 지시문은 정의서와 인터뷰처럼 성격이 다른 자료를 구분해 판단하라고 한다.
 
 ### AI 보조 (2026-12-15)

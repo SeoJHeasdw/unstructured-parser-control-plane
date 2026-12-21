@@ -189,8 +189,8 @@ it('빈 자료실에는 예시 폴더 구성을 보여 주고, 누르면 그 구
   const guide = within(await screen.findByRole('region',{name:'폴더 구성 예시'}));
   expect(guide.getByText('설비관리 / 인터뷰')).toBeTruthy();
   expect(guide.getByText(/5_업무메모\.txt/)).toBeTruthy();
-  await u.clear(guide.getByLabelText('업무 영역'));
-  await u.type(guide.getByLabelText('업무 영역'),'품질');
+  await u.clear(guide.getByLabelText('최상위 폴더'));
+  await u.type(guide.getByLabelText('최상위 폴더'),'품질');
   await u.click(guide.getByRole('button',{name:'이 구성으로 폴더 만들기'}));
   expect(await screen.findByText(/폴더 5개를 만들었습니다/)).toBeTruthy();
   expect(saved.map(f => f.domain + ':' + f.path)).toEqual(['품질:','품질:설계','품질:설계/원천','품질:정의서','품질:인터뷰','품질:코드']);
@@ -375,7 +375,7 @@ it('폴더는 이름을 바꾸고, 다른 폴더 위로 끌어 옮긴다', async
   expect(await screen.findByText('폴더를 자기 아래로 옮길 수 없습니다.')).toBeTruthy();
 });
 
-it('폴더째 끌어다 놓으면 하위 폴더 구조를 만들고, 맨 위에 놓으면 새 업무 영역이 된다', async () => {
+it('폴더째 끌어다 놓으면 하위 폴더 구조를 만들고, 맨 위에 놓으면 각각 최상위 폴더가 된다', async () => {
   const calls: string[] = [];
   vi.stubGlobal('fetch',vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/sources')) return json({sources:[source,{...source,id:8,domain:'품질',title:'a.xlsx',folder:''}],folders:[],root:'/표준/업무자료',connected:true});
@@ -391,9 +391,9 @@ it('폴더째 끌어다 놓으면 하위 폴더 구조를 만들고, 맨 위에 
   };
   const dropped = (...entries: object[]) => ({types:['Files'],files:[],items:entries.map(entry => ({kind:'file',webkitGetAsEntry:() => entry}))});
   const tree = () => folder('신규', file('설치.exe'), file('현장.jpg'), folder('안쪽', file('정의.pdf'), folder('빈폴더')));
-  fireEvent.drop(await screen.findByRole('region',{name:'업무 자료 폴더'}),{dataTransfer:dropped(tree())});
+  fireEvent.drop(await screen.findByRole('region',{name:'업무 자료 폴더'}),{dataTransfer:dropped(tree(),folder('추가',file('별도.txt')))});
   expect(await screen.findByText(/올릴 수 없는 형식 1개 제외\(exe 1\)/)).toBeTruthy();
-  expect(calls).toEqual(['folder 신규|','folder 신규|안쪽','folder 신규|안쪽/빈폴더','file 신규||현장.jpg','file 신규|안쪽|정의.pdf']);
+  expect(calls).toEqual(['folder 신규|','folder 신규|안쪽','folder 신규|안쪽/빈폴더','folder 추가|','file 신규||현장.jpg','file 신규|안쪽|정의.pdf','file 추가||별도.txt']);
 });
 
 it('사진은 바로 보여 주고 Word 같은 원본 보관 파일은 내려받기를 안내한다', async () => {
@@ -414,7 +414,7 @@ it('사진은 바로 보여 주고 Word 같은 원본 보관 파일은 내려받
   expect(screen.getAllByText(/원본만 보관한 자료입니다/).length).toBeGreaterThan(0);
 });
 
-it('폴더는 탐색기처럼 들어가고, 새 폴더와 설명을 만들며, 파일이 없는 폴더만 지운다', async () => {
+it('폴더는 탐색기처럼 들어가고, 새 폴더와 설명을 만들며, 휴지통 이동을 확인한다', async () => {
   const u = userEvent.setup();
   let folders = [{domain:'판매',path:'',note:'온라인 주문과 회원'},{domain:'판매',path:'원천',note:'원천 테이블 목록'}];
   const calls: string[] = [];
@@ -426,8 +426,8 @@ it('폴더는 탐색기처럼 들어가고, 새 폴더와 설명을 만들며, �
       folders = [...folders.filter(f => f.path !== body.path), body];
       return json(body);
     }
-    if (url.includes('/folders?') && init?.method === 'DELETE') {
-      calls.push('remove ' + new URLSearchParams(url.split('?')[1]).get('path'));
+    if (url.endsWith('/folders/trash') && init?.method === 'POST') {
+      calls.push('remove ' + JSON.parse(String(init.body)).path);
       folders = folders.filter(f => f.path !== '정의서');
       return json({removed:1});
     }
@@ -457,11 +457,12 @@ it('폴더는 탐색기처럼 들어가고, 새 폴더와 설명을 만들며, �
   await u.click(filled.getAllByRole('button',{name:'닫기'})[0]);
   await u.click(screen.getByRole('button',{name:'판매'}));
   await open(u,'정의서');
-  await u.click(screen.getByRole('button',{name:'설명 고치기'}));
-  await u.click(within(await screen.findByRole('dialog',{name:'폴더 설명'})).getByRole('button',{name:/빈 폴더 지우기/}));
-  expect(screen.getByRole('alert').textContent).toContain('폴더와 설명');
-  await u.click(screen.getByRole('button',{name:'삭제 확인'}));
-  expect(await screen.findByText('정의서 폴더를 지웠습니다.')).toBeTruthy();
+  await u.click(screen.getByRole('button',{name:'현재 폴더 삭제'}));
+  const trash = within(await screen.findByRole('dialog',{name:'폴더 삭제'}));
+  expect(trash.getByText(/파일 0개/)).toBeTruthy();
+  expect(calls).toHaveLength(1);
+  await u.click(trash.getByRole('button',{name:'휴지통으로 이동'}));
+  expect(await screen.findByText('정의서 폴더를 휴지통으로 옮겼습니다.',{exact:false})).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole('button',{name:'폴더 정의서'})).toBeNull());
   expect(screen.getByRole('button',{name:'폴더 원천'})).toBeTruthy();
   expect(calls).toEqual(['save 정의서 · 확정된 업무 정의서','remove 정의서']);
@@ -712,4 +713,86 @@ it('사전 중복 필터는 저장값과 다른 후보까지 비교하고 다시
   await user.click(button);
   expect(screen.getByText('C3')).toBeTruthy();
   expect(button.getAttribute('aria-pressed')).toBe('false');
+});
+
+it('파일 세 개를 체크하면 행 메뉴와 트리에서 시작한 드래그 모두 같은 세 파일을 옮긴다', async () => {
+  const u = userEvent.setup();
+  const calls: number[] = [];
+  const files = [source,{...memo,folder:'원천'},{...memo,id:11,title:'기록.md',folder:'원천'}];
+  vi.stubGlobal('fetch',vi.fn(async (url:string) => {
+    if (url.endsWith('/sources')) return json({sources:files,folders:[{domain:'판매',path:'코드',note:''}]});
+    if (url.endsWith('/move')) {calls.push(Number(url.split('/').at(-2)));return json({moved:true});}
+    return json({});
+  }));
+  evidence();
+  await open(u,'원천');
+  await u.click(screen.getByLabelText('판매.xlsx 선택'));
+  await u.click(screen.getByLabelText('트리에서 인터뷰 선택'));
+  await u.click(screen.getByLabelText('기록.md 선택'));
+  expect(screen.getByText('3개 선택')).toBeTruthy();
+  await click(u,'인터뷰 더보기');
+  await u.click(screen.getByRole('menuitem',{name:'다른 폴더로 옮기기 (3개)'}));
+  const dialog = within(screen.getByRole('dialog'));
+  await u.selectOptions(dialog.getByRole('combobox'),'판매 / 코드');
+  await u.click(dialog.getByRole('button',{name:'옮기기'}));
+  await waitFor(() => expect(calls).toEqual([7,9,11]));
+  await u.click(screen.getByLabelText('목록 파일 전체 선택'));
+  const data = new Map<string,string>();
+  const dataTransfer = {types:['application/x-standards-source'],setData:(k:string,v:string) => data.set(k,v),getData:(k:string) => data.get(k)};
+  fireEvent.dragStart(screen.getByLabelText('트리에서 인터뷰 열기'),{dataTransfer});
+  fireEvent.drop(screen.getByLabelText('트리에서 판매/코드 선택'),{dataTransfer});
+  await waitFor(() => expect(calls.slice(3).sort()).toEqual([11,7,9]));
+});
+
+it('최상위 폴더 여러 개를 선택해 하위로 옮기고 파일이 든 폴더 삭제를 취소할 수 있다',async () => {
+  const u = userEvent.setup(), moves: string[] = [];
+  vi.stubGlobal('fetch',vi.fn(async (url:string,init?:RequestInit) => {
+    if (url.endsWith('/sources')) return json({sources:[source],folders:['품질','보관'].map(domain => ({domain,path:'',note:''}))});
+    if (url.endsWith('/folders/move')) {moves.push(JSON.parse(String(init?.body)).to_path);return json({moved:true});}
+    if (url.endsWith('/folders/trash')) moves.push('trash');
+    return json({});
+  }));
+  evidence();
+  await u.click(await screen.findByLabelText('판매 폴더 선택'));
+  await u.click(screen.getByLabelText('품질 폴더 선택'));
+  const data = new Map<string,string>();
+  const dataTransfer = {types:['application/x-standards-folder'],setData:(k:string,v:string) => data.set(k,v),getData:(k:string) => data.get(k)};
+  fireEvent.dragStart(screen.getByLabelText('폴더 품질'),{dataTransfer});
+  fireEvent.drop(screen.getByLabelText('폴더 보관'),{dataTransfer});
+  await waitFor(() => expect(moves).toEqual(['판매','품질']));
+  await click(u,'판매 폴더 더보기');
+  await u.click(screen.getByRole('menuitem',{name:'폴더 삭제'}));
+  expect(screen.getByText(/파일 1개, 설명/)).toBeTruthy();
+  await click(u,'취소');
+  expect(moves).toEqual(['판매','품질']);
+});
+
+it('파일 올리기 창에 여러 폴더를 놓으면 올리기 전까지 기다리고 별도 영역 입력 없이 경로를 유지한다',async () => {
+  const u = userEvent.setup(), writes:string[] = [];
+  vi.stubGlobal('fetch',vi.fn(async (url:string,init?:RequestInit) => {
+    if (url.endsWith('/sources')) return json({sources:[],folders:[]});
+    if (url.endsWith('/folders')) {writes.push(JSON.parse(String(init?.body)).domain);return json({});}
+    if (url.includes('/sources/file?')) {
+      const params = new URLSearchParams(url.split('?')[1]);
+      writes.push(params.get('domain') + '/' + params.get('filename'));
+      return json({empty:0,duplicate:false});
+    }
+    return json({});
+  }));
+  evidence();
+  await click(u,'파일 올리기');
+  const dialog = within(screen.getByRole('dialog'));
+  const items = ['하나','둘'].map(name => {
+    const file = {name:'기록.txt',isFile:true,file:(ok:(f:File)=>void) => ok(new File(['abc'],'기록.txt'))};
+    const pages = [[file],[]];
+    return {kind:'file',webkitGetAsEntry:() => ({name,isFile:false,isDirectory:true,createReader:() => ({
+      readEntries:(ok:(entries:object[])=>void) => ok(pages.shift() ?? []),
+    })})};
+  });
+  fireEvent.drop(dialog.getByText(/여러 폴더와 파일/),{dataTransfer:{types:['Files'],items,files:[]}});
+  expect(await dialog.findByText(/등록할 파일 2개/)).toBeTruthy();
+  expect(writes).toEqual([]);
+  await u.click(dialog.getByRole('button',{name:'올리기'}));
+  expect(await screen.findByText(/2건 저장/)).toBeTruthy();
+  expect(writes).toEqual(['하나','둘','하나/기록.txt','둘/기록.txt']);
 });

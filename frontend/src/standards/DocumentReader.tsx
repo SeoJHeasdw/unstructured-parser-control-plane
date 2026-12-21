@@ -322,7 +322,7 @@ function Connections({links,open,compare,selected,domain,dismiss}: {
         <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label} <b>{count}</b></button>)}</div>
     </header>
     {error ? <LinkError links={links}/> : !items ? <p role="status">자료를 찾는 중…</p> :
-      !visible.length ? <p>{available.length ? '조건에 맞는 문서가 없습니다.' : '이 영역에 비교할 다른 문서가 없습니다.'}</p> :
+      !visible.length ? <p>{available.length ? '조건에 맞는 문서가 없습니다.' : '이 최상위 폴더에 비교할 다른 문서가 없습니다.'}</p> :
       visible.map(item => {
         function jump(match = item.matches[0]) {
           open({source:item.id, passage:match?.passage, token:match?.token});
@@ -347,7 +347,7 @@ function Connections({links,open,compare,selected,domain,dismiss}: {
 
 function PairLink({links,item,other,domain}: {links: ConnectionsState; item?:Related; other:Preview; domain:string}) {
   const {busy,error,failure,toggle,items} = links;
-  if (other.item.domain !== domain) return <span className="gov-different">다른 업무 영역의 문서와는 비교만 가능합니다.</span>;
+  if (other.item.domain !== domain) return <span className="gov-different">다른 최상위 폴더의 문서와는 비교만 가능합니다.</span>;
   if (error) return <LinkError links={links}/>;
   if (!item) return <span role="status">{items ? '연결 대상을 찾지 못했습니다.' : '연결 확인 중…'}</span>;
   return <div className="gov-pair-link">

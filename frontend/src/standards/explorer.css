@@ -133,3 +133,20 @@
 .lib-shell .fi-file.is-cut { opacity: .5; }
 .lib-shell .fi-file:focus { outline: none; }
 .lib-shell .fi-file[draggable=true] { cursor: default; }
+
+.lib-folder-row { display: flex; align-items: center; padding: 0 14px; gap: 10px; border-bottom: 1px solid var(--surface-3); }
+.lib-folder-row .fi-folder { flex: 1; min-width: 0; padding-inline: 0; border: 0; background: transparent; }
+.lib-folder-row .fi-icon, .lib-note .fi-icon { flex: none; background: transparent; border-color: transparent; }
+.lib-folder-row:hover { background: var(--surface-2); }
+.lib-folder-row.is-marked, .lib-shell .lib-folder-row.is-marked .fi-folder { background: #e1efec; }
+.lib-folder-row.is-marked { box-shadow: inset 3px 0 0 #217976; }
+.lib-note .fi-icon { margin-left: auto; }
+.lib-note .fi-icon:hover { color: var(--bad); }
+.rel-tree .lib-home { width: 100%; padding: 7px 9px; font-weight: 650; }
+.rel-tree .lib-home[aria-current] { color: #0d635c; background: #dceee9; }
+.lib-folder-row.is-drop, .lib-shell [data-drop], .lib-dropping { background: #e4f4ef; outline: 2px dashed #217976; outline-offset: -2px; }
+.lib-upload-zone { padding: 16px; border: 1px dashed #91aaa8; border-radius: 8px; background: var(--surface-2); }
+.lib-batch { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.lib-batch details { min-width: 0; overflow-wrap: anywhere; }
+.lib-batch button { flex: none; }
+.std-busy span { overflow-wrap: anywhere; }

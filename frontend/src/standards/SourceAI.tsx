@@ -41,7 +41,7 @@ export function AskDocuments({domain, connected, changed}: {domain: string; conn
         maxLength={500} onChange={e => {setQuery(e.target.value);setAnswer(undefined);setError('');}}/>
       <button className="button-secondary" disabled={!ready} data-tip={!connected ? setupHint : undefined}>{busy ? '원문 확인 중…' : 'AI에게 묻기'}<ArrowRight size={15}/></button>
     </form>
-    {connected && <small>{!domain ? '업무 영역 폴더로 들어가면 그 영역의 자료에 질문할 수 있습니다.' :
+    {connected && <small>{!domain ? '폴더를 열면 해당 최상위 폴더의 자료에 질문할 수 있습니다.' :
       domain + ' 전체 폴더에서 질문과 관련된 구간을 찾아 생성 모델에 보냅니다.'}</small>}
     {error && <p className="std-error" role="alert">{error}</p>}
     {answer && <div className="gov-ai-answer" role="status">
@@ -108,7 +108,7 @@ export function SourceAnalysis({doc, connected, others, close, changed}: Props) 
           <Link2 size={16}/>{busy === 'relations' ? '비교 중…' : '문서 연결 추천'}</button>
       </div>
       <p>{!doc.size ? '추출된 글이 없습니다. 본문을 등록해 주세요.' : !connected ? setupHint :
-        '요약은 본문 8개 구간씩, 연결 추천은 같은 영역의 다른 문서 5개씩 대표 구간을 모델에 보냅니다.'}
+        '요약은 본문 8개 구간씩, 연결 추천은 같은 최상위 폴더의 다른 문서 5개씩 대표 구간을 모델에 보냅니다.'}
         {!others && ' 비교할 다른 자료가 없습니다.'}</p>
       {(error || dictionary.error) && <p className="std-error" role="alert">{error || dictionary.error}</p>}
       {analysis && <section>
