@@ -30,7 +30,7 @@ def compare(kind, existing, pasted, body, book):
     items, issues = build(pasted) if pasted else ([], [])
     for issue in issues:
         if issue.code in ("invalid_source", "invalid_classifier", "duplicate_term", "missing_domain"):
-            raise HTTPException(422, f"{issue.line}줄 · {ISSUES[issue.code]}")
+            raise HTTPException(422, " · ".join(filter(None, (f"{issue.line}줄 {issue.name}".strip(), ISSUES[issue.code], issue.detail))))
     if mode != "delete" and not items:
         raise HTTPException(422, "등록할 이름이 없습니다. 이름 열을 확인해 주세요.")
     if mode in ("edit", "add") and len(items) != 1:

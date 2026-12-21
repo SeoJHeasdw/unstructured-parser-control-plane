@@ -52,6 +52,7 @@ DOMAIN_FIELDS = (
 ISSUES = {
     "invalid_source": "원천은 시스템.테이블.컬럼 형식으로 입력하세요",
     "missing_system": "원천 시스템 확인 필요",
+    "system_only": "테이블·컬럼이 비어 시스템 칸은 원천으로 넣지 않음",
     "missing_domain": "표준도메인 누락",
     "invalid_classifier": "분류어 여부는 Y 또는 N으로 입력하세요",
     "duplicate_term": "같은 용어 ID 또는 같은 이름·원천의 내용이 다릅니다",
@@ -81,6 +82,9 @@ FORMATS = {
 DOMAIN_CODE = re.compile(r"(DTM|BIG|I|C|V|N|B)\s*\(?\s*(\d+(?:\s*,\s*\d+)?)?\s*\)?", re.I)
 WORD_ABBR = re.compile(r"[A-Z][A-Z0-9]*")
 TERM_ABBR = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*")
+# 웹·문서에서 복사한 칸에 섞이는 폭 없는 글자
+INVISIBLE = re.compile("[\u200b-\u200d\u2060\ufeff]")
+SOURCE_PARTS = (("system", "시스템"), ("table", "테이블"), ("column", "컬럼"))
 
 
 def name_key(text: str) -> str:
@@ -317,6 +321,22 @@ def build_domains(pasted: Pasted):
     return items, issues
 
 
+def _source_cell(pasted: Pasted, row: list[str], key: str) -> str:
+    """원천 칸. 전각 점·쉼표는 점·쉼표로 읽는다."""
+    return INVISIBLE.sub("", unicodedata.normalize("NFKC", pasted.cell(row, key))).strip()
+
+
+def _where(pasted: Pasted, key: str) -> str:
+    header = pasted.headers[pasted.columns[key]]
+    return header if re.fullmatch(r"\d+열", header) else f"{header} 열"
+
+
+def _parts_note(pasted: Pasted, parts: dict[str, str]) -> str:
+    """시스템·테이블·컬럼 열마다 읽은 값과 그 열의 머리글."""
+    return " · ".join(f"{label} '{parts[key]}'({_where(pasted, key)})" if parts[key] else f"{label} 빈 칸({_where(pasted, key)})"
+                      for key, label in SOURCE_PARTS if pasted.columns.get(key) is not None)
+
+
 def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
     items, issues, seen = [], [], {}
     for line, row in pasted.rows:
@@ -326,19 +346,29 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
         if not name:
             issues.append(Issue(line, "missing_name", ""))
             continue
-        paths = list(_aliases(pasted.cell(row, "sources")))
-        parts = [pasted.cell(row, k) for k in ("system", "table", "column")]
-        if any(parts):
-            paths.append(".".join(parts if parts[0] else parts[1:]))
+        paths = [(path, f"'{path}'({_where(pasted, 'sources')})") for path in _aliases(_source_cell(pasted, row, "sources"))]
+        parts = {key: _source_cell(pasted, row, key) for key, _ in SOURCE_PARTS}
+        filled = [key for key, _ in SOURCE_PARTS if parts[key]]
+        system_only = ""
+        if len(filled) == 1 and "." in parts[filled[0]]:
+            paths += [(path, f"'{path}'({_where(pasted, filled[0])})") for path in _aliases(parts[filled[0]])]
+        elif parts["table"] and parts["column"]:
+            paths.append((".".join(parts[key] for key in filled), _parts_note(pasted, parts)))
+        elif filled == ["system"]:
+            system_only = parts["system"]
+        elif filled:
+            issues.append(Issue(line, "invalid_source", name, _parts_note(pasted, parts)))
         sources = {}
-        for path in paths:
+        for path, where in paths:
             bits = [v.strip() for v in path.split(".")]
             if len(bits) not in (2, 3) or not all(bits):
-                issues.append(Issue(line, "invalid_source", name, path))
+                issues.append(Issue(line, "invalid_source", name, where))
                 continue
             if len(bits) == 2:
                 issues.append(Issue(line, "missing_system", name, path))
             sources[name_key(path)] = {"system": bits[0] if len(bits) == 3 else "", "table": bits[-2], "column": bits[-1]}
+        if system_only and name_key(system_only) not in {name_key(s["system"]) for s in sources.values()}:
+            issues.append(Issue(line, "system_only", name, _parts_note(pasted, parts)))
         item = Term(name=name, abbr=pasted.cell(row, "abbr").upper(), domain=pasted.cell(row, "domain"),
                     description=pasted.cell(row, "description"), line=line, words=pasted.cell(row, "words"),
                     english=pasted.cell(row, "english"), id=pasted.cell(row, "id"), sources=tuple(sources.values()),

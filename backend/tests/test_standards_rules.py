@@ -58,9 +58,10 @@ def test_every_dictionary_check_can_be_triggered_and_is_explained():
         "접수\tRCV\t\t등록\t\t", "등록\tREG\t\t\t\t"]))
     domains = _issues("domains", "도메인 그룹\t표준 도메인\t형식\tTYPE\tLENGTH\n코드\t\t\t\t\n코드\t\tX\t\t10\n명\tV10\tC\t\t")
     terms = _issues("terms", "\n".join([
-        "용어 ID\t용어\t영문 약어\t원천 매핑 현황\t용어 설명",
-        "T1\t고객 번호\tCUST_NO\tA..B\t고객", "T2\t주문 번호\tORD_NO\tORD.ORD_NO\t주문",
-        "T3\t설비 명\tEQUIP_NM\tMNT.EQ.NM\t설비", "T3\t설비 명\tEQUIP_NM\tMNT.EQ.NM\t다른 설명"]))
+        "용어 ID\t용어\t영문 약어\t원천 매핑 현황\t용어 설명\t시스템",
+        "T1\t고객 번호\tCUST_NO\tA..B\t고객\t", "T2\t주문 번호\tORD_NO\tORD.ORD_NO\t주문\t",
+        "T3\t설비 명\tEQUIP_NM\tMNT.EQ.NM\t설비\t", "T3\t설비 명\tEQUIP_NM\tMNT.EQ.NM\t다른 설명\t",
+        "T4\t설비 번호\tEQUIP_NO\t\t설비\tMNT"]))
     assert words | domains | terms == set(ISSUES)
     explained = {code for rule in rules.RULES for code in rule.issues}
     assert explained == set(ISSUES), set(ISSUES) - explained

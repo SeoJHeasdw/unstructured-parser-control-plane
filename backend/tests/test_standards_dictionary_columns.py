@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.standards.dictionary import DOMAIN_FIELDS, WORD_FIELDS, build_domains, build_words
+from app.standards.dictionary import DOMAIN_FIELDS, TERM_FIELDS, WORD_FIELDS, build_domains, build_terms, build_words, source_path
 from app.standards.sheet_file import read_file
 from app.standards.table import read_pasted
 from main import create_app
@@ -142,3 +142,30 @@ def test_exported_dictionaries_read_back_without_taking_computed_columns_as_sour
         receipt = client.post(f"{ROOT}/dictionary/{kind}/proposals", json={
             "text": text, "saved_by": "모델링", "base": client.get(ROOT + "/dictionary").json()[kind]["fingerprint"]})
         assert receipt.status_code == 422 and "달라진 항목이 없습니다" in receipt.json()["detail"]
+
+
+def _term_sources(text):
+    items, issues = build_terms(read_pasted(text, TERM_FIELDS))
+    return [[source_path(s) for s in item.sources] for item in items], [(i.code, i.detail) for i in issues]
+
+
+def test_term_sources_come_only_from_cells_that_form_a_path():
+    """머리글에 시스템·테이블이 든 다른 열이 원천 열로 잡혀도 원천 매핑 현황의 경로를 그대로 쓴다."""
+    head = "용어\t영문 약어\t원천 매핑 현황\t시스템 구분\n"
+    assert _term_sources(head + "고객 번호\tCUST_NO\tSHOP.ORD.BUYER\tSHOP") == ([["SHOP.ORD.BUYER"]], [])
+    assert _term_sources(head + "고객 번호\tCUST_NO\tSHOP.ORD.BUYER\tERP") == (
+        [["SHOP.ORD.BUYER"]], [("system_only", "시스템 'ERP'(시스템 구분 열)")])
+    whole = "용어\t영문 약어\t원천(시스템.테이블.컬럼)\n고객 번호\tCUST_NO\tSHOP.ORD.BUYER, SHOP.HIST.BUYER"
+    assert _term_sources(whole) == ([["SHOP.ORD.BUYER", "SHOP.HIST.BUYER"]], [])
+    assert _term_sources("용어\t영문 약어\t원천 매핑 현황\n고객 번호\tCUST_NO\tSHOP\uff0eORD\uff0eBUYER\u200b") == ([["SHOP.ORD.BUYER"]], [])
+    assert _term_sources("용어\t영문 약어\t원천 매핑 현황\t테이블 수\n고객 번호\tCUST_NO\tSHOP.ORD.BUYER\t3")[1] == [
+        ("invalid_source", "테이블 '3'(테이블 수 열)")]
+    split = "용어\t영문 약어\t시스템\t테이블\t컬럼\n고객 번호\tCUST_NO\tSHOP\t\tBUYER"
+    assert _term_sources(split)[1] == [("invalid_source", "시스템 'SHOP'(시스템 열) · 테이블 빈 칸(테이블 열) · 컬럼 'BUYER'(컬럼 열)")]
+
+
+def test_blocked_source_names_the_value_and_its_column(client):
+    text = "용어\t영문 약어\t원천 매핑 현황\n고객 번호\tCUST_NO\tSHOP.ORD.BUYER.\n"
+    res = client.post(f"{ROOT}/dictionary/terms/proposals", json={"text": text, "saved_by": "모델링", "base": None})
+    assert res.status_code == 422
+    assert res.json()["detail"] == "2줄 고객 번호 · 원천은 시스템.테이블.컬럼 형식으로 입력하세요 · 'SHOP.ORD.BUYER.'(원천 매핑 현황 열)"
