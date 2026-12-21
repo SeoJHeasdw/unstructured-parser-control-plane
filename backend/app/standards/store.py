@@ -277,6 +277,30 @@ class StandardsStore:
                 self._cache[kind] = cached
         return cached[1] if deleted else cached[2]
 
+    def reset_dictionary(self, kind, confirm):
+        if kind not in KINDS:
+            raise KeyError(kind)
+        legacy = self.root / f"{kind}.json"
+        with self.session(write=True) as db:
+            pending = db.execute("""SELECT count(*) FROM changes c JOIN batches b ON b.id=c.batch
+                                    WHERE b.kind=? AND c.status='pending'""", (kind,)).fetchone()[0]
+            if pending:
+                raise ValueError(f"승인 대기 {pending:,}건이 있습니다. 승인 관리에서 먼저 처리해 주세요.")
+            rows = (self.read(kind, db, deleted=True) or {}).get("entries", [])
+            if not rows:
+                return 0
+            deleted = sum(map(is_deleted, rows))
+            if not confirm(len(rows) - deleted, deleted):
+                return None
+            db.execute("DELETE FROM published WHERE kind=?", (kind,))
+            if legacy.exists():
+                # published 행이 없으면 read가 같은 이름의 JSON 파일을 다시 읽는다.
+                db.execute("INSERT INTO published VALUES(?, 'reset', 'null')", (kind,))
+            if kind in ("words", "terms"):
+                db.execute("DELETE FROM word_usage")
+                db.execute("DELETE FROM usage_sync")
+            return len(rows)
+
     def items(self, kind: str, db=None) -> list[Word | Term | Domain]:
         data = self.read(kind, db)
         return [from_dict(kind, entry) for entry in data["entries"]] if data else []

@@ -44,7 +44,7 @@ export type Source = { folder: string; format: string; pages: number; links: num
 export type Hit = { id: number; source: number; title: string; location: string; body: string };
 type Registration = { id: number; duplicate: boolean; size: number; empty: number; error?: string };
 export type FolderNote = { domain: string; path: string; note: string };
-export const sources = () => send<{sources: Source[]; folders: FolderNote[]; root?: string; root_setting?: string; connected: boolean}>('/api/standards/sources');
+export const sources = (retryErrors = false) => send<{sources: Source[]; folders: FolderNote[]; root?: string; root_setting?: string; connected: boolean}>('/api/standards/sources' + (retryErrors ? '?retry_errors=true' : ''));
 export const trashFolder = (domain: string, path: string, sources: number[]) =>
   send<{removed: number; trash: string}>('/api/standards/folders/trash', json('POST', {domain, path, sources}));
 export const saveFolder = (domain: string, path: string, note: string | null) =>
@@ -71,7 +71,7 @@ export const definition = (name: string, abbr: string, domain: string) =>
   send<Draft>('/api/standards/definition', json('POST', {name, abbr, domain}));
 
 export type SourceTarget = {source: number; passage?: number; token?: string; quote?: string};
-export type Preview = {item: Source; sheets: {name: string; rows: string[][]}[]; focus: Pick<Hit, 'location'|'body'> | null};
+export type Preview = {item: Source; recovered?: boolean; sheets: {name: string; rows: string[][]}[]; focus: Pick<Hit, 'location'|'body'> | null};
 export type Related = Source & {saved: boolean; matches: {token: string; passage: number; location: string; origin_location?: string}[]};
 export const sourcePath = (id: number) => standardsUrl('/api/standards/sources/' + id);
 export const readSource = ({source, passage}: SourceTarget) => send<Preview>(sourcePath(source) + '/reader' + (passage ? '?passage=' + passage : ''));

@@ -26,6 +26,12 @@ it.each([true,false])('인용 대조가 끝날 때까지 초안만 표시하고 
   const separator=await screen.findByRole('separator',{name:'대화창 너비'});
   fireEvent.keyDown(separator,{key:'ArrowRight'});
   expect(separator.getAttribute('aria-valuenow')).toBe('384');
+  await user.click(screen.getByRole('button',{name:'도우미 접기'}));
+  expect(screen.queryByRole('separator',{name:'대화창 너비'})).toBeNull();
+  expect(screen.queryByRole('combobox',{name:'생성 모델'})).toBeNull();
+  await user.click(screen.getByRole('button',{name:'도우미 열기'}));
+  expect(screen.getByRole('separator',{name:'대화창 너비'})).toBe(separator);
+  expect(separator.getAttribute('aria-valuenow')).toBe('384');
   fireEvent.keyDown(separator,{key:'Enter'});
   await user.selectOptions(screen.getByLabelText('생성 모델'),'secondary');
   await user.selectOptions(screen.getByLabelText('추론 강도'),'high');

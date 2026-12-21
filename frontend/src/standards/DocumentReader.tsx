@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Columns2, Maximize2, Minimize2, ScanSearch, ChevronLeft, ChevronRight, Download, ExternalLink, Link2, Link2Off, Network, Search, X } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Columns2, PanelRightClose, PanelRightOpen, Maximize2, Minimize2, ScanSearch, ChevronLeft, ChevronRight, Download, ExternalLink, Link2, Link2Off, Network, Search, X } from 'lucide-react';
 import type { RecordRef } from './RecordActions';
 import RecordActions from './RecordActions';
 import { workspaceHref } from '../navigation';
@@ -236,6 +236,7 @@ function KeptOriginal({item}: {item: Preview['item']}) {
 }
 
 function caption(item: Preview['item'], mode: Mode) {
+  if (item.error) return '검색·AI에 본문을 반영하지 못했습니다. 사전 PC에서 파일 열람 권한을 확인하고 자료 새로고침을 눌러 주세요.';
   if (item.format === 'excerpt') return '추출한 글만 남은 자료입니다. 기준 폴더에 같은 파일을 넣으면 원본으로 볼 수 있습니다.';
   if (KEPT_FORMATS.includes(item.format)) return '글자를 읽지 않고 원본만 보관한 자료입니다. 검색·AI에서는 빠집니다. 내용이 필요하면 글을 인터뷰 메모로 추가하세요.';
   if (item.format === 'pdf') return !item.size ? '글자 층이 없어 검색되지 않습니다. 추출한 글을 자료로 추가하고 직접 연결하세요.' : '원문과 대조의 원본 보기와 같은 그림입니다. 검색·AI는 이 PDF의 글자 층을 읽습니다.';
@@ -251,13 +252,14 @@ function SourcePane({doc, current, bookmark}: {doc: Preview; current: View; book
   useEffect(() => {bookmark.mode = mode;}, [bookmark, mode]);
   return <div className="gov-preview" data-title={item.title}>
     <Focus doc={doc} current={current}/>
-    {workbook && <div className="gov-source-switch">
+    {workbook && !item.error && <div className="gov-source-switch">
       <Segmented value={mode} label="보기" onChange={setMode} options={[{id:'original',label:'원본 문서'},{id:'text',label:'읽은 글'}]}/>
       <small>{mode === 'original' ? item.format.toUpperCase() + ' · 서식·도형 재현' : '검색·AI가 읽는 셀 값 · 인용 행 표시'}</small>
     </div>}
     {KEPT_FORMATS.includes(item.format) ? <KeptOriginal item={item}/>
       : item.format === 'pdf' ? <PdfOriginal doc={doc} current={current} bookmark={bookmark}/>
-      : workbook && mode === 'original' ? <div className="gov-original compare-source-expanded"><SheetOriginal doc={doc} current={current} bookmark={bookmark}/></div>
+      : workbook && (item.error || mode === 'original') ? <div className="gov-original compare-source-expanded"><SheetOriginal doc={doc} current={current} bookmark={bookmark}/></div>
+      : item.error ? <p className="gov-original-note">본문 미리보기를 준비하지 못했습니다. 원본 내려받기로 파일을 확인하세요.</p>
       : <TextPane doc={doc} current={current} bookmark={bookmark}/>}
     <small className="gov-view-caption">{caption(item, workbook ? mode : 'text')}</small>
   </div>;
@@ -292,7 +294,11 @@ function useConnections(source:number, token?:string, changed?:()=>void) {
     }
     finally {setBusy(undefined);}
   }
-  return {items,error,failure,busy,toggle,reload:()=>setRetry(n => n+1)};
+  function recovered() {
+    setRetry(n => n+1);
+    changed?.();
+  }
+  return {items,error,failure,busy,toggle,recovered,reload:()=>setRetry(n => n+1)};
 }
 
 type ConnectionsState = ReturnType<typeof useConnections>;
@@ -370,6 +376,9 @@ export default function DocumentReader({target, close, changed, onExplore, compa
   const [activeToken,setActiveToken] = useState<string>();
   const [wide,setWide] = useState(!!compareWith);
   const [picker,setPicker] = useState(false);
+  const [collapsed,setCollapsed] = useState(false);
+  const panelId = useId();
+  const panelLabel = collapsed ? '비교할 문서 열기' : '비교할 문서 접기';
   const [spotlight,setSpotlight] = useState(true);
   const [trail,setTrail] = useState<View[]>([target]);
   const [index,setIndex] = useState(0);
@@ -388,7 +397,11 @@ export default function DocumentReader({target, close, changed, onExplore, compa
   };
   useEffect(() => {
     let live = true;
-    readSource(current).then(data => {if (live) setDoc(data);}, e => {if (live) setError(e.message);});
+    readSource(current).then(data => {
+      if (!live) return;
+      setDoc(data);
+      if (data.recovered) links.recovered();
+    }, e => {if (live) setError(e.message);});
     return () => {live=false;};
   }, [current]);
   function move(to: number, next?: View) {
@@ -404,6 +417,9 @@ export default function DocumentReader({target, close, changed, onExplore, compa
   return <Modal open size="xl" flush title={doc?.item.title || '원문 보기'} onClose={picker ? () => setPicker(false) : close}
     subtitle={doc && [doc.item.domain,doc.item.folder,'#'+doc.item.id].filter(Boolean).join('  /  ')}
     extra={<div className="gov-reader-actions" data-wide={wide}>
+      {doc && !pair && <button className="button-quiet gov-panel-toggle" aria-label={panelLabel} data-tip={panelLabel}
+        aria-controls={panelId} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+        {collapsed ? <PanelRightOpen size={17}/> : <PanelRightClose size={17}/>}<span>비교할 문서</span></button>}
       <button className="button-quiet" aria-label={wide ? '창 크기 복원' : '크게 보기'} title={wide ? '창 크기 복원' : '크게 보기'} onClick={() => setWide(!wide)}>
         {wide ? <Minimize2 size={17}/> : <Maximize2 size={17}/>}</button>
       <button className="button-quiet" aria-label="근거 강조" aria-pressed={spotlight} title="근거 강조 켜기 · 끄기" onClick={() => setSpotlight(!spotlight)}><ScanSearch size={18}/></button>
@@ -416,13 +432,13 @@ export default function DocumentReader({target, close, changed, onExplore, compa
     </div>}>
     {doc && <RecordActions key={doc.item.id} reader token={pair ? activeToken ?? pair.other.token : current.token} record={record} title={doc.item.title}/>}
     {error ? <p role="alert" className="std-error">{error}</p> : !doc ? <p className="std-none" role="status">자료를 여는 중입니다.</p> :
-      <div className={'gov-reader'+(pair ? ' is-pair' : '')+(spotlight ? '' : ' is-muted')}>
+      <div className={'gov-reader'+(pair ? ' is-pair' : collapsed ? ' is-collapsed' : '')+(spotlight ? '' : ' is-muted')}>
         {pair && !pinned && !links.items && !links.error ? <p role="status" className="std-none">비교할 문서를 여는 중…</p> :
           pair ? <PairView key={pair.other.source} base={doc} current={bookmark.current} pair={pair} links={links} related={related}
             onExplore={onExplore} onToken={setActiveToken}
             open={next => move(index+1,next)} pick={() => setPicker(!picker)} stop={() => {setOther(undefined);setPicker(false);}}/>
           : <SourcePane doc={doc} current={bookmark.current} bookmark={bookmark.current}/>}
-        {(!pair || picker) && <div className="gov-picker">
+        {(!pair || picker) && <div className="gov-picker" id={panelId} inert={!pair && collapsed} aria-hidden={!pair && collapsed}>
           <Connections links={links} domain={doc.item.domain} selected={other?.source} open={next => move(index+1,next)}
             compare={compare} dismiss={() => setPicker(false)}/>
         </div>}
@@ -483,7 +499,11 @@ function PairView({base,current,pair,stop,pick,open,onExplore,onToken,links,rela
   const [error,setError] = useState('');
   useEffect(() => {
     let live = true;
-    readSource(selected).then(data => {if (live) setDoc(data);}, e => {if (live) setError(e.message);});
+    readSource(selected).then(data => {
+      if (!live) return;
+      setDoc(data);
+      if (data.recovered) links.recovered();
+    }, e => {if (live) setError(e.message);});
     return () => {live=false;};
   },[selected]);
   const token = selected.token;

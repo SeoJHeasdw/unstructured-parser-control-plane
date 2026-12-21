@@ -37,7 +37,7 @@ describe('원문 대조의 XLSX 원본 칸', () => {
     expect(cells[1][1].getAttribute('style')).toBeNull(); // 맞춤을 정하지 않은 칸은 기본(왼쪽)
   });
 
-  it('숨긴 열·행은 Excel처럼 접어 두고, 버튼으로 펼치면 빗금 위에 값을 보인다', async () => {
+  it('숨긴 열·행은 Excel처럼 접어 두고, 버튼으로 펼치면 값을 보인다', async () => {
     const user = userEvent.setup();
     render(<WorksheetSource data={sheet({ hidden_rows: [false, false, true] })} onLocation={vi.fn()} />);
     const table = within(screen.getByRole('region', { name: '시트 원본 셀 값' })).getByRole('table');
@@ -341,4 +341,28 @@ describe('XLSX 원본 보기: 표시 형식·조건부 서식·표·차트', () 
     expect(bars).toHaveLength(4);
     expect([...svg.querySelectorAll('text')].map(node => node.textContent)).toEqual(expect.arrayContaining(['월별', '실측', '기준', '1월', '2월', '0', '16']));
   });
+});
+
+it('연속으로 숨긴 10열과 10행은 각각 한 자리로 접고 선택한 범위만 펼친다', async () => {
+  const user = userEvent.setup();
+  const columns = [...'ABCDEFGHIJKL'];
+  const hidden = columns.map((_, i) => i > 0 && i < 11);
+  const rows = columns.map((_, index) => columns.map(col => col+(index+1)));
+  render(<WorksheetSource data={sheet({columns, rows, widths:columns.map(()=>80), hidden, hidden_rows:hidden, styles:[], cell:'L12'})} onLocation={vi.fn()}/>);
+  const table = screen.getByRole('table');
+  expect(parseInt(table.style.width)).toBeLessThan(46+160+42);
+  expect(screen.queryByText('B1')).toBeNull();
+  expect(screen.queryByText('L2')).toBeNull();
+  expect(screen.getByText('L12').closest('td')?.classList.contains('is-cell')).toBe(true);
+  await user.click(screen.getByRole('button',{name:'B~K열 10개 펼치기'}));
+  expect(screen.getByText('B1')).toBeTruthy();
+  expect(screen.queryByText('L2')).toBeNull();
+  await user.click(screen.getByRole('button',{name:'펼친 구간 접기'}));
+  expect(screen.queryByText('B1')).toBeNull();
+  await user.click(screen.getByRole('button',{name:'B~K열 10개 펼치기'}));
+  await user.click(screen.getByRole('button',{name:'2~11행 10개 펼치기'}));
+  expect(screen.getByText('L2')).toBeTruthy();
+  await user.click(screen.getByRole('button',{name:'숨긴 열·행 접기'}));
+  expect(screen.queryByText('B1')).toBeNull();
+  expect(screen.queryByText('L2')).toBeNull();
 });

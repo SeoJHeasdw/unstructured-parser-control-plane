@@ -611,9 +611,9 @@ def pin_evidence(request: Request, body: TermEvidence):
 
 
 @router.get("/sources")
-def sources(request: Request):
+def sources(request: Request, retry_errors: bool = False):
     store = _store(request)
-    library.sync(store)
+    library.sync(store, retry_errors=retry_errors)
     return {"sources": evidence.catalog(store), "folders": library.folders(store), "root": str(store.library),
             "connected": bool(request.app.state.standards_chat())}
 

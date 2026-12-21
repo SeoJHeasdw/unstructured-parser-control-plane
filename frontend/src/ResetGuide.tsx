@@ -47,5 +47,13 @@ export function ResetGuide({ onClose }: { onClose: () => void }) {
         <ul>{KEPT.map(item => <li key={item}><span>{item}</span></li>)}</ul>
       </section>
     </div>
+    <details className="reset-dictionaries">
+      <summary>표준 사전 한 종류만 초기화하기</summary>
+      <p>사전 PC에서 승인 대기 건을 처리하고 콘솔을 종료한 뒤, 설치 폴더에서 아래 명령 중 하나만 실행합니다.
+        대상과 건수를 확인하고 <code>yes</code>를 입력합니다.</p>
+      <div>{['단어', '용어', '도메인'].map(kind => <code key={kind}>gov_reset.cmd --{kind}</code>)}</div>
+      <p>macOS·Linux에서는 <code>./gov_reset.sh</code>에 같은 옵션을 붙입니다.
+        일반 사전의 삭제 상태 항목까지 비우며 복원할 수 없습니다. 다른 사전과 승인 이력, 원천 매핑, 업무 자료는 유지됩니다.</p>
+    </details>
   </Modal>;
 }

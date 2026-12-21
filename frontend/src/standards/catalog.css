@@ -147,9 +147,25 @@
 .catalog-check:focus-visible { outline:2px solid var(--accent-ring); outline-offset:1px; }
 .std-table th .ui-help { margin-left:4px; }
 .std-dict-search .ui-help { margin-right:4px; }
-/* 행 동작은 그 행을 가리키거나 초점이 들어갈 때만 진하게 그린다(터치 화면은 늘 진하게). */
+.std-dictionary .std-table.is-compact > thead th.dict-derived { background:#dfe9fb; color:#34577e; }
+.dict-derived .ui-help { color:inherit; }
+.std-dictionary tr:not(.is-deleted) td.dict-derived { background:rgba(91,142,219,.09); color:#34577e; cursor:help; overflow-wrap:anywhere; }
+.std-dictionary > .std-table-wrap { container-type:inline-size; scroll-padding-right:310px; }
+.std-dictionary .dict-actions { position:sticky; right:0; box-shadow:inset 1px 0 var(--rule), -5px 0 8px -6px #364b6655; }
+.std-dictionary > .std-table-wrap > table > thead th.dict-actions { z-index:2; }
+.std-dictionary td.dict-actions { background:var(--surface); white-space:nowrap; }
+.std-dictionary tr:nth-child(even):not(.is-deleted) td.dict-actions { background:#f8fafb; }
+.std-dictionary tr:not(.is-deleted):is(:hover,:focus-within) td.dict-actions { background:#edf6f5; }
+.dict-actions .dict-delete { color:var(--ink-2); font-size:var(--fs-xs); }
+@container (max-width:1000px) {
+  .dict-actions :is(.rel-launch,.text-button) span { display:none; }
+}
+@container (max-width:480px) {
+  .std-dictionary .dict-actions { position:static; }
+  .std-dictionary > .std-table-wrap > table > thead th.dict-actions { position:sticky; right:auto; }
+}
 @media (hover: hover) {
-  .std-table.is-compact .gov-row-actions > * { opacity:.42; transition:opacity var(--dur-1); }
+  .std-table.is-compact .gov-row-actions > :not(.dict-delete) { opacity:.68; transition:opacity var(--dur-1); }
   .std-table.is-compact tr:is(:hover, :focus-within) .gov-row-actions > * { opacity:1; }
 }
 .dict-count { font-size:var(--fs-xs); font-style:normal; color:var(--accent); }

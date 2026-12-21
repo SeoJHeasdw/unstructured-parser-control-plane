@@ -631,3 +631,108 @@ def test_a_second_ctrl_c_stops_the_console_at_once(capsys):
     assert console.keep_running(["py", "launch_local.py", "8000", "1"], popen=lambda command, cwd: child) == console.USER_STOP
     assert child.kills == 1 and child.timeouts == [None, console.QUIET_STOP_SECONDS, None]
     assert "바로" in capsys.readouterr().out
+
+
+@pytest.fixture
+def dictionaries(runtime):
+    from app.standards.store import StandardsStore
+    from app.standards.workflow import now, publish
+    from app.standards import usage
+
+    store = StandardsStore(runtime)
+    words = {i: {"line": i, "name": f"단어{i}", "abbr": f"W{i}", "deleted": "Y" if i == 1302 else ""}
+             for i in range(1, 1303)}
+    with store.session(write=True) as db:
+        for kind, items in (("words", words), ("terms", {1: {"line": 1, "name": "단어1", "words": "단어1"}}),
+                            ("domains", {1: {"line": 1, "name": "번호", "domain": "V10"}})):
+            publish(db, kind, items, "", "작성자", "", now())
+        db.execute("INSERT INTO batches(id,kind) VALUES(1,'words')")
+        db.execute("INSERT INTO changes(batch,status) VALUES(1,'approved')")
+        db.execute("INSERT INTO designs(id,label) VALUES(1,'원천')")
+        db.execute("INSERT INTO sources(id,title) VALUES(1,'자료')")
+    usage.sync(store)
+    return store
+
+
+@pytest.mark.parametrize("option,kind", [("--단어", "words"), ("--용어", "terms"), ("--도메인", "domains")])
+def test_gov_reset_one_dictionary(runtime, dictionaries, option, kind, capsys):
+    from app.standards.store import StandardsStore
+    from app.standards import usage
+
+    before = {k: dictionaries.read(k, deleted=True) for k in ("words", "terms", "domains")}
+    assert console.main(["gov-reset", option, "--yes"]) == 0
+    if kind == "words":
+        output = capsys.readouterr().out
+        assert "1,301" in output and "삭제 상태 1건" in output
+    store = StandardsStore(runtime)
+    for key, data in before.items():
+        assert store.read(key, deleted=True) == (None if key == kind else data)
+    with store.session() as db:
+        assert bool(usage.state(store, db)["synced"]) == (kind == "domains")
+        assert bool(usage.word_values(db)) == (kind == "domains")
+        assert db.execute("SELECT status FROM changes").fetchone()[0] == "approved"
+        assert db.execute("SELECT label FROM designs").fetchone()[0] == "원천"
+        assert db.execute("SELECT title FROM sources").fetchone()[0] == "자료"
+    assert (runtime / "uploads/a.pdf").is_file()
+    assert console.main(["gov-reset", option, "--yes"]) == 0
+
+
+def test_gov_reset_requires_explicit_single_kind():
+    for options in ([], ["--yes"], ["--단어", "--용어"], ["--단"], ["--all"]):
+        with pytest.raises(SystemExit):
+            console.parse_args(["gov-reset", *options])
+
+
+def test_gov_reset_cancellation_lock_and_pending(runtime, dictionaries, monkeypatch, capsys):
+    monkeypatch.setattr(console.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr("builtins.input", lambda prompt: "no")
+    assert console.main(["gov-reset", "--words"]) == 1
+    assert "취소" in capsys.readouterr().out
+    with (runtime / "server.lock").open("a+") as held:
+        console.try_lock(held)
+        try:
+            assert console.main(["gov-reset", "--단어", "--yes"]) == 1
+            assert "실행 중" in capsys.readouterr().err
+        finally:
+            console.unlock(held)
+    with dictionaries.session(write=True) as db:
+        db.execute("INSERT INTO changes(batch,status) VALUES(1,'pending')")
+    assert console.main(["gov-reset", "--단어", "--yes"]) == 1
+    assert "승인 대기" in capsys.readouterr().err
+    assert dictionaries.read("words")["count"] == 1301
+
+
+def test_gov_reset_legacy_file_cannot_repopulate_dictionary(runtime, dictionaries):
+    from app.standards.store import StandardsStore
+
+    legacy = dictionaries.root / "words.json"
+    legacy.write_text(json.dumps(dictionaries.read("words", deleted=True)), encoding="utf-8")
+    assert console.main(["gov-reset", "--단어", "--yes"]) == 0
+    assert legacy.exists() and StandardsStore(runtime).read("words") is None
+
+
+def test_gov_reset_platform_wrapper(runtime, dictionaries):
+    wrapper = SCRIPT.parents[1] / ("gov_reset.cmd" if sys.platform == "win32" else "gov_reset.sh")
+    result = subprocess.run([str(wrapper), "--단어", "--yes"], cwd=runtime, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert dictionaries.read("words") is None
+    assert dictionaries.read("terms")["count"] == 1
+
+
+def test_gov_reset_does_not_mark_an_unrelated_folder_as_runtime(project, monkeypatch):
+    monkeypatch.setenv("DOCOPS_RUNTIME_DIR", str(project))
+    assert console.main(["gov-reset", "--단어", "--yes"]) == 0
+    assert not (project / "server.lock").exists()
+    assert not (project / "standards").exists()
+
+
+def test_gov_reset_rolls_back_dictionary_and_sync_on_failure(dictionaries):
+    from app.standards import usage
+
+    with dictionaries.session(write=True) as db:
+        db.execute("""CREATE TRIGGER fail_sync BEFORE DELETE ON usage_sync
+                      BEGIN SELECT RAISE(ABORT, 'failed'); END""")
+    assert console.main(["gov-reset", "--terms", "--yes"]) == 1
+    with dictionaries.session() as db:
+        assert dictionaries.read("terms", db)["count"] == 1
+        assert usage.word_values(db) and usage.state(dictionaries, db)["synced"]

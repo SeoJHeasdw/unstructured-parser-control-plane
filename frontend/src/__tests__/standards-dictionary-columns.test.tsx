@@ -17,21 +17,22 @@ const words = [
 ];
 const gone = [{ line: 3, name: '수량', abbr: 'QTY', deleted: 'Y' }];
 
-function server(calls: [string, RequestInit | undefined][], state = { synced: '2026-12-18T05:00:00+00:00', by: '모델링', stale: true }) {
+function server(calls: [string, RequestInit | undefined][], state = { synced: '2026-12-18T05:00:00+00:00', by: '모델링', stale: true }, deletedOnly = false) {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push([url, init]);
     if (url.includes('/dictionary/sync')) {
       if (init?.method === 'POST') state = { ...state, stale: false };
       return json(state);
     }
+    if (url.includes('/proposals')) return json({ batch: 7, count: 1, counts: { delete: 1 } });
     if (url.includes('/restore')) return json({ count: 1, fingerprint: 'next' });
     if (url.includes('/words/entries')) {
       const only = new URL(url, 'http://x').searchParams.get('deleted') === 'only';
-      return json({ total: 2, matched: only ? 1 : 2, deleted: 1, entries: only ? gone : words });
+      return json({ total: 2, matched: only ? 1 : 2, deleted: 1, entries: only ? gone : deletedOnly ? [] : words });
     }
     if (url.includes('/entries')) return json({ total: 0, matched: 0, entries: [], deleted: 0 });
     if (url.endsWith('/batches')) return json([]);
-    return json({ words: summary('words', 2, 1), terms: summary('terms', 0), domains: null, fields: { terms: [], words: [], domains: [] }, labels: {}, issue_labels: {} });
+    return json({ words: summary('words', deletedOnly ? 0 : 2, 1), terms: summary('terms', 0), domains: null, fields: { terms: [], words: [], domains: [] }, labels: {}, issue_labels: {} });
   }));
 }
 
@@ -44,7 +45,14 @@ it('단어 사전은 고정한 열을 보이고 계산 열은 편집하지 않�
   const table = within((await screen.findByText('Receipt')).closest('table')!);
   expect(table.getAllByRole('columnheader').map(th => th.textContent?.replace(/필터.*$/, '').trim())).toEqual(
     ['ID', '단어명', '분류어 여부', '단어 정의', '영문', '영문 약어', '동의어', '유의어', '금칙어', '비고', '관련 시스템', '용어 연결 현황', '탐색 · 변경 요청']);
-  expect(table.getByText('2개')).toBeTruthy();
+  for (const value of ['2개', 'ERP, MES']) {
+    const cell = table.getByText(value).closest('td')!;
+    expect(cell.classList.contains('dict-derived')).toBe(true);
+    expect(cell.dataset.tip).toContain('동기화');
+    await user.dblClick(cell);
+    expect(within(cell).queryByRole('textbox')).toBeNull();
+  }
+  expect(table.getAllByRole('img', { name: /읽기 전용.*동기화/ })).toHaveLength(2);
   expect(table.getByText('ERP, MES').closest('td')!.classList.contains('dict-writable')).toBe(false);
   expect(table.getByText('Receipt').closest('td')!.classList.contains('dict-writable')).toBe(true);
   expect(screen.getByText(/사전 변경 후 미반영/)).toBeTruthy();
@@ -115,4 +123,36 @@ it('용어 확인 표시는 행에 이미 보이는 원천 미연결을 빼고, 
   expect(checks.of(term(1, ['원천 미연결', '도메인 미지정']))).toEqual([]);
   expect(checks.of(term(2, ['도메인 미지정', '구성 단어 확인 필요']))).toEqual(['구성 단어 확인 필요']);
   expect(rowChecks([term(1, ['도메인 미지정'])]).shared).toEqual([]);
+});
+
+
+it('단어 행의 삭제 요청은 이름과 줄, 판을 보내고 승인 전에는 행을 유지한다', async () => {
+  const user = userEvent.setup();
+  const calls: [string, RequestInit | undefined][] = [];
+  server(calls);
+  render(<StandardsDictionary active onNavigate={() => {}}/>);
+  await user.click(await screen.findByRole('button', { name: '단어' }));
+  const row = (await screen.findByText('Receipt')).closest('tr')!;
+  const remove = within(row).getByRole('button', { name: '접수 삭제 요청' });
+  expect(remove.textContent).toContain('삭제 요청');
+  await user.click(remove);
+  const dialog = within(screen.getByRole('dialog', { name: '단어 삭제 요청' }));
+  expect(calls.some(([url]) => url.includes('/proposals'))).toBe(false);
+  const author = dialog.getByLabelText(/요청자/);
+  await user.clear(author);
+  await user.type(author, '표준팀');
+  await user.click(dialog.getByRole('button', { name: '삭제 요청' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const [, init] = calls.find(([url]) => url.includes('/words/proposals'))!;
+  expect(JSON.parse(String(init?.body))).toMatchObject({ mode: 'delete', original: '접수', original_line: 1, base: 'words-fp', saved_by: '표준팀' });
+  expect(screen.getByText('Receipt')).toBeTruthy();
+});
+
+it('마지막 항목까지 삭제한 사전에서도 삭제만 보기로 복원할 수 있다', async () => {
+  const user = userEvent.setup();
+  server([], undefined, true);
+  render(<StandardsDictionary active onNavigate={() => {}}/>);
+  await user.click(await screen.findByRole('button', { name: '단어' }));
+  await user.selectOptions(screen.getByRole('combobox', { name: '삭제 항목 보기' }), 'only');
+  expect(await screen.findByRole('button', {name:'수량 복원'})).toBeTruthy();
 });

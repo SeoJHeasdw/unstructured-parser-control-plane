@@ -4,6 +4,7 @@
 .std-library .fi-grid { grid-template-columns: minmax(0, 1fr) 140px minmax(130px, 190px) 104px; padding: 0 16px 0 24px; }
 .std-library .fi-file { cursor: default; }
 .std-library .fi-name small.is-empty { color: var(--ink-4, var(--ink-3)); }
+.std-library .fi-state.is-indexed { color:#226959; background:#e7f4ee; }
 .std-library .fi-state svg { flex: none; }
 .std-library .fi-primary, .lib-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; white-space: nowrap; }
 .lib-btn { padding: 0 12px; font-size: 12.5px; font-weight: 650; }

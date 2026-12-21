@@ -26,7 +26,7 @@ export async function uploadCollection(batch: Collected, parent: FolderRef, know
       const result = await upload(spot.domain,file,spot.path,report);
       if (result.duplicate) duplicates++; else saved++;
       empty += result.empty;
-      if (result.error) errors.push(name + ' · 원본은 저장, 글자는 못 읽음 · ' + result.error);
+      if (result.error) errors.push(name + ' · 원본 저장 완료 · 검색·AI 미반영 · ' + result.error);
     } catch (e) {errors.push(name + ' · ' + (e as Error).message);}
   }
   const detail = (created ? ' · 폴더 ' + created + '개 만듦' : '')

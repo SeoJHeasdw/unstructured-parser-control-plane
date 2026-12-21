@@ -796,3 +796,22 @@ it('파일 올리기 창에 여러 폴더를 놓으면 올리기 전까지 기�
   expect(await screen.findByText(/2건 저장/)).toBeTruthy();
   expect(writes).toEqual(['하나','둘','하나/기록.txt','둘/기록.txt']);
 });
+
+it('자료 새로고침으로 검색 미반영 자료를 다시 읽고 AI 분석을 활성화한다', async () => {
+  const u = userEvent.setup();
+  let recovered = false;
+  const fetch = vi.fn(async (url:string) => {
+    if (url.endsWith('/sources?retry_errors=true')) recovered = true;
+    if (url.includes('/sources')) return json({sources:[{...source, folder:'', error:recovered?'':'문서 보안(DRM)', size:recovered?100:0}],connected:true});
+    return json({});
+  });
+  vi.stubGlobal('fetch',fetch);
+  evidence();
+  const status = await screen.findByText('검색 미반영');
+  expect(status.dataset.tip).not.toContain('DRM');
+  expect(screen.getByRole('button',{name:'판매.xlsx AI 분석'})).toHaveProperty('disabled',true);
+  await click(u,'자료 새로고침');
+  await screen.findByText('검색 가능');
+  expect(screen.queryByText('검색 미반영')).toBeNull();
+  expect(screen.getByRole('button',{name:'판매.xlsx AI 분석'})).toHaveProperty('disabled',false);
+});

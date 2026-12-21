@@ -7,7 +7,7 @@ import type { Entry, Kind } from './api';
 import { kinds } from './governance';
 import type { Receipt } from './governance';
 
-type Column = {key:keyof Entry; label:string; code?:boolean; derived?:boolean};
+export type DictionaryColumn = {key:keyof Entry; label:string; code?:boolean; derived?:string; tip?:string};
 type Pending = {entry:Entry; values:Record<string,string>};
 type Draft = {base:string; rows:Record<number,Pending>};
 export function cell(entry:Entry,key:keyof Entry) {
@@ -50,7 +50,7 @@ export function useCellEdits(kind:Kind,version?:string) {
 }
 type Edits=ReturnType<typeof useCellEdits>;
 
-export function DictionaryCell({entry,column,children,edits}:{entry:Entry; column:Column;children:ReactNode; edits?:Edits}) {
+export function DictionaryCell({entry,column,children,edits}:{entry:Entry; column:DictionaryColumn;children:ReactNode; edits?:Edits}) {
   const key=column.key;
   const version=edits?.version;
   const editable=!!version && !edits?.stale && key!=='id' && !column.derived && entry.deleted!=='Y';
@@ -71,7 +71,8 @@ export function DictionaryCell({entry,column,children,edits}:{entry:Entry; colum
   }
   const label=entry.line+'행 '+column.label;
   return <td ref={ref} tabIndex={editable?0:undefined} aria-label={editable?label:undefined}
-    className={[(key==='description'?'std-desc':''),editable?'dict-writable':'',current!==undefined?'dict-modified':'',input?'dict-editing':''].join(' ')}
+    data-tip={column.derived}
+    className={[column.derived?'dict-derived':'',(key==='description'?'std-desc':''),editable?'dict-writable':'',current!==undefined?'dict-modified':'',input?'dict-editing':''].join(' ')}
     title={editable ? current!==undefined ? '승인본 · '+(cell(entry,key)||'빈칸') : '두 번 클릭 또는 F2로 수정' : undefined}
     onDoubleClick={begin} onKeyDown={event=>{
       if (!editable || input || event.target!==event.currentTarget) return;
@@ -106,7 +107,7 @@ function payload(rows:Pending[]) {
   return rows.map(({entry,values})=>({line:entry.line,values}));
 }
 
-export function EditBar({kind,columns,edits,done,active}:{kind:Kind;columns:Column[];edits:Edits;done:(r:Receipt)=>void;active:boolean}) {
+export function EditBar({kind,columns,edits,done,active}:{kind:Kind;columns:DictionaryColumn[];edits:Edits;done:(r:Receipt)=>void;active:boolean}) {
   const {pending,draft,stale,clear,update}=edits;
   const [open,setOpen]=useState(false), [busy,setBusy]=useState(false);
   const [confirmDialog,ask]=useConfirm();

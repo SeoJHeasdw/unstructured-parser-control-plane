@@ -62,9 +62,9 @@ export function AgentPanel({folded,children}:{folded:boolean;children:[ReactNode
   }
   return <div ref={host} className={'registration-layout'+(folded?' is-folded':'')}
     style={{'--agent-width':width+'px'} as React.CSSProperties}>
-    {children[0]}
-    {!folded && <div className="agent-divider" role="separator" aria-label="대화창 너비" aria-orientation="vertical"
-      tabIndex={0} aria-valuemin={290} aria-valuemax={limit} aria-valuenow={width}
+    <div className="agent-slot" inert={folded} aria-hidden={folded}>{children[0]}</div>
+    <div className="agent-divider" inert={folded} aria-hidden={folded} role="separator" aria-label="대화창 너비" aria-orientation="vertical"
+      tabIndex={folded ? -1 : 0} aria-valuemin={290} aria-valuemax={limit} aria-valuenow={width}
       data-tip="드래그 또는 좌우 키로 크기 조절 · 두 번 눌러 기본 너비"
       onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);e.preventDefault();}}
       onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))resize(e.clientX-host.current!.getBoundingClientRect().left-6);}}
@@ -72,7 +72,7 @@ export function AgentPanel({folded,children}:{folded:boolean;children:[ReactNode
       onKeyDown={e=>{
         const value=({ArrowLeft:width-24,ArrowRight:width+24,Home:290,End:limit,Enter:360} as Record<string,number>)[e.key];
         if(value!==undefined){e.preventDefault();resize(value);}
-      }}/>}
+      }}/>
     {children[1]}
   </div>;
 }

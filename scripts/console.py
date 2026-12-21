@@ -1,6 +1,6 @@
 """비정형 관리 콘솔 설치(setup)·실행(run)·초기화(reset).
 
-사람은 setup.cmd / run.cmd / reset.cmd (macOS·Linux·Git Bash는 ./setup.sh / ./run.sh / ./reset.sh)만 쓴다. 래퍼는 Python을 찾아 이 파일을 부른다.
+setup·run·reset·gov_reset은 Windows에서 .cmd, macOS·Linux·Git Bash에서 .sh로 실행한다. 래퍼는 Python을 찾아 이 파일을 부른다.
 
 setup  backend/.venv, Python 패키지, 화면 빌드, .env, 자체 점검. 네트워크를 쓴다(--offline이면 묶음 안의 파일만).
        기본은 Docling(PDF·Office 파싱)까지 넣는 전체 모드(Python 3.12). --lite는 Docling 없이 TXT·CSV·MD·LOG만(3.12~3.15).
@@ -17,12 +17,15 @@ manifest  (개발자용) 소스 폴더의 파일 목록(scripts/source-files.txt
 reset  데이터 폴더의 문서·파싱 결과·검수 요청·에이전트 작업 이력을 지운다(RESET_ITEMS). 콘솔이 꺼져 있어야 하고,
        지울 목록을 보여 준 뒤 yes 를 받아야 지운다. 설치, .env, 모델 연결 설정(settings/), 원래 문서 폴더는 남긴다.
 
-Windows·macOS·Linux 공통이고 Python 3.9 이상에서 돈다. 가상환경을 만들기 전에 돌므로 표준 라이브러리만 쓴다.
+gov-reset  일반 사전 한 종류의 승인본을 비운다. 설치된 가상환경에서 표준 저장소를 불러온다.
+
+설치 전 진입점은 Python 3.9 이상과 표준 라이브러리만 쓴다.
 """
 from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime
 import hashlib
 from http.client import HTTPConnection, HTTPException
@@ -821,6 +824,59 @@ def move_aside(folder, names):
     return trash
 
 
+@contextmanager
+def stopped_console(folder):
+    with (folder / "server.lock").open("a+") as server_lock:
+        try:
+            try_lock(server_lock)  # 지우는 동안 콘솔이 같은 폴더로 시작하지 못하게 잡아 둔다.
+        except OSError:
+            raise SetupError("콘솔이 실행 중입니다. 실행 창에서 Ctrl+C로 끈 뒤 다시 실행하세요.") from None
+        try:
+            if lock_held(folder / "agent" / "pump.lock"):
+                raise SetupError("에이전트 묶음 작업(OpenCode의 parse·wait)이 진행 중입니다. OpenCode를 닫은 뒤 다시 실행하세요.")
+            yield
+        finally:
+            unlock(server_lock)
+
+
+GOV_KINDS = {"words": "단어", "terms": "용어", "domains": "도메인"}
+
+
+def gov_reset(args):
+    import sqlite3
+    sys.path.insert(0, str(BACKEND))
+    try:
+        from app.standards.store import StandardsStore
+    finally:
+        sys.path.pop(0)
+
+    folder = runtime_folder()
+    label = GOV_KINDS[args.kind]
+    say(f"일반 사전 · {label} · {folder / 'standards'}", "gov_reset")
+
+    def confirm(active, deleted):
+        print(f"{label} 사전 전체 {active + deleted:,}건을 지웁니다(사용 중 {active:,}건, 삭제 상태 {deleted:,}건).")
+        if args.kind in ("words", "terms"):
+            print("단어별 관련 시스템과 연결 용어 수의 동기화 결과도 비웁니다.")
+        print("다른 사전·승인 이력·원천 매핑·업무 자료·원본 Excel은 유지합니다.")
+        print("연결된 항목은 다시 확인해야 합니다. 초기화한 항목은 화면에서 복원할 수 없습니다.", flush=True)
+        return confirm_reset(args)
+
+    count = 0
+    store = StandardsStore(folder)
+    if store.database.is_file() or (store.root / f"{args.kind}.json").is_file():
+        with stopped_console(folder):
+            try:
+                count = store.reset_dictionary(args.kind, confirm)
+            except (ValueError, sqlite3.Error) as exc:
+                raise SetupError(f"{label} 사전 초기화를 중단했습니다. {exc}") from exc
+    if count is None:
+        say("취소했습니다. 아무것도 지우지 않았습니다.", "gov_reset")
+        return 1
+    say(f"{label} 사전 {count:,}건을 초기화했습니다." if count else "지울 것이 없습니다.", "gov_reset")
+    return 0
+
+
 def reset(args):
     folder = runtime_folder()
     say(f"데이터 폴더: {folder}", "reset")
@@ -830,36 +886,27 @@ def reset(args):
     if not any((folder / marker).exists() for marker in RESET_MARKERS):
         raise SetupError(f"이 폴더에 콘솔 데이터 표식({', '.join(RESET_MARKERS)})이 없어 지우지 않았습니다. "
                          "DOCOPS_RUNTIME_DIR 설정이 맞는지 확인하세요.")
-    with (folder / "server.lock").open("a+") as server_lock:
-        try:
-            try_lock(server_lock)  # 지우는 동안 콘솔이 같은 폴더로 시작하지 못하게 잡아 둔다.
-        except OSError:
-            raise SetupError("콘솔이 실행 중입니다. 실행 창에서 Ctrl+C로 끈 뒤 다시 실행하세요.") from None
-        try:
-            if lock_held(folder / "agent" / "pump.lock"):
-                raise SetupError("에이전트 묶음 작업(OpenCode의 parse·wait)이 진행 중입니다. OpenCode를 닫은 뒤 다시 실행하세요.")
-            names = [name for name, _ in RESET_ITEMS if (folder / name).exists()]
-            leftovers = sorted(path for path in folder.glob(f"{TRASH_PREFIX}*") if path.is_dir())
-            if not names and not leftovers:
-                say("지울 것이 없습니다(이미 초기화된 상태).", "reset")
-                return 0
-            if names:
-                print("\n지울 것:", flush=True)
-                for name, label in RESET_ITEMS:
-                    if name in names and label:
-                        print(describe(folder, name, label), flush=True)
-            if leftovers:
-                print(f"  - 지난 초기화에서 남은 폴더 {len(leftovers)}개", flush=True)
-            print(f"남기는 것: {KEPT}\n", flush=True)
-            if not confirm_reset(args):
-                say("취소했습니다. 아무것도 지우지 않았습니다.", "reset")
-                return 1
-            trash = move_aside(folder, names) if names else None
-            if "agent" in names:
-                (folder / "agent").mkdir()  # 켜 둔 OpenCode의 MCP 서버가 이 폴더에 이어서 기록한다.
-            remaining = [path for path in ([trash] if trash else []) + leftovers if not remove_tree(path)]
-        finally:
-            unlock(server_lock)
+    with stopped_console(folder):
+        names = [name for name, _ in RESET_ITEMS if (folder / name).exists()]
+        leftovers = sorted(path for path in folder.glob(f"{TRASH_PREFIX}*") if path.is_dir())
+        if not names and not leftovers:
+            say("지울 것이 없습니다(이미 초기화된 상태).", "reset")
+            return 0
+        if names:
+            print("\n지울 것:", flush=True)
+            for name, label in RESET_ITEMS:
+                if name in names and label:
+                    print(describe(folder, name, label), flush=True)
+        if leftovers:
+            print(f"  - 지난 초기화에서 남은 폴더 {len(leftovers)}개", flush=True)
+        print(f"남기는 것: {KEPT}\n", flush=True)
+        if not confirm_reset(args):
+            say("취소했습니다. 아무것도 지우지 않았습니다.", "reset")
+            return 1
+        trash = move_aside(folder, names) if names else None
+        if "agent" in names:
+            (folder / "agent").mkdir()  # 켜 둔 OpenCode의 MCP 서버가 이 폴더에 이어서 기록한다.
+        remaining = [path for path in ([trash] if trash else []) + leftovers if not remove_tree(path)]
     say("초기화했습니다. 문서·묶음·검수 요청 번호(D·B·V)는 1부터 다시 매깁니다.", "reset")
     for path in remaining:
         say(f"[주의] 사용 중이라 다 지우지 못한 파일이 {path} 에 남았습니다. 콘솔에는 보이지 않고, 다음 reset 때 다시 지웁니다.", "reset")
@@ -898,6 +945,12 @@ def parse_args(argv=None):
     reset_parser = commands.add_parser("reset", help="문서·파싱 결과·검수 요청·에이전트 작업 이력 지우기 "
                                        "(설치·.env·모델 연결 설정·원래 문서 폴더는 남김)")
     reset_parser.add_argument("--yes", action="store_true", help="지울 목록을 보여 준 뒤 묻지 않고 지움")
+    gov = commands.add_parser("gov-reset", allow_abbrev=False, help="일반 사전 한 종류의 승인본 초기화",
+                              description="콘솔 종료 후 사전 하나를 선택하세요. 삭제 상태 항목도 지우며 화면에서 복원할 수 없습니다.")
+    target = gov.add_mutually_exclusive_group(required=True)
+    for kind, label in GOV_KINDS.items():
+        target.add_argument("--" + label, "--" + kind, action="store_const", const=kind, dest="kind", help=label + " 사전 비우기")
+    gov.add_argument("--yes", action="store_true", help="건수를 보여 준 뒤 묻지 않고 지움")
     args = parser.parse_args(argv)
     if args.command == "run" and not 1 <= args.port <= 65535:
         parser.error("포트는 1~65535 사이여야 합니다.")
@@ -912,7 +965,7 @@ def main(argv=None):
             pass
     try:
         args = parse_args(argv)
-        return {"setup": setup, "run": start, "reset": reset, "manifest": manifest}[args.command](args)
+        return {"setup": setup, "run": start, "reset": reset, "gov-reset": gov_reset, "manifest": manifest}[args.command](args)
     except (SetupError, OSError, subprocess.SubprocessError) as exc:
         print(f"[error] {exc}", file=sys.stderr, flush=True)
         return 1

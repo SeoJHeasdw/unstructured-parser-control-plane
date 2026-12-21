@@ -97,11 +97,14 @@ def _snippets(parts):
 
 def _read(rel: str, data: bytes):
     title = rel.rsplit("/", 1)[-1]
-    if Path(title).suffix.lower() in KEPT:
+    suffix = Path(title).suffix.lower()
+    if suffix in KEPT:
         return [], ""
     try:
         parts = sections(title, data)
     except HTTPException as exc:
+        if suffix in (".xlsx", ".xlsm") and data and not data.removeprefix(b"\xef\xbb\xbf").startswith(b"PK"):
+            return [], "서버가 Excel 셀 값을 확인하지 못했습니다. 사전 PC의 파일 열람 권한을 확인하고 자료 새로고침을 눌러 주세요."
         return [], str(exc.detail)
     snippets, _, _ = _snippets(parts)
     return parts, "" if snippets or title.lower().endswith(".pdf") else "읽을 글자가 없습니다."
@@ -116,7 +119,7 @@ def _forget(db, sources):
             db.execute(sql, (source,) * sql.count("?"))
 
 
-def _index(store, rel: str, data: bytes, mtime: float, parts, error: str) -> int:
+def _index(store, rel: str, data: bytes, mtime: float, parts, error: str, *, file_size: int) -> int:
     segments = rel.split("/")
     domain, folder, title = segments[0], "/".join(segments[1:-1]), segments[-1]
     kind = Path(title).suffix.lower()[1:]
@@ -133,13 +136,13 @@ def _index(store, rel: str, data: bytes, mtime: float, parts, error: str) -> int
             db.execute("UPDATE sources SET domain=?,title=?,created=?,digest=?,size=? WHERE id=?",
                        (domain, title, changed, digest, size, source))
             db.execute("UPDATE source_assets SET folder=?,format=?,pages=? WHERE source=?", (folder, kind, pages, source))
-            db.execute("UPDATE source_files SET bytes=?,mtime=?,error=? WHERE source=?", (len(data), mtime, error, source))
+            db.execute("UPDATE source_files SET bytes=?,mtime=?,error=? WHERE source=?", (file_size, mtime, error, source))
         else:
             source = db.execute("INSERT INTO sources(domain,title,created,digest,size) VALUES(?,?,?,?,?)",
                                 (domain, title, changed, digest, size)).lastrowid
             db.execute("INSERT INTO source_assets VALUES(?,?,?,?,?)", (source, folder, kind, b"", pages))
             db.execute("INSERT INTO source_files(source,path,bytes,mtime,error) VALUES(?,?,?,?,?)",
-                       (source, rel, len(data), mtime, error))
+                       (source, rel, file_size, mtime, error))
         db.executemany("INSERT INTO passages(source,location,body) VALUES(?,?,?)",
                        ((source, loc, text) for loc, text in snippets))
         index_keys(db, source, sheet=kind in ("xlsx", "xlsm", "csv", "tsv"))
@@ -163,33 +166,55 @@ def refresh_changed(store, paths):
                                  (rel,)).fetchone()
             if row and row[0] != hashlib.sha256(rel.encode() + b"\0" + data).hexdigest():
                 parts, error = _read(rel, data)
-                _index(store, rel, data, stat.st_mtime, parts, error)
+                _index(store, rel, data, stat.st_mtime, parts, error, file_size=stat.st_size)
 
 
-def sync(store) -> None:
-    """기준 폴더와 색인을 맞춘다. 새로 생기거나 크기·수정 시각이 바뀐 파일만 다시 읽는다."""
+def retry_failed(store, source):
+    with _syncing:
+        with store.session() as db:
+            row = db.execute("SELECT path FROM source_files WHERE source=? AND error!=''", (source,)).fetchone()
+        if not row:
+            return
+        rel = row["path"]
+        target = store.library / rel
+        try:
+            if not target.resolve().is_relative_to(store.library.resolve()):
+                return
+            stat = target.stat()
+            data = target.read_bytes()
+        except OSError:
+            return
+        parts, error = _read(rel, data)
+        if not error:
+            _index(store, rel, data, stat.st_mtime, parts, error, file_size=stat.st_size)
+
+
+def sync(store, *, retry_errors=False) -> None:
     with _syncing:
         found = scan(store)
         with store.session() as db:
-            known = {r["path"]: (r["source"], r["bytes"], r["mtime"]) for r in db.execute("SELECT * FROM source_files")}
+            known = {r["path"]: r for r in db.execute("SELECT * FROM source_files")}
             pending = {r[0] for r in db.execute("""SELECT source FROM source_files
                         WHERE source NOT IN (SELECT source FROM passage_indexes)""")}
-        gone = [source for path, (source, _, _) in known.items() if path not in found]
+        gone = [row["source"] for path, row in known.items() if path not in found]
         if gone:
             with store.session(write=True) as db:
                 _forget(db, gone)
         for rel, (size, mtime) in found.items():
-            if rel in known and known[rel][1:] == (size, mtime):
-                if known[rel][0] in pending:
+            row = known.get(rel)
+            unchanged = row is not None and (row["bytes"], row["mtime"]) == (size, mtime)
+            if unchanged and not (retry_errors and row["error"]):
+                if row["source"] in pending:
                     with store.session(write=True) as db:
-                        index_keys(db, known[rel][0], sheet=Path(rel).suffix.lower() in (".xlsx", ".xlsm", ".csv", ".tsv"))
+                        index_keys(db, row["source"], sheet=Path(rel).suffix.lower() in (".xlsx", ".xlsm", ".csv", ".tsv"))
                 continue
             try:
                 data = (store.library / rel).read_bytes()
             except OSError:
                 continue
             parts, error = _read(rel, data)
-            _index(store, rel, data, mtime, parts, error)
+            if not unchanged or error != row["error"]:
+                _index(store, rel, data, mtime, parts, error, file_size=size)
 
 
 def file_of(store, db, source: int) -> Path | None:
@@ -222,15 +247,27 @@ def save(store, domain: str, folder: str, title: str, data: bytes) -> dict:
     if Path(title).suffix.lower() not in SUFFIXES:
         raise HTTPException(422, "PDF, Excel, CSV, TSV, TXT, MD와 원본 보관용 Word·PowerPoint·한글·이미지만 올릴 수 있습니다.")
     parts, error = _read(title, data)
-    _, size, empty = _snippets(parts)
     with _syncing:
         target, duplicate = _unique(place(store, domain, folder), title, data)
         if not duplicate:
             _write(target, data)
         rel = target.relative_to(store.library).as_posix()
+        if error and not duplicate and target.suffix.lower() in (".xlsx", ".xlsm"):
+            try:
+                saved = target.read_bytes()
+            except OSError:
+                saved = data
+            if saved != data:
+                data = saved
+                parts, error = _read(rel, data)
         with store.session() as db:
-            row = db.execute("SELECT source FROM source_files WHERE path=?", (rel,)).fetchone()
-        source = row[0] if row and duplicate else _index(store, rel, data, target.stat().st_mtime, parts, error)
+            row = db.execute("SELECT source,error FROM source_files WHERE path=?", (rel,)).fetchone()
+        if duplicate and row and (not row["error"] or error):
+            source = row["source"]
+        else:
+            stat = target.stat()
+            source = _index(store, rel, data, stat.st_mtime, parts, error, file_size=stat.st_size)
+    _, size, empty = _snippets(parts)
     return {"id": source, "duplicate": duplicate, "size": size, "empty": empty, "path": rel, "error": error}
 
 
@@ -415,7 +452,8 @@ def copy_file(store, source: int, domain: str, folder: str) -> dict:
         _write(target, data)
         rel = target.relative_to(store.library).as_posix()
         parts, error = _read(rel, data)
-        created = _index(store, rel, data, target.stat().st_mtime, parts, error)
+        stat = target.stat()
+        created = _index(store, rel, data, stat.st_mtime, parts, error, file_size=stat.st_size)
     return {"id": created, "path": rel}
 
 

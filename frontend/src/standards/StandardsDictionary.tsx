@@ -2,7 +2,7 @@ import { useUpdates } from './sync';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RelationExplorer from './RelationExplorer';
 import type { Point } from './RelationExplorer';
-import { Network, History, Maximize2, Plus, ArrowRight, BookOpen, Pencil, Trash2, ChevronDown, ClipboardPaste, FileSpreadsheet, Keyboard, LoaderCircle, Search, Sparkles, RefreshCw, TriangleAlert, Undo2 } from 'lucide-react';
+import { LockKeyhole, Network, History, Maximize2, Plus, ArrowRight, BookOpen, Pencil, Trash2, ChevronDown, ClipboardPaste, FileSpreadsheet, Keyboard, LoaderCircle, Search, Sparkles, RefreshCw, TriangleAlert, Undo2 } from 'lucide-react';
 import { HelpTip, Modal, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { workspaceHref } from '../navigation';
@@ -17,7 +17,7 @@ import StandardsReview from './StandardsReview';
 import ColumnFilter, { FilterSummary } from './ColumnFilter';
 import { encodeRules } from './columnFilters';
 import type { ColumnRules, FilterSource } from './columnFilters';
-import { DictionaryCell, EditBar, useCellEdits, cell } from './DictionaryCells';
+import { type DictionaryColumn, DictionaryCell, EditBar, useCellEdits, cell } from './DictionaryCells';
 import EntryEditor from './EntryEditor';
 import SimilarWords from './SimilarWords';
 import { useModelConfigured, setupHint } from './ai';
@@ -28,18 +28,18 @@ import './standards.css';
 import './catalog.css';
 
 const PAGE = 200;
-type Column = { key: keyof Entry; label: string; code?: boolean; derived?: boolean; tip?: string };
-/** 사전마다 화면에 고정한 열. derived는 계산 열이라 편집하지 않는다. */
-export const COLUMNS: Record<Kind, Column[]> = {
+const WORD_SYNC = '읽기 전용 · 동기화를 누르면 승인된 용어에서 다시 계산합니다.';
+const TERM_SYSTEMS = '읽기 전용 · 승인된 원천 매핑 현황에서 시스템 이름을 자동으로 가져옵니다.';
+export const COLUMNS: Record<Kind, DictionaryColumn[]> = {
   domains: [{key:'name',label:'도메인 그룹'}, {key:'domain',label:'표준 도메인',code:true}, {key:'format',label:'형식',code:true},
     {key:'type',label:'TYPE',code:true}, {key:'length',label:'LENGTH'}, {key:'note',label:'비고'}],
   words: [{key:'id',label:'ID'}, {key:'name',label:'단어명'}, {key:'classifier',label:'분류어 여부',tip:'분류어는 용어의 마지막에 붙어 규격을 정하는 단어입니다(코드·명·번호·일자 등).'},
     {key:'description',label:'단어 정의'}, {key:'english',label:'영문'}, {key:'abbr',label:'영문 약어',code:true},
     {key:'synonyms',label:'동의어',tip:'동의어는 표준 단어로 쓰지 않는 말입니다. 문서에 나오면 해당 표준 단어로 바꿉니다.'},
     {key:'similar',label:'유의어',tip:'유의어는 뜻이 가까운 다른 표준 단어입니다. 두 단어를 모두 쓰고 서로 연결합니다.'},
-    {key:'forbidden',label:'금칙어'}, {key:'note',label:'비고'}, {key:'systems',label:'관련 시스템',derived:true}, {key:'usage',label:'용어 연결 현황',derived:true}],
+    {key:'forbidden',label:'금칙어'}, {key:'note',label:'비고'}, {key:'systems',label:'관련 시스템',derived:WORD_SYNC}, {key:'usage',label:'용어 연결 현황',derived:WORD_SYNC}],
   terms: [{key:'id',label:'ID'}, {key:'name',label:'용어'}, {key:'english',label:'영문명'}, {key:'abbr',label:'영문 약어',code:true},
-    {key:'description',label:'용어 설명'}, {key:'note',label:'비고'}, {key:'systems',label:'관련 시스템',derived:true}, {key:'sources',label:'원천 매핑 현황'}],
+    {key:'description',label:'용어 설명'}, {key:'note',label:'비고'}, {key:'systems',label:'관련 시스템',derived:TERM_SYSTEMS}, {key:'sources',label:'원천 매핑 현황'}],
 };
 const PLACEHOLDER: Record<Kind, string> = {
   domains: '도메인 그룹\t표준 도메인\t형식\tTYPE\tLENGTH\t비고\n번호\tV10\tV\tVARCHAR\t10\t\n금액\tN(15,2)\tN\tNUMERIC\t15,2\t',
@@ -67,8 +67,12 @@ function EntryTable({ kind, entries, edit, history, duplicate, explore, edits, f
   };
   const columns = COLUMNS[kind].filter(column => !!edits || (!column.derived && (term || column.key === 'classifier' || column.key === 'name' || column.key === 'abbr' || entries.some(entry => cell(entry, column.key)))));
   return <div className="std-table-wrap"><table className="std-table is-compact">
-    <thead><tr>{!edit && <th scope="col">줄</th>}{columns.map(column => <th key={column.key} scope="col">{column.label}{column.tip && <HelpTip text={column.tip}/>}<ColumnFilter column={column.key} label={column.label} source={filters}/></th>)}
-      {edit && <th scope="col">탐색 · 변경 요청</th>}</tr></thead>
+    <thead><tr>{!edit && <th scope="col">줄</th>}{columns.map(column => <th key={column.key} scope="col" className={column.derived ? 'dict-derived' : undefined}>
+        {column.label}{column.derived && <HelpTip icon={<LockKeyhole size={13} aria-hidden="true"/>} text={column.derived}/>}{column.tip && <HelpTip text={column.tip}/>}<ColumnFilter column={column.key} label={column.label} source={filters}/></th>)}
+      {edit && <th scope="col" className="dict-actions">탐색 · 변경 요청
+        <HelpTip text={'삭제 요청이 승인되면 목록에서 빠집니다. 삭제만 보기에서 관리자가 복원할 수 있습니다.' +
+          (practice ? '' : ' 초기에 ' + kinds[kind] + ' 사전 전체를 비우려면 서버를 끄고 gov_reset.cmd --' + kinds[kind] + ' 명령을 실행하세요. 이 작업은 복원할 수 없습니다.')}/>
+      </th>}</tr></thead>
     <tbody>{entries.map(entry => { const removed = entry.deleted === 'Y'; return <Fragment key={entry.line}><tr className={removed ? 'is-deleted' : undefined}>
       {!edit && <td className="std-line">{entry.line}</td>}
       {columns.map(column => <DictionaryCell key={column.key} entry={entry} column={column} edits={edits}>
@@ -86,12 +90,14 @@ function EntryTable({ kind, entries, edit, history, duplicate, explore, edits, f
           {entry.sources.slice(0,2).map(row => <code key={sourcePathText(row)}>{!row.system && <span className="std-code is-warn">시스템 미상</span>} {sourcePathText(row)} {explore && <button className="rel-path" aria-label={sourcePathText(row)+' 관계 보기'} onClick={() => explore(entry,sourcePathText(row))}><Network size={13}/></button>}</code>)}
           {entry.sources.length > 2 && <small>외 {entry.sources.length-2}건</small>}</div> : <span className="std-blank">미연결</span>
         : cell(entry, column.key) ? column.code ? <code>{cell(entry, column.key)}</code> : cell(entry, column.key) : <span className="std-blank">—</span>}</DictionaryCell>)}
-      {edit && <td><div className="gov-row-actions">
+      {edit && <td className="dict-actions"><div className="gov-row-actions">
         {removed ? restore && <button className="text-button" aria-label={rowName(entry) + ' 복원'} onClick={() => restore(entry)}><Undo2 size={14}/> 복원</button> : <>
-        {explore && <button className="rel-launch" aria-label={rowName(entry)+' '+detailLabel} onClick={() => explore(entry)}><Network size={16}/>{detailLabel}</button>}
-        <button disabled={!!edits?.draft?.rows[entry.line]} aria-label={rowName(entry) + ' 수정'} className="text-button" onClick={() => edit(entry, false)}><Pencil size={14}/> 수정</button>
+        {explore && <button className="rel-launch" data-tip={detailLabel} aria-label={rowName(entry)+' '+detailLabel} onClick={() => explore(entry)}><Network size={16}/><span>{detailLabel}</span></button>}
+        <button disabled={!!edits?.draft?.rows[entry.line]} aria-label={rowName(entry) + ' 수정'} data-tip="수정" className="text-button" onClick={() => edit(entry, false)}><Pencil size={14}/><span>수정</span></button>
         {history && <button className="text-button" data-tip="이 이름으로 변경 이력 검색" aria-label={rowName(entry) + ' 이력'} onClick={() => history(entry.name)}><History size={15}/></button>}
-        <button disabled={!!edits?.draft?.rows[entry.line]} aria-label={rowName(entry) + ' 삭제'} className="button-quiet" onClick={() => edit(entry, true)}><Trash2 size={15}/></button>
+        <button disabled={!!edits?.draft?.rows[entry.line]} aria-label={rowName(entry) + ' 삭제 요청'} className="button-quiet dict-delete"
+          data-tip={edits?.draft?.rows[entry.line] ? '이 행의 수정 내용을 먼저 신청하거나 되돌려 주세요.' : '승인 후 목록에서 빠집니다. 관리자가 복원할 수 있습니다.'}
+          onClick={() => edit(entry, true)}><Trash2 size={15}/>삭제 요청</button>
       </>}</div></td>}
     </tr>{term && expanded.includes(entry.line) && <tr><td colSpan={columns.length + 1}><TermDetails entry={entry}/>
       {edit && duplicate && !removed && <div className="catalog-related">
@@ -373,7 +379,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
         </>}
         <span className="std-spacer"/>
         {!!summary?.count && !edits.draft && <HelpTip icon={<Keyboard size={15} aria-hidden="true"/>}
-          text="셀을 두 번 클릭하거나 F2로 편집합니다. Enter로 확정하고 Tab으로 다음 칸에 갑니다. 수정한 셀은 모아서 한 번에 신청합니다.">셀 편집</HelpTip>}
+          text="두 번 클릭하거나 F2로 편집하고 Enter로 확정합니다. 수정한 셀은 모아서 신청합니다. 자물쇠가 있는 열은 자동 계산하며 ID는 행의 수정에서 바꿉니다.">셀 편집</HelpTip>}
         {summary && <a className="button-quiet" href={dictionaryXlsx(kind)} download aria-label="Excel 내려받기" data-tip="승인된 사전 Excel 내려받기"><FileSpreadsheet size={16}/></a>}
         <button type="button" disabled={!state} className="button-secondary" onClick={() => setImporting(true)}>
           <ClipboardPaste size={15}/>{summary ? 'Excel 일괄 요청' : 'Excel 사전 넣기'}</button>
@@ -381,8 +387,10 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
           <Plus size={15}/>{kinds[kind]} 신청</button>
       </div>
       {edits.draft && <EditBar key={'edit-'+kind} kind={kind} columns={COLUMNS[kind]} edits={edits} done={done} active={active}/>}
-      {!summary?.count ? <div className="gov-empty">
+      {!summary || (!summary.count && !(removed && summary.deleted)) ? <div className="gov-empty">
         <BookOpen size={28} aria-hidden="true"/>
+        {!!summary?.deleted && <button className="button-secondary" onClick={() => {setRemoved('only'); setLimit(PAGE);}}>
+          <Undo2 size={15}/>삭제된 항목 {summary.deleted.toLocaleString()}건 보기</button>}
         <h3>{kind === 'words' ? '이름을 만들 때 쓰는 단어부터 등록하세요' : kind === 'domains' ? '도메인 그룹별로 규격을 등록하세요' : '용어를 신청하거나 기존 용어 사전을 가져오세요'}</h3>
         <p>{kind === 'words' ? 'Excel에서 단어명과 영문 약어 열을 선택하세요. ID나 정의가 있으면 함께 가져옵니다.' :
           kind === 'domains' ? '도메인 그룹(코드·일시·번호 등)과 표준 도메인(V10·I10·N(12,2)·DTM)을 가져옵니다. 형식·TYPE·LENGTH는 비우면 채웁니다.' : '용어명이 같아도 원천별로 구분합니다. 하나의 용어에 여러 원천 컬럼을 연결할 수 있습니다.'}</p>

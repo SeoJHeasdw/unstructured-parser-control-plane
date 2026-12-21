@@ -209,8 +209,16 @@
 .context-tree input { accent-color:var(--accent); width:15px; height:15px; flex-shrink:0; }
 .context-tree label { cursor:pointer; }
 .registration-layout { display:grid; grid-template-columns:var(--agent-width) 12px minmax(0,1fr); align-items:stretch; min-width:0; }
-.registration-layout.is-folded { grid-template-columns:minmax(0,1fr); }
-.is-folded .term-agent { display:none; }
+.registration-layout.is-folded { grid-template-columns:0px 0px minmax(0,1fr); }
+.agent-slot { min-width:0; overflow:clip; }
+.agent-slot .term-agent { width:var(--agent-width); }
+.is-folded .agent-slot { opacity:0; transform:translateX(-12px); }
+.is-folded .agent-divider { opacity:0; }
+@media(prefers-reduced-motion:no-preference) {
+  .registration-layout:not(:has(.agent-divider:active)) { transition:grid-template-columns .24s ease, gap .24s ease; }
+  .agent-slot { transition:opacity .18s ease, transform .24s ease, max-height .24s ease; }
+  .agent-divider { transition:opacity .18s ease; }
+}
 .agent-divider { cursor:col-resize; touch-action:none; position:relative; display:grid; place-items:center; user-select:none; }
 .agent-divider::before { content:""; height:42px; width:4px; border-radius:6px; background:var(--rule-strong); transition:height .18s; }
 .agent-divider:is(:hover,:focus-visible,:active)::before { height:90px; background:var(--accent); }
@@ -272,7 +280,11 @@
 .term-agent .agent-trace[open] { max-height:130px; overflow:auto; flex:none; white-space:pre-wrap; }
 .prior-term { padding:10px; border-radius:var(--r-1); background:var(--surface-2); }
 @media(max-width:960px) {
-  .registration-layout { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .registration-layout, .registration-layout.is-folded { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .registration-layout.is-folded { gap:0; }
+  .agent-slot { max-height:440px; }
+  .agent-slot .term-agent { width:100%; }
+  .is-folded .agent-slot { max-height:0; }
   .agent-divider,.term-hint { display:none; }
   .term-agent { height:440px; }
   .agent-welcome { margin-top:4px; }

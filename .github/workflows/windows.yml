@@ -12,6 +12,7 @@ on:
       - 'setup.cmd'
       - 'run.cmd'
       - 'reset.cmd'
+      - 'gov_reset.cmd'
       - '.github/workflows/windows.yml'
 
 permissions:

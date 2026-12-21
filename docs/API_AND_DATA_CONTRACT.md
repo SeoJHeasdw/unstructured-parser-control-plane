@@ -56,7 +56,7 @@
 | `POST /api/standards/review` | 관리자 승인·반려 | `200` count, fingerprint | `403` 키 불일치, `409` 동시 변경 |
 | `GET /api/standards/relations` | `kind`(words, domains, terms, origin, source), `line`(사전 행 또는 자료 번호), `path`(원천 경로), `version`(현재 사전 또는 자료 지문) | `200` focus, nodes, hits | `404` 항목 없음, `409` 판본 변경 |
 | `POST /api/standards/relations/evidence` | 용어 행과 지문, 자료의 인용 위치와 문장을 확인하고 직접 연결·해제 | `200` enabled | `409` 사전·문서 변경 또는 인용 불일치 |
-| `GET /api/standards/sources`, `POST /api/standards/sources/file`, `POST /api/standards/sources/note`, `GET /api/standards/evidence` | 기준 폴더를 다시 읽은 자료 목록(`sources`)·폴더와 설명(`folders`)·업무자료 경로(`root`)·모델 연결 여부, 파일·메모를 기준 폴더에 저장, 업무 영역 검색 | `200` | `415` 본문 형식, `422` 자료 오류 |
+| `GET /api/standards/sources?retry_errors=true`, `POST /api/standards/sources/file`, `POST /api/standards/sources/note`, `GET /api/standards/evidence` | 기준 폴더를 다시 읽은 자료 목록(`sources`)·폴더와 설명(`folders`)·업무자료 경로(`root`)·모델 연결 여부, 파일·메모를 기준 폴더에 저장, 업무 영역 검색 | `200` | `415` 본문 형식, `422` 자료 오류 |
 | `POST /api/standards/folders`, `DELETE /api/standards/folders?domain=&path=` (2026-12-15) | 기준 폴더에 폴더 만들기·설명 저장(`{domain, path, note}`, 있으면 설명만 바꿈), 파일이 없는 폴더 지우기(하위 폴더 포함) | `200` `{domain, path, note}` / `{removed}` | `404` 없는 폴더, `409` 파일이 든 폴더, `422` 경로 형식 |
 | `POST /api/standards/folders/trash` | 확인한 폴더와 하위 자료를 휴지통으로 이동 | `200` `{removed, trash}` | `404` 없는 폴더, `409` 내용 불일치·이동 불가, `422` 잘못된 경로 |
 | `POST /api/standards/sources/{id}/move`, `POST …/copy`, `DELETE /api/standards/sources/{id}`, `POST /api/standards/folders/move` (2026-12-15) | 자료 파일을 다른 폴더·영역으로 옮기기(`{domain, folder}` → `{id, path, moved}`, 이미 그 폴더면 `moved: false`)·복사하기(같은 본문을 새 자료 번호로, → `{id, path}`)·지우기(`{removed}`), 폴더·업무 영역을 새 경로로 옮기거나 이름 바꾸기(`{domain, path, to_domain, to_path}` → `{domain, path, moved}`) | `200` | `404` 없는 자료·파일·폴더·대상 위치, `409` 대상에 같은 이름의 파일·폴더이거나 다른 프로그램이 쓰는 중, `422` 영역 이름 오류·기준 폴더 밖·폴더를 자기 아래로·12단계 초과 |
@@ -685,7 +685,8 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 ### 저장
 
-- `runtime/standards/governance.sqlite3`의 published는 승인본, batches와 changes는 요청과 처리 이력, sources·passages·source_files는 기준 폴더 업무자료의 색인(검색할 글과 인용 위치)이다. 원본 파일과 폴더 설명은 기준 폴더에 있다(아래 '기준 폴더'). 기존 words.json과 terms.json은 해당 사전의 첫 승인 전까지 읽고 보존한다. reset은 이 폴더를 지우지 않는다.
+- `runtime/standards/governance.sqlite3`의 published는 승인본, batches와 changes는 요청과 처리 이력, sources·passages·source_files는 기준 폴더 업무자료의 색인(검색할 글과 인용 위치)이다. 원본 파일과 폴더 설명은 기준 폴더에 있다(아래 '기준 폴더'). 기존 words.json과 terms.json은 해당 사전의 첫 승인 또는 초기화 전까지 읽고 파일은 보존한다. reset은 이 폴더를 지우지 않는다.
+- `gov_reset`은 서버가 꺼져 있을 때 일반 사전 하나의 승인본 전체(DEL_YN=Y 포함)를 비우는 로컬 명령이다. HTTP·MCP로 제공하지 않는다. `server.lock`을 잡고 SQLite 쓰기 트랜잭션 안에서 대상 종류의 대기 건이 없는지 검사하고 건수를 보여 준 뒤 확인받는다. 해당 종류의 published 행을 지우고 같은 이름의 JSON 파일이 있으면 재로딩을 막기 위해 null을 저장한다. 단어나 용어일 때만 word_usage와 usage_sync도 비운다. 다시 신청할 때 base는 null이다. 신청·처리 이력, 원천 매핑과 상태, 업무 자료와 근거 연결, 다른 사전·실습 사전은 유지한다.
 - 표준 사전에서 편집한 셀은 기존 `proposals`에 `mode=cells`로 신청한다. `base`·`saved_by`·`label`과 `edits` 배열을 보낸다. 각 행은 승인본의 `line`과 바꿀 열만 담은 `values`로 지정한다. 빈 문자열은 값 지우기다. ID 수정은 행 편집을 사용한다. 서버가 지문·행·중복을 검사하고 한 묶음으로 접수한다. 오류가 있으면 전체를 취소한다.
 - 신청은 표와 `saved_by`, `base`(없으면 null), `label`, `mode`, `original`, `original_line`을 받는다. merge는 표에 빠진 항목과 빈 칸의 기존 값을 유지한다(DEL_YN이 빈 칸이면 기존 삭제 상태도 유지). replace는 누락 항목을 삭제 후보로 만든다. add·edit·delete는 한 항목이다. 같은 이름이 여러 개면 edit·delete는 원래 이름과 승인본의 `line`을 함께 지정한다.
 - `words`는 공백을 뺀 이름, `domains`는 분류어와 규격을 합친 이름으로 구별한다. `terms`는 ID가 있으면 그 ID, 없으면 정규화한 이름과 원천 경로 집합으로 구별한다. 같은 ID의 다른 열이 같으면 여러 행의 원천을 합치고 내용 충돌은 422다. 다른 원천의 동명 용어는 함께 승인할 수 있다. 이름만으로 한 항목을 고를 수 없으면 자동 확정하지 않는다. 원천 매핑 현황에서는 입력한 시스템·테이블·컬럼이 한 용어에 연결될 때 그 매핑을 먼저 쓴다.
@@ -859,7 +860,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - `app/standards/sheet_file.py`가 표준 라이브러리로 읽는다(`--lite`에도 된다). 시트 순서·이름·숨김(`hidden`)을 그대로 돌려주고, `selected`는 글이 있는 첫 숨기지 않은 시트다. 화면은 사전·용어 점검에서 이름에 '단어'·'용어'가 든 시트를 먼저 고른다.
 - 줄은 Excel 행 번호와 맞춘다(중간 빈 행은 빈 줄, 끝의 빈 행·열은 뺀다). 공유 문자열·서식 있는 글(읽는 법 표시 `rPh`는 뺌)·inline 글·불리언·오류 값·수식의 저장된 결과를 쓰고, 수식은 계산하지 않는다. 숫자는 정수면 정수로, 아니면 15자리까지. 날짜 서식(기본 14~22·45~47, 사용자 서식의 y·d)인 칸은 `YYYY-MM-DD`(시각이 있으면 `HH:MM`까지), 1904 날짜 체계도 따른다.
 - 글은 TSV다(칸 안 줄바꿈·탭·큰따옴표는 큰따옴표로 감쌈). 이 글을 그대로 `preview`·`proposals`·`terms/check`·`abbreviate`·`interpret`의 `text`로 보낸다. CSV·TSV·TXT는 UTF-8(BOM)·CP949·UTF-16 순으로 풀어 그대로 돌려준다.
-- 거부: Excel 97-2003(.xls)·바이너리 통합문서(.xlsb)는 'xlsx로 다시 저장'을 안내한다. 통합문서 앞에 UTF-8 BOM이 있으면 제거한다. 확장자가 xlsx·xlsm인데 ZIP(`PK`)으로 시작하지 않으면 암호·문서 보안(DRM)일 수 있다고 알리고 앞 8바이트를 16진수로 보인다(어느 보안 제품인지 가리는 데 쓴다). DTD·엔티티 선언과 Excel의 셀 범위 밖 좌표는 거절한다. 시트와 공유 문자열은 순서대로 읽고, 500만 칸을 넘는 희소 표는 각 행 마지막 값 뒤의 빈 칸을 생략한다. 전송 중 바이트 진행률을 보이고 큰 파일은 `GET file/progress?transfer=…`로 현재 XML의 읽은 비율을 표시한다. 처리 종료 시 진행 정보는 지운다.
+- 사전·원천 표 가져오기에서 거부: Excel 97-2003(.xls)·바이너리 통합문서(.xlsb)는 'xlsx로 다시 저장'을 안내한다. 통합문서 앞에 UTF-8 BOM이 있으면 제거한다. 확장자가 xlsx·xlsm인데 ZIP(`PK`)으로 시작하지 않으면 암호·문서 보안(DRM)일 수 있다고 알리고 앞 8바이트를 16진수로 보인다(어느 보안 제품인지 가리는 데 쓴다). DTD·엔티티 선언과 Excel의 셀 범위 밖 좌표는 거절한다. 시트와 공유 문자열은 순서대로 읽고, 500만 칸을 넘는 희소 표는 각 행 마지막 값 뒤의 빈 칸을 생략한다. 전송 중 바이트 진행률을 보이고 큰 파일은 `GET file/progress?transfer=…`로 현재 XML의 읽은 비율을 표시한다. 처리 종료 시 진행 정보는 지운다.
 
 ### 가져올 폴더 (`folder`)
 
@@ -898,7 +899,8 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 - 읽는 형식(PDF·Excel·CSV·TSV·TXT·MD) 말고 `library.KEPT`의 형식(PNG·JPG·JPEG·GIF·WEBP·BMP·TIF·TIFF·DOCX·DOC·PPTX·PPT·XLS·HWP·HWPX)도 올릴 수 있다. 글을 읽지 않으므로 `size`는 0이고 `error`는 비며(글자 없는 PDF와 같은 '원본만' 상태), 검색·AI에서 빠진다. `…/original`은 내려받기이고 `?inline=true`는 PNG·JPG·GIF·WEBP·BMP만 `inline`으로 CSP `sandbox`와 함께 보낸다(SVG는 받지 않는다). 그 밖의 확장자는 `422`다. 화면의 허용 형식(`standards/formats.ts`)은 이 목록과 같아야 한다.
 - `sources/file?filename=…&domain=…`은 바이트 본문으로 받아(크기 제한 없음) `업무자료/<domain>/<folder>/<filename>`에 파일로 쓴다. 같은 이름에 같은 바이트면 그 자료(`duplicate: true`), 내용이 다르면 `이름 (2).확장자`로 쓴다. 응답에 `path`(업무자료 기준 상대 경로)가 있다. PDF는 pypdfium2가 설치되어 있으면 별도 프로세스에서 글자 층만 읽는다. 쪽 수·글자 수 제한은 없고 10분 안에 읽지 못하면 원본만 보관한다. XLSX·XLSM·CSV·TSV는 시트와 행, TXT·MD는 줄을 남긴다. `sources/note`는 domain, title, text를 받아 UTF-8 메모로 쓴다. 제목의 .md 또는 .txt 확장자를 유지하고 없으면 .txt를 붙인다(파일 이름에 쓸 수 없는 글자는 `_`). 파일·메모 모두 선택 필드 `folder`를 받는다. 슬래시로 나눈 상대 폴더를 12단계까지 허용한다. 이름당 100자, 전체 500자까지이고 `.`으로 시작하거나 끝나는 이름, `<>:"|?*\\`와 제어 글자는 422다. 업무 영역도 같은 규칙의 이름 하나다. 파일 요청은 쿼리, 메모 요청은 JSON이다. 글자를 읽지 못하는 파일(DRM·암호·빈 시트·스캔·PDF 읽기 한도 초과)도 원본은 저장하고, 응답과 목록의 `error`에 이유를 남긴다(2026-12-15). 탐색기로 넣은 파일과 같다. 거절하는 것은 지원하지 않는 확장자와 쓸 수 없는 파일·폴더 이름뿐이다. OCR을 실행하지 않는다.
-- `GET sources`의 각 항목에는 `folder, format, pages, links, bytes, error`가 있다. `bytes`는 파일 크기, `error`는 읽지 못한 이유(암호 걸린 Excel 등, 그 파일은 목록에만 있고 검색·AI에서 빠진다)다. 기준 폴더에 파일이 있는 자료만 나온다. 예전에 DB에만 넣은 자료는 지우지 않지만 목록·검색·연결 후보에서 빠지고, 번호로 열면 추출문만 보인다(`original`은 404). 단순 검사·사전 입력용 `file`은 원본을 저장하지 않는다.
+- `GET sources`의 각 항목에는 `folder, format, pages, links, bytes, error`가 있다. `bytes`는 디스크의 파일 크기, `error`는 검색·AI에 본문을 반영하지 못한 이유다. 원본 열람 여부와 구분한다. XLSX·XLSM 업로드 본문에서 셀 값을 읽지 못하면 사전 PC에서 저장된 파일을 다시 열어 본다. 읽힌 내용이 다르면 그 내용으로 검색 구간을 만들고 결과를 알린다. 원본 파일은 바꾸지 않는다. 파일 앞부분만으로 문서 보안 적용 여부를 단정하지 않는다. 기준 폴더에 파일이 있는 자료만 나온다. 예전에 DB에만 넣은 자료는 지우지 않지만 목록·검색·연결 후보에서 빠지고, 번호로 열면 추출문만 보인다(`original`은 404). 단순 검사·사전 입력용 `file`은 원본을 저장하지 않는다.
+- 일반 목록 조회에서 크기와 수정 시각이 같으면 다시 추출하지 않는다. 자료 새로고침(`GET sources?retry_errors=true`)은 `error`가 남은 파일도 다시 읽는다. 원본 열기(`GET sources/{id}/reader`)는 해당 파일만 재시도한다. 성공하면 자료 번호와 연결을 유지하며 검색 구간·식별자 색인·상태를 갱신한다. 원본 열기로 복구했으면 응답에 `recovered: true`를 보낸다. 여전히 실패하면 `item.error`와 빈 `sheets`를 주고 원본 보기·내려받기를 독립적으로 제공한다. 같은 파일을 다시 올려 성공한 경우에도 기존 실패 상태를 갱신한다.
 - 새로 읽은 표는 머리글과 데이터 행을 함께 색인한다. 두 행 이내의 짧은 표는 한 구간이며, 긴 행은 800자 안에서 머리글·식별자를 반복하고 본문 80자를 겹친다. 숨김 시트는 제외한다. 기존 자료는 목록 동기화 때 저장한 구간으로 식별자와 색인 지문만 보강한다. 기존 구간 번호·내용은 유지한다.
 - `GET sources/{id}/sheet-excerpts?sheet=…&first=…&count=…&after=…`는 등록된 XLSX·XLSM·CSV·TSV의 시트와 행 범위가 겹치는 색인 구간을 반환한다. 시작 행은 1부터, 행 수는 1~12(기본 1), 이어 읽기는 이전 `next`를 `after`에 넣는다. 응답은 `items` 최대 12개(`id,location,body,unit=passage`)와 `next`(끝이면 null)다. 기존 여러 행 구간은 인접 행도 포함할 수 있다.
 - `GET sources/{id}/links`의 matches는 상대 자료의 passage·location과 기준 자료의 origin_location을 함께 준다. 같은 식별자의 양쪽 위치를 찾는 데 사용한다.
@@ -912,7 +914,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 ### 기준 폴더 (2026-12-15)
 
 - 업무 자료의 원본은 디스크의 기준 폴더에 있다. `.env`의 `DOCOPS_STANDARDS_ROOT`, 비우면 프로젝트의 `samples/standards`다(`Settings()`를 직접 만든 앱은 데이터 폴더의 `standards/files`). 구성: `업무자료/<업무 영역>/<폴더…>/<파일>`, 사전 Excel을 두는 곳(`사전/`·`신청/`, 정해진 이름은 아님), 내려받은 결과(`결과/`).
-- `app/standards/library.py`가 `GET sources` 때마다 업무자료를 훑는다(13단계, 5천 개, PDF·Excel·CSV·TSV·TXT·MD, `.`·`~$`로 시작하는 이름 제외, 업무자료 바로 아래 파일 제외). 새로 생기거나 크기·수정 시각이 바뀐 파일만 다시 읽어 색인을 고치고, 사라진 파일은 색인·연결을 지운다. 같은 경로면 자료 번호가 유지된다. 그래서 탐색기에서 넣거나 지운 파일도 새로고침하면 반영된다.
+- `app/standards/library.py`가 `GET sources` 때마다 업무자료를 훑는다(13단계, 5천 개, PDF·Excel·CSV·TSV·TXT·MD, `.`·`~$`로 시작하는 이름 제외, 업무자료 바로 아래 파일 제외). 기본 조회에서는 새로 생기거나 크기·수정 시각이 바뀐 파일을 읽어 색인을 고치고, 사라진 파일은 색인·연결을 지운다. 같은 경로면 자료 번호가 유지된다. 그래서 탐색기에서 넣거나 지운 파일도 새로고침하면 반영된다.
 - `samples/standards`는 공개 저장소 안이다. `.gitignore`가 합성 표본과 그 폴더 설명만 허용하고 올린 자료·결과는 커밋에서 뺀다. 오프라인 ZIP(`prepare-offline`)에는 같은 합성 표본만 들어간다(업데이트 때 같은 이름의 합성 파일과 설명은 덮인다).
 
 ### 폴더와 자료 지도 (2026-12-15)

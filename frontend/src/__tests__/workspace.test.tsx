@@ -89,6 +89,8 @@ describe('콘솔 셸',()=>{
     const guide = within(screen.getByRole('dialog', { name: '데이터 초기화' }));
     expect(guide.getAllByText('reset.cmd').length).toBeGreaterThan(0);
     expect(guide.getByText('documents.sqlite3')).toBeTruthy();
+    await user.click(guide.getByText('표준 사전 한 종류만 초기화하기'));
+    for (const kind of ['단어', '용어', '도메인']) expect(guide.getByText('gov_reset.cmd --' + kind)).toBeTruthy();
     expect(guide.queryByRole('button', { name: /지우기|초기화/ })).toBeNull();
     expect(vi.mocked(fetch).mock.calls.length).toBe(before);
     await user.click(guide.getAllByRole('button', { name: '닫기' }).at(-1)!);

@@ -834,6 +834,14 @@ it('나란히 보기에서 MD의 원천 경로에 맞는 엑셀 행과 열을 �
     throw Error(url);
   }));
   render(<Reader target={{source:10}} close={vi.fn()}/>);
+  const search = await screen.findByLabelText('비교할 문서 검색');
+  await user.type(search,'정의서');
+  const fold = screen.getByRole('button',{name:'비교할 문서 접기'});
+  await user.click(fold);
+  expect(fold.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByRole('complementary',{name:'비교할 문서'})).toBeNull();
+  await user.click(screen.getByRole('button',{name:'비교할 문서 열기'}));
+  expect(screen.getByLabelText('비교할 문서 검색')).toHaveProperty('value','정의서');
   await user.click(await screen.findByRole('button',{name:'정의서.xlsx 나란히 보기'}));
   const cell = await screen.findByLabelText('원본 셀 주소');
   expect(cell).toHaveProperty('value','C3');

@@ -281,3 +281,57 @@ def test_top_folder_can_be_nested_promoted_and_trashed_only_after_confirming_its
     assert (LIBRARY(tmp_path) / response.json()["trash"] / "정의서" / "4_원천컬럼.xlsx").read_bytes() == SAMPLE["4_원천컬럼.xlsx"].read_bytes()
     assert client.get(ROOT).json()["sources"] == []
     assert [f["domain"] for f in client.get(ROOT).json()["folders"]] == ["보관"]
+
+
+def test_workbook_upload_indexes_the_readable_saved_file(client, tmp_path, monkeypatch):
+    target = LIBRARY(tmp_path) / "설비관리" / "표.xlsx"
+    body = b"unavailable-in-upload"
+    workbook = SAMPLE["4_원천컬럼.xlsx"].read_bytes()
+    raw = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda path: workbook if path == target and path.exists() else raw(path))
+    result = client.post(ROOT + "/file", params={"domain": "설비관리", "filename": target.name},
+                         content=body, headers=HEADERS).json()
+    assert not result["error"] and result["size"] > 0
+    assert raw(target) == body
+    [row] = client.get(ROOT).json()["sources"]
+    assert row["bytes"] == len(body) and not row["error"]
+    assert row["size"] == result["size"]
+
+
+@pytest.mark.parametrize("retry", ["reader", "refresh", "duplicate"])
+def test_failed_workbook_recovers_without_timestamp_change(client, tmp_path, monkeypatch, retry):
+    target = LIBRARY(tmp_path) / "설비관리" / "표.xlsx"
+    workbook = SAMPLE["4_원천컬럼.xlsx"].read_bytes()
+    raw = Path.read_bytes
+    unavailable = b"not available"
+    monkeypatch.setattr(Path, "read_bytes", lambda path: unavailable if path == target else raw(path))
+    def put(data):
+        return client.post(ROOT + "/file", params={"domain": "설비관리", "filename": target.name},
+                           content=data, headers=HEADERS).json()
+    result = put(unavailable)
+    source = result["id"]
+    assert result["error"] and not result["size"]
+    monkeypatch.setattr(Path, "read_bytes", lambda path: workbook if path == target else raw(path))
+    assert client.get(ROOT).json()["sources"][0]["error"]
+    if retry == "reader":
+        doc = client.get(f"{ROOT}/{source}/reader").json()
+        assert doc["sheets"] and not doc["item"]["error"]
+    elif retry == "refresh":
+        client.get(ROOT, params={"retry_errors": True}).raise_for_status()
+    else:
+        assert put(workbook)["duplicate"]
+    [row] = client.get(ROOT).json()["sources"]
+    assert not row["error"] and row["size"] > 0 and row["id"] == source
+    hits = client.get("/api/standards/evidence", params={"domain": "설비관리", "q": "EQNO"}).json()
+    assert hits and hits[0]["source"] == source
+
+
+def test_failed_workbook_keeps_original_access_without_guessing_cause(client):
+    raw = b"not a workbook"
+    result = client.post(ROOT + "/file", params={"domain": "설비관리", "filename": "표.xlsx"},
+                         content=raw, headers=HEADERS).json()
+    assert result["error"] and "DRM" not in result["error"] and "8바이트" not in result["error"]
+    url = f"{ROOT}/{result['id']}"
+    doc = client.get(url + "/reader").json()
+    assert doc["item"]["error"] and not doc["sheets"]
+    assert client.get(url + "/original").content == raw

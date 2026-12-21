@@ -108,7 +108,7 @@ STANDARD_SAMPLES = (
 
 def source_files():
     fixed = (
-        "setup.cmd", "run.cmd", "reset.cmd", "setup.sh", "run.sh", "reset.sh", "opencode-workspace/AGENTS.md", ".env.example", "README.md", "AGENTS.md", ".gitattributes", ".gitignore",
+        "setup.cmd", "run.cmd", "reset.cmd", "gov_reset.cmd", "setup.sh", "run.sh", "reset.sh", "gov_reset.sh", "opencode-workspace/AGENTS.md", ".env.example", "README.md", "AGENTS.md", ".gitattributes", ".gitignore",
         "backend/main.py", "backend/launch_local.py", "backend/check_local.py", "backend/docops.py", "backend/README.md", "frontend/index.html", "frontend/standards.html",
         "frontend/package.json", "frontend/package-lock.json", "frontend/tsconfig.json",
         "frontend/vite.config.ts", "scripts/console.py", "scripts/source-files.txt", "scripts/prepare-offline.py",
@@ -134,7 +134,7 @@ def source_files():
 def build_archive(path, wheelhouses, models):
     prefix = "unstructured-parser-control-plane"
     required = {
-        "setup.cmd", "run.cmd", "reset.cmd", "scripts/console.py", "scripts/source-files.txt", "backend/main.py", "backend/requirements.lock.txt",
+        "setup.cmd", "run.cmd", "reset.cmd", "gov_reset.cmd", "gov_reset.sh", "scripts/console.py", "scripts/source-files.txt", "backend/main.py", "backend/requirements.lock.txt",
         "frontend/dist/index.html", "frontend/dist/standards.html", f"frontend/dist/{BUILD_STAMP}", "mock-data/vectordb-example.json",
         "backend/docops.py", "backend/app/agent/diagnostics.py", "opencode-workspace/AGENTS.md", "samples/agent-check/AI 연결 점검.md",
     }

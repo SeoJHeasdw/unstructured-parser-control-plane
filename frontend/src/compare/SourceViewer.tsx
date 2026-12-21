@@ -130,8 +130,22 @@ function PdfPageMarks({ src, page, find, load, onPages }: {
 export type Worksheet = Extract<SourcePreview, { kind: 'sheet' }>;
 const ROW_HEADER_PX = 46;
 const KEY_STEP_PX = 12;
-/** Excel처럼 접어 둔 숨긴 열의 폭. 값은 '숨긴 열·행 펼치기'로 본다 */
 export const HIDDEN_COLUMN_PX = 14;
+
+type HiddenRun = {start: number; count: number; label: string};
+function hiddenRuns(hidden: boolean[], name: (index: number) => string, unit: '열' | '행') {
+  const runs = new Array<HiddenRun | undefined>(hidden.length);
+  for (let start = 0; start < hidden.length;) {
+    if (!hidden[start]) { start++; continue; }
+    let end = start + 1;
+    while (hidden[end]) end++;
+    const range = name(start) + (end > start + 1 ? '~' + name(end - 1) : '');
+    runs.fill({start, count:end-start, label:range+unit}, start, end);
+    start = end;
+  }
+  return runs;
+}
+
 function sheetWidths(data: Worksheet) {
   if (!data.widths || data.widths.length !== data.columns.length) return null;
   return data.widths.map((width, index) => Math.min(COLUMN_MAX_PX, Math.max(data.hidden?.[index] ? 64 : COLUMN_MIN_PX, width)));
@@ -190,7 +204,7 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
   media?: (part: string) => string;
 }) {
   const [address, setAddress] = useState(data.cell);
-  const [showHidden, setShowHidden] = useState(false);
+  const [opened, setOpened] = useState<string[]>([]);
   const [showDrawings, setShowDrawings] = useState(true);
   const [, redraw] = useState(0);
   const drag = useRef<{ index: number; x: number; width: number } | null>(null);
@@ -224,7 +238,7 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
   const keys = data.columns.map(column => widthKey(scope, data.sheet, column));
   const adjusted = keys.some(key => adjustedWidths.has(key));
   const original = sheetWidths(data);
-  const base = original ?? (adjusted ? data.columns.map((_, index) => fit(index)) : null);
+  const base = original ?? (adjusted || data.hidden?.some(Boolean) ? data.columns.map((_, index) => fit(index)) : null);
   const widths = base && base.map((width, index) => adjustedWidths.get(keys[index]) ?? width);
   const setWidth = (index: number, width: number) => { adjustedWidths.set(keys[index], clampColumnWidth(width)); redraw(value => value + 1); };
   const fitAll = () => { data.columns.forEach((_, index) => adjustedWidths.set(keys[index], fit(index))); redraw(value => value + 1); };
@@ -232,9 +246,26 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
   const current = (index: number) => widths?.[index] ?? fit(index);
   const hiddenCols = data.columns.map((_, index) => Boolean(data.hidden?.[index]));
   const hiddenRows = data.rows.map((_, index) => Boolean(data.hidden_rows?.[index]));
-  const hiddenCount = hiddenCols.filter(Boolean).length + hiddenRows.filter(Boolean).length;
-  const folded = (index: number) => hiddenCols[index] && !showHidden;
-  const shown = widths && widths.map((width, index) => folded(index) ? HIDDEN_COLUMN_PX : width);
+  const colRuns = hiddenRuns(hiddenCols, i => data.columns[i], '열');
+  const rowRuns = hiddenRuns(hiddenRows, i => String(data.first_row+i), '행');
+  const runs = [...new Set([...colRuns, ...rowRuns].filter((run): run is HiddenRun => !!run))];
+  const open = new Set(opened);
+  const hiddenCount = runs.reduce((n, run) => n + (open.has(run.label) ? 0 : run.count), 0);
+  const showHidden = hiddenCount === 0;
+  const folded = (index: number) => hiddenCols[index] && !open.has(colRuns[index]!.label);
+  const foldedRow = (index: number) => hiddenRows[index] && !open.has(rowRuns[index]!.label);
+  const shown = widths && widths.map((width, index) => {
+    const run = colRuns[index];
+    if (!run || open.has(run.label)) return width;
+    if (run.start !== index) return 0;
+    return run.count === 1 ? HIDDEN_COLUMN_PX : 14 + String(run.count).length * 8;
+  });
+  function reveal(run: HiddenRun, index: number) {
+    if (run.start !== index) return null;
+    const label = run.label + ' ' + run.count + '개 펼치기';
+    return <button type="button" className="xl-reveal" aria-label={label} data-tip={label}
+      onClick={() => setOpened(prev => [...prev,run.label])}>+{run.count > 1 && run.count}</button>;
+  }
   const { origin: mergeOrigin, covered } = mergeMap(data);
   const selected = targetKey(data, covered);
   const formulas = new Map((data.formulas ?? []).map(([row, col, formula, uncached]) => [`${row}:${col}`, { formula, uncached }]));
@@ -260,7 +291,7 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
     if (rows === undefined && !fixedRows.has(index)) return undefined;
     let total = 0;
     for (let r = index; r < index + (rows ?? 1); r += 1) {
-      if (hiddenRows[r] && !showHidden) continue;
+      if (foldedRow(r)) continue;
       const height = data.heights?.[r];
       if (height === undefined) return undefined;
       total += height;
@@ -380,10 +411,13 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
         <button type="button" className="button-quiet" onClick={fitAll} data-tip="보이는 열마다 내용 길이에 맞춥니다. 헤더 오른쪽 끝을 끌거나 방향키로 한 열씩 조절할 수도 있어요.">
           <MoveHorizontal size={14} aria-hidden="true" />내용에 맞춤</button>
         {adjusted && <button type="button" className="button-quiet" onClick={restore}><RotateCcw size={14} aria-hidden="true" />원본 너비로</button>}
-        {hiddenCount > 0 && <button type="button" className="button-quiet" aria-pressed={showHidden} onClick={() => setShowHidden(value => !value)}
-          data-tip="Excel에서 숨긴 열·행(필터·그룹 접기 포함)입니다. 접어 두면 Excel 화면처럼, 펼치면 숨긴 칸의 값을 빗금 위에 보여 줍니다.">
+        {runs.length > 0 && <button type="button" className="button-quiet" aria-pressed={showHidden}
+          onClick={() => setOpened(showHidden ? [] : runs.map(run => run.label))}
+          data-tip="Excel에서 숨긴 열·행을 모두 펼치거나 접습니다. 시트 머리글의 +를 누르면 해당 구간만 펼칩니다.">
           {showHidden ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
           {showHidden ? '숨긴 열·행 접기' : `숨긴 열·행 ${hiddenCount}개 펼치기`}</button>}
+        {!showHidden && opened.length > 0 && <button type="button" className="button-quiet" onClick={() => setOpened([])}>
+          <EyeOff size={14} aria-hidden="true"/>펼친 구간 접기</button>}
         {drawings.length > 0 && <button type="button" className="button-quiet" aria-pressed={showDrawings} onClick={() => setShowDrawings(value => !value)}
           data-tip="셀 위에 떠 있는 글상자·도형·그림·선·차트 자리·양식 컨트롤을 원본 자리에 그렸습니다. 감추면 그 아래 칸 값을 볼 수 있어요. 차트는 자리와 제목만 보입니다.">
           <Shapes size={14} aria-hidden="true" />{showDrawings ? '셀 위 개체 감추기' : `셀 위 개체 ${drawings.length}개 보이기`}</button>}
@@ -419,8 +453,8 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
       {shown && <colgroup><col style={{ width: ROW_HEADER_PX }} />{shown.map((width, index) => <col key={data.columns[index]} style={{ width }} />)}</colgroup>}
       <thead><tr><td />{data.columns.map((column, index) => <th key={column} scope="col" data-spotlight={spotlight === column || undefined}
         className={hiddenCols[index] ? (folded(index) ? 'is-hidden is-folded' : 'is-hidden') : undefined}
-        aria-label={`${column}${hiddenCols[index] ? '숨김' : ''}`} data-tip={folded(index) ? `${column}열은 Excel에서 숨긴 열입니다` : undefined}>
-        {folded(index) ? null : <>{column}{hiddenCols[index] && <small>숨김</small>}</>}
+        aria-label={`${column}${hiddenCols[index] ? '숨김' : ''}`} aria-hidden={folded(index) && colRuns[index]?.start !== index || undefined}>
+        {folded(index) ? reveal(colRuns[index]!, index) : <>{column}{hiddenCols[index] && <small>숨김</small>}</>}
         {!folded(index) && <span className="compare-col-grip" role="separator" aria-orientation="vertical" tabIndex={0} aria-label={`${column}열 너비 조절`}
           aria-valuemin={COLUMN_MIN_PX} aria-valuemax={COLUMN_MAX_PX} aria-valuenow={current(index)}
           data-tip="끌어서 열 너비 조절 · 방향키 ←→ · Enter 내용에 맞춤 · Esc 원본 너비"
@@ -429,13 +463,12 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
           onDoubleClick={() => setWidth(index, fit(index))} onKeyDown={event => onGripKey(event, index)} />}
       </th>)}</tr></thead>
       <tbody>{data.rows.map((row, index) => {
-        const rowFolded = hiddenRows[index] && !showHidden;
+        const rowFolded = foldedRow(index);
         const height = excel && !rowFolded ? data.heights?.[index] : undefined;
         return <tr key={data.first_row + index} className={hiddenRows[index] ? (rowFolded ? 'is-hidden-row is-folded' : 'is-hidden-row') : undefined}
-          style={height ? { height } : undefined}>
-          <th scope="row" aria-label={`${data.first_row + index}${hiddenRows[index] ? '숨김' : ''}`}
-            data-tip={rowFolded ? `${data.first_row + index}행은 Excel에서 숨긴 행입니다` : undefined}>
-            {rowFolded ? null : <>{data.first_row + index}{hiddenRows[index] && <small>숨김</small>}</>}</th>
+          aria-hidden={rowFolded && rowRuns[index]?.start !== index || undefined} style={height ? { height } : undefined}>
+          <th scope="row" aria-label={`${data.first_row + index}${hiddenRows[index] ? '숨김' : ''}`}>
+            {rowFolded ? reveal(rowRuns[index]!, index) : <>{data.first_row + index}{hiddenRows[index] && <small>숨김</small>}</>}</th>
         {row.map((value, col) => {
           const key = `${index}:${col}`;
           if (covered.has(key)) return null;
@@ -456,13 +489,14 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
             hiddenCols[col] || hiddenRows[index] ? 'is-hidden-cell' : '', formula ? 'has-formula' : '',
             excel && wrap ? 'is-wrap' : '', spill ? 'is-spill' : '', note ? 'has-note' : '',
             bar || icon || button ? 'has-mark' : '', icon ? 'has-icon' : '', button ? 'has-filter' : ''].filter(Boolean).join(' ');
-          const style = excel ? { verticalAlign: 'bottom', ...align, ...excelCell(look, align),
+          const style = hide ? undefined : excel ? { verticalAlign: 'bottom', ...align, ...excelCell(look, align),
             ...cellBorders(index, col, [span?.[0] ?? 1, span?.[1] ?? 1], lookAt, size, gridlines) } as CSSProperties : align;
           const tip = [span && (span[2] ? `병합 ${span[2]}` : `병합 ${span[0]}×${span[1]}칸`), formula && `수식 ${formula.formula}${formula.uncached ? ' · 저장된 계산값 없음(Excel에서 열면 계산됨)' : ''}`,
             note && `메모: ${note}`].filter(Boolean).join(' · ');
           return <td key={data.columns[col]} data-spotlight={spotlight === data.columns[col] || undefined}
+            data-folded={hide || undefined} aria-hidden={hide || undefined}
             className={classes || undefined} rowSpan={span?.[0]} colSpan={span?.[1]} style={style}
-            data-tip={tip || undefined} aria-description={formula ? `수식 ${formula.formula}` : note ? `메모 ${note}` : undefined}>
+            data-tip={hide ? undefined : tip || undefined} aria-description={hide ? undefined : formula ? `수식 ${formula.formula}` : note ? `메모 ${note}` : undefined}>
             {bar && <DataBarMark bar={bar} />}{icon && <IconMark set={icon.set} index={icon.index} />}
             {bar || icon || button ? <span className="xl-over">{content}</span> : content}{button && <FilterButton />}
             {!hide && total !== undefined && <span className="compare-sheet-cut">… 원본 칸 {total.toLocaleString()}자 중 앞 {value.length.toLocaleString()}자만 보입니다(Excel 한 칸 한도 초과)</span>}</td>;

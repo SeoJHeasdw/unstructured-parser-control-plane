@@ -415,7 +415,7 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
             placeholder={current ? '이 폴더 아래 이름·본문 검색' : '파일 이름 검색'} onChange={e => setQuery(e.target.value)}/>
             {query && <button type="button" onClick={() => setQuery('')} aria-label="검색어 지우기"><X size={14}/></button>}</label>
           {current && <label className="fi-check"><input type="checkbox" checked={deep} onChange={e => setDeep(e.target.checked)}/>하위 폴더 포함</label>}
-          <button type="button" className="fi-icon" aria-label="자료 새로고침" data-tip="폴더를 다시 읽습니다. 탐색기에서 넣은 파일도 반영됩니다." onClick={catalog.reload}><RefreshCw size={15}/></button>
+          <button type="button" className="fi-icon" aria-label="자료 새로고침" data-tip="폴더를 다시 읽고 검색에 반영하지 못한 파일도 다시 시도합니다." onClick={catalog.retry}><RefreshCw size={15}/></button>
           <button type="button" className="button-secondary lib-btn" onClick={() => setEditing({domain:current,path:at,note:'',count:0,create:true})}>
             <FolderPlus size={15} aria-hidden="true"/>새 폴더</button>
           <button type="button" className="fi-primary" onClick={() => setAdding(true)}><Upload size={15} aria-hidden="true"/>파일 올리기</button>
@@ -501,8 +501,11 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
             <small>{sub(s) && <>{sub(s)} · </>}#{s.id}{when(s.created) && ' · ' + when(s.created)}</small></span></span>
           <span className="fi-size">{s.format.toUpperCase()}{s.bytes ? ' · ' + size(s.bytes) : ''}</span>
           <span className="fi-states">
-            {s.error ? <span className="fi-state is-warn" data-tip={s.error}><CircleAlert size={12} aria-hidden="true"/>읽지 못함</span>
-              : !s.size && <span className="fi-state is-off" data-tip="글자 층이 없어 검색·AI에서 빠집니다. 원본은 볼 수 있습니다.">원본만</span>}
+            {s.error ? <span className="fi-state is-warn" tabIndex={0}
+              data-tip={'검색·AI에 본문을 반영하지 못했습니다. ' + (s.error.includes('DRM') ? '사전 PC에서 파일 열람 권한을 확인하고 자료 새로고침을 눌러 주세요.' : s.error)}>
+              <CircleAlert size={12} aria-hidden="true"/>검색 미반영</span>
+              : s.size ? <span className="fi-state is-indexed" data-tip={'본문 ' + s.size.toLocaleString() + '자를 검색과 AI 근거로 사용할 수 있습니다.'}>검색 가능</span>
+              : <span className="fi-state is-off" data-tip="글자 층이 없어 검색·AI에서 빠집니다. 원본은 볼 수 있습니다.">원본만</span>}
             {!!s.links && <span className="fi-state is-known"><Link2 size={12} aria-hidden="true"/>연결 {s.links}건</span>}
           </span>
           <span className="lib-go"><button className="rel-launch" aria-label={s.title+' 관련 용어'} onClick={() => setTrace(s.id)}><Network size={15}/>관련 용어</button>

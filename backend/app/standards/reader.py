@@ -3,8 +3,8 @@ from fastapi import HTTPException
 
 from app.standards import library
 from app.standards.evidence import IN_FOLDER, SOURCE, pdf_text
-from app.standards.sheet_file import read_file
-from app.standards.table import read_rows
+from app.standards.sheet_file import SheetFileError, read_file
+from app.standards.table import TableError, read_rows
 
 
 def metadata(db, source):
@@ -59,16 +59,27 @@ def preview(store, source, passage):
             rows = [[row["location"], row["body"]] for row in db.execute(
                 "SELECT location,body FROM passages WHERE source=? ORDER BY id", (source,))]
             sheets.append({"name": "추출 구간", "rows": rows})
+    recovered = False
+    if item["error"]:
+        library.retry_failed(store, source)
+        with store.session() as db:
+            item = metadata(db, source)
+        if item["error"]:
+            return {"item": item, "focus": focus, "sheets": []}
+        recovered = True
     if kind not in ("pdf", "excerpt") and "." + kind not in library.KEPT:
         title, raw = original(store, source)
         if kind == "note":
             sheets.append({"name": "메모", "rows": [[line] for line in raw.decode().splitlines()]})
         else:
-            for name, hidden, text in read_file("text.txt" if kind == "md" else title, raw):
-                if not hidden:
-                    rows = [[line] for line in text.splitlines()] if kind in ("md", "txt") else read_rows(text)
-                    sheets.append({"name": name, "rows": rows})
-    return {"item": item, "focus": focus, "sheets": sheets}
+            try:
+                for name, hidden, text in read_file("text.txt" if kind == "md" else title, raw):
+                    if not hidden:
+                        rows = [[line] for line in text.splitlines()] if kind in ("md", "txt") else read_rows(text)
+                        sheets.append({"name": name, "rows": rows})
+            except (SheetFileError, TableError) as exc:
+                raise HTTPException(422, "서버가 현재 파일의 글자를 읽을 수 없습니다. 열람 권한과 형식을 확인해 주세요.") from exc
+    return {"item": item, "focus": focus, "sheets": sheets, "recovered": recovered}
 
 
 def links(store, source, focus=""):
