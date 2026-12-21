@@ -32,6 +32,10 @@ class ThinkingOnly(HTTPException):
         super().__init__(502, "모델이 추론만 하고 답을 내지 않았습니다. 생성 모델의 추론 방식과 출력 한도를 확인하세요.")
 
 
+class ModelFailure(Exception):
+    """게이트웨이 호출 실패. 글은 '연결 이름(모델) · 까닭'이다."""
+
+
 def ask(chat, task, payload, *, policy=POLICY):
     if not chat:
         raise HTTPException(409, "사전 PC의 설정에서 생성 모델을 연결해 주세요.")
@@ -39,6 +43,8 @@ def ask(chat, task, payload, *, policy=POLICY):
         raw = chat(policy + task, json.dumps(payload, ensure_ascii=False))
     except (ThinkingOnly, IncompleteReply):
         raise
+    except ModelFailure as exc:
+        raise HTTPException(502, f"생성 모델 호출에 실패했습니다 · {exc}. 설정 → 모델 연결의 연결 확인으로 같은 연결을 점검하세요.")
     except Exception:
         raise HTTPException(502, "생성 모델에 연결하지 못했습니다. 사전 PC에서 모델 연결을 확인해 주세요.")
     try:

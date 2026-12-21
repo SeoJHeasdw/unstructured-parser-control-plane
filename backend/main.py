@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import replace
 import hashlib
+import http.client
 import os
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
@@ -10,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import Settings
 from app import llm, original_view
 from app.agent.runner import BatchRunner
+from app.code_version import code_version
 from app.connection_store import ConnectionStore
 from app.middleware import OriginGuard, RuntimeHeader
 from app.routers.agent import router as agent_router
@@ -115,6 +117,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise standards_assist.ThinkingOnly() from exc
             except llm.IncompleteReply as exc:
                 raise standards_assist.IncompleteReply() from exc
+            except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError, TypeError) as exc:
+                raise standards_assist.ModelFailure(f"{conn.label}({conn.model_id}) · {llm.chat_failure(conn, exc)}") from exc
         return chat
 
     app.state.registration_streams = registration_stream.Streams()
@@ -139,9 +143,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(standards_router, prefix="/api/standards")
     mount_practice(app, settings.runtime_dir, original_view)
 
+    code = code_version()
+
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "mode": "local", "live_processing": "available"}
+        return {"status": "ok", "mode": "local", "live_processing": "available", "code": code}
 
     if settings.static_dir:
         index = settings.static_dir / "index.html"

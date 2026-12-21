@@ -3,6 +3,7 @@
 import errno
 from http.client import HTTPConnection, HTTPException
 from importlib.util import find_spec
+import json
 import logging
 import os
 import socket
@@ -14,6 +15,7 @@ import webbrowser
 
 import uvicorn
 
+from app.code_version import code_version
 from app.config import Settings
 from app.docling_models import missing_files
 from app.standards.folder import configured
@@ -24,6 +26,7 @@ LISTEN = "0.0.0.0"
 RUNTIME_HEADER = "x-docops-runtime"
 PORT_COUNT = 20
 GRACEFUL_SECONDS = 5  # 열린 스트림(진행 상황 SSE)이 끝나기를 기다리는 시간. 넘기면 연결을 끊고 끈다.
+CODE = code_version()
 
 
 class QuietReads(logging.Filter):
@@ -65,6 +68,7 @@ def legacy_port(lock_path):
 
 
 def running_port(runtime_dir, ports, runtime_id):
+    """(포트, 그 콘솔이 시작할 때의 코드 지문). 응답 대신 리스너로 찾은 콘솔은 지문이 None이다."""
     lock_path = runtime_dir / "server.lock"
     if not lock_path.is_file():
         return None
@@ -74,13 +78,18 @@ def running_port(runtime_dir, ports, runtime_id):
             conn.request("GET", "/api/health")
             with conn.getresponse() as response:
                 if response.status == 200 and response.getheader(RUNTIME_HEADER) == runtime_id:
-                    return port
+                    try:
+                        code = json.loads(response.read(4096)).get("code", "")
+                    except (ValueError, AttributeError):
+                        code = ""
+                    return port, code
         except (OSError, HTTPException):
             continue
         finally:
             conn.close()
     if sys.platform != "win32":
-        return legacy_port(lock_path)
+        port = legacy_port(lock_path)
+        return (port, None) if port is not None else None
     return None
 
 
@@ -159,9 +168,14 @@ def launch(requested_port, browser):
     settings = Settings.from_env()
     runtime_dir, runtime_id = settings.runtime_dir, settings.runtime_id
     ports = range(requested_port, min(requested_port + PORT_COUNT, 65536))
-    port = running_port(runtime_dir, ports, runtime_id)
-    if port is not None:
+    running = running_port(runtime_dir, ports, runtime_id)
+    if running is not None:
+        port, code = running
         url = f"http://{HOST}:{port}/"
+        if code is not None and code != CODE:
+            print(f"[중지] 이미 실행 중인 콘솔({url})은 이전 코드로 시작했습니다. 업데이트를 반영하려면 그 콘솔 창에서 Ctrl+C로 끄거나 "
+                  "창을 닫은 뒤 run을 다시 실행하세요.", flush=True)
+            return 1
         print(f"[ok] 이미 실행 중인 콘솔을 사용합니다. {url}", flush=True)
         if browser:
             webbrowser.open(url)

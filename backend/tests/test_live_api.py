@@ -6,6 +6,7 @@ import threading
 import time
 
 from app.adapters.base import ParsedDocument, ParserError
+from app.code_version import code_version
 from app.parsing import PDF_OCR_WARNING
 import pytest
 from fastapi.testclient import TestClient
@@ -46,7 +47,7 @@ def test_parser_catalog_reports_local_routing_without_running_a_job(client):
 
 
 def test_text_upload_requires_explicit_processing_and_returns_real_result(client):
-    assert client.get('/api/health').json() == {'status': 'ok', 'mode': 'local', 'live_processing': 'available'}
+    assert client.get('/api/health').json() == {'status': 'ok', 'mode': 'local', 'live_processing': 'available', 'code': code_version()}
     assert client.get('/api/live/documents').json() == {'documents': []}
     uploaded = upload(client, '기록.txt', '안녕하세요\n두 번째 줄'.encode())
     assert uploaded.status_code == 201

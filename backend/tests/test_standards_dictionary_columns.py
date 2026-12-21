@@ -162,6 +162,9 @@ def test_term_sources_come_only_from_cells_that_form_a_path():
         ("invalid_source", "테이블 '3'(테이블 수 열)")]
     split = "용어\t영문 약어\t시스템\t테이블\t컬럼\n고객 번호\tCUST_NO\tSHOP\t\tBUYER"
     assert _term_sources(split)[1] == [("invalid_source", "시스템 'SHOP'(시스템 열) · 테이블 빈 칸(테이블 열) · 컬럼 'BUYER'(컬럼 열)")]
+    # 빈 시스템 칸을 =C2&"."&E2&"."&F2 로 이어 붙인 값: 점은 둘이지만 시스템이 없다.
+    joined = "용어\t영문 약어\t원천 매핑 현황\n설비 번호\tEQUIP_NO\t.EQUIPMENT.EQNO, .EQUIPMENT.EQNO"
+    assert _term_sources(joined) == ([["EQUIPMENT.EQNO"]], [("missing_system", "EQUIPMENT.EQNO")])
 
 
 def test_blocked_source_names_the_value_and_its_column(client):

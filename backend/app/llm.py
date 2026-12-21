@@ -51,6 +51,14 @@ def _timeout() -> float:
         return 30.0
 
 
+# 스트리밍 없는 생성은 답 전체가 끝나야 첫 바이트가 온다. 같은 게이트웨이의 OCR_TIMEOUT 기본값과 같게 기다린다.
+CHAT_TIMEOUT = 180.0
+
+
+def _chat_timeout() -> float:
+    return max(_timeout(), CHAT_TIMEOUT)
+
+
 def _call(conn: ModelConnection, method: str, path: str, body: dict | None = None, *, attempt=None, preview=None) -> tuple[int, str]:
     base = conn.base_url
     if path == "/models":
@@ -66,7 +74,7 @@ def _call(conn: ModelConnection, method: str, path: str, body: dict | None = Non
         headers["Authorization"] = f"Bearer {conn.api_key}"
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = request.Request(url, data=data, headers=headers, method=method)
-    timeout, context = _timeout(), _context()
+    timeout, context = _chat_timeout() if path == "/chat/completions" else _timeout(), _context()
     if attempt is not None:
         attempt.update(request_bytes=len(data or b""), response_bytes=None, status=None, error=None)
         started = time.monotonic_ns()
@@ -101,14 +109,31 @@ def _scrub(conn: ModelConnection, text: str) -> str:
     return " ".join(text.split())[:400]
 
 
+def _http_error(conn: ModelConnection, exc: error.HTTPError) -> str:
+    try:
+        detail = exc.read(4000).decode("utf-8", "replace")
+    except Exception:
+        detail = ""
+    return _scrub(conn, f"HTTP {exc.code} {detail}")
+
+
+def chat_failure(conn: ModelConnection, exc: Exception) -> str:
+    """채팅 생성 호출이 실패한 까닭 한 줄. API 키는 가린다."""
+    if isinstance(exc, error.HTTPError):
+        return _http_error(conn, exc)
+    if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
+        return f"{_chat_timeout():g}초 안에 답이 오지 않았습니다(MODEL_TIMEOUT으로 늘릴 수 있음)"
+    if isinstance(exc, error.URLError):
+        return _scrub(conn, f"연결 실패: {exc.reason}")
+    if isinstance(exc, (ValueError, KeyError, IndexError, TypeError)):
+        return "OpenAI 호환 채팅 응답 형식이 아닙니다"
+    return _scrub(conn, f"{type(exc).__name__}: {exc}")
+
+
 def _failure(conn: ModelConnection, exc: Exception, started: float) -> dict:
     latency = round((time.monotonic() - started) * 1000)
     if isinstance(exc, error.HTTPError):
-        try:
-            detail = exc.read(4000).decode("utf-8", "replace")
-        except Exception:
-            detail = ""
-        return {"ok": False, "status": exc.code, "latency_ms": latency, "error": _scrub(conn, f"HTTP {exc.code} {detail}")}
+        return {"ok": False, "status": exc.code, "latency_ms": latency, "error": _http_error(conn, exc)}
     if isinstance(exc, error.URLError):
         return {"ok": False, "status": None, "latency_ms": latency, "error": _scrub(conn, f"연결 실패: {exc.reason}")}
     return {"ok": False, "status": None, "latency_ms": latency, "error": _scrub(conn, f"{type(exc).__name__}: {exc}")}

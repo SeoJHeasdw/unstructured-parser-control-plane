@@ -86,6 +86,37 @@ def test_reasoning_is_turned_off_and_thinking_only_reply_is_explained(tmp_path, 
     assert bodies[1]["chat_template_kwargs"] == {"enable_thinking": False} and "reasoning_effort" not in bodies[1]
 
 
+def test_model_failure_names_the_connection_and_the_cause(tmp_path, monkeypatch):
+    """게이트웨이 실패는 502로 알리되 어느 연결이 무엇 때문에 실패했는지 보인다. 생성 호출은 MODEL_TIMEOUT보다 길게 기다린다."""
+    import io
+    from urllib import error
+    from app import llm
+
+    waits = []
+    failures = [TimeoutError("timed out"),
+                error.HTTPError("http://gateway.invalid/v1/chat/completions", 404, "Not Found", {},
+                                io.BytesIO(b'{"error":"no route for private-key"}')),
+                error.URLError(ConnectionRefusedError(61, "Connection refused"))]
+
+    def urlopen(req, timeout, context):
+        waits.append((req.full_url.rsplit("/", 1)[-1], timeout))
+        raise failures[len(waits) - 1] if len(waits) <= len(failures) else TimeoutError("timed out")
+
+    monkeypatch.setenv("MODEL_TIMEOUT", "30")
+    monkeypatch.setattr(llm.request, "urlopen", urlopen)
+    conn = ModelConnection("primary", "사내 게이트웨이", "http://gateway.invalid/v1", "private-key", "big-model")
+    with TestClient(create_app(Settings(runtime_dir=tmp_path, models=(conn,)))) as c:
+        replies = [c.post(ROOT + "/ai/word", json={"name": "번호"}) for _ in failures]
+    assert [r.status_code for r in replies] == [502] * 3
+    timeout, http, refused = (r.json()["detail"] for r in replies)
+    assert "사내 게이트웨이(big-model)" in timeout and "180초" in timeout
+    assert "HTTP 404" in http and "no route" in http and "private-key" not in http
+    assert "연결 실패" in refused and "Connection refused" in refused
+    assert waits == [("completions", 180.0)] * 3
+    llm.list_models(conn)
+    assert waits[-1] == ("models", 30.0)
+
+
 def test_folders_hold_notes_and_give_the_model_a_context_map(client, tmp_path):
     url = ROOT + "/folders"
     library = tmp_path / "standards" / "files" / "업무자료"

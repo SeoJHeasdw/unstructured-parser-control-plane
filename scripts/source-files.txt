@@ -31,6 +31,7 @@ backend/app/chunk_qc.py
 backend/app/chunk_vectors.py
 backend/app/chunk_work.py
 backend/app/chunking.py
+backend/app/code_version.py
 backend/app/config.py
 backend/app/connection_store.py
 backend/app/consumer.py

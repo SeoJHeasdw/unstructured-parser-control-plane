@@ -1,5 +1,6 @@
 """Real-process check for port fallback and reopening an existing console."""
 from http.client import HTTPConnection, HTTPException
+import json
 import os
 from pathlib import Path
 import socket
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import time
 
+from app.code_version import code_version
 from app.config import runtime_id
 
 
@@ -44,6 +46,18 @@ def test_launch_on_occupied_port_and_reuse(tmp_path):
                 break
             reopened = subprocess.run(args, env=env, cwd=backend, timeout=10, capture_output=True, encoding="utf-8")
             assert reopened.returncode == 0 and f"127.0.0.1:{port}/" in reopened.stdout
+            assert process.poll() is None
+            conn = HTTPConnection("127.0.0.1", port, timeout=2)
+            try:
+                conn.request("GET", "/api/health")
+                assert json.loads(conn.getresponse().read())["code"] == code_version()
+            finally:
+                conn.close()
+            # 실행 중인 콘솔이 디스크와 다른 코드로 떠 있으면(업데이트 뒤 이전 창이 남은 경우) 재사용하지 않는다.
+            stale = subprocess.run([sys.executable, "-c", "import sys, launch_local; launch_local.CODE = 'other';"
+                                    f"sys.exit(launch_local.launch({start}, False))"],
+                                   env=env, cwd=backend, timeout=10, capture_output=True, encoding="utf-8")
+            assert stale.returncode == 1 and "이전 코드" in stale.stdout and f"127.0.0.1:{port}/" in stale.stdout
             assert process.poll() is None
             conn = HTTPConnection("127.0.0.1", port, timeout=2)
             try:

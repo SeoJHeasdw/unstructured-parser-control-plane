@@ -361,6 +361,9 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
         sources = {}
         for path, where in paths:
             bits = [v.strip() for v in path.split(".")]
+            if len(bits) == 3 and not bits[0] and all(bits[1:]):
+                bits = bits[1:]
+                path = ".".join(bits)
             if len(bits) not in (2, 3) or not all(bits):
                 issues.append(Issue(line, "invalid_source", name, where))
                 continue
