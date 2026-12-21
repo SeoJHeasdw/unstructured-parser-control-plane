@@ -299,8 +299,13 @@ def preview_changes(store, db, batch, rows):
     if kind != "words":
         book = links.catalog(store, db)
         for row, (_, after) in zip(rows, edits):
-            if row["signature"] and row["signature"] != links.binding(book, kind, after):
-                raise HTTPException(409, f"‘{row['name']}’의 구성 단어나 도메인이 바뀌었습니다. 반려 후 다시 요청하세요.")
+            if not row["signature"] or row["signature"] == links.binding(book, kind, after):
+                continue
+            if kind == "domains":
+                if book.words.get(name_key(after["name"]), {}).get("classifier") == "Y":
+                    continue
+                raise HTTPException(409, f"‘{after['name']}’ 단어의 분류어 여부를 Y로 승인한 뒤 도메인을 다시 검토하세요.")
+            raise HTTPException(409, f"‘{row['name']}’의 구성 단어나 도메인이 바뀌었습니다. 반려 후 다시 요청하세요.")
     final = modified(store, db, kind, edits)
     if kind == "words":
         check_words(final.values(), {name_key(after["name"]) for _, after in edits if after})

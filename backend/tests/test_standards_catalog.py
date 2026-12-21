@@ -178,3 +178,43 @@ def test_system_counts_group_each_term_once_and_expose_incomplete_mappings(clien
     assert data["incomplete"] == 2
     pending = client.get(url, params={"incomplete": True}).json()
     assert [e["name"] for e in pending["entries"]] == ["주문명", "상품명"]
+
+
+def test_pending_domains_accept_later_classifier_approval(client):
+    pending = proposal(client, "domains", DOMAINS)
+    words = proposal(client, "words", WORDS)
+    assert client.post(ROOT + "/review/impact", json=pending).is_success
+    assert approve(client, words).is_success
+    plan = client.post(ROOT + "/review/impact", json=pending)
+    assert plan.is_success, plan.text
+    assert client.post(ROOT + "/dictionary/sync").is_success
+    assert approve(client, pending, impact=plan.json()["version"]).is_success
+    assert {d["domain"] for d in entries(client, "domains")} == {"V10", "V50"}
+
+
+def test_pending_domain_rechecks_classifier_and_still_blocks_a_conflicting_group(client):
+    pending = proposal(client, "domains", DOMAINS + "\n번호\tV20")
+    assert approve(client, proposal(client, "words", WORDS + "\n번호\tNO\tNumber\tN")).is_success
+    result = approve(client, pending)
+    assert result.status_code == 409 and "번호" in result.json()["detail"] and "Y" in result.json()["detail"]
+    assert entries(client, "domains") == []
+    assert approve(client, proposal(client, "words", "단어\t분류어 여부\n번호\tY")).is_success
+    assert approve(client, pending).is_success
+    assert len(entries(client, "domains")) == 3
+
+
+def test_later_classifier_does_not_override_an_approved_domain(client):
+    pending = proposal(client, "domains", DOMAINS)
+    assert approve(client, proposal(client, "words", WORDS)).is_success
+    other = proposal(client, "domains", "분류어\t표준도메인\t비고\n명\tV10\t승인본")
+    assert approve(client, other).is_success
+    result = approve(client, pending)
+    assert result.status_code == 409 and "겹칩니다" in result.json()["detail"]
+    assert [d["note"] for d in entries(client, "domains")] == ["승인본"]
+
+
+def test_pending_domain_losing_its_classifier_is_blocked(client):
+    assert approve(client, proposal(client, "words", WORDS)).is_success
+    pending = proposal(client, "domains", DOMAINS)
+    assert approve(client, proposal(client, "words", mode="delete", original="명")).is_success
+    assert approve(client, pending).status_code == 409
