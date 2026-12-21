@@ -106,17 +106,22 @@ it('선택한 후보만 다섯 건씩 나눠 의견을 붙이며 관리자의 �
   const calls: number[][] = [];
   const items = Array.from({length:6}, (_,i) => ({id:i+1,batch:5,kind:'words',action:'add',name:'고객'+i,after:{name:'고객'+i},warnings:[]}));
   vi.stubGlobal('fetch',vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.endsWith('/ai/status')) return json({configured:true});
+    if (url.endsWith('/ai/status')) return json({configured:true,connections:[
+      {key:'primary',label:'기본',model_id:'a',reasoning:'auto'},
+      {key:'secondary',label:'검토용',model_id:'b',reasoning:'low'}]});
     if (url.endsWith('/batches')) return json([{id:5,kind:'words',author:'검토자',count:6,additions:6,edits:0,deletions:0}]);
     if (url.includes('/changes?')) return json({total:6,items});
     expect(url).toBe('/api/standards/ai/review');
-    const {ids} = JSON.parse(String(init?.body));
+    const {ids,connection,effort} = JSON.parse(String(init?.body));
+    expect([connection,effort]).toEqual(['secondary','high']);
     calls.push(ids);
     return json({reviews:ids.map((id: number) => ({id,note:'중복 의견 '+id,attention:true,comparison:{name:'고객',abbr:'CUST'}}))});
   }));
   render(<><StandardsReview onNavigate={() => {}}/><ToastLayer/></>);
   await u.click(await screen.findByLabelText('현재 페이지 모두 선택'));
   expect(calls).toHaveLength(0);
+  await u.selectOptions(screen.getByLabelText('생성 모델'),'secondary');
+  await u.selectOptions(screen.getByLabelText('추론 강도'),'high');
   await click(u,'선택 6건 AI 검토');
   expect(await screen.findByText(/중복 의견 6/)).toBeTruthy();
   expect(calls).toEqual([[1,2,3,4,5],[6]]);
@@ -471,20 +476,27 @@ it('폴더는 탐색기처럼 들어가고, 새 폴더와 설명을 만들며, �
 it('체크하지 않아도 개별 검토 창에 AI 검토가 보이고 누른 건만 모델에 보낸다',async()=>{
   const u=userEvent.setup(),calls:number[][]=[];
   vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
-    if(url.endsWith('/ai/status'))return json({configured:true});
+    if(url.endsWith('/ai/status'))return json({configured:true,connections:[
+      {key:'primary',label:'기본',model_id:'a',reasoning:'auto'},
+      {key:'secondary',label:'검토용',model_id:'b',reasoning:'low'}]});
     if(url.endsWith('/batches'))return json([{id:4,count:1,kind:'words',author:'신청자'}]);
     if(url.includes('/changes?'))return json({total:1,items:[{id:7,batch:4,kind:'words',name:'구매자',action:'add',after:{name:'구매자'},warnings:[]}]});
     if(url.endsWith('/ai/review')){
-      calls.push(JSON.parse(String(init?.body)).ids);
+      const body=JSON.parse(String(init?.body));
+      expect(body).toMatchObject({connection:'secondary',effort:'medium'});
+      calls.push(body.ids);
       return json({reviews:[{id:7,note:'고객과 정의를 대조하세요',attention:true}]});
     }
     if(url.endsWith('/review/impact'))return json({version:'1',terms:[],domains:[],choices:{}});
     return json({});
   }));
   render(<><StandardsReview onNavigate={vi.fn()}/><ToastLayer/></>);
+  await u.selectOptions(await screen.findByLabelText('생성 모델'),'secondary');
   await click(u,'구매자 검토');
   const popup=within(screen.getByRole('dialog'));
   expect(calls).toEqual([]);
+  expect(popup.getByLabelText('생성 모델')).toHaveProperty('value','secondary');
+  await u.selectOptions(popup.getByLabelText('추론 강도'),'medium');
   await u.click(popup.getByRole('button',{name:'AI 검토'}));
   expect(await popup.findByText(/고객과 정의를 대조하세요/)).toBeTruthy();
   expect(calls).toEqual([[7]]);

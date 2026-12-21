@@ -16,11 +16,12 @@ import { encodeRules } from './columnFilters';
 import type { ColumnRules, FilterSource } from './columnFilters';
 import type { Batch, Change, Decision, Impact } from './governance';
 import type { Kind } from './api';
-import { inspect, useModelConfigured, useQueue, setupHint } from './ai';
+import { inspect, useModels, useQueue, setupHint } from './ai';
 import { Transfer } from './Transfer';
 import { states } from './designs';
 import { CompareCell, Description, MappingHeaders, MappingOrigin, mappingLabels } from './TermColumns';
-import type { Opinion } from './ai';
+import type { ModelChoice, ModelStatus, Opinion } from './ai';
+import { ModelPicker } from './AgentPanel';
 import './standards.css';
 import './catalog.css';
 
@@ -81,7 +82,10 @@ function ReviewNote({opinion}: {opinion?: Opinion | string}) {
   </div>;
 }
 
-type ReviewAI = {configured:boolean; queue:ReturnType<typeof useQueue<Opinion>>; run:(ids:number[])=>Promise<void>};
+type ReviewAI = {
+  models: ModelStatus; choice: ModelChoice; change: (choice:ModelChoice)=>void; unavailable: string;
+  queue: ReturnType<typeof useQueue<Opinion>>; run: (ids:number[])=>Promise<void>;
+};
 
 function ReviewDialog({ batch, selection, close, done, ai }: {
   ai:ReviewAI;
@@ -145,9 +149,10 @@ function ReviewDialog({ batch, selection, close, done, ai }: {
     </div>}>
     <div className="gov-form">
       <div className="wide review-ai-tools">
-        <button className="button-secondary std-ai-action" disabled={!ai.configured || busy || !!ai.queue.progress || running} onClick={inspectBatch}>
+        <button className="button-secondary std-ai-action" disabled={!!ai.unavailable || busy || !!ai.queue.progress || running} onClick={inspectBatch}>
           <Sparkles size={15}/>{count===1?'AI 검토':count.toLocaleString()+'건 AI 검토'}</button>
-        <span>{ai.configured?'승인본과 비교해 유사 용어, 약어·정의 충돌, 도메인을 확인합니다.':setupHint}</span>
+        <ModelPicker models={ai.models} choice={ai.choice} change={ai.change} disabled={busy || running || !!ai.queue.progress}/>
+        <span>{ai.unavailable || '승인본과 비교해 유사 용어, 약어·정의 충돌, 도메인을 확인합니다.'}</span>
         <Transfer title="AI 검토 중" value={ai.queue.progress ? {stage: ai.queue.progress, percent: ai.queue.percent} : undefined}
           onStop={ai.queue.stop} stopping={ai.queue.stopping}/>
       </div>
@@ -244,15 +249,19 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const [list, setList] = useState<{total: number; items: Change[]} | null>(null);
   const [error, setError] = useState('');
   const [dialog, setDialog] = useState<{batch:Batch; selection: Change[] | null}>();
-  const configured = useModelConfigured(!history, refresh);
-  const ai = useQueue<Opinion>(JSON.stringify([id,page,query,action,refresh,history,kind,columnFilter]));
+  const models = useModels(!history, refresh);
+  const [choice, setChoice] = useState<ModelChoice>({});
+  const connection = choice.connection || models.connections?.[0]?.key;
+  const unavailable = !models.configured ? setupHint : choice.connection && !models.connections?.some(c => c.key === choice.connection)
+    ? '연결이 해제되었습니다. 생성 모델을 다시 선택하세요.' : '';
+  const ai = useQueue<Opinion>(JSON.stringify([id,page,query,action,refresh,history,kind,columnFilter,connection,choice.effort]));
   useUpdates(true, 'requests', () => {
     if (selection.length || dialog || expanded || ai.progress || Object.keys(ai.items).length) setUpdates(true);
     else setRefresh(v => v+1);
   });
   function review(targets:number[]) {
     return ai.run(targets,5,async ids => {
-      const data = await inspect(ids);
+      const data = await inspect(ids, {connection, effort: choice.effort});
       return Object.fromEntries(data.reviews.map(item => [item.id,item]));
     });
   }
@@ -342,11 +351,12 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       <button className="button-quiet" aria-label="새로고침" data-tip="새로고침" onClick={reload}><RefreshCw size={15}/></button>
     </div>
     {!history && <div className="review-ai-tools">
-      <button className="button-secondary std-ai-action" disabled={!configured || !!ai.progress || (!selected.length&&!oneBatch)} data-tip={configured ? undefined : setupHint}
+      <button className="button-secondary std-ai-action" disabled={!!unavailable || !!ai.progress || (!selected.length&&!oneBatch)} data-tip={unavailable || undefined}
         onClick={()=>review(selected.length?selection:rows.map(row=>row.id))}>
         <Sparkles size={15}/>{selected.length?'선택 '+selected.length+'건 AI 검토':oneBatch?'현재 페이지 '+rows.length+'건 AI 검토':'AI 검토'}</button>
-      {configured && <span>{!oneBatch&&!selected.length?'같은 신청 묶음에서 항목을 선택하거나 개별 검토 창에서 실행하세요.':
-        '승인본과 유사한 이름, 약어·정의 충돌, 도메인 불일치를 확인합니다.'}</span>}
+      <ModelPicker models={models} choice={choice} change={setChoice} disabled={!!ai.progress}/>
+      {models.configured && <span>{unavailable || (!oneBatch&&!selected.length?'같은 신청 묶음에서 항목을 선택하거나 개별 검토 창에서 실행하세요.':
+        '승인본과 유사한 이름, 약어·정의 충돌, 도메인 불일치를 확인합니다.')}</span>}
       <Transfer title="AI 검토 중" value={ai.progress ? {stage: ai.progress, percent: ai.percent} : undefined} onStop={ai.stop} stopping={ai.stopping}/>
     </div>}
     {selectedBatch && <div className="review-selection">
@@ -439,6 +449,6 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       {page+1} / {Math.ceil(list.total/PAGE)} 페이지
       <button className="button-secondary" disabled={(page+1)*PAGE >= list.total} onClick={() => setPage(page+1)}>다음</button>
       {!history && '페이지를 옮기면 선택이 해제됩니다.'}</div>}
-    {dialog && <ReviewDialog {...dialog} ai={{configured,queue:ai,run:review}} close={() => setDialog(undefined)} done={msg => {toast(msg,{action:{label:'변경 이력 보기',href:workspaceHref({page:'changes'}),run:() => onNavigate({page:'changes'})}});setDialog(undefined);reload();}}/>}
+    {dialog && <ReviewDialog {...dialog} ai={{models,choice,change:setChoice,unavailable,queue:ai,run:review}} close={() => setDialog(undefined)} done={msg => {toast(msg,{action:{label:'변경 이력 보기',href:workspaceHref({page:'changes'}),run:() => onNavigate({page:'changes'})}});setDialog(undefined);reload();}}/>}
   </div>;
 }

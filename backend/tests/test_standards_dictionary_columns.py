@@ -151,17 +151,17 @@ def _term_sources(text):
 
 def test_term_sources_come_only_from_cells_that_form_a_path():
     """머리글에 시스템·테이블이 든 다른 열이 원천 열로 잡혀도 원천 매핑 현황의 경로를 그대로 쓴다."""
-    head = "용어\t영문 약어\t원천 매핑 현황\t시스템 구분\n"
+    head = "용어\t영문 약어\t원천 매핑 현황\t시스템\n"
     assert _term_sources(head + "고객 번호\tCUST_NO\tSHOP.ORD.BUYER\tSHOP") == ([["SHOP.ORD.BUYER"]], [])
     assert _term_sources(head + "고객 번호\tCUST_NO\tSHOP.ORD.BUYER\tERP") == (
-        [["SHOP.ORD.BUYER"]], [("system_only", "시스템 'ERP'(시스템 구분 열)")])
+        [["SHOP.ORD.BUYER"]], [("system_only", "시스템 'ERP'(D2 · 시스템)")])
+    assert _term_sources(head.replace("시스템", "시스템 구분") + "고객 번호\tCUST_NO\tSHOP.ORD.BUYER\tERP") == ([["SHOP.ORD.BUYER"]], [])
     whole = "용어\t영문 약어\t원천(시스템.테이블.컬럼)\n고객 번호\tCUST_NO\tSHOP.ORD.BUYER, SHOP.HIST.BUYER"
     assert _term_sources(whole) == ([["SHOP.ORD.BUYER", "SHOP.HIST.BUYER"]], [])
     assert _term_sources("용어\t영문 약어\t원천 매핑 현황\n고객 번호\tCUST_NO\tSHOP\uff0eORD\uff0eBUYER\u200b") == ([["SHOP.ORD.BUYER"]], [])
-    assert _term_sources("용어\t영문 약어\t원천 매핑 현황\t테이블 수\n고객 번호\tCUST_NO\tSHOP.ORD.BUYER\t3")[1] == [
-        ("invalid_source", "테이블 '3'(테이블 수 열)")]
+    assert _term_sources("용어\t영문 약어\t원천 매핑 현황\t테이블 수\n고객 번호\tCUST_NO\tSHOP.ORD.BUYER\t3") == ([["SHOP.ORD.BUYER"]], [])
     split = "용어\t영문 약어\t시스템\t테이블\t컬럼\n고객 번호\tCUST_NO\tSHOP\t\tBUYER"
-    assert _term_sources(split)[1] == [("invalid_source", "시스템 'SHOP'(시스템 열) · 테이블 빈 칸(테이블 열) · 컬럼 'BUYER'(컬럼 열)")]
+    assert _term_sources(split)[1] == [("invalid_source", "시스템 'SHOP'(C2 · 시스템) · 테이블 빈 칸(D2 · 테이블) · 컬럼 'BUYER'(E2 · 컬럼) · 테이블 누락")]
     # 빈 시스템 칸을 =C2&"."&E2&"."&F2 로 이어 붙인 값: 점은 둘이지만 시스템이 없다.
     joined = "용어\t영문 약어\t원천 매핑 현황\n설비 번호\tEQUIP_NO\t.EQUIPMENT.EQNO, .EQUIPMENT.EQNO"
     assert _term_sources(joined) == ([["EQUIPMENT.EQNO"]], [("missing_system", "EQUIPMENT.EQNO")])
@@ -171,4 +171,40 @@ def test_blocked_source_names_the_value_and_its_column(client):
     text = "용어\t영문 약어\t원천 매핑 현황\n고객 번호\tCUST_NO\tSHOP.ORD.BUYER.\n"
     res = client.post(f"{ROOT}/dictionary/terms/proposals", json={"text": text, "saved_by": "모델링", "base": None})
     assert res.status_code == 422
-    assert res.json()["detail"] == "2줄 고객 번호 · 원천은 시스템.테이블.컬럼 형식으로 입력하세요 · 'SHOP.ORD.BUYER.'(원천 매핑 현황 열)"
+    assert res.json()["detail"] == "2줄 고객 번호 · 원천은 시스템.테이블.컬럼 형식으로 입력하세요 · 'SHOP.ORD.BUYER.'(C2 · 원천 매핑 현황) · 점 3개"
+
+
+def test_valid_mapping_in_i2_ignores_unrelated_headers(client):
+    from app.standards.xlsx import workbook
+
+    headers = ["ID", "용어", "영문명", "영문 약어", "용어 설명", "비고", "관련 시스템", "테이블 수", "원천 매핑 현황"]
+    row = ["1", "주문 번호", "Order Number", "ORD_NO", "", "", "SHOP", 3, "SHOP.ORD.NO"]
+    data = workbook([("용어", headers, [row])])
+    res = client.post(ROOT + "/file?filename=terms.xlsx", content=data, headers={"Content-Type": "application/octet-stream"})
+    text = res.json()["sheets"][0]["text"]
+    url = ROOT + "/dictionary/terms"
+    preview = client.post(url + "/preview", json={"text": text}).json()
+    receipt = request(client, "terms", text, columns=preview["columns"], has_header=True)
+    assert preview["columns"]["table"] is None and preview["columns"]["sources"] == 8
+    assert approve(client, receipt).is_success
+    assert listing(client, "terms")["entries"][0]["sources"] == [{"system": "SHOP", "table": "ORD", "column": "NO"}]
+    manual = {**preview["columns"], "table": 7}
+    problem = client.post(url + "/preview", json={"text": text, "columns": manual}).json()
+    assert "H2" in problem["blocking_error"] and "테이블 수" in problem["blocking_error"]
+
+
+def test_source_error_survives_preview_limit_and_names_the_empty_part(client):
+    text = "용어\t원천 매핑 현황\n" + "".join(f"항목{i}\t\n" for i in range(501)) + "번호\tSHOP..NO"
+    url = ROOT + "/dictionary/terms"
+    preview = client.post(url + "/preview", json={"text": text}).json()
+    res = client.post(url + "/proposals", json={"text": text, "saved_by": "검토자", "base": None})
+    assert res.status_code == 422 and res.json()["detail"] == preview["blocking_error"]
+    assert all(s in res.json()["detail"] for s in ["B503", "SHOP..NO", "테이블 누락"])
+
+
+def test_combined_and_split_sources_keep_exact_matches_only():
+    headers = "용어\t약어\t원천(시스템.테이블.컬럼)\t원천 시스템명\t원천 테이블명\t원천 컬럼명\n"
+    row = "번호\tNO\tSHOP.ORD.NO\tAPP\tITEM\tID"
+    assert _term_sources(headers + row) == ([["SHOP.ORD.NO", "APP.ITEM.ID"]], [])
+    extra = headers.replace("원천 시스템명", "관련 시스템").replace("원천 테이블명", "테이블 설명").replace("원천 컬럼명", "원천 컬럼 수")
+    assert _term_sources(extra + row) == ([["SHOP.ORD.NO"]], [])

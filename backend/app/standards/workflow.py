@@ -22,15 +22,21 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False)
 
 
+def blocking_error(issues):
+    for issue in issues:
+        if issue.code in ("invalid_source", "invalid_classifier", "duplicate_term", "missing_domain"):
+            return " · ".join(filter(None, (f"{issue.line}줄 {issue.name}".strip(), ISSUES[issue.code], issue.detail)))
+    return None
+
+
 def compare(kind, existing, pasted, body, book):
     mode, original = body.mode, body.original
     if pasted:
         pasted, _ = prepare(kind, pasted, body.prefixes)
     fields, build, _ = KINDS[kind]
     items, issues = build(pasted) if pasted else ([], [])
-    for issue in issues:
-        if issue.code in ("invalid_source", "invalid_classifier", "duplicate_term", "missing_domain"):
-            raise HTTPException(422, " · ".join(filter(None, (f"{issue.line}줄 {issue.name}".strip(), ISSUES[issue.code], issue.detail))))
+    if error := blocking_error(issues):
+        raise HTTPException(422, error)
     if mode != "delete" and not items:
         raise HTTPException(422, "등록할 이름이 없습니다. 이름 열을 확인해 주세요.")
     if mode in ("edit", "add") and len(items) != 1:

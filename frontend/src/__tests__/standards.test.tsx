@@ -168,6 +168,34 @@ describe('데이터 표준 › 끌어 놓기', () => {
   });
 });
 
+it('용어 원천 오류는 신청 전에 셀 위치를 알리고 열 선택을 고치면 검토 요청을 허용한다', async () => {
+  const user = userEvent.setup();
+  memoryStorage().set('docops.standards.user', '나');
+  const message = '2줄 주문 번호 · 컬럼 누락 · B2';
+  const preview = { ...words, kind:'terms', headers:['용어','테이블 수','원천 매핑 현황'], has_header:true,
+    fields:[...fields.terms, {key:'table',label:'원천 테이블',required:false}], sample:[] };
+  vi.stubGlobal('fetch', vi.fn(async (url:string, init?: RequestInit) => {
+    if (url.endsWith('/preview')) {
+      const columns = JSON.parse(String(init?.body)).columns ?? {name:0,table:1,sources:2};
+      return json({...preview,columns,blocking_error:columns.table == null ? null : message});
+    }
+    return url.includes('/entries') ? json({total:0,matched:0,entries:[]}) : json(state());
+  }));
+  render(<StandardsDictionary active onNavigate={vi.fn()}/>);
+  await user.click(await screen.findByRole('button',{name:'용어'}));
+  await user.click(await screen.findByRole('button',{name:/사전 넣기/}));
+  const dialog = within(screen.getByRole('dialog'));
+  await user.click(dialog.getByRole('button',{name:'Excel에서 복사해 붙여 넣기'}));
+  await user.click(dialog.getByLabelText('표준 용어 사전 표'));
+  await user.paste('용어\t테이블 수\t원천 매핑 현황\n주문 번호\t3\tSHOP.ORD.NO');
+  expect((await dialog.findByRole('alert')).textContent).toContain(message);
+  const submit = dialog.getByRole('button',{name:'검토 요청'});
+  expect(submit).toHaveProperty('disabled',true);
+  await user.selectOptions(dialog.getByLabelText('원천 테이블 열'),'');
+  await waitFor(() => expect(submit).toHaveProperty('disabled',false));
+  expect(dialog.queryByRole('alert')).toBeNull();
+});
+
 describe('데이터 표준 › 함께 쓰기', () => {
   it('다른 사람이 먼저 사전을 바꿨으면 그 이유를 보여 주고 새 판을 읽어, 다시 저장하면 새 판을 기준으로 보낸다', async () => {
     const user = userEvent.setup();

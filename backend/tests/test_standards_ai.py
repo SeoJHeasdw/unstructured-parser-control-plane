@@ -304,3 +304,27 @@ def test_inference_prompt_permits_only_explicitly_requested_guesses(client, perm
     assert result["inferred"] and not result["quote"] and result["id"] is None
     note(client, "메모", "SHIP_DATE 표기", domain="배송")
     assert client.post(ROOT + "/advice", json=body).status_code == 422
+
+
+def test_review_honors_model_choice_without_changing_defaults(tmp_path, monkeypatch):
+    from app import llm
+
+    calls = []
+
+    def gateway(conn, method, path, body):
+        calls.append((conn.key, body.get("reasoning_effort")))
+        answer = json.dumps({"reviews": [{"id": candidate, "note": "정의 확인"}]})
+        return 200, json.dumps({"choices": [{"message": {"content": answer}}]})
+
+    monkeypatch.setattr(llm, "_call", gateway)
+    models = tuple(ModelConnection(key, key, "http://example.invalid", "test", key) for key in ("primary", "secondary"))
+    with TestClient(create_app(Settings(runtime_dir=tmp_path, models=models))) as c:
+        batch = c.post(ROOT + "/dictionary/words/proposals", json={"text": WORDS, "base": None, "saved_by": "작성자"}).json()
+        candidate = c.get(ROOT + f"/changes?batch={batch['batch']}").json()["items"][0]["id"]
+        url = ROOT + "/ai/review"
+        body = {"ids": [candidate]}
+        assert c.post(url, json={**body, "connection": "secondary", "effort": "high"}).is_success
+        assert c.post(url, json=body).is_success
+        assert calls == [("secondary", "high"), ("primary", "none")]
+        assert c.post(url, json={**body, "effort": "unknown"}).status_code == 422
+        assert len(calls) == 2

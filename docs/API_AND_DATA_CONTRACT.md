@@ -17,7 +17,7 @@
 
 | 요청 | 입력 / 효과 | 성공 | 주요 오류 |
 |---|---|---:|---|
-| `GET /api/health` | API 기능 제공 상태 | `200` | 해당 응답은 고정값으로, Docling 설치·모델 또는 실제 문서의 파싱 성공을 확인하지 않음 |
+| `GET /api/health` | API 기능 제공 상태와 서버 시작 시점의 백엔드 코드 지문 `code` | `200` | 실행기는 같은 저장소의 서버와 지문이 일치할 때만 재사용한다. Docling 설치·모델 또는 실제 문서의 파싱 성공은 확인하지 않는다. |
 | `GET /api/live/edge-cases` (2026-12-09) | 엣지 케이스 목록(`app/edge_cases.py`) `{cases:[{id, group, title, trap, failure, handling, kind: rule\|setting\|person, check, tests:["파일::함수"], samples:[저장소 경로], policy: null \| {key, label, default, value, choices}}], groups, kinds}`. `policy.value`는 지금 파싱 설정 값. 읽기 전용 | `200` | — |
 | `GET /api/live/parse-settings`, `PUT /api/live/parse-settings` (2026-12-08) | 파싱 설정 항목 목록 `{policies:[{key, label, group, formats, choices:[{value, label}], default, reason, value, origin: saved\|env\|default, checked_by_source, edge_cases:[{id, title}]}]}`(`edge_cases`는 그 항목이 왜 갈리는지 적은 엣지 케이스, 2026-12-11). `PUT` 바디 `{values: {항목: 값 \| null}}`(null은 저장값 지우기). 저장은 `<runtime>/settings/parsing.json`(reset이 남김). 새 파싱부터 쓰이고 이미 만든 결과는 다시 파싱해야 바뀐다. 항목과 뜻은 §11 '파싱 설정' | `200` 갱신된 목록 | `422` 모르는 항목·값 |
 | `GET /api/live/parsers` | `routes`는 지금 실제로 쓰는 확장자 → 파서 ID 매핑(이미지는 `ocr-model`). PDF는 필수 모델 파일이 갖춰지면 `docling`, 아니면 `pdf-text`(2026-11-25). `docling_installed`, `pdf_model_directory`는 패키지·폴더 확인값. `pdf_models_ready`는 필수 레이아웃·표 파일 5개가 존재하고 0바이트보다 큰지 확인한 값이며, `pdf_missing_files`는 누락·빈 파일의 모델 폴더 기준 상대 경로 목록. `ocr_models_found`는 OCR 모델 연결이 **설정됐는지**(2026-11-24부터, 호출해 보지 않음), `ocr_model`은 `{label, model_id, model_kind, mode, configured}`(`mode`는 지금 쓰는 방식 `region`·`page`). 조회는 모델 로딩·호출이나 파싱을 실행하지 않는다. | `200` | |
@@ -129,7 +129,7 @@
 예시 health 응답:
 
 ```json
-{"status":"ok","mode":"local","live_processing":"available"}
+{"status":"ok","mode":"local","live_processing":"available","code":"123456789abc"}
 ```
 
 브라우저 실제 업로드 예시의 형태는 다음과 같다. 아래는 요청 구조 예시이며 실행하면 지정 파일이 로컬 `runtime/uploads/`에 실제로 저장된다.
@@ -842,7 +842,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 | `domains` | `name` 도메인 그룹(분류어, 필수), `domain` 표준 도메인, `format` 형식(I·C·V·DTM·BIG·N·B), `type` TYPE, `length` LENGTH, `note` 비고, `deleted` DEL_YN. 명과 V10 또는 명과 명 V10은 같은 규격이다. 표준 도메인이 비면 형식과 LENGTH로 만들고(`N`+`12,2` → `N(12,2)`), 형식·TYPE·LENGTH가 비면 표준 도메인에서 채운다 | `missing_name`, `missing_domain`, `repeated`, `invalid_deleted`, `unknown_format`, `format_mismatch` |
 | `terms` | `name` 용어(필수), `abbr` 영문 약어, `words` 단어 조합, `english` 영문명, `domain` 도메인, `description` 용어 설명, `id` 용어 ID, `sources` 원천 매핑 현황, `note` 비고, `deleted` DEL_YN. `관련 시스템`은 계산 열이라 읽지 않는다 | `missing_name`, `missing_abbr`, `abbr_format`, `invalid_source`, `missing_system`, `system_only`, `duplicate_term`, `invalid_deleted` |
 
-- 원천은 `{system, table, column}` 배열로 보존한다. 원천매핑 열의 `시스템.테이블.컬럼`을 쉼표·세미콜론·줄바꿈으로 나누거나 각각의 열을 고른다. 원천 칸은 NFKC로 읽고(전각 점·쉼표는 점·쉼표) 폭 없는 글자를 뺀다. 각각의 열은 테이블과 컬럼이 다 있을 때만 경로가 되고, 한 열에만 점이 든 값이 있으면 그 값을 경로로 읽는다(머리글 `원천(시스템.테이블.컬럼)`이 시스템 열로 잡힌 경우). 테이블·컬럼 없이 시스템만 있으면 원천으로 넣지 않고, 그 행의 원천에 없는 시스템이면 `system_only`로 알린다. `테이블.컬럼`은 시스템이 비어 있음을 알린다. 잘못된 경로는 신청 시 422이고, 문구는 `{줄}줄 {이름} · {뜻} · '{읽은 값}'({Excel 머리글} 열)`이다(각각의 열이면 열마다 값과 머리글). Excel 내려받기는 원천을 쉼표로 잇고 사전마다 고정 열(화면 열 + 단어 조합·도메인 + DEL_YN, 삭제한 항목 포함)을 쓴다. 내려받은 Excel을 그대로 다시 넣으면 바뀐 항목이 없다.
+- 원천은 `{system, table, column}` 배열로 보존한다. 원천매핑 열의 `시스템.테이블.컬럼`을 쉼표·세미콜론·줄바꿈으로 나누거나 각각의 열을 고른다. 원천 칸은 NFKC로 읽고(전각 점·쉼표는 점·쉼표) 폭 없는 글자를 뺀다. 원천 매핑 현황 열을 찾으면 별도 시스템·테이블·컬럼은 머리글이 별칭과 일치하거나 사용자가 직접 지정한 열만 읽는다. ‘테이블 수’ 같은 부분 일치는 제외한다. 별도 열은 테이블과 컬럼이 다 있어야 경로가 된다. 한 열에만 점이 든 값이 있으면 그 값을 경로로 읽는다. 시스템만 있으면 원천으로 넣지 않고 그 행의 원천에 없는 시스템이면 `system_only`로 알린다. `테이블.컬럼`과 `.테이블.컬럼`은 시스템이 비어 있음을 알린다. 사전 미리보기의 `blocking_error`는 전체 행에서 처음 발견한 신청 차단 오류(`invalid_source`, `invalid_classifier`, `duplicate_term`, `missing_domain`)의 문구이며 없으면 `null`이다. 잘못된 원천은 줄·이름·읽은 값·셀 주소·머리글·누락 항목 또는 점 개수를 표시한다. 신청 API도 같은 문구로 422를 반환한다. Excel 내려받기는 원천을 쉼표로 잇고 사전마다 고정 열(화면 열 + 단어 조합·도메인 + DEL_YN, 삭제한 항목 포함)을 쓴다. 내려받은 Excel을 그대로 다시 넣으면 바뀐 항목이 없다.
 - DEL_YN(삭제여부) 열이 Y인 행은 버리지 않고 삭제 상태로 읽는다(모든 사전, 앞뒤 공백·대소문자 무시). 미리보기의 `count`는 쓰는 항목, `deleted`는 삭제 상태 행 수다. 같은 이름이 삭제 행과 쓰는 행으로 함께 있으면 쓰는 행을 둔다.
 - `cleanups`는 정의 앞 검토 문구 후보(`line, before, prefix, after`)다. 규칙은 검토·수정 요청 등이 든 맨 앞 괄호만 찾는다. 사용자가 AI로 확인하면 제외 행을 빼고 한 번에 최대 10행의 정의 앞 500자를 모델에 보낸다. 원문에 정확히 일치하는 앞부분만 제안한다. `next`는 다음 요청의 offset 또는 null이다. 사용자가 선택한 `prefixes`(행 번호 → 제거 문구)를 신청할 때 서버가 다시 검사한다. 원본 파일은 그대로 두며 뺀 문구는 승인 요청의 주의 항목으로 남긴다.
 
@@ -935,7 +935,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - `sources/{id}/analysis?offset=`: 본문 8구간씩. `{topic, summary, citation, concepts:[{name, kind: words|terms, known, definition, citation}], offset, end, total}`. 개념은 인용문에 그 이름이 실제로 있어야 하고 4개까지다. `known`은 단어 사전(이음동의어·금칙어 포함)이나 용어 사전에 같은 이름이 있는지다. 등록 요청은 사람이 `EntryEditor`로 만든다.
 - `sources/{id}/relations?offset=`: 기준 문서의 대표 4구간과 같은 영역 다른 문서 5개씩의 대표 2구간. `{links:[{left, right, reason}], offset, end, total}`. 양쪽 인용이 모두 확인된 것만 남기고, 연결 저장은 사람이 `POST sources/{id}/links`로 한다.
 - `ai/word` `{name, definition}`: 영문명·약어 후보 1~3개. 약어는 대문자·숫자(`WORD_ABBR`)만, `used`는 같은 약어를 쓰는 승인 단어(앞 5개)다.
-- `ai/review` `{ids}`(1~5개, 같은 대기 묶음): 후보마다 승인 사전에서 이름·약어·이음동의어·글자 겹침으로 가까운 4개를 골라 함께 보낸다. `{reviews:[{id, note, attention, comparison}]}`. `comparison`은 그 4개 중 하나여야 한다. 후보 상태와 사전은 바꾸지 않는다.
+- `ai/review` `{ids, connection?, effort?}`에서 ids는 같은 대기 묶음 1~5개다. 등록 도우미와 같은 생성 연결(`primary`, `secondary`)과 추론 강도(`auto`, `template`, `low`, `medium`, `high`)를 요청에만 적용한다. 생략하면 기본 연결과 저장된 추론 설정을 쓴다. 선택한 연결이 없으면 409를 반환한다. 후보마다 승인 사전에서 이름·약어·이음동의어·글자 겹침으로 가까운 4개를 골라 함께 보낸다. `{reviews:[{id, note, attention, comparison}]}`. `comparison`은 그 4개 중 하나여야 한다. 후보 상태와 사전은 바꾸지 않는다.
 
 ## 16. 원천 장부 (2026-12-21)
 

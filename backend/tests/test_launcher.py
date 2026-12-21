@@ -95,3 +95,19 @@ def test_quiet_access_log_keeps_changes_and_failures():
         assert any(isinstance(item, QuietReads) for item in access.filters)
     finally:
         access.filters[:] = before
+
+
+def test_only_matching_code_reopens_the_browser(monkeypatch, capsys):
+    import launch_local
+
+    opened = []
+    monkeypatch.setattr(launch_local.webbrowser, "open", opened.append)
+    for code in (None, "", "other", code_version()):
+        monkeypatch.setattr(launch_local, "running_port", lambda *_: (8000, code))
+        result = launch_local.launch(8000, True)
+        message = capsys.readouterr().out
+        if code == code_version():
+            assert result == 0 and opened == ["http://127.0.0.1:8000/"]
+        else:
+            assert result == 1 and not opened
+            assert ("이전 코드" if code else "확인할 수 없") in message

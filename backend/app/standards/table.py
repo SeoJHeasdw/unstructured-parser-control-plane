@@ -21,6 +21,7 @@ class Field:
     label: str
     aliases: tuple[str, ...]
     required: bool = False
+    exact_with: str = ""
 
 
 @dataclass(frozen=True)
@@ -72,7 +73,7 @@ def guess_columns(header: list[str], fields: tuple[Field, ...]) -> dict[str, int
     out: dict[str, int | None] = {item.key: None for item in fields}
     for loose in (False, True):
         for item in fields:
-            if out[item.key] is not None:
+            if out[item.key] is not None or (loose and out.get(item.exact_with) is not None):
                 continue
             hit = next((index for alias in item.aliases for index, cell in enumerate(header)
                         if index not in taken and _matches(cell, alias, loose)), None)
@@ -98,13 +99,14 @@ def read_pasted(text: str, fields: tuple[Field, ...], *, has_header: bool | None
     header = has_header if has_header is not None else count(guessed) > 0
     first = padded[top] if header else padded[0]
     headers = [cell.strip() or f"{index + 1}열" for index, cell in enumerate(first)] if header else [f"{index + 1}열" for index in range(width)]
+    chosen: dict[str, int | None] = {item.key: None for item in fields}
     if columns is None:
-        chosen = guessed if header else {item.key: None for item in fields}
+        if header:
+            chosen = guessed
         for item in fields:
             if item.required and chosen[item.key] is None:
                 chosen[item.key] = next((index for index in range(width) if index not in chosen.values()), None)
     else:
-        chosen = {item.key: None for item in fields}
         for key, index in columns.items():
             if key not in chosen:
                 raise TableError(f"알 수 없는 열 항목입니다: {key}")

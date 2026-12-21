@@ -319,7 +319,7 @@ def preview(kind: str, body: Pasted):
     pasted, info = import_sheet.prepare(kind, _read(body, fields))
     items, issues = build(pasted)
     return {**_shape(pasted, fields), **summary(kind, items, issues, headers=pasted.headers, columns=pasted.columns),
-            "sample": [to_dict(item) for item in items[:20]], **info}
+            "sample": [to_dict(item) for item in items[:20]], "blocking_error": workflow.blocking_error(issues), **info}
 
 
 class WordCheck(Pasted):
@@ -931,6 +931,11 @@ def _revision(request, body):
     return selected
 
 
+def _selected_chat(request, body):
+    chat = request.app.state.standards_chat
+    return chat(_revision(request, body)()) if body and (body.connection or body.effort) else chat()
+
+
 class RecommendationScope(ModelChoice, extra="forbid"):
     group_documents: dict[PositiveInt, list[PositiveInt]] = Body(default_factory=dict)
     revision: PositiveInt
@@ -1157,8 +1162,7 @@ async def _registration(request, rid, body, line=None):
 
     def execute():
         with registration_metrics.collect(getattr(state, "registration_observer", None), rid, line):
-            chat = (state.standards_chat(_revision(request, body)()) if body and (body.connection or body.effort)
-                    else state.standards_chat())
+            chat = _selected_chat(request, body)
             if line is None:
                 return registration_agent.plan(store, rid, body, chat)
             return register.suggest(store, rid, line, chat, body)
@@ -1299,7 +1303,7 @@ class WordIdea(BaseModel):
     definition: str = Body("", max_length=1000)
 
 
-class Inspection(BaseModel):
+class Inspection(ModelChoice):
     ids: list[int] = Body(..., min_length=1, max_length=5)
 
 
@@ -1342,7 +1346,7 @@ def similar_words(request: Request, body: SimilarInput):
 
 @router.post("/ai/review")
 def inspect_changes(request: Request, body: Inspection):
-    return assist.review(_store(request), body.ids, request.app.state.standards_chat())
+    return assist.review(_store(request), body.ids, _selected_chat(request, body))
 
 
 def mount_practice(app: FastAPI, runtime, viewer):

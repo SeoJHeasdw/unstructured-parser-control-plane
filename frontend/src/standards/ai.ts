@@ -22,8 +22,8 @@ export const compare = (id: number, offset: number) =>
   send<Relations>(sourcePath(id) + '/relations?offset=' + offset, { method: 'POST' });
 export const wordIdeas = (name: string, definition: string) =>
   send<{options: Option[]}>('/api/standards/ai/word', json('POST', { name, definition }));
-export const inspect = (ids: number[]) =>
-  send<{reviews: Opinion[]}>('/api/standards/ai/review', json('POST', { ids }));
+export const inspect = (ids: number[], choice: ModelChoice = {}) =>
+  send<{reviews: Opinion[]}>('/api/standards/ai/review', json('POST', { ids, ...choice }));
 export type ModelChoice = {connection?:string; effort?:string};
 export type ModelStatus = {configured:boolean; connections?:{key:string;label:string;model_id:string;reasoning:string}[]};
 export const modelStatus = () => send<ModelStatus>('/api/standards/ai/status');

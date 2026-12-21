@@ -7,6 +7,7 @@ import re
 import unicodedata
 
 from app.standards.table import Field, Pasted
+from app.standards.xlsx import column
 
 DELETED = Field("deleted", "DEL_YN", ("DEL_YN", "삭제여부", "삭제YN", "삭제"))
 NOTE = Field("note", "비고", ("비고", "메모", "참고"))
@@ -32,10 +33,10 @@ TERM_FIELDS = (
     Field("english", "영문명", ("용어영문명", "영문명", "영문풀네임")),
     Field("domain", "도메인", ("도메인명", "도메인", "표준도메인")),
     Field("description", "용어 설명", ("용어설명", "설명", "정의")),
-    Field("sources", "원천 매핑 현황", ("원천매핑", "원천매핑현황", "원천컬럼매핑", "원천칼럼매핑", "원천")),
-    Field("system", "시스템", ("시스템", "원천시스템", "시스템명")),
-    Field("table", "원천 테이블", ("원천테이블", "테이블", "테이블명")),
-    Field("column", "원천 컬럼", ("원천컬럼", "원천칼럼", "컬럼", "칼럼", "원천컬럼명", "원천칼럼명", "칼럼명")),
+    Field("sources", "원천 매핑 현황", ("원천매핑", "원천매핑현황", "원천컬럼매핑", "원천칼럼매핑", "원천", "원천(시스템.테이블.컬럼)", "시스템.테이블.컬럼")),
+    Field("system", "시스템", ("시스템", "원천시스템", "시스템명", "원천시스템명"), exact_with="sources"),
+    Field("table", "원천 테이블", ("원천테이블", "테이블", "테이블명", "원천테이블명"), exact_with="sources"),
+    Field("column", "원천 컬럼", ("원천컬럼", "원천칼럼", "컬럼", "칼럼", "원천컬럼명", "원천칼럼명", "칼럼명"), exact_with="sources"),
     Field("id", "용어 ID", ("용어ID", "용어번호", "ID")),
     NOTE, DELETED, SYSTEMS,
 )
@@ -326,14 +327,15 @@ def _source_cell(pasted: Pasted, row: list[str], key: str) -> str:
     return INVISIBLE.sub("", unicodedata.normalize("NFKC", pasted.cell(row, key))).strip()
 
 
-def _where(pasted: Pasted, key: str) -> str:
-    header = pasted.headers[pasted.columns[key]]
-    return header if re.fullmatch(r"\d+열", header) else f"{header} 열"
+def _where(pasted: Pasted, key: str, line: int) -> str:
+    index = pasted.columns[key]
+    assert index is not None
+    return f"{column(index)}{line} · {pasted.headers[index]}"
 
 
-def _parts_note(pasted: Pasted, parts: dict[str, str]) -> str:
+def _parts_note(pasted: Pasted, parts: dict[str, str], line: int) -> str:
     """시스템·테이블·컬럼 열마다 읽은 값과 그 열의 머리글."""
-    return " · ".join(f"{label} '{parts[key]}'({_where(pasted, key)})" if parts[key] else f"{label} 빈 칸({_where(pasted, key)})"
+    return " · ".join(f"{label} '{parts[key]}'({_where(pasted, key, line)})" if parts[key] else f"{label} 빈 칸({_where(pasted, key, line)})"
                       for key, label in SOURCE_PARTS if pasted.columns.get(key) is not None)
 
 
@@ -346,18 +348,19 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
         if not name:
             issues.append(Issue(line, "missing_name", ""))
             continue
-        paths = [(path, f"'{path}'({_where(pasted, 'sources')})") for path in _aliases(_source_cell(pasted, row, "sources"))]
+        paths = [(path, f"'{path}'({_where(pasted, 'sources', line)})") for path in _aliases(_source_cell(pasted, row, "sources"))]
         parts = {key: _source_cell(pasted, row, key) for key, _ in SOURCE_PARTS}
         filled = [key for key, _ in SOURCE_PARTS if parts[key]]
         system_only = ""
         if len(filled) == 1 and "." in parts[filled[0]]:
-            paths += [(path, f"'{path}'({_where(pasted, filled[0])})") for path in _aliases(parts[filled[0]])]
+            paths += [(path, f"'{path}'({_where(pasted, filled[0], line)})") for path in _aliases(parts[filled[0]])]
         elif parts["table"] and parts["column"]:
-            paths.append((".".join(parts[key] for key in filled), _parts_note(pasted, parts)))
+            paths.append((".".join(parts[key] for key in filled), _parts_note(pasted, parts, line)))
         elif filled == ["system"]:
             system_only = parts["system"]
         elif filled:
-            issues.append(Issue(line, "invalid_source", name, _parts_note(pasted, parts)))
+            missing = "컬럼" if parts["table"] else "테이블"
+            issues.append(Issue(line, "invalid_source", name, f"{_parts_note(pasted, parts, line)} · {missing} 누락"))
         sources = {}
         for path, where in paths:
             bits = [v.strip() for v in path.split(".")]
@@ -365,13 +368,18 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
                 bits = bits[1:]
                 path = ".".join(bits)
             if len(bits) not in (2, 3) or not all(bits):
-                issues.append(Issue(line, "invalid_source", name, where))
+                if len(bits) in (2, 3):
+                    empty = "·".join(label for (_, label), value in zip(SOURCE_PARTS[-len(bits):], bits) if not value)
+                    reason = f"{empty} 누락"
+                else:
+                    reason = f"점 {len(bits) - 1}개"
+                issues.append(Issue(line, "invalid_source", name, f"{where} · {reason}"))
                 continue
             if len(bits) == 2:
                 issues.append(Issue(line, "missing_system", name, path))
             sources[name_key(path)] = {"system": bits[0] if len(bits) == 3 else "", "table": bits[-2], "column": bits[-1]}
         if system_only and name_key(system_only) not in {name_key(s["system"]) for s in sources.values()}:
-            issues.append(Issue(line, "system_only", name, _parts_note(pasted, parts)))
+            issues.append(Issue(line, "system_only", name, _parts_note(pasted, parts, line)))
         item = Term(name=name, abbr=pasted.cell(row, "abbr").upper(), domain=pasted.cell(row, "domain"),
                     description=pasted.cell(row, "description"), line=line, words=pasted.cell(row, "words"),
                     english=pasted.cell(row, "english"), id=pasted.cell(row, "id"), sources=tuple(sources.values()),

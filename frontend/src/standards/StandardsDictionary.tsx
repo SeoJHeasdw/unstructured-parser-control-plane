@@ -128,6 +128,7 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
   const [error, setError] = useState('');
   const ticket = useRef(0);
   const fresh = preview && read === text;
+  const blocked = fresh && !busy ? preview?.blocking_error : null;
 
   async function look(choice?: ShapeChoice) {
     if (!text.trim()) return;
@@ -149,7 +150,7 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
     return () => { ticket.current++; window.clearTimeout(timer); };
   }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
   async function save() {
-    if (!preview) return;
+    if (!fresh || !preview || busy || blocked) return;
     setBusy(true); setError('');
     rememberName(by);
     try {
@@ -164,17 +165,17 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
   return <Modal open submitOnEnter size="lg" title={`${label} 넣기`} onClose={onClose}
     subtitle={current ? `현재 사전(${current.count.toLocaleString()}개, 판 ${current.fingerprint}${current.saved_by ? `, ${current.saved_by} 저장` : ''})과 비교해 바뀐 항목만 검토합니다.` : '승인 관리에서 처리한 뒤 사전에 반영됩니다.'}
     footer={<div className="std-dialog-foot">
-      {error && <p className="std-error" role="alert">{error}</p>}
-      {!error && <span className="std-dialog-status" role="status">{busy ? <><LoaderCircle size={15} className="ui-spin" aria-hidden="true" />읽는 중</>
+      {(error || blocked) && <p className="std-error" role="alert">{error || blocked}</p>}
+      {!error && !blocked && <span className="std-dialog-status" role="status">{busy ? <><LoaderCircle size={15} className="ui-spin" aria-hidden="true" />읽는 중</>
         : fresh && preview ? `항목 ${preview.count.toLocaleString()}개를 비교합니다` : !text.trim() ? '파일을 올리거나 표를 붙여 넣으세요' : ''}</span>}
       <span className="std-spacer" />
       <button type="button" className="button-quiet" onClick={onClose}>취소</button>
-      <button type="button" className="button-primary" disabled={busy || !fresh || !preview?.count || !by.trim()} onClick={save}>검토 요청</button>
+      <button type="button" className="button-primary" disabled={busy || !fresh || !!blocked || !preview?.count || !by.trim()} onClick={save}>검토 요청</button>
     </div>}>
     <div className="std-import">
       <p className="std-note">DEL_YN(삭제여부)이 Y인 행은 삭제 상태로 보관합니다. 삭제한 항목은 목록에서 빠지고 관리자가 복원할 수 있습니다.</p>
       {kind === 'domains' && <p className="std-note">형식(I·C·V·DTM·BIG·N·B)과 TYPE·LENGTH는 비워 두면 표준 도메인(V10, N(12,2), DTM)에서 채웁니다.</p>}
-      {kind === 'terms' && <p className="std-note">원천 매핑은 시스템.테이블.컬럼을 쉼표나 줄바꿈으로 구분합니다. 용어 ID가 없으면 이름과 원천 목록이 모두 같을 때만 같은 용어로 봅니다.</p>}
+      {kind === 'terms' && <p className="std-note">원천 매핑은 시스템.테이블.컬럼을 쉼표나 줄바꿈으로 구분합니다. 원천 매핑 현황만 쓸 때는 아래 시스템·원천 테이블·원천 컬럼 열을 ‘없음’으로 두세요. 용어 ID가 없으면 이름과 원천 목록이 모두 같을 때만 같은 용어로 봅니다.</p>}
       <PasteBox label={`${label} 표`} value={text} onChange={setText} placeholder={PLACEHOLDER[kind]} disabled={busy && !preview}
         start="file" prefer={kind === 'words' ? '단어' : kind === 'domains' ? '도메인' : '용어'} incoming={incoming}
         hint="열은 머리글 이름으로 알아봅니다. 잘못 잡힌 열은 아래에서 고르세요."

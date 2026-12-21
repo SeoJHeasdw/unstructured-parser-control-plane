@@ -172,8 +172,9 @@ def launch(requested_port, browser):
     if running is not None:
         port, code = running
         url = f"http://{HOST}:{port}/"
-        if code is not None and code != CODE:
-            print(f"[중지] 이미 실행 중인 콘솔({url})은 이전 코드로 시작했습니다. 업데이트를 반영하려면 그 콘솔 창에서 Ctrl+C로 끄거나 "
+        if code != CODE:
+            reason = "이전 코드로 시작했습니다" if code else "코드 버전을 확인할 수 없습니다"
+            print(f"[중지] 이미 실행 중인 콘솔({url})은 {reason}. 업데이트를 반영하려면 그 콘솔 창에서 Ctrl+C로 끄거나 "
                   "창을 닫은 뒤 run을 다시 실행하세요.", flush=True)
             return 1
         print(f"[ok] 이미 실행 중인 콘솔을 사용합니다. {url}", flush=True)
@@ -191,7 +192,7 @@ def launch(requested_port, browser):
         url = f"http://{HOST}:{port}/"
         if port != requested_port:
             print(f"[setup] {requested_port}번 포트가 사용 중이어서 {port}번 포트로 실행합니다.")
-        print(f"\nUnstructured Data Console - {url}", flush=True)
+        print(f"\nUnstructured Data Console - {url} (서버 코드 {CODE})", flush=True)
         print(share_banner(port, discover_addresses(), configured(runtime_dir, files=settings.standards_files)), flush=True)
         print("Stop: Ctrl+C\n", flush=True)
         # 저장소 표식(x-docops-runtime)은 앱이 모든 응답에 붙인다(app.middleware.RuntimeHeader).

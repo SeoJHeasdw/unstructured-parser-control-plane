@@ -28,7 +28,7 @@ export type Entry = {
   english?: string; synonyms?: string[]; similar?: string[]; forbidden?: string[]; domain?: string; description?: string; words?: string;
   note?: string; deleted?: string; format?: string; type?: string; length?: string; systems?: string; usage?: number;
 };
-export type Preview = Shape & DictionarySummary & { sample: Entry[]; cleanups?: Cleanup[] };
+export type Preview = Shape & DictionarySummary & { blocking_error?: string | null; sample: Entry[]; cleanups?: Cleanup[] };
 export type Removed = '' | 'include' | 'only';
 export type SyncState = { synced: string | null; by: string; stale: boolean };
 export type Piece = { text: string; kind: 'word' | 'synonym' | 'forbidden' | 'digits' | 'unknown'; name: string; abbr: string };

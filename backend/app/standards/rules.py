@@ -80,7 +80,7 @@ RULES: tuple[Rule, ...] = (
                 RULES_TEST + "test_every_dictionary_check_can_be_triggered_and_is_explained")),
     Rule("term-sources", "사전 항목", "원천 매핑 현황(용어 열)",
          "그 용어를 쓰는 원천 컬럼 목록이다. 한 용어에 시스템.테이블.컬럼을 여럿 둘 수 있다.",
-         "check", "시스템.테이블.컬럼 모양이 아니면 신청에서 막고, 막을 때 읽은 값과 그 값이 나온 Excel 열 이름을 보인다. "
+         "check", "원천 매핑 현황이 있으면 시스템·테이블·컬럼은 머리글이 정확히 맞거나 직접 고른 열만 함께 읽는다. 잘못된 경로는 신청 전에 셀 주소와 값, 이유를 보인다. "
          "시스템이 빠진 테이블.컬럼과, 테이블·컬럼 없이 시스템만 적힌 칸은 점검에서 알린다. 전각 점(．)은 점으로 읽는다.",
          ("MNT.EQUIPMENT.EQNO, MNT.WORK_REQUEST.EQNO",), ("invalid_source", "missing_system", "system_only"),
          tests=(COLS + "test_exported_dictionaries_read_back_without_taking_computed_columns_as_sources",

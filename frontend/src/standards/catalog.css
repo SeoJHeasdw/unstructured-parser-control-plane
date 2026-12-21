@@ -187,6 +187,8 @@
 .dict-sync .button-primary { min-height:40px; padding-inline:18px; font-size:var(--type-body); }
 .dict-ai span { max-width:30ch; word-break:keep-all; }
 .dict-tools a { text-decoration:none; }
+.review-ai-tools .agent-models { max-width: min(360px, 100%); }
+.review-ai-tools .agent-models label { display: flex; gap: 4px; font-size: var(--fs-xs); }
 .review-ai-tools { padding:10px 14px; background:#f4f2fa; border-radius:var(--r-1); }
 
 
