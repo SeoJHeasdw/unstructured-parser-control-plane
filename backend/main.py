@@ -41,20 +41,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if runner:
             runner.start()
         bulk = None
+        # 종료 때 실행 중인 벤치마크를 기다리면 다른 작업의 정리가 그 뒤로 밀린다. 정리를 먼저 하고 풀은 기다리지 않는다.
+        pool = ThreadPoolExecutor(max_workers=MAX_PARALLEL_STRATEGIES, thread_name_prefix="chunk-bench")
+        app.state.chunk_pool = pool
         try:
             if os.environ.get("DOCOPS_STANDARDS_RUNNER") != "0":
                 bulk = Runner(app.state.standards, current_revision, standards_chat)
                 bulk.start()
             app.state.recommendation_runner = bulk
-            with ThreadPoolExecutor(max_workers=MAX_PARALLEL_STRATEGIES, thread_name_prefix="chunk-bench") as pool:
-                app.state.chunk_pool = pool
-                yield
+            yield
         finally:
             if bulk:
                 bulk.stop()
             if runner:
                 runner.stop()
             service.stop()
+            pool.shutdown(wait=False, cancel_futures=True)
     app = FastAPI(title="Unstructured Data Console Local API", version="0.4.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.connection_store = store

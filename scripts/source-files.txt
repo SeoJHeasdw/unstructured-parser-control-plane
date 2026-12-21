@@ -444,6 +444,7 @@ frontend/src/standards/StandardsRegister.tsx
 frontend/src/standards/StandardsReview.tsx
 frontend/src/standards/StandardsRules.tsx
 frontend/src/standards/StandardsShell.tsx
+frontend/src/standards/StandardsStatus.tsx
 frontend/src/standards/StandardsTerms.tsx
 frontend/src/standards/TermColumns.tsx
 frontend/src/standards/TermControls.tsx
@@ -474,11 +475,14 @@ frontend/src/standards/standards.css
 frontend/src/standards/stream.ts
 frontend/src/standards/sync.ts
 frontend/src/standards/useSources.ts
+frontend/src/ui/Confirm.tsx
+frontend/src/ui/HelpTip.tsx
 frontend/src/ui/HoverMenu.tsx
 frontend/src/ui/ListBox.tsx
 frontend/src/ui/Modal.tsx
 frontend/src/ui/PageHeader.tsx
 frontend/src/ui/Tabs.tsx
+frontend/src/ui/Toast.tsx
 frontend/src/ui/Tooltip.tsx
 frontend/src/ui/index.ts
 frontend/src/ui/ui.css

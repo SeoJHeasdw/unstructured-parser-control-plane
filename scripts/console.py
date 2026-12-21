@@ -647,6 +647,28 @@ def start(args):
     return keep_running([str(venv_python()), "launch_local.py", str(args.port), "0" if args.no_browser else "1"])
 
 
+STOP_WAIT_SECONDS = 30  # Ctrl+C 뒤 서버가 진행 중인 작업을 정리하는 시간. 넘기면 강제로 끈다.
+QUIET_STOP_SECONDS = 1  # 이 안에 끝나면 아무 말 없이 끝낸다
+USER_STOP = 130
+
+
+def stop_child(process, wait_seconds=STOP_WAIT_SECONDS, quiet_seconds=QUIET_STOP_SECONDS):
+    """Ctrl+C 뒤에는 서버가 스스로 정리하도록 기다린다. 두 번째 Ctrl+C나 시간 초과면 강제로 끈다."""
+    try:
+        try:
+            return process.wait(timeout=quiet_seconds)
+        except subprocess.TimeoutExpired:
+            say(f"콘솔을 끄는 중입니다. 진행 중인 작업을 정리합니다(최대 {wait_seconds}초). 바로 끄려면 Ctrl+C를 한 번 더 누르세요.", "run")
+            return process.wait(timeout=wait_seconds - quiet_seconds)
+    except subprocess.TimeoutExpired:
+        say("정리 시간이 지나 강제로 끕니다. 다음 시작 때 남은 작업을 이어서 처리합니다.", "run")
+    except KeyboardInterrupt:
+        say("바로 끕니다. 다음 시작 때 남은 작업을 이어서 처리합니다.", "run")
+    process.kill()
+    process.wait()
+    return USER_STOP
+
+
 def keep_running(command, *, popen=None, clock=time.monotonic, sleep=time.sleep):
     """서버가 처리 중에 죽으면 다시 띄운다. 남은 파싱은 다음 서버가 이어서 처리한다."""
     restarts = []
@@ -656,7 +678,7 @@ def keep_running(command, *, popen=None, clock=time.monotonic, sleep=time.sleep)
         try:
             code = process.wait()
         except KeyboardInterrupt:
-            return process.wait()
+            return stop_child(process)
         # 정상 종료·Ctrl+C, 또는 뜨지 못하는 설정 문제는 그대로 끝낸다. 죽은 것은 뜬 직후여도 다시 띄운다(횟수 상한 있음).
         if code in STOPPED or (code == STARTUP_FAILED and clock() - started < STARTUP_SECONDS):
             return code

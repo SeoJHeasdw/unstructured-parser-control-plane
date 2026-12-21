@@ -15,6 +15,7 @@ from app.standards.workflow import encode
 NEXT = {"standard": "nonstandard", "nonstandard": "review"}
 LEASE = 600
 SLOTS = 2
+STOP_SECONDS = 5  # 모델 호출 중인 작업을 끝까지 기다리지 않는다. 다음 시작의 recover가 이어 간다.
 
 
 def recover(db, expired=False):
@@ -317,7 +318,9 @@ class Runner:
         self.stopping.set()
         self.wake()
         for thread in self.threads:
-            thread.join()
+            thread.join(timeout=STOP_SECONDS)
+        if any(thread.is_alive() for thread in self.threads):
+            return  # 아직 모델 응답을 기다리는 작업은 다음 시작의 recover가 대기열로 되돌린다
         if self.store.database.exists():
             with self.store.session(write=True) as db:
                 recover(db)

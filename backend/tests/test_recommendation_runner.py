@@ -245,3 +245,35 @@ def test_input_changed_during_transfer(harness, monkeypatch):
     assert until(client, url, "paused")["counts"] == {"stale": 1}
     assert len(gateway.sent) == 2
     assert client.get(url+"/rows/1").json()["proposal"] is None
+
+
+def test_stop_does_not_wait_for_a_model_call_still_running(monkeypatch, tmp_path):
+    """모델 응답을 기다리는 작업이 있어도 종료는 짧은 시간 안에 끝난다. 그 작업은 다음 시작의 recover가 대기열로 되돌린다."""
+    from types import SimpleNamespace
+    import app.standards.recommendation_runner as runner_module
+
+    release, claimed = Event(), []
+
+    def claim(store):
+        if claimed:
+            return None
+        claimed.append(True)
+        return {"job": "scratch"}
+
+    monkeypatch.setattr(runner_module, "SLOTS", 1)
+    monkeypatch.setattr(runner_module, "STOP_SECONDS", 0.2)
+    monkeypatch.setattr(runner_module, "claim", claim)
+    monkeypatch.setattr(runner_module, "perform", lambda runner, step: release.wait(30))
+    runner = runner_module.Runner(SimpleNamespace(database=tmp_path / "absent.sqlite3"), None, None)
+    runner.start()
+    runner.wake()
+    for _ in range(500):
+        if claimed:
+            break
+        sleep(0.01)
+    started = monotonic()
+    try:
+        runner.stop()
+        assert monotonic() - started < 2
+    finally:
+        release.set()

@@ -588,3 +588,46 @@ def test_a_crashed_console_is_started_again(codes, ran, starts):
 
     assert console.keep_running(["py", "launch_local.py", "8000", "1"], popen=popen, clock=lambda: clock[0], sleep=lambda _: None) == codes[starts - 1]
     assert len(commands) == starts and [c[-1] for c in commands[1:]] == ["0"] * (starts - 1)
+
+
+class FakeChild:
+    """events: 'ctrl_c'는 wait가 Ctrl+C로 깨는 것, 'stuck'은 제한 시간이 있으면 시간 초과, 정수는 그 코드로 끝난 것."""
+
+    def __init__(self, *events):
+        self.events, self.kills, self.timeouts = list(events), 0, []
+
+    def wait(self, timeout=None):
+        self.timeouts.append(timeout)
+        event = self.events.pop(0)
+        if event == "ctrl_c":
+            raise KeyboardInterrupt
+        if event == "stuck":
+            if timeout is None:
+                raise AssertionError("Ctrl+C 뒤 제한 없이 기다렸다")
+            raise console.subprocess.TimeoutExpired("launch_local.py", timeout)
+        return event
+
+    def kill(self):
+        self.kills += 1
+
+
+def test_ctrl_c_on_a_console_that_stops_quickly_is_quiet(capsys):
+    child = FakeChild("ctrl_c", 0)
+    assert console.keep_running(["py", "launch_local.py", "8000", "1"], popen=lambda command, cwd: child) == 0
+    assert child.kills == 0 and child.timeouts == [None, console.QUIET_STOP_SECONDS]
+    assert "끄는 중" not in capsys.readouterr().out
+
+
+def test_a_console_that_does_not_finish_is_stopped_after_the_wait(capsys):
+    child = FakeChild("ctrl_c", "stuck", "stuck", -9)
+    assert console.keep_running(["py", "launch_local.py", "8000", "1"], popen=lambda command, cwd: child) == console.USER_STOP
+    assert child.kills == 1 and child.timeouts == [None, console.QUIET_STOP_SECONDS, console.STOP_WAIT_SECONDS - console.QUIET_STOP_SECONDS, None]
+    printed = capsys.readouterr().out
+    assert "끄는 중" in printed and "강제로" in printed
+
+
+def test_a_second_ctrl_c_stops_the_console_at_once(capsys):
+    child = FakeChild("ctrl_c", "ctrl_c", -9)
+    assert console.keep_running(["py", "launch_local.py", "8000", "1"], popen=lambda command, cwd: child) == console.USER_STOP
+    assert child.kills == 1 and child.timeouts == [None, console.QUIET_STOP_SECONDS, None]
+    assert "바로" in capsys.readouterr().out
