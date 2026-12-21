@@ -92,12 +92,12 @@ function EntryTable({ kind, entries, edit, history, duplicate, explore, edits, f
         : cell(entry, column.key) ? column.code ? <code>{cell(entry, column.key)}</code> : cell(entry, column.key) : <span className="std-blank">—</span>}</DictionaryCell>)}
       {edit && <td className="dict-actions"><div className="gov-row-actions">
         {removed ? restore && <button className="text-button" aria-label={rowName(entry) + ' 복원'} onClick={() => restore(entry)}><Undo2 size={14}/> 복원</button> : <>
-        {explore && <button className="rel-launch" data-tip={detailLabel} aria-label={rowName(entry)+' '+detailLabel} onClick={() => explore(entry)}><Network size={16}/><span>{detailLabel}</span></button>}
-        <button disabled={!!edits?.draft?.rows[entry.line]} aria-label={rowName(entry) + ' 수정'} data-tip="수정" className="text-button" onClick={() => edit(entry, false)}><Pencil size={14}/><span>수정</span></button>
+        {explore && <button className="rel-launch" data-tip={detailLabel} aria-label={rowName(entry)+' '+detailLabel} onClick={() => explore(entry)}><Network size={16} aria-hidden="true"/></button>}
+        <button disabled={!!edits?.draft?.rows[entry.line]} aria-label={rowName(entry) + ' 수정'} data-tip="수정" className="text-button" onClick={() => edit(entry, false)}><Pencil size={15} aria-hidden="true"/></button>
         {history && <button className="text-button" data-tip="이 이름으로 변경 이력 검색" aria-label={rowName(entry) + ' 이력'} onClick={() => history(entry.name)}><History size={15}/></button>}
         <button disabled={!!edits?.draft?.rows[entry.line]} aria-label={rowName(entry) + ' 삭제 요청'} className="button-quiet dict-delete"
-          data-tip={edits?.draft?.rows[entry.line] ? '이 행의 수정 내용을 먼저 신청하거나 되돌려 주세요.' : '승인 후 목록에서 빠집니다. 관리자가 복원할 수 있습니다.'}
-          onClick={() => edit(entry, true)}><Trash2 size={15}/>삭제 요청</button>
+          data-tip={edits?.draft?.rows[entry.line] ? '삭제 요청 · 이 행의 수정 내용을 먼저 신청하거나 되돌려 주세요.' : '삭제 요청'}
+          onClick={() => edit(entry, true)}><Trash2 size={15} aria-hidden="true"/></button>
       </>}</div></td>}
     </tr>{term && expanded.includes(entry.line) && <tr><td colSpan={columns.length + 1}><TermDetails entry={entry}/>
       {edit && duplicate && !removed && <div className="catalog-related">

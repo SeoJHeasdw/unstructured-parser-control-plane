@@ -134,7 +134,15 @@ it('단어 행의 삭제 요청은 이름과 줄, 판을 보내고 승인 전에
   await user.click(await screen.findByRole('button', { name: '단어' }));
   const row = (await screen.findByText('Receipt')).closest('tr')!;
   const remove = within(row).getByRole('button', { name: '접수 삭제 요청' });
-  expect(remove.textContent).toContain('삭제 요청');
+  const edit = within(row).getByRole('button', { name: '접수 수정' });
+  const usage = within(row).getByRole('button', { name: '접수 사용 용어' });
+  expect(usage.dataset.tip).toBe('사용 용어');
+  for (const button of [usage, edit, remove]) {
+    expect(button.textContent).toBe('');
+    expect(button.querySelector('svg')).toBeTruthy();
+  }
+  expect(edit.dataset.tip).toBe('수정');
+  expect(remove.dataset.tip).toBe('삭제 요청');
   await user.click(remove);
   const dialog = within(screen.getByRole('dialog', { name: '단어 삭제 요청' }));
   expect(calls.some(([url]) => url.includes('/proposals'))).toBe(false);
