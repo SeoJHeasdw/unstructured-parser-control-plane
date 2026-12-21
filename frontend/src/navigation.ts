@@ -1,9 +1,10 @@
 import type { ModelTabId } from './api/models';
 import { useEffect, useState } from 'react';
-import { FileSearch, Columns3, History, BookA, BookOpen, Bot, CaseUpper, Database, FolderOpen, ListChecks, Scissors, ScrollText, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, SpellCheck, Workflow } from 'lucide-react';
+import { FileSearch, Columns3, History, BookA, BookOpen, Bot, CaseUpper, Database, FolderOpen, FolderSync, ListChecks, Scissors, ScrollText, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, SpellCheck, Workflow } from 'lucide-react';
 
 export const destinations = {
   live: { label: '문서함', group: '문서', icon: FolderOpen, description: '파일 업로드와 파싱, 추출 결과 검수', alias: '실제 파일 처리' },
+  sources: { label: '원천 장부', group: '문서', icon: FolderSync, description: '원천 시스템별 덤프 폴더를 지난번과 비교하고(추가·변경·이동·사라짐), 확인한 뒤 새 파일과 바뀐 파일만 문서함에 가져옵니다. OpenCode의 폴더 parse도 여기에 기록됩니다.', alias: '원천 시스템 덤프 폴더 장부 변경 추적 추가 변경 이동 삭제 사라짐 중복 해시 비교 반영 증분 컬렉션 OpenCode' },
   agent: { label: '에이전트 작업', group: '문서', icon: Bot, description: '작업 에이전트가 올린 검수 요청과 다룬 문서, 묶음, 도구 호출 기록을 확인합니다.', alias: 'OpenCode MCP 작업 도구 검수 요청 V번호 원문 대조 호출 기록 묶음 B번호 D번호' },
   parsers: { label: '파서 플로우', group: '문서 처리', icon: Workflow, description: '파일 형식별 파서와 실행 환경, 그 형식의 문서를 확인합니다.', alias: '파서 파이프라인 파서 관리 라우팅 처리 경로 OCR' },
   chunks: { label: '청크 작업', group: '문서 처리', icon: Scissors, description: '파일을 골라 나눈 조각을 읽고 수정합니다.', alias: '청킹 관리 분할 병합 행 열 의미 검색 조각 임베딩' },

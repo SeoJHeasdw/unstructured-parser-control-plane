@@ -3,7 +3,7 @@ import { CheckCircle2, Trash2, TriangleAlert } from 'lucide-react';
 import { Modal } from './ui';
 
 export const RESET_REMOVED: [string, string][] = [
-  ['documents.sqlite3', '문서 목록·파싱 이력·대조 원장·검수 요청(V번호)'],
+  ['documents.sqlite3', '문서 목록·파싱 이력·대조 원장·검수 요청(V번호)·원천 장부'],
   ['uploads', '올리거나 가져온 원본의 사본'],
   ['results', '파싱 결과'],
   ['structure', '구조 분석 결과'],

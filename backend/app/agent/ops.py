@@ -639,7 +639,7 @@ class Ops:
     def parse(self, target: str, reparse: bool = False) -> str:
         text = as_text(target)
         lowered = text.strip().lower()
-        items, skips, label = [], Counter(), text
+        items, skips, label, ledger, note, joining = [], Counter(), text, None, "", False
         if lowered in ("failed", "fail", "실패", "실패한 문서"):
             docs = [doc for doc in self.documents() if doc["status"] in ("failed", "unsupported")]
             if not docs:
@@ -652,27 +652,39 @@ class Ops:
             items = [{"path": None, "doc": doc["id"], "state": "pending", "note": ""} for doc in docs]
             reparse = True
         else:
-            files, filtered = self.resolve(text)
-            keep, skips = self.classify(files, filtered)
-            if not keep:
-                detail = " ".join(f"{code}{count}" for code, count in skips.most_common()) or "없음"
-                raise ToolError("not-found", f"처리할 파일이 없습니다(건너뜀: {detail}).", "files 로 확인하세요.")
-            items = [{"path": str(path.resolve()), "doc": None, "state": "file", "note": ""} for path in keep]
+            folder = self._folder(text)
+            joining = folder is not None and self._active(label, reparse) is not None
+            run = self._source_run(folder) if folder is not None and not joining else None
+            if joining:
+                pass  # 같은 요청의 묶음이 진행 중이면 아래에서 그 묶음을 이어 본다
+            elif run and run["mode"] == "ledger":
+                ledger = {"path": str(folder), "source": run["source"]["id"], "name": run["source"]["name"],
+                          "scan": (run.get("scan") or {}).get("id"), "seq": (run.get("scan") or {}).get("seq"),
+                          "state": "comparing", "tries": 0, "progress": {}, "waiting": run.get("waiting", "")}
+            else:
+                note = self._ledger_note(run) if run else ""
+                files, filtered = self.resolve(text)
+                keep, skips = self.classify(files, filtered)
+                if not keep:
+                    detail = " ".join(f"{code}{count}" for code, count in skips.most_common()) or "없음"
+                    raise ToolError("not-found", f"처리할 파일이 없습니다(건너뜀: {detail}).", "files 로 확인하세요.")
+                items = [{"path": str(path.resolve()), "doc": None, "state": "file", "note": ""} for path in keep]
         with self.store.locked():
             batches = self.store.load("batches", {"next": 1, "items": []})
-            unfinished = [b for b in batches["items"] if not b.get("finished")]
-            roots = list(map(str, self.roots))
-            active = next((b for b in reversed(unfinished) if b["target"] == label and b["reparse"] == bool(reparse)
-                           and b.get("roots") == roots), None)
-            if active is None:
+            active = batch = self._active(label, reparse, batches)
+            if active is None and not joining:
                 batch = {"n": batches["next"], "target": label, "reparse": bool(reparse), "started": _iso(),
-                         "finished": None, "roots": roots, "skips": dict(skips), "items": items, "error": ""}
+                         "finished": None, "roots": list(map(str, self.roots)), "skips": dict(skips), "items": items, "error": ""}
+                if ledger:
+                    batch["ledger"] = ledger
+                if note:
+                    batch["note"] = note
                 batches["next"] += 1
                 recent = batches["items"][-49:]
                 batches["items"] = [b for b in batches["items"][:-49] if not b.get("finished")] + recent + [batch]
                 self.store.save("batches", batches)
-            else:
-                batch = active
+        if batch is None:
+            return self.parse(target, reparse)  # 이어 보려던 묶음이 그사이 끝났다: 처음부터 다시 판단한다
         self._ensure_pump()
         return self._await(batch["n"], started=True)
 
@@ -684,6 +696,43 @@ class Ops:
             return self._digest_text(batch, again=True)
         self._ensure_pump()
         return self._await(batch["n"], started=False)
+
+    def _active(self, label: str, reparse, batches: dict | None = None) -> dict | None:
+        batches = batches or self.store.load("batches", {"next": 1, "items": []})
+        roots = list(map(str, self.roots))
+        return next((b for b in reversed(batches["items"]) if not b.get("finished") and b["target"] == label
+                     and b["reparse"] == bool(reparse) and b.get("roots") == roots), None)
+
+    def _folder(self, text: str) -> Path | None:
+        """target이 허용 폴더 안의 폴더 하나를 가리키면 그 폴더(패턴·파일·여러 후보는 None)."""
+        clean = self._clean_target(text)
+        path = Path(clean).expanduser() if clean else None
+        if path is None or not self.roots or ".." in path.parts or any(ch in clean for ch in "*?["):
+            return None
+        candidates = [path] if path.is_absolute() else [root / path for root in self.roots]
+        existing = [candidate for candidate in candidates if candidate.is_dir()]
+        if len(existing) != 1 or not self._allowed_file(existing[0]):
+            return None
+        return existing[0].resolve()
+
+    def _source_run(self, folder: Path) -> dict:
+        """콘솔이 그 폴더의 원천을 찾거나 만들어 지난번과 비교한다. 장부를 쓸 수 없으면 mode가 off다."""
+        try:
+            reply = self.api.post("/api/live/sources/runs", {"path": str(folder)})
+        except ApiError as exc:
+            return {"mode": "off", "detail": exc.detail if exc.status == 400 else ""}
+        if not isinstance(reply, dict) or reply.get("mode") not in ("ledger", "inside", "contains"):
+            return {"mode": "off", "detail": ""}
+        return reply
+
+    @staticmethod
+    def _ledger_note(run: dict) -> str:
+        names = ", ".join(f"'{name}'" for name in run.get("sources", [])[:3])
+        if run["mode"] == "inside":
+            return f"원천 장부: 원천 {names} 폴더의 하위 폴더라 장부와 비교하지 않고 파싱합니다(원천 폴더 전체를 parse 하면 비교합니다)."
+        if run["mode"] == "contains":
+            return f"원천 장부: 원천 {names} 폴더를 품은 폴더라 장부와 비교하지 않고 파싱합니다(원천 폴더마다 parse 하면 비교합니다)."
+        return f"원천 장부: 쓰지 않음 — {run['detail']}" if run.get("detail") else ""
 
     def _latest_batch(self) -> dict | None:
         batches = self.store.load("batches", {"items": []})["items"]
@@ -734,7 +783,12 @@ class Ops:
         states = Counter(item["state"] for item in batch["items"])
         done = states["done"] + states["error"]
         label = f"B{batch['n']}"
-        lines = [f"결과: 진행 중 {label} — 전체 {len(batch['items'])}, 끝남 {done}, 처리 대기 {states['queued'] + states['pending']}, 등록 중 {states['file']}"]
+        ledger = batch.get("ledger") or {}
+        if ledger.get("state") == "comparing":
+            lines = [f"결과: 진행 중 {label} — {self._ledger_progress(ledger)}"]
+        else:
+            lines = [f"결과: 진행 중 {label} — 전체 {len(batch['items'])}, 끝남 {done}, 처리 대기 {states['queued'] + states['pending']}, 등록 중 {states['file']}"]
+        lines += self._ledger_lines(batch)
         ready = self._fresh_line(fresh or [])
         if ready:
             lines.append(ready[0])
@@ -759,7 +813,9 @@ class Ops:
         return time.time() - self.store.load("runner", {}).get("at", 0) < HEARTBEAT_SECONDS
 
     def _background(self, batch: dict) -> bool:
-        return len(batch["items"]) > BACKGROUND_OVER and self.server_runs_batches()
+        ledger = batch.get("ledger") or {}
+        size = (ledger.get("progress") or {}).get("files", 0) if ledger.get("state") == "comparing" else len(batch["items"])
+        return size > BACKGROUND_OVER and self.server_runs_batches()
 
     def _pace(self, batch: dict, done: int) -> str:
         started = _local(batch.get("started"))
@@ -867,14 +923,24 @@ class Ops:
                 journal.unlink()
         if not active:
             return 1
+
+        def snapshot() -> list:
+            return [(batch["error"], batch["finished"], json.dumps(batch.get("ledger"), sort_keys=True), [item["state"] for item in batch["items"]])
+                    for batch in active.values()]
+
+        before = snapshot()
+        self._known, self._learned, self._by_name = None, {}, None
+        comparing = False
+        for batch in active.values():
+            if (batch.get("ledger") or {}).get("state") == "comparing":
+                self._ledger_step(batch)
+                comparing = comparing or batch["ledger"]["state"] == "comparing"
         items = [item for batch in active.values() for item in batch["items"]]
         if any(item["state"] == "file" for item in items):
             docs = {doc["id"]: doc for doc in self.documents()}  # 등록할 파일이 있으면 같은 이름·크기 문서를 찾아야 한다
         else:  # 처리를 기다리기만 하면 그 문서들만 묻는다(문서가 많아도 전체 목록을 받지 않는다)
             docs = self._documents_by_id([item["doc"] for item in items if item["state"] in ("queued", "pending") and item.get("doc")])
         uploads, full, waiting = 0, False, ""
-        self._known, self._learned, self._by_name = None, {}, None
-        before = [(batch["error"], batch["finished"], [item["state"] for item in batch["items"]]) for batch in active.values()]
         with journal.open("a", encoding="utf-8") as handle:
             def record(number, index, item):
                 handle.write(json.dumps([number, index, item], ensure_ascii=True) + "\n")
@@ -910,10 +976,10 @@ class Ops:
                         if item["state"] == "queued" and item["doc"] in docs:
                             docs[item["doc"]]["status"] = "processing"
                         record(number, index, item)
-                if all(i["state"] in ("done", "error") for i in batch["items"]):
+                if all(i["state"] in ("done", "error") for i in batch["items"]) and (batch.get("ledger") or {}).get("state") != "comparing":
                     batch["finished"] = _iso()
         self._save_learned()
-        changed = before != [(batch["error"], batch["finished"], [item["state"] for item in batch["items"]]) for batch in active.values()]
+        changed = before != snapshot()
         with self.store.locked():
             if changed:
                 batches = self.store.load("batches", {"items": []})
@@ -922,6 +988,8 @@ class Ops:
             journal.unlink()
         if waiting:
             return 60
+        if comparing:
+            return 0.5
         return 0.2 if uploads else min(10.0, max(WAIT_POLL_SECONDS, len(items) / 2000))
 
     def _save_learned(self) -> None:
@@ -1033,6 +1101,136 @@ class Ops:
         item["state"] = "queued"
         return False
 
+    # ------------------------------------------------------------------ 원천 장부(폴더 parse)
+    def _ledger_step(self, batch: dict) -> None:
+        """콘솔이 폴더를 지난번과 비교·반영하는 동안 상태를 묻고, 반영이 끝나면 그 문서들로 묶음을 채운다."""
+        ledger = batch["ledger"]
+        if not ledger.get("scan"):
+            run = self.api.post("/api/live/sources/runs", {"path": ledger["path"]})
+            if run.get("mode") != "ledger":
+                self._ledger_failed(batch, "원천 폴더 설정이 바뀌어 비교를 시작하지 못했습니다. parse 를 다시 부르세요.")
+                return
+            ledger.update(source=run["source"]["id"], name=run["source"]["name"], waiting=run.get("waiting", ""))
+            if not run.get("scan"):
+                return
+            ledger.update(scan=run["scan"]["id"], seq=run["scan"]["seq"])
+        base = f"/api/live/sources/{ledger['source']}"
+        try:
+            scan = self.api.get(f"{base}/scans/{ledger['scan']}")
+        except ApiError as exc:
+            if exc.status != 404:
+                raise
+            self._ledger_failed(batch, "원천이 지워져 비교를 이어 가지 못했습니다.")
+            return
+        state = scan["state"]
+        if state in ("scanning", "applying"):
+            progress = scan.get("progress") or {}
+            ledger["progress"] = {key: progress.get(key, 0) for key in ("phase", "files", "files_done", "bytes", "bytes_done")}
+            ledger["waiting"] = ""
+            return
+        if state == "ready":  # 화면에서 시작한 비교를 이어받았거나, 서버가 반영 도중 다시 켜졌다
+            alert = bool((scan.get("counts") or {}).get("missing_alert"))
+            try:
+                self.api.post(f"{base}/scans/{ledger['scan']}/apply", {"record_missing": not alert, "parse": False, "via": "agent"})
+            except ApiError as exc:
+                if exc.status not in (400, 409):
+                    raise
+                if self.api.get(f"{base}/scans/{ledger['scan']}")["state"] != "ready":
+                    return  # 그사이 다른 쪽이 반영을 시작했다: 다음 회차에 결과를 본다
+                if exc.status == 400:
+                    self._ledger_failed(batch, exc.detail)
+                elif self.api.get(base)["last_scan_id"] != scan["base_scan_id"]:
+                    ledger["scan"] = None  # 다른 비교가 먼저 반영됐다: 다시 비교한다
+            return
+        if state in ("failed", "discarded"):
+            ledger["tries"] = ledger.get("tries", 0) + 1
+            if ledger["tries"] >= 3:
+                self._ledger_failed(batch, f"비교가 {ledger['tries']}번 실패했습니다({scan.get('error') or state}).")
+            else:
+                ledger["scan"] = None
+            return
+        self._ledger_items(batch, scan)
+
+    def _ledger_failed(self, batch: dict, message: str) -> None:
+        batch["ledger"].update(state="failed", error=message)
+
+    def _ledger_items(self, batch: dict, scan: dict) -> None:
+        ledger, folder = batch["ledger"], Path(batch["ledger"]["path"])
+        rows, offset = [], 0
+        while True:
+            page = self.api.get(f"/api/live/sources/{ledger['source']}/scans/{ledger['scan']}/items", verdict="present", offset=offset, limit=500)
+            rows.extend(page["items"])
+            offset += len(page["items"])
+            if not page["items"] or offset >= page["total"]:
+                break
+        supported = set(self.parsers()["routes"])
+        skips, items, seen, unlinked = Counter(batch.get("skips", {})), [], set(), 0
+        for row in rows:
+            doc_id = row.get("document_id")
+            extension = Path(row["path"]).suffix.lstrip(".").upper()
+            if not row.get("size"):
+                skips["empty"] += 1
+                continue
+            if extension not in supported:
+                skips["ext-" + (extension.lower() or "none")] += 1
+                continue
+            if not doc_id:
+                unlinked += 1
+                continue
+            path = str(folder / row["path"])
+            self._learned[os.path.normcase(path)] = {"doc": doc_id, "sha256": row["sha256"]}
+            if doc_id in seen:
+                continue
+            seen.add(doc_id)
+            status = row.get("doc_status")
+            item = {"path": path, "doc": doc_id, "state": "pending", "note": ""}
+            if status == "processing":
+                item.update(state="queued", q=0)
+            elif not batch["reparse"] and status in ("completed", "failed", "unsupported"):
+                item.update(state="done", note="reuse")
+            items.append(item)
+        counts = scan.get("counts") or {}
+        ledger.update(state="done", progress={}, unlinked=unlinked, previous=scan.get("previous_present") or 0,
+                      record_missing=bool((scan.get("options") or {}).get("record_missing")),
+                      counts={verdict: counts.get(verdict, 0) for verdict in LEDGER_WORDS})
+        batch["items"], batch["skips"] = items, dict(skips)
+
+    @staticmethod
+    def _ledger_lines(batch: dict) -> list[str]:
+        lines = [batch["note"]] if batch.get("note") else []
+        ledger = batch.get("ledger")
+        if not ledger:
+            return lines
+        if ledger["state"] == "failed":
+            return [*lines, f"원천 장부: 실패 — {ledger.get('error', '')} 사용자에게 알리고 콘솔 '원천 장부' 화면을 보게 하세요."]
+        if ledger["state"] != "done":
+            return lines
+        counts = ledger["counts"]
+        parts = ", ".join(f"{word} {counts[verdict]}" for verdict, word in LEDGER_WORDS.items() if counts.get(verdict))
+        lines.append(f"원천 장부: '{ledger['name']}' 비교 #{ledger['seq']} — {parts or '파일 없음'}")
+        missing = counts.get("missing", 0)
+        if missing and ledger["record_missing"]:
+            lines.append(f"사라짐: 지난번에 있던 파일 {missing}건을 장부에 삭제로 기록했습니다.")
+        elif missing:
+            share = round(missing * 100 / max(1, ledger["previous"]))
+            lines.append(f"주의: 사라진 파일 {missing}건(지난번 {ledger['previous']}건의 {share}%)은 삭제로 기록하지 않았습니다. 덤프를 일부만 받았을 수 있습니다. "
+                         "사용자에게 알리고, 콘솔 '원천 장부'에서 다시 비교해 확인한 뒤 반영하게 하세요.")
+        if ledger.get("unlinked"):
+            lines.append(f"주의: 문서함에 넣지 못한 파일 {ledger['unlinked']}건(비교한 뒤 바뀌었거나 읽을 수 없음). 콘솔 '원천 장부'의 비교 결과에서 사유를 보세요.")
+        return lines
+
+    @staticmethod
+    def _ledger_progress(ledger: dict) -> str:
+        if ledger.get("waiting"):
+            return f"원천 '{ledger['name']}': 다른 원천 작업이 끝나기를 기다리는 중"
+        progress = ledger.get("progress") or {}
+        phase, done, total = progress.get("phase", "listing"), progress.get("files_done", 0), progress.get("files", 0)
+        steps = {"listing": "파일 목록 만드는 중",
+                 "hashing": f"원본 해시 {done:,}/{total:,}개({_size(progress.get('bytes_done', 0))}/{_size(progress.get('bytes', 0))})",
+                 "matching": "문서함과 맞춰 보는 중", "importing": f"새 파일을 문서함에 복사 {done:,}/{total:,}개",
+                 "recording": "장부에 기록하는 중"}
+        return f"원천 '{ledger['name']}' 지난번과 비교 중: {steps.get(phase, phase)}"
+
     # ------------------------------------------------------------------ 묶음 요약
     def _digest_text(self, batch: dict, again: bool = False) -> str:
         ids = [item["doc"] for item in batch["items"] if item.get("doc") and item["state"] != "error"]
@@ -1040,6 +1238,10 @@ class Ops:
         self._touched = list(dict.fromkeys([*self._touched, *ids]))
         text = self._batch_summary(f"B{batch['n']}", ids, Counter(batch.get("skips", {})), errors,
                                    reused=sum(1 for i in batch["items"] if i["note"] == "reuse"))
+        extra = self._ledger_lines(batch)
+        if extra:
+            lines = text.split("\n")
+            text = "\n".join([*lines[:2], *extra, *lines[2:]])
         return ("참고: 이미 끝난 묶음입니다. 지금 문서 상태로 다시 요약했습니다.\n" if again else "") + text
 
     def _batch_summary(self, label: str, ids: list[str], skips: Counter, errors: Counter, reused: int = 0) -> str:
@@ -1750,6 +1952,7 @@ VERDICT_WORDS = {"ok": "경고 없음", "warn": "경고", "empty": "글자 없�
 VERDICT_LABELS = {"open": "확인 전", "correct": "맞음", "wrong": "틀림", "unclear": "보류"}
 SEVERITY_WORDS = {"high": "높음", "medium": "보통", "low": "낮음"}
 UNIT_STATES = {"hidden": "숨김", "empty": "글자 없음", "garbled": "글자 층 깨짐", "scan": "스캔"}
+LEDGER_WORDS = {"added": "추가", "modified": "변경", "moved": "이동", "unchanged": "그대로", "missing": "사라짐", "unreadable": "읽지 못함"}
 SKIP_WORDS = {"lock": "Office 잠금 파일", "hidden": "숨김·시스템 파일", "empty": "0바이트"}
 
 TOOL_ARGS = {

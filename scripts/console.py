@@ -698,7 +698,7 @@ def keep_running(command, *, popen=None, clock=time.monotonic, sleep=time.sleep)
 
 # 데이터 폴더 안에서 reset이 지우는 항목. 목록에 없는 것(settings/ 모델 연결, server.lock, 모르는 파일)은 남긴다.
 RESET_ITEMS = (
-    ("documents.sqlite3", "문서 목록·파싱 이력·자동 대조 원장·검수 요청(V번호)과 판정"),
+    ("documents.sqlite3", "문서 목록·파싱 이력·자동 대조 원장·검수 요청(V번호)과 판정·원천 장부"),
     ("documents.sqlite3-journal", None),
     ("documents.sqlite3-wal", None),
     ("documents.sqlite3-shm", None),

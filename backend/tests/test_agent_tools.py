@@ -208,6 +208,56 @@ def test_many_files_start_without_asking(live):
     assert started.startswith("결과: B1 끝 — 60건")
 
 
+def test_folder_parse_keeps_the_source_ledger(live, monkeypatch):
+    """폴더를 parse 하면 콘솔이 그 폴더를 원천으로 지난번과 비교·반영하고, 그 문서들을 파싱한다."""
+    ops, docs = live["ops"], live["docs"]
+    monkeypatch.setenv("DOCOPS_AGENT_ROOTS", str(docs))
+    first = call(ops, "parse", target=str(docs))
+    lines = first.splitlines()
+    assert lines[0].startswith("결과: B1 끝 — 2건: 경고 없음 2"), first
+    assert lines[2] == "원천 장부: 'docs' 비교 #1 — 추가 4", first  # ~$잠금 파일은 원천 장부에도 넣지 않는다
+    assert "처리 경로 없는 확장자 hwp 1" in first and "0바이트 1" in first
+    assert "D1 txt 경고 없음 · a.txt" in first
+
+    (docs / "a.txt").write_text("교정 주기는 6개월이다.\n", encoding="utf-8")
+    (docs / "새 문서.txt").write_text("새로 받은 문서", encoding="utf-8")
+    second = call(ops, "parse", target=str(docs))
+    assert "원천 장부: 'docs' 비교 #2 — 추가 1, 변경 1, 그대로 3" in second, second
+    assert "이미 처리해 다시 하지 않은 문서 1건 포함" in second and "3건" in second.splitlines()[0]
+
+    (docs / "sub" / "온도기록.csv").unlink()
+    third = call(ops, "parse", target=str(docs))
+    assert "사라짐 1" in third and "주의: 사라진 파일 1건(지난번 5건의 20%)은 삭제로 기록하지 않았습니다" in third, third
+
+    (docs / "sub" / "다른.txt").write_text("하위 폴더", encoding="utf-8")
+    nested = call(ops, "parse", target=str(docs / "sub"))
+    assert "원천 장부: 원천 'docs' 폴더의 하위 폴더라 장부와 비교하지 않고 파싱합니다" in nested, nested
+    pattern = call(ops, "parse", target="*.txt")
+    assert "원천 장부" not in pattern
+
+
+def test_folder_ledger_does_not_fail_when_the_compare_was_applied_meanwhile(tmp_path):
+    """비교가 ready로 보인 뒤 반영 요청 전에 다른 쪽이 반영하면(400) 묶음을 실패로 끝내지 않고 다음 회차에 결과를 본다."""
+    class Stub:
+        base, fixed = None, True
+
+        def __init__(self):
+            self.states = ["ready", "applied"]
+
+        def get(self, path, **params):
+            assert path == "/api/live/sources/a/scans/s1", path
+            return {"state": self.states.pop(0), "counts": {"missing_alert": False}, "base_scan_id": None}
+
+        def post(self, path, payload=None, timeout=None):
+            raise ApiError(400, "판정이 끝난 비교만 반영할 수 있습니다.")
+
+    ops = Ops(tmp_path, api=Stub(), roots=[tmp_path])
+    batch = {"items": [], "reparse": False, "ledger": {"path": str(tmp_path), "source": "a", "name": "A", "scan": "s1", "seq": 1,
+                                                       "state": "comparing", "tries": 0, "progress": {}, "waiting": ""}}
+    ops._ledger_step(batch)
+    assert batch["ledger"]["state"] == "comparing" and not batch["items"]
+
+
 def test_decomposed_korean_names_are_reused(live):
     ops, docs = live["ops"], live["docs"]
     name = unicodedata.normalize("NFD", "분해형_이름.txt")

@@ -227,6 +227,37 @@ def test_the_console_server_finishes_a_batch_after_the_agent_tool_is_gone(tmp_pa
         assert "경고 없음 30" in text
 
 
+def test_the_console_server_runs_the_folder_ledger_for_the_agent(tmp_path, monkeypatch):
+    docs = tmp_path / "SYS_A"
+    docs.mkdir()
+    for index in range(30):
+        (docs / f"{index:02}.txt").write_text(f"문서 {index}", encoding="utf-8")
+    runtime = tmp_path / "runtime"
+    monkeypatch.setenv("DOCOPS_AGENT_ROOTS", str(tmp_path))
+    monkeypatch.setattr("app.agent.ops.BACKGROUND_OVER", 10)
+    monkeypatch.setattr("app.agent.ops.LARGE_BATCH", 10)
+    with TestClient(create_app(Settings(runtime_dir=runtime, batch_runner=True))) as client:
+        class Http:
+            base = "http://127.0.0.1:8000"
+            fixed = True
+
+            def get(self, path, **params):
+                return client.get(path, params={k: v for k, v in params.items() if v is not None}).json()
+
+            def post(self, path, payload=None, timeout=None):
+                return client.post(path, json=payload or {}).json()
+
+        agent = Ops(runtime, api=Http(), roots=[tmp_path], wait_seconds=0)
+        agent.parse(str(docs))
+        agent.close()
+        deadline = time.monotonic() + 30
+        while "끝 — 30건" not in (text := Ops(runtime, api=Http(), roots=[tmp_path], wait_seconds=0).wait("B1")):
+            assert time.monotonic() < deadline, text
+            time.sleep(0.2)
+        assert "원천 장부: 'SYS_A' 비교 #1 — 추가 30" in text and "경고 없음 30" in text
+        assert client.get("/api/live/sources").json()["sources"][0]["present"] == 30
+
+
 def _batch(tmp_path, names):
     docs = tmp_path / "docs"
     docs.mkdir()

@@ -22,6 +22,7 @@ const SearchPipeline = lazy(() => import('./SearchPipeline'));
 const EmbeddingEval = lazy(() => import('./EmbeddingEval'));
 const VectorDbWorkspace = lazy(() => import('./VectorDbWorkspace'));
 const AgentActivity = lazy(() => import('./AgentActivity'));
+const SourceLedger = lazy(() => import('./SourceLedger'));
 const ParseSettings = lazy(() => import('./ParseSettings'));
 const EdgeCases = lazy(() => import('./EdgeCases'));
 const StandardsReview = lazy(() => import('./standards/StandardsReview'));
@@ -49,6 +50,7 @@ const pageDescriptions: Partial<Record<Page, string>> = {
   parsing: '선택한 값은 자동으로 저장되며, 새로 파싱하는 문서부터 적용됩니다.',
   parsers: '파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.',
   agent: '에이전트가 검수를 요청한 곳을 원문과 대조하고, 문서별 작업과 호출 기록을 확인하세요.',
+  sources: '원천 시스템마다 내려받은 덤프 폴더를 지난 장부와 비교합니다. 비교만으로는 아무것도 바뀌지 않고, 반영할 때 필요한 파일만 문서함에 복사합니다. OpenCode에서 폴더를 parse 하면 비교와 반영을 함께 합니다.',
   dictionary: destinations.dictionary.description,
   changes: destinations.changes.description,
   candidates: destinations.candidates.description,
@@ -181,6 +183,7 @@ export default function App() {
     : route.doc ? `doc:${route.doc}` as const : route.sample ? `sample:${route.sample}` as const : undefined;
   const nav = (expanded: boolean) => <nav className="shell-nav" aria-label="업무 메뉴">
     {navLink('live', '문서함', FolderOpen, active === 'live', expanded)}
+    {navLink('sources', '원천 장부', destinations.sources.icon, active === 'sources', expanded)}
     {navLink('agent', '에이전트 작업', destinations.agent.icon, active === 'agent', expanded)}
     {navLink('parsers', '파서 플로우', destinations.parsers.icon, active === 'parsers', expanded)}
     {navLink('chunks', '청킹', destinations.chunks.icon, chunking, expanded)}
@@ -235,6 +238,7 @@ export default function App() {
             </WorkspaceLink>)}
           </nav>}/>}
         {keep('live', <LiveWorkspace active={active === 'live'} route={route} onRoute={changeLive} onNavigate={openRoute} onUploadStateChange={setUploading}/>)}
+        {keep('sources', <SourceLedger active={active === 'sources'} onNavigate={openRoute}/>)}
         {keep('agent', <AgentActivity active={active === 'agent'} onNavigate={openRoute}/>)}
         {active === 'parsers' && <ParserWorkspace format={route.format} onNavigate={go}/>}
         {keep('chunks', <ChunkWorkspace active={active === 'chunks'} requested={active === 'chunks' ? route.doc : undefined}

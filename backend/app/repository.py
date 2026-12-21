@@ -264,12 +264,13 @@ class DocumentRepository:
     def _event(conn: sqlite3.Connection, document_id: str, status: str, message: str) -> None:
         conn.execute("INSERT INTO document_events (document_id, created_at, status, message) VALUES (?, ?, ?, ?)", (document_id, now(), status, message))
 
-    def create(self, doc_id: str, name: str, format: str, size: int, source_file: str, message: str | None = None) -> dict[str, Any]:
+    def create(self, doc_id: str, name: str, format: str, size: int, source_file: str, message: str | None = None,
+               source_sha256: str | None = None) -> dict[str, Any]:
         timestamp = now()
         with self.connect() as conn:
-            conn.execute("INSERT INTO documents (id,name,format,size_bytes,status,created_at,updated_at,source_file,seq) "
-                         "VALUES (?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(seq), 0) + 1 FROM documents))",
-                         (doc_id,name,format,size,"uploaded",timestamp,timestamp,source_file))
+            conn.execute("INSERT INTO documents (id,name,format,size_bytes,status,created_at,updated_at,source_file,source_sha256,seq) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(seq), 0) + 1 FROM documents))",
+                         (doc_id,name,format,size,"uploaded",timestamp,timestamp,source_file,source_sha256))
             self._event(conn, doc_id, "uploaded", message or "파일을 로컬에 저장했습니다. 아직 처리하지 않았습니다.")
         return self.get(doc_id)  # type: ignore[return-value]
 
@@ -885,6 +886,11 @@ class DocumentRepository:
     def set_source_sha256(self, document_id: str, digest: str) -> None:
         with self.connect() as conn:
             conn.execute("UPDATE documents SET source_sha256=? WHERE id=?", (digest, document_id))
+
+    def without_source_sha256(self) -> list[dict[str, Any]]:
+        """원본 해시를 아직 기록하지 않은 문서(해시를 바로 기록하기 전에 올린 문서)."""
+        with self.connect() as conn:
+            return [dict(row) for row in conn.execute("SELECT id, source_file, size_bytes FROM documents WHERE source_sha256 IS NULL ORDER BY rowid")]
 
     def chunk_overview_for(self, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
         """문서함 한 쪽의 청크 상태: {문서 ID: {latest(최신 성공 실행), run_id, strategy_key, state, chunk_count, error}}."""

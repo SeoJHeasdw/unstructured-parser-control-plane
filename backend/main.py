@@ -20,9 +20,11 @@ from app.routers.models import router as models_router
 from app.routers.retrieval import MAX_PARALLEL_STRATEGIES, router as retrieval_router
 from app.routers.reviews import router as reviews_router
 from app.routers.search import router as search_router
+from app.routers.sources import router as sources_router
 from app.routers.standards import mount_practice, router as standards_router
 from app.routers.vectordb import router as vectordb_router
 from app.service import DocumentService
+from app.source_service import SourceService
 from app.standards import registration_metrics, registration_stream
 from app.standards.recommendation_runner import Runner
 from app.standards import assist as standards_assist
@@ -32,12 +34,15 @@ from app.standards.store import StandardsStore
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     service = DocumentService(settings)
+    sources = SourceService(service)
     store = ConnectionStore(settings.runtime_dir)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         service.start()
         app.state.documents = service
-        runner = BatchRunner(service) if settings.batch_runner else None
+        sources.start()
+        app.state.sources = sources
+        runner = BatchRunner(service, sources) if settings.batch_runner else None
         if runner:
             runner.start()
         bulk = None
@@ -55,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 bulk.stop()
             if runner:
                 runner.stop()
+            sources.stop()
             service.stop()
             pool.shutdown(wait=False, cancel_futures=True)
     app = FastAPI(title="Unstructured Data Console Local API", version="0.4.0", lifespan=lifespan)
@@ -123,6 +129,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(live_router)
     app.include_router(reviews_router)
     app.include_router(folder_import_router)
+    app.include_router(sources_router)
     app.include_router(models_router)
     app.include_router(lineage_router)
     app.include_router(retrieval_router)

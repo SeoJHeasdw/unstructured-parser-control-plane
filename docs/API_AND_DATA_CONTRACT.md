@@ -936,3 +936,44 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - `sources/{id}/relations?offset=`: 기준 문서의 대표 4구간과 같은 영역 다른 문서 5개씩의 대표 2구간. `{links:[{left, right, reason}], offset, end, total}`. 양쪽 인용이 모두 확인된 것만 남기고, 연결 저장은 사람이 `POST sources/{id}/links`로 한다.
 - `ai/word` `{name, definition}`: 영문명·약어 후보 1~3개. 약어는 대문자·숫자(`WORD_ABBR`)만, `used`는 같은 약어를 쓰는 승인 단어(앞 5개)다.
 - `ai/review` `{ids}`(1~5개, 같은 대기 묶음): 후보마다 승인 사전에서 이름·약어·이음동의어·글자 겹침으로 가까운 4개를 골라 함께 보낸다. `{reviews:[{id, note, attention, comparison}]}`. `comparison`은 그 4개 중 하나여야 한다. 후보 상태와 사전은 바꾸지 않는다.
+
+## 16. 원천 장부 (2026-12-21)
+
+원천 시스템마다 사람이 내려받은 전체 덤프 폴더를 지난 장부와 **비교**하고, 장부에 **반영**한다. 반영할 때 문서함에 같은 원본이 없는 파일만 복사한다. 화면에서는 비교 결과를 본 뒤 사람이 반영하고, 작업 도구(OpenCode의 `parse`에 폴더)는 비교한 뒤 바로 반영하고 파싱한다. 방향은 [결정](DECISIONS.md) §2.9. `tests/test_source_ledger.py`·`tests/test_agent_tools.py::test_folder_parse_keeps_the_source_ledger`·`tests/test_unattended.py::test_the_console_server_runs_the_folder_ledger_for_the_agent`·`frontend/src/__tests__/source-ledger.test.tsx`가 고정한다.
+
+- **원천:** 이름(1~60자, `/ \ : * ? " < > |` 제외, 원천끼리 겹치지 않음) + 허용 폴더(`DOCOPS_AGENT_ROOTS`) + 그 안의 상대 폴더. 이름은 검색 컬렉션과 내보낼 묶음을 가르는 값이다. 내보내기가 없는 지금은 언제든 바꾼다(작업 도구가 만든 원천은 폴더 이름이라 고칠 일이 생긴다). 폴더도 언제든 바꾼다(덤프를 새 폴더에 받았을 때). 비교할 때 그 폴더가 지금 허용 폴더 안에 없으면 400. 원천을 지우면 장부·비교 기록만 지우고 문서함의 문서는 남는다.
+- **문서 키:** 원천 폴더 기준 상대 경로를 NFC로 정규화하고 `/`로 이은 값(대소문자 그대로). 숨김·잠금 파일(`.`·`$`·`~$`, `Thumbs.db` 등)과 바로가기는 읽지 않는다. 정규화하면 같은 키가 되는 두 파일은 뒤의 것을 읽기 실패로 둔다.
+- **판정(`app/source_ledger.py`, SQLite·웹 없이 돈다):**
+
+| 판정 | 뜻 | 반영할 때 장부 |
+|---|---|---|
+| `added` | 지난 장부에 없던 키 | 새 행(present) |
+| `modified` | 같은 키, 원본 SHA-256이 다름 | 해시·문서 갱신, `changed_scan_id` |
+| `moved` | 새 키인데 해시가 이번에 사라진 키와 같음. 사라진 키 하나는 이동 하나의 출발점만 된다 | 새 키 present, 옛 키 deleted·`moved_to` |
+| `unchanged` | 같은 키, 같은 해시 | `last_scan_id`만 |
+| `missing` | 장부에 present인데 이번 폴더에 없음 | `record_missing`이 참일 때만 deleted. 거짓이면 그대로 두고 다음 비교에 다시 보인다 |
+| `unreadable` | 파일을 읽지 못함. 사라짐으로 보지 않는다 | 바꾸지 않음 |
+
+  `duplicate_of`는 이번 비교 안에서 해시가 같은 앞 키(판정과 별개). `counts.missing_alert`는 사라진 수가 지난 장부의 10%를 넘을 때 참이고, 화면은 이때 삭제 기록을 기본으로 끄며 작업 도구는 삭제로 기록하지 않는다(`MISSING_ALERT`).
+
+| 요청 | 동작 |
+|---|---|
+| `GET /api/live/sources` | `{sources, job}`. 원천마다 `present`·`deleted` 수, 마지막 반영 비교 `last_scan`, 가장 최근 비교 `latest_scan`. `job`은 돌고 있는 원천 작업(없으면 `null`) |
+| `POST /api/live/sources` `{name, root, folder}` | 원천 추가(201). 이름 중복·형식, 폴더가 아님·허용 폴더 밖이면 400 |
+| `POST /api/live/sources/runs` `{path}` | 작업 도구용. `path`(폴더의 전체 경로)가 원천 폴더와 같으면 그 원천, 등록한 원천과 겹치지 않으면 폴더 이름으로 새 원천(같은 이름이 있으면 ` (2)`)을 쓰고 비교를 시작해 끝나면 바로 반영한다(`record_missing = not missing_alert`, 파싱 접수 없음, `options.via = agent`). `{mode, source, sources, scan, waiting?}`: `mode`는 `ledger`, 등록한 원천 폴더의 하위 폴더면 `inside`, 원천 폴더를 품으면 `contains`(둘 다 장부를 건드리지 않고 `sources`에 그 원천 이름). 그 원천의 작업이 돌고 있으면 그 비교를, 다른 원천의 작업이 돌고 있으면 `scan: null`과 `waiting`을 준다(다시 부르면 된다). 전체 경로가 아님·폴더가 아님·허용 폴더 밖·숨김 폴더는 400 |
+| `GET /api/live/sources/{id}` | 원천과 최근 비교 30개(`scans`) |
+| `PATCH /api/live/sources/{id}` `{name?, root?, folder?}` | 폴더를 바꿀 때는 `root`와 `folder`를 함께. 이름 중복은 400 |
+| `DELETE /api/live/sources/{id}` | 원천과 장부·비교 기록을 지운다(204). 그 원천의 작업이 돌고 있으면 409. 문서함의 문서는 그대로 |
+| `GET /api/live/sources/{id}/items?state=present\|deleted\|all&q=&offset=&limit=` | 장부 행(`first_scan_id`·`changed_scan_id`·`deleted_scan_id`·`moved_to`, 문서함 문서 `doc_seq`·`doc_status`) |
+| `POST /api/live/sources/{id}/scans` | 비교 시작(202, `state=scanning`, `progress`). 원천 작업은 서버에 하나씩이라 돌고 있으면 409. 비교는 문서함·장부를 바꾸지 않는다 |
+| `GET /api/live/sources/{id}/scans/{scan}` | 비교. `files`·`bytes`·`seconds`(해시 계산 포함)·`previous_present`·`counts`(판정별 수, `duplicates`, `needs`, `missing_alert`)·`options`(`record_missing`·`parse`·`via`: `screen`\|`agent`)·`outcome`·`error`. 돌고 있으면 `progress`(`phase`: listing·hashing·matching·importing·recording·queueing, 파일·바이트 진행) |
+| `GET /api/live/sources/{id}/scans/{scan}/items?verdict=&need=&q=&offset=&limit=` | 비교 행. `verdict`에 `duplicates`·`present`(있는 파일 네 판정), `need`에 `new`(문서함에 같은 원본 없음)·`unparsed`·`parsed`·`failed`·`processing`. 문서 상태는 지금 값 |
+| `POST /api/live/sources/{id}/scans/{scan}/apply` `{record_missing, parse, via?}` | 반영 시작(202). `ready`가 아니면 400, 이 비교를 시작한 뒤 다른 비교가 반영됐으면 409 |
+| `POST /api/live/sources/{id}/scans/{scan}/discard` | `ready`·`failed` 비교를 버리고 행을 지운다 |
+
+- **비교:** 파일 목록 → 원본 SHA-256(파일마다 끝까지 읽는다. 다시 내려받은 파일은 수정 시각이 바뀌어 건너뛰는 기준으로 쓰지 않는다) → 원본 해시가 없는 문서함 문서의 해시 채우기(한 번) → 판정. `needs`는 있는 파일(`added`·`modified`·`moved`·`unchanged`)을 문서함 같은 원본의 상태로 센다: `new`(경로 수)·`new_contents`(그중 서로 다른 내용 수 = 반영 때 복사할 수)·`new_bytes`(복사할 바이트)·`unparsed`·`parsed`·`failed`(실패·미지원)·`processing`·`left_out`(문서함에 같은 원본이 없고, 처리 경로가 없는 확장자이거나 0바이트라 가져오지 않을 수). 서버가 멈추면 비교하던 것은 `failed`.
+- **반영:** 있는 파일마다 문서함에서 같은 해시의 문서를 찾고(성공 실행이 있는 것 우선), 없으면 복사한다. 처리 경로가 없는 확장자와 0바이트 파일은 복사하지 않고 장부에만 둔다(문서 없음, 비고 '처리 경로가 없는 형식이라 문서함에 넣지 않음'·'0바이트 파일이라 문서함에 넣지 않음'). 그 형식의 파서가 생기면 다음 반영에서 가져온다. 복사하며 해시를 다시 내 비교한 값과 다르면 복사하지 않고 그 키를 건너뛴다(비고 '비교한 뒤 파일 내용이 바뀌었습니다.'). 장부 갱신은 한 트랜잭션이다. `parse`가 참이면 반영한 뒤 연결된 문서 중 파싱한 적 없는 것(`uploaded`)만 묶음 작업으로 접수한다. `outcome = {imported, linked, skipped, left_out, queued, not_queued}`. 서버가 멈추면 반영하던 비교는 `ready`로 돌아가고, 이미 복사한 문서는 다음 반영에서 해시로 찾아 다시 복사하지 않는다.
+- **작업 도구의 폴더 parse(`app/agent/ops.py`):** target이 허용 폴더 안의 폴더 하나이면 `POST …/runs`를 부르고, `mode=ledger`면 묶음(B번호)을 비교 단계로 만든다. 묶음을 진행하는 쪽(콘솔 서버의 묶음 이어 가기, 없으면 도구 프로세스)이 비교 상태를 묻고, 반영되면 `verdict=present` 행의 연결 문서로 묶음을 채운다: 같은 문서는 한 번, 0바이트·처리 경로 없는 확장자는 건너뜀, 이미 처리한 문서는 `reparse`가 아니면 다시 하지 않는다. 비교가 `ready`로 남아 있으면(화면에서 시작했거나 서버가 반영 도중 다시 켜짐) 같은 규칙으로 반영을 부르고, 다른 비교가 먼저 반영됐으면 다시 비교한다. 실패한 비교는 두 번까지 다시 하고 세 번째에 묶음을 끝낸다. 결과 요약에 `원천 장부: '이름' 비교 #N — 추가 …` 줄을, 사라짐을 기록하지 않았으면 사용자에게 알리라는 `주의:` 줄을 넣는다. `inside`·`contains`, 콘솔이 거절한 폴더(400), 패턴·파일 하나·D번호는 예전처럼 장부 없이 등록·파싱하고 앞의 셋은 그렇다는 줄을 넣는다.
+- **원본 해시:** 업로드와 허용 폴더 가져오기도 저장할 때 `documents.source_sha256`을 기록한다. `documents(source_sha256)` 색인이 있다.
+- **저장:** `documents.sqlite3`의 `sources`·`source_scans`·`source_scan_items`(반영한 비교의 행이 변경 기록)·`source_items`(장부). `reset`이 함께 지운다.
+- **미구현:** 장부를 묶음(목록·본문·메타·완료 표지)으로 내보내기, 오브젝트 스토리지의 목록으로 장부 되살리기, 품질 신호로 재파싱 대상 고르기. 내보내기를 만들 때 이름을 다시 고정할지 정한다.

@@ -3,7 +3,7 @@ from collections import OrderedDict
 import hashlib
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 import os
 import time
 from pathlib import Path
@@ -265,6 +265,17 @@ class DocumentService:
         except (Conflict, OSError):
             pass
 
+    def fill_source_hashes(self, progress: Callable[[int, int], None] | None = None, stop: Callable[[], bool] | None = None) -> int:
+        """원본 해시가 없는 문서의 해시를 채운다(원천 장부가 같은 원본을 문서함에서 찾을 수 있게). progress(끝낸 수, 전체)."""
+        docs = self.repo.without_source_sha256()
+        for index, doc in enumerate(docs, 1):
+            if stop and stop():
+                break
+            self._fill_source_hash(doc)
+            if progress:
+                progress(index, len(docs))
+        return len(docs)
+
     def search(self, query: str, limit: int = 10) -> dict:
         """저장 청크의 키워드 검색. 결과마다 걸린 검수 지점을 지금 원장과 사람 판정으로 붙인다."""
         results = search.present(search.rank(self.repo, query), limit)
@@ -392,22 +403,26 @@ class DocumentService:
         final_path = self.settings.uploads / final_name
         temp_path = self.settings.uploads / f"{doc_id}.part"
         total = 0
+        sha = hashlib.sha256()
         fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "wb") as out:
                 async for chunk in chunks:
                     total += len(chunk)
+                    sha.update(chunk)
                     out.write(chunk)
             os.replace(temp_path, final_path)
             try:
-                return self.repo.create(doc_id, name, extension, total, final_name)
+                return self.repo.create(doc_id, name, extension, total, final_name, source_sha256=sha.hexdigest())
             except BaseException:
                 final_path.unlink(missing_ok=True)
                 raise
         finally:
             temp_path.unlink(missing_ok=True)
 
-    def store_local(self, source: Path, origin: str) -> dict:
+    def store_local(self, source: Path, origin: str, *, expected_sha256: str | None = None,
+                    progress: Callable[[int], None] | None = None) -> dict:
+        """expected_sha256: 복사한 바이트의 해시가 다르면(비교한 뒤 파일이 바뀜) 저장하지 않고 Conflict."""
         name, extension = clean_name(source.name)
         doc_id = uuid4().hex
         suffix = f".{extension.lower()}" if extension else ""
@@ -415,16 +430,23 @@ class DocumentService:
         final_path = self.settings.uploads / final_name
         temp_path = self.settings.uploads / f"{doc_id}.part"
         total = 0
+        sha = hashlib.sha256()
         fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "wb") as out, source.open("rb") as handle:
                 while chunk := handle.read(1024 * 1024):
                     total += len(chunk)
+                    sha.update(chunk)
                     out.write(chunk)
+                    if progress:
+                        progress(len(chunk))
+            digest = sha.hexdigest()
+            if expected_sha256 and digest != expected_sha256:
+                raise Conflict("비교한 뒤 파일 내용이 바뀌었습니다.")
             os.replace(temp_path, final_path)
             try:
                 return self.repo.create(doc_id, name, extension, total, final_name,
-                                        f"허용 폴더에서 가져와 로컬에 저장했습니다({origin}). 아직 처리하지 않았습니다.")
+                                        f"허용 폴더에서 가져와 로컬에 저장했습니다({origin}). 아직 처리하지 않았습니다.", source_sha256=digest)
             except BaseException:
                 final_path.unlink(missing_ok=True)
                 raise

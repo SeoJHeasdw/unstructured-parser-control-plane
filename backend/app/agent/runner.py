@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 
@@ -13,8 +14,12 @@ from app.agent.client import ApiError
 from app.agent.ops import HEARTBEAT_SECONDS, Ops
 from app.folder_import import file_sha256
 from app.service import Conflict, DocumentService, InvalidName, MissingDocument, QueueUnavailable
+from app.source_service import Busy, SourceError, SourceService
 
 logger = logging.getLogger(__name__)
+
+
+_SCAN = re.compile(r"/api/live/sources/([^/]+)/scans/([^/]+)(/items|/apply)?")
 
 
 class ServiceApi:
@@ -23,16 +28,47 @@ class ServiceApi:
     base = None
     fixed = True
 
-    def __init__(self, service: DocumentService):
+    def __init__(self, service: DocumentService, sources: SourceService | None = None):
         self.service = service
+        self.sources = sources
+
+    def _sources(self, fn, *args, **kwargs):
+        if self.sources is None:
+            raise ApiError(404, "원천 장부가 없습니다.")
+        try:
+            return fn(*args, **kwargs)
+        except SourceError as exc:
+            raise ApiError(400, str(exc)) from None
+        except (Busy, Conflict) as exc:
+            raise ApiError(409, str(exc)) from None
+        except KeyError:
+            raise ApiError(404, "원천이나 비교를 찾을 수 없습니다.") from None
 
     def get(self, path: str, **params):
+        if path == "/api/live/parsers":
+            return {"routes": self.service.parsers.routes()}
+        if path.startswith("/api/live/sources/"):
+            match = _SCAN.fullmatch(path)
+            if match and match.group(3) == "/items":
+                self._sources(self.sources.scan_of, match.group(1), match.group(2))
+                return self.sources.store.scan_items(match.group(2), verdict=params.get("verdict", ""),
+                                                     offset=int(params.get("offset", 0)), limit=int(params.get("limit", 100)))
+            if match:
+                return self._sources(self.sources.scan_of, match.group(1), match.group(2))
+            return self._sources(self.sources.get, path.rsplit("/", 1)[-1])
         ids = params.get("ids")
         if ids:
             return {"documents": self.service.repo.get_many(ids.split(","))}
         return {"documents": self.service.repo.list_all()}
 
     def post(self, path: str, payload: dict | None = None, timeout: float | None = None):
+        payload = payload or {}
+        if path == "/api/live/sources/runs":
+            return self._sources(self.sources.run_folder, payload.get("path", ""))
+        match = _SCAN.fullmatch(path)
+        if match and match.group(3) == "/apply":
+            return self._sources(self.sources.apply, match.group(1), match.group(2), record_missing=bool(payload.get("record_missing")),
+                                 parse=bool(payload.get("parse")), via=payload.get("via", "agent"))
         doc_id = path.split("/")[-2]
         try:
             return self.service.enqueue(doc_id, unattended=True)
@@ -57,13 +93,14 @@ class ServiceApi:
 
 
 class BatchRunner:
-    def __init__(self, service: DocumentService):
+    def __init__(self, service: DocumentService, sources: SourceService | None = None):
         self.service = service
+        self.sources = sources
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
 
     def start(self) -> None:
-        ops = Ops(self.service.settings.runtime_dir, api=ServiceApi(self.service), roots=[], server=True)
+        ops = Ops(self.service.settings.runtime_dir, api=ServiceApi(self.service, self.sources), roots=[], server=True)
         self._beat(ops, time.time())
         # 한 회차가 길어도 표시가 낡지 않게 따로 남긴다.
         for name, target in (("batch-runner", self._run), ("batch-heartbeat", self._heartbeat)):
