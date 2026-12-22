@@ -450,6 +450,7 @@ frontend/src/retrieval/chunk-board.tsx
 frontend/src/retrieval/chunk-compare.tsx
 frontend/src/retrieval/chunk-detail.tsx
 frontend/src/retrieval/chunk-elements.tsx
+frontend/src/retrieval/chunk-outline.tsx
 frontend/src/retrieval/chunk-presets.tsx
 frontend/src/retrieval/chunk-source.tsx
 frontend/src/retrieval/elements.ts

@@ -236,7 +236,7 @@ export function ChunkDesk({active,doc,config,transfer,onConsumed,onCompare,onDir
     </Modal>}
     {(notice || busy) && !dialog && <div ref={status} className="cw-status" role="status">{busy && <LoaderCircle size={15} className="ui-spin"/>}{busy || notice}</div>}
     {current ? <ChunkEditor key={draft?.hash ?? saved.revision} doc={doc} stale={stale} run={saved.run_id!} rows={rows} selected={selected}
-      readOnly={disabled} view={view} actions={actions}
+      readOnly={disabled} view={view} actions={actions} measure={{unit:unit==='tokens'?'tokens':'chars',limit:typeof size==='number'?size:undefined}}
       onSelect={idx=>{editing.current=-1;setSelected(idx);}} onSuggest={idx=>{setSelected(idx);show('suggest');}} onNavigate={onNavigate} replace={replace}/> :
       <div className="cw-start"><Scissors size={28}/><p>‘분할 설정’에서 나눌 방법을 골라 주세요.</p>{actions}</div>}
     {active && dialog && dialog!=='plan' && <Modal open size={dialog==='suggest'?'md':'sm'} title={({apply:'이 문서에 적용할까요?',reset:'자동 분할로 복원',embed:'청크 임베딩',suggest:'LLM 분할 제안'})[dialog]} onClose={close}

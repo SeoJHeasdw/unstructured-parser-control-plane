@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, FileText, GitMerge, LayoutGrid, List, Pencil, Plus, Scissors, Search, Sparkles, Table2, Trash2 } from 'lucide-react';
-import { ListBox } from '../ui';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsDownUp, ChevronsUpDown, GitMerge, Pencil, Plus, Scissors, Search, Sparkles, Trash2 } from 'lucide-react';
 import { SourceLink } from '../SourceLink';
 import { MarkdownView } from '../MarkdownView';
-import { headingOf, inlineText, splitRow } from '../markdown';
 import type { WorkspaceRoute } from '../navigation';
 import type { LiveDoc, StoredChunk } from '../api/live';
 import type { Chunk } from '../api/retrieval';
+import { ChunkIndex, ChunkLine, ChunkStrip, KindMark, Neighbor, RowState, SizeGauge, labelsOf, locationOf, sizeOf, touched } from './chunk-outline';
+import type { DraftRow, Measure } from './chunk-outline';
 import { fmtInt } from './shared';
 
-export type DraftRow = { refs: number[]; source: StoredChunk | Chunk; text: string; edited?: boolean };
+export type { DraftRow };
 export const rowsOf = (chunks: (StoredChunk | Chunk)[]): DraftRow[] => chunks.map((source, index) => ({ refs: [index], source, text: source.text }));
 export const changedRow = (row:DraftRow,text:string): DraftRow => ({ ...row, text, edited:true });
 
@@ -18,11 +18,10 @@ type Props = {
   doc:Pick<LiveDoc, 'id' | 'seq' | 'format'>; stale:boolean; run:string; rows:DraftRow[]; selected:number; readOnly:boolean;
   onNavigate:(to:WorkspaceRoute)=>void; onSelect:(n:number)=>void; onSuggest:(index:number)=>void;
   replace:(index:number,remove:number,next:DraftRow[],offset?:number,typing?:boolean)=>void;
-  actions:ReactNode; view:'split'|'flow';
+  actions:ReactNode; view:'split'|'flow'; measure:Measure;
 };
 
 const PAGE = 24;
-const INDEX_SIZE = 40;
 const firstPage = { start:0, end:PAGE };
 function pageContaining(range:typeof firstPage, index:number, last=index) {
   if (index>=range.start && index<range.end) return {start:range.start,end:Math.max(range.end,last+1)};
@@ -30,112 +29,7 @@ function pageContaining(range:typeof firstPage, index:number, last=index) {
   return {start,end:Math.max(start+PAGE,last+1)};
 }
 
-function excerpt(text:string) {
-  const lines = text.slice(0,1200).split('\n').map(s=>s.trim()).filter(Boolean);
-  const headings = lines.map(headingOf).filter(Boolean);
-  const content = lines.filter(s=>!headingOf(s) && !/^\|?[\s|:-]+\|$/.test(s));
-  const format = (s:string) => inlineText(s.startsWith('|') ? splitRow(s).filter(Boolean).join('  ·  ') : s);
-  const title = headings[0]?.text || content[0]?.replace(/^(?:>\s*|[-*]\s+)/,'') || '';
-  return {title:format(title) || '새 청크'};
-}
-
-function SearchExcerpt({text,search}:{text:string;search:string}) {
-  const at = text.toLowerCase().indexOf(search);
-  if (at<0) return null;
-  const end=at+search.length;
-  const clean = (value:string)=>value.replace(/[|#*_]+/g,' ').replace(/\s+/g,' ');
-  return <span className="cw-blurb">{at>20 && '…'}{clean(text.slice(Math.max(0,at-20),at))}
-    <mark>{text.slice(at,end)}</mark>{clean(text.slice(end,end+80))}{text.length>end+80 && '…'}</span>;
-}
-
-const charCount = (row:DraftRow) => !row.edited && row.source.chars!=null ? row.source.chars : Array.from(row.text).length;
-const touched = (row:DraftRow) => row.edited || row.source.flags.includes('edited');
-
-function locationOf({source}:DraftRow) {
-  const region=source.regions?.[0];
-  return {
-    page: (region && 'page' in region ? region.page : source.page) ?? undefined,
-    sheet: region && 'sheet' in region ? region.sheet : undefined,
-    line: 'line' in source ? source.line : undefined,
-  };
-}
-
-function PieceMeta({row}:{row:DraftRow}) {
-  const {page,sheet}=locationOf(row);
-  const {kind,qc_total}=row.source;
-  return <span className="cw-piece-meta">
-    {kind==='table' ? <Table2 size={13}/> : <FileText size={13}/>}
-    {kind==='table' ? '표' : kind==='mixed' ? '본문과 표' : '본문'}
-    {(sheet || page) && <span>{sheet || page+'쪽'}</span>}
-    {touched(row) && <em>수정됨</em>}
-    {!!qc_total && <em>확인 필요</em>}
-  </span>;
-}
-
-function PieceLabel({row,index,search,expanded}:{row:DraftRow;index:number;search:string;expanded?:boolean}) {
-  const {title}=excerpt(row.text);
-  return <>
-    <span className={'cw-no'+(touched(row)?' is-edited':row.source.qc_total?' needs-review':'')}
-      data-tip={touched(row)?'수정됨':row.source.qc_total?'확인 필요':undefined}>
-      {String(index+1).padStart(2,'0')}
-    </span>
-    <span className="cw-excerpt">
-      {search ? <SearchExcerpt text={row.text} search={search}/> : !expanded && <b data-tip={title} data-tip-overflow>{title}</b>}
-      <PieceMeta row={row}/>
-    </span>
-    <span className="cw-size">{fmtInt(charCount(row))}자</span>
-  </>;
-}
-
-function ChunkIndex({rows,selected,visible,search,choose,count,searchField,empty}:{
-  rows:DraftRow[]; selected:number; visible:number[]; search:string; choose:(index:number)=>void;
-  count:ReactNode; searchField:ReactNode; empty:ReactNode;
-}) {
-  const [grid,setGrid] = useState(()=>rows.length>8);
-  const position = visible.indexOf(selected);
-  const pageStart = Math.max(0, Math.floor(position / INDEX_SIZE) * INDEX_SIZE);
-  const indices = visible.slice(pageStart,pageStart+INDEX_SIZE);
-  const tiles = grid && !search;
-  const lengths = tiles ? [] : indices.map(i=>charCount(rows[i]));
-  const rail = useRef<HTMLDivElement>(null);
-  useEffect(()=>{
-    const entries=rail.current?.querySelector<HTMLElement>('.cw-entries');
-    if (!entries || typeof ResizeObserver==='undefined') return;
-    const observer=new ResizeObserver(()=>{
-      const active=entries.querySelector<HTMLElement>('[aria-selected=true]');
-      if (!active || !entries.clientHeight) return;
-      const rect=entries.getBoundingClientRect(), item=active.getBoundingClientRect();
-      if (item.top<rect.top) entries.scrollTop+=item.top-rect.top;
-      else if (item.bottom>rect.bottom) entries.scrollTop+=item.bottom-rect.bottom;
-    });
-    observer.observe(entries);
-    return ()=>observer.disconnect();
-  },[tiles,!!visible.length]);
-  const longest = Math.max(1,...lengths);
-  return <div className="cw-index" ref={rail}>
-    <div className="cw-reader-head">{count}{searchField}
-      {!search && <button className="plain-icon" aria-label={tiles?'목록으로 보기':'격자로 보기'} data-tip={tiles?'목록으로 보기':'격자로 보기'}
-        onClick={()=>setGrid(!grid)}>{tiles ? <List size={17}/> : <LayoutGrid size={16}/>}</button>}
-    </div>
-    {!tiles && indices.length>3 && <div className="cw-map" role="group" aria-label="청크별 글자 수">
-      {indices.map((index,i)=><button key={index} tabIndex={-1} onClick={()=>choose(index)}
-        aria-label={`청크 ${index+1}로 이동`} aria-pressed={selected===index}
-        data-tip={`${index+1}번 · ${fmtInt(lengths[i])}자 · ${excerpt(rows[index].text).title.slice(0,50)}`}>
-        <span style={{height:Math.max(10,100*lengths[i]/longest)+'%'}}/>
-      </button>)}
-    </div>}
-    <ListBox label="청크 목록" className={'cw-entries'+(tiles?' cw-tiles':'')} columns={tiles?2:1} items={indices} value={position<0?null:String(selected)}
-      getKey={String} onChange={i=>choose(Number(i))} empty={empty}
-      render={index=><PieceLabel row={rows[index]} index={index} search={search}/>}/>
-    {visible.length>INDEX_SIZE && <div className="cw-paging">
-      <button className="button-quiet" disabled={!pageStart} onClick={()=>choose(visible[pageStart-INDEX_SIZE])}><ChevronLeft size={14}/>이전</button>
-      <span>{pageStart+1}–{pageStart+indices.length} / {fmtInt(visible.length)}</span>
-      <button className="button-quiet" disabled={pageStart+INDEX_SIZE>=visible.length} onClick={()=>choose(visible[pageStart+INDEX_SIZE])}>다음<ChevronRight size={14}/></button>
-    </div>}
-  </div>;
-}
-
-export function ChunkEditor({doc,stale,run,rows,selected,readOnly,onNavigate,onSelect,onSuggest,replace,actions,view}:Props) {
+export function ChunkEditor({doc,stale,run,rows,selected,readOnly,onNavigate,onSelect,onSuggest,replace,actions,view,measure}:Props) {
   const [filter,setFilter] = useState('');
   const [range,setRange] = useState(firstPage);
   const previous = useRef(rows);
@@ -148,6 +42,8 @@ export function ChunkEditor({doc,stale,run,rows,selected,readOnly,onNavigate,onS
   const splitView = view==='split';
   const visible = useMemo(()=>rows.map((_,i)=>i).filter(i=>!search || rows[i].text.toLowerCase().includes(search)),[rows,search]);
   const position = visible.indexOf(selected);
+  const labels = useMemo(()=>labelsOf(rows),[rows]);
+  const scale = useMemo(()=>Math.max(measure.limit ?? 0,...rows.map(row=>sizeOf(row,measure.unit))),[rows,measure.limit,measure.unit]);
   const choose = (index:number) => {
     setEditing(undefined);
     setHint('');
@@ -249,6 +145,7 @@ export function ChunkEditor({doc,stale,run,rows,selected,readOnly,onNavigate,onS
     const edit=editing===index;
     return <div className="cw-piece-body">
         <div className="cw-scroll" key={index}>
+            {splitView && <Neighbor rows={rows} index={index} side="before" choose={choose}/>}
             {edit ? <>
               <p className="cw-guide">내용을 직접 고치거나, 나누고 싶은 위치를 클릭한 뒤 ‘여기서 나누기’를 누르세요.</p>
               <textarea ref={input} value={row.text} aria-label="청크 본문" spellCheck={false} readOnly={readOnly}
@@ -257,6 +154,7 @@ export function ChunkEditor({doc,stale,run,rows,selected,readOnly,onNavigate,onS
             </> : row.text.trim() ? <MarkdownView markdown={row.text}/> : <p className="cw-guide">내용을 입력하거나 이 청크를 제외하세요.</p>}
             {!!source.qc_total && <p className="cw-alert">확인할 내용 {source.qc_total}개 · {source.qc?.[0]?.message}</p>}
             {touched(row) && <small>원문 위치와 확인할 내용은 편집 전 청크를 기준으로 표시합니다.</small>}
+            {splitView && <Neighbor rows={rows} index={index} side="after" choose={choose}/>}
         </div>
         <div className="cw-piece-actions">
               {edit ? <>
@@ -282,11 +180,13 @@ export function ChunkEditor({doc,stale,run,rows,selected,readOnly,onNavigate,onS
     const next=visible[position+offset];
     if (next!==undefined) choose(next);
   };
-  const focus=rows[selected];
+  const focus=rows[selected], here=labels[selected];
   return <section className="cw-reader" aria-label="나눈 내용">
     {splitView ? <div className="cw-split">
-      <ChunkIndex rows={rows} selected={selected} visible={visible} search={search} choose={choose}
-        count={count} searchField={searchField} empty={empty}/>
+      <ChunkStrip rows={rows} labels={labels} selected={selected} matched={search ? new Set(visible) : undefined} measure={measure}
+        choose={index=>{if(!visible.includes(index)) setFilter('');choose(index);}}/>
+      <ChunkIndex rows={rows} labels={labels} selected={selected} visible={visible} search={search} choose={choose}
+        head={<>{count}{searchField}</>} empty={empty} scale={scale} measure={measure}/>
       {position>=0 ? <article className="cw-detail" aria-label={`청크 ${selected+1} 상세`}>
         <header>
           <div className="cw-step">
@@ -294,8 +194,9 @@ export function ChunkEditor({doc,stale,run,rows,selected,readOnly,onNavigate,onS
             <b>청크 {selected+1}</b>
             <button className="plain-icon" aria-label="다음 청크" data-tip="다음 청크" disabled={position===visible.length-1} onClick={()=>move(1)}><ChevronRight size={16}/></button>
           </div>
-          <PieceMeta row={focus}/>
-          <small>{fmtInt(charCount(focus))}자{!focus.edited && focus.source.est_tokens!=null && ` · 약 ${fmtInt(focus.source.est_tokens)}토큰`}</small>
+          <span className="cw-trail" data-tip-overflow data-tip={[here.group,here.title].filter(Boolean).join(' › ')}>{[here.group,here.title].filter(Boolean).join(' › ')}</span>
+          <RowState row={focus}/><KindMark kind={focus.source.kind}/>
+          <SizeGauge size={sizeOf(focus,measure.unit)} scale={scale} measure={measure}/>
         </header>
         {detail(selected)}
       </article> : <div className="cw-empty">검색어를 바꿔 보세요.</div>}
@@ -316,7 +217,7 @@ export function ChunkEditor({doc,stale,run,rows,selected,readOnly,onNavigate,onS
           return <article key={index} data-piece={index} className={'cw-piece'+(isOpen?' is-open':'')}>
             <h3><button className="cw-toggle" aria-expanded={isOpen} aria-controls={isOpen?id:undefined}
               onClick={()=>{if(!isOpen) choose(index);toggle(index);}}>
-              <PieceLabel row={rows[index]} index={index} search={search} expanded={isOpen}/>
+              <ChunkLine row={rows[index]} index={index} label={labels[index]} search={search} scale={scale} measure={measure} short={isOpen}/>
               <ChevronDown size={16}/>
             </button></h3>
             {isOpen && <div id={id}>{detail(index)}</div>}

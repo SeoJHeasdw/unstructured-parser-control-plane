@@ -358,8 +358,9 @@ def test_display_copy_maps_only_symbol_glyphs_and_downloads_stay_original(client
     scripts = files.docx(files.para(files.run("면적 m"), files.run("2", sup=True)))
     plain = upload(client, "첨자.docx", scripts).json()
     assert client.get(f"/api/live/documents/{plain['id']}/source", params={"view": "display"}).content == scripts  # 첨자 서식은 원본 그대로 그린다
-    sheet = upload(client, "표.xlsx", files.edge_case_xlsx()).json()
-    assert client.get(f"/api/live/documents/{sheet['id']}/source", params={"view": "display"}).content == files.edge_case_xlsx()
+    workbook = files.edge_case_xlsx()
+    sheet = upload(client, "표.xlsx", workbook).json()
+    assert client.get(f"/api/live/documents/{sheet['id']}/source", params={"view": "display"}).content == workbook
     assert client.get(f"/api/live/documents/{doc['id']}/source", params={"view": "other"}).status_code == 422
 
 

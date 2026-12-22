@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { LoaderCircle, RefreshCw, Scissors, TriangleAlert } from 'lucide-react';
 import { getDocumentChunks, rechunkDocument } from './api/live';
 import type { DocChunks, LiveDoc, StoredChunk } from './api/live';
 import { SourceLink } from './SourceLink';
 import { WorkspaceLink } from './WorkspaceLink';
 import type { WorkspaceRoute } from './navigation';
-import { CHUNK_KIND, flagMeta, fmtInt } from './retrieval/shared';
-import type { ChunkKind } from './api/retrieval';
+import { flagMeta, fmtInt } from './retrieval/shared';
+import { KindMark, SizeGauge, labelsOf, sizeOf } from './retrieval/chunk-outline';
+import type { Label, Measure } from './retrieval/chunk-outline';
+import { MarkdownView } from './MarkdownView';
+import './chunkWorkspace.css';
 import './documentChunks.css';
 
 const PAGE = 100;
@@ -25,7 +28,7 @@ export function regionText(place: Pick<StoredChunk, 'line' | 'regions'> & { line
   return !place.line_end || place.line === place.line_end ? `${place.line}줄` : `${place.line}–${place.line_end}줄`;
 }
 
-function ChunkRow({ chunk, doc, runId, stale, onNavigate }: { chunk: StoredChunk; doc: LiveDoc; runId: string | null; stale: boolean; onNavigate?: (route: WorkspaceRoute) => void }) {
+function ChunkRow({ chunk, label, scale, measure, doc, runId, stale, onNavigate }: { label: Label; scale: number; measure: Measure; chunk: StoredChunk; doc: LiveDoc; runId: string | null; stale: boolean; onNavigate?: (route: WorkspaceRoute) => void }) {
   const [open, setOpen] = useState(false);
   const region = chunk.regions?.[0];
   const focus = { line: chunk.line, page: region?.page, sheet: region?.sheet, run: runId ?? undefined };
@@ -33,17 +36,17 @@ function ChunkRow({ chunk, doc, runId, stale, onNavigate }: { chunk: StoredChunk
   const long = chunk.text.length > 360 || chunk.text.split('\n').length > 6;
   return <li className={'dc-chunk' + (chunk.flags.includes('confirmed-wrong') ? ' is-wrong' : flagged(chunk) ? ' is-open' : '')}>
     <div className="dc-meta">
-      <b className="ui-num">#{chunk.index + 1}</b>
-      <span>{CHUNK_KIND[chunk.kind as ChunkKind] ?? chunk.kind}</span>
+      <span className="cw-no">{chunk.index + 1}</span>
+      {label.title && <span className="dc-path" data-tip-overflow data-tip={label.title}>{label.title}</span>}
+      <KindMark kind={chunk.kind}/>
       {!onNavigate && <span>{regionText(chunk, doc.format)}</span>}
-      <span className="ui-num">{fmtInt(chunk.est_tokens)}토큰</span>
-      {!!chunk.heading_path?.length && <span className="dc-path" data-tip-overflow data-tip={chunk.heading_path.join(' › ')}>{chunk.heading_path.join(' › ')}</span>}
       {flags.map(flag => <span key={flag} className={`ui-pill is-${flagMeta(flag).tone === 'bad' ? 'bad' : flagMeta(flag).tone === 'info' ? 'accent' : 'warn'}`} data-tip={flagMeta(flag).desc}>{flagMeta(flag).label}</span>)}
+      <SizeGauge size={sizeOf({ refs: [], source: chunk, text: chunk.text }, measure.unit)} scale={scale} measure={measure}/>
       {onNavigate && <SourceLink doc={doc.id} seq={doc.seq} format={doc.format} focus={focus} stale={stale}
         region={region?.page || region?.sheet ? regionText(chunk, doc.format) : undefined}
         edited={chunk.flags.includes('edited')} onNavigate={onNavigate}/>}
     </div>
-    <pre className={'dc-text' + (long && !open ? ' is-clamped' : '')}>{chunk.text}</pre>
+    <div className={'dc-text' + (long && !open ? ' is-clamped' : '')}><MarkdownView markdown={chunk.text}/></div>
     {long && <button className="dc-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '접기' : '전체 보기'}</button>}
     {!!chunk.qc?.length && <ul className="dc-findings" aria-label="이 청크에 걸린 검수 지점">{chunk.qc.slice(0, 3).map((spot, index) => <li key={spot.id ?? spot.key ?? index}>
       <span className={`ui-pill is-${spot.review?.status === 'wrong' ? 'bad' : 'warn'}`}>{spot.review?.status === 'wrong' ? '틀림' : spot.review?.status === 'unclear' ? '보류' : spot.key ?? '확인 전'}</span>{spot.message}</li>)}
@@ -91,6 +94,11 @@ export function DocumentChunks({ doc, onNavigate }: { doc: LiveDoc; onNavigate?:
   if (error && !data) return <section className="dc-root" aria-label="청크"><p className="lw-message is-error" role="alert">{error} <button className="lw-btn" onClick={() => setRevision(n => n + 1)}>다시 시도</button></p></section>;
   if (!data) return <section className="dc-root" aria-label="청크"><p className="lw-placeholder" role="status">청크를 불러오는 중입니다.</p></section>;
   const chunks = onlyFlagged ? data.chunks.filter(flagged) : data.chunks;
+  const drafts = data.chunks.map(source => ({ refs: [], source, text: source.text }));
+  const labels = new Map(labelsOf(drafts).map((label, i) => [data.chunks[i].index, label]));
+  const { size, unit } = data.strategy.params;
+  const measure: Measure = { unit: unit === 'chars' ? 'chars' : 'tokens', limit: typeof size === 'number' ? size : undefined };
+  const scale = Math.max(measure.limit ?? 0, ...drafts.map(row => sizeOf(row, measure.unit)));
   const flaggedCount = data.chunks.filter(flagged).length;
   return <section className="dc-root" aria-label="청크">
     <div className="lw-reader-head dc-head">
@@ -107,7 +115,13 @@ export function DocumentChunks({ doc, onNavigate }: { doc: LiveDoc; onNavigate?:
       : data.state === 'failed' ? <div className="lw-message is-error" role="alert"><TriangleAlert size={18} /><div><strong>청킹하지 못했습니다. 파싱 결과는 그대로입니다.</strong><p>{data.error}</p>{rechunkButton('다시 나누기')}</div></div>
       : !data.chunks.length ? <div className="lw-placeholder"><p>결과에 나눌 글이 없습니다.</p></div>
       : <>
-        <ol className="dc-list">{chunks.slice(0, limit).map(chunk => <ChunkRow key={chunk.index} chunk={chunk} doc={doc} runId={data.run_id} stale={data.is_stale} onNavigate={onNavigate} />)}</ol>
+        <ol className="dc-list">{chunks.slice(0, limit).map((chunk, i, shown) => {
+          const label = labels.get(chunk.index)!;
+          return <Fragment key={chunk.index}>
+            {label.group && label.group !== (i ? labels.get(shown[i - 1].index)!.group : '') && <li className="dc-group">{label.group}</li>}
+            <ChunkRow chunk={chunk} label={label} scale={scale} measure={measure} doc={doc} runId={data.run_id} stale={data.is_stale} onNavigate={onNavigate} />
+          </Fragment>;
+        })}</ol>
         {chunks.length > limit && <button className="lw-btn dc-next" onClick={() => setLimit(limit + PAGE)}>다음 {fmtInt(Math.min(PAGE, chunks.length - limit))}개 보기</button>}
       </>}
   </section>;

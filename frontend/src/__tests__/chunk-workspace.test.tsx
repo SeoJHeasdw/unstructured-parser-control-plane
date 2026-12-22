@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ChunkWorkspace from '../ChunkWorkspace';
+import { ChunkEditor, rowsOf } from '../retrieval/ChunkEditor';
+import { labelsOf } from '../retrieval/chunk-outline';
 import { memoryStorage } from './testEnv';
 
 const doc = {id:'d',name:'A.pdf',format:'pdf',size_bytes:32768,updated_at:'2026-01-01',status:'completed'};
@@ -96,7 +98,7 @@ it('여러 청크를 함께 읽고 접거나 단어로 찾을 수 있다',async(
   const {user}=desk('d');
   await findDetail('First. Second.');
   await user.click(flow());
-  await user.click(button(/02.*Last/));
+  await user.click(button(/^2.*Last/));
   expect(screen.getAllByRole('button',{name:'청크 편집'})).toHaveLength(2);
   await user.click(button('모두 접기'));
   expect(screen.queryByRole('button',{name:'청크 편집'})).toBeNull();
@@ -189,7 +191,7 @@ it('마지막 청크를 검색해 편집할 때 앞쪽 청크를 한꺼번에 �
   expect(writes).not.toHaveBeenCalled();
 });
 
-it('21개를 한 번에 탐색하고 격자와 목록, 본문의 위치를 맞춘다',async()=>{
+it('21개를 한 번에 탐색하고 목록, 문서 띠, 본문의 위치를 맞춘다',async()=>{
   const {user}=desk('deck');
   await findDetail('제목 1');
   const index=screen.getByRole('listbox',{name:'청크 목록'});
@@ -198,16 +200,42 @@ it('21개를 한 번에 탐색하고 격자와 목록, 본문의 위치를 맞�
   expect(detail().getByText('제목 21')).toBeTruthy();
   expect(button('다음 청크').hasAttribute('disabled')).toBe(true);
   expect(detail().getByRole('link',{name:/원문 보기/}).getAttribute('href')).toContain('page=21');
-  await user.keyboard('{ArrowUp}{ArrowRight}');
+  await user.keyboard('{ArrowUp}');
   expect(detail().getByText('제목 20')).toBeTruthy();
-  await user.click(button('목록으로 보기'));
   await user.click(button('청크 17로 이동'));
   await user.click(button('이전 청크'));
   expect(detail().getByText('제목 16')).toBeTruthy();
   await user.click(flow());
   expect(screen.getAllByRole('article')).toHaveLength(21);
-  expect(screen.getByRole('button',{name:/16.*본문/}).getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByRole('button',{name:/^16/}).getAttribute('aria-expanded')).toBe('true');
   expect(writes).not.toHaveBeenCalled();
+});
+
+it('목차에 묶어 보이고, 크기 상한을 넘은 청크와 앞뒤로 잘린 자리를 알린다',()=>{
+  const at=(path:string[],text:string,extra={})=>({...rows[0],heading_path:['절차서',...path],text,start:0,end:text.length,chars:text.length,...extra});
+  const drafts=rowsOf([
+    at([],'# 절차서\n\n여는 글'),
+    at(['1. 점검','1.1 기준'],'## 1. 점검\n\n### 1.1 기준\n\n기준을 적는다.',{start:100,end:140}),
+    at(['1. 점검','1.2 절차'],'### 1.2 절차\n\n절차를 적는다.',{start:130,end:180,est_tokens:900}),
+    at(['1. 점검','1.2 절차'],'이어지는 절차.'),
+    at(['2. 접수'],'| 항목 | 값 |\n|---|---|\n| 진동 | 2.8 |',{kind:'table'}),
+    at(['2. 접수'],'접수 번호를 남긴다.'),
+  ] as never);
+  expect(labelsOf(drafts).map(({group,title,lead})=>[group,title,lead])).toEqual([
+    ['','절차서','여는 글'],['1. 점검','1.1 기준','기준을 적는다.'],['1. 점검','1.2 절차','절차를 적는다.'],['1. 점검','1.2 절차','이어지는 절차.'],
+    ['2. 접수','','항목  ·  값'],['2. 접수','','접수 번호를 남긴다.'],
+  ]);
+  const pick=vi.fn();
+  render(<ChunkEditor doc={doc as never} stale={false} run="r" rows={drafts} selected={2} readOnly={false} view="split" actions={null}
+    measure={{unit:'tokens',limit:400}} onNavigate={vi.fn()} onSelect={pick} onSuggest={vi.fn()} replace={vi.fn()}/>);
+  const list=screen.getByRole('listbox',{name:'청크 목록'});
+  expect([...list.querySelectorAll('.ui-listbox-group')].map(el=>el.textContent)).toEqual(['1. 점검','2. 접수']);
+  expect(within(list).getAllByRole('option')[3].textContent).not.toContain('1.2 절차');
+  expect(within(list).getAllByRole('option')[2].querySelector('.cw-gauge')?.className).toContain('is-over');
+  expect(detail().getByText('10자 겹침')).toBeTruthy();
+  expect(button('앞 청크 2의 끝으로 이동').textContent).toContain('기준을 적는다.');
+  button('뒤 청크 4의 시작으로 이동').click();
+  expect(pick).toHaveBeenCalledWith(3);
 });
 
 it('검색으로 101번을 찾아 편집하고, 검색어가 없으면 전체 목록으로 복귀한다',async()=>{

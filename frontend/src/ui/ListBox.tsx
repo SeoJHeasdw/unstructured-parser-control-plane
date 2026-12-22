@@ -11,7 +11,7 @@ type Props<T> = {
   render: (item: T, state: { selected: boolean }) => ReactNode;
   /** 화면 낭독기용 이름 */
   label: string;
-  /** 같은 값이 이어지는 항목을 묶어 머리를 붙인다(원문 순서 유지). */
+  /** 같은 값이 이어지는 항목을 묶어 머리를 붙인다(원문 순서 유지). 빈 값이면 머리가 없다. */
   groupBy?: (item: T) => string;
   empty?: ReactNode;
   className?: string;
@@ -56,7 +56,7 @@ export function ListBox<T>({ items, columns = 1, getKey, value, onChange, render
       const key = getKey(item);
       const selected = key === value;
       const group = groupBy?.(item) ?? null;
-      const header = group !== null && group !== lastGroup;
+      const header = !!group && group !== lastGroup;
       lastGroup = group;
       return <Fragment key={key}>
         {header && <li className="ui-listbox-group" role="presentation">{group}</li>}
