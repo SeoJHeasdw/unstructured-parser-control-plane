@@ -734,11 +734,11 @@ def test_sheet_preview_inside_a_wide_merge_keeps_its_value_and_range(tmp_path, m
 
 def test_sheet_preview_and_source_text_show_rich_text_scripts_like_the_parser_copy(tmp_path):
     """openpyxl은 서식 조각을 이어 붙여 10⁶을 '106'으로 준다. 원문 보기·원본 글자는 사본 보정이 바꾼 칸만 바꿔 보인다:
-    같은 글자의 평문 칸('106')은 그대로, 다 바꿀 수 없는 첨자('a')는 사본 보정처럼 두고, 인라인 문자열·글자 단위 기호 글꼴도 같다."""
+    같은 글자의 평문 칸('106')은 그대로, 다 바꿀 수 없는 첨자('주1')는 사본 보정처럼 두고, 인라인 문자열·글자 단위 기호 글꼴도 같다."""
     from app.source_preview import worksheet_preview
     from app.source_text import read_source
     data = files.xlsx({"A1": [("10", None), ("6", "sup")], "B1": "106", "C1": [("CO", None), ("2", "sub")],
-                       "D1": [("Assay", None), ("a", "sup")], "A2": "평문", "B2": "기호"}, sheet="배양")
+                       "D1": [("Assay", None), ("주1", "sup")], "A2": "평문", "B2": "기호"}, sheet="배양")
     data = _patch(data, {
         "xl/worksheets/sheet1.xml": (
             '<c r="A2" t="s"><v>4</v></c>',
@@ -749,11 +749,11 @@ def test_sheet_preview_and_source_text_show_rich_text_scripts_like_the_parser_co
     path = tmp_path / "배양.xlsx"
     path.write_bytes(data)
     preview = worksheet_preview(path, "배양", "A1")
-    assert preview["rows"][0][:4] == ["10⁶", "106", "CO₂", "Assaya"]
+    assert preview["rows"][0][:4] == ["10⁶", "106", "CO₂", "Assay주1"]
     assert preview["rows"][1][:2] == ["m³", "압력 ≥ 10"]
     source = read_source(path, "XLSX", Settings(runtime_dir=tmp_path / "rt"))
     first, second = source.units[0].lines[:2]
-    assert [cell["value"] for cell in first.cells] == ["10⁶", "106", "CO₂", "Assaya"]
+    assert [cell["value"] for cell in first.cells] == ["10⁶", "106", "CO₂", "Assay주1"]
     assert [cell["value"] for cell in second.cells] == ["m³", "압력 ≥ 10"]
     assert "106" in first.cells[0]["alts"]  # 저장된 글자는 대조 후보로 남는다
 

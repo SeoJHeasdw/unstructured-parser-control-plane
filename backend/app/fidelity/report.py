@@ -12,6 +12,17 @@ _KIND_LABEL = {"floating_text": "글상자", "svg_text": "SVG 글자", "metafile
                "section_text": "머리말·꼬리말", "footnote": "각주·미주", "formula": "수식 원문"}
 
 
+_PART = re.compile(r"\s*\S+\.xml\b|\s*문단 \d+$")
+
+
+def _place(item: dict) -> str:
+    """보충한 글이 원본의 무엇인지. 머리말·각주는 파일 속 부분 이름과 문단 번호를 빼고 '머리말'·'각주 1'만 적는다."""
+    label = _KIND_LABEL.get(item["kind"], item["kind"])
+    if item["kind"] in ("section_text", "footnote") and not item.get("sheet"):
+        return _PART.sub("", _PART.sub("", item["location"])).strip() or label
+    return f"{label} · {item['location']}"
+
+
 def _compact(text: str) -> str:
     text = unicodedata.normalize("NFC", text).replace("\\", "")
     return re.sub(r"\s+", "", text)
@@ -82,8 +93,11 @@ def assess(inventory: dict, markdown: str, prepared: dict | None = None, result_
         first = base.count("\n") + 3 if base else 1  # 빈 줄 하나 뒤에 시작
         for item in missing_items:
             text = " / ".join(part.strip() for part in item["text"].splitlines() if part.strip())
+            line = f"- [{_place(item)}] {text}"
+            if item["kind"] == "section_text" and line in lines:
+                continue                    # 첫 쪽·홀짝 쪽마다 따로 둔 같은 머리말
             line_no = first + len(lines)
-            lines.append(f"- [{_KIND_LABEL.get(item['kind'], item['kind'])} · {item['location']}] {text}")
+            lines.append(line)
             if item.get("sheet") and item.get("row"):
                 locations.append(ResultLocation(start_line=line_no, end_line=line_no, sheet=item["sheet"], row=item["row"],
                                                 column=item.get("column"), columns=item.get("columns")))

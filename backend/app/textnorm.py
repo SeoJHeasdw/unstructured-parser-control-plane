@@ -259,13 +259,34 @@ _SUP = dict(zip("0123456789+-−–‐‑－＋=()ni", "⁰¹²³⁴⁵⁶⁷⁸
 _SUB = dict(zip("0123456789+-−–‐‑－＋=()", "₀₁₂₃₄₅₆₇₈₉₊₋₋₋₋₋₋₊₌₍₎"))
 
 
+# 각주 표시로 쓰는 위첨자 로마자. 유니코드에 q가 없고, o는 도(°)와 헷갈려 뺀다.
+SUPERSCRIPT_LETTERS = dict(zip("abcdefghijklmnprstuvwxyz", "ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵖʳˢᵗᵘᵛʷˣʸᶻ"))
+_LETTER_MARK = re.compile(r"[a-np-z](?:,\s?[a-np-z])*")
+_NUMBER_MARK = re.compile(r"\d+(?:,\s?\d+)+")
+_RAISED_SIGNS = {"tm": "™", "sm": "℠"}
+_ATTACHED_SUP = re.compile(r"st|nd|rd|th|[®©™℠°*†‡§¶]+", re.I)
+_ATTACHED_SUB = re.compile(r"[A-Za-z]+(?:,[A-Za-z]+)*")
+
+
 def to_script(text: str, kind: str) -> str | None:
     """서식 첨자를 유니코드 첨자로 바꾼다. 모든 글자를 바꿀 수 있을 때만 결과를 준다(부분 변환은 의미를 흐린다)."""
     table = _SUP if kind == "sup" else _SUB
     body = text.strip()
-    if not body or any(ch not in table for ch in body):
+    if not body:
+        return None
+    if kind == "sup":
+        if body.lower() in _RAISED_SIGNS:
+            return text.replace(body, _RAISED_SIGNS[body.lower()])
+        if _LETTER_MARK.fullmatch(body) or _NUMBER_MARK.fullmatch(body):    # 각주 표시 a,b·1,2: 쉼표는 그대로 둔다
+            table = {**SUPERSCRIPT_LETTERS, **_SUP, ",": ",", " ": " "}
+    if any(ch not in table for ch in body):
         return None
     return text.replace(body, "".join(table[ch] for ch in body))
+
+
+def reads_attached(text: str, kind: str) -> bool:
+    """첨자가 아니어도 뜻이 같은 글이라 앞 글자에 붙여 적어도 되는지: 2nd의 nd, 상표·각주 기호, Cmax의 max."""
+    return bool((_ATTACHED_SUP if kind == "sup" else _ATTACHED_SUB).fullmatch(text.strip()))
 
 
 # ---------------------------------------------------------------- 특수기호 분류
@@ -295,6 +316,26 @@ def compatibility_form(ch: str) -> str | None:
     """'℃'→'°C', '²'→'2'처럼 호환 정규화로 바뀌는 글자면 바뀐 형태를 준다."""
     folded = unicodedata.normalize("NFKC", ch)
     return folded if folded != ch else None
+
+
+# ---------------------------------------------------------------- 메일 인용
+
+# 메일에서 인용한 줄 머리의 '>'. '> 5 mg'처럼 값이 바로 오면 부등호다.
+MAIL_QUOTE = re.compile(r"^\s*(?:>\s?)+(?![\s\d.=])")
+
+
+# ---------------------------------------------------------------- 쪽 번호
+
+_PAGE_NUMBER = re.compile(r"(?:^|[|·])\s*(?:페이지|쪽|pages?)\s*:?\s*\d*\s*(?:(?:/|of|중)\s*\d*)?\s*(?:쪽|페이지)?\s*$"
+                          r"|(?:^|(?<=\s)|[|·,–—-])\s*(?:(?:페이지|쪽|pages?|p\.)\s*:?\s*(?:\d+|/)\s*(?:(?:/|of|중)\s*\d*)?\s*(?:쪽|페이지)?"
+                          r"|\d+\s*/\s*\d+\s*(?:쪽|페이지)?|\d+\s*쪽|[-–—]\s*\d*\s*[-–—])\s*$", re.I)
+
+
+def without_page_number(text: str) -> str:
+    """머리말·꼬리말 줄에서 끝의 쪽 번호 자리('| 페이지 3 / 7', '- 3 -')를 뺀 글. 쪽마다 달라지는 값이라 문서의 내용이 아니다."""
+    text = " ".join(text.split())
+    shown = _PAGE_NUMBER.sub("", text).rstrip(" |·,-–—")
+    return shown if any(ch.isalnum() for ch in shown) else ""
 
 
 # ---------------------------------------------------------------- 목록 번호

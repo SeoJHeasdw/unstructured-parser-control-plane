@@ -5,16 +5,15 @@
 """
 from __future__ import annotations
 
-import ctypes
 import io
 import re
 
+from app.pdf_glyphs import Chars, box_fraction, to_fraction
 from app.source_find import _key
 
 RENDER_LONG_EDGE = 2200     # 쪽 그림의 긴 변(px): 두 배로 키워 봐도 글자가 또렷하고 PNG가 너무 크지 않은 값
 RENDER_MAX_SCALE = 3.0      # 작은 쪽을 지나치게 키우지 않는다
 MAX_HITS = 500              # 한 쪽에서 칠하는 찾은 자리 상한
-_GRID = 100_000             # FPDF_PageToDevice는 정수 좌표를 주므로 이 크기의 가상 화면에서 비율을 얻는다
 
 
 class PageOutOfRange(ValueError):
@@ -91,19 +90,12 @@ def _spans(lines: list[list[tuple[str, int]]], key: str, ignore_spaces: bool) ->
     return spans
 
 
-def _to_fraction(page, x: float, y: float) -> tuple[float, float]:
-    import pypdfium2.raw as raw
-    dx, dy = ctypes.c_int(), ctypes.c_int()
-    raw.FPDF_PageToDevice(page.raw, 0, 0, _GRID, _GRID, 0, x, y, ctypes.byref(dx), ctypes.byref(dy))
-    return dx.value / _GRID, dy.value / _GRID
-
-
 def _boxes(page, textpage, first: int, last: int) -> list[list[float]]:
     """글자 범위를 줄마다 한 사각형으로: [왼쪽, 위, 오른쪽, 아래] 그림 비율. pdfium은 글자마다 따로 그린 글을 글자마다 나눠 준다."""
     boxes: list[list[float]] = []
     for index in range(textpage.count_rects(first, last - first + 1)):
         left, bottom, right, top = textpage.get_rect(index)
-        corners = [_to_fraction(page, x, y) for x, y in ((left, bottom), (right, top))]
+        corners = [to_fraction(page, x, y) for x, y in ((left, bottom), (right, top))]
         xs, ys = [c[0] for c in corners], [c[1] for c in corners]
         box = [max(0.0, min(xs)), max(0.0, min(ys)), min(1.0, max(xs)), min(1.0, max(ys))]
         if box[2] <= box[0] or box[3] <= box[1]:
@@ -156,7 +148,6 @@ def locate_on_page(path, page: int, text: str = "", near: list[str] | None = Non
     near: 같은 행의 다른 칸 글. 같은 글이 여러 곳이면 그 칸들과 높이가 가장 가까운 자리를 고르고, 그 행에도 여럿이면 왼쪽부터 nth번째다.
     box: 자동 대조가 남긴 쪽 좌표(글이 놓인 방향의 왼쪽, 위, 오른쪽, 아래). 있으면 글 대신 그 상자를 비율로 바꾼다."""
     import pypdfium2 as pdfium
-    from app.pdf_glyphs import Chars
     from app.pdf_layers import PDFIUM, hidden_chars, observe
     with PDFIUM, pdfium.PdfDocument(str(path)) as pdf:
         handle, total = _open_page(pdf, page)
@@ -164,11 +155,7 @@ def locate_on_page(path, page: int, text: str = "", near: list[str] | None = Non
         try:
             hits: list[list[list[float]]] = []
             if box is not None:
-                turn = Chars(textpage).turn
-                (a, b), (c, d) = turn(1, 0), turn(0, 1)     # 직각으로만 돌리므로 전치가 역변환이다
-                corners = [_to_fraction(handle, a * u + b * v, c * u + d * v) for u, v in ((box[0], box[1]), (box[2], box[3]))]
-                xs, ys = zip(*corners)
-                hits = [[[round(value, 5) for value in (max(0.0, min(xs)), max(0.0, min(ys)), min(1.0, max(xs)), min(1.0, max(ys)))]]]
+                hits = [[[round(value, 5) for value in box_fraction(handle, Chars(textpage).turn, box)]]]
             else:
                 cut = hidden_chars(handle, textpage, observe(handle, textpage)) or {}
                 skip = {index for indexes in cut.values() for index in indexes}

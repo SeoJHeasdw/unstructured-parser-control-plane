@@ -109,7 +109,7 @@ WORD_HTML = """<html xmlns:o="urn:schemas-microsoft-com:office:office"><head>
 <p class=MsoListParagraph><![if !supportLists]><span style='mso-list:Ignore'>1.<span>&nbsp;</span></span><![endif]>목록 항목</p>
 <p hidden>속성 숨김 111</p><p style="display: none">스타일 숨김 222</p>
 <h2>설비 점검 &amp; 결과 ≤ 5 %</h2>
-<p>면적 25 m<sup>2</sup>, CO<sub>2</sub> 측정, 각주<sup>a</sup></p>
+<p>면적 25 m<sup>2</sup>, CO<sub>2</sub> 측정, 각주<sup>주1</sup></p>
 <table border=1><tr><td rowspan=2>보관</td><td>온도 -70℃</td></tr><tr><td>습도 ≤ 30%</td></tr><tr><td colspan=2>공통 조건 7</td></tr></table>
 <p><img src="http://example.invalid/flow.png" alt="공정 흐름도"> <a href="http://example.invalid/doc-7">관련 문서 7</a></p>
 <footer>꼬리 문구 9</footer>

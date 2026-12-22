@@ -8,7 +8,7 @@ import zipfile
 
 from app.adapters.base import ParserError
 from app.notices import notice
-from app.textnorm import is_degree, map_drawing_run, map_symbol_font_text, to_script
+from app.textnorm import is_degree, map_drawing_run, map_symbol_font_text, reads_attached, to_script
 
 NS = {
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
@@ -181,7 +181,7 @@ def rich_text(node: ET.Element, ns: str, symbol_font: dict | None = None, script
                 if scripts is not None:
                     scripts["converted"] += 1
                 text = converted
-            else:
+            elif not reads_attached(text, script):
                 flattened.append({"kind": script, "text": text, "context": "".join(t[-12:] for t in out[-12:])[-12:]})
         out.append(text)
     return "".join(out), flattened

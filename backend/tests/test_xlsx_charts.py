@@ -208,7 +208,7 @@ def test_a_chart_drawn_as_an_extra_table_does_not_hide_the_sheet_row_locations(t
     path = _workbook(tmp_path, ["17", "21"])
     settings = Settings(runtime_dir=tmp_path / "rt")
     parsed = DoclingAdapter(settings).parse(path, "XLSX")
-    assert sum(line.startswith("|--") for line in parsed.markdown.split("\n")) == 2  # 시트 표와 차트 그림의 데이터 표
+    assert sum(line.startswith("| ---") for line in parsed.markdown.split("\n")) == 2  # 시트 표와 차트 그림의 데이터 표
     assert {(loc.sheet, loc.row) for loc in parsed.locations if loc.row} == {("Meter", 1), ("Meter", 2), ("Meter", 3)}
     locations = [loc.model_dump() for loc in parsed.locations]
     result = verify(read_source(path, "XLSX", settings), parsed.markdown, locations, parsed.parser, "XLSX", parsed.evidence)

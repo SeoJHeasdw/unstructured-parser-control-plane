@@ -46,6 +46,7 @@ def timing_summary(calls: list[OcrCall], concurrency: int) -> dict[str, int]:
         "page_calls": sum(call.kind == "page" for call in calls),
         "picture_calls": sum(call.kind == "picture" for call in calls),
         "description_calls": sum(call.kind == "description" for call in calls),
+        "table_calls": sum(call.kind == "table" for call in calls),
         "request_ms": request_ms, "active_ms": active_ms,
         "median_ms": round(median(call.duration for call in calls) * 1000),
         "slowest_ms": round(slowest.duration * 1000), "slowest_page": slowest.page,

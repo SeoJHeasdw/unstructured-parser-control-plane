@@ -24,7 +24,7 @@ from app.format_readers.word_flow import cell_merge, read_flow, read_styles, row
 from app.notices import notice
 from app.parse_policy import chosen
 from app.textnorm import (LOW_CONTRAST, SYMBOL_PLACEHOLDER, contrast_ratio, is_symbol_font, map_symbol_font_text,
-                          map_word_text, parse_hex_color, special_counts, symbol_field, symbol_field_text, symbol_font_char, to_script)
+                          map_word_text, parse_hex_color, special_counts, symbol_field, symbol_field_text, symbol_font_char, reads_attached, to_script, without_page_number)
 
 if TYPE_CHECKING:
     from app.fidelity.pictures import PictureOcr
@@ -421,6 +421,8 @@ class _Docx:
             low_text = "".join(t for t, _, _ in collector["low"])
             color, ratio = collector["low"][0][1], min(r for _, _, r in collector["low"])
             self.inv.low_contrast.append({"text": low_text[:200], "color": color, "ratio": ratio, "location": st.get("loc", "")})
+        if st.get("section") and not st.get("section_kind"):
+            text = without_page_number(text)
         if st.get("section") and not st.get("textbox") and text.strip():
             self.inv.add_item({"kind": st.get("section_kind", "section_text"), "text": text, "location": st.get("loc", st["section"])})
         if st.get("out") is not None:
@@ -496,7 +498,7 @@ class _Docx:
             if converted is not None:
                 self.inv.scripts["converted"] += 1
                 text = converted
-            else:
+            elif not reads_attached(text, script):
                 self.inv.scripts["flattened"] += 1
                 before = "".join(t[-12:] for t in para["text"][-12:])[-12:] if para else ""
                 self.inv.example(self.inv.scripts, {"kind": script, "text": text, "context": before, "location": st.get("loc", "")})

@@ -10,7 +10,7 @@ export type LiveDoc = OcrCounts & { id: string; name: string; format: string; si
 export type ChunkSummary = { state: 'ready' | 'failed' | 'pending'; count: number; error?: string | null };
 /** reused: 앞서 같은 그림을 읽은 답을 다시 쓴 수(모델을 부르지 않음) */
 export type OcrTiming = { calls: 0; reused?: number } | {
-  calls: number; page_calls: number; picture_calls: number; description_calls: number; concurrency: number; peak: number;
+  calls: number; page_calls: number; picture_calls: number; description_calls: number; table_calls?: number; concurrency: number; peak: number;
   active_ms: number; request_ms: number; median_ms: number; slowest_ms: number; slowest_page: number;
   retries: number; timeouts: number; rate_limited: number; server_errors: number; thoughts: number; reused?: number;
 };

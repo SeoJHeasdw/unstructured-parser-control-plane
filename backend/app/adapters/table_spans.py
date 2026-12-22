@@ -4,6 +4,7 @@
 Markdown 표는 병합을 나타내지 못해 Docling은 병합 범위의 칸마다 같은 값을 쓴다. 가로 병합(B:C)이면 원본에 한 번 있는 값이
 옆 칸에 한 번 더 생겨 다른 값처럼 보이고 숫자는 두 번 세어진다. 세로 병합은 행마다 반복해 둔다(각 행이 어느 구간인지 남도록).
 """
+import re
 
 
 def _leading_full_width_rows(data) -> int:
@@ -17,9 +18,30 @@ def _leading_full_width_rows(data) -> int:
         rows = cell.end_row_offset_idx
 
 
-def leading_titles(document) -> list[list[str | None]]:
+_TITLES = 8          # 표 위 제목·안내로 볼 행 수
+_LETTER = re.compile(r"[^\W\d_]")
+
+
+def _lone_titles(data, start: int) -> list[str]:
+    """start 행부터 한 칸에만 글이 있는 행들의 글. 바로 아래가 머리글로 보이는 행(칸 대부분이 찼고 모두 글)일 때만 준다.
+    병합하지 않고 A1에만 적은 제목을 그대로 두면 제목이 표의 머리글이 되고 진짜 머리글은 데이터 행이 된다."""
+    grid = [[" ".join((cell.text or "").split()) for cell in row] for row in data.grid[start:start + _TITLES + 1]]
+    titles = []
+    for row in grid:
+        filled = [text for text in row if text]
+        if len(filled) != 1:
+            break
+        titles.append(filled[0])
+    if not titles or len(titles) >= len(grid) or start + len(titles) + 1 >= data.num_rows or data.num_cols < 3:
+        return []
+    head = [text for text in grid[len(titles)] if text]
+    used = sum(1 for column in range(data.num_cols) if any((row[column].text or "").strip() for row in data.grid[start + len(titles):]))
+    return titles if len(head) >= max(3, 0.6 * used) and all(_LETTER.search(text) for text in head) else []
+
+
+def leading_titles(document, sheets: bool = False) -> list[list[str | None]]:
     """Markdown에 나오는 표 순서대로, 표가 아니라 문단인 맨 위 행의 글: 전체 너비 병합 칸(여러 행에 걸치면 둘째 행부터 None)과 한 칸뿐인 표의 글.
-    그런 행이 없는 표는 빈 목록."""
+    sheets: 통합문서면 병합하지 않은 제목 행도 본다. 그런 행이 없는 표는 빈 목록."""
     from docling_core.types.doc.document import TableItem
 
     found = []
@@ -34,6 +56,8 @@ def leading_titles(document) -> list[list[str | None]]:
         for row in range(_leading_full_width_rows(data)):
             cell = next(c for c in data.table_cells if c.start_col_offset_idx == 0 and c.start_row_offset_idx <= row < c.end_row_offset_idx)
             found[-1].append(cell.text if cell.start_row_offset_idx == row else None)
+        if sheets:
+            found[-1] += _lone_titles(data, len(found[-1]))
     return found
 
 

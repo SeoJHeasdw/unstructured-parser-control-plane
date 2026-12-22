@@ -801,7 +801,7 @@ class DocumentService:
         """파서와 별개로 읽은 원본 글자(app/source_text.py). dialect: 그 실행에 기록된 인코딩·구분자."""
         doc, path = self.original(doc_id)
         key = (doc_id, (dialect or {}).get("encoding"), (dialect or {}).get("delimiter"), (dialect or {}).get("hidden"),
-               tuple(sorted(((dialect or {}).get("policies") or {}).items())))
+               tuple(sorted(((dialect or {}).get("policies") or {}).items())), json.dumps((dialect or {}).get("model_tables"), sort_keys=True))
         with self._cache_lock:
             cached = self._sources.get(key)
             if cached is not None:

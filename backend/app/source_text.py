@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import csv
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, time
 from html.parser import HTMLParser
 import io
@@ -36,6 +36,7 @@ from app.formats import IMAGE_FORMATS, MODERN, TEXT_FORMATS
 from app.legacy_office import modern_copy
 from app.parse_policy import chosen as policy_value
 from app.pptx_layers import chart_lines, covered_shapes, not_drawn
+from app.textnorm import MAIL_QUOTE, without_page_number
 from app.xlsx_layout import DEFAULT_HIDDEN_POLICY
 
 MAX_CHARS = 4_000_000      # 한 문서에서 읽는 원본 글자 상한(넘으면 truncated)
@@ -164,14 +165,16 @@ class _Budget:
 
 # ---------------------------------------------------------------- PDF
 
-def _pdf(path, budget: _Budget, policies: dict | None = None) -> SourceText:
-    policies = policies or {}
+def _pdf(path, budget: _Budget, policies: dict | None = None, modeled: dict | None = None) -> SourceText:
+    """modeled: 그 실행에서 모델이 줄과 칸을 나눈 표의 경계(쪽 → pdf_model_grid.as_dict). 파서와 같은 경계로 읽는다."""
+    policies, modeled = policies or {}, modeled or {}
     try:
         import pypdfium2 as pdfium
     except ImportError as exc:
         raise SourceUnavailable("PDF 글자 층을 읽을 구성 요소(pypdfium2)가 없습니다. setup을 --lite 없이 실행해 주세요.") from exc
     from app.pdf_forms import form_lines
     from app.pdf_layers import PDFIUM, big_pictures, blank_page, observe
+    from app.pdf_model_grid import from_dict
     from app.pdf_page import read_page
     units: list[SourceUnit] = []
     notes: list[str] = []
@@ -191,7 +194,8 @@ def _pdf(path, budget: _Budget, policies: dict | None = None) -> SourceText:
                     shown = read_page(page, textpage, layers, keep_covered=policies.get("pdf_covered") == "include",
                                       keep_outside=policies.get("pdf_cropped") == "include",
                                       tables=policies.get("pdf_tables", "cells") == "cells",
-                                      aligned=policies.get("pdf_aligned_tables", "cells") == "cells")  # 파서와 같은 기준
+                                      aligned=policies.get("pdf_aligned_tables", "cells") == "cells",  # 파서와 같은 기준
+                                      grids=[grid for item in modeled.get(str(index + 1)) or [] if (grid := from_dict(item))])
                     cut, text = shown.removed, _clean(shown.text)
                     big = len(big_pictures(page))
                     blank = not text.strip() and blank_page(page)
@@ -349,7 +353,8 @@ def _docx(path, budget: _Budget, policies: dict | None = None) -> SourceText:
         # 머리말은 쪽마다 같은 글이 여럿(첫 쪽·짝수 쪽) 있을 수 있다. 같은 글은 한 번만.
         unique: dict[str, SourceLine] = {}
         for line in sections.lines:
-            unique.setdefault(line.text, line)
+            if text := without_page_number(line.text):
+                unique.setdefault(text, replace(line, text=text))
         sections.lines = list(unique.values())
         if sections.lines:
             units.append(sections)
@@ -910,8 +915,9 @@ def _eml(path, budget: _Budget, preference: str = "auto") -> SourceText:
         if ctype == "text/plain":
             text = text_of(part)
             for number, line in enumerate(_clean(text).split("\n"), start=1):
-                if line.strip() and budget.take(line):
-                    body.lines.append(SourceLine(text=" ".join(line.split()), ref=f"본문 {address} {number}줄"))
+                line = " ".join(MAIL_QUOTE.sub("", line).split())
+                if line and budget.take(line):
+                    body.lines.append(SourceLine(text=line, ref=f"본문 {address} {number}줄"))
 
     walk(message, "1", referenced=_referenced(message))
     for address, html_body, plain_body in hidden_html:
@@ -1195,7 +1201,7 @@ def _msg(path, budget: _Budget, preference: str = "auto") -> SourceText:
             body.lines.extend(SourceLine(text=line.text, ref=f"본문 {address} {line.ref}", columns=line.columns) for line in _mail_html(item.html, budget))
         else:
             for number, line in enumerate(_clean(item.body).split("\n"), start=1):
-                add(body, " ".join(line.split()), f"본문 {address} {number}줄")
+                add(body, " ".join(MAIL_QUOTE.sub("", line).split()), f"본문 {address} {number}줄")
         if item.body.strip() and item.html.strip():
             _unshown_body(picked, item.body, item.html, address, alternative if picked == "plain" else plain_only, budget)
         if item.rtf_only:
@@ -1243,9 +1249,9 @@ def _unify(source: SourceText) -> None:
             for cell in line.cells or []:
                 cell["value"] = unify_forms(cell["value"])
                 cell["alts"] = list(dict.fromkeys(unify_forms(text) for text in cell.get("alts") or []))
-        for region in unit.regions:
-            if isinstance(region.get("text"), str):
-                region["text"] = unify_forms(region["text"])
+        for spot in [*unit.regions, *unit.layout]:
+            if isinstance(spot.get("text"), str):
+                spot["text"] = unify_forms(spot["text"])
     if source.records is not None:
         source.records = [[unify_forms(text) for text in record] for record in source.records]
 
@@ -1269,7 +1275,7 @@ def _read_source(path, fmt: str, settings, dialect: dict | None = None) -> Sourc
         return _legacy(path, fmt, settings, dialect)
     policies = (dialect or {}).get("policies") or {}  # 그 실행이 쓴 파싱 설정(app/parse_policy.py), 없으면 추천 기본값
     if fmt == "PDF":
-        return _pdf(path, budget, policies)
+        return _pdf(path, budget, policies, (dialect or {}).get("model_tables"))
     if fmt in ("DOCX", "DOCM", "PPTX", "PPTM", "XLSX", "XLSM"):
         try:
             if fmt in ("DOCX", "DOCM"):

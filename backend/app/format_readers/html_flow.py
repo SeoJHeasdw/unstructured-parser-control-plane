@@ -10,7 +10,7 @@ import html
 from html.parser import HTMLParser
 import re
 
-from app.textnorm import is_symbol_font, map_symbol_font_text, to_script
+from app.textnorm import is_symbol_font, map_symbol_font_text, reads_attached, to_script
 
 _VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
 _INLINE = frozenset("a abbr b big cite code em font i ins kbd label mark q s samp small span strong tt u var".split())
@@ -227,7 +227,7 @@ class _Flow(HTMLParser):
         text = "".join(closed.text)
         value = to_script(" ".join(text.split()) if text.strip() != text else text, closed.script)
         if value is None:
-            self.stats.scripts_kept += 1
+            self.stats.scripts_kept += not reads_attached(text, closed.script)
             return
         self.stats.scripts += 1
         end = self._tag_end(start)

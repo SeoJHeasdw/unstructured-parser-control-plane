@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 import zipfile
 
-from app.adapters.base import MARKDOWN_TEXT, ParsedDocument, ParserError, struck_notes
+from app.adapters.base import ParsedDocument, ParserError, struck_notes
 from app.config import Settings
 from app.docling_models import missing_files
 from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARNING, RENDER_PIXELS, REPEAT_WARNING, TRUNCATED_WARNING,
@@ -15,6 +15,7 @@ from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARN
 from app.models import ResultLocation
 from app.notices import notice
 from app.ocr_model import THINKING_ONLY
+from app.adapters.docling_markdown import to_markdown
 from app.adapters.docling_locations import markdown_locations, markdown_parts, sheet_blocks, sheet_of
 from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
 from app.adapters.table_spans import blank_column_spans, drop_hidden, leading_titles, mark_struck_cells, place_cell_texts, replace_cell_texts
@@ -452,9 +453,9 @@ class DoclingAdapter:
         inserts += table_gaps(markdown)
         if inserts:
             markdown, locations = insert_lines(markdown, locations, inserts)
-        markdown, locations, lifted = lift_title_rows(markdown, locations, leading_titles(document))
+        markdown, locations, lifted = lift_title_rows(markdown, locations, leading_titles(document, extension in WORKBOOKS))
         if lifted:
-            notes.append(notice("title-row", f"표 맨 위의 전체 너비 병합 행 {lifted}개(제목·안내 문구)를 표 위 문단으로 옮겼습니다(칸마다 반복하지 않음)."))
+            notes.append(notice("title-row", f"표 맨 위의 제목·안내 행 {lifted}개를 표 위 문단으로 옮겼습니다(표의 머리글로 섞이지 않게)."))
         return markdown, locations, notes
 
     def _workbook(self, path: Path, document, policy: str, screened: str = "include"):
@@ -615,7 +616,7 @@ class DoclingAdapter:
                 warnings += [removed_warning(number, {"covered": "; ".join(texts)}) for number, texts in sorted(dropped.items())]
                 if dropped:
                     evidence = {"kind": "pdf", "removed": {str(number): {"covered": "; ".join(texts)} for number, texts in dropped.items()}}
-            markdown = result.document.export_to_markdown(**MARKDOWN_TEXT)
+            markdown = to_markdown(result.document)
             # Image-only PDF exports may contain a placeholder comment but no text.
             visible_text = re.sub(r"<!--.*?-->|!\[[^\]]*\]\([^)]*\)", "", markdown, flags=re.DOTALL)
             if not visible_text.strip():

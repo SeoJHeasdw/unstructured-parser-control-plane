@@ -42,6 +42,7 @@ class Grid:
     regions: list[Region]
     owner: list[list[int]] = field(default_factory=list)  # [행][열] → regions 번호
     leaking: set[int] = field(default_factory=set)        # 바깥 테두리가 뚫린 칸(표라면 비어 있어야 한다)
+    reach: dict[int, tuple[float, float]] = field(default_factory=dict)  # 그려진 선이 없는 격자: 열마다 글이 놓인 폭(열 → 왼쪽, 오른쪽)
 
     @property
     def box(self) -> Box:
@@ -49,6 +50,11 @@ class Grid:
 
     def region_box(self, region: Region) -> Box:
         return (self.xs[region.column], self.ys[region.row], self.xs[region.column + region.columns], self.ys[region.row + region.rows])
+
+    def text_box(self, region: Region) -> Box:
+        """줄바꿈을 볼 때의 칸 상자. 선이 없으면 열 경계는 어림값이라 글이 놓인 폭을 쓴다."""
+        left, top, right, bottom = self.region_box(region)
+        return self.reach.get(region.column, (left, right))[0], top, self.reach.get(region.column + region.columns - 1, (left, right))[1], bottom
 
     def region_at(self, x: float, y: float) -> int | None:
         if not (self.xs[0] <= x <= self.xs[-1] and self.ys[0] <= y <= self.ys[-1]):

@@ -88,6 +88,8 @@ def source_dialect(fmt: str, evidence: dict | None) -> dict | None:
         policies["pdf_tables"] = "lines"  # 표를 칸으로 읽지 않은 실행(Docling 모델 경로 포함)은 원본도 줄 글자로 대조한다
     if policies:
         dialect["policies"] = policies
+    if fmt == "PDF" and evidence.get("model_tables"):
+        dialect["model_tables"] = evidence["model_tables"]
     return dialect or None
 
 

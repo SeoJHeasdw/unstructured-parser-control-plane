@@ -1,7 +1,7 @@
 """Map Docling's emitted Markdown rows to their original page or worksheet."""
 import re
 from bisect import bisect_right
-from app.adapters.base import MARKDOWN_TEXT
+from app.adapters.docling_markdown import markdown_pieces
 from app.models import ResultLocation
 
 _TABLE_SEPARATOR = re.compile(r"^\s*\|(?:\s*:?-+:?\s*\|)+\s*$")
@@ -9,13 +9,7 @@ _TABLE_SEPARATOR = re.compile(r"^\s*\|(?:\s*:?-+:?\s*\|)+\s*$")
 
 def markdown_parts(document, markdown: str):
     """Docling 직렬화 조각별 (시작 줄, 끝 줄, 조각 글, 문서 항목). 조각을 이어 붙인 글이 저장 결과와 다르면 None."""
-    from docling_core.transforms.serializer.markdown import MarkdownDocSerializer, MarkdownParams
-    from docling_core.types.doc.document import DEFAULT_CONTENT_LAYERS, DOCUMENT_TOKENS_EXPORT_LABELS
-
-    serializer = MarkdownDocSerializer(doc=document, params=MarkdownParams(
-        labels=DOCUMENT_TOKENS_EXPORT_LABELS, layers=DEFAULT_CONTENT_LAYERS, **MARKDOWN_TEXT,
-    ))
-    parts = [part for part in serializer.get_parts() if part.text]
+    parts = markdown_pieces(document)
     # Offsets are meaningful only when these serializer parts reproduce the stored text.
     if "\n\n".join(part.text for part in parts) != markdown:
         return None

@@ -202,7 +202,7 @@ def test_missing_footnotes_are_supplemented_with_their_number(tmp_path):
     path = tmp_path / "note.docx"
     path.write_bytes(_with_footnote("본문 각주 참조", "측정 기준은 SOP-QC-0040 Rev5를 따른다."))
     final, _, warnings, _ = assess(probe(path, "DOCX"), "본문 각주 참조", None)
-    assert "- [각주·미주 · 각주 1 문단 1] 측정 기준은 SOP-QC-0040 Rev5를 따른다." in final
+    assert "- [각주 1] 측정 기준은 SOP-QC-0040 Rev5를 따른다." in final
     assert "참조하지 않는 각주" not in final and any("보충 추출" in w for w in warnings)
     kept, _, _, _ = assess(probe(path, "DOCX"), "본문 각주 참조\n\n측정 기준은 SOP-QC-0040 Rev5를 따른다.", None)
     assert "보충 추출" not in kept  # 파서가 각주를 넣으면 보충하지 않는다

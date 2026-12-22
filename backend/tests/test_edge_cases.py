@@ -18,7 +18,7 @@ from app.format_gate import check
 from app.format_readers.signature import parse_signatures
 from app.lineage import parse_name
 from app.source_text import read_source
-from app.textnorm import contrast_ratio, display_name, map_symbol_font_text, name_key, symbol_font_char, to_script
+from app.textnorm import contrast_ratio, display_name, map_symbol_font_text, name_key, reads_attached, symbol_font_char, to_script
 from main import create_app
 from tests import edge_case_files as files
 from tests.synthetic_files import cfb
@@ -94,7 +94,9 @@ def test_symbol_font_scripts_and_contrast_helpers():
     assert map_symbol_font_text("Wingdings", "한글à")[0] == "한글→"  # 한글은 Office가 다른 글꼴로 그린다
     assert map_symbol_font_text("Calibri", "à") == ("à", 0, 0)
     assert to_script("2", "sup") == "²" and to_script("-3", "sup") == "⁻³" and to_script("2", "sub") == "₂"
-    assert to_script("a", "sup") is None  # 일부만 바꿀 수 있으면 바꾸지 않는다
+    assert to_script("주1", "sup") is None  # 일부만 바꿀 수 있으면 바꾸지 않는다
+    assert [to_script(text, "sup") for text in ("a", "a,b", "1,2", "TM", "nd", "o")] == ["ᵃ", "ᵃ,ᵇ", "¹,²", "™", None, None]
+    assert all(reads_attached(text, kind) for text, kind in (("nd", "sup"), ("®", "sup"), ("max", "sub"))) and not reads_attached("주1", "sup")
     assert contrast_ratio("F2F2F2") < 1.6 < contrast_ratio("BFBFBF")
     assert contrast_ratio("FFFFFF", "000000") == 21.0
 

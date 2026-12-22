@@ -320,7 +320,7 @@ class _Mail:
         elif filename or disposition == "attachment":
             attachments.append((filename or f"이름 없는 첨부 {address}", ctype, _size(part), address))
         elif ctype == "text/plain":
-            text = clean(_content(part)) if shown else ""
+            text = clean(_content(part), quoted=True) if shown else ""
             if text.strip():
                 bodies.append(text)
         elif ctype == "text/html":

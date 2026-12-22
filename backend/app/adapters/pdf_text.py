@@ -12,6 +12,7 @@ from app.adapters.pdf_columns import numbered_columns
 from app.adapters.docling import PICTURE_LABEL, _pdf_pages, ocr_pages, ocr_pictures
 from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING, ModelOcr,
                               description_block, description_mode, wants_description)
+from app.adapters.pdf_tables import Unsure, ask, unsure
 from app.adapters.text import escape_cell
 from app.config import Settings
 from app.format_readers.shape_links import LINKS_LABEL
@@ -19,6 +20,7 @@ from app.models import ResultLocation
 from app.notices import notice
 from app.ocr_model import THINKING_ONLY
 from app.parse_policy import chosen
+from app.textnorm import MAIL_QUOTE
 
 PARSER = "pdf-text"
 FALLBACK_WARNING = notice("text-only", "PDF 레이아웃·표 모델 없이 글자 층만 읽었습니다(pdf-text). 표는 괘선과 글자가 놓인 자리로 칸을 나누고, "
@@ -30,9 +32,10 @@ _MARK = re.compile(r"^(\s*)([#>|])")  # 줄 머리의 Markdown 기호는 글자�
 HIDDEN_LAYER_WARNING = "그림 위의 보이지 않는 글자 층에서 읽은 PDF 쪽: "
 
 
-def clean(text: str) -> str:
+def clean(text: str, *, quoted: bool = False) -> str:
+    """quoted: 메일 본문. 줄 머리의 >는 인용한 글이라 Markdown 인용으로 그대로 둔다."""
     text = _CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
-    lines = [_MARK.sub(r"\1\\\2", line.rstrip()) for line in text.split("\n")]
+    lines = [line if quoted and MAIL_QUOTE.match(line) else _MARK.sub(r"\1\\\2", line) for line in map(str.rstrip, text.split("\n"))]
     out: list[str] = []
     for line in lines:
         if not line.strip() and (not out or not out[-1].strip()):
@@ -69,18 +72,32 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     from app.pdf_forms import form_lines
     from app.pdf_layers import big_pictures, blank_page, observe, removed_warning
     from app.pdf_links import page_links
-    from app.pdf_page import Table, continued_columns, read_page
+    from app.pdf_model_grid import as_dict
+    from app.pdf_page import PageText, Table, continued_columns, read_page
     pages: dict[int, str] = {}
     blank: set[int] = set()  # 그려진 것이 없는 쪽: 놓친 글이 아니라 OCR에도 보내지 않는다
     reordered: list[int] = []
     linked: dict[int, str] = {}  # 쪽 → 상자와 화살표로 그린 도식의 연결
     tables: dict[int, list[Table]] = {}  # 쪽 → 칸으로 읽은 표
     read_tables = chosen(options, "pdf_tables") == "cells"
+    aligned = chosen(options, "pdf_aligned_tables") == "cells"
+    asked: dict[int, list[Unsure]] = {}  # 쪽 → 글자가 놓인 자리로 칸을 정하지 못해 모델에 물을 표
     removed: dict[int, dict] = {}  # 쪽 → 화면에 보이지 않아 뺀 글자(CropBox 밖·가린 글자)
     pictures: dict[int, list[tuple[float, float, float, float]]] = {}  # 쪽 → 큰 그림 상자(왼쪽 위 기준, PDF 포인트)
     hidden: dict[int, list[dict]] = {}  # 쪽 → 그림 위의 보이지 않는 글자 묶음(화면 값으로 확인되지 않은 글자)
     bounds: dict[int, list[tuple[float, float, float, float]]] = {}  # 쪽 → 큰 그림의 PDF 좌표(왼쪽, 아래, 오른쪽, 위)
     picture_ocr: dict[int, list[dict]] = {}  # 쪽 → 그림마다 OCR 결과와 그 그림 상자(같은 그림의 숨은 층과 대조)
+
+    def read_shown(page, textpage, layers, grids=None) -> tuple[PageText, bool]:
+        columns = None if layers.regions else numbered_columns(page, textpage)
+        shown = read_page(page, textpage, layers, keep_covered=chosen(options, "pdf_covered") == "include",
+                          keep_outside=chosen(options, "pdf_cropped") == "include", tables=read_tables,
+                          aligned=aligned, strikes=True, columns=columns, grids=grids)
+        return shown, bool(columns and not shown.tables)
+
+    def written(shown: PageText) -> str:
+        return "\n\n".join(part for block in shown.blocks if (part := clean(block) if isinstance(block, str) else _table(block.rows)))
+
     try:
         with pdfium.PdfDocument(path) as pdf:
             for index in range(count):
@@ -88,14 +105,12 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                 textpage = page.get_textpage()
                 try:
                     layers = observe(page, textpage)
-                    columns = None if layers.regions else numbered_columns(page, textpage)
-                    shown = read_page(page, textpage, layers, keep_covered=chosen(options, "pdf_covered") == "include",
-                                      keep_outside=chosen(options, "pdf_cropped") == "include", tables=read_tables,
-                                      aligned=chosen(options, "pdf_aligned_tables") == "cells", strikes=True, columns=columns)
-                    if columns and not shown.tables:
+                    shown, moved = read_shown(page, textpage, layers)
+                    if moved:
                         reordered.append(index + 1)
-                    pages[index + 1] = "\n\n".join(part for block in shown.blocks
-                                                   if (part := clean(block) if isinstance(block, str) else _table(block.rows)))
+                    pages[index + 1] = written(shown)
+                    if ocr.configured and aligned and shown.doubts and not garbled(pages[index + 1]) and (found := unsure(page, shown)):
+                        asked[index + 1] = found
                     if not pages[index + 1].strip() and blank_page(page):
                         blank.add(index + 1)
                     if found := page_links(shown):
@@ -115,6 +130,19 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                 finally:
                     textpage.close()
                     page.close()
+        modeled = {}  # 쪽 → 모델이 나눈 줄과 칸을 따른 표의 경계
+        if grids := ask(ocr, path, asked) if asked else {}:
+            with pdfium.PdfDocument(path) as pdf:
+                for number in sorted(grids):
+                    page = pdf[number - 1]
+                    textpage = page.get_textpage()
+                    try:
+                        shown, _ = read_shown(page, textpage, observe(page, textpage), grids[number])
+                    finally:
+                        textpage.close()
+                        page.close()
+                    if used := [grid for grid in grids[number] if any(table.box == grid.box for table in shown.tables)]:
+                        modeled[number], pages[number], tables[number] = used, written(shown), shown.tables
     except pdfium.PdfiumError as exc:
         raise ParserError("PDF의 글자 층을 읽을 수 없습니다.", code="format_unrecognized") from exc
     forms = form_lines(path)
@@ -184,6 +212,9 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
             warnings.append(notice("table-split", f"PDF {number}쪽 첫 표는 {number - 1}쪽 표에서 이어지는 표로 보이고, 첫 행의 "
                                    + ", ".join(f"'{name}'" if name else f"{at + 1}번째" for at, name in columns)
                                    + " 칸이 비어 있습니다. 앞 쪽에서 병합한 칸이 이어진 것일 수 있으니 원본에서 확인하세요."))
+    if modeled:
+        warnings.append(notice("table-model", "글자가 놓인 자리로 칸을 정할 수 없어 OCR 모델이 줄과 칸을 나눈 표가 있는 PDF 쪽: " + ", ".join(map(str, sorted(modeled)))
+                               + f" (표 {sum(map(len, modeled.values()))}개, {ocr.name}). 글자는 PDF에 저장된 것이고, 모델이 읽은 글과 칸마다 맞는 표만 따랐습니다."))
     if reordered:
         warnings.append(notice("other", "문단 번호와 글자 위치를 따라 왼쪽 단부터 읽은 PDF 쪽: " + ", ".join(map(str, reordered))))
     warnings += struck_notes("\n".join(text for number, text in pages.items() if number not in read))
@@ -225,6 +256,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                 "hidden_regions": {str(page): regions for page, regions in hidden.items()},
                 "picture_ocr": {str(page): items for page, items in picture_ocr.items()}, "garbled_read": garbled_read,
                 **({"tables": {str(page): len(found) for page, found in tables.items()}} if read_tables else {}),
+                **({"model_tables": {str(page): [as_dict(grid) for grid in found] for page, found in modeled.items()}} if modeled else {}),
                 "image_description": description_mode(settings, options), **ocr.timing_evidence()}
     return ParsedDocument(markdown="\n".join(lines), parser=PARSER, parser_version=f"pypdfium2 {version}",
                           ocr_enabled=ocr.configured, locations=locations, warnings=warnings, evidence=evidence)

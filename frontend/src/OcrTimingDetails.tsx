@@ -7,11 +7,11 @@ export function OcrTimingDetails({ timing, total }: { timing?: OcrTiming | null;
     ? `쪽·그림 ${timing.reused}장은 같은 그림을 전에 읽은 결과를 다시 썼습니다.`
     : '이 실행에서 모델에 보낸 쪽이나 그림이 없습니다.'}</p>;
   const t = timing;
-  const counts = ocrMetrics({ocr_calls:t.page_calls + t.picture_calls, ocr_descriptions:t.description_calls, ocr_retries:t.retries});
+  const counts = ocrMetrics({ocr_calls:t.page_calls + t.picture_calls + (t.table_calls ?? 0), ocr_descriptions:t.description_calls, ocr_retries:t.retries});
   return <details className="ocr-timing">
     <summary>OCR 처리 시간{total != null && ` · 파싱 ${duration(total)}`} · {counts} · 요청 중 {duration(t.request_ms)}</summary>
     <dl>
-      <div><dt>모델 호출 {t.calls}회</dt><dd>쪽 {t.page_calls}회 · 그림 {t.picture_calls}회 · 설명 {t.description_calls}회</dd></div>
+      <div><dt>모델 호출 {t.calls}회</dt><dd>쪽 {t.page_calls}회 · 그림 {t.picture_calls}회 · 설명 {t.description_calls}회{!!t.table_calls && ` · 표 칸 나누기 ${t.table_calls}회`}</dd></div>
       {!!t.reused && <div><dt>다시 쓴 결과 {t.reused}장</dt><dd>같은 그림을 전에 읽은 결과라 모델을 부르지 않음</dd></div>}
       <div><dt>총 요청 {t.calls + t.retries}회</dt><dd>재시도 {t.retries}회 포함</dd></div>
       <div><dt>동시 요청</dt><dd>최대 {t.peak}건 · 설정 {t.concurrency}건</dd></div>

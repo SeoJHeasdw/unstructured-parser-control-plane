@@ -48,7 +48,7 @@ class _Mail:
                 ((message.sender, "보낸 사람"), (message.to, "받는 사람"), (message.cc, "참조"), (message.date, "날짜")) if value.strip()]
         if rows:
             self.lines += ["| 항목 | 값 |", "|---|---|"] + ["| " + label + " | " + _cell(value) + " |" for label, value in rows] + [""]
-        body = (html_text(message.html) if choose_body(message.body, message.html, self.preference) == "html" else clean(message.body)).strip()
+        body = (html_text(message.html) if choose_body(message.body, message.html, self.preference) == "html" else clean(message.body, quoted=True)).strip()
         if body:
             self.bodies += 1
             self.lines += [body, ""]

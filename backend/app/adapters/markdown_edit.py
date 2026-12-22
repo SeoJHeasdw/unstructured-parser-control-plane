@@ -100,7 +100,8 @@ def lift_title_rows(markdown: str, locations: list[ResultLocation], titles: list
         tables += 1
 
         def title(index: int, line: str) -> str | None:
-            text = _title_row(line)
+            filled = [cell for cell in _cells(line) if cell]
+            text = _title_row(line) if len(filled) != 1 else filled[0].replace("\\|", "|")
             return text if text is not None and index < len(expected) and " ".join(text.split()) == expected[index] else None
 
         found = []  # (원래 줄 번호, 글자)

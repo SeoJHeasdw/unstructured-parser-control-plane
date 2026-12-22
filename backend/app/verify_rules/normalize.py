@@ -8,7 +8,7 @@ import html
 import re
 import unicodedata
 
-from app.textnorm import LIST_NUMERAL, is_special
+from app.textnorm import LIST_NUMERAL, SUPERSCRIPT_LETTERS, is_special
 
 _HTML_COMMENT = re.compile(r"<!--.*?-->")
 _BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
@@ -20,7 +20,7 @@ LIST_MARKER = re.compile(r"^\s*(?:[-*+]\s+)?(?P<marker>(?:[^\w\s()]{1,2}\s?)?\(?
                          r"|(?:" + LIST_NUMERAL + r")(?:\.(?:" + LIST_NUMERAL + r"))*[.)．、]|[①-⑳㉑-㉟㊱-㊿⑴-⒇⒈-⒛㉠-㉻㈀-㈜])\)?)\s")
 HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
 SHEET_HEADING = re.compile(r"^## 시트: (.+)$")  # Docling 어댑터가 시트 내용 앞에 넣는 제목
-_QUOTE = re.compile(r"^\s*>\s?")
+_QUOTE = re.compile(r"^\s*(?:>\s?)+")
 _LINK = re.compile(r"!?\[([^\]]*)\]\([^)\s]*\)")
 _ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 _EMPHASIS = re.compile(r"\*\*|__|~~")
@@ -35,7 +35,8 @@ FOLD = str.maketrans({
     "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-", "\u2015": "-", "\u2212": "-", "\ufe63": "-", "\uff0d": "-",
     "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2026": "...",
     "\u30fb": "·", "\u2219": "·", "\u22c5": "·", "\uff5e": "~", "\u00a0": " ", "\u3000": " ", "\u2007": " ", "\u202f": " ",
-    "\ufb01": "fi", "\ufb02": "fl", "\u00b5": "\u03bc",
+    "\ufb01": "fi", "\ufb02": "fl", "\u00b5": "\u03bc", "™": "TM", "℠": "SM",
+    **{raised: plain for plain, raised in SUPERSCRIPT_LETTERS.items()},
 })
 IMAGE_MARK = "<!-- image -->"  # Docling이 그림 자리에 남기는 표시
 # 콘솔이 결과에 넣는 이름표(원본 글이 아니다): 결과에만 있는 글 검사에서 원본으로 설명된 것으로 본다.

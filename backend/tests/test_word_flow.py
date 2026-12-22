@@ -158,7 +158,7 @@ def test_automatic_numbers_in_table_cells_are_kept(parse):
     body = grid(3, row("No.", "구분", "내용"), row(files.cell(empty), files.cell(styled), files.cell(files.list_para(3, "점"))),
                 row(files.cell(empty), files.cell(styled), files.cell(para(run("절차")) + files.list_para(1, "계량") + files.list_para(1, "교반"))))
     rows, _, spots, _ = parse(body, numbering=numbering, styles=styles)
-    assert rows[1:] == [["1.", "가)", "점"], ["2.", "나)", "절차  3. 계량 4. 교반"]] and spots == []
+    assert rows[1:] == [["1.", "가)", "점"], ["2.", "나)", "절차 3. 계량 4. 교반"]] and spots == []
 
 
 def test_scripts_made_by_styles_position_and_dashes_are_not_flattened(parse):

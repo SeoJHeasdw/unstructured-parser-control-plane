@@ -322,7 +322,7 @@ def test_rule_key_covers_every_module_the_source_text_and_comparison_call():
     import ast
     from pathlib import Path
     exempt = {"adapters/base.py", "config.py", "models.py", "notices.py",  # 오류·결과·경고 코드 타입, 설정
-              "adapters/pdf_text.py", "adapters/docling.py", "adapters/ocr.py", "ocr_model.py", "fidelity/pictures.py",  # 파서·OCR 호출
+              "adapters/pdf_text.py", "adapters/docling.py", "adapters/docling_markdown.py", "adapters/ocr.py", "ocr_model.py", "fidelity/pictures.py",  # 파서·OCR 호출
               "format_readers/metafile.py",  # 파서 쪽 그림 읽기(원본 글자는 그림을 읽지 않는다)
               "structure.py", "vba.py"}  # 형식 판별 보조(대조는 저장된 형식으로 읽는다)
     root = Path(qc.__file__).parent

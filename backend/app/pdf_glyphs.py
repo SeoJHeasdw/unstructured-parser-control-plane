@@ -51,7 +51,26 @@ def _direction(a: float, b: float) -> int:
     return -1
 
 
-_TURNS = (lambda x, y: (x, -y), lambda x, y: (y, x), lambda x, y: (-x, y), lambda x, y: (-y, -x))
+TURNS = (lambda x, y: (x, -y), lambda x, y: (y, x), lambda x, y: (-x, y), lambda x, y: (-y, -x))
+
+
+_GRID = 100_000             # FPDF_PageToDevice는 정수 좌표를 주므로 이 크기의 가상 화면에서 비율을 얻는다
+
+
+def to_fraction(page, x: float, y: float) -> tuple[float, float]:
+    import ctypes
+    import pypdfium2.raw as raw
+    dx, dy = ctypes.c_int(), ctypes.c_int()
+    raw.FPDF_PageToDevice(page.raw, 0, 0, _GRID, _GRID, 0, x, y, ctypes.byref(dx), ctypes.byref(dy))
+    return dx.value / _GRID, dy.value / _GRID
+
+
+def box_fraction(page, turn, box: tuple[float, float, float, float]) -> list[float]:
+    """글이 놓인 방향의 쪽 좌표 상자(왼쪽, 위, 오른쪽, 아래)를 쪽 그림에 대한 비율로."""
+    (a, b), (c, d) = turn(1, 0), turn(0, 1)     # 직각으로만 돌리므로 전치가 역변환이다
+    corners = [to_fraction(page, a * u + b * v, c * u + d * v) for u, v in ((box[0], box[1]), (box[2], box[3]))]
+    xs, ys = zip(*corners)
+    return [max(0.0, min(xs)), max(0.0, min(ys)), min(1.0, max(xs)), min(1.0, max(ys))]
 
 
 class Chars:
@@ -94,7 +113,7 @@ class Chars:
                 votes[facts[3]] += 1
             found.append((index, char, (facts, rect.left, rect.bottom, rect.right, rect.top)))
         self.direction = votes.index(max(votes))
-        self.turn = turn = _TURNS[self.direction]
+        self.turn = turn = TURNS[self.direction]
         self.lines: list[list[tuple[int, str, Glyph | None]]] = [[]]
         for index, char, placed in found:
             if placed is None:
@@ -228,21 +247,34 @@ def visual_lines(glyphs: list[Glyph]) -> list[list[Glyph]]:
     return [stacked(sorted(line, key=lambda g: (g.left, g.index))) for line in lines]
 
 
-def _spacing(a: Glyph, b: Glyph) -> bool:
+def _spacing(a: Glyph, b: Glyph, most: float = 0.32) -> bool:
     """한글과 영문·숫자가 만나는 자리의 좁은 틈(글자 크기의 1/4쯤)인지."""
     mixed = _HANGUL.match(a.text) and _LATIN.match(b.text) or _LATIN.match(a.text) and _HANGUL.match(b.text)
-    return bool(mixed) and -0.1 <= (b.left - a.right) / max(a.size, b.size, 1e-6) <= 0.32
+    return bool(mixed) and -0.1 <= (b.left - a.right) / max(a.size, b.size, 1e-6) <= most
+
+
+def _stray(line: list) -> list[int]:
+    out, before = [], None
+    for index, char, glyph in line:
+        if glyph is None:
+            continue
+        if not char.isspace():
+            before = glyph
+        elif before is not None and not -0.5 <= (glyph.left - before.right) / max(glyph.size, 1e-6) <= 3.0:
+            out.append(index)
+    return out
 
 
 class Writer:
     """놓인 글자를 글로 적는다. spaced: PDFium이 낱말 사이에 공백을 만들어 넣은 자리 {뒤 글자 번호: 앞 글자 번호}.
-    ending: 줄 끝에 저장된 공백 글자의 번호."""
+    ending: 줄 끝에 저장된 공백 글자의 번호. stray: 앞 글자 옆이 아니라 줄의 다른 곳에 놓인 공백(한글과 공백의 글꼴이 다르면 공백만 뒤에 모아 저장된다)."""
 
     def __init__(self, symbols: dict[int, str], lines: list):
         self.symbols = symbols
         self.spaced: dict[int, int] = {}
         self.tight: set[int] = set()  # 한글과 영문·숫자 사이를 조판이 살짝 띄운 자리의 뒤 글자(공백이 아니다: 2027년)
         self.ending: set[int] = set()
+        self.stray = {index for line in lines for index in _stray(line)}
         stores_spaces = any(glyph is not None and char == " " for line in lines for _, char, glyph in line)
         for line in lines:
             before, gap = None, False
@@ -251,17 +283,28 @@ class Writer:
                     gap = gap or char.isspace()
                     continue
                 if gap and before is not None:
-                    if stores_spaces and _spacing(before, glyph):
+                    if stores_spaces and _spacing(before, glyph, 0.28 if self.stray else 0.32):
                         self.tight.add(index)
                     else:
                         self.spaced[index] = before.index
                 before, gap = glyph, False
-            if len(line) > 1 and line[-1][2] is not None and line[-1][1].isspace():
+            for index, _, glyph in line:
+                if index in self.stray and glyph.right - glyph.left > 0.05 * glyph.size:
+                    self._place(glyph, [other for _, char, other in line if other is not None and not char.isspace()])
+            if len(line) > 1 and line[-1][2] is not None and line[-1][1].isspace() and line[-1][0] not in self.stray:
                 self.ending.add(line[-1][0])
         widths = sorted((glyph.right - glyph.left) / glyph.size for line in lines for _, char, glyph in line
                         if glyph is not None and char == " " and glyph.right - glyph.left > 0.05 * glyph.size)
         self.space = widths[len(widths) // 2] if widths else 0.35  # 공백 폭(글자 크기에 견준 비율)
         self.by_word = False  # 낱말 단위로 줄을 바꾸는 문서인지(wrapping)
+
+    def _place(self, space: Glyph, solid: list[Glyph]) -> None:
+        """따로 모아 저장된 공백을 실제로 놓인 두 글자 사이의 공백으로 적는다."""
+        after = min((glyph for glyph in solid if abs(glyph.left - space.right) <= 0.2 * space.size), key=lambda glyph: abs(glyph.left - space.right), default=None)
+        before = min((glyph for glyph in solid if abs(glyph.right - space.left) <= 0.2 * space.size), key=lambda glyph: abs(glyph.right - space.left), default=None)
+        if after is not None and before is not None:
+            self.spaced[after.index] = before.index
+            self.tight.discard(after.index)
 
     def line(self, line: list[Glyph]) -> str:
         shown = scripts(line)

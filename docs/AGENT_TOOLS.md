@@ -206,6 +206,7 @@ flowchart LR
 | `empty-pg` | 글자·표가 없는 PDF 쪽(`doc`에서 쪽 번호) | Docling·pdf-text 어댑터 |
 | `pic-skip` | PDF 쪽의 큰 그림 속 글자를 OCR 모델 미연결로 읽지 않음 | pdf-text 어댑터 |
 | `text-only` | PDF 모델 없이 글자 층으로 읽음(표는 괘선과 글자 자리로 나누고 정하지 못한 표는 `table_layout`, 여러 단 순서 섞임 가능) | `adapters/pdf_text.FALLBACK_WARNING` |
+| `table-model` | 글자가 놓인 자리로 칸을 정할 수 없던 PDF 표의 줄과 칸을 OCR 모델이 나눔(글자는 PDF에 저장된 것) | pdf-text 어댑터 |
 | `table-split` | PDF 표의 병합 칸이 쪽을 넘어가 다음 쪽 첫 행들의 그 열이 비어 있음 | pdf-text 어댑터 |
 | `legacy-loss` | 구형 Office 파일(DOC·XLS·PPT·RTF)에서 옮기지 못한 그림·개체나 손상된 부분 | `legacy_office.modern_copy` |
 | `legacy-content` | 확장자와 다른 내용(이름만 `.xls`·`.doc`인 HTML·RTF·새 형식 등)을 실제 내용에 맞춰 읽음 | `legacy_office.modern_copy` |
@@ -215,7 +216,7 @@ flowchart LR
 | `notes-added` | PPTX 발표자 메모를 슬라이드 끝에 덧붙임 | Docling 어댑터(PPTX) |
 | `notes-dropped` | PPTX 발표자 메모를 파싱 설정(발표자 메모: 빼기)에 따라 넣지 않음(2026-12-10 전 실행은 `notes-added`로 표시됨) | Docling 어댑터(PPTX) |
 | `notes-unread` | PPTX 발표자 메모를 읽지 못함. 원본에서 확인(2026-12-10 전 실행은 `notes-added`로 표시됨) | Docling 어댑터(PPTX) |
-| `title-row` | XLSX 표 맨 위 병합 제목 행을 표 위 문단으로 옮김 | Docling 어댑터(XLSX) |
+| `title-row` | XLSX 표 맨 위의 제목·안내 행을 표 위 문단으로 옮김 | Docling 어댑터(XLSX) |
 | `ocr-fallback` | (이전 기록) OCR 포함 변환 실패 → 텍스트 층으로 재처리 | 2026-11-24 이전 Docling 어댑터 |
 | `ocr-empty` | 이미지에서 글자를 못 찾은 프레임 | OCR 어댑터 |
 | `ocr-low` | (이전 기록) EasyOCR 신뢰도 낮은 영역. 모델 OCR에는 믿을 만한 신뢰도가 없어 더 나오지 않음 | 2026-11-24 이전 OCR 어댑터 |

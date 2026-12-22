@@ -14,7 +14,8 @@ import os
 from pathlib import Path
 import re
 
-from app.adapters.base import MARKDOWN_TEXT, ParsedDocument, ParserError
+from app.adapters.base import ParsedDocument, ParserError
+from app.adapters.docling_markdown import to_markdown
 from app.adapters.table_spans import blank_column_spans
 from app.config import Settings
 from app.format_readers.html_flow import open_markup
@@ -160,7 +161,7 @@ def parse_html(path: Path, extension: str, settings: Settings, options: dict | N
             for cell in table.data.table_cells:
                 if cell.start_row_offset_idx > 0:
                     cell.column_header = False
-        markdown = result.document.export_to_markdown(included_content_layers={ContentLayer.BODY, ContentLayer.FURNITURE}, **MARKDOWN_TEXT)
+        markdown = to_markdown(result.document, {ContentLayer.BODY, ContentLayer.FURNITURE})
     except ParserError:
         raise
     except Exception as exc:
@@ -178,7 +179,7 @@ def parse_html(path: Path, extension: str, settings: Settings, options: dict | N
     if folded:
         warnings.append(notice("other", f"닫힌 상세 영역(<details>) {folded}곳의 본문은 파싱 설정(접힌 상세 영역: 빼기)에 따라 넣지 않았습니다(요약 줄만)."))
     if shown.scripts_kept:
-        warnings.append(notice("sub-bad", f"유니코드로 바꿀 수 없는 위·아래첨자 {shown.scripts_kept}건은 앞 글자에 붙어 나왔습니다(예: 각주 a → 문장a)."))
+        warnings.append(notice("sub-bad", f"유니코드로 바꿀 수 없는 위·아래첨자 {shown.scripts_kept}건은 앞 글자에 붙어 나왔습니다(예: 주1 → 문장주1)."))
     if evidence.get("encoding_basis") == "guess":
         warnings.append(notice("enc-guess", GUESS_WARNING.format(codec=evidence["encoding"].upper())))
     if evidence.get("declared_encoding"):
