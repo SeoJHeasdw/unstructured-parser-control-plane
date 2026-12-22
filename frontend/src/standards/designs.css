@@ -1,16 +1,14 @@
 /* ---------- 작업표 화면 공통 ---------- */
 .design-page { min-width:0; gap:12px; color:var(--ink-2); font-size:var(--fs-sm); }
-.design-page .design-top { gap:14px; margin:0; }
-.design-top > span:not(.std-spacer) { color:var(--ink-3); font-variant-numeric:tabular-nums; }
-.design-top a { text-decoration:none; }
-.design-top select { max-width:100%; }
 .design-sheet { min-width:0; border-radius:var(--r-3); overflow:hidden; }
 .design-filters,.design-actions,.design-info,.design-footer { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:12px 14px; }
 .design-filters { padding-bottom:10px; }
-.design-filters .search-box { flex:1 1 215px; max-width:360px; }
+.design-filters .search-box { flex:1 1 200px; max-width:420px; }
 .design-filters select { max-width:180px; }
 .design-filters .design-system { min-width:200px; }
-.design-state-help { align-self:center; }
+.design-tools { display:flex; align-items:center; gap:2px; }
+.design-tools .button-quiet { padding-inline:9px; text-decoration:none; }
+.design-tools .button-secondary { margin-left:6px; }
 .design-empty { min-height:var(--control-height); padding:0 11px; border:1px solid var(--rule-strong); border-radius:var(--r-1); background:var(--surface); font-weight:500; cursor:pointer; }
 .design-empty:hover { border-color:var(--ink-4); }
 .design-empty b { margin-left:2px; color:var(--ink-3); font-weight:500; font-variant-numeric:tabular-nums; }
@@ -30,7 +28,16 @@
 .design-footer .button-secondary { min-height:var(--compact-height); }
 
 /* ---------- 원천 매핑·승인 관리의 넓은 표 ---------- */
-.design-scroll { max-height:clamp(320px,calc(100dvh - 352px),900px); overflow:auto; border-block:1px solid var(--rule); }
+.design-scroll { container-type:inline-size; max-height:clamp(320px,calc(100dvh - 352px),900px); overflow:auto; border-block:1px solid var(--rule); }
+/* 표가 남은 높이를 채우고 표 안에서만 스크롤한다. */
+@media (min-width:801px) and (min-height:640px) {
+  .shell-content:has(> div:not([hidden]) > .design-page > .design-sheet > .design-scroll) { display:flex; flex-direction:column; height:calc(100dvh - var(--shell-header-height)); padding-bottom:var(--shell-gutter); }
+  .shell-content > div:not([hidden]):has(> .design-page > .design-sheet > .design-scroll) { flex:1; min-height:0; }
+  .design-page:has(> .design-sheet > .design-scroll) { display:flex; flex-direction:column; height:100%; }
+  .design-sheet:has(> .design-scroll) { display:flex; flex:0 1 auto; flex-direction:column; min-height:0; }
+  .design-sheet > .design-scroll { flex:0 1 auto; min-height:200px; max-height:none; }
+  .design-sheet > :not(.design-scroll) { flex:none; }
+}
 .mapping-grid:is(.design-grid,.review-table) {
   width:max-content; min-width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0;
   background:var(--surface); color:var(--ink-2); line-height:1.4; font-size:var(--type-control); font-variant-numeric:tabular-nums;
@@ -56,6 +63,8 @@
     &:is(td):nth-child(2),&:is(td):nth-child(3) { position:static; }
   }
 }
+/* 원천 컬럼부터 도메인까지 화면 폭에 맞춘다. 902px은 용어 설명을 뺀 일곱 열의 합이다. */
+.design-grid.mapping-grid > :is(thead,tbody) > tr > :is(th,td):not([colspan]):nth-child(6) { --fit:clamp(290px,calc(100cqw - 902px),880px); width:var(--fit); min-width:var(--fit); max-width:var(--fit); }
 .mapping-grid > tbody > tr:hover > td:not([colspan]) { background:var(--surface-2); }
 .mapping-grid > tbody > tr:is(.marked,.is-selected,.is-expanded) > td:not([colspan]) { background:var(--accent-soft); }
 .mapping-grid > tbody > tr > td:has(> .cell-editor):not([colspan]) { z-index:6; padding:0; overflow:visible; }
@@ -116,6 +125,13 @@
 
 /* ---------- 후보 비교 표 ---------- */
 .term-register { --work-height:max(460px,calc(100dvh - 226px)); }
+/* 도우미와 표가 남은 높이를 채워 바깥 스크롤을 만들지 않는다. */
+@media (min-width:1001px) and (min-height:640px) {
+  .shell-content:has(> div:not([hidden]) > .std-page > .registration-layout) { display:flex; flex-direction:column; height:calc(100dvh - var(--shell-header-height)); padding-bottom:var(--shell-gutter); }
+  .shell-content > div:not([hidden]):has(> .std-page > .registration-layout) { flex:1; min-height:0; }
+  .std-page:has(> .registration-layout) { display:flex; flex-direction:column; height:100%; }
+  .std-page > .registration-layout { --work-height:100%; flex:1; grid-template-rows:minmax(0,1fr); min-height:380px; }
+}
 .term-sheet { display:flex; flex-direction:column; min-width:0; height:var(--work-height); border:1px solid var(--rule); border-radius:var(--r-3); background:var(--surface); overflow:hidden; }
 .term-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px 10px; padding:9px 12px; color:var(--ink-2); font-size:var(--fs-sm); }
 .term-toolbar .plain-icon { min-width:32px; min-height:32px; }

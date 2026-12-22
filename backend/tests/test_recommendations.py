@@ -210,3 +210,23 @@ def test_only_selected_passages_count_and_index_changes_require_new_preview(scop
         assert preview["with_evidence"] == hits == 245
         db.execute("UPDATE passages SET location='다른 위치' WHERE source=?", (doc,))
     assert client.post(url, json={**body, "scope_digest": preview["scope_digest"], "request_key": "index"}).status_code == 409
+
+
+def test_a_bulk_work_is_named_and_leaves_the_list_only_when_it_is_not_running(scope):
+    client, store, design, url = scope
+    revision = seed(store, design)
+    job = client.post(url, json=draft(client, url, {"revision": revision, "filters": {}, "documents": []})).json()["id"]
+    path = f"{ROOT}/recommendations/{job}"
+    client.patch(path, json={"name": "정비 전체"}).raise_for_status()
+    assert client.get(url).json()[0]["name"] == client.get(path).json()["name"] == "정비 전체"
+    with store.session(write=True) as db:
+        db.execute("UPDATE recommend_jobs SET status='running' WHERE id=?", (job,))
+    assert client.delete(path).status_code == 409
+    with store.session(write=True) as db:
+        db.execute("UPDATE recommend_jobs SET status='paused' WHERE id=?", (job,))
+    client.delete(path).raise_for_status()
+    assert client.get(url).json() == [] and client.get(path).json()["closed"] is True
+    assert [item["id"] for item in client.get(url, params={"closed": True}).json()] == [job]
+    client.post(path + "/restore").raise_for_status()
+    assert client.get(url).json()[0]["id"] == job
+    assert client.delete(f"{ROOT}/recommendations/999").status_code == 404

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ClipboardCheck, CopyCheck, Pencil, RefreshCw, X } from 'lucide-react';
+import { ArrowLeft, ClipboardCheck, CopyCheck, Pencil, RefreshCw, Trash2, X } from 'lucide-react';
 import { Modal, dismissToast, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { workspaceHref } from '../navigation';
@@ -14,6 +14,8 @@ import ContextDialog from './ContextDialog';
 import RecommendationBoard from './RecommendationBoard';
 import RegisterHome, { WorkMeter } from './RegisterHome';
 import type { States } from './RegisterHome';
+import { closeWork, restoreWork, tableNames } from './works';
+import { WorkTitle } from './WorkTitle';
 import TermReview from './TermReview';
 import DocumentReader from './DocumentReader';
 import type { SourceTarget } from './governance';
@@ -240,16 +242,36 @@ function Registration({active, work, onNavigate}: Props) {
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
+  async function remove() {
+    if (!work || busy) return;
+    setBusy(true); setError('');
+    try {
+      await closeWork('work', work, () => onNavigate({page:'register', work}));
+      onNavigate({page:'register'});
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function bringBack() {
+    if (!work || busy) return;
+    setBusy(true); setError('');
+    try { await restoreWork('work', work); setView(prev => prev?.id === work ? {...prev, closed:false} : prev); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
   if (!work) return active ? <RegisterHome active={active} configured={models.configured} onNavigate={onNavigate}/> : null;
   const tally = (data?.rows ?? []).reduce<States>((all, row) => ({...all, [row.state]:(all[row.state] ?? 0)+1}), {});
   const tables = [...new Set((data?.rows ?? []).map(row => [row.system, row.table].filter(Boolean).join('.')).filter(Boolean))];
   return <div className="std-page term-register">
     <header className="work-head">
       <WorkspaceLink className="work-back" to={{page:'register'}} onNavigate={onNavigate} aria-label="최근 신청 작업" data-tip="최근 신청 작업"><ArrowLeft size={16}/></WorkspaceLink>
-      <div className="work-title"><h2>용어 등록 신청 #{work}</h2>
-        {data && <p>남은 {rows.length} / {data.rows.length}행{!!tables.length && ', '+tables.slice(0,3).join(', ')+(tables.length>3?' 외 '+(tables.length-3)+'개':'')}{data.author && ', '+data.author}, {savedAt(data.created)}</p>}</div>
+      <div className="work-title">{data ? <WorkTitle key={work} kind="work" id={work} name={data.name} fallback={tableNames(tables) || '용어 등록 신청'} tag={<span className="work-state">#{work}</span>}
+        renamed={name=>setView(prev=>prev?.id===work ? {...prev,name} : prev)}/> : <h2>용어 등록 신청 #{work}</h2>}
+        {data && <p>남은 {rows.length} / {data.rows.length}행{!!data.name && !!tables.length && ', '+tableNames(tables)}{data.author && ', '+data.author}, {savedAt(data.created)}</p>}</div>
       {data && <WorkMeter states={tally} legend/>}
+      {data && !data.closed && <button type="button" className="button-quiet work-action is-icon is-remove" aria-label="이 작업 지우기" disabled={busy || running || cellOpen}
+        data-tip="신청하지 않고 목록에서 지웁니다. 저장한 용어는 남습니다." onClick={remove}><Trash2 size={15}/></button>}
     </header>
+    {data?.closed && <p className="std-note">목록에서 지운 작업입니다. 저장한 용어는 원천 매핑 현황에 그대로 있습니다. <button className="text-button" disabled={busy} onClick={bringBack}>목록에 되돌리기</button></p>}
     {error && <p className="std-error" role="alert">{error}</p>}
     {!view ? !error && <p role="status">신청 작업을 읽는 중…</p> : !rows.length && !!data?.rows.length ?
       <div className="gov-empty"><ClipboardCheck size={26}/><h3>남은 행이 없습니다</h3>

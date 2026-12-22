@@ -1,7 +1,7 @@
 .shell-root {
   --sidebar-width: 216px;
   --sidebar-full: 216px;
-  --shell-gutter: clamp(20px, 2.3vw, 38px);
+  --shell-gutter: clamp(16px, 1.3vw, 24px);
   --shell-top-height: 48px;
   --shell-header-height: var(--shell-top-height);
   min-height: 100dvh;
@@ -78,7 +78,7 @@
   border-radius: var(--r-1); background: var(--surface); color: var(--ink-3); font-family: inherit; font-size: var(--type-meta); font-weight: 600; line-height: 1.25;
 }
 .shell-finder-trigger kbd { margin-left: 14px; }
-.shell-content { max-width: 1510px; margin: 0 auto; padding: var(--page-inset) var(--shell-gutter) 40px; scroll-margin-top: var(--shell-header-height); }
+.shell-content { max-width: 1880px; margin: 0 auto; padding: var(--page-inset) var(--shell-gutter) 40px; scroll-margin-top: var(--shell-header-height); }
 .shell-main.is-standards .shell-content { max-width: none; }
 .shell-content:focus { outline: none; }
 .shell-spinner { width: 23px; height: 23px; flex: none; border: 2px solid var(--accent-line); border-top-color: var(--accent); border-radius: 50%; }

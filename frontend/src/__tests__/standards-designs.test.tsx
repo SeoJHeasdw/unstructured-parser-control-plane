@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import StandardsMapping from '../standards/StandardsMapping';
 import DesignGrid from '../standards/DesignGrid';
 import type { Row } from '../standards/designs';
-import { readSheetFile } from '../standards/api';
+import { readSheetFile, rememberName } from '../standards/api';
 import { ToastLayer } from '../ui';
 
 const rows:Row[] = [2,3].map(line=>({
@@ -76,7 +76,7 @@ it('원천 매핑 현황 한 목록을 열어 선택한 행만 용어 신청하�
   }));
   render(<><StandardsMapping active onNavigate={navigate}/><ToastLayer/></>);
   const system=await screen.findByRole('combobox',{name:'원천 시스템 필터'});
-  expect(screen.queryByRole('button',{name:/행 삭제/})).toBeNull();
+  expect(screen.queryByRole('button',{name:/\d행 삭제/})).toBeNull();
   expect(screen.queryByRole('button',{name:/검색 결과.*삭제/})).toBeNull();
   expect(within(system).getAllByRole('option').map(o=>o.textContent)).toEqual(['전체 시스템 · 2,005','ERP · 5','SHOP · 2,000']);
   expect(screen.getByLabelText(/용어가 빈 행만/).closest('label')!.textContent).toContain('12');
@@ -96,7 +96,7 @@ it('원천 매핑 현황 한 목록을 열어 선택한 행만 용어 신청하�
   expect(screen.getByRole('button',{name:/앞 100행 용어 등록 신청/}).dataset.tip).toContain('아직 매핑되지 않은 행을 앞에서부터 최대 100행');
   await user.click(screen.getByRole('button',{name:/앞 100행 용어 등록 신청/}));
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(handed).toEqual([{filters:{q:'',state:'',system:'',column_filter:'',empty:true}}]);
+  expect(handed).toEqual([{filters:{q:'',state:'',system:'',column_filter:'',empty:true},author:'모델링'}]);
   expect(navigate).toHaveBeenCalledWith({page:'register',work:5});
 });
 
@@ -214,6 +214,7 @@ it('상단 용어 등록 신청 탭도 선택한 행으로 팝업 없이 등록 
   const {default: Shell}=await import('../standards/StandardsShell');
   const user=userEvent.setup(), previous=window.location.href;
   const design={id:7,revision:3,total:2};
+  rememberName('모델링');
   let configured=false;
   const writes:unknown[]=[];
   vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
@@ -221,7 +222,7 @@ it('상단 용어 등록 신청 탭도 선택한 행으로 팝업 없이 등록 
     if(url.includes('/designs/7?')) return json({design,matched:2,ready:2,systems:{},counts:{},rows});
     if(init?.method==='POST') {
       writes.push([url,JSON.parse(String(init.body))]);
-      return json({id:4,count:1,skipped:0});
+      return json({id:4,count:1,skipped:0,reused:true});
     }
     if(url.endsWith('/registrations/4'))return json({id:4,author:'담당',created:'',documents:[],rows:[rows[1]]});
     return json({sources:[],configured});
@@ -232,12 +233,13 @@ it('상단 용어 등록 신청 탭도 선택한 행으로 팝업 없이 등록 
     await user.click(await screen.findByLabelText('3행 선택'));
     await user.click(screen.getByRole('link',{name:'용어 등록 신청'}));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(await screen.findByRole('heading',{name:'용어 등록 신청 #4'})).toBeTruthy();
+    expect(await screen.findByRole('button',{name:'작업 #4 이름 바꾸기'})).toBeTruthy();
+    expect(screen.getByText('같은 행으로 하던 작업 #4이 있어 이어서 엽니다.')).toBeTruthy();
     expect(await screen.findByRole('button',{name:/1개 행 일괄 추천/})).toHaveProperty('disabled',true);
     configured=true;
     fireEvent.focus(window);
     await waitFor(()=>expect(screen.getByRole('button',{name:/1개 행 일괄 추천/})).toHaveProperty('disabled',false));
-    expect(writes).toEqual([['/api/standards/designs/7/registrations',{lines:[3]}]]);
+    expect(writes).toEqual([['/api/standards/designs/7/registrations',{lines:[3],author:'모델링'}]]);
   } finally { window.history.replaceState({},'',previous); }
 });
 
@@ -314,7 +316,7 @@ it('대량 선택은 여러 페이지에서 누적하고 필터 전체 전환과
   const user=userEvent.setup(), {previews,saved}=bulkFixture();
   await user.click(await screen.findByLabelText('2행 선택'));
   await user.click(screen.getByRole('button',{name:'대량 추천 준비'}));
-  expect(screen.queryByRole('button',{name:/행 삭제/})).toBeNull();
+  expect(screen.queryByRole('button',{name:/\d행 삭제/})).toBeNull();
   await user.click(screen.getByRole('button',{name:'다음'}));
   await user.click(await screen.findByLabelText('102행 선택'));
   await user.click(screen.getByRole('button',{name:'2행 미리보기'}));

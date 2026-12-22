@@ -57,7 +57,8 @@ describe('데이터 표준 › 영문 약어', () => {
     const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/abbreviate') ? json(named) : json(state()));
     vi.stubGlobal('fetch', fetchMock);
     render(<><StandardsNaming active onNavigate={() => {}} /><ToastLayer/></>);
-    expect(await screen.findByText('a1b2c3d4e5f6')).toBeTruthy();
+    expect(await screen.findByText('14개')).toBeTruthy();
+    expect(screen.queryByText(/a1b2c3d4e5f6/)).toBeNull();
     await user.click(screen.getByLabelText('한글명'));
     await user.paste('용어명\n고객번호\n\n가나다\n고객등급');
     await user.click(screen.getByRole('button', { name: '약어 만들기' }));
@@ -92,7 +93,7 @@ describe('데이터 표준 › 영문 약어', () => {
       : url.endsWith('/xlsx') ? new Response('PK', { status: 200 }) : json(state()));
     vi.stubGlobal('fetch', fetchMock);
     render(<><StandardsNaming active onNavigate={() => {}} /><ToastLayer/></>);
-    await screen.findByText('a1b2c3d4e5f6');
+    await screen.findByText('14개');
     await user.click(screen.getByLabelText('한글명'));
     await user.paste('용어명\n고객번호');
     await user.click(screen.getByRole('button', { name: '약어 만들기' }));
@@ -118,7 +119,7 @@ describe('데이터 표준 › 영문 약어', () => {
     const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/abbreviate') ? json(named) : json(state()));
     vi.stubGlobal('fetch', fetchMock);
     render(<><StandardsNaming active onNavigate={() => {}} /><ToastLayer/></>);
-    await screen.findByText('a1b2c3d4e5f6');
+    await screen.findByText('14개');
     await user.click(screen.getByLabelText('한글명'));
     await user.paste('용어명\n고객번호');
     await user.click(screen.getByRole('button', { name: '약어 만들기' }));
@@ -138,7 +139,7 @@ describe('데이터 표준 › 영문 약어', () => {
       counts: { total: 2, term: 1, unknown: 1 }, code_labels: {}, dictionary: { words: 'a1b2c3d4e5f6', terms: null },
     }) : json(state())));
     render(<><StandardsNaming active onNavigate={() => {}} /><ToastLayer/></>);
-    await screen.findByText('a1b2c3d4e5f6');
+    await screen.findByText('14개');
     await user.click(screen.getByRole('radio', { name: '컬럼명 → 한글 후보' }));
     await user.click(screen.getByLabelText('컬럼명'));
     await user.paste('CUST_NO\nZZZ');
@@ -295,7 +296,7 @@ describe('데이터 표준 › 용어 점검', () => {
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:x') });
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
     render(<><StandardsTerms active onNavigate={() => {}} /><ToastLayer/></>);
-    expect(await screen.findByText('a1b2c3d4e5f6')).toBeTruthy();
+    expect(await screen.findByText('14개')).toBeTruthy();
     expect(screen.getByRole('list', { name: '쓰는 순서' }).textContent).toContain('빈 칸만');
     await user.upload(screen.getByLabelText('용어 사전 시트 파일'), new File(['PK'], '사전.xlsx'));
     expect(await screen.findByText('사전.xlsx')).toBeTruthy();
@@ -325,7 +326,7 @@ describe('데이터 표준 › 용어 점검', () => {
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
     render(<><StandardsTerms active onNavigate={() => {}} /><ToastLayer/></>);
-    await screen.findByText('a1b2c3d4e5f6');
+    await screen.findByText('14개');
     const dropped = (name: string) => ({ dataTransfer: { files: [new File(['PK'], name)], types: ['Files'], dropEffect: 'none' } });
     const zone = screen.getByText('Excel 파일을 고르거나 여기에 끌어 놓으세요.').closest('.std-paste')!;
     fireEvent.dragOver(zone, dropped('사전.xlsx'));
@@ -347,7 +348,7 @@ describe('데이터 표준 › 용어 점검', () => {
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
     render(<><StandardsTerms active onNavigate={() => {}} /><ToastLayer/></>);
-    await screen.findByText('a1b2c3d4e5f6');
+    await screen.findByText('14개');
     expect(document.querySelector('.std-paste-hint')?.textContent).toContain('서버 폴더에서 고르기 또는 Excel에서 복사해 붙여 넣기');
     await user.click(screen.getByRole('button', { name: '서버 폴더에서 고르기' }));
     const folder = await screen.findByRole('region', { name: '서버 폴더의 파일' });

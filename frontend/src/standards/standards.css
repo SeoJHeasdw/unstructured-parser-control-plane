@@ -21,7 +21,6 @@
 .std-strip > span { display: inline-flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .std-strip > span > b { color: var(--ink-1); font-weight: 600; }
 .std-strip > span.is-missing { color: var(--bad); }
-.std-strip small, .std-strip small code { color: var(--ink-4); font-size: var(--fs-xs); }
 .std-strip .text-button { margin-left: auto; font-size: var(--fs-sm); }
 
 .std-empty { display: flex; align-items: center; gap: 14px; padding: 16px 18px; border: 1px solid var(--warn-line); border-radius: var(--r-2); background: var(--warn-soft); color: var(--warn); }

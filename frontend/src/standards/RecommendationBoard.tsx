@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AgentPanel, OpenAgent } from './AgentPanel';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
+import { WorkTitle } from './WorkTitle';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { toast } from '../ui';
 import { workspaceHref } from '../navigation';
@@ -91,7 +92,8 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
   return <div className="std-page design-page bulk-board">
     <header className="work-head">
       <WorkspaceLink className="work-back" to={{page:'register'}} onNavigate={onNavigate} aria-label="최근 신청 작업" data-tip="최근 신청 작업"><ArrowLeft size={16}/></WorkspaceLink>
-      <div className="work-title"><h2>대량 추천 #{job.id} <span className="work-state" role="status">{api.label(status)}{job.reason && ', '+api.label(job.reason)}</span></h2>
+      <div className="work-title"><WorkTitle key={job.id} kind="bulk" id={job.id} name={job.name} fallback={'대량 추천 #'+job.id} renamed={refresh}
+        tag={<>{job.name && <span className="work-state">#{job.id}</span>}<span className="work-state" role="status">{api.label(status)}{job.reason && ', '+api.label(job.reason)}</span></>}/>
         <p>{job.author && job.author+', '}{status==='draft' ? '추천 대상 '+job.target+'행, 문서 '+job.documents.length+'개, 예상 '+job.estimate.logical_calls_before_retries+'회 (재시도 제외), '+(job.prompt || '지시 없음') :
           '원천 적용 '+job.applied+'행, 신청 '+job.submitted+'행'}</p></div>
       <span className="std-spacer"/>

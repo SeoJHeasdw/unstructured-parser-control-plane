@@ -179,9 +179,13 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     moving.current = true;
     setBusy(true); clear();
     try {
-      const result = await api.handover(sheet.id, selection.length ? {lines:open.map(row=>row.line)} : {filters:filter});
+      const result = await api.handover(sheet.id, {...(selection.length ? {lines:open.map(row=>row.line)} : {filters:filter}),
+        ...(rememberedName() ? {author:rememberedName()} : {})});
       setSelection([]);
-      if (visible.current) onNavigate({page:'register', work:result.id});
+      if (visible.current) {
+        onNavigate({page:'register', work:result.id});
+        if (result.reused) toast('같은 행으로 하던 작업 #'+result.id+'이 있어 이어서 엽니다.', {tone:'info'});
+      }
     } catch (e) { setError((e as Error).message); }
     finally { moving.current = false; setBusy(false); }
   }
@@ -207,14 +211,6 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const pages=Math.max(1,Math.ceil((data?.matched ?? 0)/api.pageSize));
   const empty = !!data && !data.design.total;
   return <div className="std-page design-page">
-    <div className="gov-bar design-top">
-      {data && <span>원천 {data.design.total.toLocaleString()}행 · 시스템 {Object.keys(data.systems).filter(Boolean).length.toLocaleString()}개{data.systems[''] ? ' · 미지정 '+data.systems[''].toLocaleString()+'행' : ''}</span>}
-      <span className="std-spacer"/>
-      {id && !empty && <><button className="text-button" disabled={locked || !!adding || !!bulk} onClick={()=>{clear();setAdding('remove');}}
-        data-tip="지울 원천 목록 Excel을 올려 한 번에 삭제(DEL_YN=Y)합니다.">Excel로 삭제</button>
-        <a className="button-quiet" href={api.excel(id)} aria-label="Excel 내려받기" data-tip="현재 원천 매핑 현황 전체를 Excel로 내려받기"><FileSpreadsheet size={16}/></a></>}
-      {id && <button className="button-secondary" disabled={locked || !!adding || !!bulk} onClick={()=>{clear();setAdding('add');}}><Plus size={15}/>행 추가</button>}
-    </div>
     {(error || catalog.error) && !ask && !detail && <p className="std-error" role="alert">{error || catalog.error}</p>}
     {stale && <div className="std-note is-warn">팀원이 원천 매핑 현황을 변경했습니다. <button className="text-button" disabled={locked} onClick={reload}>최신 값 불러오기</button></div>}
     {!data && !error && <p role="status">원천 매핑 현황을 읽는 중…</p>}
@@ -248,8 +244,14 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
         </select>
         {(filter.q || filter.system || filter.empty || filter.state || filter.column_filter) &&
           <button className="text-button" disabled={cell || busy} onClick={()=>change(api.emptyFilter)}>전체 필터 해제</button>}
-        <WorkspaceLink className="text-button design-state-help" to={{page:'rules',rule:'state-missing'}} onNavigate={onNavigate}>상태 뜻</WorkspaceLink>
-        <button className="button-quiet" aria-label="목록 새로고침" disabled={locked} onClick={()=>{clear();reload();}}><RefreshCw size={15}/></button>
+        <span className="std-spacer"/>
+        <div className="design-tools">
+          <button className="button-quiet" aria-label="목록 새로고침" data-tip="목록 새로고침" disabled={locked} onClick={()=>{clear();reload();}}><RefreshCw size={15}/></button>
+          {id && <a className="button-quiet" href={api.excel(id)} aria-label="Excel 내려받기" data-tip="현재 원천 매핑 현황 전체를 Excel로 내려받기"><FileSpreadsheet size={15}/></a>}
+          <button className="button-quiet" disabled={locked || !!adding || !!bulk} onClick={()=>{clear();setAdding('remove');}}
+            data-tip="표에서 행을 체크하면 바로 지울 수 있습니다. 많으면 지울 목록을 Excel로 올립니다."><Trash2 size={15}/>행 삭제</button>
+          <button className="button-secondary" disabled={locked || !!adding || !!bulk} onClick={()=>{clear();setAdding('add');}}><Plus size={15}/>행 추가</button>
+        </div>
       </div>
       {bulk ? <div className="design-actions bulk-actions">
         <strong role="status">{bulk.all ? '필터 전체 '+data.matched.toLocaleString()+'행 · 제외 '+picked.size+'행' :
@@ -301,6 +303,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
         <span className="mapping-legend" role="group" aria-label="값의 출처">{(['term','words','domain','manual','ai'] as const).map(key=>
           <span className="mapping-value" key={key} data-origin={key}>{api.originLabels[key]}</span>)}</span>
         <HelpTip icon={<Keyboard size={15} aria-hidden="true"/>} text="셀 위에 마우스를 올리면 값의 출처가 보입니다. 두 번 클릭하거나 F2로 편집하고, Excel에서 여러 칸을 복사해 붙여 넣을 수 있습니다.">셀 편집</HelpTip>
+        <WorkspaceLink className="text-button" to={{page:'rules',rule:'state-missing'}} onNavigate={onNavigate}>상태 뜻</WorkspaceLink>
         <span className="std-spacer"/>
         <span>페이지당 {api.pageSize}행</span>
         <button className="button-secondary" disabled={locked || !page} onClick={()=>setPage(page-1)}>이전</button>

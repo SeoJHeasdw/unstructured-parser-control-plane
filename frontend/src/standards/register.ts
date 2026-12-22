@@ -17,7 +17,7 @@ export type RegistrationField = 'standard' | 'nonstandard' | 'name' | 'english' 
 export type WorkRow = Row & {recommendation_context?:string;manual_column?:'name'|'standard'|'nonstandard'; compare?: Similar[]; proposal?: Proposal | null};
 export type Linked = {id: number; tokens: string[]; rows: number; 자료?: string};
 export type WorkView = {
-  context?:string; id: number; design: Design; author: string; created: string; prompt: string; documents: number[];
+  context?:string; id: number; name?: string; design: Design; author: string; created: string; closed?: boolean; prompt: string; documents: number[];
   linked: Linked[]; names: Record<string, string>; rows: WorkRow[];
 };
 export type Choice = {line: number; version: number; name: string; english: string; abbr: string; definition: string; domain: string;

@@ -298,7 +298,7 @@ export default function StandardsNaming({ active, onNavigate }: { active: boolea
         </div>
       </div>
       {stale && <p className="std-note is-warn" role="status">붙여 넣은 글이 바뀌었습니다. 다시 실행하면 결과가 바뀝니다.</p>}
-      {outdated && <p className="std-note is-warn" role="status">이 결과를 만든 뒤 단어 사전이 바뀌었습니다(판 {usedWords ?? '없음'} → {nowWords ?? '없음'}). 다시 실행해 주세요.</p>}
+      {outdated && <p className="std-note is-warn" role="status">이 결과를 만든 뒤 단어 사전이 바뀌었습니다. 다시 실행해 주세요.</p>}
       {mode === 'abbreviate' && names && ran.abbreviate === null && <p className="std-note">저장한 표준 용어 사전 {total.toLocaleString()}개를 검사했습니다. 기존 약어는 용어 사전의 영문약어명입니다.</p>}
       {mode === 'abbreviate' && names
         ? <NameTable result={names} picks={picks} onPick={(line, index) => setPicks(prev => ({ ...prev, [line]: index }))} filter={filter} shown={shown} />

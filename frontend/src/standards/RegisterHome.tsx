@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useState } from 'react';
-import { ArrowRight, Check, ChevronRight, ClipboardList, Columns3, GitCompareArrows, Layers, Plug, Search, Send } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import type { MouseEvent } from 'react';
+import { ArrowRight, Check, ChevronRight, ClipboardList, Columns3, GitCompareArrows, Layers, Pencil, Plug, Search, Send, Trash2, Undo2 } from 'lucide-react';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import { practice, savedAt } from './api';
@@ -8,6 +9,9 @@ import { master, recentWork } from './designs';
 import type { Row, Work } from './designs';
 import * as jobs from './recommendations';
 import type { Job } from './recommendations';
+import { closeWork, restoreWork, tableNames, workName } from './works';
+import type { WorkKind } from './works';
+import { WorkNameForm, WorkTitle } from './WorkTitle';
 import './register.css';
 
 export type States = Partial<Record<Row['state'], number>>;
@@ -40,15 +44,12 @@ function nextStep(states: States, left: number) {
   return {text:'용어 '+left+'행을 채우세요', tone:''};
 }
 
-/** 같은 테이블의 작업이 여럿일 때 가려낼 첫 컬럼 이름 */
-const detail = (work: Work) => ['#'+work.id, work.author, work.tables?.length && work.origin && work.origin.split('.').at(-1)+(work.count > 1 ? ' 외 '+(work.count - 1)+'개 컬럼' : '')].filter(Boolean).join(', ');
+/** 같은 테이블의 작업이 여럿일 때 가려낼 첫 컬럼 이름. 이름을 붙인 작업에는 테이블도 쓴다. */
+const detail = (work: Work) => ['#'+work.id, work.name && subject(work), work.author, work.tables?.length && work.origin && work.origin.split('.').at(-1)+(work.count > 1 ? ' 외 '+(work.count - 1)+'개 컬럼' : '')].filter(Boolean).join(', ');
 
-/** 원천 테이블로 작업을 알아본다. 이름이 길어지면 앞의 둘과 나머지 수만 쓴다. */
-function subject(work: Work) {
-  const tables = work.tables ?? [];
-  if (!tables.length) return work.origin || '원천 '+work.total+'행';
-  return tables.slice(0, 2).join(', ') + (tables.length > 2 ? ' 외 '+(tables.length - 2)+'개 테이블' : '');
-}
+/** 이름을 붙이지 않은 작업은 원천 테이블로 알아본다. */
+const subject = (work: Work) => tableNames(work.tables ?? []) || work.origin || '원천 '+work.total+'행';
+const bulkSubject = (job: Job) => '대량 추천 '+job.target.toLocaleString()+'행';
 
 function dayOf(value: string) {
   const text = savedAt(value).slice(0, 10), today = new Date();
@@ -78,12 +79,18 @@ export default function RegisterHome({active, configured, onNavigate}: Props) {
   const [error, setError] = useState('');
   const [kind, setKind] = useState<keyof typeof KINDS>('');
   const [query, setQuery] = useState('');
+  const [removed, setRemoved] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [moving, setMoving] = useState(false);
+  const [naming, setNaming] = useState('');
+  const page = useRef<HTMLDivElement>(null);
+  const focus = useRef<number>(undefined);
   useEffect(() => {
     if (!active) return;
     let live = true;
     setError('');
     master().then(async ({design}) => {
-      const [own, large] = await Promise.allSettled([recentWork(design), jobs.recent(design)]);
+      const [own, large] = await Promise.allSettled([recentWork(design, removed), jobs.recent(design, removed)]);
       if (!live) return;
       setWorks(own.status === 'fulfilled' && Array.isArray(own.value) ? own.value : []);
       setBulk(large.status === 'fulfilled' && Array.isArray(large.value) ? large.value : []);
@@ -91,28 +98,65 @@ export default function RegisterHome({active, configured, onNavigate}: Props) {
       if (failed?.status === 'rejected') setError((own.status === 'rejected' ? '신청 작업' : '대량 추천')+' 목록을 읽지 못했습니다. '+(failed.reason as Error).message);
     }, e => { if (live) { setWorks([]); setError((e as Error).message); } });
     return () => { live = false; };
-  }, [active]);
+  }, [active, removed, refresh]);
+  useEffect(() => {
+    if (focus.current === undefined) return;
+    const buttons = page.current?.querySelectorAll<HTMLElement>('[data-work-action]') ?? [];
+    (buttons[Math.min(focus.current, buttons.length - 1)] ?? page.current)?.focus();
+    focus.current = undefined;
+  }, [works, bulk]);
+  function look(next: boolean) { setRemoved(next); setWorks(undefined); setBulk([]); setKind(''); setQuery(''); }
+  /** 지운 자리에 다음 작업이 올라오므로 초점도 같은 자리의 단추로 옮긴다. */
+  async function act(event: MouseEvent<HTMLElement>, target: WorkKind, id: number) {
+    if (moving) return;
+    const index = [...page.current?.querySelectorAll('[data-work-action]') ?? []].indexOf(event.currentTarget);
+    setMoving(true);
+    setError('');
+    try {
+      await (removed ? restoreWork(target, id) : closeWork(target, id, () => setRefresh(n => n + 1)));
+      focus.current = Math.max(0, index);
+      setRefresh(n => n + 1);
+    } catch (e) { setError((e as Error).message); }
+    finally { setMoving(false); }
+  }
+  function named(target: WorkKind, id: number, name: string) {
+    if (target === 'work') setWorks(all => all?.map(work => work.id === id ? {...work, name} : work));
+    else setBulk(all => all.map(job => job.id === id ? {...job, name} : job));
+  }
+  function row(target: WorkKind, id: number, name: string|undefined, fallback: string) {
+    const key = target+id;
+    return {
+      form: naming === key && <div className="register-row is-naming"><WorkNameForm kind={target} id={id} name={name} fallback={fallback} renamed={next => named(target, id, next)}
+        close={() => {setNaming(''); requestAnimationFrame(() => page.current?.querySelector<HTMLElement>('[data-rename="'+key+'"]')?.focus());}}/></div>,
+      tools: naming !== key && <>{!removed && <button type="button" className="button-quiet work-action is-icon" data-rename={key} aria-label={workName(target, id)+' 이름 바꾸기'} data-tip="이름 바꾸기"
+        onClick={() => setNaming(key)}><Pencil size={14}/></button>}{action(target, id, target === 'bulk' && running.includes(bulk.find(job => job.id === id)?.status ?? ''))}</>,
+    };
+  }
+  const action = (target: WorkKind, id: number, busy = false) => removed
+    ? <button type="button" className="button-quiet work-action" data-work-action aria-label={workName(target, id)+' 되돌리기'} onClick={event => act(event, target, id)}><Undo2 size={15}/>되돌리기</button>
+    : <button type="button" className="button-quiet work-action is-icon is-remove" data-work-action aria-label={workName(target, id)+' 지우기'} disabled={busy}
+      data-tip={busy ? '진행 중인 작업은 일시 정지한 뒤 지웁니다.' : '신청하지 않고 목록에서 지웁니다. 저장한 용어는 남습니다.'} onClick={event => act(event, target, id)}><Trash2 size={15}/></button>;
 
-  if (!works) return <div className="std-page term-register"><p role="status" className="std-blank">신청 작업을 불러오는 중…</p></div>;
+  if (!works) return <div className="std-page term-register register-home"><p role="status" className="std-blank">신청 작업을 불러오는 중…</p></div>;
   const entries: Entry[] = [
-    ...works.map(work => ({kind:'work' as const, key:'w'+work.id, created:work.created, work, text:['#'+work.id, ...(work.tables ?? []), work.origin, work.author].join(' ')})),
-    ...bulk.map(job => ({kind:'bulk' as const, key:'b'+job.id, created:job.created, job, text:['#'+job.id, '대량 추천', job.author, jobs.label(job.status)].join(' ')})),
+    ...works.map(work => ({kind:'work' as const, key:'w'+work.id, created:work.created, work, text:['#'+work.id, work.name, ...(work.tables ?? []), work.origin, work.author].join(' ')})),
+    ...bulk.map(job => ({kind:'bulk' as const, key:'b'+job.id, created:job.created, job, text:['#'+job.id, job.name, '대량 추천', job.author, jobs.label(job.status)].join(' ')})),
   ].sort((a, b) => b.created.localeCompare(a.created));
-  const latest = works[0];
+  const latest = removed ? undefined : works[0];
   const states = latest?.states ?? {};
   const words = query.trim().toLowerCase();
   const others = entries.filter(entry => entry.kind === 'bulk' || entry.work !== latest);
   const shown = others.filter(entry => (!kind || entry.kind === kind) && entry.text.toLowerCase().includes(words));
   const start = <WorkspaceLink className={latest ? 'button-secondary' : 'button-primary'} to={{page:'mapping'}} onNavigate={onNavigate}><Columns3 size={15}/>원천 매핑 현황에서 행 고르기</WorkspaceLink>;
 
-  return <div className="std-page term-register register-home">
+  return <div className="std-page term-register register-home" ref={page} tabIndex={-1}>
     {error && <p className="std-error" role="alert">{error}</p>}
     {configured === false && <p className="register-off"><Plug size={15} aria-hidden="true"/><span>생성 모델이 연결되지 않아 AI 추천은 쉬고 있습니다. 사전값 확인과 직접 입력, 신청은 그대로 할 수 있습니다.{' '}
       {practice ? setupHint : <a href="/?view=models&tab=chat">생성 모델 연결하기</a>}</span></p>}
     {latest ? <section className="register-resume" aria-label="이어서 할 작업">
       <div className="register-resume-main">
-        <h2>{subject(latest)}</h2>
-        <p>작업 #{latest.id}{latest.author && ', '+latest.author}, {dayOf(latest.created)} {timeOf(latest.created)} 시작</p>
+        <div className="register-resume-head"><WorkTitle key={latest.id} kind="work" id={latest.id} name={latest.name} fallback={subject(latest)} renamed={name => named('work', latest.id, name)}/>{action('work', latest.id)}</div>
+        <p>작업 #{latest.id}{latest.name && ', '+subject(latest)}{latest.author && ', '+latest.author}, {dayOf(latest.created)} {timeOf(latest.created)} 시작</p>
         <WorkMeter states={latest.states ?? {missing:latest.count, pending:latest.total-latest.count}} legend/>
       </div>
       <div className="register-resume-next">
@@ -120,45 +164,50 @@ export default function RegisterHome({active, configured, onNavigate}: Props) {
         <p>{nextStep(states, latest.count).text}</p>
         <WorkspaceLink className="button-primary" to={{page:'register', work:latest.id}} onNavigate={onNavigate}>이어서 하기<ArrowRight size={15}/></WorkspaceLink>
       </div>
-    </section> : <section className="register-start">
+    </section> : !removed && <section className="register-start">
       <h2>아직 이어서 할 작업이 없습니다</h2>
       <p>원천 컬럼에 붙일 표준 용어를 고르고 승인을 요청하는 곳입니다. 다 신청한 작업은 이 목록에서 빠집니다.</p>
       <ol>{STEPS.map(({icon:Icon, title, text}) => <li key={title}><Icon size={19} aria-hidden="true"/><b>{title}</b><span>{text}</span></li>)}</ol>
       {start}
     </section>}
     {!!latest && !others.length && <div>{start}</div>}
-    {!!others.length && <section className="register-list" aria-label="다른 신청 작업">
+    {(removed || !!others.length) && <section className="register-list" aria-label={removed ? '지운 작업' : '다른 신청 작업'}>
       <header>
-        <h2>{latest ? '다른 작업' : '최근 작업'}</h2>
+        <h2>{removed ? '지운 작업' : latest ? '다른 작업' : '최근 작업'}</h2>
         {!!bulk.length && !!works.length && <div className="ui-seg" role="group" aria-label="작업 종류">{(Object.keys(KINDS) as (keyof typeof KINDS)[]).map(key =>
           <button key={key} type="button" aria-pressed={kind === key} onClick={() => setKind(key)}>{KINDS[key]}</button>)}</div>}
         <span className="std-spacer"/>
-        {others.length > 6 && <label className="search-box"><Search size={15}/><input type="search" aria-label="작업 검색" value={query} placeholder="번호, 테이블, 작성자" onChange={e => setQuery(e.target.value)}/></label>}
+        {others.length > 6 && <label className="search-box"><Search size={15}/><input type="search" aria-label="작업 검색" value={query} placeholder="번호, 이름, 테이블, 작성자" onChange={e => setQuery(e.target.value)}/></label>}
         {latest && start}
       </header>
       <div className="register-rows">{shown.map((entry, index) => {
         const day = dayOf(entry.created), first = !index || dayOf(shown[index - 1].created) !== day;
         const heading = first && <h3>{day}</h3>;
         if (entry.kind === 'bulk') {
-          const {job} = entry, busy = running.includes(job.status);
-          return <Fragment key={entry.key}>{heading}<WorkspaceLink className="register-row" to={{page:'register', bulk:job.id}} onNavigate={onNavigate}>
+          const {job} = entry, busy = running.includes(job.status), {form, tools} = row('bulk', job.id, job.name, bulkSubject(job));
+          return <Fragment key={entry.key}>{heading}<div className="register-item">{form || <WorkspaceLink className="register-row" to={{page:'register', bulk:job.id}} onNavigate={onNavigate}>
             <span className="register-icon is-bulk"><Layers size={16} aria-hidden="true"/></span>
-            <span className="register-name"><b>대량 추천 {job.target.toLocaleString()}행</b><small>#{job.id}{job.author && ', '+job.author}</small></span>
+            <span className="register-name"><b>{job.name || bulkSubject(job)}</b><small>{['#'+job.id, job.name && bulkSubject(job), job.author].filter(Boolean).join(', ')}</small></span>
             <span className="register-meter"/>
             <span className={'register-step'+(busy ? ' is-busy' : job.status === 'failed' ? ' is-bad' : '')}>{jobs.label(job.status)}</span>
             <time>{timeOf(entry.created)}</time><ChevronRight size={16} aria-hidden="true"/>
-          </WorkspaceLink></Fragment>;
+          </WorkspaceLink>}{tools}</div></Fragment>;
         }
-        const {work} = entry, step = nextStep(work.states ?? {}, work.count);
-        return <Fragment key={entry.key}>{heading}<WorkspaceLink className="register-row" to={{page:'register', work:work.id}} onNavigate={onNavigate}>
+        const {work} = entry, step = nextStep(work.states ?? {}, work.count), {form, tools} = row('work', work.id, work.name, subject(work));
+        return <Fragment key={entry.key}>{heading}<div className="register-item">{form || <WorkspaceLink className="register-row" to={{page:'register', work:work.id}} onNavigate={onNavigate}>
           <span className="register-icon">{step.tone === 'is-ready' ? <Check size={16} aria-hidden="true"/> : <ClipboardList size={16} aria-hidden="true"/>}</span>
-          <span className="register-name"><b>{subject(work)}</b><small>{detail(work)}</small></span>
+          <span className="register-name"><b>{work.name || subject(work)}</b><small>{detail(work)}</small></span>
           <span className="register-meter"><WorkMeter states={work.states ?? {missing:work.count, pending:work.total-work.count}}/><small>남은 {work.count.toLocaleString()} / {work.total.toLocaleString()}행</small></span>
           <span className={'register-step '+step.tone}>{step.text}</span>
           <time>{timeOf(entry.created)}</time><ChevronRight size={16} aria-hidden="true"/>
-        </WorkspaceLink></Fragment>;
+        </WorkspaceLink>}{tools}</div></Fragment>;
       })}
-      {!shown.length && <p className="std-none">조건에 맞는 작업이 없습니다. <button className="text-button" onClick={() => {setQuery(''); setKind('');}}>전체 보기</button></p>}</div>
+      {!others.length ? <p className="std-none">지운 작업이 없습니다.</p> : !shown.length && <p className="std-none">조건에 맞는 작업이 없습니다. <button className="text-button" onClick={() => {setQuery(''); setKind('');}}>전체 보기</button></p>}</div>
     </section>}
+    <footer className="register-foot">
+      {removed ? <button className="text-button" onClick={() => look(false)}>작업 목록으로 돌아가기</button> : <>
+        {!!entries.length && <span>다 신청한 작업은 저절로 빠지고, 쓰지 않을 작업은 신청하지 않고 지워도 됩니다.</span>}
+        <button className="text-button" onClick={() => look(true)}>지운 작업 보기</button></>}
+    </footer>
   </div>;
 }

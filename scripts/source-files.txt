@@ -158,6 +158,7 @@ backend/app/standards/table.py
 backend/app/standards/term_check.py
 backend/app/standards/usage.py
 backend/app/standards/workflow.py
+backend/app/standards/works.py
 backend/app/standards/xlsx.py
 backend/app/structure.py
 backend/app/text_encoding.py
@@ -511,6 +512,7 @@ frontend/src/standards/TermControls.tsx
 frontend/src/standards/TermReview.tsx
 frontend/src/standards/Transfer.tsx
 frontend/src/standards/TreeMenu.tsx
+frontend/src/standards/WorkTitle.tsx
 frontend/src/standards/agent.css
 frontend/src/standards/ai.css
 frontend/src/standards/ai.ts
@@ -542,6 +544,7 @@ frontend/src/standards/stream.ts
 frontend/src/standards/sync.ts
 frontend/src/standards/useRegistrationAgent.ts
 frontend/src/standards/useSources.ts
+frontend/src/standards/works.ts
 frontend/src/ui/Confirm.tsx
 frontend/src/ui/HelpTip.tsx
 frontend/src/ui/HoverMenu.tsx

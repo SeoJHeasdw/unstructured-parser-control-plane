@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field as Body, PositiveInt
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
 from app.standards import practice, relations, designs, column_filters, usage, register, registration_agent, similar, rules
 from app.standards import recommendation_board, recommendation_jobs, recommendation_metrics, recommendation_review
-from app.standards import recommendations, registration_metrics, registration_stream
+from app.standards import recommendations, registration_metrics, registration_stream, works
 from app.standards.dictionary import ISSUES, KINDS, build_words, comparable, is_deleted, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
@@ -967,8 +967,28 @@ def recommendation_create(request: Request, design: int, body: RecommendationDra
 
 
 @router.get("/designs/{design}/recommendations")
-def recommendation_recent(request: Request, design: int):
-    return recommendations.recent(_store(request), design)
+def recommendation_recent(request: Request, design: int, closed: bool = False):
+    return recommendations.recent(_store(request), design, closed)
+
+
+class WorkName(BaseModel):
+    name: str = Body("", max_length=60)
+
+
+@router.patch("/recommendations/{job}")
+def recommendation_rename(request: Request, job: int, body: WorkName):
+    return works.rename(_store(request), "recommendation", job, body.name)
+
+
+@router.delete("/recommendations/{job}")
+def recommendation_close(request: Request, job: int):
+    """목록에서만 뺀다. 초안과 저장한 용어는 남는다."""
+    return works.close(_store(request), "recommendation", job)
+
+
+@router.post("/recommendations/{job}/restore")
+def recommendation_restore(request: Request, job: int):
+    return works.restore(_store(request), "recommendation", job)
 
 
 @router.get("/recommendations/{job}")
@@ -1128,8 +1148,25 @@ def registration_start(request: Request, design: int, body: Handover):
 
 
 @router.get("/designs/{design}/registrations")
-def registration_list(request: Request, design: int):
-    return register.recent(_store(request), design)
+def registration_list(request: Request, design: int, closed: bool = False):
+    return register.recent(_store(request), design, closed)
+
+
+@router.patch("/registrations/{rid}")
+def registration_rename(request: Request, rid: int, body: WorkName):
+    """작업 이름을 붙인다. 비우면 화면이 원천 테이블 이름을 쓴다."""
+    return works.rename(_store(request), "registration", rid, body.name)
+
+
+@router.delete("/registrations/{rid}")
+def registration_close(request: Request, rid: int):
+    """목록에서만 뺀다. 원천 행과 저장한 용어는 남는다."""
+    return works.close(_store(request), "registration", rid)
+
+
+@router.post("/registrations/{rid}/restore")
+def registration_restore(request: Request, rid: int):
+    return works.restore(_store(request), "registration", rid)
 
 
 @router.get("/registrations/{rid}")

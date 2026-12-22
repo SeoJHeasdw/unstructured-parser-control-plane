@@ -5,7 +5,7 @@ from time import time
 
 from fastapi import HTTPException
 
-from app.standards import recommendations as drafts, registration_budget
+from app.standards import recommendations as drafts, registration_budget, works
 from app.standards.workflow import encode
 
 
@@ -145,7 +145,7 @@ def summary(store, job):
               AND newer.line=s.line AND newer.generation>s.generation AND s.line>0) ORDER BY s.id""", (job,))]
         progress = [dict(r) for r in db.execute("""SELECT group_id,count(*) AS total,sum(state='completed') AS done
             FROM recommend_rows WHERE job=? GROUP BY group_id ORDER BY group_id""", (job,))]
-        return {"retryable": retryable, "progress": progress, **drafts._job(item), "group_scopes": groups_for(db, job), "prompt": json.loads(item["scope"])["prompt"], "budget": budget,
+        return {"retryable": retryable, "progress": progress, **drafts._job(item), **works.mark(db, "recommendation", job), "group_scopes": groups_for(db, job), "prompt": json.loads(item["scope"])["prompt"], "budget": budget,
                 "usage": used, "remaining": {k: max(0, v-used[k]) for k, v in budget.items()},
                 "applied": choices[0], "submitted": choices[1], "counts": counts, "last_seq": seq or 0, "reason": run[0] if run else ""}
 

@@ -339,8 +339,8 @@ def test_recent_work_counts_only_remaining_rows_before_limit_and_reopens_rejecti
     recent = f"{ROOT}/designs/{design}/registrations"
     rid = client.post(recent, json={"lines": list(range(1, 101))}).json()["id"]
     base = f"{ROOT}/registrations/{rid}"
-    for _ in range(21):
-        client.post(recent, json={"lines": [1]}).raise_for_status()
+    for other in range(2, 23):
+        client.post(recent, json={"lines": [1, other]}).raise_for_status()
     first = client.post(base+"/submit", json={"author": "신청자", "lines": list(range(1, 100))})
     first.raise_for_status()
     assert first.json()["count"] == 1
@@ -394,6 +394,55 @@ def test_recent_works_tell_what_is_left_and_which_tables_they_cover(client, publ
     client.post(f"{ROOT}/registrations/{work}/submit", json={"author": "모델링", "lines": [1]}).raise_for_status()
     left = client.get(url).json()[0]
     assert left["count"] == 2 and left["states"] == {"pending": 1, "missing": 2}
+
+
+def test_a_work_leaves_the_list_without_submitting_and_comes_back(client, publish_standard):
+    design, _, _ = setup(client, publish_standard)
+    url = f"{ROOT}/designs/{design}/registrations"
+    work = client.post(url, json={"lines": [1, 2]}).json()["id"]
+    before = client.get(f"{ROOT}/designs/{design}").json()["rows"]
+    assert client.get(f"{ROOT}/registrations/{work}").json()["closed"] is False
+    for _ in range(2):
+        assert client.delete(f"{ROOT}/registrations/{work}").json() == {"id": work, "name": "", "closed": True}
+    assert client.get(url).json() == []
+    assert [w["id"] for w in client.get(url, params={"closed": True}).json()] == [work]
+    assert client.get(f"{ROOT}/registrations/{work}").json()["closed"] is True
+    assert client.get(f"{ROOT}/designs/{design}").json()["rows"] == before
+    client.post(f"{ROOT}/registrations/{work}/restore").raise_for_status()
+    assert [w["id"] for w in client.get(url).json()] == [work]
+    assert client.get(url, params={"closed": True}).json() == []
+    assert client.delete(f"{ROOT}/registrations/999").status_code == 404
+    assert client.post(f"{ROOT}/registrations/999/restore").status_code == 404
+
+
+def test_a_work_can_be_named_and_an_empty_name_removes_it(client, publish_standard):
+    design, _, _ = setup(client, publish_standard)
+    url = f"{ROOT}/designs/{design}/registrations"
+    work = client.post(url, json={"lines": [1, 2]}).json()["id"]
+    path = f"{ROOT}/registrations/{work}"
+    assert client.get(url).json()[0]["name"] == ""
+    assert client.patch(path, json={"name": "  정비  1차 "}).json() == {"id": work, "name": "정비 1차", "closed": False}
+    assert client.get(url).json()[0]["name"] == client.get(path).json()["name"] == "정비 1차"
+    client.delete(path).raise_for_status()
+    assert client.get(url, params={"closed": True}).json()[0]["name"] == "정비 1차"
+    client.post(path + "/restore").raise_for_status()
+    assert client.get(url).json()[0]["name"] == "정비 1차"
+    assert client.patch(path, json={"name": " "}).json()["name"] == ""
+    assert client.patch(path, json={"name": "가" * 61}).status_code == 422
+    assert client.patch(f"{ROOT}/registrations/999", json={"name": "없음"}).status_code == 404
+
+
+def test_handing_over_the_same_rows_opens_the_work_that_is_already_there(client, publish_standard):
+    design, _, _ = setup(client, publish_standard)
+    url = f"{ROOT}/designs/{design}/registrations"
+    first = client.post(url, json={"lines": [1, 2]}).json()
+    assert first["reused"] is False
+    again = client.post(url, json={"filters": {}}).json()
+    assert (again["id"], again["reused"], again["count"]) == (first["id"], True, 2)
+    assert client.post(url, json={"lines": [2]}).json()["id"] != first["id"]
+    client.delete(f"{ROOT}/registrations/{first['id']}").raise_for_status()
+    fresh = client.post(url, json={"lines": [1, 2]}).json()
+    assert fresh["id"] != first["id"] and fresh["reused"] is False
 
 
 def test_glance_shows_only_a_sentence_that_names_the_column():

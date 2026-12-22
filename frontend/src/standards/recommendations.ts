@@ -13,14 +13,14 @@ export type Summary = ModelChoice & {
   estimate:{logical_calls_before_retries:number; billing_tokens:null; currency_cost:null};
 };
 export type Preview = Summary & {linked_documents:{id:number;rows:number}[]; requires_document_choice:boolean};
-export type Job = Summary & {id:number; author?:string; status:string; created:string; job_revision:number};
+export type Job = Summary & {id:number; name?:string; closed?:boolean; author?:string; status:string; created:string; job_revision:number};
 type Frozen = {line:number; group_id:number; version:number; system:string; schema:string; table:string; column:string; name:string};
 const path = (id:number) => '/api/standards/designs/'+id+'/recommendations';
 const job = (id:number) => '/api/standards/recommendations/'+id;
 export const preview = (id:number, data:Input) => send<Preview>(path(id)+'/preview',json('POST',data));
 export const create = (id:number, data:Input, scope_digest:string, request_key:string, author='') =>
   send<Job>(path(id),json('POST',{...data,scope_digest,request_key,...(author ? {author} : {})}));
-export const recent = (id:number) => send<Job[]>(path(id));
+export const recent = (id:number,closed=false) => send<Job[]>(path(id)+(closed ? '?closed=true' : ''));
 export const view = (id:number) => send<Detail>(job(id));
 
 const labels:Record<string,string> = {

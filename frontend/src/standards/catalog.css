@@ -60,7 +60,7 @@
 .std-dictionary > .std-table-wrap, .review-scroll { background: var(--surface); max-height: max(360px, calc(100dvh - 300px)); overflow: auto; }
 /* 사전 화면은 남은 높이를 표가 채우고 표 안에서만 스크롤한다. */
 @media (min-width:801px) and (min-height:640px) {
-  .shell-content:has(> div:not([hidden]) > .std-page > .std-dictionary > .std-table-wrap) { display:flex; flex-direction:column; height:calc(100dvh - var(--shell-header-height)); padding-bottom:14px; }
+  .shell-content:has(> div:not([hidden]) > .std-page > .std-dictionary > .std-table-wrap) { display:flex; flex-direction:column; height:calc(100dvh - var(--shell-header-height)); padding-bottom:var(--shell-gutter); }
   .shell-content > div:not([hidden]):has(> .std-page > .std-dictionary > .std-table-wrap) { flex:1; min-height:0; }
   .std-page:has(> .std-dictionary > .std-table-wrap) { display:flex; flex-direction:column; height:100%; }
   .std-dictionary:has(> .std-table-wrap) { display:flex; flex:1; flex-direction:column; min-height:0; }

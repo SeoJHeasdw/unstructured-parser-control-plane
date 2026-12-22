@@ -64,9 +64,9 @@ export function restore(id:number,key:string,lines:number[]) {
   const options=json('POST',{lines});
   return send<{count:number}>(path(id)+'/restore',{...options,headers:{...options.headers,'X-Standards-Key':key.trim()}});
 }
-export const handover = (id:number,scope:{lines:number[]}|{filters:Filter}) =>
-  send<{id:number;count:number;skipped:number}>(path(id)+'/registrations',json('POST',scope));
+export const handover = (id:number,scope:({lines:number[]}|{filters:Filter}) & {author?:string}) =>
+  send<{id:number;count:number;skipped:number;reused?:boolean}>(path(id)+'/registrations',json('POST',scope));
 /** states: 넘긴 행의 상태별 수, tables: 넘긴 행이 걸친 원천 테이블(시스템.테이블) */
-export type Work = {id:number; author:string; origin?:string; created:string; count:number; total:number;
+export type Work = {id:number; name?:string; author:string; origin?:string; created:string; count:number; total:number;
   states?:Partial<Record<keyof typeof states,number>>; tables?:string[]};
-export const recentWork = (id:number) => send<Work[]>(path(id)+'/registrations');
+export const recentWork = (id:number,closed=false) => send<Work[]>(path(id)+'/registrations'+(closed ? '?closed=true' : ''));

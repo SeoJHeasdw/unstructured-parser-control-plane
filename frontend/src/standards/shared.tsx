@@ -285,14 +285,14 @@ export function Pieces({ pieces, direction }: { pieces: Piece[]; direction: 'nam
   })}</span>;
 }
 
-/** 지금 넣은 사전과 판 지문. 같은 사전을 넣은 PC끼리 지문이 같다. */
+/** 지금 넣은 사전과 항목 수. 저장한 사람과 시각은 툴팁에 둔다. */
 export function DictionaryStrip({ state, onNavigate, link = true }: { state: DictionaryState | null; onNavigate: (route: WorkspaceRoute) => void; link?: boolean }) {
   if (!state) return null;
   const item = (kind: Kind, name: string) => {
     const summary = state[kind];
-    const saved = summary && [summary.label, summary.saved_by, summary.saved_at && savedAt(summary.saved_at), '판은 같은 사전을 넣은 PC끼리 같습니다'].filter(Boolean).join('\n');
+    const saved = summary && [summary.label, summary.saved_by, summary.saved_at && savedAt(summary.saved_at)].filter(Boolean).join('\n');
     return <span className={summary ? '' : 'is-missing'} data-tip={saved || undefined}>
-      <b>{name}</b>{summary ? <>{summary.count.toLocaleString()}개 <small>판 <code>{summary.fingerprint}</code></small></> : '없음'}
+      <b>{name}</b>{summary ? summary.count.toLocaleString()+'개' : '없음'}
     </span>;
   };
   return <div className="std-strip" aria-label="넣은 표준 사전">

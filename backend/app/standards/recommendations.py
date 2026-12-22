@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from app.standards import assist, designs, evidence, library, register, registration_agent
 from app.standards import registration_budget, registration_prompts as prompts
+from app.standards import works
 from app.standards.workflow import encode, now
 
 GROUP_SIZE = 100
@@ -310,10 +311,13 @@ def create(store, design, body, connection):
         return _existing(db, body.request_key, signature)
 
 
-def recent(store, design):
+def recent(store, design, closed=False):
     with store.session() as db:
         designs.metadata(db, design)
-        return [_job(r) for r in db.execute("SELECT * FROM recommend_jobs WHERE design=? ORDER BY id DESC LIMIT 20", (design,))]
+        names = works.names(db, "recommendation")
+        return [{**_job(r), "name": names.get(r["id"], "")} for r in db.execute(
+            f"""SELECT * FROM recommend_jobs WHERE design=? AND (id IN ({works.CLOSED}'recommendation'))=?
+                ORDER BY id DESC LIMIT 20""", (design, int(closed)))]
 
 
 def page(store, job, after_line, limit):

@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 from app.standards import registration_stream
 from app.standards import registration_metrics as metrics
-from app.standards import assist, columns, designs, evidence, library, links, naming, registration_prompts
+from app.standards import assist, columns, designs, evidence, library, links, naming, registration_prompts, works
 from app.standards.dictionary import TERM_ABBR, domain_label, name_key
 from app.standards.workflow import encode, now
 
@@ -53,7 +53,8 @@ def _work(db, rid):
 
 
 def start(store, design, body):
-    """넘길 행을 고정한다. 필터로 넘기면 아직 매핑되지 않은 행을 앞에서부터 100행, 직접 고르면 매핑된 행도 100행까지 넘긴다."""
+    """넘길 행을 고정한다. 필터로 넘기면 아직 매핑되지 않은 행을 앞에서부터 100행, 직접 고르면 매핑된 행도 100행까지 넘긴다.
+    같은 행으로 하던 작업이 목록에 있으면 새로 만들지 않고 그 작업을 돌려준다."""
     if len(body.lines) > LIMIT:
         raise HTTPException(422, f"용어 등록 신청은 한 번에 {LIMIT}행까지입니다.")
     if bool(body.lines) == (body.filters is not None):
@@ -73,36 +74,40 @@ def start(store, design, body):
                                           (*params, LIMIT))]
         if not lines:
             raise HTTPException(422, "넘길 행이 없습니다. 승인 대기·승인 완료·삭제 행은 넘기지 않고, 이미 매핑된 행은 직접 골라야 넘깁니다.")
-        rid = db.execute("INSERT INTO registrations(design,author,created,lines) VALUES(?,?,?,?)",
-                         (design, body.author.strip(), now(), json.dumps(lines))).lastrowid
-        return {"id": rid, "count": len(lines), "skipped": total - len(lines)}
+        same = db.execute(f"""SELECT max(id) FROM registrations WHERE design=? AND lines=?
+                              AND id NOT IN ({works.CLOSED}'registration')""",
+                          (design, json.dumps(lines))).fetchone()[0]
+        rid = same or db.execute("INSERT INTO registrations(design,author,created,lines) VALUES(?,?,?,?)",
+                                 (design, body.author.strip(), now(), json.dumps(lines))).lastrowid
+        return {"id": rid, "count": len(lines), "skipped": total - len(lines), "reused": bool(same)}
 
 
-def recent(store, design, limit=20):
+def recent(store, design, closed=False, limit=20):
     with store.session() as db:
-        rows = db.execute("""WITH remaining AS (
+        rows = db.execute(f"""WITH remaining AS (
                                 SELECT w.id, count(*) AS count, min(r.line) AS first
                                 FROM registrations w CROSS JOIN json_each(w.lines) l
                                 CROSS JOIN design_rows r ON r.design=w.design AND r.line=l.value
                                 WHERE w.design=? AND r.state IN (SELECT value FROM json_each(?))
+                                AND (w.id IN ({works.CLOSED}'registration'))=?
                                 GROUP BY w.id ORDER BY w.id DESC LIMIT ?
                             )
                             SELECT w.id,w.author,w.created,json_array_length(w.lines) AS total,m.count,r.payload
                             FROM remaining m JOIN registrations w ON w.id=m.id
                             JOIN design_rows r ON r.design=w.design AND r.line=m.first
-                            ORDER BY w.id DESC""", (design, encode(REMAINING), limit))
-        result = []
+                            ORDER BY w.id DESC""", (design, encode(REMAINING), int(closed), limit))
+        result, names = [], works.names(db, "registration")
         for item in rows:
             work = dict(item)
             first = json.loads(work.pop("payload") or "{}")
             work["origin"] = ".".join(filter(None, (first.get(key) for key in ("system", "table", "column"))))
-            result.append({**work, "states": {}, "tables": []})
-        works = {work["id"]: work for work in result}
+            result.append({**work, "name": names.get(work["id"], ""), "states": {}, "tables": []})
+        listed = {work["id"]: work for work in result}
         for item in db.execute("""SELECT w.id,r.state,json_extract(r.payload,'$.system') AS system,json_extract(r.payload,'$.table') AS name
                                   FROM registrations w CROSS JOIN json_each(w.lines) l
                                   CROSS JOIN design_rows r ON r.design=w.design AND r.line=l.value
-                                  WHERE w.id IN (SELECT value FROM json_each(?)) ORDER BY l.key""", (encode(list(works)),)):
-            work = works[item["id"]]
+                                  WHERE w.id IN (SELECT value FROM json_each(?)) ORDER BY l.key""", (encode(list(listed)),)):
+            work = listed[item["id"]]
             work["states"][item["state"]] = work["states"].get(item["state"], 0) + 1
             path = ".".join(filter(None, (item["system"], item["name"])))
             if path and path not in work["tables"]:
@@ -160,13 +165,14 @@ def view(store, rid):
         info = designs.metadata(db, work["design"])
         chosen = _selection(db, work, linked)
         context = context_key(store, db, work, chosen)
+        mark = works.mark(db, "registration", rid)
     names = library.places(store, [d["id"] for d in linked] + chosen)
     lexicon = store.lexicon()
     for row in rows:
         if row["name"]:
             row["compare"] = naming.similar_terms(lexicon, row["name"], row["abbr"])
-    return {"id": rid, "design": info, "author": work["author"], "created": work["created"], "prompt": work["prompt"],
-            "documents": chosen, "context": context, "linked": [{**d, **names.get(d["id"], {})} for d in linked],
+    return {"id": rid, "design": info, "author": work["author"], "created": work["created"], **mark,
+            "prompt": work["prompt"], "documents": chosen, "context": context, "linked": [{**d, **names.get(d["id"], {})} for d in linked],
             "names": {str(k): v.get("자료", "") for k, v in names.items()},
             "rows": [{**row, "proposal": stored.get(row["line"])} for row in rows]}
 
