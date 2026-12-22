@@ -141,7 +141,7 @@ function OcrDetail({ conn }: { conn: OcrConnection }) {
   return <dl className="mw-ocr-info">
     {conn.general_defaults && <div><dt>종류</dt><dd>{kind.name}<span className="mw-sub">{kind.detail}</span></dd></div>}
     <div><dt>방식</dt><dd>{OCR_MODES[used].name}<span className="mw-sub">{conn.method?.reason ?? OCR_MODES[used].detail}</span></dd></div>
-    {conn.concurrency && <div><dt>동시 호출</dt><dd>{conn.concurrency}건<span className="mw-sub">한 문서 안에서 쪽·그림을 나눠 동시에 묻는 요청 수</span></dd></div>}
+    {conn.concurrency && <div><dt>동시 호출</dt><dd>{conn.concurrency}건<span className="mw-sub">함께 처리하는 문서 전체가 나눠 쓰는 요청 수</span></dd></div>}
     <div className="mw-prompts-used"><dt>지시문</dt><dd>{prompts.map(({ key, label }) =>
       <span key={key} className="mw-prompt">{label} <code>{conn[key] || defaults[key]}</code>
         {(conn[key] || defaults[key]) === defaults[key] && <small>기본</small>}</span>)}</dd></div>
@@ -554,7 +554,7 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
             </div>
           </div>
           <small id={`${uid}-width-hint`}>{invalidConcurrency && <strong role="alert">1~16 사이의 정수를 입력하세요. </strong>}
-            문서당 1~16건까지 동시에 보냅니다. 비우면 .env 값이나 기본값 4를 씁니다. 429 오류나 시간 초과가 발생하면 수를 줄이세요. 다음 문서부터 적용됩니다.</small>
+            함께 처리하는 문서를 모두 합쳐 1~16건까지 동시에 보냅니다. 비우면 .env 값이나 기본값 4를 씁니다. 429 오류나 시간 초과가 발생하면 수를 줄이세요. 다음 문서부터 적용됩니다.</small>
         </div>
         <details className="mw-prompts" open={promptsOpen} onToggle={event => setPromptsOpen(event.currentTarget.open)}>
           <summary><SlidersHorizontal size={15} aria-hidden="true"/>고급 설정<span>{OCR_MODES[mode].name}</span><ChevronDown size={16} aria-hidden="true"/></summary>

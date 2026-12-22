@@ -1,18 +1,25 @@
-"""연결한 OCR 모델로 합성 확인 문서(samples/ocr-check)를 실제 파싱 경로 그대로 처리해, 있어야 할 글자를 센다.
+"""연결한 OCR 모델로 합성 확인 문서(samples/ocr-check)를 실제 파싱 경로 그대로 처리해, 있어야 할 글자와 도식의 연결을 센다.
 
-  Windows:  backend\\.venv\\Scripts\\python scripts\\ocr-check.py [--scans]
-  Mac:      backend/.venv/bin/python scripts/ocr-check.py [--scans]
+  Windows:  backend\\.venv\\Scripts\\python scripts\\ocr-check.py [--scans] [--models A,B] [--load]
+  Mac:      backend/.venv/bin/python scripts/ocr-check.py [--scans] [--models A,B] [--load]
 
 콘솔 '모델 연결 > OCR 모델'에 저장한 값(없으면 .env의 OCR_*)을 읽어 쓴다. 문서함에는 아무것도 남기지 않는다(임시 폴더에서 처리).
---scans: 합성 스캔 5건(COA·교정성적서·현장일지·점검표·명판)의 숫자+단위까지 센다. OCR 모델 비교 보고서와 같은 정답이다.
---show:  읽은 글자 전체를 화면에 보인다.
+--scans:  합성 스캔 5건(COA·교정성적서·현장일지·점검표·명판)의 숫자+단위까지 센다. OCR 모델 비교 보고서와 같은 정답이다.
+--models: 같은 게이트웨이의 여러 모델을 차례로 돌려 표로 견준다. 저장한 연결은 바꾸지 않는다.
+--load:   같은 크기의 그림을 1·2·4·8건씩 동시에 보내 분당 처리 장수를 잰다. 다른 사람이 쓰는 시간에는 돌리지 않는다.
+--show:   읽은 글자 전체를 화면에 보인다.
 """
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import dataclasses
+import io
 import json
 import os
 from pathlib import Path
+import re
+import statistics
 import sys
 import tempfile
 import time
@@ -20,13 +27,41 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 SCANS = ("COA-1S", "SCN-1", "SCN-2", "SCN-3", "SCN-4")
+LEVELS = (1, 2, 4, 8, 16)
+NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
+ARROW = re.compile(r"\s*(?:→|->)\s*")
+LINKS_LINE = re.compile(r"^(?:>|-) .*?도식 연결:\s*(.*)$", re.M)  # PDF·그림 파일은 인용문, Office는 보충 추출 목록
+PLACE = re.compile(r"^- \[[^\]]*\]", re.M)                          # 보충 추출의 위치 표시('슬라이드 1 그림')
 
 
 def squash(text: str) -> str:
     return "".join(text.split()).replace("℃", "°C").replace("º", "°").replace("μ", "µ").casefold()
 
 
-def read(service, path: Path) -> tuple[str, list[str], str, float]:
+def drawn_links(markdown: str) -> list[tuple[str, str]]:
+    """결과의 '도식 연결:' 줄 → (시작, 끝). 선 위의 글 '(예)'는 뺀다."""
+    pairs = []
+    for line in LINKS_LINE.findall(markdown):
+        for part in line.split(" / "):
+            ends = [squash(end) for end in ARROW.split(part)]
+            ends = ends[:1] + [re.sub(r"^\([^()]*\)(?=.)", "", end) for end in ends[1:]]
+            pairs += [pair for pair in zip(ends, ends[1:]) if pair not in pairs]
+    return pairs
+
+
+def score(item: dict, markdown: str) -> dict:
+    """글자·연결은 있어야 할 것 중 있는 수, 숫자는 원본에 없는데 결과에 있는 것."""
+    flat = squash(markdown)
+    links = [(squash(start), squash(end)) for start, end in item.get("links", [])]
+    found = drawn_links(markdown)
+    body = PLACE.sub("", re.sub(r"<!--.*?-->", "", LINKS_LINE.sub("", markdown), flags=re.S))
+    return {"missed": [value for value in item["expect"] if squash(value) not in flat], "expect": len(item["expect"]),
+            "links": len(links), "links_missed": [f"{a} → {b}" for a, b in links if (a, b) not in found],
+            "links_extra": [f"{a} → {b}" for a, b in found if links and (a, b) not in links],
+            "invented": sorted(set(NUMBER.findall(body)) - set(item["numbers"])) if "numbers" in item else []}
+
+
+def read(service, path: Path) -> tuple[str, list[str], str, float, dict]:
     doc_id = service.store_local(path, "ocr-check")["id"]
     started = time.perf_counter()
     service.enqueue(doc_id)
@@ -34,79 +69,164 @@ def read(service, path: Path) -> tuple[str, list[str], str, float]:
         time.sleep(0.2)
     seconds = time.perf_counter() - started
     if state["status"] != "completed":
-        return "", [state.get("error") or state["status"]], "실패", seconds
+        return "", [state.get("error") or state["status"]], "실패", seconds, {}
     result = service.result(doc_id)
-    return result["markdown"], result.get("warnings") or [], "완료", seconds
+    return result["markdown"], result.get("warnings") or [], "완료", seconds, result.get("ocr_timing") or {}
 
 
-def report(service, path: Path, route: str, expect: list[str], show: bool) -> tuple[int, int]:
-    text, warnings, state, seconds = read(service, path)
-    flat = squash(text)
-    missed = [value for value in expect if squash(value) not in flat]
-    print(f"\n[{len(expect) - len(missed)}/{len(expect)}] {path.name} · {route} · {state} · {seconds:.1f}초", flush=True)
-    if missed:
-        print("  결과에 없음: " + " · ".join(missed))
+def report(service, item: dict, show: bool) -> dict:
+    text, warnings, state, seconds, timing = read(service, item["path"])
+    got = score(item, text)
+    linked = f" · 연결 {got['links'] - len(got['links_missed'])}/{got['links']}" if got["links"] else ""
+    print(f"\n[{got['expect'] - len(got['missed'])}/{got['expect']}]{linked} {item['path'].name} · {item['route']} · {state} · {seconds:.1f}초", flush=True)
+    for label, values in (("결과에 없음", got["missed"]), ("빠진 연결", got["links_missed"]), ("원본에 없는 연결", got["links_extra"]), ("원본에 없는 숫자", got["invented"])):
+        if values:
+            print(f"  {label}: " + " · ".join(values))
     for warning in warnings:
         print("  경고: " + warning[:150])
     if show:
         print("  " + text.replace("\n", "\n  "))
-    return len(expect) - len(missed), len(expect)
+    return {**got, "failed": state != "완료", "seconds": seconds, "median_ms": timing.get("median_ms")}
+
+
+def check_model(settings, conn, jobs: list[dict], show: bool) -> dict | None:
+    """모델 하나로 확인 문서를 모두 처리한다. 연결이 안 되면 None."""
+    from app.adapters.ocr import layout_ready
+    from app.ocr_model import check_ocr, choose_method
+    from app.service import DocumentService
+    ready = layout_ready(settings)
+    method = choose_method(conn, ready)
+    print(f"\n===== 모델 {conn.model_id} · 종류 {conn.kind} · 방식 {method.mode}({method.reason})")
+    check = check_ocr(conn, ready)
+    print(f"연결 확인: {'됨' if check['ok'] else '안 됨'} · {check['latency_ms']} ms · 답한 모델 {check['model']} · 읽은 글자: {check.get('reply', '')}")
+    if check.get("note") or check.get("error"):
+        print("  " + (check.get("note") or check["error"]))
+    if not check["ok"]:
+        return None
+    os.environ["OCR_MODEL"] = conn.model_id
+    rows = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
+        service = DocumentService(dataclasses.replace(settings, runtime_dir=Path(temp), parse_workers=1))
+        service.start()
+        try:
+            for item in jobs:
+                rows.append(report(service, item, show))
+        finally:
+            service.stop()
+    medians = [row["median_ms"] for row in rows if row["median_ms"]]
+    return {"model": conn.model_id, "hit": sum(row["expect"] - len(row["missed"]) for row in rows), "expect": sum(row["expect"] for row in rows),
+            "links": sum(row["links"] - len(row["links_missed"]) for row in rows), "links_expect": sum(row["links"] for row in rows),
+            "links_extra": sum(len(row["links_extra"]) for row in rows), "invented": sum(len(row["invented"]) for row in rows),
+            "failed": sum(row["failed"] for row in rows), "seconds": sum(row["seconds"] for row in rows),
+            "median": statistics.median(medians) / 1000 if medians else 0.0}
+
+
+def load_pictures(count: int) -> list[bytes]:
+    """같은 크기의 서로 다른 그림. 같은 그림이면 서버가 앞의 답이나 계산을 다시 쓸 수 있다."""
+    from PIL import Image, ImageDraw
+    with Image.open(ROOT / "samples" / "ocr-check" / "01_그림파일.png") as base:
+        page = base.convert("RGB")
+    out = []
+    for number in range(count):
+        picture = page.copy()
+        ImageDraw.Draw(picture).rectangle((4 + number * 7, 4, 8 + number * 7, 8), fill="black")
+        buffer = io.BytesIO()
+        picture.save(buffer, "PNG")
+        out.append(buffer.getvalue())
+    return out
+
+
+def measure_load(conn, top: int) -> list[dict]:
+    """동시 요청 수마다 분당 처리 장수. 실패가 나오면 더 올리지 않는다."""
+    from app.ocr_model import OcrError, recognize
+    levels = [level for level in LEVELS if level <= top]
+    pictures = iter(load_pictures(sum(max(4, 2 * level) for level in levels)))
+
+    def ask(png: bytes) -> tuple[float, bool]:
+        started = time.perf_counter()
+        try:
+            recognize(conn, png, conn.page_prompt, attempts=1)
+        except OcrError as exc:
+            print("  실패: " + str(exc)[:150])
+            return time.perf_counter() - started, False
+        return time.perf_counter() - started, True
+
+    print(f"\n동시 요청별 처리량 · {conn.model_id}")
+    rows = []
+    for level in levels:
+        batch = [next(pictures) for _ in range(max(4, 2 * level))]
+        started = time.perf_counter()
+        with ThreadPoolExecutor(level) as pool:
+            done = list(pool.map(ask, batch))
+        wall = time.perf_counter() - started
+        ok = sum(1 for _, good in done if good)
+        rows.append({"level": level, "per_minute": ok / wall * 60, "median": statistics.median(seconds for seconds, _ in done), "failed": len(done) - ok})
+        print(f"  동시 {level:>2}건: 분당 {rows[-1]['per_minute']:.1f}장 · 한 장 중앙값 {rows[-1]['median']:.1f}초 · 실패 {rows[-1]['failed']}건", flush=True)
+        if rows[-1]["failed"]:
+            break
+    return rows
+
+
+def best_level(rows: list[dict]) -> dict | None:
+    """처리량이 10% 넘게 늘어난 마지막 단계. 실패가 난 단계는 고르지 않는다."""
+    best = None
+    for row in rows:
+        if not row["failed"] and (best is None or row["per_minute"] > best["per_minute"] * 1.1):
+            best = row
+    return best
 
 
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    parser = argparse.ArgumentParser(description="연결한 OCR 모델이 경로마다 글자를 읽는지 확인한다.")
+    parser = argparse.ArgumentParser(description="연결한 OCR 모델이 경로마다 글자와 도식을 읽는지 확인한다.")
     parser.add_argument("--scans", action="store_true", help="합성 스캔 5건의 숫자+단위까지 센다")
+    parser.add_argument("--models", default="", help="같은 게이트웨이에서 견줄 모델 ID(쉼표로 구분). 비우면 연결에 저장한 모델")
+    parser.add_argument("--load", nargs="?", type=int, const=8, default=0, metavar="최대", help="동시 요청 수를 올리며 분당 처리 장수를 잰다(기본 8건까지)")
     parser.add_argument("--show", action="store_true", help="읽은 글자 전체를 보인다")
     args = parser.parse_args()
 
     from app.config import Settings
     from app.connection_store import ConnectionStore
-    from app.adapters.ocr import layout_ready
-    from app.ocr_model import check_ocr, choose_method, load_ocr
+    from app.ocr_model import load_ocr
     settings = Settings.from_env()
     for key, value in ConnectionStore(settings.runtime_dir).environ().items():
         if key.startswith("OCR_"):
             os.environ[key] = value
     conn = load_ocr(os.environ)
-    if not conn.configured:
+    models = [name.strip() for name in args.models.split(",") if name.strip()] or [conn.model_id]
+    if not conn.base_url or not models[0]:
         print("OCR 모델이 연결되지 않았습니다. 콘솔 '모델 연결 > OCR 모델'에 저장한 뒤 다시 실행하세요.")
         return 2
-    ready = layout_ready(settings)
-    method = choose_method(conn, ready)
-    print(f"모델 {conn.model_id} · 종류 {conn.kind} · 방식 {method.mode}({method.reason})")
-    check = check_ocr(conn, ready)
-    print(f"연결 확인: {'됨' if check['ok'] else '안 됨'} · {check['latency_ms']} ms · 답한 모델 {check['model']} · 읽은 글자: {check.get('reply', '')}")
-    if check.get("note") or check.get("error"):
-        print("  " + (check.get("note") or check["error"]))
-    if not check["ok"]:
-        return 1
 
-    jobs = [(ROOT / "samples" / "ocr-check" / item["file"], item["route"], item["expect"])
-            for item in json.loads((ROOT / "samples" / "ocr-check" / "answers.json").read_text(encoding="utf-8"))]
+    folder = ROOT / "samples" / "ocr-check"
+    jobs = [{**item, "path": folder / item["file"]} for item in json.loads((folder / "answers.json").read_text(encoding="utf-8"))]
     if args.scans:
         truth = ROOT / "samples" / "generated" / "ground_truth"
         manifest = {item["file_id"]: item for item in json.loads((truth / "manifest.json").read_text(encoding="utf-8"))}
         for file_id in SCANS:
             gold = json.loads((truth / "gold" / f"{file_id}.json").read_text(encoding="utf-8"))
-            jobs.append((ROOT / "samples" / "generated" / "corpus" / manifest[file_id]["path"], f"합성 스캔 {file_id} 숫자+단위", gold.get("numbers_with_units", [])))
+            jobs.append({"path": ROOT / "samples" / "generated" / "corpus" / manifest[file_id]["path"], "route": f"합성 스캔 {file_id} 숫자+단위",
+                         "expect": gold.get("numbers_with_units", [])})
 
-    from app.service import DocumentService
-    import dataclasses
-    hit_total = total = 0
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
-        service = DocumentService(dataclasses.replace(settings, runtime_dir=Path(temp)))
-        service.start()
-        try:
-            for path, route, expect in jobs:
-                hit, count = report(service, path, route, expect, args.show)
-                hit_total, total = hit_total + hit, total + count
-        finally:
-            service.stop()
-    print(f"\n합계 {hit_total}/{total}. 글자가 있는지만 셉니다. 없는 값을 지어냈는지는 --show나 원문 대조로 봐야 합니다.")
-    return 0 if hit_total == total else 1
+    rows, loads = [], {}
+    for name in models:
+        chosen = dataclasses.replace(conn, model_id=name)
+        if (row := check_model(settings, chosen, jobs, args.show)) is not None:
+            rows.append(row)
+            if args.load:
+                loads[name] = best_level(measure_load(chosen, args.load))
+
+    print("\n모델 | 글자 | 도식 연결(없는 연결) | 원본에 없는 숫자 | 실패 문서 | 문서 합계 | 요청 한 번 중앙값")
+    for row in rows:
+        print(f"{row['model']} | {row['hit']}/{row['expect']} | {row['links']}/{row['links_expect']}({row['links_extra']}) | {row['invented']}개 | "
+              f"{row['failed']}건 | {row['seconds']:.0f}초 | {row['median']:.1f}초")
+        if best := loads.get(row["model"]):
+            print(f"  동시 호출 수는 {best['level']}건을 권합니다(분당 {best['per_minute']:.0f}장). 이 크기의 그림 1만 장이면 약 {10000 / best['per_minute'] / 60:.1f}시간입니다.")
+    print("\n합성 문서로 잰 값입니다. 실제 문서는 숫자와 단위를 원문 대조에서 다시 확인하세요. 읽은 글자 전체는 --show로 봅니다.")
+    good = len(rows) == len(models) and all(row["hit"] == row["expect"] and not row["invented"] for row in rows)
+    return 0 if good else 1
 
 
 if __name__ == "__main__":

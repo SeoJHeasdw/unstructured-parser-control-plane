@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from app.capacity import HEAVY_BYTES, HEAVY_WORKBOOK_BYTES
+
 
 class ChunkChanged(Exception):
     pass
@@ -35,6 +37,8 @@ _NAMED_RUN = ("CASE WHEN length(d.result_file) = 68 AND d.result_file = d.id || 
 LATEST_RUN = f"COALESCE(d.latest_success_run_id, {_NAMED_RUN})"
 # 실행의 결과 저장 키. 키가 없는 예전 실행은 이름 규칙으로 읽는다.
 _RUN_KEY = "COALESCE(r.result_key, r.document_id || '-' || r.run_id || '.md')"
+# 메모리를 많이 쓰는 작업: 큰 파일이거나, 파서를 한 번 죽여 다시 하는 파일.
+_HEAVY_JOB = (f"(j.crashes > 0 OR d.size_bytes >= CASE WHEN d.format IN ('XLSX', 'XLSM', 'XLS') THEN {HEAVY_WORKBOOK_BYTES} ELSE {HEAVY_BYTES} END)")
 
 
 def _pdf_pages(evidence: dict | None) -> int | None:
@@ -51,8 +55,9 @@ def ocr_counts(evidence: dict | None) -> dict[str, int | None]:
         calls = timing.get("calls")
         descriptions = timing.get("description_calls", 0)
         retries = timing.get("retries", 0)
-        if all(type(n) is int and 0 <= n < 2**63 for n in (calls, descriptions, retries)) and descriptions <= calls:
-            return {"ocr_calls": calls - descriptions, "ocr_descriptions": descriptions, "ocr_retries": retries}
+        reused = timing.get("reused", 0)
+        if all(type(n) is int and 0 <= n < 2**63 for n in (calls, descriptions, retries, reused)) and descriptions <= calls:
+            return {"ocr_calls": calls - descriptions + reused, "ocr_descriptions": descriptions, "ocr_retries": retries}
     return {"ocr_calls": None, "ocr_descriptions": None, "ocr_retries": None}
 
 
@@ -77,6 +82,7 @@ class DocumentRepository:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys=ON")
             connection.execute("PRAGMA busy_timeout=30000")
+            connection.execute("PRAGMA synchronous=NORMAL")
             with connection:
                 yield connection
         finally:
@@ -84,6 +90,7 @@ class DocumentRepository:
 
     def initialize(self) -> None:
         with self.connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")  # 여러 작업자가 기록하는 동안에도 화면이 읽는다
             conn.executescript('''
             CREATE TABLE IF NOT EXISTS documents (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, format TEXT NOT NULL,
@@ -118,6 +125,7 @@ class DocumentRepository:
                 not_before REAL NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS parse_jobs_due ON parse_jobs(not_before);
+            CREATE INDEX IF NOT EXISTS parse_jobs_running ON parse_jobs(running) WHERE running=1;
             CREATE TABLE IF NOT EXISTS review_requests (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 document_id TEXT NOT NULL REFERENCES documents(id),
@@ -406,10 +414,16 @@ class DocumentRepository:
             return dict(row) if row else None
 
     def next_job(self, moment: float) -> dict[str, Any] | None:
-        """지금 처리할 수 있는 가장 앞의 작업을 처리 중으로 표시해 돌려준다."""
+        """지금 처리할 수 있는 가장 앞의 작업을 처리 중으로 표시해 돌려준다.
+        메모리를 많이 쓰는 작업(큰 파일, 파서를 한 번 죽인 파일)은 그런 작업이 처리 중이면 건너뛰고 뒤의 작업을 준다."""
         with self.connect() as conn:
-            row = conn.execute("SELECT rowid, * FROM parse_jobs WHERE running=0 AND not_before<=? ORDER BY not_before, rowid LIMIT 1",
-                               (moment,)).fetchone()
+            if conn.execute("SELECT 1 FROM parse_jobs WHERE running=0 AND not_before<=? LIMIT 1", (moment,)).fetchone() is None:
+                return None
+            conn.execute("BEGIN IMMEDIATE")
+            joined = "parse_jobs j JOIN documents d ON d.id=j.document_id"
+            crowded = conn.execute(f"SELECT 1 FROM {joined} WHERE j.running=1 AND {_HEAVY_JOB} LIMIT 1").fetchone() is not None
+            row = conn.execute(f"SELECT j.rowid, j.* FROM {joined} WHERE j.running=0 AND j.not_before<=? "
+                               + (f"AND NOT {_HEAVY_JOB} " if crowded else "") + "ORDER BY j.not_before, j.rowid LIMIT 1", (moment,)).fetchone()
             if row is None:
                 return None
             conn.execute("UPDATE parse_jobs SET running=1 WHERE rowid=?", (row["rowid"],))
@@ -429,10 +443,13 @@ class DocumentRepository:
             if row:
                 self._event(conn, row[0], "processing", message)
 
-    def release_jobs(self) -> None:
-        """정상 종료: 하던 작업을 죽은 횟수에 세지 않고 대기로 돌린다."""
+    def release_jobs(self, run_id: str | None = None) -> None:
+        """정상 종료: 하던 작업(run_id가 없으면 전부)을 죽은 횟수에 세지 않고 대기로 돌린다."""
         with self.connect() as conn:
-            conn.execute("UPDATE parse_jobs SET running=0 WHERE running=1")
+            if run_id is None:
+                conn.execute("UPDATE parse_jobs SET running=0 WHERE running=1")
+            else:
+                conn.execute("UPDATE parse_jobs SET running=0 WHERE run_id=?", (run_id,))
 
     def drop_job(self, run_id: str) -> None:
         with self.connect() as conn:

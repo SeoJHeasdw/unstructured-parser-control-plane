@@ -246,7 +246,7 @@ def test_office_ocr_does_not_queue_every_decoded_image_when_service_is_slow(tmp_
 
     session = ModelOcr(Settings(tmp_path))
     session.width = 2
-    def slow_read(image):
+    def slow_read(image, **_):
         time.sleep(0.04)
         return OcrText(str(image.width), 1, False)
 

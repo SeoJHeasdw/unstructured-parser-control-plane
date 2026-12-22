@@ -13,6 +13,7 @@ FIDELITY_CODES = {
     "supplemented": "supplement",
     "image_ocr_review": "img-ocr",
     "images_not_read": "img-skip",
+    "metafiles_not_read": "img-skip",
 }
 
 

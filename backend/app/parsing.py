@@ -151,7 +151,7 @@ class ParseEngine:
         (최종 본문, 보충 줄 위치, 경고, 충실도 보고, OCR 적용 여부)."""
         warnings: list[str] = []
         fidelity = None
-        ocr = ModelOcr(self.settings)
+        ocr = ModelOcr(self.settings, options=options)
         describe = wants_description(self.settings, options)
         pictures = PictureOcr(ocr, describe=describe) if ocr.configured else None
         if describe and not ocr.configured:

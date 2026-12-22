@@ -7,6 +7,7 @@ export const RESET_REMOVED: [string, string][] = [
   ['uploads', '올리거나 가져온 원본의 사본'],
   ['results', '파싱 결과'],
   ['structure', '구조 분석 결과'],
+  ['ocr-readings.sqlite3', 'OCR 모델이 읽은 글(같은 그림을 다시 묻지 않으려고 남긴 것)'],
   ['work', '처리 중 임시 파일'],
   ['agent', '에이전트 호출 기록·묶음(B번호)·원본 경로 대응'],
   ['retrieval', '청킹·임베딩 평가 결과·평가 질문·임베딩 캐시'],

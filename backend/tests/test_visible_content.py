@@ -585,7 +585,7 @@ def test_pptx_cropped_pictures_reach_ocr_as_shown(tmp_path):
     path.write_bytes(_sample("audit-ppt-image-crop.pptx"))
 
     class Recorder:
-        describing, stats, applied, errors = False, {}, True, []
+        stats, applied, errors = {}, True, []
 
         def __init__(self):
             self.seen = []
@@ -595,6 +595,9 @@ def test_pptx_cropped_pictures_reach_ocr_as_shown(tmp_path):
             return data
 
         def finish(self, key, location):
+            return ""
+
+        def description(self, key):
             return ""
 
         def close(self):

@@ -8,13 +8,16 @@ from __future__ import annotations
 
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+import base64
+from dataclasses import dataclass, replace
 from importlib.util import find_spec
 import io
 import logging
 import re
 import threading
+import time
 
+from app import ocr_model
 from app.adapters.base import ParsedDocument, ParserError
 from app.config import Settings
 from app.connection_store import stored_environ
@@ -22,8 +25,11 @@ from app.docling_models import LAYOUT_FILES, missing_files
 from app.formats import IMAGE_FORMATS
 from app.models import ResultLocation
 from app.notices import notice
-from app.ocr_model import THINKING_ONLY, OcrConnection, OcrError, choose_method, cut_repetition, load_ocr, normalize, recognize
+from app.ocr_model import MAX_TOKENS, TEST_PNG, THINKING_ONLY, OcrConnection, OcrError, choose_method, cut_repetition, load_ocr, normalize, recognize
+from app.ocr_reuse import Readings, reading_key
+from app.ocr_slots import slot
 from app.ocr_timing import OcrCall, timing_summary
+from app.parse_policy import BY_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -45,10 +51,44 @@ DESCRIPTION_UNAVAILABLE = notice("other", "그림 설명을 켰지만 OCR 모델
 _DECORATIVE = re.compile(r"^[\s'\"“”‘’(]*장식[\s.。'\"“”‘’)]*$")
 
 
-def wants_description(settings: Settings, options: dict | None) -> bool:
-    """파싱 옵션(image_description)이 있으면 그것, 없으면 서버 기본값."""
+# 문서 속 그림을 범용 비전 모델로 읽을 때 쪽 지시문 뒤에 붙인다. 쪽 전체 스캔에는 붙이지 않는다: 지시문이 길어지면 일반 글자를 다르게 읽는 일이 있다.
+LINKS_MARK = "[연결]"
+LINKS_PROMPT = (" 상자나 기호가 선·화살표로 이어진 도식(흐름도·구성도·계통도·조직도)이 있을 때만, 글자를 다 적은 뒤 마지막에 '[연결]'이라고 한 줄 쓰고 그 아래에 "
+                "그려진 연결을 'A → B' 형식으로 한 줄에 하나씩 적으세요. 선 위에 글자가 있으면 'A →(예) B'처럼 적으세요. 그려지지 않은 연결은 적지 마세요. "
+                "도식이 없으면 '[연결]'을 쓰지 마세요.")
+_LINKS_LINE = re.compile(r"^\W*\[연결\]\W*$", re.M)
+_ARROW = re.compile(r"\s*(?:→|->|⟶|➔|➜)\s*")
+_ARROW_LABEL = re.compile(r"^\([^()]*\)\s*(?=\S)")
+_UNREADABLE = re.compile(r"(?:\[\?\]\s*)+")  # 읽을 수 없다는 표시뿐인 답
+
+
+def description_mode(settings: Settings, options: dict | None) -> str:
+    """그림 설명(파싱 옵션 image_description): off(글자만) · diagram(도식이면 그려진 연결도) · on(그림마다 설명). 없으면 서버 기본값."""
     value = (options or {}).get("image_description")
-    return value == "on" if value in ("on", "off") else settings.image_description
+    return value if value in BY_KEY["image_description"].values else "on" if settings.image_description else BY_KEY["image_description"].default
+
+
+def wants_description(settings: Settings, options: dict | None) -> bool:
+    return description_mode(settings, options) == "on"
+
+
+def split_links(text: str) -> tuple[str, list[str]]:
+    """모델 답 → (그림 속 글자, 도식의 연결). 연결은 양 끝 글자가 모두 읽은 글자에 있는 줄만 남긴다.
+    이어진 곳이 하나뿐이면 버린다: 도식이 아닌 사진·화면 캡처에서 모델이 하나쯤 지어낸다."""
+    mark = _LINKS_LINE.search(text)
+    if not mark:
+        return text, []
+    body = text[:mark.start()].strip()
+    seen = re.sub(r"[\s|]", "", body)
+    links, joints = [], 0
+    for line in text[mark.end():].splitlines():
+        line = line.strip().lstrip("-*•").strip()
+        ends = _ARROW.split(line)
+        if len(ends) > 1 and all((end := re.sub(r"[\s|]", "", part)) and (end in seen or re.sub(r"[\s|]", "", _ARROW_LABEL.sub("", part)) in seen)
+                                 for part in ends) and line not in links:
+            links.append(line)
+            joints += len(ends) - 1
+    return body, links if joints > 1 else []
 
 
 def description_block(text: str) -> str:
@@ -70,12 +110,24 @@ def fit_pixels(image, pixels: int):
     return image
 
 
+def _backdrop(rgba) -> str:
+    """투명 배경 뒤에 깔 색. 흰 글자·선으로 그린 그림(어두운 화면에서 내보낸 도식)은 흰 바탕에서 사라진다."""
+    alpha = rgba.getchannel("A")
+    if alpha.getextrema()[0] > 127:
+        return "white"
+    shades = rgba.convert("L").histogram(alpha.point(lambda value: 255 if value > 127 else 0))
+    drawn = sum(shades)
+    if not drawn or sum(shades[225:]) < 0.1 * drawn:
+        return "white"
+    return "#303030" if sum(shades[:96]) < 0.01 * drawn else "#808080"  # 검은 것과 흰 것이 섞였으면 둘 다 보이는 회색
+
+
 def _rgb(image):
     from PIL import Image
     if image.mode == "RGB":
         return image
     rgba = image.convert("RGBA")
-    flat = Image.new("RGB", rgba.size, "white")
+    flat = Image.new("RGB", rgba.size, _backdrop(rgba))
     flat.paste(rgba, mask=rgba.getchannel("A"))
     return flat
 
@@ -197,12 +249,21 @@ class OcrText:
     regions: int
     repeated: bool
     truncated: bool = False
+    links: str = ""  # 도식의 연결(모델이 읽은 것). 줄마다 하나
+
+
+class PictureUnread(ParserError):
+    """게이트웨이는 답하는데 이 그림만 읽지 못했다(시간 초과, 거절). 문서의 나머지는 그대로 쓴다."""
+
+
+FRESH_OCR = "ocr_fresh"  # 사람이 화면에서 다시 파싱한 문서: 남겨 둔 답을 쓰지 않고 모델에 새로 묻는다(파서에 넘기는 옵션)
+PROBE_SECONDS = 60
 
 
 class ModelOcr:
     """한 문서를 처리하는 동안 쓰는 OCR 세션. 연결 설정은 만들 때 한 번 읽는다."""
 
-    def __init__(self, settings: Settings, conn: OcrConnection | None = None):
+    def __init__(self, settings: Settings, conn: OcrConnection | None = None, options: dict | None = None):
         self.settings = settings
         self.conn = conn or load_ocr(stored_environ(settings.runtime_dir))
         self.method = choose_method(self.conn, layout_ready(settings))
@@ -215,6 +276,14 @@ class ModelOcr:
         self.width = self.conn.concurrency
         self._slots = threading.BoundedSemaphore(self.width)
         self._count = threading.Lock()
+        self._readings = Readings(settings.runtime_dir) if settings.ocr_reuse else None
+        self._fresh = bool((options or {}).get(FRESH_OCR))
+        self.reads_links = self.conn.kind == "general" and description_mode(settings, options) == "diagram"
+        self.reused = 0                # 남겨 둔 답을 쓴 그림 수
+        self.unread: list[tuple[int | None, str]] = []  # 이 그림만 읽지 못한 쪽과 이유
+        self._probe = threading.Lock()
+        self._answered = float("-inf")  # 게이트웨이가 마지막으로 답한 시각
+        self._down: OcrError | None = None
 
     @property
     def configured(self) -> bool:
@@ -241,26 +310,72 @@ class ModelOcr:
         return notes
 
     def timing_evidence(self) -> dict:
-        if not self._timings:
-            return {"ocr_timing": {"calls": 0}} if self.configured else {}
-        return {"ocr_timing": timing_summary(self._timings, self.width)}
+        if not self.configured and not self._timings:
+            return {}
+        timing = timing_summary(self._timings, self.width) if self._timings else {"calls": 0}
+        return {"ocr_timing": {**timing, "reused": self.reused} if self.reused else timing}
+
+    def unread_notes(self, what: str) -> list[str]:
+        """이 그림만 읽지 못한 쪽·프레임의 경고. what: 'PDF 쪽'처럼 번호가 가리키는 것."""
+        if not self.unread:
+            return []
+        places = ", ".join(map(str, sorted({page for page, _ in self.unread if page is not None})))
+        return [notice("ocr-fail", f"OCR 모델이 읽지 못한 {what}: {places} ({len(self.unread)}건). 게이트웨이는 답하는데 그 그림에서만 실패했습니다: "
+                       f"{self.unread[-1][1]} 그 그림의 글자는 결과에 없으니 원본에서 확인해 주세요.")]
+
+    def _alive(self, since: float) -> bool:
+        """since 뒤에 다른 요청이 답을 받았거나 작은 확인 그림에 답하면 게이트웨이는 살아 있다."""
+        with self._probe:
+            if self._answered < since:
+                try:
+                    recognize(self.conn, base64.b64decode(TEST_PNG), self.method.prompt, max_tokens=16, attempts=1, timeout=PROBE_SECONDS)
+                except OcrError:
+                    return False
+                self._answered = time.monotonic()
+            return True
+
+    def _failure(self, exc: OcrError, since: float, page: int | None) -> ParserError:
+        """게이트웨이 장애면 남은 그림도 묻지 않고 문서를 멈춘다. 이 그림만의 실패면 PictureUnread로 적고 문서를 이어 간다."""
+        if self._down is None and self._alive(since):
+            if ocr_model.is_transient(exc.status):
+                ocr_model.blame_picture()
+            with self._count:
+                self.unread.append((page, str(exc)))
+            return PictureUnread(str(exc), code="parse_failed")
+        self._down = self._down or exc
+        return ParserError(str(exc), code="parse_failed")
 
     def _call(self, image, prompt: str, page: int | None = None, kind: str = "page") -> OcrText:
         png = _png(image, scan=page is not None and kind == "page")
+        key = reading_key(self.conn, prompt, MAX_TOKENS[self.conn.kind], png) if self._readings else ""
+        reading = self._readings.get(key) if self._readings and not self._fresh else None
+        if reading is None:
+            reading = self._ask(png, prompt, page, kind)
+            if self._readings:
+                self._readings.put(key, reading)
+        else:
+            with self._count:
+                self.reused += 1
+        with self._count:
+            self.calls += 1
+            if reading.model:
+                self.served.add(reading.model)
+        text, repeated = cut_repetition(normalize(reading.text))
+        return OcrText("" if _UNREADABLE.fullmatch(text) else text, 1, repeated, reading.truncated)
+
+    def _ask(self, png: bytes, prompt: str, page: int | None, kind: str) -> ocr_model.Reading:
         trace = OcrCall(page, kind) if page is not None else None
-        with self._slots:
+        with self._slots, slot(self.settings.work, self.width, ocr_model.on_attempt):
+            if self._down:
+                raise self._down
             try:
                 reading = recognize(self.conn, png, prompt, trace=trace)
             finally:
                 if trace and trace.attempts:
                     with self._count:
                         self._timings.append(trace)
-        with self._count:
-            self.calls += 1
-            if reading.model:
-                self.served.add(reading.model)
-        text, repeated = cut_repetition(normalize(reading.text))
-        return OcrText(text, 1, repeated, reading.truncated)
+        self._answered = time.monotonic()
+        return reading
 
     def describe(self, image, *, page: int | None = None) -> str:
         """그림 설명(모델 생성). 장식뿐이거나 호출이 실패하면 빈 글(설명은 보조라 문서 처리를 멈추지 않고 notes에 센다)."""
@@ -277,9 +392,17 @@ class ModelOcr:
         return text
 
     def read(self, image, *, page: int | None = None, kind: str = "page") -> OcrText:
-        """그림 한 장(쪽 하나)을 읽는다. 호출 실패는 ParserError로 바꾼다."""
+        """그림 한 장(쪽 하나)을 읽는다. 호출 실패는 ParserError, 이 그림만의 실패는 PictureUnread."""
+        started = time.monotonic()
         image = _rgb(image)
         try:
+            if self.method.mode == "page" and self.reads_links and kind == "picture":
+                found = self._call(image, self.method.prompt + LINKS_PROMPT, page, kind)
+                text, links = split_links(found.text)
+                if links:
+                    with self._count:
+                        self.described += 1
+                return replace(found, text=text, links="도식 연결: " + "\n".join(links) if links else "")
             if self.method.mode == "page":
                 return self._call(image, self.method.prompt, page, kind)
             layout = Layout.get(self.settings)
@@ -295,7 +418,14 @@ class ModelOcr:
             parts = [result.text for result in results if result.text.strip()]
             return OcrText("\n\n".join(parts), len(crops), any(result.repeated for result in results), any(result.truncated for result in results))
         except OcrError as exc:
-            raise ParserError(str(exc), code="parse_failed") from exc
+            raise self._failure(exc, started, page) from exc
+
+    def read_or_skip(self, image, *, page: int | None = None, kind: str = "page") -> OcrText:
+        """read와 같지만 이 그림만의 실패는 빈 글로 두고 unread에 남긴다."""
+        try:
+            return self.read(image, page=page, kind=kind)
+        except PictureUnread:
+            return OcrText("", 0, False)
 
 
 def ordered_map(fn, items, width: int):
@@ -349,14 +479,14 @@ def iter_frames(source, expected: str | None = None):
 
 
 def parse_image(path, extension: str, settings: Settings, options: dict | None = None) -> ParsedDocument:
-    ocr = ModelOcr(settings)
+    ocr = ModelOcr(settings, options=options)
     if not ocr.configured:
         raise ParserError(MODEL_HELP, code="parser_unavailable")
     describe = wants_description(settings, options)
     parts, locations, empty, repeated, truncated = [], [], [], [], []
     line = 1
     for page, frame in iter_frames(path, IMAGE_FORMATS[extension]):
-        result = ocr.read(frame)
+        result = ocr.read_or_skip(frame, page=page, kind="frame" if extension in ("TIF", "TIFF") else "picture")
         if result.repeated:
             repeated.append(page)
         if result.truncated:
@@ -364,8 +494,8 @@ def parse_image(path, extension: str, settings: Settings, options: dict | None =
         text = result.text.strip()
         if not text:
             empty.append(page)
-        if describe:
-            summary = ocr.describe(frame)
+        if describe or result.links:
+            summary = result.links or ocr.describe(frame)
             if summary:
                 text = (text or "_(그림 속 글자 없음)_") + "\n\n" + description_block(summary)
         if not text:
@@ -377,13 +507,15 @@ def parse_image(path, extension: str, settings: Settings, options: dict | None =
     if not parts:
         if truncated:  # 글자 없는 사진과 구별한다: 모델이 답을 끝내지 못한 실패
             raise ParserError(THINKING_ONLY, code="parse_failed")
+        if ocr.unread:
+            raise ParserError(ocr.unread[-1][1], code="parse_failed")
         raise ParserError("이미지에서 글자를 찾지 못했습니다.", code="no_text")
-    warnings = [OCR_READ_WARNING, *ocr.notes()]
+    warnings = [OCR_READ_WARNING, *ocr.notes(), *ocr.unread_notes("프레임")]
     if truncated:
         warnings.append(notice("ocr-cut", TRUNCATED_WARNING + "프레임 " + ", ".join(map(str, truncated))))
     if empty:
         warnings.append(notice("ocr-empty", "글자를 인식하지 못한 프레임: " + ", ".join(map(str, empty))))
     if repeated:
         warnings.append(REPEAT_WARNING)
-    evidence = {"kind": "image", "image_description": "on" if describe else "off"}
+    evidence = {"kind": "image", "image_description": description_mode(settings, options)}
     return ParsedDocument("\n\n".join(parts), "ocr-model", ocr.version, True, locations, warnings, evidence=evidence)

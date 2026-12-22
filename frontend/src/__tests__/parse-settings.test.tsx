@@ -13,9 +13,9 @@ const policies: ParsePolicy[] = [
   { key: 'pptx_notes', label: '발표자 메모', group: 'PowerPoint', formats: ['PPTX'], default: 'include', value: 'exclude', origin: 'saved',
     reason: '메모에 검토 의견·근거 수치가 자주 있다.', checked_by_source: true,
     choices: [{ value: 'include', label: '넣기 — 슬라이드 내용 끝에' }, { value: 'exclude', label: '빼기 — 슬라이드 화면의 글만' }] },
-  { key: 'image_description', label: '그림 설명(모델 생성)', group: '그림', formats: ['PDF', 'PPTX', 'XLSX'], default: 'off', value: 'off', origin: 'default',
+  { key: 'image_description', label: '그림 설명(모델 생성)', group: '그림', formats: ['PDF', 'PPTX', 'XLSX'], default: 'diagram', value: 'diagram', origin: 'default',
     reason: '모델이 만든 설명은 원본 글자가 아니다.', checked_by_source: false,
-    choices: [{ value: 'off', label: '넣지 않음 — 그림 속 글자만' }, { value: 'on', label: '넣기 — 모델이 만든 설명을' }] },
+    choices: [{ value: 'diagram', label: '도식의 연결만' }, { value: 'off', label: '넣지 않음 — 그림 속 글자만' }, { value: 'on', label: '모두 넣기 — 모델이 만든 설명을' }] },
 ];
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });

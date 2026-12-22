@@ -16,8 +16,8 @@ import re
 
 from app.verify_rules import UnitCheck
 from app.verify_rules.chart import same_value, value_text
-from app.verify_rules.normalize import (CHART_KIND, CONSOLE_LABEL, DESCRIPTION_MARK, HEADING, IMAGE_MARK, PICTURE_LABEL, PICTURE_PLACE, SEPARATOR,
-                                        SUPPLEMENT_OCR, cell_texts as split_cell_texts, cells as split_cells, clip, compact, value_key)
+from app.verify_rules.normalize import (CHART_KIND, CONSOLE_LABEL, HEADING, IMAGE_MARK, PICTURE_PLACE, SEPARATOR,
+                                        cell_texts as split_cell_texts, cells as split_cells, clip, compact, unlayered, value_key)
 from app.verify_rules.severity import sensitive, verdict
 from app.xlsx_controls import column_letters
 
@@ -275,7 +275,7 @@ class CellRule:
                 source_text = "".join(choice for choices in grid.values() for choice in choices)
             if n in rows_here and not raw.lstrip().startswith("|") and key in source_text:
                 continue
-            if PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw or DESCRIPTION_MARK in raw:
+            if unlayered(raw):
                 continue
             if key in titles or (HEADING.match(raw) and key in sheets):
                 continue  # 차트 제목, 시트 이름 제목

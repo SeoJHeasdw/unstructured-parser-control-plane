@@ -16,7 +16,9 @@ from urllib.parse import unquote_to_bytes
 
 from app.fidelity.prepare import WordFonts, font_slots
 from app.format_readers.drawing_text import DIAGRAM_JOIN, DrawnStats, diagram_id, diagram_reader, diagram_texts, open_paragraph
+from app.format_readers.metafile import Metafile, drawn, read_metafile
 from app.format_readers.ooxml import anchor_cell, main_part, q, read_part, read_rels, read_xml, rich_text, typed_target
+from app.format_readers.shape_links import shape_links
 from app.format_readers.slide_flow import open_slide
 from app.format_readers.word_flow import cell_merge, read_flow, read_styles, row_cells, table_rows
 from app.notices import notice
@@ -32,6 +34,7 @@ MEDIA_BYTES = 256 * 1024**2
 MEDIA_VISITS = 512
 RASTER = {"png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "jfif", "webp"}
 METAFILE = {"emf", "wmf", "emz", "wmz"}
+_OLE = "{urn:schemas-microsoft-com:office:office}OLEObject"
 _DRAWN_FORMULA = re.compile(r"Equation|MathType|ChemDraw|ChemSketch|ISIS|MDL", re.I)  # 화면 그림만 남는 수식·구조식 개체(OLE ProgID)
 
 
@@ -52,6 +55,7 @@ class Inventory:
         self.hidden_sheets: list[str] = []
         self.merged: list[dict] = []
         self.images = {"total": 0, "raster": 0, "svg": 0, "metafile": 0, "charts": 0, "in_groups": 0,
+                       "metafile_unread": 0, "metafile_ocr": 0,
                        "in_text_boxes": 0, "in_objects": 0, "svg_with_text": 0, "raster_in_svg": 0}
         self.notes: list[str] = []
 
@@ -66,10 +70,16 @@ class Inventory:
     def add_item(self, item):
         self.items.append(item)
 
-    def add_picture(self, ctx: dict, key: bytes, location: str) -> None:
-        """OCR 모델에 맡긴 그림의 자리. 결과는 settle()에서 문서 순서대로 채운다(모델 호출은 그 사이 동시에 돈다)."""
-        item = {k: ctx[k] for k in ("sheet", "row", "column", "columns") if k in ctx}
-        self.items.append({**item, "pending": (key, location)})
+    def add_links(self, parents, location: str, **place) -> None:
+        """도형과 연결선으로 그린 도식의 연결."""
+        links = shape_links(parents)
+        if links:
+            self.add_item({"kind": "shape_links", "text": "\n".join(links), "location": location, **place})
+
+    def add_picture(self, ctx: dict, key: bytes, location: str, *, exact: bool = False) -> None:
+        """OCR 모델에 맡긴 그림의 자리. 결과는 settle()에서 문서 순서대로 채운다(모델 호출은 그 사이 동시에 돈다).
+        exact: 글자는 파일에서 이미 읽었다. 모델에는 설명·도식의 연결만 받는다."""
+        self.items.append({**_place(ctx), "pending": (key, location, exact)})
 
     def settle(self) -> None:
         if not any("pending" in item for item in self.items):
@@ -79,11 +89,11 @@ class Inventory:
             if "pending" not in item:
                 self.items.append(item)
                 continue
-            key, location = item.pop("pending")
+            key, location, exact = item.pop("pending")
             text = self.ocr.finish(key, location)
-            if text:
+            if text and not exact:
                 self.add_item({**item, "kind": "image_ocr", "text": text, "location": location})
-            summary = self.ocr.description(key) if self.ocr.describing else ""
+            summary = self.ocr.description(key)
             if summary:
                 self.add_item({**item, "kind": "image_description", "text": summary, "location": location})
 
@@ -96,6 +106,10 @@ class Inventory:
 
 
 # ---------------------------------------------------------------- 공통
+
+def _place(ctx: dict) -> dict:
+    return {key: ctx[key] for key in ("sheet", "row", "column", "columns") if key in ctx}
+
 
 def _picture_bytes(inv, archive, name, limit):
     if archive is None:
@@ -254,6 +268,28 @@ def _raster_ocr(inv: Inventory, archive: zipfile.ZipFile, target: str, location:
     inv.add_picture(ctx, key, location)
 
 
+def _metafile(inv: Inventory, archive: zipfile.ZipFile, target: str, location: str, ctx: dict) -> None:
+    """EMF·WMF 그림: 그리기 명령에 든 글자를 읽는다. 글자가 없으면 담긴 사진이나 그린 그림을 OCR 모델로 읽는다."""
+    if ctx.get("formula"):
+        return  # 수식·구조식 개체의 미리보기: 조각난 글자라 싣지 않고 따로 알린다
+    data = None
+    if inv.media_visits < MEDIA_VISITS:
+        inv.media_visits += 1
+        data = _picture_bytes(inv, archive, target, 32 * 1024**2)
+    found = read_metafile(data) if data else Metafile()
+    exact = bool(found.text) and not found.unreadable
+    picture = None
+    if data and inv.ocr and (not exact or inv.ocr.explains):
+        picture = drawn(data) or (None if exact else found.bitmap)
+    if exact or (found.text and not picture):
+        inv.add_item({**_place(ctx), "kind": "metafile_text", "text": found.text, "location": f"{location} 도형 그림"})
+    if picture:
+        inv.images["metafile_ocr"] += 1
+        inv.add_picture(ctx, inv.ocr.start(picture), f"{location} 도형 그림", exact=exact)
+    elif not exact:
+        inv.images["metafile_unread"] += 1
+
+
 def _image(inv: Inventory, archive: zipfile.ZipFile, target: str | None, svg_target: str | None, location: str, ctx: dict) -> None:
     inv.images["total"] += 1
     for flag, key in (("group", "in_groups"), ("textbox", "in_text_boxes"), ("object", "in_objects")):
@@ -269,6 +305,7 @@ def _image(inv: Inventory, archive: zipfile.ZipFile, target: str | None, svg_tar
             _raster_ocr(inv, archive, target, location + " 대체 그림", ctx)
     elif ext in METAFILE:
         inv.images["metafile"] += 1
+        _metafile(inv, archive, target, location, ctx)
     else:
         inv.images["raster"] += 1
         if inv.ocr and target:
@@ -325,10 +362,12 @@ class _Docx:
         if handler:
             handler(el, st)
             return
-        if tag == q("wpg", "wgp"):
+        if tag == q("w", "drawing"):
+            self.inv.add_links([el], f"{st.get('loc') or '본문'} 도형")
+        elif tag == q("wpg", "wgp"):
             st = {**st, "group": True}
         elif tag == q("w", "object"):
-            st = {**st, "object": True}
+            st = {**st, "object": True, "formula": any(_DRAWN_FORMULA.search(ole.get("ProgID") or "") for ole in el.iter(_OLE))}
         for child in el:
             self.walk(child, st)
 
@@ -524,7 +563,7 @@ def _probe_docx(archive: zipfile.ZipFile, inv: Inventory, policies: dict | None 
         inv.notes.append(notice("part-skip", f"문서 안에 통째로 끼운 다른 문서 {flow.parts_unread}개(altChunk·하위 문서)는 읽지 않았습니다. 원본에서 확인해 주세요."))
     if flow.equations_kept:
         inv.notes.append(notice("equation", f"분수·근호 등이 든 수식 {flow.equations_kept}개는 LaTeX로 적었습니다. 원본에서 확인해 주세요."))
-    drawn = [name for el in root.iter("{urn:schemas-microsoft-com:office:office}OLEObject") if _DRAWN_FORMULA.search(name := el.get("ProgID") or "")]
+    drawn = [name for el in root.iter(_OLE) if _DRAWN_FORMULA.search(name := el.get("ProgID") or "")]
     if drawn:
         inv.notes.append(notice("formula-obj", f"개체로 넣은 수식·화학 구조식 {len(drawn)}개({', '.join(sorted(set(drawn))[:3])})는 그림이라 글자로 읽지 못했습니다. "
                                 "원본에서 확인해 주세요."))
@@ -736,10 +775,12 @@ def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: s
         return
     rels, diagram = read_rels(archive, part), diagram_texts(archive, part)
     crops = _crops(root)
+    shown = []
     for anchor in root:
         start = anchor_cell(anchor, "from")
         if start and (start[1] + 1 in skip[0] or start[0] + 1 in skip[1]):
             continue  # 결과에서 뺀 숨긴 행·열에 놓인 도형
+        shown.append((start, anchor))
         end = anchor_cell(anchor, "to") or start
         if start:
             area = f"{_col_letters(start[0])}{start[1] + 1}" + (f":{_col_letters(end[0])}{end[1] + 1}" if end != start else "")
@@ -789,11 +830,13 @@ def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: s
                 elif child.tag == q("xdr", "graphicFrame"):
                     inv.images["charts"] += 1
         visit(anchor, False)
+    first = min((start for start, _ in shown if start), key=lambda cell: (cell[1], cell[0]), default=None)
+    inv.add_links([anchor for _, anchor in shown], f"{sheet} 도형", sheet=sheet, **({"row": first[1] + 1, "column": first[0] + 1, "columns": 1} if first else {}))
 
 
 # ---------------------------------------------------------------- PPTX
 
-def _probe_pptx(archive: zipfile.ZipFile, inv: Inventory) -> None:
+def _probe_pptx(archive: zipfile.ZipFile, inv: Inventory, policies: dict | None = None) -> None:
     main = main_part(archive, set(archive.namelist())) or "ppt/presentation.xml"
     presentation = read_part(archive, main, inv.notes)
     rels = read_rels(archive, main)
@@ -809,7 +852,7 @@ def _probe_pptx(archive: zipfile.ZipFile, inv: Inventory) -> None:
             continue
         root = read_part(archive, slide, inv.notes)
         crops = _crops(root)
-        if root is None:
+        if root is None or (root.get("show") in ("0", "false") and chosen(policies, "pptx_hidden_slides") == "exclude"):
             continue
         location = f"슬라이드 {number}"
         rels = read_rels(archive, slide)
@@ -835,6 +878,7 @@ def _probe_pptx(archive: zipfile.ZipFile, inv: Inventory) -> None:
                 else:
                     visit(child, group)
         visit(root, False)
+        inv.add_links(root.iter(q("p", "spTree")), f"{location} 도형", page=number)
 
 
 def probe(path, extension: str, ocr: PictureOcr | None = None, policies: dict | None = None) -> dict:
@@ -846,7 +890,7 @@ def probe(path, extension: str, ocr: PictureOcr | None = None, policies: dict | 
         elif extension in ("XLSX", "XLSM"):
             _probe_xlsx(archive, inv, policies)
         elif extension in ("PPTX", "PPTM"):
-            _probe_pptx(archive, inv)
+            _probe_pptx(archive, inv, policies)
     if ocr:
         try:
             inv.settle()

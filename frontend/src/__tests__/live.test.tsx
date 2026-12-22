@@ -377,6 +377,8 @@ describe('마지막 성공 결과 및 파싱 경고',()=>{
   it('모델을 부르지 않은 실행과 기록이 없는 실행을 구별한다', () => {
     const {rerender} = render(<OcrTimingDetails timing={{calls:0}}/>);
     expect(screen.getByText(/OCR 모델 호출 0회/)).toBeTruthy();
+    rerender(<OcrTimingDetails timing={{calls:0, reused:3}}/>);
+    expect(screen.getByText(/쪽·그림 3장은 같은 그림을 전에 읽은 결과를 다시 썼습니다/)).toBeTruthy();
     rerender(<OcrTimingDetails timing={null}/>);
     expect(screen.queryByText(/OCR 모델 호출/)).toBeNull();
   });

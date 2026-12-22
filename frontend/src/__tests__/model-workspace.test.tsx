@@ -296,7 +296,7 @@ describe('OCR 모델 연결', () => {
     });
     const { user, card } = await openOcrTab();
     expect(within(card).getByText('동시 호출')).toBeTruthy();
-    expect(within(card).getByText(/쪽·그림을 나눠 동시에 묻는 요청 수/).parentElement?.textContent).toContain('4건');
+    expect(within(card).getByText(/함께 처리하는 문서 전체가 나눠 쓰는 요청 수/).parentElement?.textContent).toContain('4건');
     await user.click(within(card).getByRole('button', { name: '설정 편집' }));
     let dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
     const width = within(dialog).getByRole('spinbutton', { name: '동시 호출 수' }) as HTMLInputElement;
@@ -306,7 +306,7 @@ describe('OCR 모델 연결', () => {
     await user.click(within(dialog).getByRole('button', { name: '저장' }));
     expect(calls.filter(call => call.method === 'PUT').at(-1)!.body).toMatchObject({ concurrency: 2 });
     const updated = await screen.findByRole('region', { name: 'OCR 모델' });
-    expect(within(updated).getByText(/쪽·그림을 나눠 동시에 묻는 요청 수/).parentElement?.textContent).toContain('2건');
+    expect(within(updated).getByText(/함께 처리하는 문서 전체가 나눠 쓰는 요청 수/).parentElement?.textContent).toContain('2건');
     await user.click(within(updated).getByRole('button', { name: '설정 편집' }));
     dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
     await user.clear(within(dialog).getByRole('spinbutton', { name: '동시 호출 수' }));

@@ -20,8 +20,8 @@ import math
 
 from app.verify_rules import UnitCheck
 from app.verify_rules.hidden_layer import HiddenLayerCheck, check_hidden_layer
-from app.verify_rules.normalize import (DESCRIPTION_MARK, DIGIT, GARBLED, LIST_MARKER, PICTURE_LABEL, SEPARATOR, SUPPLEMENT_OCR, clip,
-                                        compact, fold, numbers, source_line, specials, tokens as split_tokens, value_key)
+from app.verify_rules.normalize import (DIGIT, GARBLED, LIST_MARKER, SEPARATOR, clip,
+                                        compact, fold, numbers, source_line, specials, tokens as split_tokens, unlayered, value_key)
 from app.verify_rules.result import ResultIndex
 from app.verify_rules.severity import critical as is_critical, sensitive as is_sensitive, verdict as is_verdict
 
@@ -264,7 +264,7 @@ class TextRule:
             if read_until is not None and line_no > read_until:
                 continue
             raw = self.view.raw[line_no - 1]
-            if PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw or DESCRIPTION_MARK in raw:
+            if unlayered(raw):
                 continue
             marker = LIST_MARKER.match(fold(self.view.plain[line_no]))
             ordinal = set(numbers(marker.group("marker"))) if marker else set()

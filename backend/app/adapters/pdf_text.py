@@ -9,11 +9,12 @@ import re
 
 from app.adapters.base import ParsedDocument, ParserError
 from app.adapters.pdf_columns import numbered_columns
-from app.adapters.docling import PICTURE_LABEL, PICTURE_SHARE, RENDER_SCALE, _pdf_pages, ocr_pages, ocr_pictures
+from app.adapters.docling import PICTURE_LABEL, _pdf_pages, ocr_pages, ocr_pictures
 from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING, ModelOcr,
-                              description_block, wants_description)
+                              description_block, description_mode, wants_description)
 from app.adapters.text import escape_cell
 from app.config import Settings
+from app.format_readers.shape_links import LINKS_LABEL
 from app.models import ResultLocation
 from app.notices import notice
 from app.ocr_model import THINKING_ONLY
@@ -62,14 +63,15 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
         version = importlib.metadata.version("pypdfium2")
     except importlib.metadata.PackageNotFoundError:
         version = "unknown"
-    ocr = ModelOcr(settings)
+    ocr = ModelOcr(settings, options=options)
     count = _pdf_pages(path)
-    import pypdfium2.raw as pdfium_raw
     from app.pdf_forms import form_lines
-    from app.pdf_layers import observe, removed_warning
+    from app.pdf_layers import big_pictures, observe, removed_warning
+    from app.pdf_links import page_links
     from app.pdf_page import Table, continued_columns, read_page
     pages: dict[int, str] = {}
     reordered: list[int] = []
+    linked: dict[int, str] = {}  # 쪽 → 상자와 화살표로 그린 도식의 연결
     tables: dict[int, list[Table]] = {}  # 쪽 → 칸으로 읽은 표
     read_tables = chosen(options, "pdf_tables") == "cells"
     removed: dict[int, dict] = {}  # 쪽 → 화면에 보이지 않아 뺀 글자(CropBox 밖·가린 글자)
@@ -91,6 +93,8 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                         reordered.append(index + 1)
                     pages[index + 1] = "\n\n".join(part for block in shown.blocks
                                                    if (part := clean(block) if isinstance(block, str) else _table(block.rows)))
+                    if found := page_links(shown):
+                        linked[index + 1] = f"> {LINKS_LABEL} " + " / ".join(found)
                     if shown.tables:
                         tables[index + 1] = shown.tables
                     if shown.removed:
@@ -98,13 +102,11 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                     if layers.regions:
                         hidden[index + 1] = [region.as_dict() for region in layers.regions]
                     width, height = page.get_size()
-                    for image in page.get_objects(filter=[pdfium_raw.FPDF_PAGEOBJ_IMAGE], max_depth=4):
-                        left, bottom, right, top = image.get_bounds()
-                        if (right - left) * (top - bottom) >= PICTURE_SHARE * width * height:
-                            # 회전한 쪽은 렌더링 좌표와 맞지 않아 잘라 읽지 않는다(경고에는 센다).
-                            box = (max(0, left), max(0, height - top), min(width, right), min(height, height - bottom))
-                            pictures.setdefault(index + 1, []).append(box if not page.get_rotation() else (0, 0, 0, 0))
-                            bounds.setdefault(index + 1, []).append((left, bottom, right, top))  # 같은 순서: PDF 좌표(숨은 층 묶음과 짝짓기)
+                    for left, bottom, right, top in big_pictures(page):
+                        # 회전한 쪽은 렌더링 좌표와 맞지 않아 잘라 읽지 않는다(경고에는 센다).
+                        box = (max(0, left), max(0, height - top), min(width, right), min(height, height - bottom))
+                        pictures.setdefault(index + 1, []).append(box if not page.get_rotation() else (0, 0, 0, 0))
+                        bounds.setdefault(index + 1, []).append((left, bottom, right, top))  # 같은 순서: PDF 좌표(숨은 층 묶음과 짝짓기)
                 finally:
                     textpage.close()
                     page.close()
@@ -143,16 +145,22 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
             if value.text.strip():
                 texts.setdefault(number, []).append(f"{PICTURE_LABEL}\n{value.text.strip()}")
                 picture_ocr.setdefault(number, []).append({"bbox": [round(v, 1) for v in bounds[number][position]], "text": value.text.strip()[:2000]})
+            if value.links:
+                texts.setdefault(number, []).append(description_block(value.links))
         figures = {number: "\n\n".join(parts) for number, parts in texts.items()}
     if not any(text.strip() for text in pages.values()) and not read and not described:
         if truncated:
             raise ParserError(THINKING_ONLY, code="parse_failed")
+        if ocr.unread:
+            raise ParserError(ocr.unread[-1][1], code="parse_failed")
         raise ParserError("PDF에서 글자를 찾지 못했습니다(OCR 모델로도 읽지 못함)." if ocr.configured
                           else f"PDF 글자 층에서 글자를 찾지 못했습니다. {MODEL_HELP}", code="no_text")
     lines: list[str] = []
     locations: list[ResultLocation] = []
     for number in range(1, count + 1):
         text = read.get(number) or pages.get(number, "")
+        if number in linked and number not in read:
+            text = f"{text}\n\n{linked[number]}"
         if number in figures:
             text = f"{text}\n\n{figures[number]}" if text.strip() else figures[number]
         if number in described:
@@ -173,7 +181,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                                    + " 칸이 비어 있습니다. 앞 쪽에서 병합한 칸이 이어진 것일 수 있으니 원본에서 확인하세요."))
     if reordered:
         warnings.append(notice("other", "문단 번호와 글자 위치를 따라 왼쪽 단부터 읽은 PDF 쪽: " + ", ".join(map(str, reordered))))
-    warnings += ocr.notes()
+    warnings += [*ocr.notes(), *ocr.unread_notes("PDF 쪽")]
     if read:
         warnings.append(notice("ocr-read", "OCR 모델로 읽은 PDF 쪽: " + ", ".join(map(str, sorted(read))) + f" ({ocr.name}). "
                         + (f"이 중 {', '.join(map(str, garbled_read))}쪽은 글자 층이 깨져 있어(글꼴에 글자 대응표가 없음) 쪽 그림을 읽은 글로 바꿨습니다. "
@@ -211,6 +219,6 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                 "hidden_regions": {str(page): regions for page, regions in hidden.items()},
                 "picture_ocr": {str(page): items for page, items in picture_ocr.items()}, "garbled_read": garbled_read,
                 **({"tables": {str(page): len(found) for page, found in tables.items()}} if read_tables else {}),
-                "image_description": "on" if describe else "off", **ocr.timing_evidence()}
+                "image_description": description_mode(settings, options), **ocr.timing_evidence()}
     return ParsedDocument(markdown="\n".join(lines), parser=PARSER, parser_version=f"pypdfium2 {version}",
                           ocr_enabled=ocr.configured, locations=locations, warnings=warnings, evidence=evidence)

@@ -3,8 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from app.adapters import docling as docling_adapter
-from app import source_text as source_module
 from app.source_text import SourceLine, SourceText, SourceUnit, read_source
 from app.verify import verify
 from tests import edge_case_files as office
@@ -280,10 +278,6 @@ def test_big_pdf_pictures_without_ocr_are_flagged_per_page():
     read = verify(source, "사진 대지\nSurvey ticket PH-888", [{"start_line": 1, "end_line": 2, "page": 1}], "pdf-text", "PDF",
                   {"kind": "pdf", "picture_ocr": {"1": [{"bbox": [0, 0, 1, 1], "text": ""}]}})
     assert read["spots"] == []
-
-
-def test_source_and_parser_use_the_same_big_picture_share():
-    assert source_module.PICTURE_SHARE == docling_adapter.PICTURE_SHARE
 
 
 # ---------------------------------------------------------------- 메일

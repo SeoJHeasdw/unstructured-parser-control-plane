@@ -41,10 +41,10 @@ def test_every_policy_has_a_recommended_default_a_reason_and_is_wired_everywhere
 
 
 def test_saved_settings_override_env_and_defaults_and_document_options_override_both(tmp_path):
-    store = parse_policy.PolicyStore(tmp_path, {"xlsx_hidden": "include", "image_description": "off"}, {"DOCOPS_PPTX_NOTES": "exclude"})
+    store = parse_policy.PolicyStore(tmp_path, {"xlsx_hidden": "include"}, {"DOCOPS_PPTX_NOTES": "exclude", "DOCOPS_IMAGE_DESCRIPTION": "0"})
     current = store.current()
     assert current["xlsx_hidden"] == ("include", "env") and current["pptx_notes"] == ("exclude", "env")
-    assert current["html_details"] == ("keep", "default") and current["image_description"] == ("off", "default")
+    assert current["html_details"] == ("keep", "default") and current["image_description"] == ("diagram", "default")  # 배포한 .env의 0은 고른 값이 아니다
     store.update({"pptx_notes": "include", "mail_body": "html"})
     assert store.current()["pptx_notes"] == ("include", "saved") and (tmp_path / "settings" / "parsing.json").is_file()
     options, applied = store.effective("EML", {"mail_body": "plain"})
@@ -132,7 +132,7 @@ def test_the_settings_screen_value_reaches_new_parses_and_their_comparison(clien
     deck = _deck_with_notes()
     stored, report = _parse(client, "회의.pptx", deck)
     assert "NOTE-QA-0301" in stored["markdown"] and stored["evidence"]["policies"] == {
-        "pptx_notes": "include", "pptx_comments": "include", "pptx_hidden_slides": "exclude", "pptx_covered": "exclude", "image_description": "off", "symbol_forms": "unify"}
+        "pptx_notes": "include", "pptx_comments": "include", "pptx_hidden_slides": "exclude", "pptx_covered": "exclude", "image_description": "diagram", "symbol_forms": "unify"}
     saved = client.put("/api/live/parse-settings", json={"values": {"pptx_notes": "exclude"}}).json()["policies"]
     assert next(item for item in saved if item["key"] == "pptx_notes")["origin"] == "saved"
     stored, report = _parse(client, "회의 메모 뺌.pptx", deck)
@@ -177,10 +177,10 @@ def test_the_parse_setting_is_fixed_when_the_request_is_accepted(client):
     entered, release = threading.Event(), threading.Event()
     original = service.process
 
-    def paused(doc_id, run_id):
+    def paused(*args):
         entered.set()
         assert release.wait(30)
-        original(doc_id, run_id)
+        original(*args)
 
     service.process = paused  # 작업자는 self.process를 부른다
     try:

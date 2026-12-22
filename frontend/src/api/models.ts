@@ -8,7 +8,7 @@ export type OcrKind = 'document' | 'general';
 export type OcrPrompts = { text_prompt: string; table_prompt: string; page_prompt: string };
 export type OcrConnection = OcrPrompts & {
   key: 'ocr'; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; mode: OcrMode; model_kind?: OcrKind; saved?: boolean;
-  /** 한 문서 안에서 게이트웨이로 동시에 보내는 OCR 요청 수(1~16) */
+  /** 게이트웨이로 동시에 보내는 OCR 요청 수(1~16). 함께 처리하는 문서 전체의 합계 */
   concurrency?: number;
   /** 지금 이 PC에서 실제로 쓰는 방식과 그 이유 */
   method?: { mode: 'region' | 'page'; reason: string; prompt_field?: keyof OcrPrompts };

@@ -23,13 +23,18 @@ class PictureOcr:
     def __init__(self, ocr: ModelOcr, describe: bool = False):
         self.ocr = ocr
         self.describing = describe  # 그림 설명(모델 생성)도 만든다
-        self.cache: dict[bytes, Future] = {}          # 그림 → (프레임 글들, 오류, 끊김)
+        self.cache: dict[bytes, Future] = {}          # 그림 → (프레임 글들, 오류, 끊김, 도식 연결)
         self.descriptions: dict[bytes, Future] = {}   # 그림 → 그림 설명
         self.stats = {"attempted": 0, "recognized": 0, "empty": 0, "failed": 0, "low_confidence": 0}
         self.errors: list[str] = []
         self.truncated: list[str] = []  # 답이 끊긴 그림의 위치
         self._pool: ThreadPoolExecutor | None = None
         self._pending: set[Future] = set()
+
+    @property
+    def explains(self) -> bool:
+        """글자 말고도 설명이나 도식의 연결을 묻는 설정인지."""
+        return self.describing or self.ocr.reads_links
 
     @property
     def applied(self) -> bool:
@@ -53,11 +58,11 @@ class PictureOcr:
 
     def _read_frames(self, frames):
         try:
-            readings = [self.ocr.read(frame) for frame in frames]
+            readings = [self.ocr.read(frame, kind="picture") for frame in frames]
         except Exception as exc:  # noqa: BLE001 — 그림 하나의 실패로 문서 전체를 멈추지 않는다
-            return [], str(exc) if isinstance(exc, ParserError) else "그림 OCR 처리 실패", False
+            return [], str(exc) if isinstance(exc, ParserError) else "그림 OCR 처리 실패", False, ""
         texts, cut = [reading.text.strip() for reading in readings], any(reading.truncated for reading in readings)
-        return texts, THINKING_ONLY if cut and not any(texts) else None, cut
+        return texts, THINKING_ONLY if cut and not any(texts) else None, cut, "\n".join(reading.links for reading in readings if reading.links)
 
     def _describe(self, frame) -> str:
         try:
@@ -73,7 +78,7 @@ class PictureOcr:
         try:
             frames = [frame for _, frame in iter_frames(BytesIO(data))]
         except Exception as exc:  # noqa: BLE001
-            self.cache[key] = _done(([], str(exc) if isinstance(exc, ParserError) else "그림 OCR 처리 실패", False))
+            self.cache[key] = _done(([], str(exc) if isinstance(exc, ParserError) else "그림 OCR 처리 실패", False, ""))
             self.descriptions[key] = _done("")
             return key
         self.cache[key] = self._submit(self._read_frames, frames)
@@ -85,7 +90,7 @@ class PictureOcr:
     def finish(self, key: bytes, location: str) -> str:
         """맡긴 그림의 글(프레임마다 한 줄). 문서 순서대로 불러야 통계·오류 목록의 순서가 같다."""
         self.stats["attempted"] += 1
-        frames, error, cut = self.cache[key].result()
+        frames, error, cut, _ = self.cache[key].result()
         if error:
             self.stats["failed"] += 1
             if len(self.errors) < 10:
@@ -100,8 +105,9 @@ class PictureOcr:
         return text
 
     def description(self, key: bytes) -> str:
+        """그림 설명, 없으면 글자를 읽으며 함께 읽은 도식의 연결."""
         future = self.descriptions.get(key)
-        return future.result() if future else ""
+        return (future.result() if future else "") or (self.cache[key].result()[3] if key in self.cache else "")
 
     def read(self, data: bytes, location: str) -> str:
         return self.finish(self.start(data), location)

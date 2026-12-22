@@ -1,9 +1,11 @@
-"""Local storage and single-worker processing orchestration."""
+"""Local storage and processing orchestration."""
 from collections import OrderedDict
 import hashlib
 import json
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 import os
 import time
 from pathlib import Path
@@ -15,8 +17,10 @@ from uuid import uuid4
 
 from app.adapters.base import ParserError, UnsupportedFormat
 from app.adapters.docling import WORKBOOKS
+from app.adapters.ocr import FRESH_OCR
 from app.adapters.registry import TEXT_FORMATS
 from app.config import Settings
+from app.connection_store import stored_environ
 from app.fidelity import OOXML_FORMATS, prepare_copy, prepared_copy_path
 from app.filelock import try_lock, unlock
 from app.format_readers.ooxml import check_archive
@@ -37,6 +41,7 @@ from app.structure import Budget, inspect_file
 logger = logging.getLogger(__name__)
 _ID = re.compile(r"^[0-9a-f]{32}$")
 GATEWAY_RETRY_MINUTES = (1, 5, 15, 60, 180)  # 모델 게이트웨이가 잠시 응답하지 않을 때 묶음 작업을 다시 시도하는 간격
+IDLE_SECONDS = 300                           # 이만큼 할 일이 없으면 파서 프로세스를 하나만 남긴다(하나에 약 0.3GB)
 MAX_CRASHES = 2                              # 같은 문서를 처리하다 이만큼 죽으면 그 문서는 실패로 남기고 넘어간다
 CRASHED = "이 파일을 처리하는 중에 파서가 두 번 종료되어 건너뛰었습니다(메모리 부족이나 손상된 파일). 다른 문서는 계속 처리합니다."
 STALLED = "{minutes}분 동안 진행이 없어 이 파일의 처리를 중단했습니다. 다른 문서는 계속 처리합니다."
@@ -84,16 +89,19 @@ class DocumentService:
         self._stopping = threading.Event()
         self._wake = threading.Event()
         stall = settings.parse_stall_minutes * 60
-        # 파싱과 '다시 대조'는 스레드가 달라 파서 프로세스도 따로 둔다.
-        self._parser = ParseProcess(settings, stall) if settings.isolate_parser else None
-        self._checker = ParseProcess(settings, stall) if settings.isolate_parser else None
-        self._worker: threading.Thread | None = None
+        # 작업자마다 파서 프로세스 하나. 파싱과 '다시 대조'는 스레드가 달라 프로세스도 따로 둔다(처음 쓸 때 띄운다).
+        count = max(1, settings.parse_workers, settings.waiting_workers) if settings.isolate_parser else 0
+        self._processes = [ParseProcess(settings, stall) for _ in range(count)]
+        self._checkers = [ParseProcess(settings, stall) for _ in range(max(1, settings.parse_workers) if count else 0)]
+        self._workers: list[threading.Thread] = []
+        self._working = 0
         # 원본은 문서마다 바뀌지 않으므로 읽은 원본 글자를 잠시 캐시한다.
         self._cache_lock = threading.Lock()
         self._sources: OrderedDict[tuple, SourceText] = OrderedDict()
         self._modern: OrderedDict[str, tuple[int, Path, str]] = OrderedDict()  # 구형 Office 원본 보기용 사본: 문서 → (원본 시각, 사본, 형식)
-        # 자동 대조는 한 번에 하나: 같은 실행의 중복 계산과 PDF 네이티브 라이브러리 동시 호출을 막는다.
-        self._qc_lock = threading.Lock()
+        # 같은 실행은 한 번만 대조하고, 서버 프로세스 안에서 하는 대조는 한 번에 하나만 한다(PDFium은 스레드에 안전하지 않다).
+        self._qc_runs = [threading.Lock() for _ in range(64)]
+        self._qc_here = threading.Lock()
         # run_id → 접수할 때 정한 실행 조건(RunPlan). process가 꺼내 쓰고, 처리하지 못한 실행은 지운다.
         self._run_plans: dict[str, RunPlan] = {}
         self.policies = run_plan.policy_store(settings)
@@ -128,8 +136,11 @@ class DocumentService:
                 self._fail(doc_id, run_id, CRASHED, "worker_crashed")
             self.repo.recover_interrupted()
             self._stopping.clear()
-            self._worker = threading.Thread(target=self._run_worker, name="document-parser", daemon=True)
-            self._worker.start()
+            self._workers = [threading.Thread(target=self._run_worker, args=(slot,), name=f"document-parser-{slot + 1}", daemon=True)
+                             for slot in range(max(1, len(self._processes)))]
+            self._working = len(self._workers)
+            for worker in self._workers:
+                worker.start()
             if self.settings.qc_reverify:
                 self._reverifier = threading.Thread(target=self._reverify, name="qc-reverify", daemon=True)
                 self._reverifier.start()
@@ -157,9 +168,10 @@ class DocumentService:
         with self._admission_lock:
             self._stopping.set()
         self._wake.set()
-        if self._worker:
-            self._worker.join(timeout=10)
-        if self._worker and self._worker.is_alive():
+        deadline = time.monotonic() + 10
+        for worker in self._workers:
+            worker.join(timeout=max(0.0, deadline - time.monotonic()))
+        if any(worker.is_alive() for worker in self._workers):
             self.repo.release_jobs()  # 프로세스가 먼저 끝나도 다음 시작에서 이어서 처리한다
         if self._reverifier:
             self._reverifier.join(timeout=10)
@@ -167,7 +179,7 @@ class DocumentService:
         if self._chunker:
             self._chunker.join(timeout=5)
         # 파싱이 종료보다 오래 가면 작업자가 끝날 때 잠금을 푼다. 프로세스가 먼저 끝나면 OS가 잠금을 푼다.
-        if all(not thread or not thread.is_alive() for thread in (self._worker, self._reverifier, self._chunker)):
+        if all(not thread or not thread.is_alive() for thread in (*self._workers, self._reverifier, self._chunker)):
             self._release_lock()
 
     def _parsing_pending(self) -> bool:
@@ -183,24 +195,44 @@ class DocumentService:
             state["state"] = "failed"
             return
         state.update(state="running" if needed else "done", total=len(needed), stale=sum(1 for _, _, stale in needed if stale))
-        try:
-            for doc_id, run_id, _ in needed:
-                # 사용자가 요청한 파싱이 대기·진행 중이면 먼저 보낸다(한 PC에서 둘이 겹치면 파싱이 몇 배 느려진다).
-                while self._parsing_pending() and not self._stopping.is_set():
-                    self._stopping.wait(0.2)
-                if self._stopping.is_set():
-                    state["state"] = "stopped"
-                    return
-                try:
-                    self.ensure_qc(doc_id, run_id, **({"process": self._checker} if self._checker else {}))
-                except Exception as exc:  # noqa: BLE001 — 원본을 읽을 수 없는 문서는 '대조 불가'로 남는다
-                    state["failed"] += 1
-                    logger.info("QC re-verification failed for one run (%s)", type(exc).__name__)
-                state["done"] += 1
-            state["state"] = "done"
-        finally:
-            if self._checker:
-                self._checker.close()
+        todo, turn = iter(needed), threading.Lock()
+
+        def check(process: ParseProcess | None) -> None:
+            try:
+                while not self._stopping.is_set():
+                    # 사용자가 요청한 파싱이 대기·진행 중이면 먼저 보낸다(한 PC에서 둘이 겹치면 파싱이 몇 배 느려진다).
+                    if self._parsing_pending():
+                        if process:
+                            process.close()  # 기다리는 동안 메모리를 파싱에 내준다
+                        self._stopping.wait(0.2)
+                        continue
+                    with turn:
+                        item = next(todo, None)
+                    if item is None:
+                        return
+                    failed = 0
+                    try:
+                        self.ensure_qc(item[0], item[1], **({"process": process} if process else {}))
+                    except Interrupted:
+                        return
+                    except Exception as exc:  # noqa: BLE001 — 원본을 읽을 수 없는 문서는 '대조 불가'로 남는다
+                        failed = 1
+                        logger.info("QC re-verification failed for one run (%s)", type(exc).__name__)
+                    with turn:
+                        state["done"] += 1
+                        state["failed"] += failed
+            finally:
+                if process:
+                    process.close()
+
+        helpers = [threading.Thread(target=check, args=(process,), name="qc-reverify", daemon=True) for process in self._checkers[1:]] if needed else []
+        for helper in helpers:
+            helper.start()
+        if needed:
+            check(self._checkers[0] if self._checkers else None)
+        for helper in helpers:
+            helper.join()
+        state["state"] = "stopped" if self._stopping.is_set() and state["done"] < state["total"] else "done"
 
     def _index_chunks(self) -> None:
         """지금 전략의 청크 묶음이 없는 최신 성공 실행을 나눈다(외부 호출 없음). 파싱이 끝나거나 전략이 바뀌면 깨어난다."""
@@ -352,23 +384,40 @@ class DocumentService:
             self.repo.finish(doc_id, run_id, status="failed", parser=doc.get("parser"), parser_version=None, result_file=None,
                              error=message, error_code=code)
 
-    def _run_worker(self) -> None:
+    def _open_slot(self, slot: int) -> bool:
+        """parse_workers를 넘는 작업자는 OCR 모델의 동시 호출 수가 그만큼 클 때만 일한다(설정에서 바꾸면 바로 따른다)."""
+        if slot < max(1, self.settings.parse_workers):
+            return True
+        conn = ocr_model.load_ocr(stored_environ(self.settings.runtime_dir))
+        return conn.configured and conn.concurrency > slot
+
+    def _run_worker(self, slot: int = 0) -> None:
+        worked = time.monotonic()
         try:
             while not self._stopping.is_set():
                 job = None
                 try:
+                    if not self._open_slot(slot):
+                        keepawake.hold(False)
+                        self._processes[slot].close()
+                        self._stopping.wait(2)
+                        continue
                     job = self.repo.next_job(time.time())
                     if job is None:
                         keepawake.hold(self.repo.has_jobs())  # 다시 시도를 기다리는 문서가 있으면 깨어 있는다
+                        if slot and self._processes and time.monotonic() - worked > IDLE_SECONDS:
+                            self._processes[slot].close()  # 일이 없는 파서의 메모리를 돌려준다. 하나는 다음 문서를 바로 받게 둔다
                         self._wake.wait(1)
                         self._wake.clear()
                         continue
+                    worked = time.monotonic()
                     keepawake.hold(True)
                     try:
-                        self.process(job["document_id"], job["run_id"])
+                        self.process(job["document_id"], job["run_id"], slot)
                     except Interrupted:
-                        self.repo.release_jobs()
+                        self.repo.release_jobs(job["run_id"])
                         break
+                    worked = time.monotonic()
                     # 처리가 끝났거나 미뤘다. 어느 쪽도 아니면 남은 작업이 '처리 중'으로 굳지 않게 지운다.
                     left = self.repo.job(job["run_id"])
                     if left and left["running"]:
@@ -384,9 +433,12 @@ class DocumentService:
                     self._stopping.wait(5)
         finally:
             keepawake.hold(False)
-            if self._parser:
-                self._parser.close()
-            if self._stopping.is_set():
+            if self._processes:
+                self._processes[slot].close()
+            with self._lock_guard:
+                self._working -= 1
+                last = not self._working
+            if last and self._stopping.is_set():
                 self._release_lock()
 
     def get(self, doc_id: str) -> dict:
@@ -498,24 +550,28 @@ class DocumentService:
         with self._admission_lock:
             doc = self.get(doc_id)
             plan = self.plan(doc["format"], options)
+            if doc["latest_run"] and not unattended:  # 결과를 보고 다시 누른 처리는 모델에 새로 묻는다
+                plan = replace(plan, options={**plan.options, FRESH_OCR: "on"})
             if doc["status"] == "processing":
                 raise Conflict("이미 처리 중인 문서입니다.")
-            if self._stopping.is_set() or not self._worker or not self._worker.is_alive():
+            if self._stopping.is_set() or not any(worker.is_alive() for worker in self._workers):
                 self.repo.record_event(doc_id, doc["status"], "처리 워커를 사용할 수 없어 요청을 접수하지 못했습니다.")
                 raise QueueUnavailable("처리 워커를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.")
             processing_doc, _ = self.begin(doc_id, plan=plan, queue=True, unattended=unattended)
         self._wake.set()
         return processing_doc
 
-    def _retry_later(self, run_id: str, job: dict | None) -> bool:
-        if not job or not job["unattended"] or job["tries"] >= len(GATEWAY_RETRY_MINUTES):
+    def _retry_later(self, run_id: str, job: dict | None, failed: str) -> bool:
+        """failed가 'picture'(게이트웨이는 답하는데 그 그림만 실패)면 한 번만 더 해 보고, 그 뒤에는 읽은 데까지를 결과로 낸다."""
+        if not job or not job["unattended"] or job["tries"] >= (1 if failed == "picture" else len(GATEWAY_RETRY_MINUTES)):
             return False
         minutes = GATEWAY_RETRY_MINUTES[job["tries"]]
-        self.repo.defer_job(run_id, time.time() + minutes * 60,
-                            message=f"모델 게이트웨이가 응답하지 않아 {minutes}분 뒤에 다시 처리합니다.")
+        reason = "OCR 모델이 일부 그림을 읽지 못해" if failed == "picture" else "모델 게이트웨이가 응답하지 않아"
+        self.repo.defer_job(run_id, time.time() + minutes * 60, message=f"{reason} {minutes}분 뒤에 다시 처리합니다.")
         return True
 
-    def process(self, doc_id: str, run_id: str) -> None:
+    def process(self, doc_id: str, run_id: str, slot: int = 0) -> None:
+        parser = self._processes[slot] if self._processes else None
         result_path = None
         temp_path = None
         plan = self._run_plans.pop(run_id, None)
@@ -524,7 +580,7 @@ class DocumentService:
             plan = RunPlan(**json.loads(job["plan"]))
         explicit = plan.explicit if plan else None
         committed = False
-        transient = False
+        transient = ""
         try:
             doc = self.get(doc_id)
             source_name = doc["source_file"]
@@ -539,17 +595,17 @@ class DocumentService:
             result_path = self.settings.results / result_name
             temp_path = self.settings.results / f"{doc_id}-{run_id}.tmp"
             temp_path.unlink(missing_ok=True)  # 중단된 앞선 시도가 남긴 것
-            if self._parser:
-                done, transient = self._parser.call(("convert", path, extension, plan.options, plan.policies, temp_path), self._stopping)
+            if parser:
+                done, transient = parser.call(("convert", path, extension, plan.options, plan.policies, temp_path), self._stopping)
             else:
-                before = ocr_model.transient_failures
+                before = ocr_model.failure_mark()
                 fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 try:
                     with os.fdopen(fd, "w", encoding="utf-8", newline="") as output:
                         done = self.engine.convert(path, extension, plan.options, plan.policies, output)
                 finally:
-                    transient = ocr_model.transient_failures > before
-            if transient and self._retry_later(run_id, job):
+                    transient = ocr_model.failed_since(before)
+            if transient and self._retry_later(run_id, job, transient):
                 return
             duration_ms = round((time.perf_counter() - started) * 1000)
             os.replace(temp_path, result_path)
@@ -574,7 +630,7 @@ class DocumentService:
         except UnsupportedFormat as exc:
             self.repo.finish(doc_id, run_id, status="unsupported", parser=None, parser_version=None, result_file=None, error=str(exc), error_code=exc.code)
         except ParserError as exc:
-            if (transient or getattr(exc, "transient", False)) and self._retry_later(run_id, job):
+            if (failed := transient or getattr(exc, "transient", "")) and self._retry_later(run_id, job, failed):
                 return
             self._fail(doc_id, run_id, str(exc), exc.code)
         except Exception as exc:
@@ -586,7 +642,7 @@ class DocumentService:
                 temp_path.unlink(missing_ok=True)
         if committed:
             try:
-                self.ensure_qc(doc_id, run_id, **({"process": self._parser} if self._parser else {}))
+                self.ensure_qc(doc_id, run_id, **({"process": parser} if parser else {}))
             except Interrupted:
                 pass  # 원장은 '미평가'로 남아 다음 시작 때 다시 대조한다
             except Exception as exc:  # noqa: BLE001 — 원장은 '미평가'로 남고 조회할 때 다시 계산한다
@@ -779,12 +835,21 @@ class DocumentService:
             raise MissingRun()
         return run
 
+    @contextmanager
+    def _qc_turn(self, run_id: str, apart: bool) -> Iterator[None]:
+        with self._qc_runs[hash(run_id) % len(self._qc_runs)]:
+            if apart:
+                yield
+            else:
+                with self._qc_here:
+                    yield
+
     def ensure_qc(self, doc_id: str, run_id: str, *, process: ParseProcess | None = None) -> dict:
         """그 실행의 자동 대조 원장(현재 규칙 버전). process를 주면 원본 읽기와 대조를 그 파서 프로세스에서 한다."""
         ledger = self.repo.qc_run(doc_id, run_id, qc.rule_key())
         if ledger and ledger["state"] == "done":
             return json.loads(ledger["result"])
-        with self._qc_lock:
+        with self._qc_turn(run_id, process is not None):
             ledger = self.repo.qc_run(doc_id, run_id, qc.rule_key())
             if ledger and ledger["state"] == "done":
                 return json.loads(ledger["result"])

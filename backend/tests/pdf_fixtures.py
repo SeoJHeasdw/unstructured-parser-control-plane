@@ -54,6 +54,44 @@ def raster_pdf(shown: str = "PRESSURE 17 bar", hidden: str | None = None, *, rot
     return bytes(out)
 
 
+def sliced_picture_pdf(slices: int, *, text: str = "SOP-104", side: int = 500, tiles: bool = False) -> bytes:
+    """보이는 글자 한 줄과 큰 그림 하나. 그림은 가로 띠 slices개(tiles면 slices×slices 조각)로 잘라 저장한다(PDF 저장 프로그램이 흔히 이렇게 한다)."""
+    from PIL import Image
+    width, height, pixels = 600, 800, 400
+    picture = Image.frombytes("L", (pixels, pixels), _raster("LOT A-104", pixels, pixels))
+    columns = slices if tiles else 1
+    parts, content = [], f"BT /F1 12 Tf 40 760 Td ({text}) Tj ET\n"
+    for row in range(slices):
+        for column in range(columns):
+            box = (pixels * column // columns, pixels * row // slices, pixels * (column + 1) // columns, pixels * (row + 1) // slices)
+            scale = side / pixels
+            content += (f"q {(box[2] - box[0]) * scale} 0 0 {(box[3] - box[1]) * scale} {50 + box[0] * scale} {100 + side - box[3] * scale} cm "
+                        f"/Im{len(parts)} Do Q\n")
+            parts.append(picture.crop(box))
+    names = " ".join(f"/Im{index} {6 + index} 0 R" for index in range(len(parts)))
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Resources << /Font << /F1 4 0 R >> /XObject << {names} >> >> /Contents 5 0 R >>".encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", f"<< /Length {len(content)} >>\nstream\n{content}endstream".encode()]
+    for part in parts:
+        data = zlib.compress(part.tobytes())
+        objects.append(f"<< /Type /XObject /Subtype /Image /Width {part.width} /Height {part.height} /ColorSpace /DeviceGray /BitsPerComponent 8 "
+                       f"/Filter /FlateDecode /Length {len(data)} >>\nstream\n".encode() + data + b"\nendstream")
+    return _file(objects)
+
+
+def _file(objects: list[bytes]) -> bytes:
+    out, offsets = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"), []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(out)
+
+
 def text_pdf(lines: list[str], width: int = 300, height: int = 180) -> bytes:
     """보이는 글자 줄만 있는 한 쪽 PDF(위에서 아래로 줄마다 한 번 그림)."""
     content = "".join(f"BT /F1 12 Tf 20 {height - 30 * (index + 1)} Td ({line}) Tj ET\n" for index, line in enumerate(lines))

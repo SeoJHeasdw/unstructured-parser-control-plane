@@ -45,7 +45,8 @@ def abandon(tmp_path, crashes_before=0):
         service = client.app.state.documents
         service._stopping.set()
         service._wake.set()
-        service._worker.join(timeout=10)
+        for worker in service._workers:
+            worker.join(timeout=10)
         service.begin(doc_id, queue=True)
         assert service.repo.next_job(time.time())["document_id"] == doc_id
         with service.repo.connect() as conn:
@@ -151,7 +152,8 @@ class Dying:
 def test_a_file_that_kills_the_parser_is_retried_once_after_the_others(tmp_path):
     with TestClient(create_app(Settings(runtime_dir=tmp_path))) as client:
         service = client.app.state.documents
-        fake = service._parser = Dying(service)
+        fake = Dying(service)
+        service._processes = [fake]
         gate = threading.Event()
         original = service.process
         service.process = lambda *args: (gate.wait(10), original(*args))

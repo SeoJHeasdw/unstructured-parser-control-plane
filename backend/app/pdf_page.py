@@ -12,7 +12,7 @@ import math
 import re
 
 from app.pdf_layers import PageLayers, hidden_chars, symbol_chars
-from app.pdf_rulings import Box, Grid, Region, bands, collect, drawing, grids
+from app.pdf_rulings import Box, Grid, Region, Rulings, bands, collect, drawing, grids
 from app.textnorm import to_script
 
 SMALLER = 0.82            # 옆 글자보다 이 비율 이하로 작아야 첨자
@@ -54,6 +54,7 @@ class PageText:
     blocks: list[str | Table]
     removed: dict[str, str]
     page_box: Box
+    drawing: tuple[Rulings, list] | None = None  # 쪽에 그린 선과 보이는 글자의 줄(도식의 연결을 읽는 pdf_links가 쓴다)
 
     @property
     def tables(self) -> list[Table]:
@@ -591,9 +592,12 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
     if chars.direction % 2 != int(page.get_rotation() or 0) // 90 % 2:
         width, height = height, width
     found: list[tuple[Table, set[int]]] = []
+    drawn = None
     if tables:
         shown = [glyph for glyph in chars.glyphs() if glyph.index not in dropped]
-        found = _tables(page, chars.turn, shown, writer, height)
+        rulings = collect(page, chars.turn)
+        found = _tables(rulings, shown, writer, height)
+        drawn = rulings, [[entry for entry in line if entry[0] not in dropped] for line in chars.lines] if dropped else chars.lines
     owner = {index: number for number, (_, used) in enumerate(found) for index in used}
     blocks: list[str | Table] = []
     lines: list[str] = []
@@ -629,7 +633,7 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
             text = " ".join("".join(everything.get(index, "") for index in indexes).split())
             if text:
                 removed[reason] = text
-    return PageText(blocks, removed, (0.0, 0.0, width, height))
+    return PageText(blocks, removed, (0.0, 0.0, width, height), drawn)
 
 
 def _line_text(line: list[tuple[int, str, Glyph | None]], writer: _Writer, symbols: dict[int, str]) -> str:
@@ -646,8 +650,7 @@ def _line_text(line: list[tuple[int, str, Glyph | None]], writer: _Writer, symbo
     return "".join(out)
 
 
-def _tables(page, turn, glyphs: list[Glyph], writer: _Writer, height: float) -> list[tuple[Table, set[int]]]:
-    rulings = collect(page, turn)
+def _tables(rulings: Rulings, glyphs: list[Glyph], writer: _Writer, height: float) -> list[tuple[Table, set[int]]]:
     every = [grid for grid in grids(rulings) if len(grid.xs) > 2 and not drawing(grid, rulings.boxes)]
     drafts = [draft for draft in ((grid, *_grid_cells(grid, [other for other in every if other is not grid], glyphs, height)) for grid in every)
               if not any(number in draft[2] for number in draft[0].leaking)]  # 테두리가 뚫린 칸에 글이 있으면 상자·화살표 그림이다

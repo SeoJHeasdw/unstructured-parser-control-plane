@@ -26,6 +26,7 @@ backend/app/agent/diagnostics.py
 backend/app/agent/mcp.py
 backend/app/agent/ops.py
 backend/app/agent/runner.py
+backend/app/capacity.py
 backend/app/cfb.py
 backend/app/chunk_index.py
 backend/app/chunk_qc.py
@@ -56,10 +57,12 @@ backend/app/format_readers/doc_to_docx.py
 backend/app/format_readers/docx_writer.py
 backend/app/format_readers/drawing_text.py
 backend/app/format_readers/html_flow.py
+backend/app/format_readers/metafile.py
 backend/app/format_readers/office_art.py
 backend/app/format_readers/ooxml.py
 backend/app/format_readers/ppt_to_pptx.py
 backend/app/format_readers/rtf_to_docx.py
+backend/app/format_readers/shape_links.py
 backend/app/format_readers/signature.py
 backend/app/format_readers/slide_flow.py
 backend/app/format_readers/word_flow.py
@@ -77,6 +80,8 @@ backend/app/msg.py
 backend/app/netenv.py
 backend/app/notices.py
 backend/app/ocr_model.py
+backend/app/ocr_reuse.py
+backend/app/ocr_slots.py
 backend/app/ocr_timing.py
 backend/app/original_view.py
 backend/app/parse_policy.py
@@ -85,6 +90,7 @@ backend/app/parsing.py
 backend/app/pdf_find.py
 backend/app/pdf_forms.py
 backend/app/pdf_layers.py
+backend/app/pdf_links.py
 backend/app/pdf_page.py
 backend/app/pdf_rulings.py
 backend/app/pptx_layers.py
@@ -191,10 +197,12 @@ backend/tests/legacy/checklist.xls
 backend/tests/legacy/plan.doc
 backend/tests/legacy/results.xls
 backend/tests/legacy/slides.ppt
+backend/tests/metafiles.py
 backend/tests/pdf_fixtures.py
 backend/tests/raw_upload.py
 backend/tests/synthetic_files.py
 backend/tests/test_agent_tools.py
+backend/tests/test_bulk_parsing.py
 backend/tests/test_chunk_index.py
 backend/tests/test_chunk_sources.py
 backend/tests/test_chunk_vectors.py
@@ -206,6 +214,7 @@ backend/tests/test_connections_per_app.py
 backend/tests/test_console.py
 backend/tests/test_consumer_contract.py
 backend/tests/test_context_chunks.py
+backend/tests/test_diagrams.py
 backend/tests/test_docling_excel_isolation.py
 backend/tests/test_document_page.py
 backend/tests/test_edge_case_catalog.py
@@ -230,6 +239,7 @@ backend/tests/test_module_boundaries.py
 backend/tests/test_netenv.py
 backend/tests/test_network_access.py
 backend/tests/test_no_library_ocr.py
+backend/tests/test_ocr_check_script.py
 backend/tests/test_ocr_general_model.py
 backend/tests/test_ocr_model.py
 backend/tests/test_ocr_parallel.py
@@ -254,6 +264,7 @@ backend/tests/test_registration_stream.py
 backend/tests/test_rtf.py
 backend/tests/test_scale_regressions.py
 backend/tests/test_search.py
+backend/tests/test_shape_links.py
 backend/tests/test_slide_flow.py
 backend/tests/test_source_by_run.py
 backend/tests/test_source_ledger.py

@@ -8,10 +8,11 @@ export type OcrCounts = { ocr_calls?: number | null; ocr_descriptions?: number |
 export type LiveDoc = OcrCounts & { id: string; name: string; format: string; size_bytes: number; pdf_pages?: number | null; last_duration_ms?: number | null; status: LiveStatus; created_at: string; updated_at: string; parser: string | null; error: string | null; error_code?: string | null; seq?: number | null; qc?: DocQc | null; chunks?: ChunkSummary | null };
 /** 문서함 행의 저장 청크 상태. 성공한 파싱이 없으면 null */
 export type ChunkSummary = { state: 'ready' | 'failed' | 'pending'; count: number; error?: string | null };
-export type OcrTiming = { calls: 0 } | {
+/** reused: 앞서 같은 그림을 읽은 답을 다시 쓴 수(모델을 부르지 않음) */
+export type OcrTiming = { calls: 0; reused?: number } | {
   calls: number; page_calls: number; picture_calls: number; description_calls: number; concurrency: number; peak: number;
   active_ms: number; request_ms: number; median_ms: number; slowest_ms: number; slowest_page: number;
-  retries: number; timeouts: number; rate_limited: number; server_errors: number; thoughts: number;
+  retries: number; timeouts: number; rate_limited: number; server_errors: number; thoughts: number; reused?: number;
 };
 export type LiveResult = { id: string; markdown: string; parser: string; parser_version: string; is_stale: boolean; fidelity?: {findings?: {message: string}[]} | null; warnings: string[];
   duration_ms?: number | null; ocr_timing?: OcrTiming | null };
@@ -25,7 +26,7 @@ export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?
   xlsx_comments?: 'include' | 'exclude';
   pdf_covered?: 'exclude' | 'include'; pdf_cropped?: 'exclude' | 'include'; pdf_tables?: 'cells' | 'lines';
   docx_hidden_text?: 'exclude' | 'include'; docx_changes?: 'final' | 'original'; docx_comments?: 'include' | 'exclude';
-  html_details?: 'keep' | 'drop'; mail_body?: 'auto' | 'html' | 'plain'; image_description?: 'on' | 'off'; symbol_forms?: 'unify' | 'keep' };
+  html_details?: 'keep' | 'drop'; mail_body?: 'auto' | 'html' | 'plain'; image_description?: 'diagram' | 'off' | 'on'; symbol_forms?: 'unify' | 'keep' };
 export type PolicyKey = Exclude<keyof ProcessOptions, 'csv_delimiter' | 'encoding'>;
 /** 파싱 설정 항목: 고를 값, 추천 기본값과 이유, 지금 값과 출처(saved: 이 화면에서 저장 · env: .env · default: 추천 기본값). */
 export type ParsePolicy = { key: PolicyKey; label: string; group: string; formats: string[]; choices: { value: string; label: string }[];

@@ -126,6 +126,9 @@ class Rulings:
     down: list[Line]                   # 세로 괘선
     boxes: list[Box]                   # 글이 들어갈 만한 크기의 도형(둥근 상자 포함). 칸 안에 도형이 여럿이면 표가 아니라 그림이다
     shades: tuple[list[Line], list[Line]]  # 배경을 칠한 사각형의 (가로, 세로) 가장자리: 괘선 격자 안에서 칸을 나누는 근거로만 쓴다
+    outlines: list[tuple[Box, bool]] = field(default_factory=list)       # 글이 들어갈 만한 닫힌 도형과 테두리를 그렸는지
+    strokes: list[list[tuple[float, float]]] = field(default_factory=list)  # 끝이 열린 선(연결선 후보)의 꼭짓점
+    heads: list[list[tuple[float, float]]] = field(default_factory=list)    # 작은 채운 다각형과 꺾쇠(화살촉 후보)
 
 
 def collect(page, turn) -> Rulings:
@@ -136,6 +139,9 @@ def collect(page, turn) -> Rulings:
     down: list[Line] = []
     shades: tuple[list[Line], list[Line]] = ([], [])
     boxes: list[Box] = []
+    outlines: list[tuple[Box, bool]] = []
+    strokes: list[list[tuple[float, float]]] = []
+    heads: list[list[tuple[float, float]]] = []
 
     def thin(box: Box) -> None:
         left, top, right, bottom = box
@@ -170,8 +176,15 @@ def collect(page, turn) -> Rulings:
         shapes, curves = _subpaths(obj, place)
         for points in shapes + curves:
             box = _bounds(points)
+            open_line = stroked and not filled and max(abs(points[0][0] - points[-1][0]), abs(points[0][1] - points[-1][1])) > 0.5
             if box[2] - box[0] > 25 and box[3] - box[1] > 12 and len(points) > 3:
                 boxes.append(box)
+                if not open_line:
+                    outlines.append((box, stroked))
+            if open_line:
+                strokes.append(points)
+            if max(box[2] - box[0], box[3] - box[1]) <= 20 and (len(points) == 3 if open_line else 3 <= len(set(points)) <= 5):
+                heads.append(points)
         if stroked:
             for points in shapes:
                 edges(points)
@@ -188,7 +201,7 @@ def collect(page, turn) -> Rulings:
                 if all(0 <= gap <= THIN for gap in (inner[0] - outer[0], inner[1] - outer[1], outer[2] - inner[2], outer[3] - inner[3])):
                     left, top, right, bottom = outer
                     edges([(left, top), (right, top), (right, bottom), (left, bottom), (left, top)])
-    return Rulings(_joined(across), _joined(down), boxes, shades)
+    return Rulings(_joined(across), _joined(down), boxes, shades, outlines, strokes, heads)
 
 
 def _joined(lines: list[Line]) -> list[Line]:

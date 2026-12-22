@@ -4,6 +4,8 @@ import hashlib
 import os
 from pathlib import Path
 
+from app import capacity
+from app.docling_models import missing_files
 from app.format_readers.signature import DrmSignature, parse_signatures
 from app.llm import ModelConnection, load_connections
 from app.netenv import normalize_no_proxy
@@ -42,9 +44,14 @@ class Settings:
     # 파서를 별도 프로세스에서 돌릴지, 그 프로세스가 진행 없이 버틸 수 있는 시간(분, 0이면 제한 없음).
     isolate_parser: bool = False
     parse_stall_minutes: int = 60
+    # 함께 파싱할 문서 수. 파서를 별도 프로세스에서 돌릴 때만 1보다 크게 쓴다(서버 프로세스 안에서는 하나씩).
+    parse_workers: int = 1
+    waiting_workers: int = 0  # OCR 동시 호출 수에 맞춰 늘릴 수 있는 상한(parse_workers보다 작으면 늘리지 않는다)
+    # 같은 그림을 같은 OCR 모델·지시문으로 읽은 결과를 다시 쓸지.
+    ocr_reuse: bool = True
     # 작업 도구가 만든 묶음을 콘솔 서버가 이어서 등록·접수할지.
     batch_runner: bool = False
-    # 파싱 옵션의 기본값(문서마다 다시 파싱할 때 바꿀 수 있다). 숨긴 행·열: exclude·include, 그림 설명: 모델이 만든 설명을 결과에 넣을지.
+    # 파싱 옵션의 기본값(문서마다 다시 파싱할 때 바꿀 수 있다). 숨긴 행·열: exclude·include, 그림 설명: 그림마다 모델이 만든 설명을 결과에 넣을지(False면 파싱 설정의 값).
     xlsx_hidden: str = "exclude"
     image_description: bool = False
 
@@ -67,6 +74,7 @@ class Settings:
         static = Path(os.environ.get("DOCOPS_STATIC_DIR", str(_PROJECT / "frontend" / "dist"))).expanduser().resolve()
         prepare = os.environ.get("DOCOPS_OOXML_PREPARE", "1").strip().lower() not in ("0", "false", "no", "off")
         stall = os.environ.get("DOCOPS_PARSE_STALL_MINUTES", "").strip()
+        workers = (os.environ.get("DOCOPS_PARSE_WORKERS"), bool(artifact_path) and not missing_files(artifact_path))
         return cls(runtime_dir=runtime, docling_artifacts=artifact_path, models=load_connections(), static_dir=static if (static / "index.html").is_file() else None,
                    ocr_enabled=os.getenv("DOCOPS_OCR", "1").strip().lower() not in {"0", "false", "no", "off"},
                    ocr_model_dir=Path(os.environ["DOCOPS_OCR_MODELS"]).expanduser() if os.getenv("DOCOPS_OCR_MODELS") else None,
@@ -74,7 +82,9 @@ class Settings:
                    qc_reverify=os.environ.get("DOCOPS_QC_REVERIFY", "1").strip().lower() not in ("0", "false", "no", "off"),
                    chunk_index=os.environ.get("DOCOPS_CHUNK_INDEX", "1").strip().lower() not in ("0", "false", "no", "off"),
                    isolate_parser=os.environ.get("DOCOPS_PARSE_ISOLATE", "1").strip().lower() not in ("0", "false", "no", "off"),
-                   parse_stall_minutes=int(stall) if stall.isdecimal() else 60,
+                   parse_stall_minutes=int(stall) if stall.isdecimal() else 60, parse_workers=capacity.parse_workers(workers[0], pdf_models=workers[1]),
+                   waiting_workers=capacity.waiting_workers(workers[0], pdf_models=workers[1]),
+                   ocr_reuse=os.environ.get("DOCOPS_OCR_REUSE", "1").strip().lower() not in ("0", "false", "no", "off"),
                    batch_runner=os.environ.get("DOCOPS_BATCH_RUNNER", "1").strip().lower() not in ("0", "false", "no", "off"),
                    xlsx_hidden="include" if os.environ.get("DOCOPS_XLSX_HIDDEN", "").strip().lower() == "include" else "exclude",
                    image_description=os.environ.get("DOCOPS_IMAGE_DESCRIPTION", "0").strip().lower() in ("1", "true", "yes", "on"),

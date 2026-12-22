@@ -48,6 +48,12 @@ PICTURE_LABEL = "[그림 속 글자]"
 SUPPLEMENT_OCR = "[그림 OCR"
 PICTURE_PLACE = re.compile(r"\[그림 (?:OCR\]|[A-Z]{1,3}\d+\])")  # 통합문서 셀 위 그림 자리(xlsx_controls.PICTURE_MARK)·그 자리에 넣은 OCR 글
 DESCRIPTION_MARK = "[그림 설명"  # 모델이 만든 그림 설명: 원본 글자가 아니므로 숫자 대조에서 뺀다
+SHAPE_LINKS = "[도형 연결"  # 도식의 상자 글을 연결 순서로 다시 적은 줄: 그 글은 본문에서 이미 대조한다
+
+
+def unlayered(raw: str) -> bool:
+    """원본 글자 층과 대조하지 않는 줄: 그림을 읽은 글, 모델의 설명, 도형 연결."""
+    return PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw or DESCRIPTION_MARK in raw or SHAPE_LINKS in raw
 
 
 def fold(text: str) -> str:

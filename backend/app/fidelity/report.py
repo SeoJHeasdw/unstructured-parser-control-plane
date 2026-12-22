@@ -7,7 +7,8 @@ from app.notices import fidelity_notice
 from app.textnorm import compatibility_form, special_counts
 
 SUPPLEMENT_MARK = "<!-- docops:supplement -->"
-_KIND_LABEL = {"floating_text": "글상자", "svg_text": "SVG 글자", "image_ocr": "그림 OCR", "image_description": "그림 설명 · 모델 생성",
+_KIND_LABEL = {"floating_text": "글상자", "svg_text": "SVG 글자", "metafile_text": "도형 그림 글자", "image_ocr": "그림 OCR", "image_description": "그림 설명 · 모델 생성",
+               "shape_links": "도형 연결",
                "section_text": "머리말·꼬리말", "footnote": "각주·미주", "formula": "수식 원문"}
 
 
@@ -62,7 +63,7 @@ def assess(inventory: dict, markdown: str, prepared: dict | None = None, result_
     for index, item in enumerate(items):
         if index in placed:
             continue
-        if item["kind"] in {"image_ocr", "image_description", "formula"}:
+        if item["kind"] in {"image_ocr", "image_description", "shape_links", "formula"}:
             missing_items.append(item)
             continue
         key = _compact(item["text"])
@@ -86,6 +87,8 @@ def assess(inventory: dict, markdown: str, prepared: dict | None = None, result_
             if item.get("sheet") and item.get("row"):
                 locations.append(ResultLocation(start_line=line_no, end_line=line_no, sheet=item["sheet"], row=item["row"],
                                                 column=item.get("column"), columns=item.get("columns")))
+            elif item.get("page"):
+                locations.append(ResultLocation(start_line=line_no, end_line=line_no, page=item["page"]))
         final = (base + "\n\n" if base else "") + "\n".join(lines)
 
     # 기대치는 문서 본문·글상자 글자다. SVG 글자는 기대치에 없으므로 보충분 중 글상자만 더해 센다(손실이 가려지지 않게).
@@ -176,13 +179,14 @@ def assess(inventory: dict, markdown: str, prepared: dict | None = None, result_
         if ocr["empty"] or ocr["failed"] or ocr["low_confidence"]:
             finding("image_ocr_review", "warning", attempted,
                     f"그림 OCR 검토 필요: 미검출 {ocr['empty']}건, 실패 {ocr['failed']}건, 낮은 신뢰도 영역 {ocr['low_confidence']}건")
-    raster -= attempted
+    raster -= attempted - images.get("metafile_ocr", 0)
     if raster:
         nested = images.get("in_groups", 0) + images.get("in_text_boxes", 0) + images.get("in_objects", 0) + images.get("raster_in_svg", 0)
         finding("images_not_read", "warning", raster,
                 f"래스터 그림 {raster}개(겹침·그룹·SVG 속 {nested}개)는 OCR 미적용으로 그림 속 글자를 추출하지 않음", images=images)
-    if images.get("metafile"):
-        finding("metafiles_not_read", "info", images["metafile"], f"EMF·WMF 그림 {images['metafile']}개의 글자는 추출하지 않음")
+    if images.get("metafile_unread"):
+        finding("metafiles_not_read", "warning", images["metafile_unread"],
+                f"EMF·WMF 그림 {images['metafile_unread']}개는 글자를 읽지 못함(파일에 글자로 들어 있지 않거나 이 PC에서 그릴 수 없음). 도식이면 원본에서 확인해야 함")
 
     report = {
         "version": 1,

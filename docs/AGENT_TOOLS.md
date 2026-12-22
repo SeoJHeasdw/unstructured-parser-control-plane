@@ -199,6 +199,7 @@ flowchart LR
 | `ocr-read` | OCR 모델로 읽은 쪽·그림이 있음(PDF는 `doc`에서 쪽 번호). 모델이 읽은 글자라 원본 대조 필요 | `adapters/ocr.OCR_READ_WARNING`, PDF 어댑터 |
 | `ocr-repeat` | OCR 모델의 반복 폭주를 잘라냄 | `adapters/ocr.REPEAT_WARNING` |
 | `ocr-cut` | OCR 모델의 답이 출력 한도에서 끊김(그 쪽·그림의 뒷부분이 빠졌을 수 있음) | `adapters/ocr.TRUNCATED_WARNING` |
+| `ocr-fail` | 게이트웨이는 답하는데 일부 쪽·그림에서만 OCR이 실패함(시간 초과·5xx·거절). 그 글자는 결과에 없고 나머지는 정상. 원본을 확인하거나 그 문서만 다시 파싱 | `adapters/ocr.ModelOcr.unread_notes` |
 | `ocr-general` | 문서 OCR 전용이 아닌 범용 비전 모델로 읽음(값을 지어낼 수 있음) | `adapters/ocr.GENERAL_WARNING` |
 | `ocr-limit` | PDF의 회전·크기 문제 또는 Office의 그림 원본·점검 한도로 일부 그림을 읽지 못함 | PDF 어댑터·Office 원문 점검 |
 | `ocr-off` | OCR 모델이 연결되지 않아 스캔·그림 쪽 글자를 읽지 않음 | `parsing.PDF_OCR_WARNING` |
@@ -237,7 +238,7 @@ flowchart LR
 | `img-ocr` | 그림 OCR 검토 필요 | 충실도 `image_ocr_review` |
 | `cell-pic` | 엑셀 칸 안에 넣은 그림(셀에 배치·IMAGE 함수)이 있음. OCR 대상이며, 이 기능이 없는 Excel에서는 `#UNKNOWN!`으로 보임 | Docling 어댑터(XLSX·XLSM) |
 | `cell-pic-url` | IMAGE 함수 그림이 파일에 저장되지 않고 웹 주소만 있어 읽지 못함 | Docling 어댑터(XLSX·XLSM) |
-| `img-skip` | OCR하지 않은 래스터 그림. 메일 본문 그림·HTML 그림(읽지 않음)도 같은 코드 | 충실도 `images_not_read`, EML·MSG·HTML 어댑터 |
+| `img-skip` | OCR하지 않은 래스터 그림, 글자를 꺼낼 수 없는 EMF·WMF 도형 그림. 메일 본문 그림·HTML 그림(읽지 않음)도 같은 코드 | 충실도 `images_not_read`·`metafiles_not_read`, EML·MSG·HTML 어댑터 |
 | `macro` | 매크로(VBA) 포함·읽지 못함·소스 없는 모듈. 실행하지 않음 | `vba.parse_notes`(XLSX·XLSM·DOCX·DOCM) |
 | `attach-list` | 메일 첨부는 목록만, 첨부 본문은 읽지 않음 | EML·MSG 어댑터 |
 | `mail-deep` | 첨부 메일이 3단계보다 깊어 아래는 펼치지 않음 | EML·MSG 어댑터 |

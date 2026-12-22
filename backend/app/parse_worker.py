@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-from app import ocr_model
+from app import capacity, ocr_model
 from app.adapters.base import ParserError, UnsupportedFormat
 from app.config import Settings
 from app.fidelity import OOXML_FORMATS
@@ -22,7 +22,7 @@ from app.source_text import SourceUnavailable, read_source
 from app.verify import verify as verify_result
 
 STOP_GRACE_SECONDS = 5  # 콘솔을 끌 때 하던 문서가 끝나기를 기다리는 시간
-RECYCLE_AFTER = 100     # 이만큼 처리하면 자식을 새로 띄운다(파서 라이브러리의 메모리가 쌓이지 않게)
+RECYCLE_AFTER = 300     # 이만큼 처리하면 자식을 새로 띄운다(파서 라이브러리의 메모리가 쌓이지 않게)
 
 
 class Crashed(Exception):
@@ -52,6 +52,7 @@ def assess(settings: Settings, path: Path, fmt: str, markdown: str, locations: l
 
 def _serve(conn, settings: Settings) -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # 콘솔 창의 Ctrl+C는 서버가 받아 정리한다
+    capacity.lower_priority()
     lock = threading.Lock()
 
     def send(message) -> None:
@@ -68,7 +69,7 @@ def _serve(conn, settings: Settings) -> None:
             task = conn.recv()
         except (EOFError, OSError):
             return
-        before = ocr_model.transient_failures
+        before = ocr_model.failure_mark()
         try:
             if task[0] == "convert":
                 path, fmt, options, policies, target = task[1:]
@@ -77,9 +78,9 @@ def _serve(conn, settings: Settings) -> None:
                     value = engine.convert(path, fmt, options, policies, output)
             else:
                 value = assess(settings, *task[1:])
-            send(("ok", value, ocr_model.transient_failures > before))
+            send(("ok", value, ocr_model.failed_since(before)))
         except ParserError as exc:
-            send(("refused", isinstance(exc, UnsupportedFormat), str(exc), exc.code, ocr_model.transient_failures > before))
+            send(("refused", isinstance(exc, UnsupportedFormat), str(exc), exc.code, ocr_model.failed_since(before)))
         except MemoryError:
             return  # 남은 메모리를 믿을 수 없다: 끝내면 서버가 새 프로세스를 띄운다
         except Exception as exc:  # noqa: BLE001 — 예외 문구에는 문서 내용이 섞일 수 있어 종류만 보낸다
@@ -121,8 +122,8 @@ class ParseProcess:
             self._process.kill()
         self.close()
 
-    def call(self, task: tuple, stopping: threading.Event) -> tuple[object, bool]:
-        """(결과, 게이트웨이 일시 장애 여부). 파서가 거절하면 ParserError·UnsupportedFormat, 그 밖에는 Crashed·Stalled·Interrupted."""
+    def call(self, task: tuple, stopping: threading.Event) -> tuple[object, str]:
+        """(결과, 잠시 뒤에는 될 수 있는 OCR 실패 'gateway'·'picture'·''). 파서가 거절하면 ParserError·UnsupportedFormat, 그 밖에는 Crashed·Stalled·Interrupted."""
         if self._process is None or not self._process.is_alive():
             self.close()
             self._start()

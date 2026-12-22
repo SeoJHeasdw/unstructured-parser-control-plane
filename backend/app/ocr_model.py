@@ -10,6 +10,7 @@ from html.parser import HTMLParser
 import json
 import os
 import re
+import threading
 import time
 from urllib import error, request
 
@@ -185,6 +186,8 @@ class _GatewayError(Exception):
 
 _FATAL = (400, 401, 403, 404, 422)  # 설정 문제는 다시 해도 같다
 transient_failures = 0  # 잠시 뒤에는 될 수 있는 실패(연결·시간 초과·429·5xx)로 끝난 호출 수
+picture_failures = 0    # 그중 게이트웨이는 답하는데 그 그림에서만 난 실패
+_count = threading.Lock()
 on_attempt = None       # 요청 한 번이 끝날 때마다 부른다(오래 걸리는 문서가 멈춘 것이 아님을 알린다)
 _OPTION_REJECTED = (400, 422, 500, 502)
 _TEMPLATE_OFF = {"chat_template_kwargs": {"enable_thinking": False}}  # vLLM
@@ -215,10 +218,31 @@ def _attempted() -> None:
         on_attempt()
 
 
+def is_transient(status: int | None) -> bool:
+    return status is None or status in (408, 429) or status >= 500
+
+
+def failure_mark() -> tuple[int, int]:
+    return transient_failures, picture_failures
+
+
+def failed_since(mark: tuple[int, int]) -> str:
+    """mark 뒤로 잠시 뒤에는 될 수 있는 실패가 있었는지: 'gateway'(게이트웨이 장애), 'picture'(그 그림만), 없으면 ''."""
+    failed, own = transient_failures - mark[0], picture_failures - mark[1]
+    return "" if failed <= 0 else "picture" if own >= failed else "gateway"
+
+
+def blame_picture() -> None:
+    global picture_failures
+    with _count:
+        picture_failures += 1
+
+
 def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | None = None, attempts: int = 3,
-              *, trace: OcrCall | None = None) -> Reading:
+              *, trace: OcrCall | None = None, timeout: float | None = None) -> Reading:
     """그림 한 장(PNG)을 모델에 보내 글자를 받는다. 실패하면 attempts번까지 다시 시도한다.
-    범용 비전 모델에는 추론 끄기를 함께 보내고, 게이트웨이가 그 항목을 거절하면(400·422·500·502) 줄여서 다시 보낸다."""
+    범용 비전 모델에는 추론 끄기를 함께 보내고, 게이트웨이가 그 항목을 거절하면(400·422·500·502) 줄여서 다시 보낸다.
+    시간 초과면 같은 답을 끝까지 기다리지 않게 출력 한도를 줄여 한 번만 더 묻는다(온도 0이라 같은 요청은 같은 답을 길게 쓴다)."""
     body = {"model": conn.model_id, "temperature": 0, "max_tokens": max_tokens or MAX_TOKENS[conn.kind], "stream": False,
             "messages": [{"role": "user", "content": [
                 {"type": "text", "text": prompt},
@@ -229,24 +253,27 @@ def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | No
     if conn.api_key:
         headers["Authorization"] = f"Bearer {conn.api_key}"
     url = conn.base_url if conn.base_url.endswith("/chat/completions") else conn.base_url + "/chat/completions"
-    reason, attempt, code = "알 수 없음", 0, None
+    reason, attempt, code, late = "알 수 없음", 0, None, 0
     while attempt < attempts:
         req = request.Request(url, data=json.dumps({**body, **_NO_THINKING[variant]}).encode("utf-8"), headers=headers, method="POST")
         code, wait = None, 1.5 * (attempt + 1)
         started = time.perf_counter()
         try:
-            with request.urlopen(req, timeout=_timeout(), context=_context()) as response:
+            with request.urlopen(req, timeout=timeout or _timeout(), context=_context()) as response:
                 reading = _reading(json.loads(response.read(8_000_000).decode("utf-8", "replace")))
         except error.HTTPError as exc:
             code, reason = exc.code, f"HTTP {exc.code}{_detail(conn, exc)}"
             if code == 429:
                 wait = _retry_after(exc, wait)
+            late += code in (408, 504)
         except _GatewayError as exc:
             code, reason = exc.code, f"게이트웨이 오류 {exc.code}" if exc.code else "게이트웨이 오류 응답"
         except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             reason = type(exc).__name__
-            if trace and isinstance(getattr(exc, "reason", exc), TimeoutError):
-                trace.timeouts += 1
+            if isinstance(getattr(exc, "reason", exc), TimeoutError):
+                late += 1
+                if trace:
+                    trace.timeouts += 1
         else:
             if trace:
                 trace.thought = reading.thought
@@ -262,14 +289,17 @@ def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | No
         if code in _OPTION_REJECTED and variant < len(_NO_THINKING) - 1:
             variant += 1
             continue
-        if code in _FATAL:
+        if code in _FATAL or late > 1:
             break
+        if late:
+            body["max_tokens"] = min(body["max_tokens"], (max_tokens or MAX_TOKENS[conn.kind]) // 4)
         attempt += 1
         if attempt < attempts:
             time.sleep(wait)
-    if code is None or code in (408, 429) or code >= 500:
+    if is_transient(code):
         global transient_failures
-        transient_failures += 1
+        with _count:
+            transient_failures += 1
     proxied = (code is None or code >= 500 or code in (403, 407)) and proxy_in_use(url)
     raise OcrError(f"OCR 모델 호출에 실패했습니다({reason}). OCR 연결 설정과 게이트웨이 상태를 확인해 주세요." + (" " + PROXY_HINT if proxied else ""), code)
 

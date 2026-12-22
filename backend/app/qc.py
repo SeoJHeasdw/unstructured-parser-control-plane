@@ -21,7 +21,8 @@ _RULE_MODULES = ("qc.py", "verify.py", "verify_rules/__init__.py", "verify_rules
                  "xlsx_layout.py", "xlsx_format.py", "xlsx_numfmt.py", "textnorm.py", "text_encoding.py", "formats.py", "msg.py", "cfb.py", "parse_policy.py",
                  "adapters/text.py", "adapters/eml.py", "adapters/html.py", "adapters/table_spans.py",
                  "fidelity/probe.py", "fidelity/prepare.py", "fidelity/report.py", "format_gate.py",
-                 "format_readers/__init__.py", "format_readers/ooxml.py", "format_readers/word_flow.py", "format_readers/slide_flow.py", "format_readers/drawing_text.py",
+                 "format_readers/__init__.py", "format_readers/ooxml.py", "format_readers/word_flow.py", "format_readers/slide_flow.py", "format_readers/shape_links.py",
+                 "format_readers/drawing_text.py",
                  "format_readers/html_flow.py", "format_readers/signature.py", "format_readers/doc_binary.py", "format_readers/doc_to_docx.py",
                  "format_readers/docx_writer.py", "format_readers/rtf_to_docx.py", "format_readers/office_art.py", "format_readers/xls_to_xlsx.py",
                  "format_readers/ppt_to_pptx.py")

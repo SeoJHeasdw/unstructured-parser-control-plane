@@ -114,7 +114,7 @@ run.cmd
 | 지우는 것 (데이터 폴더 `runtime\` 또는 `DOCOPS_RUNTIME_DIR`) | 남기는 것 |
 |---|---|
 | 문서 목록·파싱 이력·자동 대조 원장·검수 요청(V번호)과 판정·원천 장부(`documents.sqlite3`) | 모델 연결 설정(`runtime\settings`), `.env` |
-| 올리거나 가져온 원본의 **사본**(`uploads`), 파싱 결과(`results`), 구조 분석(`structure`), 임시 파일(`work`) | 허용 폴더·`samples`에 있는 **원래 파일** |
+| 올리거나 가져온 원본의 **사본**(`uploads`), 파싱 결과(`results`), 구조 분석(`structure`), OCR 모델이 읽은 글(`ocr-readings.sqlite3`), 임시 파일(`work`) | 허용 폴더·`samples`에 있는 **원래 파일** |
 | 에이전트 호출 기록·묶음(B번호)·원본 경로 대응(`agent`) | OpenCode 작업 폴더 설정(`OpenCode\`) |
 | 청킹·임베딩 평가 결과·평가 질문·임베딩 캐시(`retrieval`) | 설치(`backend\.venv`·화면 빌드·PDF 모델) |
 | | 데이터 표준 사전(`runtime\standards`) |
@@ -261,6 +261,8 @@ setup.cmd --models C:\경로\docling-pdf-models.zip
 | run | `8010` | 시작 포트를 지정합니다(기본 8000). 쓰는 중이면 다음 빈 포트로 넘어갑니다. |
 | run | `--no-browser` | 브라우저를 열지 않습니다. |
 | run | `DOCOPS_STANDARDS_ROOT=<경로>` (`.env`) | 데이터 표준의 기준 폴더(업무자료·사전 Excel·결과)를 바꿉니다. 비우면 `samples\standards`입니다. |
+| run | `DOCOPS_PARSE_WORKERS=2` (`.env`) | 함께 파싱할 문서 수를 정합니다. 비우면 코어 절반과 메모리에 맞춰 최대 4건이고, OCR 모델의 동시 호출 수를 그보다 크게 두면 최대 8건까지 늘어납니다. 다른 작업이 느려지면 줄입니다. |
+| run | `DOCOPS_OCR_REUSE=0` (`.env`) | 같은 그림을 전에 읽은 OCR 답을 다시 쓰지 않습니다. |
 | run | `DOCOPS_PARSE_STALL_MINUTES=60` (`.env`) | 파싱이 이만큼 진행이 없으면 그 문서만 실패로 두고 다음으로 갑니다. 0이면 기다립니다. |
 | run | `DOCOPS_PARSE_ISOLATE=0` · `DOCOPS_BATCH_RUNNER=0` (`.env`) | 파서를 서버 안에서 돌리거나, OpenCode 묶음을 서버가 이어받지 않게 합니다(문제 확인용). |
 | run | `DOCOPS_ACCESS_LOG=all` (환경 변수) | 실행 창에 모든 요청을 찍습니다. 기본은 데이터를 바꾸는 요청과 실패한 요청만 찍습니다. |
@@ -288,7 +290,8 @@ setup.cmd --models C:\경로\docling-pdf-models.zip
 
 **처리 한도**
 - 파일 크기·쪽 수·행과 열 수 제한은 없습니다. 압축 비율이 비정상인 Office 파일(압축 폭탄)은 거절합니다.
-- 작업자 하나가 한 번에 1건을 처리하고 나머지는 순서대로 기다립니다. 같은 문서를 중복 요청하면 409를 돌려줍니다.
+- PC의 코어와 메모리에 맞춰 최대 4건(OCR 동시 호출 수를 올리면 최대 8건)을 함께 처리하고 나머지는 순서대로 기다립니다(`DOCOPS_PARSE_WORKERS`). 30MB가 넘는 파일과 2MB가 넘는 통합문서는 메모리를 많이 써서 한 번에 한 건만 돌립니다. 같은 문서를 중복 요청하면 409를 돌려줍니다.
+- OCR 모델의 동시 호출 수는 함께 처리하는 문서가 나눠 씁니다. 문서를 여러 건 함께 돌려도 게이트웨이로 나가는 요청은 이 수를 넘지 않습니다.
 - 서버를 꺼도 대기 중이던 작업은 남아 있고, 다시 켜면 이어서 처리합니다. 처리 도중 서버가 두 번 죽은 문서만 실패로 남습니다.
 
 **외부로 나가는 데이터**

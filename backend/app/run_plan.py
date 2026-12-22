@@ -31,7 +31,7 @@ def file_name(filename: str) -> str:
 def policy_store(settings) -> parse_policy.PolicyStore:
     """콘솔 서비스와 같은 순서(화면 저장값 > .env > 추천 기본값)로 파싱 설정을 읽는다. 서버 설정이 이미 읽은 두 값은 그대로 넘긴다."""
     return parse_policy.PolicyStore(settings.runtime_dir, {
-        "xlsx_hidden": settings.xlsx_hidden, "image_description": "on" if settings.image_description else "off"})
+        "xlsx_hidden": settings.xlsx_hidden, **({"image_description": "on"} if settings.image_description else {})})
 
 
 def check_options(fmt: str, options: dict) -> None:

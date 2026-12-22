@@ -62,6 +62,7 @@ def _types(overrides: dict) -> str:
             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             '<Default Extension="xml" ContentType="application/xml"/>'
             '<Default Extension="png" ContentType="image/png"/><Default Extension="wmf" ContentType="image/x-wmf"/>'
+            '<Default Extension="emf" ContentType="image/x-emf"/>'
             '<Default Extension="svg" ContentType="image/svg+xml"/>' + items + '</Types>')
 
 

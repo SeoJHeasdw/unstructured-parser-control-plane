@@ -162,23 +162,14 @@ class _Budget:
 
 # ---------------------------------------------------------------- PDF
 
-PICTURE_SHARE = 0.10  # 파서(adapters.docling.PICTURE_SHARE)와 같은 기준: 쪽 넓이의 10% 이상인 그림
-
-
-def _box_area(box) -> float:
-    left, bottom, right, top = box
-    return max(0.0, right - left) * max(0.0, top - bottom)
-
-
 def _pdf(path, budget: _Budget, policies: dict | None = None) -> SourceText:
     policies = policies or {}
     try:
         import pypdfium2 as pdfium
     except ImportError as exc:
         raise SourceUnavailable("PDF 글자 층을 읽을 구성 요소(pypdfium2)가 없습니다. setup을 --lite 없이 실행해 주세요.") from exc
-    import pypdfium2.raw as pdfium_raw
     from app.pdf_forms import form_lines
-    from app.pdf_layers import PDFIUM, observe
+    from app.pdf_layers import PDFIUM, big_pictures, observe
     from app.pdf_page import read_page
     units: list[SourceUnit] = []
     notes: list[str] = []
@@ -199,9 +190,7 @@ def _pdf(path, budget: _Budget, policies: dict | None = None) -> SourceText:
                                       keep_outside=policies.get("pdf_cropped") == "include",
                                       tables=policies.get("pdf_tables", "cells") == "cells")  # 파서와 같은 기준
                     cut, text = shown.removed, _clean(shown.text)
-                    width, height = page.get_size()
-                    big = sum(1 for image in page.get_objects(filter=[pdfium_raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)
-                              if _box_area(image.get_bounds()) >= PICTURE_SHARE * width * height)
+                    big = len(big_pictures(page))
                 finally:
                     textpage.close()
                     page.close()

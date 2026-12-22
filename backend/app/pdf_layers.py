@@ -62,13 +62,66 @@ def _overlap(a, b) -> float:
     return _area((max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])))
 
 
+PICTURE_SHARE = 0.10  # 쪽 넓이의 이 비율 이상인 그림만 읽는다(로고·아이콘 제외)
+_SEAM = 1.5           # 띠·타일로 잘라 저장한 그림 조각 사이의 틈(pt)
+
+
+def _clusters(values: list[float]) -> list[int]:
+    """거의 같은 값(차이 _SEAM 이하로 이어지는 값)끼리 같은 번호."""
+    out, group, before = [0] * len(values), 0, None
+    for index in sorted(range(len(values)), key=values.__getitem__):
+        group += before is not None and values[index] - before > _SEAM
+        out[index], before = group, values[index]
+    return out
+
+
+def _joined(boxes: list[tuple], across: int) -> list[tuple]:
+    """across(0 가로, 1 세로) 방향의 두 변이 같은 상자를 다른 방향으로 이어지는 것끼리 합친다."""
+    along = 1 - across
+    lows, highs = _clusters([box[across] for box in boxes]), _clusters([box[across + 2] for box in boxes])
+    lanes: dict[tuple[int, int], list[tuple]] = {}
+    for box, low, high in zip(boxes, lows, highs):
+        lanes.setdefault((low, high), []).append(box)
+    out = []
+    for lane in lanes.values():
+        lane.sort(key=lambda box: box[along])
+        current = lane[0]
+        for box in lane[1:]:
+            if box[along] - current[along + 2] <= _SEAM:
+                current = (min(current[0], box[0]), min(current[1], box[1]), max(current[2], box[2]), max(current[3], box[3]))
+            else:
+                out.append(current)
+                current = box
+        out.append(current)
+    return out
+
+
+def picture_boxes(page) -> list[tuple[float, float, float, float]]:
+    """쪽에 놓인 그림의 상자(PDF 좌표). 띠나 타일로 나눠 저장한 한 그림은 한 상자다. 넓이가 없는 것은 뺀다."""
+    import pypdfium2.raw as raw
+    boxes = [tuple(obj.get_bounds()) for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)]
+    boxes = [box for box in boxes if _area(box) > 0]
+    while len(boxes) > 1:
+        merged = _joined(_joined(boxes, 0), 1)
+        if len(merged) == len(boxes):
+            break
+        boxes = merged
+    return boxes
+
+
+def big_pictures(page) -> list[tuple[float, float, float, float]]:
+    """글자를 읽을 큰 그림의 상자(위에서 아래로). 파서와 원본 글자 읽기가 함께 쓴다."""
+    width, height = page.get_size()
+    return sorted((box for box in picture_boxes(page) if _area(box) >= PICTURE_SHARE * width * height), key=lambda box: (-box[3], box[0]))
+
+
 def observe(page, textpage) -> PageLayers:
     """한 쪽의 숨은 글자 층을 찾는다. PDFIUM 잠금 안에서 부른다."""
     import pypdfium2.raw as raw
     width, height = page.get_size()
     layers = PageLayers(width=width, height=height, rotation=int(page.get_rotation() or 0))
     try:
-        images = [tuple(obj.get_bounds()) for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)]
+        images = picture_boxes(page)
         layers.images = len(images)
         grouped: dict[int, list[str]] = {}
         for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT], max_depth=4, textpage=textpage):

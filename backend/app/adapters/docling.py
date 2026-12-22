@@ -24,13 +24,12 @@ from app.xlsx_layout import DEFAULT_HIDDEN_POLICY, HIDDEN_POLICIES, concealed_sh
 from app.adapters.docx_comments import comment_lines, docx_comments
 from app.adapters.office_comments import comment_block, sheet_comments, slide_comments, visible_comments
 from app.adapters.pptx_notes import note_lines, pptx_notes
-from app.pdf_layers import _overlap, covered_runs, removed_warning
+from app.pdf_layers import PICTURE_SHARE, _overlap, covered_runs, removed_warning
 from app.pptx_layers import covered_by_slide, hidden_by_slide, slide_parts
 
 logger = logging.getLogger(__name__)
 
 RENDER_SCALE = 200 / 72  # 글자 층이 없는 쪽을 OCR 모델에 보낼 때의 렌더링 배율(200 dpi)
-PICTURE_SHARE = 0.10  # 디지털 쪽에서 이 비율 이상을 차지하는 그림만 OCR한다(로고·아이콘 제외)
 PICTURE_LABEL = "[그림 속 글자]"
 # 워크시트 형식. XLSM(매크로 사용 통합문서)도 본문은 XLSX와 같은 SpreadsheetML이라 같은 Docling 경로로 읽는다.
 WORKBOOKS = {"XLSX", "XLSM"}
@@ -110,7 +109,7 @@ def ocr_pages(ocr: ModelOcr, path: Path, pages: list[int], describe: bool):
     그림 설명은 OCR로도 글자를 찾지 못한 쪽에만 만든다. → (읽은 쪽 {번호: 글}, 설명 {번호: 설명}, 되풀이 쪽, 끊긴 쪽)"""
     def job(item):
         number, image = item
-        result = ocr.read(image, page=number)
+        result = ocr.read_or_skip(image, page=number)
         return number, result, (ocr.describe(image, page=number) if describe and not result.text.strip() else "")
 
     read, described, repeated, truncated = {}, {}, [], set()
@@ -145,7 +144,7 @@ def ocr_pictures(ocr: ModelOcr, path: Path, boxes: dict[int, list], describe: bo
 
     def job(item):
         number, position, kind, crop = item
-        value = ocr.read(crop, page=number, kind="picture") if kind == "read" else ocr.describe(crop, page=number)
+        value = ocr.read_or_skip(crop, page=number, kind="picture") if kind == "read" else ocr.describe(crop, page=number)
         return number, position, kind, value
 
     results = list(ordered_map(job, crops(), ocr.width))
@@ -536,7 +535,7 @@ class DoclingAdapter:
         if extension == "PDF":
             if not self.settings.docling_artifacts or not self.settings.docling_artifacts.is_dir():
                 raise ParserError("오프라인 Docling 모델 경로가 없습니다. 미리 준비된 모델 경로를 설정해 주세요.", code="parser_unavailable")
-            ocr = ModelOcr(self.settings)
+            ocr = ModelOcr(self.settings, options=options)
             count = _pdf_pages(path)
             missing = missing_files(self.settings.docling_artifacts)
             if missing:
@@ -626,10 +625,14 @@ class DoclingAdapter:
                             truncated.add(number)
                         if value.text.strip():
                             texts.setdefault(number, []).append(f"{PICTURE_LABEL}\n{value.text.strip()}")
+                        if value.links:
+                            texts.setdefault(number, []).append(description_block(value.links))
                     figures = {number: "\n\n".join(parts) for number, parts in texts.items()}
                 if not markdown and not read and not described:
                     if truncated:
                         raise ParserError(THINKING_ONLY, code="parse_failed")
+                    if ocr.unread:
+                        raise ParserError(ocr.unread[-1][1], code="parse_failed")
                     message = ("PDF에서 글자를 찾지 못했습니다(OCR 모델로도 읽지 못함)." if ocr.configured
                                else f"PDF 텍스트 층에서 글자를 찾지 못했습니다. {MODEL_HELP}")
                     raise ParserError(message, code="no_text")
@@ -644,7 +647,7 @@ class DoclingAdapter:
                                     + ", ".join(map(str, sorted(forms))) + "쪽. 이름표는 위젯 옆 글자로 잡았으니 원본과 대조해 주세요."))
                 if extra:
                     markdown, locations = _insert_pages(markdown, locations, extra)
-                warnings += ocr.notes()
+                warnings += [*ocr.notes(), *ocr.unread_notes("PDF 쪽")]
                 evidence = {"kind": "pdf", "pages": count, **(evidence or {}), **ocr.timing_evidence()}
                 if describe and not ocr.configured:
                     warnings.append(DESCRIPTION_UNAVAILABLE)

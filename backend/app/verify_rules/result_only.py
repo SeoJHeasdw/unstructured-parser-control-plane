@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from app.textnorm import is_special
 from app.verify_rules import finding
-from app.verify_rules.normalize import (CONSOLE_LABEL, DESCRIPTION_MARK, EQUATION, LIST_MARKER, MAIL_STRUCTURE, PICTURE_LABEL, SUPPLEMENT_OCR, clip,
-                                        compact_map, fold, tokens as split_tokens)
+from app.verify_rules.normalize import (CONSOLE_LABEL, EQUATION, LIST_MARKER, MAIL_STRUCTURE, PICTURE_LABEL, clip,
+                                        compact_map, fold, tokens as split_tokens, unlayered)
 from app.verify_rules.severity import MEANINGFUL, critical, numeric, verdict
 
 _BUSY = ("extra_number", "garbled", "changed", "cell_swapped")
@@ -44,7 +44,7 @@ def check_result_only(view, coverage, fmt: str, findings: list[dict]) -> list[di
         if n in view.supplement or n in coverage.changed or n in busy or n in ocr_block:
             continue
         raw = view.raw[n - 1]
-        if PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw or DESCRIPTION_MARK in raw:
+        if unlayered(raw):
             continue
         if fmt in ("EML", "MSG") and MAIL_STRUCTURE.match(raw):
             continue
