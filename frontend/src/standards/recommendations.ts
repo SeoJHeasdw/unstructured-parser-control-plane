@@ -22,7 +22,6 @@ export const create = (id:number, data:Input, scope_digest:string, request_key:s
   send<Job>(path(id),json('POST',{...data,scope_digest,request_key,...(author ? {author} : {})}));
 export const recent = (id:number) => send<Job[]>(path(id));
 export const view = (id:number) => send<Detail>(job(id));
-export const rows = (id:number, after:number) => send<{rows:Frozen[]}>(job(id)+'/rows?after_line='+after+'&limit=100');
 
 const labels:Record<string,string> = {
   retry_output:'출력 한도 확대 후 재시도',search:'업무 자료 검색',dictionary:'사전 조회',verify:'인용 대조',

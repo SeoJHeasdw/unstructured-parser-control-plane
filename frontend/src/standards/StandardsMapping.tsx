@@ -18,7 +18,7 @@ import * as api from './designs';
 import type { Edit, Filter, Page, Row } from './designs';
 import { useSources } from './useSources';
 import TermReview from './TermReview';
-import { DraftList, RecommendationDialog } from './RecommendationDialog';
+import { RecommendationDialog } from './RecommendationDialog';
 import type { Scope } from './recommendations';
 import { Transfer } from './Transfer';
 import './standards.css';
@@ -43,7 +43,6 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const [selection,setSelection] = useState<number[]>([]);
   const [bulk,setBulk] = useState<{all:boolean; ids:number[]; revision:number}>();
   const [preview,setPreview] = useState<Scope>();
-  const [showJobs,setShowJobs] = useState(false);
   const [loading,setLoading] = useState(false), [busy,setBusy] = useState(false);
   const [cell,setCell] = useState(false);
   const [error,setError] = useState('');
@@ -211,7 +210,6 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     <div className="gov-bar design-top">
       {data && <span>원천 {data.design.total.toLocaleString()}행 · 시스템 {Object.keys(data.systems).filter(Boolean).length.toLocaleString()}개{data.systems[''] ? ' · 미지정 '+data.systems[''].toLocaleString()+'행' : ''}</span>}
       <span className="std-spacer"/>
-      {id && <button className="text-button" disabled={locked} onClick={()=>setShowJobs(true)}>대량 추천 초안</button>}
       {id && !empty && <><button className="text-button" disabled={locked || !!adding || !!bulk} onClick={()=>{clear();setAdding('remove');}}
         data-tip="지울 원천 목록 Excel을 올려 한 번에 삭제(DEL_YN=Y)합니다.">Excel로 삭제</button>
         <a className="button-quiet" href={api.excel(id)} aria-label="Excel 내려받기" data-tip="현재 원천 매핑 현황 전체를 Excel로 내려받기"><FileSpreadsheet size={16}/></a></>}
@@ -287,9 +285,9 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
             clear(); setBulk({all:false,ids:selection,revision:sheet.revision}); setSelection([]);
           }}>대량 추천 준비</button>
           <button className="button-primary" disabled={!canMove}
-            data-tip={(selection.length ? '고른 행을' : '검색 결과 앞에서부터 최대 '+LIMIT+'행을')+' 용어 등록 신청으로 옮겨 AI 추천을 받거나 직접 입력합니다.'}
+            data-tip={(selection.length ? '고른 행을' : '검색 결과에서 아직 매핑되지 않은 행을 앞에서부터 최대 '+LIMIT+'행까지')+' 용어 등록 신청으로 옮겨 AI 추천을 받거나 직접 입력합니다.'}
             onClick={handover}>
-            {moving.current ? '등록 작업 여는 중…' : (selection.length ? '선택 '+open.length+'행' : '앞 '+Math.min(LIMIT,available)+'행')+' 용어 등록 신청'}<ArrowRight size={15}/></button></>}
+            {moving.current ? '등록 작업 여는 중…' : (selection.length ? '선택 '+open.length+'행' : available > LIMIT ? '앞 '+LIMIT+'행' : available+'행')+' 용어 등록 신청'}<ArrowRight size={15}/></button></>}
       </div>}
       {bulk && <div className="design-info">{bulk.all ? '체크를 해제한 행은 제외됩니다. 필터를 바꾸면 전체 선택이 해제됩니다.' :
         '페이지와 필터를 바꿔도 선택을 유지합니다. 필터 전체 선택은 누적 선택을 대체합니다.'}</div>}
@@ -311,7 +309,6 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
         <button className="button-secondary" disabled={locked || page+1>=pages} onClick={()=>setPage(page+1)}>다음</button>
       </div>
     </section>}
-    {active && id && showJobs && <DraftList design={id} onNavigate={onNavigate} close={()=>setShowJobs(false)}/>}
     {active && id && preview && <RecommendationDialog design={id} catalog={catalog} scope={preview} stale={stale}
       close={()=>setPreview(undefined)} saved={job=>{
         setPreview(undefined); setBulk(undefined);

@@ -2,7 +2,8 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ParseSettings from '../ParseSettings';
-import { ParseOptionsForm } from '../compare/QcGate';
+import { ParseOptionsForm, QcPanel } from '../compare/QcGate';
+import type { LiveDoc } from '../api/live';
 import type { ParsePolicy } from '../api/live';
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
@@ -145,5 +146,23 @@ describe('문서별 파싱 옵션', () => {
     await user.selectOptions(within(form).getByRole('combobox', { name: /발표자 메모/ }), 'include');
     await user.click(within(form).getByRole('button', { name: '옵션으로 다시 파싱' }));
     expect(onProcess).toHaveBeenCalledWith({ pptx_notes: 'include' });
+  });
+
+  it('문서 상세에서는 접어 두고, 파서가 고른 구분자가 확실하지 않을 때만 펼쳐 둔다', async () => {
+    const panel = async (reasons: object[]) => {
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => json(String(url).includes('/verify')
+        ? { spots_total: 0, spots: [], summary: { high: 0 }, checks: [], rule_version: 'v', gate: { state: 'undetermined', label: '판정 불가', unresolved: 0, reasons } }
+        : { policies })));
+      const doc = { id: 'd', name: '원천.csv', format: 'CSV', status: 'completed', updated_at: '2026-12-22T00:00:00Z' } as LiveDoc;
+      const { container, unmount } = render(<QcPanel doc={doc} busy={false} onCompare={vi.fn()} onProcess={vi.fn()} />);
+      expect(await screen.findByText('판정하지 못한 이유')).toBeTruthy();
+      const options = container.querySelector<HTMLDetailsElement>('.qc-options')!;
+      expect(options.querySelector('summary')!.textContent).toBe('파싱 옵션');
+      const { open } = options;
+      unmount();
+      return open;
+    };
+    expect(await panel([{ code: 'scan_pages', blocking: true, message: '스캔 쪽 3개' }])).toBe(false);
+    expect(await panel([{ code: 'delimiter_ambiguous', blocking: true, message: '구분자 후보가 둘입니다.', delimiter: ',', alternatives: [';'] }])).toBe(true);
   });
 });

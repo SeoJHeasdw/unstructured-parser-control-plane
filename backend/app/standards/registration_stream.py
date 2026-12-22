@@ -8,6 +8,11 @@ import re
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
+FACTS = 4
+NAME = re.compile(r"[가-힣A-Za-z0-9 ]{1,80}")
+# 여는 말은 앞으로 할 일만 담는다. 사실을 단정하는 문장은 인용 없이 보일 수 없다.
+OPENING = re.compile(r"[^<>{}\n]{4,90}(?:겠습니다|볼게요|할게요|드릴게요)[.!]?")
+
 _current = ContextVar("registration_progress", default=None)
 
 
@@ -26,29 +31,70 @@ def stage(name):
         run.report(name)
 
 
-def answer_callback():
+def _live():
     run = _current.get()
-    return run.preview if isinstance(run, Run) and run.stage == "question" else None
+    return run if isinstance(run, Run) else None
 
 
-def _answer_prefix(content):
-    # 미완성 JSON에서 첫 필드인 answer 문자열만 읽는다. escape가 잘리면 다음 조각을 기다린다.
-    if content.lstrip().startswith("<think>"):
-        content = content.partition("</think>")[2]
-    start = re.match(r'^\s*\{\s*"answer"\s*:\s*"', content)
+def live():
+    """화면이 이 요청의 진행을 받아 보고 있는지."""
+    return _live() is not None
+
+
+def found(kind, total, items):
+    """모델을 부르기 전에 서버가 확인한 사실(찾은 구간, 맞은 사전 항목)."""
+    if run := _live():
+        run.emit("found", {"kind": kind, "total": total, "items": items[:FACTS]})
+
+
+def say(text):
+    if run := _live():
+        run.say(text)
+
+
+def preview_callback():
+    run = _live()
+    return run and {"question": run.preview, "plan": run.opening, "combined": run.candidates}.get(run.stage)
+
+
+def _visible(content):
+    return content.partition("</think>")[2] if content.lstrip().startswith("<think>") else content
+
+
+def _first_field(content, name, limit):
+    """미완성 JSON에서 첫 필드의 문자열과 닫혔는지 여부. escape가 잘리면 다음 조각을 기다린다."""
+    content = _visible(content)
+    start = re.match(r'^\s*\{\s*"' + name + r'"\s*:\s*"', content)
     if not start:
-        return ""
-    part = content[start.end()-1:start.end()+9600]
+        return "", False
+    part = content[start.end()-1:start.end()+limit*6]
     try:
-        text, _ = json.JSONDecoder().raw_decode(part)
+        text, closed = json.JSONDecoder().raw_decode(part)[0], True
     except ValueError:
         try:
-            text = json.loads(part + '"')
+            text, closed = json.loads(part + '"'), False
         except ValueError:
-            return ""
+            return "", False
     if "<" in text or any(0xD800 <= ord(c) <= 0xDFFF for c in text):
-        return ""
-    return text[:1600]
+        return "", False
+    return text[:limit], closed
+
+
+def _names(content):
+    """미완성 후보 JSON에서 값이 닫힌 이름만 목록별로 읽는다. 설명·인용은 검사 전이라 읽지 않는다."""
+    content = _visible(content)
+    lists = list(re.finditer(r'"(standard|nonstandard)"\s*:\s*\[', content))
+    result = []
+    for start, end in zip(lists, [*lists[1:], None]):
+        body = content[start.end():end.start() if end else None]
+        for item in re.finditer(r'(?<!\\)"name"\s*:\s*("(?:[^"\\]|\\.)*")', body):
+            try:
+                name = json.loads(item[1]).strip()
+            except ValueError:
+                continue
+            if NAME.fullmatch(name) and re.search("[가-힣]", name):
+                result.append({"kind": start[1], "name": name})
+    return result
 
 
 def _frame(seq, kind, value):
@@ -67,6 +113,8 @@ class Run:
         self.ready = asyncio.Event()
         self.stage = ""
         self.shown = ""
+        self.said = False
+        self.drafts = []
         self.done = False
         self.worker = asyncio.create_task(asyncio.to_thread(self._work, execute))
 
@@ -93,10 +141,27 @@ class Run:
         self.ready.set()
 
     def preview(self, content):
-        text = _answer_prefix(content)
+        text, _ = _first_field(content, "answer", 1600)
         if len(text) > len(self.shown) and text.startswith(self.shown):
             self.emit("delta", text[len(self.shown):])
             self.shown = text
+
+    def say(self, text):
+        text = text.strip() if isinstance(text, str) else ""
+        if not self.said and OPENING.fullmatch(text):
+            self.said = True
+            self.emit("say", text)
+
+    def opening(self, content):
+        text, closed = _first_field(content, "say", 100)
+        if closed:
+            self.say(text)
+
+    def candidates(self, content):
+        names = _names(content)
+        for item in names[len(self.drafts):]:
+            self.emit("draft", item)
+        self.drafts = names if len(names) > len(self.drafts) else self.drafts
 
     async def follow(self, after):
         while True:

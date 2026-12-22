@@ -27,13 +27,20 @@ export function QcStateBadge({ state, unresolved, label, previous, wrong }: { st
     {state === 'needs_review' && wrong ? <b className="qc-badge-wrong" data-tip="사람이 원문 대조로 '틀림'을 확인한 곳">틀림 {wrong.toLocaleString('ko-KR')}곳</b> : null}</span>;
 }
 
-function Reasons({ gate, checks, ruleVersion }: { gate: QcGate; checks?: QcCheck[]; ruleVersion?: string }) {
+/** 이 판정이 나온 이유. 늘 보인다. */
+function Why({ gate }: { gate: QcGate }) {
   const blocking = gate.reasons.filter(reason => reason.blocking);
-  const notes = gate.reasons.filter(reason => !reason.blocking);
   return <>
     {gate.note && <p className="qc-note">{gate.note}</p>}
     {!!blocking.length && <><h3>{gate.state === 'pass_candidate' ? '근거' : gate.state === 'needs_review' ? '검수가 필요한 이유' : gate.state === 'no_findings' ? '통과 후보가 아닌 이유' : '판정하지 못한 이유'}</h3>
       <ul className="qc-reasons">{blocking.map((reason, i) => <li key={i} className="is-blocking">{reason.message}</li>)}</ul></>}
+  </>;
+}
+
+/** 무엇을 어떻게 검사했나. 근거를 따질 때 펼친다. */
+function Checks({ gate, checks, ruleVersion }: { gate: QcGate; checks?: QcCheck[]; ruleVersion?: string }) {
+  const notes = gate.reasons.filter(reason => !reason.blocking);
+  return <>
     {!!notes.length && <><h3>참고</h3><ul className="qc-reasons">{notes.map((reason, i) => <li key={i}>{reason.message}</li>)}</ul></>}
     {!!checks?.length && <><h3>무엇을 검사했나</h3><ul className="qc-checks">{checks.map(check => <li key={check.id}>
       <span className={`qc-check is-${check.state}`}>{checkState[check.state] ?? check.state}</span>
@@ -64,7 +71,7 @@ export function QcGateChip({ gate, checks, ruleVersion }: { gate: QcGate; checks
       data-tip={open ? undefined : qcStateText[gate.state].tip}>
       <Icon size={13} aria-hidden="true" />{gate.label}{gate.state === 'needs_review' && gate.unresolved ? <b className="ui-num">{gate.unresolved.toLocaleString('ko-KR')}곳</b> : null}
     </button>
-    {open && <div id={id} className="qc-popover" role="dialog" aria-label={`문서 판정: ${gate.label}`}><Reasons gate={gate} checks={checks} ruleVersion={ruleVersion} /></div>}
+    {open && <div id={id} className="qc-popover" role="dialog" aria-label={`문서 판정: ${gate.label}`}><Why gate={gate} /><Checks gate={gate} checks={checks} ruleVersion={ruleVersion} /></div>}
   </span>;
 }
 
@@ -83,7 +90,6 @@ export function ParseOptionsForm({ format, busy, onProcess }: { format: string; 
   if (!applicable.length) return null;
   const chosen = Object.fromEntries(Object.entries(picked).filter(([, value]) => value)) as ProcessOptions;
   return <form className="qc-contract" aria-label="파싱 옵션" onSubmit={event => { event.preventDefault(); onProcess(chosen); }}>
-    <strong>파싱 옵션</strong>
     <small>이 문서만 다른 옵션으로 다시 파싱합니다. 비워 두면 파싱 설정 화면의 값을 씁니다.</small>
     {applicable.map(policy => {
       const current = policy.choices.find(choice => choice.value === policy.value)?.label.split(' — ')[0] ?? policy.value;
@@ -97,7 +103,7 @@ export function ParseOptionsForm({ format, busy, onProcess }: { format: string; 
 }
 const ENCODINGS = ['utf-8', 'cp949', 'utf-8-sig', 'utf-16', 'utf-16-le', 'utf-16-be'] as const;
 
-/** 문서 상세의 '자동 대조' 칸: 판정 상태, 이유, 검사 항목. 텍스트·CSV는 원천 형식(구분자·인코딩)을 지정해 다시 파싱할 수 있다. */
+/** 문서 상세의 '자동 대조' 칸: 판정 상태와 이유. 검사 항목과 파싱 옵션은 접어 둔다. 텍스트·CSV는 원천 형식(구분자·인코딩)을 지정해 다시 파싱할 수 있다. */
 export function QcPanel({ doc, onCompare, onProcess, busy }: { doc: LiveDoc; onCompare: () => void; onProcess: (options: ProcessOptions) => void; busy: boolean }) {
   const [state, setState] = useState<{ key: string; data?: VerifyResult; error?: string }>();
   const [revision, setRevision] = useState(0);
@@ -128,13 +134,15 @@ export function QcPanel({ doc, onCompare, onProcess, busy }: { doc: LiveDoc; onC
       <QcStateBadge state={gate.state} unresolved={gate.unresolved} />
       <span className="qc-counts">의심점 {data!.spots_total.toLocaleString('ko-KR')}곳{data!.summary.high ? ` · 높음 ${data!.summary.high}` : ''}
         {gate.open_reviews ? ` · 열린 검수 요청 ${gate.open_reviews}` : ''}{gate.wrong_reviews ? ` · 틀림 ${gate.wrong_reviews}` : ''}</span>
-      <button type="button" className="lw-btn is-compact" onClick={onCompare}>원문 대조에서 확인</button>
       <button type="button" className="lw-icon-btn" aria-label="자동 대조 판정 새로고침" data-tip="새로고침" onClick={() => setRevision(n => n + 1)}><RefreshCw size={14} /></button>
+      <button type="button" className="lw-btn is-compact" onClick={onCompare}>원문 대조에서 확인</button>
     </header>
-    <details className="qc-details" open={gate.state !== 'needs_review'}>
-      <summary>판정 근거와 검사 항목</summary>
-      <Reasons gate={gate} checks={data!.checks} ruleVersion={data!.rule_version} />
+    <Why gate={gate} />
+    <details className="qc-details">
+      <summary>검사 항목과 참고</summary>
+      <Checks gate={gate} checks={data!.checks} ruleVersion={data!.rule_version} />
     </details>
+    <details className="qc-options" open={!!contractReasons.length}><summary>파싱 옵션</summary>
     {textFormat && <form className="qc-contract" onSubmit={event => {
       event.preventDefault();
       const options: ProcessOptions = {};
@@ -155,5 +163,6 @@ export function QcPanel({ doc, onCompare, onProcess, busy }: { doc: LiveDoc; onC
       <button type="submit" className="lw-btn is-compact" disabled={busy || (!delimiter && !encoding)}>지정해 다시 파싱</button>
     </form>}
     <ParseOptionsForm format={doc.format} busy={busy} onProcess={onProcess} />
+    </details>
   </section>;
 }

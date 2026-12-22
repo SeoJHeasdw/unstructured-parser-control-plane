@@ -6,9 +6,10 @@ import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
 import { rememberedName, rememberName, savedAt } from './api';
 import { canSubmit, locked, stateHelp, states } from './designs';
-import { AgentPanel, FoldAgent } from './AgentPanel';
+import { AgentPanel, OpenAgent } from './AgentPanel';
 import { useModels } from './ai';
-import RegistrationAgent, { useRegistrationAgent } from './RegistrationAgent';
+import RegistrationAgent from './RegistrationAgent';
+import { useRegistrationAgent } from './useRegistrationAgent';
 import ContextDialog from './ContextDialog';
 import RecommendationBoard from './RecommendationBoard';
 import RegisterHome, { WorkMeter } from './RegisterHome';
@@ -131,6 +132,16 @@ function Registration({active, work, onNavigate}: Props) {
   const agent = useRegistrationAgent(view,active,(line,proposal)=>setView(prev=>prev && prev.id===work ?
     {...prev,rows:prev.rows.map(r=>r.line===line?{...r,proposal}:r)}:prev));
   const running = !!agent.progress;
+  const runs=new Map(agent.progress?.rows.map(row=>[row.line,row]));
+  const sheet=useRef<HTMLDivElement>(null);
+  const [spot,setSpot]=useState<{line:number}>();
+  useEffect(()=>{
+    if(!spot)return;
+    const wrap=sheet.current, row=wrap?.querySelector<HTMLElement>('tr[data-line="'+spot.line+'"]');
+    if(row)wrap!.scrollTo?.({top:row.offsetTop-wrap!.clientHeight/3,behavior:'smooth'});
+    const timer=window.setTimeout(()=>setSpot(undefined),1800);
+    return ()=>window.clearTimeout(timer);
+  },[spot]);
   const missingModel=agent.choice.connection && !models.connections?.some(m=>m.key===agent.choice.connection);
   useEffect(() => {
     if (!active) return;
@@ -158,6 +169,11 @@ function Registration({active, work, onNavigate}: Props) {
     filterNote.current=toast(filtered?'사전 중복 필터를 해제했습니다.':duplicateRows.length
       ? '승인 용어와 이름 또는 약어가 같은 '+duplicateRows.length+'행을 표시합니다.'
       : '승인 용어와 이름 또는 약어가 일치하는 행이 없습니다.',{tone:'info'});
+  }
+  /** 도우미의 기록에서 고른 행을 작업표에서 보인다. 거르고 있어 안 보이면 전체로 푼다. */
+  function reveal(line:number) {
+    if(!shownRows.some(row=>row.line===line)){agent.reset();setDuplicatesOnly(false);}
+    setSpot({line});
   }
   function previousContext(row: WorkRow) {
     const proposal=row.proposal;
@@ -239,19 +255,19 @@ function Registration({active, work, onNavigate}: Props) {
       <div className="gov-empty"><ClipboardCheck size={26}/><h3>남은 행이 없습니다</h3>
         <p>이미 매핑됐거나 신청한 행은 여기 표시하지 않습니다. 신청 내역은 승인 관리에서 확인하며, 반려된 행은 이 작업에 다시 표시됩니다.</p>
         <WorkspaceLink className="button-secondary" to={{page:'candidates'}} onNavigate={onNavigate}>승인 관리</WorkspaceLink>
-      </div> : <AgentPanel folded={folded}>
+      </div> : <AgentPanel folded={folded} toggle={()=>setFolded(!folded)}>
       <RegistrationAgent key={view.id} agent={agent} view={view} models={models} targets={pending.length?pending:shownRows}
-        again={!pending.length} editing={cellOpen} disabled={busy || cellOpen || !configured || !!missingModel} context={()=>setContext(true)} saved={setView} read={setReading}/>
+        again={!pending.length} editing={cellOpen} disabled={busy || cellOpen || !configured || !!missingModel} context={()=>setContext(true)} saved={setView} read={setReading} reveal={reveal}/>
       <section className="term-sheet" aria-label="후보 비교">
       <div className={'term-toolbar'+(selected.length?' is-selecting':'')}>
-        <FoldAgent folded={folded} toggle={()=>setFolded(!folded)}/>
+        {folded && <OpenAgent busy={running} open={()=>setFolded(false)} state={agent.progress && (agent.progress.rows.length ?
+          agent.progress.rows.filter(r=>!['waiting','active'].includes(r.state)).length+' / '+agent.progress.rows.length+'행 추천 중' : agent.progress.step)}/>}
         <button type="button" className="term-duplicates" disabled={busy || cellOpen || running}
           aria-label="사전 중복 후보만 보기" aria-pressed={filtered} onClick={toggleDuplicates}
           data-tip={filtered?'사전 중복 필터 해제':'저장값·추천 후보 중 승인 용어와 이름 또는 약어가 같은 행만 보기'}>
           <CopyCheck size={15}/>{filtered ? <>사전 중복 {duplicateRows.length}행 <X size={13}/></> : '사전 중복'}
         </button>
         {agent.visible && <button className="text-button" disabled={cellOpen} onClick={agent.reset}>{shownRows.length}행 표시 · 전체 보기</button>}
-        {running && folded && <span className="term-hint">{agent.progress?.stage || agent.progress?.done+'행 처리 중'}</span>}
         <span className="std-spacer"/>
         <div className="review-selection" role="group" aria-label="신청할 행 선택">
           <strong>신청 가능 {ready.length}행</strong>
@@ -265,7 +281,7 @@ function Registration({active, work, onNavigate}: Props) {
           data-tip="체크한 행만 최종 검토합니다. 신청은 검토창에서 제출할 때 진행됩니다."
           onClick={() => { setError(''); setAsking(selected); }}><ClipboardCheck size={16}/>{selected.length}행 신청 검토</button>
       </div>
-      <div className="std-table-wrap term-table-wrap"><table className="std-table term-table">
+      <div className="std-table-wrap term-table-wrap" ref={sheet}><table className="std-table term-table">
         <thead><tr><th><label className="term-select"><input type="checkbox" aria-label="표시된 신청 가능 행 전체 선택"
           disabled={selectionLocked || !ready.length} checked={!!selected.length && selected.length===ready.length}
           ref={node=>{if(node)node.indeterminate=selected.length>0 && selected.length<ready.length;}}
@@ -274,19 +290,20 @@ function Registration({active, work, onNavigate}: Props) {
           <th className="term-col term-final">신청 용어<small>승인 요청에 사용</small></th>{TERM_COLUMNS.map((label,i) => i<3 ?
           <th key={label} className="term-detail">{label}<small>{i===2?'선택한 용어의 설명':'신청 용어 기준'}</small></th> : <th key={label}>{label}</th>)}<th>상태</th></tr></thead>
         <tbody>{shownRows.map(row => {
-          const processing=agent.progress?.active.includes(row.line);
-          const waiting=agent.progress?.waiting.includes(row.line);
+          const run=runs.get(row.line);
+          const processing=run?.state==='active', waiting=run?.state==='waiting';
           const blocked=busy || cellOpen || !!editing || !!processing || !!waiting || locked(row);
           const chosen = chosenOf(row);
           const stale=previousContext(row);
           const matches=row.compare ?? chosen?.compare;
-          return <tr key={row.line} className={checked.has(row.line)?'is-selected':''}>
+          return <tr key={row.line} data-line={row.line} className={[checked.has(row.line) && 'is-selected',processing && 'is-live',
+            run && !processing && !waiting && 'is-fresh',spot?.line===row.line && 'is-spot'].filter(Boolean).join(' ')}>
             <td>
               <div className="term-row-title">
                 <label className="term-select" title={stateHelp[row.state]}>
                   <input type="checkbox" aria-label={row.line+'행 신청 선택'} checked={checked.has(row.line)}
                     disabled={selectionLocked || !canSubmit(row)} onChange={e=>select([row],e.target.checked?[row]:[])}/>
-                  <small className="registration-line">{row.line}행 · <span className={processing?'is-busy':'is-'+row.state}>{processing?(agent.progress?.steps[row.line] || '분석 중'):waiting?'대기 중':eligibility(row)}</span></small>
+                  <small className="registration-line">{row.line}행 · <span className={processing?'is-busy':'is-'+row.state}>{processing?run.step:waiting?'대기 중':eligibility(row)}</span></small>
                 </label>
                 {!locked(row) && <button className="plain-icon" disabled={blocked} aria-label={row.line+'행 '+(row.name?'고치기':'직접 입력')}
                   data-tip={row.name?'저장값 고치기':'용어 직접 입력'} onClick={() => setEditing({row})}><Pencil size={14}/></button>}
@@ -302,7 +319,7 @@ function Registration({active, work, onNavigate}: Props) {
                 {row.proposal.review && <p>AI 검토 · {row.proposal.review}</p>}
                 {row.proposal.errors.review && <p className="std-error">{row.proposal.errors.review}</p>}</details>}
             </td>
-            <RegistrationCells row={row} chosen={chosen} stale={stale} blocked={blocked}
+            <RegistrationCells row={row} run={run} chosen={chosen} stale={stale} blocked={blocked}
               editing={setCellOpen} save={(field,value)=>editCell(row,field,value)}
               pick={item=>pick(row,item)} read={setReading}/>
             <td className="term-domain">{row.domain || (chosen?.domains.length ? <span className="std-code is-warn">{chosen.domains.length}개 중 선택</span> : '—')}</td>

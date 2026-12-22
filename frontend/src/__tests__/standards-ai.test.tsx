@@ -578,9 +578,9 @@ it('추천을 중지하면 실행 중인 행만 마치고, 먼저 끝난 행의 
   const slow=new Promise<Response>(resolve=>{release=resolve;});
   const result={standard:[],nonstandard:[{name:'검토용 번호',origin:'nonstandard',unknown:[],domains:[],compare:[],abbr:'NO'}],
     review:'기준과 일치',errors:{},hits:0,matches:1};
-  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
     if(url.endsWith('/ai/status')) return json({configured:true});
-    if(url.endsWith('/agent')) return json({action:'suggest',lines:[1,2,3,4],queries:{},instruction:''});
+    if(url.endsWith('/agent')) return json({action:'suggest',lines:JSON.parse(String(init?.body)).lines,queries:{},instruction:''});
     if(url.endsWith('/suggest')) {
       const line=Number(url.split('/rows/')[1].split('/')[0]);
       asked.push(line);
@@ -595,8 +595,10 @@ it('추천을 중지하면 실행 중인 행만 마치고, 먼저 끝난 행의 
   expect(screen.queryByRole('dialog')).toBeNull();
   await user.click(screen.getByRole('button',{name:'중지'}));
   release(json(result));
-  expect(await screen.findByRole('group',{name:/중지 · 추천 3행 · 자체 검토 3행 · 미처리 1행/})).toBeTruthy();
+  expect(await screen.findByText(/멈췄습니다. 3행을 마쳤고 1행이 남았습니다. 후보를 낸 3행은 모두 인용할 자료가 없어 추정한 표현/)).toBeTruthy();
   expect(asked).toEqual([1,2,3]);
+  await user.click(screen.getByRole('button',{name:'남은 1행 이어서 추천'}));
+  await waitFor(()=>expect(asked).toEqual([1,2,3,4]));
 });
 
 it('등록의 두 용어 칸에서 후보를 두 번 누르면 즉시 적용하지 않고 직접 수정한다',async()=>{
@@ -862,7 +864,8 @@ it('수정 후 승인으로 신청값과 달라진 칸만 보내고 새 영향 �
   fireEvent.change(field,{target:{value:'수정 설명'}});
   const approve=dialog.getByRole('button',{name:'수정 후 승인'});
   expect(approve).toHaveProperty('disabled',true);
-  expect(await dialog.findByText('신청 원안 → 승인 예정')).toBeTruthy();
+  expect(await dialog.findByRole('columnheader',{name:'승인 예정'})).toBeTruthy();
+  expect(dialog.getByRole('row',{name:/^용어 설명/}).textContent).toBe('용어 설명신청 설명수정 설명');
   await u.click(dialog.getByLabelText('용어명'));
   await u.keyboard('{Enter}');
   expect(decisions).toHaveLength(0);
@@ -897,10 +900,56 @@ it('수정 승인 이력은 신청 원안과 관리자의 변경분을 따로 �
   render(<StandardsReview history onNavigate={vi.fn()}/>);
   expect(await screen.findByText(/수정 승인 · 검토자/)).toBeTruthy();
   await click(u,/사업장/);
-  expect(screen.getByText('신청 원안')).toBeTruthy();
+  const headers=screen.getByRole('columnheader',{name:'신청 원안'}).closest('tr')!;
+  expect(headers.textContent).toBe('항목신청 원안관리자 수정 후 승인');
   expect(screen.getByText('신청 시 확인 내용')).toBeTruthy();
-  expect(screen.getByText('관리자 수정 · 승인 결과')).toBeTruthy();
-  expect(screen.getAllByText('사업 장').some(el=>el.tagName==='DEL')).toBe(true);
+  const row=within(headers.closest('table')!).getByRole('row',{name:/^단어명/});
+  expect([...row.querySelectorAll('td')].map(cell=>cell.className+':'+cell.textContent)).toEqual(['is-old:사업 장','is-new:사업장']);
+  expect(screen.queryByRole('row',{name:/^영문 약어/})).toBeNull();
+  await click(u,'그대로인 항목 1개');
+  expect(screen.getByRole('row',{name:/^영문 약어/}).textContent).toContain('SITE');
+});
+
+it('한 건을 처리하면 창과 관리자 정보를 유지한 채 다음 항목을 보이고 마지막에 닫는다',async()=>{
+  const u=userEvent.setup(), decisions:Record<string,unknown>[]=[];
+  const batches=[{id:4,kind:'words',count:2,author:'정비팀'},{id:5,kind:'words',count:1,author:'품질팀'}];
+  let waiting=[['정지',4,'정지 약어'],['공구',4,'정지 약어'],['밀봉',5,'점검표 용어']].map(([name,batch,label],i)=>
+    ({id:i+1,batch,kind:'words',author:'요청자',label,name,action:'add',after:{name},warnings:[]}));
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/ai/status'))return json({configured:false});
+    if(url.endsWith('/batches'))return json(batches);
+    if(url.includes('/changes?'))return json({total:waiting.length,items:waiting});
+    const body=JSON.parse(String(init?.body ?? '{}'));
+    if(url.endsWith('/review/impact'))return json({version:'v'+body.ids,terms:[],domains:[],choices:{}});
+    if(url.endsWith('/review')){decisions.push(body);waiting=waiting.filter(item=>!body.ids.includes(item.id));}
+    return json({count:1});
+  }));
+  render(<><StandardsReview onNavigate={vi.fn()}/><ToastLayer/></>);
+  await click(u,'정지 검토');
+  const dialog=()=>within(screen.getByRole('dialog'));
+  await u.type(dialog().getByLabelText('관리자 이름'),'관리자');
+  await u.type(dialog().getByLabelText('관리자 키'),'test-key');
+  await u.type(dialog().getByLabelText(/검토 의견/),'정지 의견');
+  await click(u,'다음 항목');
+  expect(screen.getByRole('dialog',{name:'공구 · 추가 검토'})).toBeTruthy();
+  expect(dialog().getByText('2 / 3')).toBeTruthy();
+  expect(dialog().getByLabelText(/검토 의견/)).toHaveProperty('value','');
+  await click(u,'이전 항목');
+  expect(dialog().getByLabelText(/검토 의견/)).toHaveProperty('value','정지 의견');
+  await waitFor(()=>expect(dialog().getByRole('button',{name:'승인하고 반영'})).toHaveProperty('disabled',false));
+  await click(u,'승인하고 반영');
+  expect(await screen.findByRole('dialog',{name:'공구 · 추가 검토'})).toBeTruthy();
+  expect(dialog().getByText('1 / 2')).toBeTruthy();
+  expect(dialog().getByLabelText('관리자 키')).toHaveProperty('value','test-key');
+  await click(u,'다음 항목');
+  expect(dialog().getByText('점검표 용어')).toBeTruthy();
+  for (const name of ['밀봉','공구']) {
+    expect(await screen.findByRole('dialog',{name:name+' · 추가 검토'})).toBeTruthy();
+    await waitFor(()=>expect(dialog().getByRole('button',{name:'승인하고 반영'})).toHaveProperty('disabled',false));
+    await click(u,'승인하고 반영');
+  }
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  expect(decisions.map(({batch,ids,impact,note})=>[batch,ids,impact,note])).toEqual([[4,[1],'v1','정지 의견'],[5,[3],'v3',''],[4,[2],'v2','']]);
 });
 
 it('자료 두 개를 교체할 때 기존 후보를 경고하고 신청 용어는 유지한다. 지시는 대화창에서만 고정한다',async()=>{

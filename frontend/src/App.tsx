@@ -246,7 +246,7 @@ export default function App() {
         {keep('chunking', <ChunkBench candidate={candidate} onRegistered={()=>setCandidate(undefined)} onUse={next => { setTransfer(next); openRoute({page:'chunks',doc:next.doc}); }} active={active === 'chunking'} requestedSource={chunkSource} onSourceChange={key => go(key.startsWith('doc:') ? {page:'chunking',doc:key.slice(4)} : {page:'chunking',sample:key.slice(7)})}/>)}
         {keep('search', <SearchWorkspace active={active === 'search'} onNavigate={openRoute}/>)}
         {keep('search-design', <SearchPipeline onNavigate={openRoute}/>)}
-        {keep('embedding', <EmbeddingEval active={active === 'embedding'}/>)}
+        {keep('embedding', <EmbeddingEval active={active === 'embedding'} onNavigate={openRoute}/>)}
         {keep('vectordb', <VectorDbWorkspace active={active === 'vectordb'} requested={active === 'vectordb'?route.doc:undefined} semantic={active==='vectordb' && route.vectorTab==='semantic'} onNavigate={openRoute}/>)}
         {keep('models', <ModelWorkspace requestedTab={active === 'models' ? route.modelTab : undefined}/>)}
         {keep('parsing', <ParseSettings active={active === 'parsing'} focus={route.policy} onNavigate={go}/>)}

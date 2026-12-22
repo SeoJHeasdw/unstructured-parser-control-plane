@@ -3,7 +3,9 @@ import type { ReactNode } from 'react';
 import { AlertCircle, ArrowDownWideNarrow, CheckCircle2, ChevronRight, CircleHelp, Pin, SlidersHorizontal, Play, Square } from 'lucide-react';
 import { cancelRun, getConfig, getQuestions, getRun, getRunById, getSamples, listDocuments, planRun, sampleDocId, startRun } from './api/retrieval';
 import type { Candidate, Combo, PlanResult, Preset, Question, QuestionKind, RetrievalConfig, RetrievalDoc, Run, Sample } from './api/retrieval';
-import { Modal, Segmented } from './ui';
+import { Segmented } from './ui';
+import { WorkspaceLink } from './WorkspaceLink';
+import type { WorkspaceRoute } from './navigation';
 import { QUESTION_KIND_META, QUESTION_KINDS } from './retrieval/elements';
 import { STORE, describeParams, errorText, fmtBytes, fmtInt, loadPresets, usesChat, usePersistent } from './retrieval/shared';
 import { BASIS_LABEL, KIND_SHORT, METRICS, defaultCandidates, fmtMetric, isCandidate, metricLabel, metricsOf, modelName, normalizeCandidate, samePreset, specFor } from './retrieval/eval-common';
@@ -18,7 +20,6 @@ type Ui = { metric: MetricKey; basis: Basis; sort?: 'setup' | 'score'; pinnedMod
 type Setup = EvalSetup;
 type Pick = { candidateId: string; kind: KindKey };
 type PlanState = { key: string; data: PlanResult | null; error: string | null };
-type Dialog = 'conditions' | 'connection' | null;
 
 const SETUP_KEY = `${STORE.candidates}:v3`;
 const POLL_MS = 1500;
@@ -26,7 +27,7 @@ const PLAN_DELAY = 300;
 const TOP_K = 10;
 const COLS: KindKey[] = [...QUESTION_KINDS, 'all'];
 
-export default function EmbeddingEval({ active }: { active: boolean }) {
+export default function EmbeddingEval({ active, onNavigate }: { active: boolean; onNavigate: (route: WorkspaceRoute) => void }) {
   const [rawUi, setUi] = usePersistent<Ui>(STORE.evalUi, { metric: 'hit@5', basis: 'doc' });
   const ui: Ui = { metric: METRICS.some(m => m.key === rawUi.metric) ? rawUi.metric : 'hit@5', basis: rawUi.basis === 'span' ? 'span' : 'doc', sort: rawUi.sort === 'score' ? 'score' : 'setup', pinnedModel: rawUi.pinnedModel };
   const [setup, setSetup] = usePersistent<Setup>(SETUP_KEY, { candidates: null, docIds: null, presetId: null });
@@ -42,7 +43,7 @@ export default function EmbeddingEval({ active }: { active: boolean }) {
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<Dialog>(null);
+  const [editing, setEditing] = useState(false);
   const [pick, setPick] = useState<Pick | null>(null);
   const loaded = useRef(false);
 
@@ -56,7 +57,13 @@ export default function EmbeddingEval({ active }: { active: boolean }) {
     if (r.status === 'fulfilled') setRun(r.value);
     setReady(true);
   }, []);
-  useEffect(() => { if (active && !loaded.current) { loaded.current = true; void load(); } }, [active, load]);
+  const connected = useRef(false);
+  connected.current = !!config?.configured;
+  useEffect(() => {
+    if (!active) return;
+    if (!loaded.current) { loaded.current = true; void load(); }
+    else if (!connected.current) void getConfig().then(setConfig, () => undefined);
+  }, [active, load]);
   useEffect(() => { if (active) setPresets(loadPresets()); }, [active]);
 
   const running = run?.status === 'running';
@@ -192,7 +199,7 @@ export default function EmbeddingEval({ active }: { active: boolean }) {
   } else if (run?.status === 'failed') status = { tone: 'bad', body: run.error ?? '평가하지 못했습니다' };
   else if (reason) status = { tone: 'warn', body: <>{reason}
     {loadError && <button type="button" className="ee-link" onClick={() => void load()}>다시 불러오기</button>}
-    {config && !config.configured && <button type="button" className="ee-link" aria-haspopup="dialog" onClick={() => openDialog('connection')}>연결 설정 방법 <ChevronRight size={14} aria-hidden="true" /></button>}
+    {config && !config.configured && <WorkspaceLink className="ee-link" to={{ page: 'models', modelTab: 'embed' }} onNavigate={onNavigate}>임베딩 모델 연결하기 <ChevronRight size={14} aria-hidden="true" /></WorkspaceLink>}
   </> };
   else if (run && !shown && runPreset) status = { tone: '', body: runPresetLocal
     ? <>이전 결과는 {runPreset.name} 기준<button type="button" className="ee-link" onClick={() => setSetup(prev => ({ ...prev, presetId: runPresetLocal.id }))}>그 청킹으로 보기</button></>
@@ -202,12 +209,11 @@ export default function EmbeddingEval({ active }: { active: boolean }) {
   else status = { tone: '', body: ready ? '평가 실행 준비 완료' : '평가 구성을 불러오는 중입니다' };
 
   const docsLabel = [sampleCount ? `예시 ${sampleCount}` : '', docIds.length - sampleCount ? `실제 ${docIds.length - sampleCount}` : ''].filter(Boolean).join(' · ') || '없음';
-  const openDialog = setDialog;
 
   return <div className="ee-root">
     <section className="ee-bar" aria-label="평가 설정과 실행">
       <div className="conditions-summary"><div><h2>{preset?.name ?? '청킹 전략 미선택'}</h2><p>문서 {docsLabel} · 질문 {fmtInt(questionTotal)}개 · 모델 {fmtInt(candidates.length)}개</p>
-        {preset && <small>{describeParams(preset.params)}</small>}</div><button className="ee-btn" disabled={!ready} aria-haspopup="dialog" onClick={() => openDialog('conditions')}><SlidersHorizontal size={17}/>평가 조건</button></div>
+        {preset && <small>{describeParams(preset.params)}</small>}</div><button className="ee-btn" disabled={!ready} aria-haspopup="dialog" onClick={() => setEditing(true)}><SlidersHorizontal size={17}/>평가 조건</button></div>
       <div className="ee-run">
         <span className={`ee-status${status.tone ? ` is-${status.tone}` : ''}`} role="status">
           {!running && <span className="ee-status-glyph">{status.tone === 'ok' ? <CheckCircle2 size={17} aria-hidden="true" /> : status.tone ? <AlertCircle size={17} aria-hidden="true" /> : <CircleHelp size={17} aria-hidden="true" />}</span>}
@@ -272,27 +278,16 @@ export default function EmbeddingEval({ active }: { active: boolean }) {
             </tr>;
           })}</tbody>
         </table>
-        {!candidates.length && <div className="ee-none"><p>비교할 모델이 없습니다.</p><button type="button" className="ee-btn" onClick={() => openDialog('conditions')}>비교 대상 고르기</button></div>}
+        {!candidates.length && <div className="ee-none"><p>비교할 모델이 없습니다.</p><button type="button" className="ee-btn" onClick={() => setEditing(true)}>비교 대상 고르기</button></div>}
       </div>
       {planPending && <p className="ee-foot">현재 구성으로 청크 수와 예상 벡터 용량을 계산하고 있습니다.</p>}
       {planData && planData.chunks > 0 && <p className="ee-foot">청크 {fmtInt(planData.chunks)}개 · 중앙값 {fmtInt(planData.median_chunk_tokens)}토큰 · 가장 긴 청크 {fmtInt(planData.max_chunk_tokens)}토큰</p>}
     </section>
 
-
-    {dialog === 'connection' && <Modal open title="임베딩 연결 설정" size="sm" onClose={() => setDialog(null)}
-      subtitle="서버의 .env에서 임베딩 게이트웨이를 지정하세요."
-      footer={<button type="button" className="ee-btn is-primary" onClick={() => { setDialog(null); void load(); }}>설정 다시 읽기</button>}>
-      <dl className="ee-connection-guide">
-        <div><dt><code>EMBED_BASE_URL</code></dt><dd>임베딩 API를 제공하는 게이트웨이 주소</dd></div>
-        <div><dt><code>EMBED_API_KEY</code></dt><dd>인증을 사용하는 게이트웨이의 API 키</dd></div>
-        <div><dt><code>EMBED_MODELS</code></dt><dd>사용할 모델 ID를 쉼표로 구분해 입력</dd></div>
-      </dl>
-      <p className="ee-quiet">설정을 저장하고 앱 서버를 다시 시작한 뒤 설정을 다시 읽으세요.</p>
-    </Modal>}
     {shown && pick && pickedCombo && <ResultModal key={`${pickedCombo.key}:${pick.kind}`} run={shown} combo={pickedCombo} kind={pick.kind} metric={ui.metric} basis={ui.basis} onClose={() => setPick(null)} />}
-    {active && dialog === 'conditions' && <EvalConditions setup={setup} docIds={docIds} candidates={candidates} questions={questions} docs={docs}
-      samples={samples} config={config} presets={presets} preset={preset} onClose={() => setDialog(null)}
-      onApply={(next, updated) => { setSetup(next); setQuestions(updated); setDialog(null); }}/>}
+    {active && editing && <EvalConditions setup={setup} docIds={docIds} candidates={candidates} questions={questions} docs={docs}
+      samples={samples} config={config} presets={presets} preset={preset} onClose={() => setEditing(false)}
+      onApply={(next, updated) => { setSetup(next); setQuestions(updated); setEditing(false); }}/>}
   </div>;
 }
 

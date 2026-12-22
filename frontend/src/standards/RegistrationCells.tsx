@@ -7,6 +7,7 @@ import { originLabels } from './designs';
 import type { SourceTarget } from './governance';
 import type { Candidate, RegistrationField, WorkRow } from './register';
 import { Description } from './TermColumns';
+import type { RowRun } from './useRegistrationAgent';
 
 const labels = {name:'신청 용어',standard:'AI 추천 용어',nonstandard:'비표준 용어',english:'영문명',abbr:'영문 약어',definition:'용어 설명'};
 const limits = {name:80,standard:80,nonstandard:80,english:200,abbr:128,definition:4000};
@@ -109,8 +110,15 @@ function Candidates({items,chosen,disabled,edit,pick,read}:{
   })}</div>;
 }
 
-export function RegistrationCells({chosen,stale,pick,read,...controls}:Controls & {
-  chosen?:Candidate;stale:boolean;pick:(item:Candidate)=>void;read:(target:SourceTarget)=>void;
+/** 도우미가 이 행을 쓰는 동안 보일 자리. 이름은 인용·사전 검사 전이라 누를 수 없다. */
+function Writing({run,kind}:{run:RowRun;kind:'standard'|'nonstandard'}) {
+  const drafts=[...new Set(run.drafts.filter(d=>d.kind===kind).map(d=>d.name))];
+  return <div className="term-writing" aria-label={drafts.length?'작성 중인 후보':undefined}>
+    {drafts.map(name=><span key={name} className="agent-ghost">{name}</span>)}{!drafts.length && <i aria-hidden="true"/>}</div>;
+}
+
+export function RegistrationCells({chosen,stale,pick,read,run,...controls}:Controls & {
+  run?:RowRun;chosen?:Candidate;stale:boolean;pick:(item:Candidate)=>void;read:(target:SourceTarget)=>void;
 }) {
   const {row,blocked}=controls;
   const standard=useMemo(()=>[...(row.proposal?.standard ?? []),...(row.proposal?.dictionary ?? [])],[row.proposal]);
@@ -120,7 +128,7 @@ export function RegistrationCells({chosen,stale,pick,read,...controls}:Controls 
       const value=(chosen?.origin===kind?chosen.name:items[0]?.name) ?? row.name;
       return <Cell key={kind} {...controls} field={kind} style={'term-col is-'+kind} value={value}
         hint="이름을 바꾸면 신청 용어에 저장하고 기존 인용을 해제합니다.">
-        {begin=>items.length ? <Candidates items={items} chosen={chosen} disabled={blocked || stale} edit={begin} pick={pick} read={read}/> :
+        {begin=>run?.state==='active' ? <Writing run={run} kind={kind}/> : items.length ? <Candidates items={items} chosen={chosen} disabled={blocked || stale} edit={begin} pick={pick} read={read}/> :
           <span className="std-blank">{!row.proposal?'추천 전':row.proposal.errors[kind] || (kind==='standard'?'인용·사전 일치 없음':'후보 없음')}</span>}
       </Cell>;
     })}

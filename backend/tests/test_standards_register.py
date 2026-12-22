@@ -282,7 +282,7 @@ def test_registration_conflicting_english_is_not_silently_merged(client, publish
 def test_recommendation_spacing_follows_registered_units_in_both_columns(client, publish_standard):
     from app.standards import register
 
-    publish_standard(client, "words", "단어명\t약어\n지점\tBR\n사업\tBIZ\n장\tJ\n사업장\tSITE\nID\tID\nI\tI\nD\tD")
+    publish_standard(client, "words", "단어명\t약어\n지점\tBR\n사업\tBIZ\n장\tJ\n사업장\tSITE\nID\tID\nI\tI\nD\tD\n지시\tINST\n번호\tNO")
     finish = register.Finisher(client.app.state.standards)
     for origin in ("standard", "nonstandard"):
         for raw, expected, abbr in [("지점ID", "지점 ID", "BR_ID"), ("사업 장 I D", "사업장 ID", "SITE_ID"),
@@ -294,6 +294,10 @@ def test_recommendation_spacing_follows_registered_units_in_both_columns(client,
                 assert item["citation"] == "사업장ID"
             if abbr == "SITE_ID":
                 assert item["words"] == "사업장+ID"
+    for raw, expected, unknown in [("정지 시간", "정지 시간", ["정지", "시간"]), ("작업 지시번호", "작업 지시 번호", ["작업"]),
+                                   ("정지 시간번호", "정지 시간 번호", ["정지", "시간"])]:
+        item = finish({"name": raw, "definition": "설명"}, "nonstandard")
+        assert (item["name"], item["unknown"]) == (expected, unknown)
     assert register.Finisher(client.app.state.standards, refine_candidates=False)(
         {"name": "지점ID", "definition": "식별자"}, "nonstandard")["name"] == "지점ID"
 
@@ -366,6 +370,20 @@ def test_already_mapped_rows_are_not_remaining_work(client, publish_standard):
     assert client.get(recent).json() == []
 
 
+def test_handover_by_filter_spends_its_hundred_rows_on_rows_that_need_a_term(client, publish_standard):
+    text = "\n".join(["LAB\tDEVICE\tEQ_ID\t"] + [f"MNT\tT\tC{i:03d}\t" for i in range(100)])
+    design, _, _ = setup(client, publish_standard, text)
+    page = client.get(f"{ROOT}/designs/{design}").json()
+    assert (page["matched"], page["counts"]["linked"], page["available"]) == (101, 1, 100)
+    url = f"{ROOT}/designs/{design}/registrations"
+    whole = client.post(url, json={"filters": {}}).json()
+    assert (whole["count"], whole["skipped"]) == (100, 0)
+    rows = client.get(f"{ROOT}/registrations/{whole['id']}").json()["rows"]
+    assert {r["state"] for r in rows} == {"missing"} and rows[-1]["line"] == 101
+    assert client.post(url, json={"filters": {"state": "linked"}}).status_code == 422
+    assert client.post(url, json={"lines": [1]}).json()["count"] == 1
+
+
 def test_recent_works_tell_what_is_left_and_which_tables_they_cover(client, publish_standard):
     design, _, _ = setup(client, publish_standard, "MNT\tEQUIPMENT\tEQNO\t설비 번호\nMNT\tEQUIPMENT\tMEMO_TXT\t\nMNT\tREPAIR\tNOTE\t")
     url = f"{ROOT}/designs/{design}/registrations"
@@ -376,3 +394,16 @@ def test_recent_works_tell_what_is_left_and_which_tables_they_cover(client, publ
     client.post(f"{ROOT}/registrations/{work}/submit", json={"author": "모델링", "lines": [1]}).raise_for_status()
     left = client.get(url).json()[0]
     assert left["count"] == 2 and left["states"] == {"pending": 1, "missing": 2}
+
+
+def test_glance_shows_only_a_sentence_that_names_the_column():
+    from app.standards.register import glance
+
+    hit = {"id": 3, "title": "인터뷰.md", "location": "1~4줄", "source": 1,
+           "body": "# 정비 기준\n- 대기 시간은 따로 적는다.\n- `DOWN_MIN`은 고장으로 멈춘 시간이다.\n- 정지시간은 분으로 적는다."}
+    named = glance(hit, {"column": "DOWN_MIN", "korean": "정지 시간"})
+    assert (named["text"], named["mark"]) == ("DOWN_MIN은 고장으로 멈춘 시간이다.", "DOWN_MIN")
+    korean = glance(hit, {"column": "STOP_MM", "korean": "정지 시간"})
+    assert (korean["text"], korean["mark"]) == ("정지시간은 분으로 적는다.", "정지시간")
+    other = glance(hit, {"column": "OPER_MIN", "korean": "가동 시간", "table": "정비"})
+    assert (other["text"], other["mark"], other["location"]) == ("", "", "1~4줄")

@@ -271,6 +271,17 @@ describe('에이전트 작업 화면', () => {
     expect(screen.queryByRole('tablist')).toBeNull();
   });
 
+  it('기록 폴더만 있고 한 일이 없으면 빈 탭 대신 다음에 할 일을 안내한다', async () => {
+    const user = userEvent.setup(), navigate = vi.fn();
+    const fetchMock = serve();
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => String(input) === ACTIVITY ? json({ available: true, batches: [], documents: [], documents_total: 0, calls: [] })
+      : String(input) === REVIEWS ? json({ reviews: [], counts: {} }) : json({ documents: [] }));
+    render(<AgentActivity onNavigate={navigate} />);
+    await user.click(await screen.findByRole('link', { name: '문서함에서 문서 고르기' }));
+    expect(navigate).toHaveBeenCalledWith({ page: 'live' });
+    expect(screen.queryByRole('tablist')).toBeNull();
+  });
+
   it('예전 서버(문서·검수 요청 없음)여도 묶음과 호출 기록을 보인다', async () => {
     const fetchMock = serve();
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => String(input) === ACTIVITY ? json({ ...activity, documents: undefined, reports: [] })

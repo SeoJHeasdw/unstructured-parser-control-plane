@@ -251,11 +251,6 @@ a.button-secondary { text-decoration: none; }
 .gov-bar .search-box { max-width: 420px; }
 .gov-bar .search-box:focus-within { border-color: var(--accent); }
 .gov-main { min-width: 0; }
-.gov-delta { min-width: 216px; display: grid; justify-items: start; gap: 8px; }
-.gov-delta small { display: inline-block !important; min-width: 78px; padding-right: 10px; }
-.gov-delta del { color: var(--bad); }
-.gov-delta ins { color: var(--ink-1); font-weight: 600; text-decoration: none; }
-.gov-delta .std-code { white-space: normal; }
 .gov-inspector > * + *, .gov-intro, .gov-sample { margin-bottom: 12px; }
 .gov-rule { height: 1px; background: var(--rule); margin: 18px 0; }
 .gov-hint { flex: 1; min-width: 150px; }
@@ -269,7 +264,7 @@ a.button-secondary { text-decoration: none; }
 .gov-hits p { color: var(--ink-2); font-size: var(--fs-md); white-space: pre-wrap; }
 @media (max-width: 760px) {
   .gov-form { grid-template-columns: minmax(0,1fr); }
-  .std-dialog-foot { flex-wrap: wrap; }
+  .std-dialog-foot { flex-wrap: wrap; justify-content: flex-end; }
   .std-fields .std-field { width: 100%; min-width: 0; }
   .std-field input { min-width: 0; }
   .gov-bar .search-box { max-width: none; }

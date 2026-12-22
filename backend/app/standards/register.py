@@ -1,5 +1,6 @@
 """용어 등록 신청의 작업표와 문서 인용·비표준 후보 검증."""
 from collections import defaultdict
+from itertools import accumulate
 import hashlib
 import json
 import re
@@ -17,7 +18,7 @@ CHOICES = 5
 DOCUMENTS = 60
 OPEN = ("missing", "ready", "reviewed", "linked", "ai", "rejected")
 REMAINING = tuple(s for s in OPEN if s != "linked")
-NAME = re.compile(r"[가-힣A-Za-z0-9 ]{1,80}")
+NAME = registration_stream.NAME
 
 FIELDS = """english는 영문명, abbr는 영문 대문자와 숫자를 밑줄로 이은 약어, domain은 분류어와 규격(예: 번호 V25)이다.
 comparison에는 원천 컬럼명·기존 한글명과 비교해 의미가 달라지는 지점을 한 문장으로 쓴다. 확신이 없는 항목은 빈 문자열로 둔다.
@@ -52,7 +53,7 @@ def _work(db, rid):
 
 
 def start(store, design, body):
-    """넘길 행을 고정한다. 필터로 넘기면 앞에서부터 100행, 직접 고른 행은 100행을 넘을 수 없다."""
+    """넘길 행을 고정한다. 필터로 넘기면 아직 매핑되지 않은 행을 앞에서부터 100행, 직접 고르면 매핑된 행도 100행까지 넘긴다."""
     if len(body.lines) > LIMIT:
         raise HTTPException(422, f"용어 등록 신청은 한 번에 {LIMIT}행까지입니다.")
     if bool(body.lines) == (body.filters is not None):
@@ -60,15 +61,18 @@ def start(store, design, body):
     with store.session(write=True) as db:
         designs.metadata(db, design)
         if body.lines:
+            states = OPEN
             sql, params = "r.design=? AND r.line IN (" + ",".join("?" * len(body.lines)) + ")", [design, *body.lines]
         else:
+            states = REMAINING
             sql, params = designs.where(design, **body.filters.model_dump())
-        sql += " AND r.state IN (" + ",".join("?" * len(OPEN)) + ")"
-        total = db.execute("SELECT count(*) FROM design_rows r WHERE " + sql, (*params, *OPEN)).fetchone()[0]
+        sql += " AND r.state IN (" + ",".join("?" * len(states)) + ")"
+        params = [*params, *states]
+        total = db.execute("SELECT count(*) FROM design_rows r WHERE " + sql, params).fetchone()[0]
         lines = [r[0] for r in db.execute("SELECT r.line FROM design_rows r WHERE " + sql + " ORDER BY r.line LIMIT ?",
-                                          (*params, *OPEN, LIMIT))]
+                                          (*params, LIMIT))]
         if not lines:
-            raise HTTPException(422, "넘길 행이 없습니다. 승인 대기·승인 완료·삭제 행은 넘기지 않습니다.")
+            raise HTTPException(422, "넘길 행이 없습니다. 승인 대기·승인 완료·삭제 행은 넘기지 않고, 이미 매핑된 행은 직접 골라야 넘깁니다.")
         rid = db.execute("INSERT INTO registrations(design,author,created,lines) VALUES(?,?,?,?)",
                          (design, body.author.strip(), now(), json.dumps(lines))).lastrowid
         return {"id": rid, "count": len(lines), "skipped": total - len(lines)}
@@ -213,9 +217,22 @@ NEW_TERMS = """비표준 용어는 기존 사전에 없는 새 용어다. 등록
 """
 
 
+def _pieces(name, lexicon):
+    """단어 사전으로 나눈 조각. 사전 단어가 띄어 쓴 자리를 가로질러 남는 글자가 생기면 띄어 쓴 단위로 나눈다."""
+    result = naming.abbreviate_one(name.replace(" ", ""), lexicon)
+    parts = name.split()
+    gaps, start = set(accumulate(map(len, parts[:-1]))), 0
+    known = all(piece["kind"] != "unknown" for piece in result["pieces"])
+    for piece in result["pieces"]:
+        end = start + len(piece["text"])
+        if not known and piece["kind"] != "unknown" and any(start < gap < end for gap in gaps):
+            return naming.abbreviate_one(name, lexicon)
+        start = end
+    return result
+
+
 def spaced_name(name, lexicon):
-    compact = name.replace(" ", "")
-    result = naming.abbreviate_one(compact, lexicon)
+    result = _pieces(name, lexicon)
     if "ambiguous" in result["codes"]:
         return name
     positions = [i for i, char in enumerate(name) if char != " "]
@@ -427,6 +444,18 @@ def relevant(hits):
     return (direct + [h for h in ordered if not h["reason"].startswith("컬럼")][:1])[:4]
 
 
+def glance(hit, row, queries=(), width=96):
+    """찾은 구간에서 그 컬럼을 말하는 문장과 맞은 낱말. 컬럼, 검색어, 한글명 순으로 찾고 없으면 자리만 알린다."""
+    lines = [line for raw in hit["body"].splitlines() if (line := raw.strip(" -*#|>\t").replace("`", ""))]
+    words = [row["column"], *queries, row.get("korean") or ""]
+    patterns = [re.compile(r"[\s_]*".join(map(re.escape, letters)), re.I) for w in words if len(letters := re.sub(r"[\s_]", "", w)) > 1]
+    text, found = next(((line, m) for pattern in patterns for line in lines if (m := pattern.search(line))), ("", None))
+    start = max(0, min(found.start() - 24, len(text) - width)) if found else 0
+    return {"title": hit["title"], "location": hit["location"], "source": hit["source"], "passage": hit["id"],
+            "text": ("…" if start else "") + text[start:start+width] + ("…" if start + width < len(text) else ""),
+            "mark": found.group() if found else ""}
+
+
 def dictionary_candidates(finish, row, standard):
     result = columns.analyze(finish.lexicon, row["column"], row.get("korean", ""), row.get("system", ""), row.get("table", ""))
     seen = {name_key(item["name"]) for item in standard}
@@ -502,7 +531,12 @@ def suggest(store, rid, line, chat, options=None):
             hits = relevant(evidence.ranked(db, documents, row, context_tokens(row, queries), extra))
         else:
             hits = _context(db, documents, row, queries=queries)
+    registration_stream.found("evidence", len(hits), sorted((glance(h, row, queries) for h in hits), key=lambda item: not item["text"]))
     prepared = inputs(store, row, hits, queries, work["prompt"], additional=options.instruction if options else "", finish=finish)
+    entries = prepared[2]["사전"]
+    registration_stream.found("dictionary", sum(map(len, entries.values())),
+                              [{"name": t[0], "abbr": t[1], "term": True} for t in entries["용어"]] +
+                              [{"name": w[0], "abbr": w[2], "term": False} for w in entries["단어"]])
     proposal, errors = {"standard": [], "nonstandard": []}, {}
     if compact:
         try:

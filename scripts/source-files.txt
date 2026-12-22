@@ -463,7 +463,9 @@ frontend/src/searchPipeline.css
 frontend/src/shell.css
 frontend/src/sourceLedger.css
 frontend/src/standards/AgentPanel.tsx
+frontend/src/standards/AgentTurn.tsx
 frontend/src/standards/CellEditor.tsx
+frontend/src/standards/ChangeTable.tsx
 frontend/src/standards/ColumnFilter.tsx
 frontend/src/standards/ColumnInspector.tsx
 frontend/src/standards/ContextDialog.tsx
@@ -488,6 +490,7 @@ frontend/src/standards/RegistrationAgent.tsx
 frontend/src/standards/RegistrationCells.tsx
 frontend/src/standards/RelationDetails.tsx
 frontend/src/standards/RelationExplorer.tsx
+frontend/src/standards/ReviewDialog.tsx
 frontend/src/standards/SimilarWords.tsx
 frontend/src/standards/SourceAI.tsx
 frontend/src/standards/StandardsDictionary.tsx
@@ -500,6 +503,7 @@ frontend/src/standards/StandardsRules.tsx
 frontend/src/standards/StandardsShell.tsx
 frontend/src/standards/StandardsStatus.tsx
 frontend/src/standards/StandardsTerms.tsx
+frontend/src/standards/StreamText.tsx
 frontend/src/standards/TermColumns.tsx
 frontend/src/standards/TermControls.tsx
 frontend/src/standards/TermReview.tsx
@@ -527,11 +531,13 @@ frontend/src/standards/recommendations.ts
 frontend/src/standards/register.css
 frontend/src/standards/register.ts
 frontend/src/standards/relations.css
+frontend/src/standards/review.css
 frontend/src/standards/rules.css
 frontend/src/standards/shared.tsx
 frontend/src/standards/standards.css
 frontend/src/standards/stream.ts
 frontend/src/standards/sync.ts
+frontend/src/standards/useRegistrationAgent.ts
 frontend/src/standards/useSources.ts
 frontend/src/ui/Confirm.tsx
 frontend/src/ui/HelpTip.tsx

@@ -188,12 +188,16 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
               resultError ? <p className="lw-message is-error live-result-error" role="alert"><AlertCircle size={16} />{resultError}</p> :
               result ? <>
                 {result.is_stale && <div className="lw-message is-warning" role="status"><Clock3 size={17} /><div><strong>이전 성공 결과 · 현재 작업 결과 아님</strong>{latestTime && <time dateTime={latestTime}> · {displayDate(latestTime)}</time>}</div></div>}
-                <QcPanel doc={doc} onCompare={onCompare} onProcess={onProcess} busy={running || !!submittingId} />
-                <OcrTimingDetails timing={result.ocr_timing} total={result.duration_ms} />
                 {!!result.warnings.length && <div className="lw-message is-warning" role="alert"><TriangleAlert size={17} /><div><strong>파싱 경고</strong><ul>{result.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></div></div>}
-                {result.fidelity && <details className="lw-disclosure"><summary>원문 충실도 · 확인 항목 {result.fidelity.findings?.length ?? 0}개</summary>
-                  {result.fidelity.findings?.length ? <ul>{result.fidelity.findings.map((f,i) => <li key={i}>{f.message}</li>)}</ul> : <p>기록된 확인 항목이 없습니다.</p>}</details>}
-                <ResultBody markdown={result.markdown} />
+                <div className="lw-result">
+                  <div className="lw-result-text"><ResultBody markdown={result.markdown} /></div>
+                  <aside className="lw-result-side" aria-label="판정과 파싱 조건">
+                    <QcPanel doc={doc} onCompare={onCompare} onProcess={onProcess} busy={running || !!submittingId} />
+                    <OcrTimingDetails timing={result.ocr_timing} total={result.duration_ms} />
+                    {result.fidelity && <details className="lw-disclosure"><summary>원문 충실도 · 확인 항목 {result.fidelity.findings?.length ?? 0}개</summary>
+                      {result.fidelity.findings?.length ? <ul>{result.fidelity.findings.map((f,i) => <li key={i}>{f.message}</li>)}</ul> : <p>기록된 확인 항목이 없습니다.</p>}</details>}
+                  </aside>
+                </div>
               </> : <div className="lw-placeholder"><p>{doc.status === 'uploaded' ? '파싱을 실행하면 추출 결과가 여기에 표시됩니다.' : running ? '현재 작업이 끝나면 결과가 표시됩니다.' : '이전에 성공한 파싱 결과가 없습니다.'}</p></div>}
           </section>}
       </Tabs>

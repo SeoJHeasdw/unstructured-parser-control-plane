@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import { Brain, ChevronDown, Cpu, PanelLeftClose, PanelLeftOpen, Quote, Sparkles } from 'lucide-react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
+import { Brain, ChevronDown, Cpu, PanelLeftClose, Quote, Sparkles } from 'lucide-react';
 import type { ModelChoice, ModelStatus } from './ai';
 import './agent.css';
+
+/** 인용은 원문 그대로 받으므로 줄머리 기호와 백틱만 보기에서 뺀다. */
+const plain=(quote:string)=>quote.replace(/^[\s\-*#>|]+/,'').replaceAll('`','');
 
 /** 인용은 '자료 이름 · 위치 “원문”' 한 줄로 온다. 원문과 출처를 나눠 보인다. */
 export function Citation({text,open}:{text:string;open?:()=>void}) {
   const cut=text.match(/^([\s\S]*?)\s*“([\s\S]*)”$/);
-  const body=<><Quote size={14} aria-hidden="true"/><span><q>{cut?.[2] ?? text}</q>{cut && <small>{cut[1]}</small>}</span></>;
+  const body=<><Quote size={14} aria-hidden="true"/><span><q>{plain(cut?.[2] ?? text)}</q>{cut && <small>{cut[1]}</small>}</span></>;
   return open ? <button className="agent-citation" onClick={open}>{body}<em>원문 보기</em></button> : <div className="agent-citation">{body}</div>;
 }
 
@@ -40,16 +43,19 @@ export function ModelPicker({models,choice,change,disabled}:{
 }
 
 /** 도우미 머리: 이름과 지금 상태. 일반 등록과 대량 추천이 같은 모양을 쓴다. */
+const Fold=createContext<{toggle:()=>void;button:RefObject<HTMLButtonElement|null>}|undefined>(undefined);
+
 export function AgentHead({state,tone,children}:{state:string;tone:'is-ready'|'is-busy'|'is-off';children?:ReactNode}) {
-  return <header className="agent-head"><span className="agent-mark"><Sparkles size={16} aria-hidden="true"/></span>
-    <div><h2>표준화 도우미</h2><small className={tone}>{state}</small></div>{children}</header>;
+  const fold=useContext(Fold);
+  return <header className="agent-head"><span className={'agent-mark '+tone}><Sparkles size={16} aria-hidden="true"/></span>
+    <div><h2>표준화 도우미</h2><small className={tone}>{state}</small></div>{children}
+    {fold && <button ref={fold.button} className="plain-icon" aria-label="도우미 접기" data-tip="도우미 접기" onClick={fold.toggle}><PanelLeftClose size={17}/></button>}</header>;
 }
 
-export function FoldAgent({folded,toggle}:{folded:boolean;toggle:()=>void}) {
-  const label=folded?'도우미 열기':'도우미 접기';
-  return <button className="plain-icon" aria-expanded={!folded} aria-label={label} data-tip={label} onClick={toggle}>
-    {folded?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}
-  </button>;
+/** 접은 동안 작업표 머리에 두는 도우미. 접는 단추는 도우미 머리에 있다. */
+export function OpenAgent({busy,state,open}:{busy?:boolean;state?:string;open:()=>void}) {
+  return <button autoFocus className="agent-open" aria-label={'표준화 도우미 열기'+(state ? ', '+state : '')} onClick={open}>
+    <span className={'agent-mark'+(busy?' is-busy':'')}><Sparkles size={12} aria-hidden="true"/></span>표준화 도우미{state && <small>{state}</small>}</button>;
 }
 
 const storageKey='standards.agent.width';
@@ -57,8 +63,9 @@ function savedWidth() {
   try {return Number(localStorage.getItem(storageKey)) || 360;} catch {return 360;}
 }
 
-export function AgentPanel({folded,children}:{folded:boolean;children:[ReactNode,ReactNode]}) {
-  const host=useRef<HTMLDivElement>(null);
+export function AgentPanel({folded,toggle,children}:{folded:boolean;toggle:()=>void;children:[ReactNode,ReactNode]}) {
+  const host=useRef<HTMLDivElement>(null), button=useRef<HTMLButtonElement>(null), was=useRef(folded);
+  useEffect(()=>{if(was.current && !folded)button.current?.focus();was.current=folded;},[folded]);
   const [wanted,setWanted]=useState(savedWidth);
   const [limit,setLimit]=useState(760);
   const width=Math.min(limit,Math.max(290,wanted));
@@ -76,7 +83,7 @@ export function AgentPanel({folded,children}:{folded:boolean;children:[ReactNode
   }
   return <div ref={host} className={'registration-layout'+(folded?' is-folded':'')}
     style={{'--agent-width':width+'px'} as React.CSSProperties}>
-    <div className="agent-slot" inert={folded} aria-hidden={folded}>{children[0]}</div>
+    <div className="agent-slot" inert={folded} aria-hidden={folded}><Fold.Provider value={{toggle,button}}>{children[0]}</Fold.Provider></div>
     <div className="agent-divider" inert={folded} aria-hidden={folded} role="separator" aria-label="대화창 너비" aria-orientation="vertical"
       tabIndex={folded ? -1 : 0} aria-valuemin={290} aria-valuemax={limit} aria-valuenow={width}
       data-tip="드래그 또는 좌우 키로 크기 조절 · 두 번 눌러 기본 너비"

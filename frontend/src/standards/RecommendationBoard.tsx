@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AgentPanel, FoldAgent } from './AgentPanel';
+import { AgentPanel, OpenAgent } from './AgentPanel';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { toast } from '../ui';
@@ -90,7 +90,7 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
   const trial=practice?'실습 사전에서는 모델을 실행할 수 없습니다.':'';
   return <div className="std-page design-page bulk-board">
     <header className="work-head">
-      <WorkspaceLink className="work-back" to={{page:'register'}} onNavigate={onNavigate} aria-label="최근 작업" data-tip="최근 작업"><ArrowLeft size={16}/></WorkspaceLink>
+      <WorkspaceLink className="work-back" to={{page:'register'}} onNavigate={onNavigate} aria-label="최근 신청 작업" data-tip="최근 신청 작업"><ArrowLeft size={16}/></WorkspaceLink>
       <div className="work-title"><h2>대량 추천 #{job.id} <span className="work-state" role="status">{api.label(status)}{job.reason && ', '+api.label(job.reason)}</span></h2>
         <p>{job.author && job.author+', '}{status==='draft' ? '추천 대상 '+job.target+'행, 문서 '+job.documents.length+'개, 예상 '+job.estimate.logical_calls_before_retries+'회 (재시도 제외), '+(job.prompt || '지시 없음') :
           '원천 적용 '+job.applied+'행, 신청 '+job.submitted+'행'}</p></div>
@@ -118,11 +118,11 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
         })}>재시도 확인</button></p>;
       })}
     </details>}
-      <AgentPanel folded={folded}>
+      <AgentPanel folded={folded} toggle={()=>setFolded(!folded)}>
         <RecommendationAgent job={job} events={events} lines={lines} filter={filter} command={setCommand} read={setReading} open={setLine}/>
       <section className="term-sheet bulk-sheet" aria-label="원천 작업표와 충돌">
       <div className="term-toolbar">
-        <FoldAgent folded={folded} toggle={()=>setFolded(!folded)}/>
+        {folded && <OpenAgent busy={['queued','running','pausing'].includes(status)} state={status==='draft' ? undefined : api.label(status)} open={()=>setFolded(false)}/>}
         <button className="button-secondary" aria-pressed={compare} onClick={()=>setCompare(!compare)}>{compare?'작업표 보기':'충돌 검토'}</button>
         <span>선택 {lines.length}행 · 적용 전 {lines.length-ready.length}행</span>
         {!!lines.length && <button className="text-button" onClick={()=>setSelected({})}>선택 해제</button>}

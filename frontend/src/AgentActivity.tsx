@@ -387,7 +387,7 @@ export default function AgentActivity({ active = true, onNavigate }: { active?: 
     return { ...previous, reviews: next, counts };
   });
   const open = reviews.counts.open ?? 0;
-  const anything = !!activity && (activity.available || reviews.reviews.length > 0);
+  const anything = !!activity && !!(reviews.reviews.length || reviews.error || activity.documents.length || activity.batches.length || activity.calls.length);
 
   return <div className="ag-workspace">
     <div className="ag-toolbar">
@@ -403,7 +403,9 @@ export default function AgentActivity({ active = true, onNavigate }: { active?: 
         <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}>다시 시도</button></div>
       : <p className="ag-empty-tab" role="status">에이전트 활동을 불러오는 중입니다.</p>)
     : !anything ? <div className="ag-empty"><Bot size={30} strokeWidth={1.5} aria-hidden="true" /><h2>작업 에이전트가 아직 실행되지 않았습니다</h2>
-        <p>OpenCode 같은 작업 에이전트가 이 콘솔의 작업 도구(MCP·CLI)로 문서를 원본과 대조하고 사람이 볼 곳을 검수 요청으로 올리면 여기에 쌓입니다. 연결과 사용법은 저장소의 <code>docs/AGENT_TOOLS.md</code>를 참고하세요.</p></div>
+        <p>OpenCode 같은 작업 에이전트가 이 콘솔의 작업 도구(MCP·CLI)로 문서를 원본과 대조하고 사람이 볼 곳을 검수 요청으로 올리면 여기에 쌓입니다. 연결과 사용법은 저장소의 <code>docs/AGENT_TOOLS.md</code>를 참고하세요.</p>
+        <p>에이전트 없이도 원문 대조의 <b>확인할 곳</b>에서 판정한 지점은 여기 검수 요청으로 모입니다.</p>
+        <WorkspaceLink className="button-secondary" to={{ page: 'live' }} onNavigate={onNavigate}>문서함에서 문서 고르기</WorkspaceLink></div>
     : <div className="ag-sheet">
       <Tabs<Tab> label="에이전트 기록" value={tab ?? 'reviews'} onChange={setTab} items={[
         { id: 'reviews', label: <><ClipboardCheck size={15} aria-hidden="true" />검수 요청</>, badge: open ? `확인 전 ${open}` : reviews.reviews.length },

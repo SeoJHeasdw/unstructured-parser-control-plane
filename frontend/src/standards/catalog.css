@@ -1,8 +1,8 @@
-.gov-clean, .gov-derive, .gov-impact, .gov-origins { display: grid; gap: 12px; min-width: 0; }
+.gov-clean, .gov-derive, .gov-origins { display: grid; gap: 12px; min-width: 0; }
 .gov-origins { padding-top: 18px; border-top: 1px solid var(--rule); }
 .gov-form select { width: 100%; }
 .gov-composition, .gov-term-detail { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
-.gov-clean, .gov-derive, .gov-impact, .gov-term-detail { background: var(--surface-2); padding: 14px 16px; border-radius: var(--r-2); font-size: var(--fs-sm); color: var(--ink-2); }
+.gov-clean, .gov-derive, .gov-term-detail { background: var(--surface-2); padding: 14px 16px; border-radius: var(--r-2); font-size: var(--fs-sm); color: var(--ink-2); }
 .gov-clean > label { display: grid; grid-template-columns: auto 86px 1fr; gap: 10px; align-items: baseline; overflow-wrap: anywhere; }
 .gov-clean del { color: var(--bad); }
 .gov-clean > label:has(:checked) { color: var(--accent); }
@@ -18,7 +18,7 @@
 .gov-paths { display: grid; gap: 5px; min-width: 145px; white-space: nowrap; }
 .gov-term-detail { gap: 28px; padding: 20px; box-shadow: inset 3px 0 var(--accent); }
 .gov-term-detail section { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
-.gov-term-detail h3, .gov-impact h3 { margin: 0 0 10px; color: var(--ink-1); font-size: var(--fs-md); }
+.gov-term-detail h3 { margin: 0 0 10px; color: var(--ink-1); font-size: var(--fs-md); }
 .gov-term-detail h3 small { display: inline; }
 .gov-term-detail h3:not(:first-child) { margin-top: 20px; }
 .gov-term-detail p { margin: 4px 0 10px; white-space: pre-wrap; }
@@ -26,11 +26,6 @@
 .gov-term-detail .std-table th { position: static; }
 .gov-part { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; border-bottom: 1px solid var(--rule); padding: 8px 0; }
 .gov-part span:last-child { flex: 1; }
-.gov-impact-list { max-height: 270px; overflow-y: auto; }
-.gov-impact-list > div { display: grid; gap: 6px; border-top: 1px solid var(--rule); padding: 12px 0; overflow-wrap: anywhere; }
-.gov-impact-list small { color: var(--ink-3); }
-.gov-impact-list label { display: flex; align-items: center; flex-wrap: wrap; }
-.gov-impact-list select { max-width: 270px; }
 @media (max-width: 760px) {
   .gov-composition,.gov-term-detail { grid-template-columns: minmax(0,1fr); }
   .gov-origin { grid-template-columns: 1fr 1fr; }
@@ -89,7 +84,6 @@
 .review-table .button-secondary { min-height: 30px; padding: 4px 12px; font-size: var(--fs-xs); }
 .review-table .review-id { margin-left: 20px; }
 .review-table .is-selected, .review-table .is-expanded { background: var(--accent-soft); }
-.review-table .review-detail { text-align: left; white-space: normal; background: var(--surface-2); box-shadow: inset 3px 0 var(--accent); }
 .review-table code { display: block; font-size: var(--fs-xs); color: var(--ink-3); margin-top: 3px; }
 .review-action { color: var(--accent); font-weight: 600; }
 .review-action.is-add, .review-summary ins { color: var(--ok); text-decoration: none; }
@@ -98,20 +92,6 @@
 .review-summary del { color: var(--ink-3); }
 .review-links { display: block; color: var(--accent); font-weight: 500; }
 .review-warning { color: var(--warn); font-weight: 600; word-break: keep-all; }
-.review-context { display: grid; padding: 10px 16px; grid-template-columns: minmax(200px, 1fr) minmax(0,2fr); gap: 24px; }
-.review-context p { margin: 5px 0; }
-.review-diffs { max-height: 28vh; overflow: auto; overflow-wrap: anywhere; }
-.review-diffs > div + div { padding-top: 10px; border-top: 1px solid var(--rule); margin-top: 10px; }
-.review-edit-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.review-edit-tools:not(:empty) { margin-bottom: 6px; }
-.review-edit-tools button { display: inline-flex; gap: 5px; align-items: center; }
-.review-corrected { background: var(--accent-soft); margin-top: 8px; border-left: 3px solid var(--accent); padding: 9px 12px; }
-.review-corrected strong, .review-editor legend { font-weight: 600; color: var(--accent); font-size: var(--fs-sm); }
-.review-editor legend { margin-bottom: 10px; }
-.ui-dialog .review-editor.gov-form { grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 12px; }
-.ui-dialog .review-editor.gov-form textarea { min-height: 64px; }
-.review-diffs .gov-delta { font-size: var(--fs-sm); color: var(--ink-2); }
-.ui-dialog .review-diffs { padding: 14px 16px; border: 1px solid var(--rule); border-radius: var(--r-2); }
 @media (max-width: 780px) {
   .catalog-tabs { gap: 4px 12px; padding-bottom: 6px; }
   .catalog-tabs [role=group] { flex-basis: 100%; gap: 18px; }
@@ -137,13 +117,6 @@
 }
 
 .review-origins { display:inline-flex; align-items:center; gap:4px; margin-top:4px; text-align:left; white-space:normal; overflow-wrap:anywhere; }
-.request-origins { display:block; min-width:0; width:100%; margin-block:6px; color:var(--ink-2); }
-.request-origins input { margin-left:10px; border:1px solid var(--rule); padding:5px 8px; }
-.request-origins > div { max-height:250px; overflow:auto; margin-block:6px; }
-.request-origins table { width:100%; border-collapse:separate; border-spacing:0; background:var(--surface); font-size:var(--fs-sm); }
-.request-origins :is(th,td) { padding:6px 10px; text-align:left; border-bottom:1px solid var(--rule); font-family:var(--font-mono); }
-.request-origins th { position:sticky; top:0; background:var(--surface-3); font-family:inherit; }
-.request-origins button { color:var(--accent); padding-inline:6px; }
 .dict-hint { display:flex; align-items:center; gap:6px; font-size:var(--fs-xs); color:var(--warn); margin:8px 0; }
 .catalog-check { display:inline-flex; align-items:center; gap:3px; margin-left:6px; padding:0 4px; border-radius:var(--r-1); color:var(--warn);
   font-size:var(--fs-xs); font-weight:600; font-variant-numeric:tabular-nums; vertical-align:middle; cursor:help; }
@@ -196,10 +169,5 @@
 }
 .review-kinds.catalog-tabs { margin-bottom:0; }
 .review-table.mapping-grid .button-secondary .review-warning { color:var(--warn); }
-.review-table.mapping-grid .review-detail { padding:0; }
-.review-table.mapping-grid .review-context { position:sticky; left:0; width:100cqw; }
 .review-table.mapping-grid .gov-ai-note { font-weight:400; }
 .review-table.mapping-grid .review-action { margin-top:2px; }
-@media (max-width:680px) {
-  .review-table.mapping-grid .review-context { grid-template-columns:minmax(0,1fr); }
-}

@@ -101,6 +101,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+const navigate = vi.fn();
 const advancePoll = () => act(async () => { await vi.advanceTimersByTimeAsync(1700); });
 
 const board = () => screen.getByRole('region', { name: '모델 비교' });
@@ -111,9 +112,9 @@ const planCalls = (f: ReturnType<typeof mockApi>) => f.mock.calls.filter(([url])
 describe('임베딩 평가', () => {
   it('처음 활성화될 때만 불러오고, 기본 화면은 다섯 모델과 보이는 사양, 고른 청킹 설명을 보여 준다', async () => {
     const fetchMock = mockApi({ runs: [null] });
-    const { rerender } = render(<EmbeddingEval active={false} />);
+    const { rerender } = render(<EmbeddingEval onNavigate={navigate} active={false} />);
     expect(fetchMock).not.toHaveBeenCalled();
-    rerender(<EmbeddingEval active />);
+    rerender(<EmbeddingEval onNavigate={navigate} active />);
     await screen.findByText('Harrier-OSS-v1 0.6B');
     const rows = within(board()).getAllByRole('rowheader');
     expect(rows.map(r => r.querySelector('b')!.textContent)).toEqual(['Harrier-OSS-v1 0.6B', 'Qwen3-Embedding 0.6B', 'BGE-M3', 'multilingual-e5-large', 'Granite Embedding 278M']);
@@ -130,7 +131,7 @@ describe('임베딩 평가', () => {
 
   it('모델을 고정하면 이름을 표시하고 표의 첫 행으로 이동한다', async () => {
     const user = userEvent.setup();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     const pins = await screen.findAllByRole('button', {name:/상단 고정/});
     const target = pins[pins.length - 1];
     await user.click(target);
@@ -142,7 +143,7 @@ describe('임베딩 평가', () => {
 
   it('머리글·모델 이름·구성 버튼에는 말풍선이 없다', async () => {
     mockApi();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     await screen.findByRole('button', { name: /Harrier-OSS-v1 0\.6B · 표 · Hit@5/ });
     const hover = (el: HTMLElement) => { fireEvent.mouseEnter(el); fireEvent.focus(el); expect(screen.queryByRole('tooltip')).toBeNull(); expect(el.getAttribute('title')).toBeNull(); };
     within(board()).getAllByRole('columnheader').forEach(hover);
@@ -152,7 +153,7 @@ describe('임베딩 평가', () => {
 
   it('실행 전에도 계획으로 입력 한도 초과·벡터 용량을 채우고 정확도는 비워 둔다', async () => {
     const fetchMock = mockApi({ runs: [null] });
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     await waitFor(() => expect(cells(rowOf('multilingual-e5-large'))[4]).toBe('7'));
     const body = JSON.parse(String((planCalls(fetchMock)[0][1] as RequestInit).body));
     expect(body.preset.id).toBe('p-el');
@@ -168,7 +169,7 @@ describe('임베딩 평가', () => {
   it('청킹을 바꾸면 계획을 다시 묻고 이전 요청은 끊는다', async () => {
     const fetchMock = mockApi({ runs: [null], planDelay: 80 });
     const user = userEvent.setup();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     await waitFor(() => expect(planCalls(fetchMock)).toHaveLength(1));
     await user.click(screen.getByRole('button', {name:'평가 조건'}));
     await user.selectOptions(screen.getByRole('combobox', {name:/청킹 전략/}), 'p-fx');
@@ -182,7 +183,7 @@ describe('임베딩 평가', () => {
   it('지표와 기준을 바꾸면 모든 정확도 칸이 바뀌고 열마다 가장 높은 값이 굵다', async () => {
     mockApi();
     const user = userEvent.setup();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     const top = await screen.findByRole('button', { name: 'Harrier-OSS-v1 0.6B · 표 · Hit@5 100%' });
     expect(top.className).toContain('is-best');
     expect(screen.getByRole('button', { name: 'Qwen3-Embedding 0.6B · 표 · Hit@5 50%' }).className).not.toContain('is-best');
@@ -197,7 +198,7 @@ describe('임베딩 평가', () => {
   });
 
   it('지표 위에 포인터만 놓으면 상세가 열리지 않는다', async () => {
-    mockApi(); render(<EmbeddingEval active/>);
+    mockApi(); render(<EmbeddingEval onNavigate={navigate} active/>);
     fireEvent.mouseEnter(await screen.findByRole('button',{name:'multilingual-e5-large · 표 · Hit@5 50%'}));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByRole('tooltip')).toBeNull();
@@ -206,7 +207,7 @@ describe('임베딩 평가', () => {
   it('칸을 누르면 모델 · 질문 유형 팝업이 열리고, 질문을 고르면 검색된 청크를 보여 주며, Escape로 닫으면 칸으로 초점이 돌아온다', async () => {
     const fetchMock = mockApi();
     const user = userEvent.setup();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     const cell = await screen.findByRole('button', { name: 'Qwen3-Embedding 0.6B · 표 · Hit@5 50%' });
     await user.click(cell);
     const dialog = screen.getByRole('dialog', { name: 'Qwen3-Embedding 0.6B · 표 질문' });
@@ -230,7 +231,7 @@ describe('임베딩 평가', () => {
   it('다른 평가로 바뀐 평가의 질문 상세는 서버 사유를 보이고 다른 평가의 결과로 바꾸지 않는다', async () => {
     const fetchMock = mockApi({ expired: true });
     const user = userEvent.setup();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     await user.click(await screen.findByRole('button', { name: 'Qwen3-Embedding 0.6B · 표 · Hit@5 50%' }));
     const dialog = screen.getByRole('dialog', { name: 'Qwen3-Embedding 0.6B · 표 질문' });
     expect(await within(dialog).findByText(EXPIRED)).toBeTruthy();
@@ -241,7 +242,7 @@ describe('임베딩 평가', () => {
   it('취소는 보고 있는 평가의 ID로 보낸다', async () => {
     const fetchMock = mockApi({ runs: [run('running', []), run('cancelled', [])] });
     const user = userEvent.setup();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     await user.click(await screen.findByRole('button', { name: /취소/ }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith('/runs/r1/cancel') && init?.method === 'POST')).toBe(true));
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/runs/current/cancel'))).toBe(false);
@@ -262,7 +263,7 @@ describe('임베딩 평가', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     await waitFor(() => expect((screen.getByRole('button', { name: /평가 실행/ }) as HTMLButtonElement).disabled).toBe(false));
     await user.click(screen.getByRole('button', { name: /평가 실행/ }));
     await user.click(await screen.findByRole('button', { name: /준비 취소/ }));
@@ -274,7 +275,7 @@ describe('임베딩 평가', () => {
   it('Hit@1에서는 2위 이하도 놓친 질문으로 센다', async () => {
     mockApi();
     const user = userEvent.setup();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     await user.click(await screen.findByRole('radio', { name: 'Hit@1' }));
     await user.click(screen.getByRole('button', { name: 'Qwen3-Embedding 0.6B · 표 · Hit@1 50%' }));
     const dialog = screen.getByRole('dialog');
@@ -284,7 +285,7 @@ describe('임베딩 평가', () => {
 
   it('임베딩 연결이 없으면 실행을 막고 이유는 한 번만 보이며, 표는 모델·계획 열을 그대로 보여 준다', async () => {
     mockApi({ configured: false, runs: [null] });
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     await waitFor(() => expect(screen.getAllByText('임베딩 연결이 없습니다')).toHaveLength(1));
     const button = screen.getByRole('button', { name: /평가 실행/ }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
@@ -295,10 +296,26 @@ describe('임베딩 평가', () => {
     expect(cells(rowOf('Granite Embedding 278M')).slice(0, 4)).toEqual(['미측정', '미측정', '미측정', '미측정']);
   });
 
+  it('연결이 없으면 모델 연결 화면으로 보내고, 연결하고 돌아오면 설정을 다시 읽는다', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockApi({ configured: false, runs: [null] });
+    const { rerender } = render(<EmbeddingEval onNavigate={navigate} active />);
+    const link = await screen.findByRole('link', { name: '임베딩 모델 연결하기' });
+    expect(link.getAttribute('href')).toContain('view=models&tab=embed');
+    await user.click(link);
+    expect(navigate).toHaveBeenCalledWith({ page: 'models', modelTab: 'embed' });
+    rerender(<EmbeddingEval onNavigate={navigate} active={false} />);
+    mockApi({ runs: [null] });
+    rerender(<EmbeddingEval onNavigate={navigate} active />);
+    await waitFor(() => expect(screen.queryByText('임베딩 연결이 없습니다')).toBeNull());
+    expect(screen.getByRole('button', { name: /평가 실행/ })).toHaveProperty('disabled', false);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/config'))).toHaveLength(1);
+  });
+
   it('모델 팝업에서 모델을 더하고 빼며, Escape로 닫으면 모델 버튼으로 초점이 돌아온다', async () => {
     mockApi({ runs: [null] });
     const user = userEvent.setup();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     await screen.findByText('Harrier-OSS-v1 0.6B');
     const opener = screen.getByRole('button', {name:'평가 조건'});
     await user.click(opener);
@@ -326,7 +343,7 @@ describe('임베딩 평가', () => {
   it('문서 팝업은 예시·실제 문서를 체크 목록으로 보여 주고, 고르면 버튼과 계획 요청이 바뀐다', async () => {
     const fetchMock = mockApi({ runs: [null] });
     const user = userEvent.setup();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     await waitFor(() => expect(planCalls(fetchMock)).toHaveLength(1));
     await user.click(screen.getByRole('button', { name: '평가 조건' }));
     const dialog = screen.getByRole('dialog', { name: '평가 조건' });
@@ -343,7 +360,7 @@ describe('임베딩 평가', () => {
   it('질문 팝업은 목록 + 편집이고, 예시 질문을 더해도 저장 전에는 서버에 쓰지 않는다', async () => {
     const fetchMock = mockApi({ runs: [null] });
     const user = userEvent.setup();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     await screen.findByText('Harrier-OSS-v1 0.6B');
     await user.click(screen.getByRole('button', {name:'평가 조건'}));
     await user.click(screen.getByRole('radio', {name:'질문'}));
@@ -374,7 +391,7 @@ describe('임베딩 평가', () => {
   it('다른 청킹의 결과는 칸에 채우지 않고 그 청킹으로 돌아가는 길만 준다', async () => {
     mockApi();
     const user = userEvent.setup();
-    render(<EmbeddingEval active />);
+    render(<EmbeddingEval onNavigate={navigate} active />);
     await screen.findByRole('button', { name: /Harrier-OSS-v1 0\.6B · 표 · Hit@5/ });
     await user.click(screen.getByRole('button', {name:'평가 조건'}));
     await user.selectOptions(screen.getByRole('combobox', {name:/청킹 전략/}), 'p-fx');
@@ -387,7 +404,7 @@ describe('임베딩 평가', () => {
   it('실행 중이면 진행 상태를 다시 물어 끝나면 멈춘다', async () => {
     vi.useFakeTimers();
     const fetchMock = mockApi({ runs: [run('running', []), run()] });
-    await act(async () => { render(<EmbeddingEval active />); });
+    await act(async () => { render(<EmbeddingEval onNavigate={navigate} active />); });
     expect(screen.getByText(/BGE-M3 청크 임베딩/)).toBeTruthy();
     expect(screen.getByRole('status').textContent).toContain('3 / 10');
     expect(screen.getByRole('button', { name: /취소/ })).toBeTruthy();
@@ -402,15 +419,15 @@ describe('임베딩 평가', () => {
   it('화면이 비활성이 되거나 사라지면 폴링을 멈춘다', async () => {
     vi.useFakeTimers();
     const fetchMock = mockApi({ runs: [run('running', [])] });
-    const { rerender, unmount } = render(<EmbeddingEval active />);
+    const { rerender, unmount } = render(<EmbeddingEval onNavigate={navigate} active />);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(screen.getByText(/BGE-M3 청크 임베딩/)).toBeTruthy();
-    rerender(<EmbeddingEval active={false} />);
+    rerender(<EmbeddingEval onNavigate={navigate} active={false} />);
     const count = () => fetchMock.mock.calls.filter(([url]) => /\/runs\/(current|r1)$/.test(String(url))).length;
     const polls = count();
     await advancePoll();
     expect(count()).toBe(polls);
-    rerender(<EmbeddingEval active />);
+    rerender(<EmbeddingEval onNavigate={navigate} active />);
     await advancePoll();
     expect(count()).toBeGreaterThan(polls);
     unmount();

@@ -102,7 +102,16 @@
 .lw-disclosure > summary { width: fit-content; padding: 5px 2px; cursor: pointer; font-weight: 500; }
 .lw-disclosure > p { margin: 4px 0 10px; line-height: 1.65; }
 .ocr-timing { color: var(--ink-3); line-height: 1.55; font-variant-numeric: tabular-nums; }
-.lw-reader > .ocr-timing { margin: 12px 0; font-size: var(--type-control); }
+.lw-result { display: grid; grid-template-columns: minmax(0, 1fr) 320px; align-items: start; gap: 28px; padding-top: 16px; }
+.lw-result-text { min-width: 0; }
+.lw-result-text > .lw-result-tools { margin-top: 0; }
+.lw-result-side { position: sticky; top: 16px; display: grid; gap: 12px; min-width: 0; max-height: calc(100dvh - 32px); overflow: auto; }
+.lw-result-side > :is(.ocr-timing, .lw-disclosure) { margin: 0; font-size: var(--type-control); }
+.lw-result-side .lw-disclosure ul { margin: 4px 0 0; padding-left: 17px; }
+@media (max-width: 1080px) {
+  .lw-result { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .lw-result-side { position: static; order: -1; max-height: none; }
+}
 .ocr-timing summary { cursor: pointer; padding-block: 4px; color: var(--evidence-ink); font-weight: 600; }
 .ocr-timing dl { display: flex; flex-wrap: wrap; gap: 10px 24px; background: var(--surface-2); border-radius: var(--r-1); padding: 12px; margin: 6px 0; }
 .ocr-timing dd { color: var(--ink-1); margin: 0; }

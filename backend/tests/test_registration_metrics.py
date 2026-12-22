@@ -70,6 +70,7 @@ def harness(tmp_path, monkeypatch):
     monkeypatch.setattr(llm.request, "urlopen", gateway)
     monkeypatch.setattr(llm, "_context", lambda: None)
     monkeypatch.setattr(llm, "_accepted", {})
+    monkeypatch.setattr(llm, "_unstreamed", set())
     conn = llm.ModelConnection("primary", "", "https://synthetic.invalid", "private-key", "private-model")
     with TestClient(create_app(Settings(tmp_path, models=(conn,)))) as client:
         reports = []

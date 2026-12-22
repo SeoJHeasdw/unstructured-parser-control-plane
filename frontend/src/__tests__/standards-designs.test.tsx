@@ -93,7 +93,7 @@ it('원천 매핑 현황 한 목록을 열어 선택한 행만 용어 신청하�
   expect((await screen.findByText('신청 #13 보기')).getAttribute('href')).toContain('view=candidates&batch=13');
   await user.click(screen.getByLabelText(/용어가 빈 행만/));
   await waitFor(()=>expect(screen.getByRole('button',{name:/앞 100행 용어 등록 신청/})).toHaveProperty('disabled',false));
-  expect(screen.getByRole('button',{name:/앞 100행 용어 등록 신청/}).dataset.tip).toContain('검색 결과 앞에서부터 최대 100행');
+  expect(screen.getByRole('button',{name:/앞 100행 용어 등록 신청/}).dataset.tip).toContain('아직 매핑되지 않은 행을 앞에서부터 최대 100행');
   await user.click(screen.getByRole('button',{name:/앞 100행 용어 등록 신청/}));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(handed).toEqual([{filters:{q:'',state:'',system:'',column_filter:'',empty:true}}]);
@@ -335,11 +335,6 @@ it('대량 선택은 여러 페이지에서 누적하고 필터 전체 전환과
   expect(saved).toEqual([{...previews[2],documents:[],prompt:'확인 지시',scope_digest:'digest',request_key:expect.any(String)}]);
   await screen.findByText(/초안 #17에 243행을 저장/);
   expect(screen.getByRole('link',{name:'작업표 열기'}).getAttribute('href')).toContain('view=register&bulk=17');
-  await user.click(screen.getByRole('button',{name:'대량 추천 초안'}));
-  await user.click(await screen.findByRole('button',{name:/초안 #17/}));
-  await screen.findByText('첫 컬럼');
-  await user.click(within(screen.getByRole('dialog')).getByRole('button',{name:'다음'}));
-  await screen.findByText('다음 컬럼');
 });
 
 it('필터 변경은 전체 선택을 해제하고 판 충돌 뒤에는 다시 계산해야 저장할 수 있다',async()=>{

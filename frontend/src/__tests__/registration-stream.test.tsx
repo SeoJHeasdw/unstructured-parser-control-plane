@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import Register from '../standards/StandardsRegister';
@@ -29,7 +29,12 @@ it.each([true,false])('인용 대조가 끝날 때까지 초안만 표시하고 
   await user.click(screen.getByRole('button',{name:'도우미 접기'}));
   expect(screen.queryByRole('separator',{name:'대화창 너비'})).toBeNull();
   expect(screen.queryByRole('combobox',{name:'생성 모델'})).toBeNull();
-  await user.click(screen.getByRole('button',{name:'도우미 열기'}));
+  expect(screen.queryByRole('button',{name:'도우미 접기'})).toBeNull();
+  const reopen=screen.getByRole('button',{name:'표준화 도우미 열기'});
+  expect(document.activeElement).toBe(reopen);
+  await user.click(reopen);
+  expect(document.activeElement).toBe(within(screen.getByRole('complementary',{name:'표준화 도우미'})).getByRole('button',{name:'도우미 접기'}));
+  expect(screen.queryByRole('button',{name:'표준화 도우미 열기'})).toBeNull();
   expect(screen.getByRole('separator',{name:'대화창 너비'})).toBe(separator);
   expect(separator.getAttribute('aria-valuenow')).toBe('384');
   fireEvent.keyDown(separator,{key:'Enter'});
@@ -41,7 +46,7 @@ it.each([true,false])('인용 대조가 끝날 때까지 초안만 표시하고 
   expect(sent.stream_key).toMatch(/^[a-f0-9]{32}$/);
   const bytes=encoder.encode(packet(1,'stage','question')+packet(2,'delta','잠정 답변'));
   act(()=>{for(const n of bytes)stream.enqueue(Uint8Array.of(n));});
-  await screen.findByText('작성 중 · 인용 미확인');
+  await screen.findByText('작성 중, 인용 확인 전');
   expect(screen.getByText('잠정 답변')).toBeTruthy();
   expect(screen.queryByText('인용 확인 완료')).toBeNull();
   act(()=>{
@@ -64,7 +69,76 @@ it('끊긴 답변은 같은 키로 GET만 하고 중복 조각을 버린다',asy
   expect(value).toBe('완료');
   expect(fetch.mock.calls[1][0]).toBe('/work/streams/'+key+'?after=1');
   expect(delta.mock.calls).toEqual([['첫'],['째']]);
-  expect(stage).toHaveBeenCalledWith('연결 복구 중…');
+  expect(stage).toHaveBeenCalledWith('연결을 복구하는 중');
+});
+
+const candidate=(name:string,origin='standard')=>({origin,name,unknown:[],domains:[],compare:[],abbr:'NO',english:'',definition:'뜻',origins:{}});
+
+it('여는 말, 찾은 근거, 맞은 사전 항목, 쓰는 중인 이름을 온 순서대로 보이고 검사가 끝난 후보로 바꾼다',async()=>{
+  const user=userEvent.setup(), encoder=new TextEncoder();
+  const live:Record<string,ReadableStreamDefaultController<Uint8Array>>={}, ids:Record<string,number>={};
+  const open=(key:string)=>sse(new ReadableStream<Uint8Array>({start(controller){live[key]=controller;}}));
+  const send=(key:string,...frames:[string,unknown][])=>act(()=>{
+    for(const [event,value] of frames)live[key].enqueue(encoder.encode(packet(ids[key]=(ids[key] ?? 0)+1,event,value)));
+  });
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+    if(url.endsWith('/ai/status'))return json({configured:true});
+    if(url.endsWith('/agent'))return open('plan');
+    if(url.endsWith('/suggest'))return open(url.split('/rows/')[1].split('/')[0]);
+    return json({id:7,prompt:'',created:'',documents:[1],linked:[],rows:[23,24].map(line=>({line,column:'COL'+line,state:'missing',name:'',table:'T',version:1}))});
+  }));
+  render(<Register active work={7} onNavigate={()=>{}}/>);
+  await user.type(await screen.findByLabelText('표준화 도우미에게 요청'),'두 행을 자산 기준으로 추천{Enter}');
+  await waitFor(()=>expect(live.plan).toBeTruthy());
+  send('plan',['stage','plan'],['say','두 행을 자산 기준으로 다시 보겠습니다.']);
+  expect(await screen.findByText('두 행을 자산 기준으로 다시 보겠습니다.')).toBeTruthy();
+  send('plan',['result',{action:'suggest',lines:[23,24],queries:{},instruction:''}]);
+  await waitFor(()=>expect(live['23'] && live['24']).toBeTruthy());
+  const log=screen.getByRole('log',{name:'작업 대화'}), table=screen.getByRole('table');
+  send('23',['found',{kind:'evidence',total:2,items:[{title:'인터뷰.md',location:'3줄',source:1,passage:4,text:'COL23은 자산 번호다',mark:'COL23'}]}],
+    ['found',{kind:'dictionary',total:1,items:[{name:'자산',abbr:'ASST',term:false}]}],['stage','combined'],['draft',{kind:'standard',name:'자산 번호'}]);
+  await waitFor(()=>expect(log.querySelector('mark')?.textContent).toBe('COL23'));
+  expect(log.textContent).toContain('인터뷰.md · 3줄 외 1곳');
+  expect(log.querySelector('.agent-word')?.textContent).toBe('자산');
+  expect(table.querySelector('.term-writing')?.textContent).toContain('자산 번호');
+  expect(screen.queryByRole('button',{name:'자산 번호'})).toBeNull();
+  send('23',['result',{standard:[candidate('자산 관리 번호')],nonstandard:[],errors:{},hits:2,matches:1}]);
+  expect(await within(table).findByRole('button',{name:/자산 관리 번호/})).toBeTruthy();
+  expect(document.body.textContent).not.toContain('자산 번호');
+  send('24',['found',{kind:'evidence',total:0,items:[]}]);
+  await waitFor(()=>expect(log.textContent).toContain('업무 자료에 나오지 않아'));
+  send('24',['result',{standard:[],nonstandard:[],errors:{},hits:0,matches:0}]);
+  expect(await screen.findByText(/2행 중 1행에 후보를 냈습니다. 업무 자료의 문장을 인용했습니다. 단서가 부족한 행은 COL24입니다/)).toBeTruthy();
+  const work=within(screen.getByRole('region',{name:'작업 기록'})).getAllByRole('button')[0];
+  expect(work.getAttribute('aria-expanded')).toBe('false');
+  await user.click(work);
+  await user.click(screen.getByRole('button',{name:'23행 COL23 작업표에서 보기'}));
+  await waitFor(()=>expect(table.querySelector('[data-line="23"]')?.className).toContain('is-spot'));
+  await user.click(screen.getByRole('button',{name:'단서 부족 1행 보기'}));
+  await waitFor(()=>expect(table.querySelector('[data-line="23"]')).toBeNull());
+  expect(table.querySelector('[data-line="24"]')).toBeTruthy();
+});
+
+it('위로 올려 읽는 동안에만 따라가기를 멈춘다',async()=>{
+  const observers=new Set<()=>void>(), grow=()=>observers.forEach(call=>call());
+  vi.stubGlobal('ResizeObserver',class {constructor(call:()=>void){observers.add(call);}observe(){}disconnect(){}});
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/ai/status')?json({configured:true}):
+    json({id:7,prompt:'',created:'',documents:[],linked:[],rows:[{line:23,column:'EQUIP',state:'missing',name:'',table:'T'}]})));
+  render(<Register active work={7} onNavigate={()=>{}}/>);
+  const log=await screen.findByRole('log',{name:'작업 대화'});
+  let height=500;
+  Object.defineProperty(log,'scrollHeight',{configurable:true,get:()=>height});
+  Object.defineProperty(log,'clientHeight',{configurable:true,get:()=>300});
+  const scroll=(top:number)=>{log.scrollTop=top;fireEvent.scroll(log);};
+  scroll(200);height=900;scroll(210);
+  act(()=>grow());
+  expect(log.scrollTop).toBe(900);
+  expect(screen.queryByRole('button',{name:'최근 내용'})).toBeNull();
+  scroll(100);height=1200;
+  act(()=>grow());
+  expect(log.scrollTop).toBe(100);
+  fireEvent.click(screen.getByRole('button',{name:'최근 내용'}));
+  expect(log.scrollTop).toBe(1200);
 });
 
 it('대량 사건을 받으면 작업표를 갱신하고 탭을 떠나면 구독을 닫는다',async()=>{

@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
 import { Modal } from '../ui';
-import { WorkspaceLink } from '../WorkspaceLink';
-import type { WorkspaceRoute } from '../navigation';
 import { RequestError } from './api';
 import { ModelPicker } from './AgentPanel';
 import { useModels } from './ai';
@@ -98,58 +96,5 @@ export function RecommendationDialog({design,scope,catalog,stale,close,saved}:Pr
       <div className="gov-form"><label className="wide">대량 작업에 고정할 지시 (선택)
         <textarea rows={2} maxLength={2000} value={input.prompt} onChange={e=>change({prompt:e.target.value})}/></label></div>
     </fieldset>
-  </Modal>;
-}
-
-export function DraftList({design,close,onNavigate}:{design:number;close:()=>void;onNavigate:(route:WorkspaceRoute)=>void}) {
-  const [list,setList]=useState<api.Job[]>();
-  const [detail,setDetail]=useState<Awaited<ReturnType<typeof api.view>>>();
-  const [page,setPage]=useState<Awaited<ReturnType<typeof api.rows>>>();
-  const [starts,setStarts]=useState([0]);
-  const [error,setError]=useState('');
-  const [busy,setBusy]=useState(false);
-  useEffect(()=>{
-    let live=true;
-    api.recent(design).then(items=>{if(live)setList(items);},e=>{if(live)setError(e.message);});
-    return ()=>{live=false;};
-  },[design]);
-  async function open(id:number, cursors:number[]) {
-    setBusy(true); setError('');
-    try {
-      const [job,rows]=await Promise.all([api.view(id),api.rows(id,cursors[cursors.length-1])]);
-      setDetail(job); setPage(rows); setStarts(cursors);
-    } catch(e) {setError((e as Error).message);}
-    finally {setBusy(false);}
-  }
-  return <Modal open size="lg" title={detail?'대량 추천 #'+detail.id:'최근 대량 추천'} onClose={close}
-    subtitle="저장 당시 원천과 작업 조건을 확인하고 용어 등록 신청에서 실행·검토합니다."
-    footer={<div className="std-dialog-foot">
-      {detail && page && <>
-        <button className="text-button" disabled={busy} onClick={()=>{setDetail(undefined);setError('');}}>최근 목록</button>
-        <span className="std-spacer"/>
-        <button className="button-secondary" disabled={busy || starts.length===1} onClick={()=>open(detail.id,starts.slice(0,-1))}>이전</button>
-        <span>{starts.length} / {Math.ceil(detail.target/100)}</span>
-        <button className="button-secondary" disabled={busy || starts.length*100>=detail.target}
-          onClick={()=>open(detail.id,[...starts,page.rows[page.rows.length-1].line])}>다음</button>
-      </>}
-      {detail && <WorkspaceLink className="button-primary" to={{page:'register',bulk:detail.id}}
-        onNavigate={route=>{close();onNavigate(route);}}>작업표 열기</WorkspaceLink>}
-      <button className="button-quiet" onClick={close}>닫기</button>
-    </div>}>
-    {error && <p className="std-error" role="alert">{error}</p>}
-    {detail && page ? <div className="bulk-fields">
-      <Counts data={detail}/>
-      <p>원천 목록 판 {detail.revision} · 문서 {detail.documents.length}개 · {detail.prompt || '지시 없음'}</p>
-      <div className="std-grid-wrap"><table className="std-grid bulk-table">
-        <thead><tr>{['행','묶음','시스템','스키마','테이블','컬럼','저장 용어','행 판'].map(h=><th key={h}>{h}</th>)}</tr></thead>
-        <tbody>{page.rows.map(r=><tr key={r.line}><th>{r.line}</th><td>{r.group_id}</td><td>{r.system || '미지정'}</td>
-          <td>{r.schema}</td><td>{r.table}</td><td>{r.column}</td><td>{r.name}</td><td>{r.version}</td></tr>)}</tbody>
-      </table></div>
-    </div> : <div className="bulk-drafts">
-      {list?.map(job=><button className="button-secondary" key={job.id} disabled={busy} onClick={()=>open(job.id,[0])}>
-        <strong>{api.label(job.status || 'draft')} #{job.id} {job.author}</strong><span>{job.target.toLocaleString()}행 · {job.groups}묶음 · 문서 {job.documents.length}개</span>
-        <span>{new Date(job.created).toLocaleString()}</span></button>)}
-      {!error && (!list || !list.length) && <p>{list?'저장한 초안이 없습니다.':'목록을 읽는 중…'}</p>}
-    </div>}
   </Modal>;
 }

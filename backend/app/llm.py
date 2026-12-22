@@ -151,10 +151,15 @@ REASONING = {
 }
 _CHAT_OPTIONS = {**REASONING, "medium": ({"reasoning_effort": "medium"},), "high": ({"reasoning_effort": "high"},)}
 _accepted: dict[tuple[str, str, str], int] = {}
+_unstreamed: set[tuple[str, str, str]] = set()
 
 
 class IncompleteReply(ValueError):
     """생성이 중단됐거나 요청하지 않은 도구 호출이 반환됐다."""
+
+
+class StreamRefused(IncompleteReply):
+    """글자를 하나도 받지 못한 채 스트림이 끝났다."""
 
 
 class OutputLimit(IncompleteReply):
@@ -203,7 +208,7 @@ def _read_stream(response, preview, attempt):
             raise IncompleteReply()
         if not line:
             if finish is None:
-                raise IncompleteReply()
+                raise IncompleteReply() if text or thinking else StreamRefused()
             break
         if total == len(line) and line.startswith(b"{"):
             return line.decode("utf-8")
@@ -218,7 +223,7 @@ def _read_stream(response, preview, attempt):
             break
         part = json.loads(data)
         if "error" in part:
-            raise IncompleteReply()
+            raise IncompleteReply() if text or thinking else StreamRefused()
         if part.get("usage"):
             payload["usage"] = part["usage"]
         for choice in part.get("choices", []):
@@ -244,6 +249,9 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
     key = (conn.base_url, conn.model_id, conn.reasoning)
     options = _CHAT_OPTIONS[conn.reasoning]
     variant = _accepted.get(key, 0)
+    refused = False
+    if key in _unstreamed:
+        preview = None
     while True:
         body = {"model": conn.model_id, "messages": messages, "max_tokens": max_tokens,
                 "temperature": temperature, **options[variant]}
@@ -272,7 +280,18 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
                     attempt["retry"] = True
                 variant += 1
                 continue
+            if preview and exc.code in _OPTION_REJECTED:
+                if attempt is not None:
+                    attempt["retry"] = True
+                refused = exc.code in (400, 422)
+                preview, variant = None, _accepted.get(key, 0)
+                continue
             raise
+        except StreamRefused:
+            if attempt is not None:
+                attempt.update(error="response", retry=True)
+            preview, refused = None, True
+            continue
         except Exception:
             if attempt is not None and attempt.get("response_bytes") is not None:
                 attempt["error"] = "response"
@@ -280,6 +299,8 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
         finally:
             _notify(observe, attempt, payload)
         _accepted[key] = variant
+        if refused:
+            _unstreamed.add(key)
         thinking = content.lstrip().startswith("<think>")
         if "</think>" in content:
             content = content.partition("</think>")[2]

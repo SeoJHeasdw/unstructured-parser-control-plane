@@ -2,6 +2,7 @@
 import asyncio
 from io import BytesIO
 import json
+from urllib import error
 
 import pytest
 
@@ -39,8 +40,10 @@ def test_only_answer_text_is_previewed_before_citation(harness, publish_standard
     def send(req, **kwargs):
         body = json.loads(req.data)
         assert body["model"] == "second" and body["reasoning_effort"] == "high"
-        if not body.get("stream"):
+        if "원천" in json.loads(body["messages"][1]["content"]):
+            assert body["stream"] and '"say"' in body["messages"][0]["content"]
             return gateway(req, **kwargs)
+        assert body["stream"]
         answer_calls.append(body)
         quote = "거짓 인용" if outcome == "invalid" else "순서대로 부여하는 번호"
         return stream(["<thi", "nk>숨김</think>", '{"answer":"설비', '의 ', '\\uBC88', '호",',
@@ -82,6 +85,92 @@ def test_proposal_only_after_validation(harness, publish_standard):
     assert frames[-1][1] == "result" and not frames[-1][2]["standard"]
     assert client.get(base).json()["rows"][0]["proposal"] == frames[-1][2]
     assert client.post(base+"/agent", json=dict(lines=[1], message="질문", connection="other")).status_code == 422
+
+
+def of(frames, kind):
+    return [value for _, name, value in frames if name == kind]
+
+
+def test_opening_line_is_an_intention_not_a_claim(harness, publish_standard, monkeypatch):
+    client, gateway, _ = harness
+    design, doc, _ = setup(client, publish_standard)
+    base = work(client, design, [1], [doc])
+    said = ["1행의 뜻을 업무 자료에서 ", "찾아보겠습니다."]
+
+    prompts = []
+
+    def send(req, **kwargs):
+        body = json.loads(req.data)
+        prompts.append(body["messages"][0]["content"])
+        if not body.get("stream"):
+            return gateway(req, **kwargs)
+        if "원천" not in json.loads(body["messages"][1]["content"]):
+            return stream(['{"answer":"순번입니다.","id":2,"quote":"순서대로 부여하는 번호"}'])
+        return stream(['{"say":"', *said, '","action":"answer","li', 'nes":[1]}'])
+
+    monkeypatch.setattr(llm.request, "urlopen", send)
+    frames = events(client.post(base+"/agent", json=dict(message="근거는?", lines=[1], stream_key="1"*32)).text)
+    kinds = [name for _, name, _ in frames]
+    assert of(frames, "say") == ["1행의 뜻을 업무 자료에서 찾아보겠습니다."] and kinds.index("say") < kinds.index("found")
+    evidence, = of(frames, "found")
+    assert evidence["kind"] == "evidence" and evidence["total"] == len(evidence["items"]) == 1
+    assert evidence["items"][0]["source"] == doc and "EQNO는 설비 자산을" in evidence["items"][0]["text"]
+    said[:] = ["1행은 설비 자산 ", "번호입니다."]
+    frames = events(client.post(base+"/agent", json=dict(message="근거는?", lines=[1], stream_key="2"*32)).text)
+    assert not of(frames, "say") and frames[-1][1] == "result"
+    client.post(base+"/agent", json=dict(message="근거는?", lines=[1]))
+    assert '"say"' in prompts[0] and '"say"' not in prompts[-1]
+
+
+def test_facts_and_draft_names_arrive_before_the_checked_proposal(harness, publish_standard, monkeypatch):
+    client, _, _ = harness
+    design, doc, _ = setup(client, publish_standard, "MNT\tEQUIPMENT\tEQUIP_NO\t")
+    base = work(client, design, [1], [doc])
+    good = '{"name":"설비 자산 번호","definition":"표준 \\"name\\":\\"속임\\"","id":1,"quote":"순서대로 부여하는 번호","reason":""}'
+    fake = '{"name":"가짜 번호","definition":"설명","id":1,"quote":"없는 인용"}'
+    parts = ['{"standard":[', good[:12], good[12:], ","+fake, '],"nonstandard":[{"name":"장비 ', '번호","definition":"설명"}],"note":"확인"}']
+    monkeypatch.setattr(llm.request, "urlopen", lambda req, **_: stream(parts))
+    body = dict(version=1, compact=True, stream_key="3"*32)
+    response = client.post(base+"/rows/1/suggest", json=body)
+    frames = events(response.text)
+    assert [f["kind"] for f in of(frames, "found")] == ["evidence", "dictionary"]
+    assert of(frames, "found")[0]["items"][0]["location"] and of(frames, "found")[1]["total"]
+    assert of(frames, "draft") == [{"kind": "standard", "name": "설비 자산 번호"}, {"kind": "standard", "name": "가짜 번호"},
+                                   {"kind": "nonstandard", "name": "장비 번호"}]
+    assert "없는 인용" not in response.text
+    result = frames[-1][2]
+    assert [c["name"] for c in result["standard"]] == ["설비 자산 번호"]
+
+
+@pytest.mark.parametrize("refusal", ["rejected", "empty"])
+def test_a_gateway_without_streaming_is_asked_once_more_and_remembered(harness, publish_standard, monkeypatch, refusal):
+    client, _, _ = harness
+    design, doc, _ = setup(client, publish_standard)
+    base = work(client, design, [1], [doc])
+    streamed = []
+
+    def send(req, **kwargs):
+        body = json.loads(req.data)
+        streamed.append(bool(body.get("stream")))
+        if body.get("stream"):
+            if refusal == "rejected":
+                raise error.HTTPError(req.full_url, 400, "stream unsupported", {}, None)
+            return empty()
+        content = '{"standard":[],"nonstandard":[{"name":"장비 번호","definition":"설명"}],"note":""}'
+        reply = BytesIO(json.dumps({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]}).encode())
+        reply.status = 200
+        return reply
+
+    def empty():
+        reply = BytesIO(b": ping\n\n")
+        reply.status, reply.headers = 200, {"Content-Type": "text/event-stream"}
+        return reply
+
+    monkeypatch.setattr(llm.request, "urlopen", send)
+    for key in "45":
+        frames = events(client.post(base+"/rows/1/suggest", json=dict(version=1, compact=True, stream_key=key*32)).text)
+        assert frames[-1][1] == "result" and frames[-1][2]["nonstandard"]
+    assert streamed[-2:] == [False, False] and not any(streamed[streamed.index(False):])
 
 
 def test_bulk_stream_follows_commits_and_selected_model(harness):

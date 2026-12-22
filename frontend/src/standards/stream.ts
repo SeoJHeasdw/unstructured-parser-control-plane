@@ -1,23 +1,28 @@
 import { json, RequestError, standardsUrl } from './api';
 import type { ModelChoice } from './ai';
 
+/** 모델을 부르기 전에 서버가 확인한 사실. evidence는 찾은 자료 구간, dictionary는 맞은 사전 항목이다. */
+export type Found = {kind:'evidence'|'dictionary'; total:number; items:{title?:string;location?:string;source?:number;passage?:number;text?:string;mark?:string;
+  name?:string;abbr?:string;term?:boolean}[]};
+/** 아직 검사하지 않은 후보 이름. result가 오면 버린다. */
+export type Draft = {kind:'standard'|'nonstandard'; name:string};
+
 export type LiveRequest = {
   choice:ModelChoice;
   signal:AbortSignal;
   stage:(value:string)=>void;
-  delta:(value:string)=>void;
+  delta?:(value:string)=>void;
+  say?:(value:string)=>void;
+  found?:(value:Found)=>void;
+  draft?:(value:Draft)=>void;
 };
 
+export const RETRYING='답이 길어 한 번 더 받는 중';
 const stages:Record<string,string> = {
-  combined:'후보 추천과 검토 중',retry_output:'출력 한도를 늘려 한 번 더 요청 중',
-  load:'작업표 조회 중', plan:'요청 분석 중', search:'업무 자료 검색 중', dictionary:'사전 조회 중',
-  question:'답변 작성 중', verify:'인용 원문 대조 중', standard:'표준 후보 생성 중',
-  nonstandard:'업무 표현 생성 중', review:'후보 검토 중',
+  load:'작업표를 읽는 중', plan:'요청을 살펴보는 중', search:'업무 자료에서 찾는 중', dictionary:'사전과 맞추는 중',
+  combined:'후보를 쓰는 중', retry_output:RETRYING, question:'답을 쓰는 중', verify:'인용을 원문과 대조하는 중',
+  standard:'인용할 후보를 쓰는 중', nonstandard:'업무 표현을 쓰는 중', review:'후보를 검토하는 중',
 };
-
-/** 한 행이 지나는 세 단계(조회 → 추천 → 검토) 중 지금 어디인지. 단계 이름이 없으면 아직 시작 전이다. */
-const phases:Record<string,number> = {search:1,dictionary:1,combined:2,retry_output:2,standard:2,nonstandard:2,review:3,verify:3};
-export const phaseOf = (label:string) => phases[Object.keys(stages).find(key=>stages[key]===label) ?? ''] ?? 0;
 
 async function* frames(body:ReadableStream<Uint8Array>) {
   const reader=body.getReader(), decoder=new TextDecoder();
@@ -43,8 +48,8 @@ async function* frames(body:ReadableStream<Uint8Array>) {
 
 export async function registrationRequest<T>(root:string,path:string,body:object,live:LiveRequest):Promise<T> {
   const key=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
-  const {signal,stage,delta}=live;
-  let cursor=0, retries=0, started=false, current='응답 대기 중';
+  const {signal,stage}=live;
+  let cursor=0, retries=0, started=false, current='응답을 기다리는 중';
   while(!signal.aborted) {
     const url=started ? root+'/streams/'+key+'?after='+cursor : root+path;
     const init=started ? {} : json('POST',{...body,...live.choice,stream_key:key});
@@ -64,7 +69,10 @@ export async function registrationRequest<T>(root:string,path:string,body:object
         if(frame.id!==cursor+1)throw new Error();
         cursor=frame.id;retries=0;
         if(frame.event==='stage')stage(current=stages[frame.data] ?? '처리 중');
-        if(frame.event==='delta')delta(frame.data);
+        if(frame.event==='delta')live.delta?.(frame.data);
+        if(frame.event==='say')live.say?.(frame.data);
+        if(frame.event==='found')live.found?.(frame.data);
+        if(frame.event==='draft')live.draft?.(frame.data);
         if(frame.event==='result')return frame.data as T;
         if(frame.event==='failure')throw new RequestError(frame.data.message,frame.data.status);
       }
@@ -72,7 +80,7 @@ export async function registrationRequest<T>(root:string,path:string,body:object
       if(signal.aborted || e instanceof RequestError)throw e;
     }
     if(++retries>60)throw new Error('연결을 복구하지 못했습니다. 작업표에서 저장된 행을 확인하세요.');
-    stage('연결 복구 중…');
+    stage('연결을 복구하는 중');
     await new Promise(resolve=>setTimeout(resolve,Math.min(5000,500*2**(retries-1))));
   }
   throw new Error('화면을 닫았습니다.');

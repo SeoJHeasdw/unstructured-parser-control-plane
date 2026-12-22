@@ -11,7 +11,7 @@
 | 위치 | 확인한 현재 동작 | 대량 처리에 미치는 영향 |
 |---|---|---|
 | [원천 목록](../backend/app/standards/designs.py) · [화면](../frontend/src/standards/StandardsMapping.tsx) | 서버에서 필터 후 100행씩 조회. 일반 선택은 페이지를 바꾸면 해제한다. 대량 선택은 누적 또는 필터 전체와 제외 행으로 관리한다 | 화면에 표시한 100행과 필터를 만족한 전체 행을 구분해야 한다 |
-| [등록 작업](../backend/app/standards/register.py) · [라우터](../backend/app/routers/standards.py) | `register.LIMIT=100`. 직접 지정 100행 초과는 거절하고 필터는 앞 100행과 `skipped`를 반환한다. 문서 60개, 기본 지시 2천 자. `Handover.lines`의 입력 검사 500개와 실제 작업 한도는 다르다 | 상수 한 개만 바꾸면 누락, 큰 응답, 신청 범위 오류가 생긴다 |
+| [등록 작업](../backend/app/standards/register.py) · [라우터](../backend/app/routers/standards.py) | `register.LIMIT=100`. 직접 지정 100행 초과는 거절하고 필터는 아직 매핑되지 않은 앞 100행과 `skipped`를 반환한다. 문서 60개, 기본 지시 2천 자. `Handover.lines`의 입력 검사 500개와 실제 작업 한도는 다르다 | 상수 한 개만 바꾸면 누락, 큰 응답, 신청 범위 오류가 생긴다 |
 | [도우미](../frontend/src/standards/RegistrationAgent.tsx) · [추천 계획](../backend/app/standards/registration_agent.py) | 일괄 추천은 대상 확인 뒤 두 행씩 요청한다. 별도 모델 계획은 자연어로 범위나 의도를 판별할 때 쓴다. 검색어 계획은 프롬프트상 추가 검색이 필요한 최대 12행, 질문은 최대 10행. 탭을 떠나면 대화와 대기열이 사라진다 | 동료가 여러 탭에서 실행하면 동시성이 늘어난다. 재시작 시 어느 호출이 끝났는지 알기 어렵다 |
 | `register.suggest` · [저장소](../backend/app/standards/store.py) | 화면의 통합 추천은 행마다 선택 자료 최대 4구간과 단어 10개·용어 6개·도메인 10개 이내를 보낸다. 사전 일치는 서버가 계산한다. `registration_rows`는 같은 작업·행의 최신 응답을 교체한다 | 같은 구간이라도 다른 원천 행에 관련되면 다시 보낸다. 재추천 전후 비교와 부분 재개가 어렵다 |
 | [모델 주입](../backend/main.py) · [호출부](../backend/app/llm.py) | 통합 추천 출력은 기본 4,096토큰, 추론만 하거나 출력 한도에 도달한 경우에 한해 8,192토큰으로 한 번 재시도한다. 채팅 생성은 `MODEL_TIMEOUT`(기본 30초)과 180초 중 긴 쪽까지 기다린다. 통신 실패는 연결 이름·모델 ID와 까닭을 담은 502다. 추론 옵션 거절 시 다른 형식으로 재호출할 수 있다. `answer`는 문자열을 돌려주며 별도 관측 함수를 연결하면 전송별 사용량을 확인할 수 있다(§6.1) | 논리 호출 수와 실제 HTTP 전송 횟수가 다를 수 있다. 출력 설정은 컨텍스트 전체 길이를 뜻하지 않는다 |

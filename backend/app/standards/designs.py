@@ -227,7 +227,7 @@ def page(store, design, offset=0, limit=PAGE, facet="", value_q="", ready_only=F
                     WHERE design=? AND state!='deleted' AND coalesce(json_extract(payload,'$.name'),'')=''
                     GROUP BY system""", (design,)) if included(value))
         matched, ready, available = db.execute(
-            "SELECT count(*),sum(r.state IN ('ready','reviewed')),sum(r.state NOT IN ('pending','approved','deleted')) "
+            "SELECT count(*),sum(r.state IN ('ready','reviewed')),sum(r.state NOT IN ('linked','pending','approved','deleted')) "
             "FROM design_rows r WHERE " + sql, params).fetchone()
         rows = db.execute(SELECT + sql + " ORDER BY r.line LIMIT ? OFFSET ?", (*params, limit, offset))
         return {"design": info, "matched": matched, "ready": ready or 0, "available": available or 0, "counts": counts, "systems": systems, "empty": empty,
