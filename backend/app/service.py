@@ -190,7 +190,7 @@ class DocumentService:
         state = self.reverify_state
         try:
             needed = self.repo.qc_needed(qc.rule_key())
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("QC re-verification skipped (%s)", type(exc).__name__)
             state["state"] = "failed"
             return
@@ -244,7 +244,7 @@ class DocumentService:
                 break
             try:
                 needed = self.repo.chunks_needed(chunk_index.strategy_key(self.chunk_settings.current()[0]))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Chunk indexing skipped (%s)", type(exc).__name__)
                 state["state"] = "failed"
                 continue
@@ -428,7 +428,7 @@ class DocumentService:
                     if job:
                         try:
                             self._fail(job["document_id"], job["run_id"], INTERNAL_ERROR, "internal_error")
-                        except Exception:  # noqa: BLE001
+                        except Exception:
                             logger.error("Could not record failed task")
                     self._stopping.wait(5)
         finally:
@@ -1133,27 +1133,6 @@ class DocumentService:
             raise Conflict("구조 분석 결과가 없습니다.") from exc
         except (OSError, ValueError) as exc:
             raise Conflict("저장된 구조 분석 결과를 읽을 수 없습니다.") from exc
-
-    def structure_summary(self) -> dict:
-        docs = self.repo.list_all()
-        total = {"documents_total": len(docs), "inspected": 0, "documents": 0, "derived": 0, "max_depth": 0, "links": 0,
-                 "by_child_kind": {}, "by_link_kind": {}, "flags": {}, "with_children": 0, "with_links": 0}
-        for doc in docs:
-            try:
-                summary = json.loads((self.settings.structures / f"{doc['id']}.json").read_text(encoding="utf-8"))["summary"]
-            except (OSError, ValueError, KeyError):
-                continue
-            total["inspected"] += 1
-            for key in ("documents", "derived", "links"):
-                total[key] += summary.get(key, 0)
-            total["max_depth"] = max(total["max_depth"], summary.get("max_depth", 0))
-            total["with_children"] += 1 if summary.get("derived") else 0
-            total["with_links"] += 1 if summary.get("links") else 0
-            for key in ("by_child_kind", "by_link_kind", "flags"):
-                for name, count in summary.get(key, {}).items():
-                    total[key][name] = total[key].get(name, 0) + count
-        total["expansion"] = round(total["documents"] / total["inspected"], 2) if total["inspected"] else None
-        return total
 
     def result(self, doc_id: str) -> dict:
         doc = self.get(doc_id)

@@ -52,7 +52,6 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', extra, tabs
       if (opener && opener.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true });
     };
     // 열릴 때 한 번만 초점을 옮긴다.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   if (!open || typeof document === 'undefined') return null;

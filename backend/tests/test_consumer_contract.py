@@ -4,11 +4,8 @@ WDI 노드가 콘솔 원장의 필드를 잘못 읽어 '대조 안 함'·'의심
 파싱 설정이 바뀌어도 이전 결과를 재사용했다(E6). 계약은 콘솔 쪽에서 상태를 명시적으로 바꾸고, 재사용 판정에 쓸 입력을 낸다.
 """
 import ast
-import io
 import json
 from pathlib import Path
-import time
-import zipfile
 
 import pytest
 from fastapi.testclient import TestClient

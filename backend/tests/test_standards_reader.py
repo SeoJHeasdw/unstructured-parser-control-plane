@@ -1,6 +1,4 @@
 from pathlib import Path
-import hashlib
-import json
 
 from fastapi.testclient import TestClient
 import pytest

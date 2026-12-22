@@ -219,7 +219,7 @@ class _ChartReader:
 
     def __init__(self, old: bool):
         self.old, self.chart, self.text = old, Chart(), ""
-        self.part, self.level, self.series_level, self.in_text = 0, 0, None, False
+        self.part, self.level, self.series_level = 0, 0, None
 
     def _string(self, body: bytes) -> str:
         if self.old:

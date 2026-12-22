@@ -1,7 +1,7 @@
 """벡터 DB 읽기 전용 탐색 API. 예시 데이터(example)와 Milvus REST v2(milvus)를 같은 형태로 돌려준다."""
 from typing import Callable
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app import vectordb as vdb

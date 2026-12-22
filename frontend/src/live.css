@@ -46,7 +46,7 @@
 .st-note{padding:8px 12px 10px;font-size: var(--type-meta);color:var(--ink-3);border-top:1px solid var(--rule)}
 /* Live document list and reader. Keep the operational palette local to these pages. */
 .lw-workspace {
-  --lw-border: var(--rule); --lw-muted: var(--ink-3); --lw-source: var(--evidence-ink); --lw-comparison: var(--comparison-ink);
+  --lw-border: var(--rule); --lw-muted: var(--ink-3);
   position: relative; min-width: 0; color: var(--ink-1);
 }
 .lw-workspace h1:focus { outline: none; }

@@ -1,6 +1,5 @@
 """huggingface.co가 막힌 PC: PDF 모델 ZIP 만들기·검증·설치와 setup의 접속 사전 확인. 가짜 모델 파일만 쓴다."""
 from http.server import BaseHTTPRequestHandler, HTTPServer
-import io
 import json
 import os
 import socket

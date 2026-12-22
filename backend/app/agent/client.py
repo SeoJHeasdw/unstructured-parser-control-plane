@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 from urllib import error, parse, request
-import uuid
 
 HOST = "127.0.0.1"
 PORTS = range(8000, 8020)

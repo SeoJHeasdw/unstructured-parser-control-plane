@@ -8,9 +8,7 @@
 --report 파일에 설치되지 않은 항목을 남기면 setup이 마지막 요약에 다시 보여 준다.
 """
 import argparse
-import asyncio
 from dataclasses import replace
-from io import BytesIO
 import json
 import os
 from pathlib import Path

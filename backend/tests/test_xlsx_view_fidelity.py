@@ -9,7 +9,7 @@ from app.source_preview import worksheet_preview
 from app.xlsx_numfmt import render
 
 openpyxl = pytest.importorskip("openpyxl")
-from openpyxl.styles import Color, Font, PatternFill  # noqa: E402
+from openpyxl.styles import Font, PatternFill  # noqa: E402
 from openpyxl.styles.differential import DifferentialStyle  # noqa: E402
 
 D = dt.datetime(2026, 12, 11)
@@ -184,7 +184,7 @@ def test_pivot_table_style_marks_header_and_grand_total(tmp_path):
 
 
 def test_conditional_formatting_paints_bars_scales_icons_by_priority(tmp_path):
-    from openpyxl.formatting.rule import CellIsRule, ColorScaleRule, DataBarRule, FormulaRule, IconSetRule, Rule
+    from openpyxl.formatting.rule import ColorScaleRule, DataBarRule, FormulaRule, IconSetRule, Rule
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.title = "판정"

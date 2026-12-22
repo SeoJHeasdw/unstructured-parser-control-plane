@@ -10,7 +10,7 @@ import pytest
 
 from app.config import Settings
 from app.standards.dictionary import TERM_FIELDS, WORD_FIELDS, build_terms, build_words
-from app.standards.naming import COLUMN_FIELDS, NAME_FIELDS, Lexicon, abbreviate_one, interpret_one, mark_duplicates, new_words
+from app.standards.naming import NAME_FIELDS, Lexicon, abbreviate_one, interpret_one, mark_duplicates, new_words
 from app.standards.table import TableError, read_pasted, read_rows
 from app.standards.xlsx import column, sheet_names, workbook
 from main import create_app

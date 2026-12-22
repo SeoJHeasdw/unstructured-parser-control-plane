@@ -5,51 +5,14 @@
   container: compare / inline-size;
   color: var(--ink-1);
 }
-.compare-space :is(.compare-controls, .compare-empty, .compare-result, .compare-original, .rs-strip) {
+.compare-space :is(.compare-empty, .compare-result, .compare-original, .rs-strip) {
   border: 1px solid var(--rule);
   border-radius: var(--r-3);
   background: var(--surface);
   box-shadow: var(--shadow-1);
 }
 .compare-space svg { flex-shrink: 0; }
-.compare-controls, .compare-controls-start, .compare-controls-end { display: flex; gap: 12px 20px; flex-wrap: wrap; }
-.compare-controls { align-items: flex-end; justify-content: space-between; padding: 14px 18px; }
-.compare-controls-start { align-items: flex-end; flex: 1; min-width: 0; }
-.compare-controls-end:not(:empty) { align-items: center; }
-.compare-control-label { color: var(--ink-3); font-size: var(--fs-xs); font-weight: 600; }
-.compare-source-group, .compare-document { display: grid; gap: 7px; min-width: 0; }
-.compare-document { flex: 1; max-width: 480px; }
-.compare-source {
-  display: flex;
-  width: max-content;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--rule);
-  border-radius: 9px;
-  background: var(--surface-3);
-}
-.compare-source button, .compare-switches button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-3);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.compare-source button[aria-pressed="true"] {
-  border-color: var(--rule);
-  background: var(--surface);
-  color: var(--accent);
-  box-shadow: var(--shadow-1);
-}
-.compare-source button:hover, .compare-switches button:hover { color: var(--accent); }
-.compare-document select, .compare-run-select select, .compare-sheet-selector select {
+.compare-run-select select, .compare-sheet-selector select {
   min-width: 0;
   width: 100%;
   min-height: 40px;
@@ -62,8 +25,7 @@
   font-size: 13px;
   text-overflow: ellipsis;
 }
-.compare-document select:disabled, .compare-run-select select:disabled { background: var(--surface-2); color: var(--ink-3); }
-.compare-controls-end button { min-height: 38px; }
+.compare-run-select select:disabled { background: var(--surface-2); color: var(--ink-3); }
 .compare-empty {
   display: flex;
   align-items: center;
@@ -97,7 +59,7 @@
   background: var(--surface);
   box-shadow: var(--shadow-1);
 }
-.compare-review-main, .compare-review-detail, .compare-review-filters, .compare-switches {
+.compare-review-main, .compare-review-detail, .compare-review-filters{
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -122,9 +84,6 @@
   color: var(--ink-2);
 }
 .compare-review-nav button:hover:not(:disabled), .compare-pages button:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
-.compare-switches { gap: 4px; }
-.compare-switches button { border-color: var(--rule); background: var(--surface); }
-.compare-switches button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
 .compare-review-filters { gap: 5px; padding: 0 14px 9px; }
 .compare-diagnostic-filter {
   min-height: 29px;
@@ -153,7 +112,6 @@
 .compare-review-surface[data-original="false"] { grid-template-columns: minmax(0, 1fr); }
 .compare-review-surface[data-candidate="false"][data-original="true"] { grid-template-columns: repeat(2,minmax(0, 1fr)); }
 .compare-results-slot { min-width: 0; }
-.compare-results-hint { display: none; }
 .compare-results-view { max-height: max(320px, 61dvh); overflow: auto; padding-bottom: 3px; scrollbar-width: thin; }
 .compare-results { display: grid; grid-template-columns: repeat(2,minmax(0, 1fr)); gap: 0 10px; min-height: 365px; min-width: 420px; }
 .compare-review-surface[data-candidate="false"] .compare-results { grid-template-columns: minmax(0,1fr); min-width: 0; }
@@ -227,7 +185,6 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 .compare-line.is-selected { box-shadow: inset 3px 0 var(--pane-select); outline: 1px solid var(--pane-select); outline-offset: -1px; }
 .compare-line mark { padding: 1px 0; border-radius: 2px; background: var(--pane-mark); color: inherit; }
 .compare-result-end { grid-row: -2 / -1; padding: 16px 14px; color: var(--ink-3); font-size: var(--fs-sm); }
-.compare-original-slot { min-width: 0; border-radius: var(--r-3); scroll-margin-top: calc(var(--shell-header-height, 0px) + 152px); }
 .compare-original { min-width: 0; overflow: hidden; }
 .compare-original > header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; background: var(--surface); }
 .compare-original-identity { min-width: 0; flex: 1 1 220px; }
@@ -382,19 +339,11 @@ button.compare-line-no:hover { background: var(--pane-mark); }
   .compare-empty > div:first-of-type { flex: 1; min-width: 0; }
   .compare-empty-actions { flex-basis: 100%; }
 }
-@container compare (max-width: 439px) {
-  .compare-results-hint { display: block; margin: 0 0 6px; color: var(--ink-3); font-size: var(--fs-xs); }
-}
 @container compare (max-width: 530px) {
-  .compare-controls { padding: 12px; }
-  .compare-controls-start, .compare-document { flex-basis: 100%; }
   .compare-review-bar { position: static; }
   .compare-review-main { padding: 9px; }
   .compare-review-filters, .compare-review-detail { padding-inline: 9px; }
   .compare-review-nav { margin-left: 0; }
-  .compare-switches { flex-basis: 100%; }
-  .compare-switches button { padding-inline: 6px; }
-  .compare-switches svg { width: 14px; }
 }
 
 /* ---------- 두 실행의 변화 요약 ---------- */
@@ -498,7 +447,6 @@ button.compare-line-no:hover { background: var(--pane-mark); }
 .source-heading { font-weight: 700; }
 .source-heading.is-h1 { font-size: var(--fs-lg); }
 .source-heading.is-h2 { font-size: var(--fs-md); }
-.source-mark { color: var(--ink-4); font-weight: 500; }
 .source-level { display: inline-block; margin-right: 6px; padding: 0 4px; border-radius: 4px; background: var(--surface-3); color: var(--ink-4);
   font-size: 10.5px; font-weight: 700; line-height: 1.5; vertical-align: middle; letter-spacing: .02em; }
 .source-line.is-rule { padding-block: 0; line-height: 1; }

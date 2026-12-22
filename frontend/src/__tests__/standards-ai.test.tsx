@@ -2,7 +2,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import StandardsEvidence from '../standards/StandardsEvidence';
-import StandardsMapping from '../standards/StandardsMapping';
 import StandardsReview from '../standards/StandardsReview';
 import { memoryStorage } from './testEnv';
 import { ToastLayer } from '../ui';

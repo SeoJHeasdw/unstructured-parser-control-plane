@@ -329,7 +329,6 @@ frontend/src/SourceLink.tsx
 frontend/src/StructurePanel.tsx
 frontend/src/VectorDbWorkspace.tsx
 frontend/src/WorkspaceFinder.tsx
-frontend/src/WorkspaceIntro.tsx
 frontend/src/WorkspaceLink.tsx
 frontend/src/__tests__/agent-activity.test.tsx
 frontend/src/__tests__/chunk-bench.test.tsx

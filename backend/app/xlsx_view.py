@@ -431,12 +431,9 @@ def note_cells(archive: zipfile.ZipFile, part: str) -> dict[tuple[int, int], str
 @dataclass
 class SheetScan:
     """시트 XML을 한 번 훑어 얻는 보기 정보: 내용이 끝나는 칸, 보기 설정, 조건부 서식·확장(스파크라인 등), 배경 그림."""
-    last_value: tuple[int, int] = (0, 0)     # 값·수식이 있는 마지막 (행, 열)의 각 최댓값
-    last_styled: tuple[int, int] = (0, 0)    # 서식만 있는 칸까지 포함한 최댓값
+    last_styled: tuple[int, int] = (0, 0)    # 값·수식·서식이 있는 마지막 (행, 열)의 각 최댓값
     gridlines: bool = True
     zeros: bool = True                       # sheetView showZeros
-    zoom: int = 100
-    right_to_left: bool = False
     conditional: list[ET.Element] = field(default_factory=list)
     ext: ET.Element | None = None            # 워크시트 바로 아래 extLst(x14 조건부 서식·스파크라인)
     background: str | None = None            # 시트 배경 그림 관계 id
@@ -482,8 +479,6 @@ def scan_sheet(archive: zipfile.ZipFile, part: str) -> SheetScan:
             elif tag == "sheetView" and depth == 2:
                 scan.gridlines = element.get("showGridLines") not in ("0", "false")
                 scan.zeros = element.get("showZeros") not in ("0", "false")
-                scan.zoom = max(10, min(400, _int(element.get("zoomScale")) or 100))
-                scan.right_to_left = element.get("rightToLeft") in ("1", "true")
             elif tag == "conditionalFormatting" and depth == 1:
                 scan.conditional.append(element)
             elif tag == "extLst" and depth == 1:
@@ -494,7 +489,6 @@ def scan_sheet(archive: zipfile.ZipFile, part: str) -> SheetScan:
                 scan.auto_filter = element
     except ET.ParseError:
         pass
-    scan.last_value = (value_row, value_col)
     scan.last_styled = (max(value_row, styled_row), max(value_col, styled_col))
     return scan
 

@@ -83,22 +83,6 @@
 .shell-content:focus { outline: none; }
 .shell-spinner { width: 23px; height: 23px; flex: none; border: 2px solid var(--accent-line); border-top-color: var(--accent); border-radius: 50%; }
 
-.workspace-intro {
-  display: grid; grid-template-columns: minmax(300px, 1fr) minmax(335px, auto); align-items: center; gap: 24px;
-  margin-bottom: 20px; padding: 24px 28px; border: 1px solid var(--rule); border-radius: var(--r-3); background: var(--surface);
-}
-.workspace-intro h2 { color: var(--ink-1); font-size: var(--fs-xl); font-weight: 700; line-height: 1.3; letter-spacing: -.02em; }
-.workspace-intro p { margin-top: 6px; color: var(--ink-3); font-size: var(--type-body); line-height: 1.6; word-break: keep-all; }
-.workspace-intro-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.workspace-intro-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--control-height); padding: 0 12px; border: 1px solid var(--rule-strong); border-radius: var(--r-1); background: var(--surface); color: var(--ink-1); font-size: var(--type-control); font-weight: 600; white-space: nowrap; }
-.workspace-intro-actions button:hover { border-color: var(--ink-4); background: var(--surface-2); }
-.workspace-intro-actions .workspace-intro-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
-.workspace-intro-actions .workspace-intro-primary:hover { border-color: var(--action-hover); background: var(--action-hover); }
-.workspace-intro-steps { display: flex; align-items: center; gap: 36px; margin: 0; padding: 0; list-style: none; }
-.workspace-intro-steps li { position: relative; display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--type-control); font-weight: 500; white-space: nowrap; }
-.workspace-intro-steps li:not(:last-child)::after { content: ''; position: absolute; left: calc(100% + 8px); width: 20px; height: 1px; background: var(--rule-strong); }
-.workspace-step-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--r-2); background: var(--surface-3); color: var(--ink-3); }
-
 .shell-mobile-nav .shell-nav { padding: 0; }
 .shell-mobile-nav .shell-nav-item { min-height: 42px; color: var(--ink-2); }
 .shell-mobile-nav .shell-nav-item:hover { background: var(--surface-3); }
@@ -168,7 +152,6 @@
   .shell-brand { gap: 6px; padding-inline: 0; }
   .shell-brand-text small { font-size: var(--type-meta); }
   .shell-brand-text strong { font-size: var(--type-control); }
-  .workspace-intro { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 800px) {
   .reset-scope { grid-template-columns: minmax(0, 1fr); }
@@ -178,11 +161,6 @@
   .shell-top-right { gap: 7px; }
 }
 @media (max-width: 610px) {
-  .workspace-intro { gap: 16px; padding: 18px; }
-  .workspace-intro-steps { gap: 24px; }
-  .workspace-intro-steps li { gap: 6px; font-size: var(--type-meta); }
-  .workspace-intro-steps li:not(:last-child)::after { left: calc(100% + 6px); width: 12px; }
-  .workspace-step-icon { width: 26px; height: 26px; }
   .shell-breadcrumb > span, .shell-breadcrumb > svg, .shell-breadcrumb > .is-group, .shell-finder-trigger kbd, .shell-finder-trigger span { display: none; }
   .shell-finder-trigger { justify-content: center; width: 38px; min-height: 36px; padding: 0; }
   .finder-label { flex: 1; min-width: 0; }

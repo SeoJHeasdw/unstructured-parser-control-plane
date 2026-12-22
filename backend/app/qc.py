@@ -66,7 +66,8 @@ def rule_key() -> str:
         digest.update(f"python={sys.version_info[0]}.{sys.version_info[1]}".encode())
         _rule_key = f"{RULE_VERSION}+{digest.hexdigest()[:10]}"
     return _rule_key
-EVIDENCE_SCHEMA = 1
+
+
 SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 FINDING_ID = re.compile(r"^F[0-9a-f]{12}$")
 SPOT_KEY = re.compile(r"^S\d{1,6}$")

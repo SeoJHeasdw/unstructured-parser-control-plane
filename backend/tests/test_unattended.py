@@ -1,5 +1,4 @@
 """맡겨 두고 자리를 비우는 처리: 서버를 다시 켜도, 파서가 죽거나 멈춰도, 게이트웨이가 잠시 끊겨도 남은 파일은 계속 처리한다."""
-import io
 import os
 import threading
 import time

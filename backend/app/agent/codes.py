@@ -78,9 +78,6 @@ SKIP_CODES = {
     "ext": "처리 경로가 없는 확장자(확장자별로 셈)",
 }
 
-# 에이전트 호출 오류 종류(서버 기록)
-CALL_ERRORS = ("bad-arg", "not-found", "outside", "server-down", "busy", "api", "internal")
-
 VERDICTS = ("ok", "warn", "empty", "fail", "unsup", "run", "new")
 
 _PAGES = re.compile(r"\d+")

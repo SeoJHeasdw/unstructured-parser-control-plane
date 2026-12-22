@@ -1,7 +1,7 @@
 """청킹 작업, 저장 벡터 검색과 임베딩 평가 API."""
 import threading
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import Response
 
 from app import chunk_work, chunk_vectors

@@ -153,7 +153,7 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
     if (!text.trim()) { ticket.current++; setPreview(null); setRead(null); setBusy(false); return; }
     const timer = window.setTimeout(() => { look(); }, 250);
     return () => { ticket.current++; window.clearTimeout(timer); };
-  }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [text]);
   async function save() {
     if (!fresh || !preview || busy || blocked) return;
     setBusy(true); setError('');

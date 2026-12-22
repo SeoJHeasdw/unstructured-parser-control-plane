@@ -542,7 +542,7 @@ def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY, 
         raise SourceUnavailable("통합문서를 읽을 구성 요소(openpyxl)가 없습니다. setup을 --lite 없이 실행해 주세요.") from exc
     try:  # Docling이 설치돼 있으면 같은 서식 규칙(통화·백분율·날짜)의 표기도 허용한다
         from docling.backend.msexcel_backend import _format_excel_value as _display
-    except Exception:  # noqa: BLE001
+    except Exception:
         _display = None
     units: list[SourceUnit] = []
     notes: list[str] = []

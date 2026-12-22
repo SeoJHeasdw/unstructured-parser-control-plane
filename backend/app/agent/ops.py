@@ -18,7 +18,6 @@ import platform
 import re
 import secrets
 import shutil
-import sys
 import threading
 import time
 import traceback
@@ -1511,7 +1510,7 @@ class Ops:
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ 도구: read(파싱 결과) / source(원본)
-    def read(self, id: str, page=None, sheet: str = "", find: str = "", line=None) -> str:  # noqa: A002
+    def read(self, id: str, page=None, sheet: str = "", find: str = "", line=None) -> str:
         doc = self.find_doc(id)
         runs = self.runs(doc["id"])
         latest = next((run for run in runs if run.get("is_latest")), runs[0] if runs else None)
@@ -1613,7 +1612,7 @@ class Ops:
             cached["units"][key] = self.api.get(f"/api/live/documents/{doc['id']}/source-text", unit=key, run=cached["run"])["unit"]
         return cached["units"][key]
 
-    def source(self, id: str, page=None, sheet: str = "", line=None, find: str = "") -> str:  # noqa: A002
+    def source(self, id: str, page=None, sheet: str = "", line=None, find: str = "") -> str:
         doc = self.find_doc(id)
         page, sheet, find, start = as_int(page), as_text(sheet), as_text(find), as_int(line)
         if sum(bool(key) for key in (page, sheet, find)) > 1:
@@ -1694,7 +1693,7 @@ class Ops:
         return "\n".join(heading + body + tail)
 
     # ------------------------------------------------------------------ 도구: verify(자동 대조)
-    def verify(self, id: str, page=None, sheet: str = "", severity: str = "", offset=None) -> str:  # noqa: A002
+    def verify(self, id: str, page=None, sheet: str = "", severity: str = "", offset=None) -> str:
         doc = self.find_doc(id)
         page, sheet, offset = as_int(page), as_text(sheet), as_int(offset) or 0
         severity = as_text(severity).lower()
@@ -1719,7 +1718,6 @@ class Ops:
                             unit=unit_key, severity=severity or None)
         spots = data["spots"]
         self._spots[doc["id"]] = (data["run_id"], spots)
-        verdicts = data.get("verdicts") or {}
         flagged = {}
         try:
             for review in self.api.get("/api/live/reviews", doc=doc["id"], limit=1000)["reviews"]:
@@ -1778,7 +1776,7 @@ class Ops:
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ 도구: flag(검수 요청) / verdicts(사람 판정)
-    def flag(self, id: str, spot: str = "", page=None, sheet: str = "", cell: str = "", line=None,  # noqa: A002
+    def flag(self, id: str, spot: str = "", page=None, sheet: str = "", cell: str = "", line=None,
              note: str = "", source_text: str = "", result_text: str = "") -> str:
         doc = self.find_doc(id)
         spot, note = as_text(spot).upper(), as_text(note)
@@ -1835,7 +1833,7 @@ class Ops:
                 f"다음: 다른 의심 지점을 계속 확인하세요. 끝나면 사용자에게 '콘솔 에이전트 작업 → 검수 요청'이나 아래 링크에서 원문 대조로 확인해 달라고 알립니다.\n"
                 f"확인할 것: {_clip(review['note'], 300)}\n원문 대조: {link}")
 
-    def verdicts(self, state: str = "all", id: str = "") -> str:  # noqa: A002
+    def verdicts(self, state: str = "all", id: str = "") -> str:
         state = (as_text(state) or "all").lower()
         state = {"확인전": "open", "확인 전": "open", "열림": "open", "미확인": "open", "맞음": "correct", "정상": "correct",
                  "틀림": "wrong", "오류": "wrong", "보류": "unclear", "전체": "all"}.get(state, state)
@@ -1870,7 +1868,7 @@ class Ops:
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ 도구: chunk / compare
-    def chunk(self, id: str, strategy: str = "compare", size=512) -> str:  # noqa: A002
+    def chunk(self, id: str, strategy: str = "compare", size=512) -> str:
         from app.chunking import STRATEGY_KINDS, SIZE_RANGE
 
         strategy = as_text(strategy).lower()
@@ -1899,7 +1897,7 @@ class Ops:
                           "다음: 청킹 지표만 전하세요. 검색 품질은 임베딩 평가를 한 경우에만 말합니다. 콘솔 '청킹 비교'에서 청크를 직접 볼 수 있습니다.",
                           *rows])
 
-    def compare(self, id: str) -> str:  # noqa: A002
+    def compare(self, id: str) -> str:
         doc = self.find_doc(id)
         runs = self.runs(doc["id"])
         if len(runs) < 2:

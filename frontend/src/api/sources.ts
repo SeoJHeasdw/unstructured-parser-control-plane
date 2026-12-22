@@ -69,9 +69,6 @@ export async function getSource(id: string, signal?: AbortSignal) {
 export async function startScan(id: string) {
   return read<SourceScan>(await post(`${URL_BASE}/${id}/scans`));
 }
-export async function getScan(id: string, scan: string, signal?: AbortSignal) {
-  return read<SourceScan>(await fetch(`${URL_BASE}/${id}/scans/${scan}`, { signal }));
-}
 export async function listScanItems(id: string, scan: string, filter: ItemFilter, signal?: AbortSignal) {
   return read<Page<ScanItem>>(await fetch(`${URL_BASE}/${id}/scans/${scan}/items?${query(filter)}`, { signal }));
 }

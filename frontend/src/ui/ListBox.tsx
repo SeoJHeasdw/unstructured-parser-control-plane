@@ -28,7 +28,6 @@ export function ListBox<T>({ items, columns = 1, getKey, value, onChange, render
     if (value === null) return;
     const el = document.getElementById(optionId(value));
     el?.scrollIntoView?.({ block: 'nearest' });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, columns]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {

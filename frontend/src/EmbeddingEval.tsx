@@ -99,7 +99,7 @@ export default function EmbeddingEval({ active, onNavigate }: { active: boolean;
   const sampleCount = docIds.filter(id => id.startsWith('sample:')).length;
   const models = [...new Set(candidates.map(c => c.model.trim()).filter(Boolean))];
 
-  const planBody = useMemo(() => preset && docIds.length && models.length ? { doc_ids: docIds, preset, models } : null, [preset, docIds, models.join('\n')]); // eslint-disable-line react-hooks/exhaustive-deps
+  const planBody = useMemo(() => preset && docIds.length && models.length ? { doc_ids: docIds, preset, models } : null, [preset, docIds, models.join('\n')]);
   const planKey = JSON.stringify([planBody, questions?.map(q => [q.doc_id, q.answer, q.kind])]);
   useEffect(() => {
     if (!active || !ready || !planBody) return;
@@ -110,7 +110,7 @@ export default function EmbeddingEval({ active, onNavigate }: { active: boolean;
         error => { if (!controller.signal.aborted) setPlan({ key: planKey, data: null, error: errorText(error) }); });
     }, PLAN_DELAY);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [active, ready, planKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, ready, planKey]);
   const currentPlan = planBody && plan?.key === planKey ? plan : null;
   const planData = currentPlan?.data ?? null;
   const planPending = ready && !!planBody && !currentPlan;

@@ -82,34 +82,6 @@ class Context:
             return rows
         return self.bounded(("table", line), nearby)
 
-    def lookup_dictionary(self, kind, query):
-        if kind not in ("words", "terms", "domains") or not assist.string(query, 80):
-            denied()
-
-        def lookup():
-            if kind == "domains":
-                found = self.finish.groups.get(name_key(query), [])[:5]
-            else:
-                key = "단어" if kind == "words" else "용어"
-                found = register._lookup(self.finish, {"column": query, "name": ""}, [])[key][:5]
-            return {"revision": self.dictionary[kind], "items": found}
-        return self.bounded((kind, query), lookup)
-
-    def compare_candidates(self, line):
-        self.row(line)
-
-        def compare():
-            with self.store.session() as db:
-                row = db.execute("""SELECT result FROM recommend_steps WHERE job=? AND group_id=? AND line=?
-                                  AND stage='review' AND status='done' AND generation=(SELECT max(generation)
-                                  FROM recommend_steps newer WHERE newer.job=recommend_steps.job
-                                  AND newer.group_id=recommend_steps.group_id AND newer.line=recommend_steps.line)""",
-                                 (self.job, self.group, line)).fetchone()
-                result = json.loads(row[0]) if row else {}
-            return [{"name": c["name"], "compare": c["compare"]} for k in ("standard", "nonstandard")
-                    for c in result.get(k, [])]
-        return self.bounded(("compare", line), compare)
-
     def read_passage(self, passage):
         def read():
             with self.store.session() as db:
@@ -120,15 +92,6 @@ class Context:
                     denied()
                 return dict(hit)
         return self.bounded(("passage", passage), read)
-
-    def read_sheet(self, source, sheet, first_row, count):
-        if source not in self.ids or not 1 <= count <= 12 or first_row < 1:
-            denied()
-
-        def read():
-            with self.store.session() as db:
-                return evidence.sheet_excerpts(db, source, sheet, first_row, count)
-        return self.bounded(("sheet", source, sheet, first_row, count), read)
 
     def search_documents(self, line, queries):
         row = self.row(line)

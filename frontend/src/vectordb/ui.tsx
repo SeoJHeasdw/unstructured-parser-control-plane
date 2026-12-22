@@ -33,7 +33,6 @@ export function Disclosure({ id, title, summary, icon, children, className = '' 
 
 /* ----- 마우스를 올리거나 키보드로 초점을 옮기면 같은 내용을 띄운다. ----- */
 type Float = { key: string; content: ReactNode; rect: DOMRect; kind: 'tip' | 'peek' };
-export type FloatBind = ReturnType<ReturnType<typeof useFloating>['bind']>;
 export function useFloating() {
   const [float, setFloat] = useState<Float | null>(null);
   const timer = useRef<number | undefined>(undefined);

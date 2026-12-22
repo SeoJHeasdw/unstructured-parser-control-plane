@@ -10,7 +10,6 @@ from datetime import date, timedelta
 import math
 import xml.etree.ElementTree as ET
 
-from app.format_readers.ooxml import q
 from app.xlsx_formula import BLANK, Context, Unsupported, XlError, compare, compile_formula, date_of, evaluate
 from app.xlsx_layout import range_ref
 from app.xlsx_view import Palette, _local, dxf_look

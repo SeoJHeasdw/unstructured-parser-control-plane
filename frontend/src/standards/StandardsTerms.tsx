@@ -12,7 +12,6 @@ import './standards.css';
 const PAGE = 300;
 const PLACEHOLDER = 'ID\t용어\t단어 조합\tLEN\t영문명\t약어\t용어 설명\t구성 단어 ID\t구성 단어 정의\n1\t고객 번호\t고객+번호\t2\tCustomer Number\tCUST_NO\t고객을 식별하는 번호\t\t';
 const TONE: Record<TermRow['status'], string> = { ok: 'ok', person: 'person', warn: 'warn', empty: 'muted' };
-const STATUS: Record<TermRow['status'], string> = { ok: '확정', person: '확인 필요', warn: '주의', empty: '' };
 
 function matches(row: TermRow, filter: string) {
   if (filter === 'all') return true;

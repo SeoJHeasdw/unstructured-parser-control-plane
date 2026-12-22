@@ -14,7 +14,7 @@
 
 ## 0. 2026-12-04 추가: 레이아웃 모델 없는 조건(고객사 PC)에서 PaddleOCR-VL-1.8
 
-고객사 PC에는 PDF·레이아웃 모델을 설치할 수 없다(사용자 확인). 그래서 OCR 모델에 쪽 전체를 한 번 보내는 '쪽 방식'이 기본이다. 같은 KoOCR 60쪽에서 두 가지를 쟀다. 하나는 1.8(2026-12-03 공개)이고, 다른 하나는 모델 없이 그림의 빈 줄·빈 세로 띠로 쪽을 나눠 영역마다 부르는 '띠 나눔'(`scripts/ocr-bench/ocr_split.py`, 괘선이 많은 띠는 표 지시문)이다. llama.cpp, 슬롯당 문맥 16,384(처음 4,096으로 띄웠다가 8곳에서 답이 잘려 다시 쟀다). 세 측정을 한 Mac에서 동시에 돌려 쪽당 초는 비교하지 않는다.
+고객사 PC에는 PDF·레이아웃 모델을 설치할 수 없다(사용자 확인). 그래서 OCR 모델에 쪽 전체를 한 번 보내는 '쪽 방식'이 기본이다. 같은 KoOCR 60쪽에서 두 가지를 쟀다. 하나는 1.8(2026-12-03 공개)이고, 다른 하나는 모델 없이 그림의 빈 줄·빈 세로 띠로 쪽을 나눠 영역마다 부르는 '띠 나눔'(괘선이 많은 띠는 표 지시문. 콘솔에 넣지 않아 시험 코드는 지웠다)이다. llama.cpp, 슬롯당 문맥 16,384(처음 4,096으로 띄웠다가 8곳에서 답이 잘려 다시 쟀다). 세 측정을 한 Mac에서 동시에 돌려 쪽당 초는 비교하지 않는다.
 
 | 방식 | 글자 1−CER | 표 TEDS |
 |---|---|---|
@@ -29,7 +29,7 @@
 - **띠 나눔은 1.6의 표만 올리고 1.8에서는 글자를 떨어뜨렸다**(관보 0.627 → 0.388, 수능 0.427 → 0.347). 그래서 콘솔에는 넣지 않았다. 고객사 조건의 기본은 1.8 쪽 방식이다.
 - **Schift 공개 예측이 가장 높지만 그대로 믿기 어렵다.** KoOCR-Bench는 Schift가 만든 벤치마크이고, 우리가 직접 돌린 값이 아니다(CUDA 필요). 쪽 방식 모델이라 레이아웃 모델 없는 조건과 잘 맞는다. 하나만 요청할 수 있다면 1.8과 함께 비교 후보로 둔다.
 
-다시 재는 법: `llama-server -hf PaddlePaddle/PaddleOCR-VL-1.8-GGUF --port 8092 --temp 0 -c 65536 -ngl 99 -np 4` 뒤 `backend/.venv/bin/python scripts/ocr-bench/band_ocr.py bench-data/koocr paddle18-page http://127.0.0.1:8092/v1 PaddlePaddle/PaddleOCR-VL-1.8-GGUF page`(띠 나눔은 `band`), 채점은 아래 §3과 같다.
+다시 재는 법: `llama-server -hf PaddlePaddle/PaddleOCR-VL-1.8-GGUF --port 8092 --temp 0 -c 65536 -ngl 99 -np 4` 뒤 `backend/.venv/bin/python scripts/ocr-bench/ocr_bench.py run bench-data/koocr paddle18-page http://127.0.0.1:8092/v1 PaddlePaddle/PaddleOCR-VL-1.8-GGUF "OCR:"`, 채점은 아래 §3과 같다.
 
 ## 1. KoOCR-Bench 표본 60쪽
 

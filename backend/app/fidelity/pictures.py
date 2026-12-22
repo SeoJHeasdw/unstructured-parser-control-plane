@@ -77,7 +77,7 @@ class PictureOcr:
             return key
         try:
             frames = [frame for _, frame in iter_frames(BytesIO(data))]
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self.cache[key] = _done(([], str(exc) if isinstance(exc, ParserError) else "그림 OCR 처리 실패", False, ""))
             self.descriptions[key] = _done("")
             return key

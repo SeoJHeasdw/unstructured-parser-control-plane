@@ -39,8 +39,7 @@ class PageLayers:
     height: float = 0.0
     rotation: int = 0
     chars: int = 0               # 글자 객체의 글자 수(공백 제외)
-    invisible: int = 0           # 그중 렌더 모드 3
-    invisible_over_image: int = 0
+    invisible_over_image: int = 0  # 그중 렌더 모드 3이고 그림 위에 있는 것
     images: int = 0
     regions: list[HiddenRegion] = field(default_factory=list)
     covered: list[tuple[float, float, float, float]] = field(default_factory=list)  # 뒤에 그린 불투명 도형·그림이 덮은 글자 상자
@@ -127,7 +126,7 @@ def observe(page, textpage) -> PageLayers:
         for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT], max_depth=4, textpage=textpage):
             try:
                 text = obj.extract()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 continue
             count = sum(1 for ch in text if not ch.isspace())
             if not count:
@@ -135,7 +134,6 @@ def observe(page, textpage) -> PageLayers:
             layers.chars += count
             if raw.FPDFTextObj_GetTextRenderMode(obj.raw) != raw.FPDF_TEXTRENDERMODE_INVISIBLE:
                 continue
-            layers.invisible += count
             box = tuple(obj.get_bounds())
             best, share = None, 0.0
             for index, image in enumerate(images):
@@ -150,7 +148,7 @@ def observe(page, textpage) -> PageLayers:
             joined = " ".join(" ".join(texts).split())
             layers.regions.append(HiddenRegion(bbox=images[index], text=joined, numbers=_NUMBER.findall(joined),
                                                chars=sum(1 for ch in joined if not ch.isspace())))
-    except Exception:  # noqa: BLE001
+    except Exception:
         layers.measured = False
     return layers
 

@@ -12,7 +12,6 @@ import pytest
 from app import parse_policy
 from app.adapters.base import ParserError
 from app.config import Settings
-from app.format_readers.doc_binary import LegacyError
 from app.legacy_office import modern_copy
 from app.parsing import ParseEngine
 from app.run_plan import source_dialect

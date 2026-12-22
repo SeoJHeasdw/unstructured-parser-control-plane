@@ -100,7 +100,7 @@ function PdfPageMarks({ src, page, find, load, onPages }: {
       if (!controller.signal.aborted) setState({ key, error: reason instanceof Error ? reason.message : '이 쪽에서 찾지 못했습니다.' });
     });
     return () => controller.abort();
-  }, [key, page]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, page]);
   const loaded = state?.key === key ? state : undefined;
   const hits = loaded?.data?.hits ?? [];
   const current = find.page === page && find.occurrence < hits.length ? find.occurrence : -1;
@@ -175,7 +175,6 @@ function targetKey(data: Worksheet, covered: Map<string, string>) {
 const adjustedWidths = new Map<string, number>();
 const widthKey = (scope: string, sheet: string, column: string) => `${scope}\u0000${sheet}\u0000${column}`;
 
-const VERTICAL: Record<string, string> = { top: 'top', middle: 'middle', bottom: 'bottom' };
 /** Excel 가로 맞춤 → CSS. 선택 영역의 가운데·균등 분할·채우기는 칸 글을 따로 그린다 */
 const CSS_ALIGN: Record<SheetAlign, 'center' | 'right' | 'justify' | 'left'> = { center: 'center', right: 'right', justify: 'justify', centerContinuous: 'center', distributed: 'center', fill: 'left' };
 /** 칸 안 글이 쓸 수 있는 폭: 열 폭 − 좌우 여백(3px씩) − 오른쪽 테두리 */

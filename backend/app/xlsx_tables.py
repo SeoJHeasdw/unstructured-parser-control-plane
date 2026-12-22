@@ -13,7 +13,7 @@ import zipfile
 from app.format_readers.ooxml import q, read_part, read_rels
 from app.xlsx_layout import range_ref
 from app.xlsx_table_styles import PRESETS
-from app.xlsx_view import _BORDER, _CELL_THEME, Palette, _tinted, dxf_look
+from app.xlsx_view import _BORDER, _CELL_THEME, Palette, _tinted
 
 Box = tuple[int, int, int, int]  # (위, 왼, 아래, 오른), 1부터
 

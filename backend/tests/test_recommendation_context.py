@@ -68,7 +68,7 @@ def test_group_scope_across_all_calls_and_restored_draft(harness):
     with store.session() as db:
         foreign = db.execute("SELECT id FROM passages WHERE source=?", (ids[1],)).fetchone()[0]
     for call in (lambda: context.inspect_table(87), lambda: context.search_documents(87, []),
-                 lambda: context.read_passage(foreign), lambda: context.read_sheet(ids[1], "표", 1, 2)):
+                 lambda: context.read_passage(foreign)):
         with pytest.raises(HTTPException):
             call()
     assert "검사" not in str(context.list_folders())
@@ -163,7 +163,7 @@ def test_review_revalidates_revision_and_preserves_first_candidate(harness, monk
             jobs.checked_proposal(client.app.state.standards, 1, 1)
 
 
-def test_scoped_sheet_dictionary_and_search(harness, publish_standard):
+def test_scoped_search(harness, publish_standard):
     client, _, _ = harness
     publish_standard(client, "words", "단어\t약어\t동의어\n설비\tITEM\t장비")
     store = client.app.state.standards
@@ -177,12 +177,9 @@ def test_scoped_sheet_dictionary_and_search(harness, publish_standard):
     body = dict(revision=revision, lines=[1], documents=[sheet, *files], prompt="정비")
     job = client.post(url, json=draft(client, url, body)).json()["id"]
     ctx = Context(store, job, 1)
-    assert ctx.lookup_dictionary("words", "ITEM")["items"][0][0] == "설비"
     hits = ctx.search_documents(1, [])
     assert {h["source"] for h in hits} == set(files + [sheet])
     assert hits[0]["reason"] == "컬럼" and hits[1]["reason"] == "컬럼"
-    name = next(h["location"].split(" · ")[0] for h in hits if h["source"] == sheet)
-    assert ctx.read_sheet(sheet, name, 7, 1)[0]["unit"] == "passage"
     left = ctx.remaining
     assert ctx.search_documents(1, []) == hits and ctx.remaining == left
     ctx.remaining = 1
@@ -206,7 +203,6 @@ def test_changed_file_during_plan_only_stales_its_group(harness, monkeypatch):
     command(client, path)
     assert until(client, path, "partial")["counts"] == {"stale": 1, "completed": 1}
     assert len(gateway.sent) == 5
-    assert len(Context(store, 1, 2).compare_candidates(87)) == 2
 
 
 def test_selection_rejects_cross_group_citation(harness, monkeypatch):

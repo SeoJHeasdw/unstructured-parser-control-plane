@@ -32,7 +32,7 @@ export function QuestionChoices({ questions, onChange, samples, docs, maxRows }:
   const [focusTick, setFocusTick] = useState(0);
   const focusList = () => setFocusTick(n => n + 1);
   useEffect(() => { if (focusTick) side.current?.querySelector<HTMLElement>('[role="listbox"]')?.focus(); }, [focusTick]);
-  useEffect(() => { if (!dirty) setRows(toRows(questions)); }, [questions]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!dirty) setRows(toRows(questions)); }, [questions]);
 
   const shown = filter === 'all' ? rows : rows.filter(r => r.q.kind === filter);
   const current = shown.find(r => r.key === sel) ?? shown[0] ?? null;

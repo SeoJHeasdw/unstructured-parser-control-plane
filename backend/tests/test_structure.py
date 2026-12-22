@@ -1,4 +1,3 @@
-import time
 
 from fastapi.testclient import TestClient
 
@@ -112,15 +111,12 @@ def test_limits_stop_deep_nesting_but_still_list_children():
     assert any("truncated" in node["flags"] for node, _ in walk(root))
 
 
-def test_structure_api_is_explicit_and_summarized(tmp_path):
+def test_structure_api_is_explicit(tmp_path):
     with TestClient(create_app(Settings(runtime_dir=tmp_path))) as client:
         doc = client.post("/api/live/documents", **raw("묶음.zip", zip_bytes({"a.txt": "DEV-2026-001".encode(), "b.txt": b"plain"}))).json()
         assert client.get(f"/api/live/documents/{doc['id']}/structure").status_code == 409
-        assert client.get("/api/live/structure-summary").json()["inspected"] == 0
         result = client.post(f"/api/live/documents/{doc['id']}/structure").json()
         assert result["summary"]["derived"] == 2 and result["root"]["name"] == "묶음.zip"
         assert client.get(f"/api/live/documents/{doc['id']}/structure").json()["summary"] == result["summary"]
-        summary = client.get("/api/live/structure-summary").json()
-        assert summary["inspected"] == 1 and summary["expansion"] == 3.0 and summary["by_link_kind"] == {"doc-number": 1}
         assert client.get(f"/api/live/documents/{doc['id']}").json()["status"] == "uploaded"
         assert client.post(f"/api/live/documents/{doc['id']}/structure", headers={"Origin": "https://evil.example"}).status_code == 403

@@ -89,7 +89,7 @@ export function TextFind({ lines, query, onQuery, onClose, inputRef, fromLine, p
   useLayoutEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   // 입력이 멈추면 찾는다(Enter는 바로).
   useEffect(() => {
@@ -150,7 +150,7 @@ export function TextFind({ lines, query, onQuery, onClose, inputRef, fromLine, p
     if (!searchable || !result.lines.length) { setResultIndex(-1); resultAt.current = -1; return; }
     const first = result.lines.findIndex(line => line >= fromLine);
     toResult(first >= 0 ? first : 0, false, false);
-  }, [queryKey, lines]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [queryKey, lines]);
 
   useEffect(() => {
     if (!findSource || !searchable) { setSource(undefined); return; }
@@ -170,7 +170,7 @@ export function TextFind({ lines, query, onQuery, onClose, inputRef, fromLine, p
       if (!controller.signal.aborted) setSource({ key, error: reason instanceof Error ? reason.message : '원본에서 찾지 못했습니다.' });
     });
     return () => controller.abort();
-  }, [findSource, queryKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [findSource, queryKey]);
 
   // 화면에 그린 원본(DOCX·PPTX·시트·텍스트)에서 찾은 자리를 칠하고, 고른 자리로 원본 칸을 옮긴다. 원본이 늦게 그려져도 따라간다.
   useEffect(() => {

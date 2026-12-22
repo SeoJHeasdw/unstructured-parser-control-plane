@@ -49,8 +49,8 @@ export function RunSummary({ before, after, original }: Props) {
   const [gold, setGold] = useState<{ name: string; data: Gold } | null>(null);
   const [goldError, setGoldError] = useState('');
   const file = useRef<HTMLInputElement>(null);
-  const a = useMemo(() => before ? measure(before.text, before.locations) : null, [before?.text, before?.locations]); // eslint-disable-line react-hooks/exhaustive-deps
-  const b = useMemo(() => after ? measure(after.text, after.locations) : null, [after?.text, after?.locations]); // eslint-disable-line react-hooks/exhaustive-deps
+  const a = useMemo(() => before ? measure(before.text, before.locations) : null, [before?.text, before?.locations]);
+  const b = useMemo(() => after ? measure(after.text, after.locations) : null, [after?.text, after?.locations]);
   if (!before || !after || !a || !b) return null;
   const rows = rowsOf(a, b, before, after);
   const lostNumbers = lost(a.numbers, b.numbers), newNumbers = gained(a.numbers, b.numbers);

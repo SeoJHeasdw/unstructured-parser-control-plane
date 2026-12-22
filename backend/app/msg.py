@@ -231,7 +231,3 @@ class MsgReader:
             elif not attachment.mime or attachment.mime == "application/octet-stream":
                 attachment.mime = "application/x-ole-object"
         return attachment
-
-
-def read_msg(data: bytes) -> MsgMessage:
-    return MsgReader(data).message()

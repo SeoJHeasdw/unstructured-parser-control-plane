@@ -49,6 +49,6 @@
 
 문서 검증에 쓰는 Python 패키지는 python-docx, openpyxl, python-pptx, Pillow, lxml, pypdfium2이다.
 
-    python verify_corpus.py .
+    (저장소 루트에서) backend/.venv/bin/python samples/fixture_builder/verify_corpus.py samples/generated
 
 암호 PDF 열기 암호는 fabrikam-test이다.

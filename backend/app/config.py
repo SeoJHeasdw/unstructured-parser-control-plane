@@ -56,7 +56,6 @@ class Settings:
     image_description: bool = False
 
     ocr_enabled: bool = True
-    ocr_model_dir: Path | None = None
     # 데이터 표준의 기준 폴더(업무자료·사전·결과). 비우면 데이터 폴더의 standards/files.
     standards_files: Path | None = None
 
@@ -77,7 +76,6 @@ class Settings:
         workers = (os.environ.get("DOCOPS_PARSE_WORKERS"), bool(artifact_path) and not missing_files(artifact_path))
         return cls(runtime_dir=runtime, docling_artifacts=artifact_path, models=load_connections(), static_dir=static if (static / "index.html").is_file() else None,
                    ocr_enabled=os.getenv("DOCOPS_OCR", "1").strip().lower() not in {"0", "false", "no", "off"},
-                   ocr_model_dir=Path(os.environ["DOCOPS_OCR_MODELS"]).expanduser() if os.getenv("DOCOPS_OCR_MODELS") else None,
                    drm_signatures=parse_signatures(os.environ.get("DOCOPS_DRM_SIGNATURES")), ooxml_prepare=prepare,
                    qc_reverify=os.environ.get("DOCOPS_QC_REVERIFY", "1").strip().lower() not in ("0", "false", "no", "off"),
                    chunk_index=os.environ.get("DOCOPS_CHUNK_INDEX", "1").strip().lower() not in ("0", "false", "no", "off"),

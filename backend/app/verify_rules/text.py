@@ -152,7 +152,6 @@ class TextRule:
         cursor, anchor = 0, None
         flagged: dict[int, dict] = {}   # 원본 줄 번호(lines 안의 순서) → 의심 지점
         best_for: dict[int, int | None] = {}
-        line_spots = 0
         needed: dict[str, int] = {}
         reported: Counter = Counter()
         pending: list[int] = []
@@ -201,7 +200,6 @@ class TextRule:
                 best_for[position] = anchor
                 out.findings.append(entry)
                 flagged[position] = entry
-                line_spots += 1
                 continue
             if len(c) >= 4 and c in self.view.supplement_text:
                 matched += len(c)
@@ -226,7 +224,6 @@ class TextRule:
                 if result["spot"]["line"]:
                     self._result_spots.add(("number", result["spot"]["line"]))
                     self._line_spot.setdefault(result["spot"]["line"], result["spot"])
-                line_spots += 1
         stats["source_chars"], stats["matched_chars"] = total, matched
         stats["coverage"] = round(matched / total, 4) if total else None
         if unit.kind == "hidden" and total and self._hidden_share(lines, verbatim) < 0.5:

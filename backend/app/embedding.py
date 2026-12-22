@@ -144,7 +144,7 @@ def embed_batch(conn: ModelConnection, inputs: list[str]) -> EmbedResponse:
     except error.HTTPError as exc:
         try:
             detail = exc.read(4000).decode("utf-8", "replace")
-        except Exception:  # noqa: BLE001
+        except Exception:
             detail = ""
         over = exc.code in (400, 413, 422, 500) and bool(_LIMIT_HINT.search(detail))
         raise EmbedError(_scrub(conn, f"HTTP {exc.code} {detail}"), exc.code, over_limit=over, fatal=exc.code in (401, 403, 404, 405)) from None

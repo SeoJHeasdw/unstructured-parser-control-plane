@@ -74,7 +74,7 @@ def test_invalid_csv_and_empty_file_have_specific_errors(tmp_path):
 
 
 def test_picture_model_absent_and_extension_mismatch(tmp_path):
-    with TestClient(create_app(Settings(tmp_path, ocr_model_dir=tmp_path/"unconfigured"))) as client:
+    with TestClient(create_app(Settings(tmp_path))) as client:
         assert process(client, "image.png", files.png(), "failed")["error_code"] == "parser_unavailable"
         assert process(client, "bad.jpg", b"plain text", "failed")["error_code"] == "format_mismatch"
 

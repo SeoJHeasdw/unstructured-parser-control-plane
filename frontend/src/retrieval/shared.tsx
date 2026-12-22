@@ -1,7 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FocusEvent, MouseEvent, ReactNode } from 'react';
-import { X } from 'lucide-react';
-import { createPortal } from 'react-dom';
+import { useEffect, useState } from 'react';
 import type { ChunkKind, ImagePolicy, Preset, StrategyKind, StrategyParams, TablePolicy } from '../api/retrieval';
 
 /* ---------- 브라우저 저장(뷰어별 편의 설정). 저장이 막힌 환경에서도 화면은 그대로 동작한다. ---------- */
@@ -133,7 +130,6 @@ export const TOKEN_NOTE = '추정 토큰: 한글 1음절 1토큰, 영문 약 4�
 
 const nf = new Intl.NumberFormat('ko-KR');
 export const fmtInt = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) ? '—' : nf.format(Math.round(value));
-export const fmtPct = (value: number | null | undefined, digits = 1) => value === null || value === undefined || !Number.isFinite(value) ? '—' : `${(value * 100).toFixed(digits)}%`;
 export const fmtScore = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) ? '—' : value.toFixed(3);
 export function fmtBytes(bytes: number | null | undefined) {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return '—';
@@ -142,67 +138,5 @@ export function fmtBytes(bytes: number | null | undefined) {
   while (value >= 1024 && i < units.length - 1) { value /= 1024; i++; }
   return `${value >= 100 || i === 0 ? Math.round(value) : value.toFixed(1)} ${units[i]}`;
 }
-export function fmtDuration(seconds: number | null | undefined) {
-  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '—';
-  if (seconds < 60) return `${Math.max(1, Math.round(seconds))}초`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)}분`;
-  if (seconds < 86400 * 2) return `${(seconds / 3600).toFixed(1)}시간`;
-  return `${(seconds / 86400).toFixed(1)}일`;
-}
 export const errorText = (error: unknown) => error instanceof Error ? error.message : '요청을 처리하지 못했습니다.';
 
-/* ---------- 말풍선: 마우스를 올리거나 키보드로 초점을 옮기면 같은 내용이 뜬다. ---------- */
-type TipState = { content: ReactNode; x: number; y: number; below: boolean } | null;
-export function useTip() {
-  const [tip, setTip] = useState<TipState>(null);
-  useEffect(() => {
-    if (!tip) return;
-    const hide = () => setTip(null);
-    window.addEventListener('scroll', hide, true);
-    window.addEventListener('resize', hide);
-    return () => { window.removeEventListener('scroll', hide, true); window.removeEventListener('resize', hide); };
-  }, [tip]);
-  const bind = useCallback((content: ReactNode | (() => ReactNode), onEnter?: () => void, onLeave?: () => void) => {
-    const show = (event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>) => {
-      const rect = event.currentTarget.getBoundingClientRect();
-      /* 키가 큰 대상(긴 청크)은 마우스 높이에 띄워 화면 밖으로 나가지 않게 한다. */
-      const pointer = 'clientY' in event && rect.height > 120 ? event.clientY : null;
-      const top = pointer ?? rect.top, bottom = pointer ?? rect.bottom;
-      const below = top < 150;
-      setTip({ content: typeof content === 'function' ? content() : content, x: rect.left + rect.width / 2, y: below ? bottom + 8 : top - 8, below });
-      onEnter?.();
-    };
-    const hide = () => { setTip(null); onLeave?.(); };
-    return { onMouseEnter: show, onMouseLeave: hide, onFocus: show, onBlur: hide };
-  }, []);
-  const width = typeof window === 'undefined' ? 1200 : window.innerWidth;
-  const inset = Math.min(width / 2, 172);
-  const node = tip ? createPortal(<div className={`rb-tip${tip.below ? ' is-below' : ''}`} role="tooltip" style={{ left: Math.min(width - inset, Math.max(inset, tip.x)), top: tip.y }}>{tip.content}</div>, document.body) : null;
-  return { node, bind, hide: () => setTip(null) };
-}
-
-/* ---------- 고정 상세 패널: X 또는 Esc로 닫고, 닫으면 원래 초점으로 돌아간다. ---------- */
-export function SidePanel({ label, title, subtitle, onClose, actions, children }: { label: string; title: ReactNode; subtitle?: ReactNode; onClose: () => void; actions?: ReactNode; children: ReactNode }) {
-  const ref = useRef<HTMLElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); close.current(); } };
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('keydown', onKey); if (previous && document.contains(previous)) previous.focus(); };
-  }, []);
-  return <aside className="rb-panel" role="dialog" aria-label={label} tabIndex={-1} ref={ref}>
-    <header className="rb-panel-head"><div><strong>{title}</strong>{subtitle && <span>{subtitle}</span>}</div>{actions}<button type="button" className="rb-icon" onClick={onClose} aria-label="상세 닫기" data-tip="닫기" data-tip-key="Esc"><X size={16} /></button></header>
-    <div className="rb-panel-body">{children}</div>
-  </aside>;
-}
-
-/** 단위가 바뀌어도 자연스러운 눈금 간격(1·2·5 × 10ⁿ). */
-export function niceStep(raw: number) {
-  if (raw <= 1) return 1;
-  const power = 10 ** Math.floor(Math.log10(raw));
-  const unit = raw / power;
-  return (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * power;
-}

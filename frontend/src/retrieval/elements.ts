@@ -15,9 +15,6 @@ export const ELEMENT_META: Record<ElementKind, { label: string; color: string; s
   furniture: { label: '반복 머리말·꼬리말', color: '#b3b9c5', soft: '#f3f4f6' },
 };
 
-/** 화면에 나오는 순서. 본문 계열 다음에 표·그림·캡션. */
-export const ELEMENT_ORDER: ElementKind[] = ['heading', 'text', 'list', 'table', 'image', 'caption', 'code', 'furniture'];
-
 /** good: 의도대로 보존 / bad: 정보 손실·잘림 / neutral: 판단 대상 아님 */
 export const OUTCOME_META: Record<ElementOutcome, { label: string; tone: 'good' | 'bad' | 'neutral' }> = {
   whole: { label: '온전', tone: 'good' },

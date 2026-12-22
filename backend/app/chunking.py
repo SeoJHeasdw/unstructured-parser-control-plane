@@ -13,7 +13,6 @@ import unicodedata
 
 UNITS = ("chars", "tokens")
 STRATEGY_KINDS = ("fixed", "recursive", "markdown", "sentence", "element", "parent_child", "page", "semantic", "context", "hybrid")
-ELEMENT_STRATEGIES = ("element", "parent_child", "page")
 STRATEGY_LABELS = {"fixed": "고정 길이", "recursive": "재귀 분할", "markdown": "문서 구조(마크다운)", "sentence": "문장 묶음",
                    "element": "요소 단위(표·그림 구분)", "parent_child": "부모·자식(작게 찾고 넓게 읽기)", "page": "페이지 단위",
                    "semantic": "의미 기반(임베딩 경계)", "context": "문맥 기반(LLM)", "hybrid": "문맥 + 의미(LLM → 임베딩)"}
@@ -196,7 +195,6 @@ def build_sections(blocks: list[Block]) -> list[Section]:
     return sections
 
 
-ELEMENT_KINDS = ("heading", "text", "list", "table", "image", "caption", "code", "furniture")
 _PAGE_MARK = re.compile(r"^[ \t]*<!--[ \t]*page[ \t]*(?:(\d{1,5})|break)[ \t]*-->[ \t]*$", re.I)
 _IMAGE_LINE = re.compile(r"^[ \t]*(?:<!--[ \t]*image[ \t]*-->|!\[([^\]\n]*)\]\([^)\n]*\))[ \t]*$", re.I)
 _LIST_ITEM = re.compile(r"^[ \t]{0,6}(?:[-*+]|\d{1,3}[.)])[ \t]+\S")
@@ -1664,10 +1662,6 @@ def _build(src: Source, pieces: list[_Piece], limit_tokens: int | None = None) -
     return chunks, roles_by_chunk
 
 
-def build_chunks(src: Source, pieces: list[_Piece], limit_tokens: int | None = None) -> list[dict]:
-    return _build(src, pieces, limit_tokens)[0]
-
-
 def _dist(values: list[int]) -> dict:
     if not values:
         return {"min": 0, "median": 0, "p95": 0, "max": 0, "mean": 0}
@@ -1744,10 +1738,6 @@ def run_strategy(src: Source, spec: dict, limit_tokens: int | None = None, embed
     if semantic is not None:
         result["semantic"] = semantic
     return result
-
-
-def chunk_text(text: str, spec: dict, limit_tokens: int | None = None) -> list[dict]:
-    return run_strategy(Source(text), spec, limit_tokens)["chunks"]
 
 
 def describe_source(src: Source) -> dict:

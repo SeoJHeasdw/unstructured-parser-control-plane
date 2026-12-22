@@ -359,6 +359,6 @@ def list_models(conn: ModelConnection) -> dict:
         payload = json.loads(text)
         items = payload if isinstance(payload, list) else payload["data"]
         ids = sorted({str(item.get("id")) for item in items if isinstance(item, dict) and item.get("id")})
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return _failure(conn, exc, started)
     return {"ok": True, "status": status, "latency_ms": round((time.monotonic() - started) * 1000), "models": ids[:200]}

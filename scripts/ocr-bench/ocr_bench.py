@@ -71,7 +71,7 @@ def run(bench: Path, engine: str, base_url: str, model: str, prompt: str) -> Non
                     text = ocr(base_url, model, prompt, bench / rows[page_id]["image"])
                     error = ""
                     break
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     error = f"{type(exc).__name__}: {exc}"
             seconds = round(time.perf_counter() - started, 1)
             handle.write(json.dumps({"id": page_id, "text": text, "sec": seconds, "error": error}, ensure_ascii=False) + "\n")

@@ -1,6 +1,5 @@
 """허용 폴더에서 가져오기: 브라우저가 파일을 보내지 않고 서버가 허용 폴더에서 직접 읽어 저장한다."""
 import os
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient

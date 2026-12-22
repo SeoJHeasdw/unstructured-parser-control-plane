@@ -53,7 +53,6 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
     }, query ? 150 : 0);
     return () => {live = false; window.clearTimeout(timer);};
     // 선택지는 열고 검색어를 바꿀 때만 읽는다.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [column, query]);
   useEffect(() => {
     const away = (event:Event) => {
@@ -70,7 +69,6 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
       window.removeEventListener('resize', close);
     };
     // 바깥을 누르거나 표를 움직이면 닫는다.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const lower = query.trim().toLowerCase();

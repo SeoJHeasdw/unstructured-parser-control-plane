@@ -166,7 +166,7 @@ def display(value, number_format: str | None, *, number_id: int | None = None, e
     if shown is None or "dbnum" in (number_format or "").lower():
         try:
             shown = plain(render(value, number_format, epoch_1904=epoch_1904)) or shown
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return shown
 

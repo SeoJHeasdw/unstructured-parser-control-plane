@@ -1,4 +1,4 @@
-.pr-workspace { --lw-muted:var(--ink-3); --lw-source:var(--evidence-ink); display:grid; grid-template-columns:218px minmax(0,1fr); gap:18px; align-items:start; }
+.pr-workspace { --lw-muted:var(--ink-3); display:grid; grid-template-columns:218px minmax(0,1fr); gap:18px; align-items:start; }
 .pr-detail { display:grid; min-width:0; gap:16px; }
 .pr-index,.pr-diagram,.pr-docs { min-width:0; border:1px solid var(--rule); border-radius:var(--r-3); background:var(--surface); overflow:clip; }
 .pr-index header,.pr-docs header { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px 18px; border-bottom:1px solid var(--rule); }

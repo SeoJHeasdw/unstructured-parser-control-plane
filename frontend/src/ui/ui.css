@@ -279,11 +279,11 @@
 :where(.button-secondary, .button-primary, .button-quiet, .text-button, .lw-btn, .lw-back, .lw-reset, .ee-btn, .cb-btn, .workspace-back, .vdb-refresh, .ui-seg button, .ui-tab) {
   transition: background-color var(--dur-1) ease, border-color var(--dur-1) ease, color var(--dur-1) ease, box-shadow var(--dur-2) ease, scale var(--dur-1) var(--ease-out);
 }
-:where(.plain-icon, .lw-icon-btn, .pr-reload, .rb-icon, .ui-dialog-close) {
+:where(.plain-icon, .lw-icon-btn, .pr-reload, .ui-dialog-close) {
   transition: background-color var(--dur-1) ease, color var(--dur-1) ease, scale var(--dur-1) var(--ease-out);
 }
 :where(.button-secondary, .button-primary, .button-quiet, .lw-btn, .ee-btn, .cb-btn, .vdb-refresh):active:not(:disabled) { scale: .98; }
-:where(.plain-icon, .lw-icon-btn, .pr-reload, .rb-icon, .ui-dialog-close):active:not(:disabled) { scale: .92; }
+:where(.plain-icon, .lw-icon-btn, .pr-reload, .ui-dialog-close):active:not(:disabled) { scale: .92; }
 .ui-spin { animation: ui-spin 1s linear infinite; }
 @keyframes ui-spin { to { transform: rotate(360deg); } }
 /* Windows '애니메이션 효과' 끔·원격 데스크톱도 브라우저에는 모션 감소로 보인다: 진행 중 회전(.ui-spin)만 느리게 남긴다. */

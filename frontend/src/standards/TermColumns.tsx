@@ -3,8 +3,6 @@ import { BookOpen } from 'lucide-react';
 import ColumnFilter from './ColumnFilter';
 import type { FilterSource } from './columnFilters';
 import { states } from './designs';
-import { sourcePathText } from './api';
-import type { Origin } from './api';
 import type { Similar } from './register';
 import './designs.css';
 
@@ -40,14 +38,6 @@ export function MappingOrigin({column, system, table, more=0, disabled, expanded
     <BookOpen size={14}/><span><b>{column || '미연결'}</b><small>{path || '테이블 미지정'}</small></span>
     {more > 0 && <strong>+{more.toLocaleString()}</strong>}
   </button>;
-}
-
-export function OriginCell({sources, korean}: {sources: Origin[]; korean?: string}) {
-  return <div className="term-origin">
-    {sources.slice(0, 2).map(row => <code key={sourcePathText(row)}>{sourcePathText(row)}</code>)}
-    {sources.length > 2 && <small>외 {(sources.length - 2).toLocaleString()}개</small>}
-    {korean && <small>기존 한글명 · {korean}</small>}
-  </div>;
 }
 
 export function CompareCell({items}: {items?: Similar[]}) {

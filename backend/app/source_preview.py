@@ -384,7 +384,7 @@ class _Values:
                 for r, cells in enumerate(ws.iter_rows(min_row=top, max_row=top + self.BLOCK - 1, min_col=1, max_col=max(cols, col)), start=top):
                     for c, item in enumerate(cells, start=1):
                         self.cache.setdefault((sheet, r, c), _raw(item, self.epoch_1904))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         return self.cache.get(key, BLANK)
 
@@ -510,16 +510,16 @@ class _Look:
         from app.xlsx_view import read_dxfs
         try:
             self.dxfs = read_dxfs(self._archive, self.palette)
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.dxfs = []
         try:
             self.areas, buttons = read_styled_areas(self._archive, self._part, self.palette, self.dxfs)
             self.buttons = buttons | sheet_filter_buttons(self.scan.auto_filter)
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.areas, self.buttons = {}, set()
         try:
             self.rules = read_rules(self.scan.conditional, self.scan.ext, self.dxfs, self.palette)
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.rules = []
 
     def style(self, item) -> dict:
@@ -528,7 +528,7 @@ class _Look:
         from app.xlsx_view import cell_style
         try:
             return cell_style(item, self.palette, self.font)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return {}
 
     def extents(self, window) -> list[tuple[int, int]]:
@@ -539,7 +539,7 @@ class _Look:
                 if place(item, window, self.layout) is not None:
                     bottom, right = extent(item, self.layout)
                     found.append((min(bottom, window[2]), min(right, window[3])))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 continue
         found += [(r, c) for r, c in self.notes if window[0] <= r <= window[2] and window[1] <= c <= window[3]]
         return found
@@ -550,7 +550,7 @@ class _Look:
         for item in self._drawings:
             try:
                 found = place(item, window, self.layout)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 found = None
             if found is not None:
                 out.append(found)
@@ -562,7 +562,7 @@ class _Look:
         from app.xlsx_view import rich_cells
         try:
             return rich_cells(self._archive, self._part, window, self.palette)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return {}
 
     def close(self) -> None:
@@ -586,7 +586,7 @@ def _formulas(path: Path, title: str, first_row: int, last_row: int, first_col: 
                 if isinstance(value, str) and value.startswith("=") and len(value) > 1:
                     found.append((r, c, value[:500]))
         return found
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     finally:
         book.close()

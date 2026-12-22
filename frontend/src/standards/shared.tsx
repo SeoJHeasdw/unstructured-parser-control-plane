@@ -179,7 +179,7 @@ export function PasteBox({ label, hint, example, value, onChange, placeholder, s
     }
   }
   const load = (chosen: File | undefined) => { if (chosen) read(() => readSheetFile(chosen,setProgress)); };
-  useEffect(() => { if (incoming && !disabled) load(incoming.file); }, [incoming]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (incoming && !disabled) load(incoming.file); }, [incoming]);
 
   const dropProps = {
     onDragOver: (event: ReactDragEvent) => {

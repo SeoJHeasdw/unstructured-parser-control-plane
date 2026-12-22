@@ -129,11 +129,6 @@ def document_changes(request: Request):
     return {"documents": request.app.state.documents.repo.stamp()}
 
 
-@summary_router.get("/structure-summary")
-def structure_summary(request: Request):
-    return request.app.state.documents.structure_summary()
-
-
 _STATUSES = ("all", "attention", "uploaded", "processing", "completed", "failed", "unsupported", "no_text")
 
 

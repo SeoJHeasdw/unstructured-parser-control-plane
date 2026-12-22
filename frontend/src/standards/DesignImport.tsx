@@ -52,7 +52,6 @@ export default function DesignImport({design,mode='add',sources,domains,done,can
         .then(result=>{if(mine===ticket.current){setCount(result);setError('');}},e=>{if(mine===ticket.current)setError((e as Error).message);});
     },300);
     return ()=>{ticket.current++;window.clearTimeout(timer);};
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   },[design,removing,text,choice,samples,system,table,area]);
   async function start() {
     setBusy(true);setError('');

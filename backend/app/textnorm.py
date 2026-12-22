@@ -198,15 +198,6 @@ def map_drawing_run(latin: str | None, sym: str | None, text: str) -> tuple[str,
     return map_symbol_font_text(sym, text, private_only=True)
 
 
-def private_use(text: str) -> dict[str, int]:
-    """글꼴 정보 없이 남은 사설 영역 글자(화면에 네모로 보일 수 있다)."""
-    counts: dict[str, int] = {}
-    for ch in text:
-        if 0xE000 <= ord(ch) <= 0xF8FF:
-            counts[ch] = counts.get(ch, 0) + 1
-    return counts
-
-
 # ---------------------------------------------------------------- 같은 뜻 다른 모양(파싱 설정 symbol_forms)
 
 # 화면에 보이지 않는 서식 글자: 폭 없는 공백·낱말 잇기·BOM·숨은 붙임표·방향 표시, 이모지 모양 선택자.

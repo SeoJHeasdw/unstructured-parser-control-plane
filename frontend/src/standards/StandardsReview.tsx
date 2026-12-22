@@ -88,7 +88,6 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const filters = useMemo<FilterSource>(() => ({
     rules, change: next => {setRules(next); setPage(0);},
     choices: (column, valueQuery) => getChangeChoices(listParams(0), column, valueQuery),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [rules, history, query, action, kind, id, columnFilter]);
   useEffect(() => {
     let live = true;

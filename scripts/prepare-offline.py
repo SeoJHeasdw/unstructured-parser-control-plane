@@ -112,7 +112,7 @@ def source_files():
         "backend/main.py", "backend/launch_local.py", "backend/check_local.py", "backend/docops.py", "backend/README.md", "frontend/index.html", "frontend/standards.html",
         "frontend/package.json", "frontend/package-lock.json", "frontend/tsconfig.json",
         "frontend/vite.config.ts", "scripts/console.py", "scripts/source-files.txt", "scripts/prepare-offline.py",
-        "scripts/prepare-offline.sh", "samples/GPT_SAMPLE_GENERATION_PROMPT.md", "samples/agent-check/AI 연결 점검.md",
+        "scripts/prepare-offline.sh", "samples/agent-check/AI 연결 점검.md",
     )
     yield from (ROOT / name for name in fixed)
     yield from sorted(BACKEND.glob("requirements*.txt"))
@@ -125,10 +125,7 @@ def source_files():
     yield from tree_files(ROOT / "mock-data", {".json"})
     # 데이터 표준 기준 폴더의 합성 표본(.gitignore가 허용한 것만). 그 폴더에 올린 자료·결과는 넣지 않는다.
     yield from (ROOT / "samples" / "standards" / name for name in STANDARD_SAMPLES)
-    for phase in (1, 2, 3):
-        sample = ROOT / "samples" / "generated" / f"corpus_phase{phase}.zip"
-        if sample.is_file():
-            yield sample
+    yield from tree_files(ROOT / "samples" / "generated")
 
 
 def build_archive(path, wheelhouses, models):

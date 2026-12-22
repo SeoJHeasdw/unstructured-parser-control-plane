@@ -54,7 +54,7 @@ def call(base_url: str, model: str, prompt: str, image: Image.Image) -> str:
         try:
             with NO_PROXY.open(req, timeout=300) as response:
                 return json.loads(response.read())["choices"][0]["message"].get("content") or ""
-        except Exception:  # noqa: BLE001
+        except Exception:
             if attempt == 2:
                 return ""
     return ""

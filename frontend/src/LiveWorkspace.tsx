@@ -11,7 +11,6 @@ import { QcStateBadge } from './compare/QcGate';
 import { QcFunnel, qcFilters } from './QcFunnel';
 import { QcSampler } from './QcSampler';
 import { workspaceHref, type WorkspaceRoute } from './navigation';
-import { WorkspaceLink } from './WorkspaceLink';
 import FolderImport from './FolderImport';
 import { PageHeader } from './ui';
 import './live.css';

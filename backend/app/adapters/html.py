@@ -163,7 +163,7 @@ def parse_html(path: Path, extension: str, settings: Settings, options: dict | N
         markdown = result.document.export_to_markdown(included_content_layers={ContentLayer.BODY, ContentLayer.FURNITURE}, **MARKDOWN_TEXT)
     except ParserError:
         raise
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise ParserError("Docling HTML 처리에 실패했습니다. 파일 상태를 확인해 주세요.") from exc
     visible = re.sub(r"<!--.*?-->|!\[[^\]]*\]\([^)]*\)", "", markdown, flags=re.S)
     if not visible.strip():

@@ -9,7 +9,7 @@ from typing import Callable
 
 from app.format_readers.ooxml import q
 from app.xlsx_charts import resolve
-from app.xlsx_view import EMU_PX, Palette, _color, _float, _int, _shape_line, _text
+from app.xlsx_view import Palette, _color, _float, _int, _shape_line, _text
 
 C = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
 MAX_POINTS = 4_000
@@ -66,7 +66,7 @@ def _points(source: ET.Element | None, read: Reader | None) -> tuple[list, str |
     for cell in cells[:MAX_POINTS]:
         try:
             out.append(read(sheet, cell))
-        except Exception:  # noqa: BLE001
+        except Exception:
             out.append(None)
     return out, None
 
@@ -255,10 +255,3 @@ def read_chart(root: ET.Element, palette: Palette, read: Reader | None = None) -
         "accents": ["#" + (palette.scheme(name) or "4472C4") for name in _ACCENTS],
         "modern": root.find(f"{C}chart/{C}title/{C}txPr") is not None or root.find(C + "txPr") is not None,
     }
-
-
-def chart_size(anchor_ext: tuple[float, float] | None) -> tuple[float, float]:
-    """차트 시트의 그림 크기(px). 없으면 Excel 기본(약 9.0 × 6.3인치)."""
-    if anchor_ext:
-        return round(anchor_ext[0] / EMU_PX, 1), round(anchor_ext[1] / EMU_PX, 1)
-    return 864.0, 605.0
