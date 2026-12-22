@@ -458,6 +458,8 @@ class DocumentService:
     def same_original(self, source: Path, candidates: list[dict], digest: str) -> dict | None:
         """candidates(이름·크기가 같은 기존 문서) 중 저장된 원본의 SHA-256까지 같은 것."""
         for doc in candidates:
+            if doc.get("source_sha256") and doc["source_sha256"] != digest:
+                continue
             try:
                 path = self._source_path(doc)
                 with path.open("rb") as handle:

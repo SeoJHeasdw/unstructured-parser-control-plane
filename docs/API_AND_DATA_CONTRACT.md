@@ -953,12 +953,12 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 - `ai/word` `{name, definition}`: 영문명·약어 후보 1~3개. 약어는 대문자·숫자(`WORD_ABBR`)만, `used`는 같은 약어를 쓰는 승인 단어(앞 5개)다.
 - `ai/review` `{ids, connection?, effort?}`에서 ids는 같은 대기 묶음 1~5개다. 등록 도우미와 같은 생성 연결(`primary`, `secondary`)과 추론 강도(`auto`, `template`, `low`, `medium`, `high`)를 요청에만 적용한다. 생략하면 기본 연결과 저장된 추론 설정을 쓴다. 선택한 연결이 없으면 409를 반환한다. 후보마다 승인 사전에서 이름·약어·이음동의어·글자 겹침으로 가까운 4개를 골라 함께 보낸다. `{reviews:[{id, note, attention, comparison}]}`. `comparison`은 그 4개 중 하나여야 한다. 후보 상태와 사전은 바꾸지 않는다. 승인 검토의 출력 한도는 4,096토큰이다. 추론만 오거나 출력 한도에 도달하면 같은 연결과 강도로 8,192토큰까지 한 번 재시도한다. 두 번째도 같은 문제면 해당 묶음만 422로 안내하고 다음 묶음을 계속한다. 최종 답변은 content의 문자열 또는 text·output_text 조각으로 읽는다. 추론 필드와 도구 호출은 의견으로 쓰지 않는다.
 
-## 16. 원천 장부 (2026-12-21)
+## 16. 원천 장부와 문서별 JSONL (2026-12-22)
 
-원천 시스템마다 사람이 내려받은 전체 덤프 폴더를 지난 장부와 **비교**하고, 장부에 **반영**한다. 반영할 때 문서함에 같은 원본이 없는 파일만 복사한다. 화면에서는 비교 결과를 본 뒤 사람이 반영하고, 작업 도구(OpenCode의 `parse`에 폴더)는 비교한 뒤 바로 반영하고 파싱한다. 방향은 [결정](DECISIONS.md) §2.9. `tests/test_source_ledger.py`·`tests/test_agent_tools.py::test_folder_parse_keeps_the_source_ledger`·`tests/test_unattended.py::test_the_console_server_runs_the_folder_ledger_for_the_agent`·`frontend/src/__tests__/source-ledger.test.tsx`가 고정한다.
+원천 시스템마다 사람이 내려받은 전체 덤프 폴더를 지난 장부와 **비교**하고, 장부에 **반영**한다. 반영할 때 원본 바이트의 SHA-256과 확장자(대문자)가 모두 같은 문서가 없을 때만 복사한다. 같은 내용이어도 경로별 장부 행은 유지한다. 화면에서는 비교 결과를 본 뒤 사람이 반영하고, 작업 도구(OpenCode의 `parse`에 폴더)는 비교한 뒤 바로 반영하고 파싱한다. 방향은 [결정](DECISIONS.md) §2.9. `tests/test_source_ledger.py`·`tests/test_agent_tools.py::test_folder_parse_keeps_the_source_ledger`·`tests/test_unattended.py::test_the_console_server_runs_the_folder_ledger_for_the_agent`·`frontend/src/__tests__/source-ledger.test.tsx`가 고정한다.
 
-- **원천:** 이름(1~60자, `/ \ : * ? " < > |` 제외, 원천끼리 겹치지 않음) + 허용 폴더(`DOCOPS_AGENT_ROOTS`) + 그 안의 상대 폴더. 이름은 검색 컬렉션과 내보낼 묶음을 가르는 값이다. 내보내기가 없는 지금은 언제든 바꾼다(작업 도구가 만든 원천은 폴더 이름이라 고칠 일이 생긴다). 폴더도 언제든 바꾼다(덤프를 새 폴더에 받았을 때). 비교할 때 그 폴더가 지금 허용 폴더 안에 없으면 400. 원천을 지우면 장부·비교 기록만 지우고 문서함의 문서는 남는다.
-- **문서 키:** 원천 폴더 기준 상대 경로를 NFC로 정규화하고 `/`로 이은 값(대소문자 그대로). 숨김·잠금 파일(`.`·`$`·`~$`, `Thumbs.db` 등)과 바로가기는 읽지 않는다. 정규화하면 같은 키가 되는 두 파일은 뒤의 것을 읽기 실패로 둔다.
+- **원천:** 이름(1~60자, `/ \ : * ? " < > |` 제외, 원천끼리 겹치지 않음) + 허용 폴더(`DOCOPS_AGENT_ROOTS`) + 그 안의 상대 폴더. 이름은 검색 컬렉션과 내보낼 묶음을 가르는 값이다. 로컬 JSONL은 원천 ID를 쓰므로 이름은 언제든 바꾼다(작업 도구가 만든 원천은 폴더 이름이라 고칠 일이 생긴다). 폴더도 언제든 바꾼다(덤프를 새 폴더에 받았을 때). 비교할 때 그 폴더가 지금 허용 폴더 안에 없으면 400. 원천을 지우면 장부·비교 기록만 지우고 문서함의 문서는 남는다.
+- **문서 키:** 원천 폴더 기준 상대 경로를 NFC로 정규화하고 `/`로 이은 값(대소문자 그대로). 숨김·잠금 파일(`.`·`$`·`~$`, `Thumbs.db` 등)과 바로가기는 읽지 않는다. 정규화하면 같은 키가 되는 파일들은 해당 키 한 건을 읽기 실패로 두고 기존 연결을 유지한다. 폴더 목록을 읽지 못하면 비교가 실패하며 삭제를 기록하지 않는다.
 - **판정(`app/source_ledger.py`, SQLite·웹 없이 돈다):**
 
 | 판정 | 뜻 | 반영할 때 장부 |
@@ -970,7 +970,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 | `missing` | 장부에 present인데 이번 폴더에 없음 | `record_missing`이 참일 때만 deleted. 거짓이면 그대로 두고 다음 비교에 다시 보인다 |
 | `unreadable` | 파일을 읽지 못함. 사라짐으로 보지 않는다 | 바꾸지 않음 |
 
-  `duplicate_of`는 이번 비교 안에서 해시가 같은 앞 키(판정과 별개). `counts.missing_alert`는 사라진 수가 지난 장부의 10%를 넘을 때 참이고, 화면은 이때 삭제 기록을 기본으로 끄며 작업 도구는 삭제로 기록하지 않는다(`MISSING_ALERT`).
+  `duplicate_of`는 이번 비교에서 SHA-256이 같은 경로 중 문서 키 순으로 첫 키다. 첫 행은 비우며 사본만 `counts.duplicates`로 센다. 확장자·처리 가능 여부는 이 수와 무관하다. 같은 해시의 이동 후보가 여럿이면 사라진 키와 새 키를 각각 키 순으로 한 번씩 짝짓는다. 이동은 추정이므로 권한·검수 승인 승계의 근거로 쓰지 않는다. `counts.missing_alert`는 사라진 수가 지난 장부의 10%를 넘을 때 참이고, 화면은 이때 삭제 기록을 기본으로 끄며 작업 도구는 삭제로 기록하지 않는다(`MISSING_ALERT`).
 
 | 요청 | 동작 |
 |---|---|
@@ -981,15 +981,37 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 | `PATCH /api/live/sources/{id}` `{name?, root?, folder?}` | 폴더를 바꿀 때는 `root`와 `folder`를 함께. 이름 중복은 400 |
 | `DELETE /api/live/sources/{id}` | 원천과 장부·비교 기록을 지운다(204). 그 원천의 작업이 돌고 있으면 409. 문서함의 문서는 그대로 |
 | `GET /api/live/sources/{id}/items?state=present\|deleted\|all&q=&offset=&limit=` | 장부 행(`first_scan_id`·`changed_scan_id`·`deleted_scan_id`·`moved_to`, 문서함 문서 `doc_seq`·`doc_status`) |
+| `GET /api/live/sources/{id}/document-set.jsonl?include_deleted=false` | 마지막 반영 장부의 경로별 메타와 유효한 성공 본문. UTF-8 JSON Lines 첨부, `application/x-ndjson`, `Cache-Control: no-store`. 미등록 404, 반영 이력 없음 409. 아래 §16.1 |
 | `POST /api/live/sources/{id}/scans` | 비교 시작(202, `state=scanning`, `progress`). 원천 작업은 서버에 하나씩이라 돌고 있으면 409. 비교는 문서함·장부를 바꾸지 않는다 |
-| `GET /api/live/sources/{id}/scans/{scan}` | 비교. `files`·`bytes`·`seconds`(해시 계산 포함)·`previous_present`·`counts`(판정별 수, `duplicates`, `needs`, `missing_alert`)·`options`(`record_missing`·`parse`·`via`: `screen`\|`agent`)·`outcome`·`error`. 돌고 있으면 `progress`(`phase`: listing·hashing·matching·importing·recording·queueing, 파일·바이트 진행) |
-| `GET /api/live/sources/{id}/scans/{scan}/items?verdict=&need=&q=&offset=&limit=` | 비교 행. `verdict`에 `duplicates`·`present`(있는 파일 네 판정), `need`에 `new`(문서함에 같은 원본 없음)·`unparsed`·`parsed`·`failed`·`processing`. 문서 상태는 지금 값 |
+| `GET /api/live/sources/{id}/scans/{scan}` | 비교. `files`·`bytes`·`seconds`(해시 계산 포함)·`previous_present`·`counts`(판정별 수, `duplicates`, `needs`, `parse_candidates`, `missing_alert`)·`options`(`record_missing`·`parse`·`via`: `screen`\|`agent`)·`outcome`·`error`. 돌고 있으면 `progress`(`phase`: listing·hashing·matching·importing·recording·queueing, 파일·바이트 진행) |
+| `GET /api/live/sources/{id}/scans/{scan}/items?verdict=&need=&q=&offset=&limit=` | 비교 행. `verdict`에 `duplicates`·`present`(있는 파일 네 판정), `need`에 `new`(가져올 경로)·`left_out`(장부에만 기록)·`unparsed`·`parsed`·`failed`·`processing`. `doc_id`는 반영 전에는 현재 후보, 반영 후에는 실제 연결한 문서만 가리킨다. 문서 상태는 지금 값 |
 | `POST /api/live/sources/{id}/scans/{scan}/apply` `{record_missing, parse, via?}` | 반영 시작(202). `ready`가 아니면 400, 이 비교를 시작한 뒤 다른 비교가 반영됐으면 409 |
 | `POST /api/live/sources/{id}/scans/{scan}/discard` | `ready`·`failed` 비교를 버리고 행을 지운다 |
 
-- **비교:** 파일 목록 → 원본 SHA-256(파일마다 끝까지 읽는다. 다시 내려받은 파일은 수정 시각이 바뀌어 건너뛰는 기준으로 쓰지 않는다) → 원본 해시가 없는 문서함 문서의 해시 채우기(한 번) → 판정. `needs`는 있는 파일(`added`·`modified`·`moved`·`unchanged`)을 문서함 같은 원본의 상태로 센다: `new`(경로 수)·`new_contents`(그중 서로 다른 내용 수 = 반영 때 복사할 수)·`new_bytes`(복사할 바이트)·`unparsed`·`parsed`·`failed`(실패·미지원)·`processing`·`left_out`(문서함에 같은 원본이 없고, 처리 경로가 없는 확장자이거나 0바이트라 가져오지 않을 수). 서버가 멈추면 비교하던 것은 `failed`.
-- **반영:** 있는 파일마다 문서함에서 같은 해시의 문서를 찾고(성공 실행이 있는 것 우선), 없으면 복사한다. 처리 경로가 없는 확장자와 0바이트 파일은 복사하지 않고 장부에만 둔다(문서 없음, 비고 '처리 경로가 없는 형식이라 문서함에 넣지 않음'·'0바이트 파일이라 문서함에 넣지 않음'). 그 형식의 파서가 생기면 다음 반영에서 가져온다. 복사하며 해시를 다시 내 비교한 값과 다르면 복사하지 않고 그 키를 건너뛴다(비고 '비교한 뒤 파일 내용이 바뀌었습니다.'). 장부 갱신은 한 트랜잭션이다. `parse`가 참이면 반영한 뒤 연결된 문서 중 파싱한 적 없는 것(`uploaded`)만 묶음 작업으로 접수한다. `outcome = {imported, linked, skipped, left_out, queued, not_queued}`. 서버가 멈추면 반영하던 비교는 `ready`로 돌아가고, 이미 복사한 문서는 다음 반영에서 해시로 찾아 다시 복사하지 않는다.
-- **작업 도구의 폴더 parse(`app/agent/ops.py`):** target이 허용 폴더 안의 폴더 하나이면 `POST …/runs`를 부르고, `mode=ledger`면 묶음(B번호)을 비교 단계로 만든다. 묶음을 진행하는 쪽(콘솔 서버의 묶음 이어 가기, 없으면 도구 프로세스)이 비교 상태를 묻고, 반영되면 `verdict=present` 행의 연결 문서로 묶음을 채운다: 같은 문서는 한 번, 0바이트·처리 경로 없는 확장자는 건너뜀, 이미 처리한 문서는 `reparse`가 아니면 다시 하지 않는다. 비교가 `ready`로 남아 있으면(화면에서 시작했거나 서버가 반영 도중 다시 켜짐) 같은 규칙으로 반영을 부르고, 다른 비교가 먼저 반영됐으면 다시 비교한다. 실패한 비교는 두 번까지 다시 하고 세 번째에 묶음을 끝낸다. 결과 요약에 `원천 장부: '이름' 비교 #N — 추가 …` 줄을, 사라짐을 기록하지 않았으면 사용자에게 알리라는 `주의:` 줄을 넣는다. `inside`·`contains`, 콘솔이 거절한 폴더(400), 패턴·파일 하나·D번호는 예전처럼 장부 없이 등록·파싱하고 앞의 셋은 그렇다는 줄을 넣는다.
-- **원본 해시:** 업로드와 허용 폴더 가져오기도 저장할 때 `documents.source_sha256`을 기록한다. `documents(source_sha256)` 색인이 있다.
+- **비교:** 파일 목록 → 원본 SHA-256(파일마다 끝까지 읽는다. 다시 내려받은 파일은 수정 시각이 바뀌어 건너뛰는 기준으로 쓰지 않는다) → 원본 해시가 없는 문서함 문서의 해시 채우기(한 번) → 판정. `needs`는 있는 파일(`added`·`modified`·`moved`·`unchanged`)을 경로 단위로 센다: `new`(경로 수)·`new_contents`(그중 서로 다른 해시·확장자 쌍의 수, 복사 예정 건수)·`new_bytes`(복사할 바이트)·`unparsed`·`parsed`·`failed`(실패·미지원)·`processing`·`left_out`(처리 경로가 없는 확장자나 0바이트여서 문서함에 연결하지 않을 경로 수). `counts.parse_candidates`는 새로 복사할 수와 기존 `uploaded` 문서 수를 사본 중복 없이 더한 값이다. 상태가 바뀌거나 반영에서 건너뛰면 실제 접수와 다를 수 있다. 서버가 멈추면 비교하던 것은 `failed`.
+- **반영:** 같은 SHA-256과 대문자 확장자별로 문서함에서 한 건을 고른다. 현재 완료, 성공 이력 있음, 처리 중, 생성 시각이 늦음, 문서 번호가 큼 순으로 우선한다. 없으면 한 번만 복사한다. 첫 복사가 실패하면 그 경로는 건너뛰고 다음 사본을 시도한다. 처리 경로가 없는 확장자와 0바이트 파일은 복사하지 않고 장부에만 둔다(문서 없음, 비고 '처리 경로가 없는 형식이라 문서함에 넣지 않음'·'0바이트 파일이라 문서함에 넣지 않음'). 그 형식의 파서가 생기면 다음 반영에서 가져온다. 복사하며 해시를 다시 내 비교한 값과 다르면 복사하지 않고 그 키를 건너뛴다(비고 '비교한 뒤 파일 내용이 바뀌었습니다.'). 기존 문서나 먼저 복사한 사본에 연결할 때도 파일을 다시 확인한다. 크기가 바뀌거나 읽을 수 없으면 건너뛰고 수정 시각만 바뀌었으면 해시까지 비교한다. 비교와 반영 사이에 크기·수정 시각을 유지한 교체는 다음 비교 때 검출된다. 장부 갱신은 한 트랜잭션이다. `parse`가 참이면 반영한 뒤 연결된 문서 중 파싱한 적 없는 것(`uploaded`)만 묶음 작업으로 접수한다. `outcome = {imported, linked, skipped, left_out, queued, not_queued}`. 서버가 멈추면 반영하던 비교는 `ready`로 돌아가고, 이미 복사한 문서는 다음 반영에서 해시로 찾아 다시 복사하지 않는다.
+- **작업 도구의 폴더 parse(`app/agent/ops.py`):** target이 허용 폴더 안의 폴더 하나이면 `POST …/runs`를 부르고, `mode=ledger`면 묶음(B번호)을 비교 단계로 만든다. 묶음을 진행하는 쪽(콘솔 서버의 묶음 이어 가기, 없으면 도구 프로세스)이 비교 상태를 묻고, 반영되면 `verdict=present` 행의 연결 문서로 묶음을 채운다: 같은 문서는 한 번, 0바이트·처리 경로 없는 확장자는 건너뜀, 이미 처리한 문서는 `reparse`가 아니면 다시 하지 않는다. 비교가 `ready`로 남아 있으면(화면에서 시작했거나 서버가 반영 도중 다시 켜짐) 같은 규칙으로 반영을 부르고, 다른 비교가 먼저 반영됐으면 다시 비교한다. 실패한 비교는 두 번까지 다시 하고 세 번째에 묶음을 끝낸다. 결과 요약에 `원천 장부: '이름' 비교 #N — 추가 …` 줄을, 같은 내용이 있으면 첫 경로를 뺀 수를, 사라짐을 기록하지 않았으면 사용자에게 알리라는 `주의:` 줄을 넣는다. `inside`·`contains`, 콘솔이 거절한 폴더(400), 패턴·파일 하나·D번호는 예전처럼 장부 없이 등록·파싱하고 앞의 셋은 그렇다는 줄을 넣는다.
+- **원본 해시:** 업로드와 허용 폴더 가져오기도 저장할 때 `documents.source_sha256`을 기록한다. `documents_source_match`는 원본 해시·형식·후보 우선순위를 색인한다. `source_scan_items.match_format`은 재사용 형식, 빈 문자열은 제외다. 기존 DB는 시작할 때 열과 색인을 추가한다. 이전 비교의 NULL은 조회·반영할 때 계산하고 이전 집계와 연결 이력은 보존한다.
 - **저장:** `documents.sqlite3`의 `sources`·`source_scans`·`source_scan_items`(반영한 비교의 행이 변경 기록)·`source_items`(장부). `reset`이 함께 지운다.
-- **미구현:** 장부를 묶음(목록·본문·메타·완료 표지)으로 내보내기, 오브젝트 스토리지의 목록으로 장부 되살리기, 품질 신호로 재파싱 대상 고르기. 내보내기를 만들 때 이름을 다시 고정할지 정한다.
+- **미구현:** 바뀐 문서만 담는 묶음(전체 목록·변경 본문·메타·완료 표지) 내보내기, 오브젝트 스토리지의 목록으로 장부 되살리기, 품질 신호로 재파싱 대상 고르기. 증분 묶음을 만들 때 이름을 다시 고정할지 정한다.
+
+### 16.1 문서별 JSONL 계약
+
+`docops.document_set.v1`은 콘솔의 열 계약이다. [IBM UDI 수집](https://www.ibm.com/docs/en/watsonx/wdi/2.4.x?topic=nodes-ingest-data)의 문서당 한 행, [출력](https://www.ibm.com/docs/en/watsonx/wdi/2.4.x?topic=nodes-generate-output)의 문서 집합 재사용을 고려했다. 실제 테넌트의 열 대응과 자산 생성은 [검토 보고서](reports/document-set-deduplication.md)에 따로 적었다.
+
+- 명시적으로 요청할 때만 현재 원천 한 곳을 읽는다. 요청 시점의 장부와 문서·성공 실행 메타를 같은 읽기 트랜잭션으로 가져온 뒤 DB를 닫고 성공 실행별 Markdown을 읽어 응답한다. 경로마다 본문이 반복될 수 있다. HTTP 요청은 파싱·모델 호출·외부 전송·원본 복사를 일으키지 않는다.
+- 기본값은 장부의 `present` 전체다. `include_deleted=true`로 요청하면 삭제·이동 전 경로도 본문 없이 포함한다. 필터·페이지·비교 번호 지정은 지원하지 않는다. 장부에 한 번도 기록하지 못한 새 경로는 비교 결과에서만 확인한다.
+- 모든 줄은 같은 열을 가진 JSON 객체다. `size_bytes`는 정수, `is_stale`은 불리언이고 나머지 열은 문자열이다. 없는 값은 JSON `null`이다. 행 순서는 계약에 포함되지 않는다.
+
+| 열 | 뜻 |
+|---|---|
+| `schema_version`, `id` | 형식 버전, UTF-8로 인코딩한 원천 ID + NUL 1바이트 + 문서 키의 SHA-256 소문자 64자리. 원천 이름·덤프 루트·본문이 바뀌어도 같다. 이동은 새 ID, 같은 키 재등장은 같은 ID다. 원천을 지우고 다시 만들거나 독립 DB에서 만들면 달라진다. |
+| `source_id`, `source_name`, `scan_id`, `last_seen_scan_id` | 로컬 원천 ID와 표시 이름, 마지막 반영 비교 ID, 이 경로를 마지막으로 확인한 비교 ID. 같은 비교 뒤에 파싱하면 내보내는 결과가 바뀔 수 있다. |
+| `file_path`, `file_name`, `format`, `size_bytes`, `last_modified` | NFC 상대 경로, 끝 이름, 대문자 확장자, 원본 바이트 수, UTC 수정 시각. 허용 폴더의 절대 경로와 원본 바이트는 열로 제공하지 않는다. |
+| `source_sha256`, `duplicate_of` | 원본 바이트 지문과 이번 반영에서 확인된 같은 원천 안의 첫 경로. 사본에만 경로를 적는다. 삭제·확인 보류 경로는 대표가 될 수 없다. |
+| `state`, `moved_to` | 장부 `present` 또는 `deleted`, 이동했다면 목적지 키. 수신자는 명시한 삭제만 적용하고 응답 누락으로 삭제를 추론하지 않는다. |
+| `parse_status`, `error_code`, `parse_run_id`, `is_stale` | 연결 문서의 현재 상태·오류 코드와 마지막 성공 실행 ID. 성공 이력이 있으나 현재 완료 상태가 아니면 `is_stale=true`다. |
+| `parser`, `parser_version`, `warnings_json`, `warning_codes_json` | 성공 실행의 파서와 버전, 경고와 경고 코드 배열을 담은 JSON 문자열. 이전 성공본의 경고는 그 실행에 속한다. |
+| `content_status`, `content`, `content_sha256` | `ready`일 때만 UTF-8로 읽은 Markdown과 그 문자열의 UTF-8 SHA-256을 준다. 다른 상태에서는 본문과 본문 해시가 null이다. 위치·설정까지 포함하는 재처리 지문은 별도 계약이다. |
+
+본문을 비우는 상태는 `deleted`(삭제 기록), `unconfirmed`(이번 비교에서 미확인·삭제 보류·건너뜀), `left_out`(장부에만 있음), `link_mismatch`(해시·크기·형식 또는 연결 불일치), `not_completed`(파싱 전·처리 중·실패·미지원), `result_unavailable`(성공 실행이나 파일·파서 정보 확인 불가) 순으로 판단한다. 저장된 본문이 있더라도 `ready`만 본문 처리 대상으로 사용한다. 경고 검토와 접근 권한 확인은 별개다.

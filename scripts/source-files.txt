@@ -38,6 +38,7 @@ backend/app/connection_store.py
 backend/app/consumer.py
 backend/app/context_chunking.py
 backend/app/docling_models.py
+backend/app/document_set.py
 backend/app/edge_cases.py
 backend/app/embedding.py
 backend/app/fidelity/__init__.py

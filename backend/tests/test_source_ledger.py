@@ -363,3 +363,291 @@ def test_folder_run_names_and_limits(client, dump, tmp_path):
     assert client.post("/api/live/sources/runs", json={"path": str(outside)}).status_code == 400
     assert client.post("/api/live/sources/runs", json={"path": "SYS_A"}).status_code == 400  # 전체 경로만
     assert client.post("/api/live/sources/runs", json={"path": str(dump / "SYS_A" / "목록.csv")}).status_code == 400
+
+
+def _same_bytes(dump):
+    folder = dump / "mixed"
+    folder.mkdir()
+    for name in ("a.csv", "b.txt", "c.TXT", "d.bin"):
+        (folder / name).write_bytes(b"name,value\nalpha,10\n")
+    (folder / "empty.txt").write_bytes(b"")
+    return folder
+
+
+def _wait_parsed(client):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        docs = documents(client)
+        if docs and all(doc["status"] == "completed" for doc in docs):
+            return docs
+        time.sleep(0.05)
+    raise AssertionError(documents(client))
+
+
+def test_byte_duplicates_preserve_format_and_count_each_parse_once(client, dump):
+    folder = _same_bytes(dump)
+    source = make_source(client, "mixed", "mixed")
+    body = scan(client, source)
+    needs = body["counts"]["needs"]
+    assert body["counts"]["duplicates"] == 3
+    assert (needs["new"], needs["new_contents"], needs["new_bytes"]) == (3, 2, 2 * (folder / "b.txt").stat().st_size)
+    assert set(items(client, source, body, need="new")) == {"a.csv", "b.txt", "c.TXT"}
+    assert set(items(client, source, body, need="left_out")) == {"d.bin", "empty.txt"}
+    done = apply(client, source, body)
+    assert done["outcome"]["imported"] == 2 and done["outcome"]["linked"] == 3 and done["outcome"]["left_out"] == 2
+    rows = items(client, source, done)
+    assert rows["b.txt"]["document_id"] == rows["c.TXT"]["document_id"] != rows["a.csv"]["document_id"]
+    assert rows["d.bin"]["doc_id"] is None and rows["d.bin"]["document_id"] is None
+    again = scan(client, source)
+    assert again["counts"]["needs"]["unparsed"] == 3 and again["counts"]["parse_candidates"] == 2
+    assert items(client, source, again, need="unparsed")["b.txt"]["doc_format"] == "TXT"
+    assert apply(client, source, again, parse=True)["outcome"]["queued"] == 2
+    assert {doc["parser"] for doc in _wait_parsed(client)} == {"python-csv", "python-text"}
+    third = scan(client, source)
+    assert third["counts"]["needs"]["parsed"] == 3 and third["counts"]["parse_candidates"] == 0
+    assert apply(client, source, third, parse=True)["outcome"]["queued"] == 0
+
+
+def test_reuse_ignores_other_formats_and_prefers_current_success(client, dump):
+    from tests.raw_upload import raw
+
+    data = (dump / "SYS_A" / "목록.csv").read_bytes()
+    ids = [client.post("/api/live/documents", **raw(name, data)).json()["id"] for name in ("ok.csv", "stale.csv", "other.txt")]
+    for doc_id in ids:
+        assert client.post(f"/api/live/documents/{doc_id}/process").status_code == 202
+    _wait_parsed(client)
+    with client.app.state.documents.repo.connect() as conn:
+        conn.execute("UPDATE documents SET status='failed', created_at='2999' WHERE id=?", (ids[1],))
+    source = make_source(client)
+    body = scan(client, source)
+    assert items(client, source, body, need="parsed")["목록.csv"]["doc_id"] == ids[0]
+    done = apply(client, source, body)
+    assert ledger(client, source)["목록.csv"]["document_id"] == ids[0]
+    assert items(client, source, done)["목록.csv"]["doc_id"] == ids[0]
+
+
+def test_skipped_copy_never_gets_a_link_from_a_later_duplicate(client, dump):
+    folder = _same_bytes(dump)
+    source = make_source(client, "mixed", "mixed")
+    body = scan(client, source)
+    (folder / "b.txt").write_bytes(b"changed")
+    done = apply(client, source, body)
+    rows = items(client, source, done)
+    assert done["outcome"]["skipped"] == 1 and "b.txt" not in ledger(client, source)
+    assert rows["b.txt"]["doc_id"] is None and rows["c.TXT"]["doc_format"] == "TXT"
+    assert "바뀌었" in rows["b.txt"]["note"]
+
+
+def test_normalization_conflict_preserves_the_existing_key(client, dump, monkeypatch):
+    from app import source_ledger
+
+    source = make_source(client)
+    apply(client, source, scan(client, source))
+    before = ledger(client, source)["목록.csv"]
+    real_key = source_ledger.source_key
+    monkeypatch.setattr(source_ledger, "source_key", lambda path: "목록.csv" if path == "collision.csv" else real_key(path))
+    (dump / "SYS_A" / "collision.csv").write_bytes(b"different")
+    body = scan(client, source)
+    assert body["counts"]["unreadable"] == 1 and body["counts"]["missing"] == 0
+    assert "collision.csv" in items(client, source, body)["목록.csv"]["note"]
+    apply(client, source, body)
+    assert ledger(client, source)["목록.csv"] == before
+
+
+def _export(client, source, **params):
+    import json
+
+    response = client.get(f"/api/live/sources/{source['id']}/document-set.jsonl", params=params)
+    assert response.status_code == 200, response.text[:300]
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    assert "attachment" in response.headers["content-disposition"]
+    lines = [json.loads(line) for line in response.content.splitlines()]
+    assert len({row["id"] for row in lines}) == len(lines)
+    assert all(not isinstance(value, (dict, list)) for row in lines for value in row.values())
+    assert source["root"] not in response.text and "source_file" not in response.text
+    return {row["file_path"]: row for row in lines}
+
+
+def test_document_set_keeps_paths_sources_formats_and_stable_ids(client, dump, monkeypatch):
+    from hashlib import sha256
+    from pathlib import Path
+
+    folder = _same_bytes(dump)
+    source = make_source(client, "mixed", "mixed")
+    assert client.get(f"/api/live/sources/{source['id']}/document-set.jsonl").status_code == 409
+    assert client.get("/api/live/sources/unknown/document-set.jsonl").status_code == 404
+    apply(client, source, scan(client, source), parse=True)
+    _wait_parsed(client)
+    results = client.app.state.documents.settings.results
+    reads = []
+    original = Path.read_text
+
+    def read(path, *args, **kwargs):
+        if path.parent == results:
+            reads.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    rows = _export(client, source)
+    assert len(reads) == 2 and len(rows) == 5
+    csv, txt, copy = rows["a.csv"], rows["b.txt"], rows["c.TXT"]
+    assert csv["source_sha256"] == txt["source_sha256"] == copy["source_sha256"]
+    assert csv["duplicate_of"] is None and txt["duplicate_of"] == copy["duplicate_of"] == "a.csv"
+    assert csv["parse_run_id"] != txt["parse_run_id"] == copy["parse_run_id"]
+    assert csv["content"] != txt["content"] == copy["content"] and "alpha" in txt["content"]
+    assert txt["content_sha256"] == sha256(txt["content"].encode()).hexdigest()
+    assert txt["schema_version"] == "docops.document_set.v1" and txt["content_status"] == "ready"
+    assert rows["empty.txt"]["content"] is None and rows["d.bin"]["content_status"] == "left_out"
+    assert client.patch(f"/api/live/sources/{source['id']}", json={"name": "renamed"}).status_code == 200
+    assert _export(client, source)["b.txt"]["id"] == txt["id"]
+    other = make_source(client, "other", "mixed")
+    assert apply(client, other, scan(client, other))["outcome"]["imported"] == 0
+    alternate = _export(client, other)["b.txt"]
+    assert alternate["id"] != txt["id"] and alternate["parse_run_id"] == txt["parse_run_id"]
+    (folder / "b.txt").write_bytes(b"replacement")
+    apply(client, source, scan(client, source))
+    changed = _export(client, source)["b.txt"]
+    assert changed["id"] == txt["id"] and changed["source_sha256"] != txt["source_sha256"]
+    assert changed["content"] is None and changed["parse_status"] == "uploaded"
+
+
+def test_document_set_never_sends_old_missing_or_mislinked_content(client, dump):
+    source = make_source(client)
+    apply(client, source, scan(client, source), parse=True)
+    _wait_parsed(client)
+    book = ledger(client, source)
+    a, b = "계약/계약서 A.txt", "계약/계약서 B.txt"
+    service = client.app.state.documents
+    with service.repo.connect() as conn:
+        conn.execute("UPDATE documents SET status='failed',error_code='read_error' WHERE id=?", (book[a]["document_id"],))
+        conn.execute("UPDATE source_items SET document_id=? WHERE key=?", (book["목록.csv"]["document_id"], b))
+    rows = _export(client, source)
+    assert rows[a]["is_stale"] and rows[a]["content"] is None and rows[a]["error_code"] == "read_error"
+    assert rows[b]["content_status"] == "link_mismatch" and rows[b]["content"] is None
+    (dump / "SYS_A" / "목록.csv").unlink()
+    apply(client, source, scan(client, source), record_missing=False)
+    pending = _export(client, source)["목록.csv"]
+    assert pending["content_status"] == "unconfirmed" and pending["content"] is None
+    apply(client, source, scan(client, source))
+    assert "목록.csv" not in _export(client, source)
+    removed = _export(client, source, include_deleted=True)["목록.csv"]
+    assert removed["state"] == "deleted" and removed["id"] == pending["id"] and removed["content"] is None
+    stored = service.get(book[b]["document_id"])
+    (service.settings.results / stored["result_file"]).unlink()
+    assert _export(client, source)[b]["content_status"] == "result_unavailable"
+
+
+def test_changed_reusable_path_and_list_failure_are_not_silent(client, dump, monkeypatch):
+    from app import source_ledger
+
+    source = make_source(client)
+    apply(client, source, scan(client, source))
+    before = ledger(client, source)
+    body = scan(client, source)
+    (dump / "SYS_A" / "목록.csv").write_bytes(b"another file")
+    assert apply(client, source, body)["outcome"]["skipped"] == 1
+    assert ledger(client, source)["목록.csv"] == before["목록.csv"]
+
+    scandir = source_ledger.os.scandir
+
+    def broken_scan(folder):
+        if unicodedata.normalize("NFC", str(folder)).endswith("계약"):
+            raise PermissionError("폴더 읽기 실패")
+        return scandir(folder)
+
+    monkeypatch.setattr(source_ledger.os, "scandir", broken_scan)
+    result = run(client, dump / "SYS_A")
+    settle(client)
+    assert client.get(f"/api/live/sources/{source['id']}/scans/{result['scan']['id']}").json()["state"] == "failed"
+    assert set(ledger(client, source, "present")) == set(before)
+
+
+def test_existing_scan_database_upgrades_in_place_and_resolves_old_rows(tmp_path):
+    from app.repository import DocumentRepository
+
+    db = tmp_path / "old.sqlite3"
+    repo = DocumentRepository(db)
+    repo.initialize()
+    repo.create("txt", "a.txt", "TXT", 3, "txt.txt", source_sha256="same")
+    repo.create("csv", "a.csv", "CSV", 3, "csv.csv", source_sha256="same")
+    with repo.connect() as conn:
+        conn.executescript("""
+            CREATE TABLE source_scan_items (
+                scan_id TEXT NOT NULL, key TEXT NOT NULL, path TEXT, size INTEGER, mtime TEXT, sha256 TEXT,
+                verdict TEXT NOT NULL, prev_sha256 TEXT, moved_from TEXT, duplicate_of TEXT, document_id TEXT, note TEXT,
+                PRIMARY KEY (scan_id, key));
+            CREATE INDEX documents_source_sha ON documents(source_sha256);
+            INSERT INTO source_scan_items(scan_id,key,path,size,sha256,verdict)
+                VALUES ('s','x.txt','x.txt',3,'same','added'), ('s','y.csv','y.csv',3,'same','added');
+        """)
+    store = SourceStore(db)
+    store.initialize()
+    store.initialize()
+    source = store.create_source("test", str(tmp_path), "")
+    scan_row = store.create_scan(source, str(tmp_path), "")
+    with store.connect() as conn:
+        conn.execute("UPDATE source_scan_items SET scan_id=?", (scan_row["id"],))
+        assert conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 2
+    assert store.set_state(scan_row["id"], "ready", ("scanning",))
+    preview = store.scan_items(scan_row["id"], need="unparsed")
+    assert [row["doc_id"] for row in preview["items"]] == ["txt", "csv"]
+    assert store.scan_items(scan_row["id"], need="new")["total"] == 0
+
+
+def test_ledger_applies_moves_and_reappearance_without_overwriting_alias_history(client, dump):
+    folder = _same_bytes(dump)
+    source = make_source(client, "mixed", "mixed")
+    first = apply(client, source, scan(client, source))
+    base = _export(client, source)
+    (folder / "b.txt").rename(folder / "moved.txt")
+    second = apply(client, source, scan(client, source))
+    assert second["outcome"]["imported"] == 0
+    snapshot = _export(client, source, include_deleted=True)
+    assert snapshot["b.txt"]["state"] == "deleted" and snapshot["b.txt"]["moved_to"] == "moved.txt"
+    assert snapshot["moved.txt"]["id"] != base["b.txt"]["id"]
+    assert snapshot["c.TXT"]["id"] == base["c.TXT"]["id"]
+    (folder / "b.txt").write_bytes((folder / "c.TXT").read_bytes())
+    third = apply(client, source, scan(client, source))
+    rows = ledger(client, source)
+    assert rows["b.txt"]["first_scan_id"] == third["id"] and rows["b.txt"]["moved_to"] is None
+    assert rows["c.TXT"]["first_scan_id"] == rows["c.TXT"]["changed_scan_id"] == first["id"]
+    assert rows["c.TXT"]["document_id"] == rows["b.txt"]["document_id"] == rows["moved.txt"]["document_id"]
+    assert _export(client, source)["b.txt"]["id"] == base["b.txt"]["id"]
+
+
+def test_each_compare_rehashes_even_when_size_and_timestamp_are_unchanged(client, dump):
+    import os
+
+    folder = _same_bytes(dump)
+    source = make_source(client, "mixed", "mixed")
+    apply(client, source, scan(client, source))
+    file = folder / "b.txt"
+    stamp = file.stat()
+    file.write_bytes(file.read_bytes().replace(b"10", b"11"))
+    os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    again = scan(client, source)
+    assert again["counts"]["modified"] == 1 and again["counts"]["needs"]["new_contents"] == 1
+    assert items(client, source, again)["b.txt"]["duplicate_of"] is None
+    apply(client, source, again)
+    current = ledger(client, source)
+    assert current["b.txt"]["document_id"] != current["c.TXT"]["document_id"]
+
+
+def test_page_boundaries_and_existing_unsupported_upload_do_not_change_the_plan(client, dump):
+    from tests.raw_upload import raw
+
+    folder = _same_bytes(dump)
+    data = (folder / "d.bin").read_bytes()
+    client.post("/api/live/documents", **raw("other.bin", data)).raise_for_status()
+    for i in range(501):
+        (folder / f"p{i:03d}.txt").write_bytes(data)
+    source = make_source(client, "mixed", "mixed")
+    body = scan(client, source)
+    assert body["counts"]["needs"]["left_out"] == 2 and body["counts"]["parse_candidates"] == 2
+    assert items(client, source, body, need="left_out")["d.bin"]["doc_id"] is None
+    done = apply(client, source, body)
+    pages = [items(client, source, done, verdict="present", limit=500, offset=start) for start in (0, 500)]
+    assert [len(page) for page in pages] == [500, 6]
+    assert not pages[0].keys() & pages[1].keys()
+    assert done["outcome"]["imported"] == 2 and done["outcome"]["linked"] == 504
+    assert pages[0]["b.txt"]["doc_id"] == pages[1]["p500.txt"]["doc_id"]

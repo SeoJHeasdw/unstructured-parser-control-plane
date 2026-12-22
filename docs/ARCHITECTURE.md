@@ -17,7 +17,7 @@ Unstructured Data Console는 계속 추가되는 여러 원천의 다양한 파�
 | 영역 | 역할 | 현재 관찰 가능한 범위 |
 |---|---|---|
 | 문서함 | 파일 저장(파일 추가·허용 폴더 가져오기), 사용자가 누른 파싱, 상태·결과, 자동 대조와 검수, 원문 대조·실행 비교, 구조·참조 | 업로드와 파싱은 따로 누른다. 결과·이력은 로컬 저장소 |
-| 원천 장부 (2026-12-21) | 원천 시스템별 덤프 폴더를 지난 장부와 비교(추가·변경·이동·그대로·사라짐·읽기 실패)하고, 확인한 뒤 장부에 반영하며 문서함에 없는 원본만 복사. OpenCode의 폴더 parse도 같은 장부에 비교·반영한다 | 비교는 읽기만 한다. 장부는 SQLite, 파싱은 화면에서 고른 경우와 작업 도구의 묶음만 접수 |
+| 원천 장부 (2026-12-21) | 원천 시스템별 덤프 폴더를 지난 장부와 비교(추가·변경·이동·그대로·사라짐·읽기 실패)하고, 확인한 뒤 장부에 반영하며 같은 원본 해시·확장자별로 한 번만 복사. 장부 탭에서 경로별 JSONL 다운로드. OpenCode의 폴더 parse도 같은 장부에 비교·반영한다 | 비교는 읽기만 한다. 장부는 SQLite, 파싱은 화면에서 고른 경우와 작업 도구의 묶음만 접수 |
 | 에이전트 작업 | 작업 에이전트가 올린 검수 요청, 다룬 문서·묶음·도구 호출 기록 | 서버 기록(`runtime/agent/`)을 읽기만 함 |
 | 파서 플로우 | 형식별 실제 파서와 실행 환경(Docling·PDF 모델·OCR 연결), 그 형식의 문서와 실패·미지원 거르기, 파싱 실행·재시도 | 파서 레지스트리를 읽고, 파싱은 사용자가 누를 때만 |
 | 청킹 › 청크 작업 | 파싱한 문서에서 청크 생성·편집·적용과 임베딩 | `app/chunk_work.py`에서 실행·버전과 출처를 검사한다. SQLite에 청크와 키워드 색인을 함께 교체한다. 벡터는 로컬에 캐시하고 선택 시 Milvus에도 적재한다. |
@@ -94,6 +94,7 @@ flowchart LR
 | `GET /api/live/documents` | 실제 로컬 문서 목록 | SQLite |
 | `POST /api/live/documents` | 파일 1건을 로컬에 업로드 | 원본 파일 + SQLite |
 | `GET /api/live/import/roots`·`/entries`, `POST /api/live/import` | 허용 폴더(`DOCOPS_AGENT_ROOTS`, 기본 `samples/`)의 목록 조회와 서버가 직접 읽어 저장(브라우저 파일 전송 없음, 파싱 안 함) | 허용 폴더 읽기 → 원본 파일 + SQLite |
+| `GET /api/live/sources/{id}/document-set.jsonl` | 마지막 반영 장부 기준으로 경로마다 한 행. 확정된 최신 성공 본문과 메타를 제공하고 삭제 행은 선택한다 | SQLite 메타 스냅샷 → 성공본 파일 → JSONL 스트림. 제품 연계 시험과 증분 묶음은 별도 |
 | `/api/live/sources`, `…/runs`, `…/scans`, `…/scans/{id}/apply` | 원천 장부: 원천 폴더 비교(판정), 확인 후 반영(문서함에 없는 원본만 복사, 장부 갱신, 고르면 파싱 접수). `runs`는 작업 도구의 폴더 parse가 원천을 찾거나 만들어 비교 뒤 바로 반영 | 허용 폴더 읽기 → 원본 파일 + SQLite |
 | `GET /api/live/documents/{id}` | 실제 로컬 문서 상태 조회 | SQLite |
 | `POST /api/live/documents/{id}/process` | 대기열에 접수하면 202·`processing` 반환. 중복 409, 워커 불가 503 | 메모리 대기열 + SQLite 이력 |
@@ -133,7 +134,7 @@ flowchart LR
 | `backend/app/parsing.py` (2026-12-10) | 파서 엔진 `ParseEngine.convert(원본, 형식, 실효 옵션, 파싱 설정 값, 출력)`: 형식 확인, 파서 고르기, 숨긴 내용을 드러낸 사본·기호 보정 사본과 재시도, Office 원문 대조·보충 추출, 매크로 경고, 빈 결과 판정, 큰 텍스트·CSV 스트리밍. FastAPI·SQLite·`app.state`를 모른다(`tests/test_module_boundaries.py`). 경고는 코드와 함께 만든다(`notices.py`) | OCR 연결은 그 runtime에 저장한 연결로 읽는다(`connection_store.stored_environ`, 앱마다 따로). 콘솔 밖 소비자는 `consumer.py`로 엔진을 부른다 |
 | `backend/app/run_plan.py`, `consumer.py` (2026-12-10) | 처리 한 번의 조건(옵션 검증·파싱 설정 해석 `RunPlan`, 실행 근거로 원본을 다시 읽을 조건, 파일 이름 → 형식). 콘솔 밖 소비자 계약 `docops-consumer/1`: SQLite 없이 콘솔과 같은 조건으로 변환·자동 대조, 공개 QC 상태(대조를 마친 0과 대조하지 못함을 가름), 재사용 판정용 파싱 조건 지문(`tests/test_consumer_contract.py`) | 배포 라이브러리·파이프라인 일꾼(저장소 밖)은 이 계약으로 옮겨 다시 묶어야 반영된다 |
 | `backend/app/service.py`, `repository.py`, `config.py` | 업로드·접수(파싱 설정을 접수 때 정함)·단일 워커와 대기열·종료/복구, 결과 파일 게시, SQLite 상태·이력(최신 성공 실행 포인터 `latest_success_run_id`와 시작 때 대조 `reconcile_latest`, 2026-12-10), 런타임 설정. 변환은 `parsing.py` | 서비스·저장소 경계를 유지하고 내구성 있는 작업 실행은 별도 설계 |
-| `backend/app/source_ledger.py`, `source_store.py`, `source_service.py`, `routers/sources.py` (2026-12-21) | 원천 장부: 문서 키 정규화·원본 해시·판정(SQLite·웹 없이 돈다), 장부 SQLite 표, 한 번에 하나인 비교·반영 백그라운드 작업. 작업 도구의 묶음(`agent/ops.py`)은 폴더 parse를 비교 단계로 시작해 반영된 문서로 채운다 | 내보내기 묶음(목록·본문·메타)과 오브젝트 스토리지 목록으로 되살리기, 서버로 옮길 때 판정 모듈을 그대로 쓴다 |
+| `backend/app/source_ledger.py`, `source_store.py`, `source_service.py`, `routers/sources.py`, `document_set.py` (2026-12-22) | 원천 장부: 문서 키 정규화·원본 해시·판정(SQLite·웹 없이 돈다), 장부 SQLite 표, 한 번에 하나인 비교·반영 백그라운드 작업. 작업 도구의 묶음(`agent/ops.py`)은 폴더 parse를 비교 단계로 시작해 반영된 문서로 채운다. 문서별 JSONL 변환은 파싱 결과를 실행별로 한 번 읽는다 | 증분 묶음(목록·본문·메타)과 오브젝트 스토리지 목록으로 되살리기, 서버로 옮길 때 판정 모듈을 그대로 쓴다 |
 | `backend/app/structure.py`, `cfb.py` | 실제 파일 구조 분석: 시그니처 기반 형식 판별, 압축·메일·OLE/Office/HWP 내장 개체·PDF 첨부 펼치기, 링크·문서번호 후보, 암호화·DRM 의심·불일치·매크로 표시. `cfb.py`는 표준 라이브러리만 쓰는 OLE 복합 문서 읽기 | 링크 대상 해석(업로드 문서와 매칭)·순환 탐지, 형식 판별 결과를 파서 선택에 연결 |
 | `backend/app/llm.py`, `connection_store.py`, `model_probes.py`, `routers/models.py`, `filelock.py` | `.env`와 화면에서 저장한 모델 연결(저장값 우선, 앱마다 `app.state.connection_store`로 읽음, 연결 정보는 전역에 보관하지 않음), 리랭커·판단 모델은 합성 입력으로만 연결 확인, OS 독립 실행 잠금 | 용도별 모델 어댑터, 비밀 관리 |
 | `backend/app/lineage.py`, `routers/lineage.py` | 업로드 목록과 저장된 구조 분석으로 문서군·판·최신 판단·참조 연결 상태 계산 | 링크 대상 확인을 실제 원천·버전 체계와 연결 |

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, ChevronRight, CircleAlert, Folder, FolderSync, HardDrive, LoaderCircle, Pencil, Plus, ScanSearch, Search, Trash2, TriangleAlert, X } from 'lucide-react';
+import { ArrowUp, ChevronRight, CircleAlert, Download, Folder, FolderSync, HardDrive, LoaderCircle, Pencil, Plus, ScanSearch, Search, Trash2, TriangleAlert, X } from 'lucide-react';
 import { getImportRoots, listImportEntries } from './api/live';
 import type { ImportListing, ImportRoots } from './api/live';
-import { applyScan, createSource, deleteSource, discardScan, getSource, listLedger, listScanItems, listSources, startScan, updateSource } from './api/sources';
+import { applyScan, createSource, deleteSource, discardScan, documentSetUrl, getSource, listLedger, listScanItems, listSources, startScan, updateSource } from './api/sources';
 import type { ItemFilter, LedgerItem, ScanItem, ScanState, Source, SourceDetail, SourceJob, SourceScan, Verdict } from './api/sources';
 import { DocNumber, displayDate, displaySize, statusLabels } from './LiveDocumentView';
 import { WorkspaceLink } from './WorkspaceLink';
@@ -17,18 +17,19 @@ type Need = Exclude<NonNullable<ItemFilter['need']>, ''>;
 const VERDICTS: Record<Verdict | 'duplicates', { label: string; tip: string }> = {
   added: { label: '추가', tip: '지난 장부에 없던 경로' },
   modified: { label: '변경', tip: '같은 경로인데 내용(원본 해시)이 바뀜' },
-  moved: { label: '이동', tip: '이번에 사라진 경로와 내용이 같은 새 경로(이름 바꾸기·폴더 이동). 다시 가져오거나 파싱하지 않는다' },
+  moved: { label: '이동', tip: '이번에 사라진 경로와 원본 해시가 같은 새 경로입니다. 확장자가 달라지면 별도 문서로 처리합니다.' },
   missing: { label: '사라짐', tip: '지난 장부에 있는데 이번 폴더에 없음. 반영할 때 삭제로 기록할지 고른다' },
   unchanged: { label: '그대로', tip: '같은 경로, 같은 내용' },
   unreadable: { label: '읽기 실패', tip: '파일을 읽지 못함. 사라짐으로 보지 않고 장부를 그대로 둔다' },
-  duplicates: { label: '같은 내용', tip: '이번 폴더 안에서 다른 경로와 원본 해시가 같은 파일. 문서함에는 한 번만 들어간다' },
+  duplicates: { label: '같은 내용', tip: '같은 원본 해시를 가진 경로 중 첫 경로를 뺀 수입니다. 장부에는 모두 남고, 같은 확장자끼리만 문서함 문서를 공유합니다.' },
 };
 const VERDICT_ORDER: (Verdict | 'duplicates')[] = ['added', 'modified', 'moved', 'missing', 'unchanged', 'unreadable', 'duplicates'];
 const NEEDS: { id: Need; label: string; tip: string }[] = [
-  { id: 'new', label: '새로 가져올 파일', tip: '문서함에 같은 원본(해시)이 없어 반영할 때 복사한다' },
+  { id: 'new', label: '새로 가져올 파일', tip: '원본 해시와 확장자가 모두 같은 문서가 없는 경로 수입니다. 용량은 실제로 복사할 분량입니다.' },
   { id: 'unparsed', label: '파싱 전', tip: '문서함에 있지만 파싱한 적 없음' },
   { id: 'parsed', label: '파싱됨', tip: '같은 원본을 이미 파싱했다. 다시 파싱하지 않는다' },
   { id: 'failed', label: '실패·미지원', tip: '같은 원본의 파싱이 실패했거나 처리 경로가 없다' },
+  { id: 'left_out', label: '가져오지 않음', tip: '처리 경로가 없는 형식과 0바이트 파일입니다. 장부에만 남고, 파서가 추가되면 다음 반영에서 가져옵니다.' },
 ];
 const PHASES: Record<SourceJob['phase'], string> = {
   listing: '파일 목록 읽는 중', hashing: '원본 해시(SHA-256) 계산 중', matching: '문서함과 맞추는 중',
@@ -64,7 +65,7 @@ function Progress({ job }: { job: SourceJob }) {
       {hashing && <span>파일 {n(job.files_done)}/{n(job.files)} · {displaySize(job.bytes_done)}/{displaySize(job.bytes)}{rate(job.bytes_done, elapsed) && ` · ${rate(job.bytes_done, elapsed)}`}</span>}
       {job.phase === 'matching' && !!job.fill_total && <span>문서함 원본 해시 채우는 중 {n(job.fill_done)}/{n(job.fill_total)}</span>}
       <span className="sl-muted">{duration(elapsed)} 지남</span></div>
-    <div className="sl-bar"><i style={{ width: share === null ? '100%' : `${Math.round(share * 1000) / 10}%` }} className={share === null ? 'is-indeterminate' : ''}/></div>
+    <div className="sl-bar"><i style={{ width: share === null ? '100%' : `${Math.min(100, Math.round(share * 1000) / 10)}%` }} className={share === null ? 'is-indeterminate' : ''}/></div>
   </div>;
 }
 
@@ -100,8 +101,11 @@ function ScanItems({ source, scan, filter, need, onNavigate }: { source: Source;
         <span role="cell"><span className={`sl-verdict is-${item.verdict}`}>{VERDICTS[item.verdict].label}</span></span>
         <span role="cell" className="sl-num">{item.size == null ? '' : displaySize(item.size)}</span>
         <span role="cell"><DocCell item={item} onNavigate={onNavigate}/></span>
-        <span role="cell" className="sl-note">{item.moved_from ? <>이전 경로 <code>{item.moved_from}</code></>
-          : item.duplicate_of ? <>같은 내용 <code>{item.duplicate_of}</code></> : item.note ?? ''}</span>
+        <span role="cell" className="sl-note sl-reasons">
+          {item.note && <span>{item.note}</span>}
+          {item.moved_from && <span>이전 경로 <code>{item.moved_from}</code></span>}
+          {item.duplicate_of && <span>같은 내용 <code>{item.duplicate_of}</code></span>}
+        </span>
       </div>)}
       {!loading && !items.length && !error && <p className="sl-placeholder">{needle ? '경로가 맞는 파일이 없습니다.' : '해당하는 파일이 없습니다.'}</p>}
     </div>
@@ -128,12 +132,13 @@ function ScanResult({ source, scan, job, onNavigate, onStarted, onChanged }: {
   const running = job?.scan_id === scan.id;
   const stale = scan.state === 'ready' && scan.base_scan_id !== source.last_scan_id;
   const verdictCount = (id: Verdict | 'duplicates') => id === 'duplicates' ? counts?.duplicates ?? 0 : counts?.[id] ?? 0;
+  const candidates = counts ? counts.parse_candidates ?? counts.needs.new_contents + counts.needs.unparsed : 0;
   const willDelete = recordMissing ? counts?.missing ?? 0 : 0;
 
   async function apply() {
     if (!counts || busy) return;
     const ok = await ask({ title: '장부에 반영', confirm: '장부에 반영', body: <ul className="sl-confirm">
-      <li>문서함에 새로 복사: 파일 {n(counts.needs.new_contents)}개({displaySize(counts.needs.new_bytes)}){counts.needs.new > counts.needs.new_contents && `, 같은 내용 ${n(counts.needs.new - counts.needs.new_contents)}개는 한 번만`}. 원래 폴더의 파일은 그대로입니다.</li>
+      <li>문서함에 새로 복사: 파일 {n(counts.needs.new_contents)}개({displaySize(counts.needs.new_bytes)}){counts.needs.new > counts.needs.new_contents && `, 같은 내용 ${n(counts.needs.new - counts.needs.new_contents)}개는 한 번만`}. 원본 해시와 확장자가 모두 같으면 한 번만 복사합니다.</li>
       {!!counts.needs.left_out && <li>문서함에 넣지 않음: 처리 경로가 없는 형식·0바이트 파일 {n(counts.needs.left_out)}개. 장부에는 남깁니다.</li>}
       <li>장부 기록: 추가 {n(counts.added)} · 변경 {n(counts.modified)} · 이동 {n(counts.moved)} · {counts.missing ? (recordMissing ? `삭제 ${n(counts.missing)}` : `사라진 ${n(counts.missing)}건은 삭제로 기록하지 않음`) : '삭제 없음'}</li>
       <li>{parse ? '반영한 뒤 파싱한 적 없는 문서를 파싱 대기열에 넣습니다.' : '파싱은 접수하지 않습니다.'}</li>
@@ -175,19 +180,19 @@ function ScanResult({ source, scan, job, onNavigate, onStarted, onChanged }: {
       {scan.state !== 'applied' && <div className="sl-needs" role="group" aria-label="문서함 상태로 거르기">
         <span className="sl-muted">문서함</span>
         {NEEDS.map(item => {
-          const count = counts.needs[item.id];
+          const count = counts.needs[item.id] ?? 0;
+          if (item.id === 'left_out' && !count) return null;
           return <button key={item.id} type="button" aria-pressed={need === item.id} disabled={!count && need !== item.id} data-tip={item.tip}
             onClick={() => setNeed(need === item.id ? '' : item.id)}>{item.label} <b>{n(count)}</b>{item.id === 'new' && !!count && <small>{displaySize(counts.needs.new_bytes)}</small>}</button>;
         })}
         {!!counts.needs.processing && <span className="sl-muted">처리 중 {n(counts.needs.processing)}</span>}
-        {!!counts.needs.left_out && <span className="sl-muted" data-tip="처리 경로가 없는 형식이거나 0바이트라 문서함에 넣지 않는다. 장부에는 남고, 그 형식의 파서가 생기면 다음 반영에서 가져온다">가져오지 않음 {n(counts.needs.left_out)}</span>}
         <HelpTip text="숫자는 비교를 마친 때의 문서함 기준이고, 아래 목록의 문서 상태는 지금 값입니다."/>
       </div>}
-      <ScanItems source={source} scan={scan} filter={filter} need={need} onNavigate={onNavigate}/>
+      <ScanItems source={source} scan={scan} filter={filter} need={scan.state === 'applied' ? '' : need} onNavigate={onNavigate}/>
       {scan.state === 'ready' && <div className="sl-apply">
         <div className="sl-apply-options">
           {counts.missing > 0 && <label><input type="checkbox" checked={recordMissing} onChange={event => setRecordMissing(event.target.checked)}/>사라진 {n(counts.missing)}건을 삭제로 기록</label>}
-          <label><input type="checkbox" checked={parse} onChange={event => setParse(event.target.checked)}/>반영한 뒤 파싱 전 문서 파싱 접수{counts.needs.new_contents + counts.needs.unparsed > 0 && ` (약 ${n(counts.needs.new_contents + counts.needs.unparsed)}건)`}</label>
+          <label><input type="checkbox" checked={parse} onChange={event => setParse(event.target.checked)}/>반영한 뒤 파싱 전 문서 파싱 접수{candidates > 0 && ` (약 ${n(candidates)}건)`}</label>
         </div>
         <div className="sl-apply-actions">
           <button type="button" className="button-secondary" onClick={() => void discard()} disabled={busy || !!job}>버리기</button>
@@ -233,6 +238,12 @@ function Ledger({ source, scans, onNavigate }: { source: Source; scans: SourceSc
       <label className="sl-search"><Search size={15} aria-hidden="true"/><input value={query} onChange={event => setQuery(event.target.value)} placeholder="경로 찾기" aria-label="장부에서 경로 찾기"/>
         {query && <button type="button" onClick={() => setQuery('')} aria-label="찾기 지우기"><X size={14}/></button>}</label>
       <span className="sl-muted">{n(total)}개</span>
+      {source.last_scan_id && source.present > 0 && <div className="sl-export">
+        <a className="button-secondary" href={documentSetUrl(source.id)} download>
+          <Download size={14} aria-hidden="true"/>현재 문서 전체 JSONL
+        </a>
+        <HelpTip text="검색 조건과 관계없이 삭제되지 않은 경로를 한 줄씩 저장합니다. 최신 파싱에 성공한 본문만 포함합니다. watsonx.data 연계용 중간 파일이며 외부로 전송하지 않습니다."/>
+      </div>}
     </div>
     {error && <p className="sl-alert is-error" role="alert"><CircleAlert size={16}/>{error}</p>}
     <div className="sl-table is-ledger" role="table" aria-label="장부">

@@ -15,8 +15,9 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from app.repository import now
-from app.source_ledger import CHANGED, PRESENT
+from app.adapters.registry import PARSER_BY_EXTENSION
+from app.repository import LATEST_RUN, now
+from app.source_ledger import PRESENT, source_format
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS sources (
@@ -39,7 +40,7 @@ CREATE TABLE IF NOT EXISTS source_scans (
 );
 CREATE TABLE IF NOT EXISTS source_scan_items (
     scan_id TEXT NOT NULL, key TEXT NOT NULL, path TEXT, size INTEGER, mtime TEXT, sha256 TEXT,
-    verdict TEXT NOT NULL, prev_sha256 TEXT, moved_from TEXT, duplicate_of TEXT, document_id TEXT, note TEXT,
+    verdict TEXT NOT NULL, prev_sha256 TEXT, moved_from TEXT, duplicate_of TEXT, document_id TEXT, note TEXT, match_format TEXT,
     PRIMARY KEY (scan_id, key)
 );
 CREATE INDEX IF NOT EXISTS source_scan_items_verdict ON source_scan_items(scan_id, verdict);
@@ -54,6 +55,25 @@ CREATE INDEX IF NOT EXISTS source_items_sha ON source_items(sha256);
 '''
 ITEM_FIELDS = ("key", "path", "size", "mtime", "sha256", "verdict", "prev_sha256", "moved_from", "duplicate_of", "document_id", "note")
 _DOC = "d.seq AS doc_seq, d.name AS doc_name, d.status AS doc_status, d.format AS doc_format"
+
+
+_PREFERRED = """(status='completed') DESC, (latest_success_run_id IS NOT NULL) DESC,
+                (status='processing') DESC, created_at DESC, seq DESC"""
+
+
+def match_format(path: str | None, size: int | None) -> str:
+    fmt = source_format(path) if path and size else ""
+    return fmt if fmt in PARSER_BY_EXTENSION else ""
+
+
+def row_format(row: dict) -> str:
+    fmt = row.get("match_format")
+    return fmt if fmt is not None else match_format(row["path"], row["size"])
+
+
+def _best_document(digest: str, fmt: str) -> str:
+    return f"""(SELECT x.id FROM documents x WHERE x.source_sha256={digest} AND x.format={fmt}
+                ORDER BY {_PREFERRED} LIMIT 1)"""
 
 
 class StaleScan(Exception):
@@ -92,8 +112,10 @@ class SourceStore:
     def initialize(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            if "match_format" not in {row[1] for row in conn.execute("PRAGMA table_info(source_scan_items)")}:
+                conn.execute("ALTER TABLE source_scan_items ADD COLUMN match_format TEXT")
             if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='documents'").fetchone():
-                conn.execute("CREATE INDEX IF NOT EXISTS documents_source_sha ON documents(source_sha256)")
+                conn.execute(f"CREATE INDEX IF NOT EXISTS documents_source_match ON documents(source_sha256, format, {_PREFERRED})")
 
     def recover(self) -> None:
         """서버가 멈춰 끝나지 않은 일: 비교하던 것은 실패로, 반영하던 것은 다시 반영할 수 있게 둔다(가져온 문서는 해시로 다시 찾는다)."""
@@ -162,6 +184,22 @@ class SourceStore:
                                 f"WHERE {clause} ORDER BY i.key LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
         return {"total": total, "items": [dict(row) for row in rows]}
 
+    def document_set(self, source_id: str, include_deleted: bool) -> tuple[dict, list[sqlite3.Row]]:
+        with self.connect() as conn:
+            conn.execute("BEGIN")
+            source = conn.execute("SELECT id, name, last_scan_id FROM sources WHERE id=?", (source_id,)).fetchone()
+            if not source:
+                raise KeyError(source_id)
+            rows = conn.execute(f"""SELECT i.key, i.sha256, i.size, i.mtime, i.state, i.last_scan_id, i.moved_to, i.document_id,
+                        d.source_sha256 AS doc_sha, d.format AS doc_format, d.size_bytes AS doc_size,
+                        d.status AS parse_status, d.result_file, d.error_code,
+                        r.run_id AS parse_run_id, r.result_key, r.parser, r.parser_version, r.warnings, r.warning_codes
+                    FROM source_items i LEFT JOIN documents d ON d.id=i.document_id
+                    LEFT JOIN parse_runs r ON r.document_id=d.id AND r.run_id={LATEST_RUN}
+                    WHERE i.source_id=? AND (? OR i.state='present') ORDER BY i.document_id, i.key""",
+                                (source_id, include_deleted)).fetchall()
+        return dict(source), rows
+
     # ------------------------------------------------------------ 비교
     def create_scan(self, source: dict, root: str, folder: str) -> dict:
         scan_id, stamp = uuid4().hex, now()
@@ -183,8 +221,9 @@ class SourceStore:
                     state: str = "ready") -> None:
         """state: 바로 반영할 비교는 applying으로 끝내 다른 요청이 ready로 보고 반영하지 않게 한다."""
         with self.connect() as conn:
-            conn.executemany(f"INSERT INTO source_scan_items ({','.join(ITEM_FIELDS)}, scan_id) VALUES ({','.join('?' * len(ITEM_FIELDS))}, ?)",
-                             ([row.get(field) for field in ITEM_FIELDS] + [scan_id] for row in rows))
+            fields = (*ITEM_FIELDS, "match_format", "scan_id")
+            conn.executemany(f"INSERT INTO source_scan_items ({','.join(fields)}) VALUES ({','.join('?' * len(fields))})",
+                             ([row.get(field) for field in ITEM_FIELDS] + [row_format(row), scan_id] for row in rows))
             conn.execute("UPDATE source_scans SET state=?, finished_at=?, files=?, bytes=?, seconds=?, previous_present=?, counts=? WHERE id=?",
                          (state, now(), files, size, round(seconds, 2), previous_present, json.dumps(counts, ensure_ascii=False), scan_id))
 
@@ -221,7 +260,7 @@ class SourceStore:
             return [dict(row) for row in conn.execute(f"SELECT * FROM source_scan_items WHERE {where} ORDER BY key", params)]
 
     def scan_items(self, scan_id: str, *, verdict: str = "", need: str = "", query: str = "", offset: int = 0, limit: int = 100) -> dict:
-        """need: new(문서함에 같은 원본이 없음)·unparsed·parsed·failed·processing. 문서 상태는 지금 값이다."""
+        """반영 전에는 재사용 후보를, 반영 후에는 실제 연결된 문서의 현재 상태를 조회한다."""
         where, params = ["i.scan_id=?"], [scan_id]
         if verdict == "duplicates":
             where.append("i.duplicate_of IS NOT NULL")
@@ -234,30 +273,49 @@ class SourceStore:
         if query:
             where.append("i.key LIKE ? ESCAPE '\\'")
             params.append("%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
-        join = ("LEFT JOIN documents d ON d.id = COALESCE(i.document_id, (SELECT x.id FROM documents x WHERE x.source_sha256=i.sha256 "
-                "ORDER BY x.latest_success_run_id IS NULL, x.created_at DESC LIMIT 1))")
-        need_sql = {"new": "i.verdict IN ('added','modified','moved','unchanged') AND d.id IS NULL", "unparsed": "d.status='uploaded'",
-                    "parsed": "d.status='completed'", "failed": "d.status IN ('failed','unsupported')", "processing": "d.status='processing'"}
-        if need in need_sql:
-            where.append(need_sql[need])
-        clause = " AND ".join(where)
         with self.connect() as conn:
-            total = conn.execute(f"SELECT COUNT(*) FROM source_scan_items i {join} WHERE {clause}", params).fetchone()[0]
-            rows = conn.execute(f"SELECT i.*, d.id AS doc_id, {_DOC} FROM source_scan_items i {join} WHERE {clause} "
-                                f"ORDER BY CASE i.verdict WHEN 'missing' THEN 1 ELSE 0 END, i.key LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
+            conn.execute("BEGIN")
+            scan = conn.execute("SELECT state FROM source_scans WHERE id=?", (scan_id,)).fetchone()
+            applied = scan and scan["state"] == "applied"
+            target = "i.document_id"
+            conn.create_function("eligible", 2, match_format, deterministic=True)
+            fmt = "COALESCE(i.match_format,eligible(i.path,i.size))"
+            if not applied:
+                target = _best_document("i.sha256", f"NULLIF({fmt},'')")
+            join = f"LEFT JOIN documents d ON d.id={target}"
+            need_sql = {"new": f"{fmt}<>'' AND d.id IS NULL AND i.note IS NULL",
+                        "left_out": f"{fmt}=''",
+                        "unparsed": "d.status='uploaded'", "parsed": "d.status='completed'",
+                        "failed": "d.status IN ('failed','unsupported')", "processing": "d.status='processing'"}
+            if need in need_sql:
+                where.extend(["i.sha256 IS NOT NULL", need_sql[need]])
+            clause = " AND ".join(where)
+            order = "i.key" if verdict or need else "(i.verdict='missing'), i.key"
+            table = "source_scan_items i"
+            if need:
+                table += " " + join
+            total = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {clause}", params).fetchone()[0]
+            if need:
+                sql = f"SELECT i.*, d.id AS doc_id, {_DOC} FROM {table} WHERE {clause} ORDER BY {order} LIMIT ? OFFSET ?"
+            else:
+                page = f"SELECT i.* FROM {table} WHERE {clause} ORDER BY {order} LIMIT ? OFFSET ?"
+                sql = f"SELECT i.*, d.id AS doc_id, {_DOC} FROM ({page}) i {join} ORDER BY {order}"
+            rows = conn.execute(sql, (*params, limit, offset)).fetchall()
         return {"total": total, "items": [dict(row) for row in rows]}
 
-    def documents_by_sha(self, digests: set[str]) -> dict[str, dict]:
-        """원본 해시 → 문서함 문서(성공 실행이 있는 것, 그다음 최근 것 우선)."""
-        out: dict[str, dict] = {}
-        wanted = [d for d in digests if d]
+    def documents_by_content(self, keys: list[tuple[str, str]]) -> dict[tuple[str, str], dict]:
+        best = _best_document("w.digest", "w.fmt")
+        out = {}
         with self.connect() as conn:
-            for start in range(0, len(wanted), 500):
-                part = wanted[start:start + 500]
-                rows = conn.execute(f"SELECT id, status, source_sha256, latest_success_run_id FROM documents WHERE source_sha256 IN ({','.join('?' * len(part))}) "
-                                    "ORDER BY latest_success_run_id IS NULL, created_at DESC", part).fetchall()
+            for start in range(0, len(keys), 400):
+                part = keys[start:start + 400]
+                values = ",".join(["(?,?)"] * len(part))
+                rows = conn.execute(f"""WITH wanted(digest,fmt) AS (VALUES {values})
+                                     SELECT d.id, d.status, d.source_sha256, d.format
+                                     FROM wanted w JOIN documents d ON d.id={best}""",
+                                    [value for key in part for value in key])
                 for row in rows:
-                    out.setdefault(row["source_sha256"], dict(row))
+                    out[row["source_sha256"], row["format"]] = dict(row)
         return out
 
     # ------------------------------------------------------------ 반영
@@ -272,36 +330,33 @@ class SourceStore:
             current = conn.execute("SELECT last_scan_id FROM sources WHERE id=?", (source_id,)).fetchone()[0]
             if current != scan["base_scan_id"]:
                 raise StaleScan
-            rows = [dict(row) for row in conn.execute("SELECT * FROM source_scan_items WHERE scan_id=?", (scan_id,))]
-            existing = {row["key"]: dict(row) for row in conn.execute("SELECT * FROM source_items WHERE source_id=?", (source_id,))}
-            for row in rows:
-                key, verdict = row["key"], row["verdict"]
-                if key in skipped:
-                    conn.execute("UPDATE source_scan_items SET note=? WHERE scan_id=? AND key=?", (skipped[key], scan_id, key))
-                    continue
-                if verdict in PRESENT:
-                    old = existing.get(key)
-                    fresh = old is None or old["state"] == "deleted"
-                    conn.execute("""INSERT INTO source_items (source_id,key,path,sha256,size,mtime,state,first_scan_id,last_scan_id,changed_scan_id,document_id)
-                        VALUES (?,?,?,?,?,?,'present',?,?,?,?)
-                        ON CONFLICT(source_id,key) DO UPDATE SET path=excluded.path, sha256=excluded.sha256, size=excluded.size, mtime=excluded.mtime,
-                          state='present', last_scan_id=excluded.last_scan_id, document_id=excluded.document_id,
+            conn.executemany("UPDATE source_scan_items SET document_id=? WHERE scan_id=? AND key=?",
+                             ((doc_id, scan_id, key) for key, doc_id in links.items()))
+            conn.executemany("UPDATE source_scan_items SET note=? WHERE scan_id=? AND key=?",
+                             ((note, scan_id, key) for group in (notes, skipped) for key, note in group.items()))
+            applied = "scan_id=? AND (document_id IS NOT NULL OR key IN (SELECT key FROM left_out))"
+            conn.execute("CREATE TEMP TABLE left_out (key TEXT PRIMARY KEY)")
+            conn.executemany("INSERT INTO left_out VALUES (?)", ((key,) for key in notes))
+            conn.execute(f"""INSERT INTO source_items
+                        (source_id,key,path,sha256,size,mtime,state,first_scan_id,last_scan_id,changed_scan_id,document_id)
+                        SELECT ?,key,path,sha256,size,mtime,'present',scan_id,scan_id,scan_id,document_id
+                        FROM source_scan_items WHERE {applied}
+                        ON CONFLICT(source_id,key) DO UPDATE SET path=excluded.path, sha256=excluded.sha256,
+                          size=excluded.size, mtime=excluded.mtime, state='present', last_scan_id=excluded.last_scan_id,
+                          document_id=excluded.document_id,
                           first_scan_id=CASE WHEN source_items.state='deleted' THEN excluded.first_scan_id ELSE source_items.first_scan_id END,
-                          changed_scan_id=CASE WHEN ? THEN excluded.changed_scan_id ELSE source_items.changed_scan_id END,
-                          deleted_scan_id=NULL, moved_to=NULL""",
-                                 (source_id, key, row["path"], row["sha256"], row["size"], row["mtime"], scan_id, scan_id, scan_id, links.get(key),
-                                  fresh or verdict in CHANGED))
-                    conn.execute("UPDATE source_scan_items SET document_id=?, note=COALESCE(?, note) WHERE scan_id=? AND key=?",
-                                 (links.get(key), notes.get(key), scan_id, key))
-                    if verdict == "moved" and row["moved_from"]:
-                        conn.execute("UPDATE source_items SET state='deleted', deleted_scan_id=?, moved_to=? WHERE source_id=? AND key=?",
-                                     (scan_id, key, source_id, row["moved_from"]))
-                elif verdict == "missing":
-                    if record_missing:
-                        conn.execute("UPDATE source_items SET state='deleted', deleted_scan_id=? WHERE source_id=? AND key=? AND state='present'",
-                                     (scan_id, source_id, key))
-                    else:
-                        conn.execute("UPDATE source_scan_items SET note='삭제로 기록하지 않음' WHERE scan_id=? AND key=?", (scan_id, key))
+                          changed_scan_id=CASE WHEN source_items.state='deleted' OR source_items.sha256 IS NOT excluded.sha256
+                              THEN excluded.changed_scan_id ELSE source_items.changed_scan_id END,
+                          deleted_scan_id=NULL, moved_to=NULL""", (source_id, scan_id))
+            moves = conn.execute(f"SELECT moved_from,key FROM source_scan_items WHERE {applied} AND verdict='moved'", (scan_id,))
+            conn.executemany("UPDATE source_items SET state='deleted', deleted_scan_id=?, moved_to=? WHERE source_id=? AND key=?",
+                             ((scan_id, key, source_id, origin) for origin, key in moves))
+            if record_missing:
+                conn.execute("""UPDATE source_items SET state='deleted', deleted_scan_id=? WHERE source_id=? AND state='present'
+                                AND key IN (SELECT key FROM source_scan_items WHERE scan_id=? AND verdict='missing')""",
+                             (scan_id, source_id, scan_id))
+            else:
+                conn.execute("UPDATE source_scan_items SET note='삭제로 기록하지 않음' WHERE scan_id=? AND verdict='missing'", (scan_id,))
             conn.execute("UPDATE source_scans SET state='applied', applied_at=?, options=?, outcome=? WHERE id=?",
                          (stamp, json.dumps(options, ensure_ascii=False), json.dumps(outcome, ensure_ascii=False), scan_id))
             conn.execute("UPDATE sources SET last_scan_id=?, updated_at=? WHERE id=?", (scan_id, stamp, source_id))

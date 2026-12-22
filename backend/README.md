@@ -65,6 +65,10 @@ export DOCOPS_DOCLING_ARTIFACTS=/path/to/prepared/models
 
 원본, SQLite DB, 결과는 프로젝트의 `runtime/`에 남으며 Git 대상에서 제외됩니다. 파일명은 메타데이터로만 사용하고 실제 경로는 서버가 생성한 ID를 사용합니다. 업로드 크기와 CSV 행 수 제한은 없습니다. 단일 서버와 전용 단일 파싱 워커를 전제로 하며, 대기 건수 제한은 없습니다. 서버 종료 시 대기 작업은 실패 상태로 기록되며, 갑작스러운 종료로 남은 진행 중 상태는 다음 시작 시 실패 상태로 복구됩니다. 마지막 성공 결과는 재처리 실패나 중단 이후에도 보존합니다. 이 서비스는 운영용 인증·권한 시스템을 포함하지 않습니다.
 
+## 원천 장부와 문서별 JSONL
+
+원천 장부는 원본 해시와 확장자가 같은 문서만 재사용합니다. `GET /api/live/sources/{id}/document-set.jsonl`은 마지막 반영 원천의 경로마다 본문·메타 한 행을 보냅니다. `include_deleted=true`면 삭제 기록을 포함합니다. [열과 상태 계약](../docs/API_AND_DATA_CONTRACT.md#161-문서별-jsonl-계약)과 [합성 측정](../docs/reports/document-set-deduplication.md)을 참고하세요.
+
 ## 테스트
 
 ```bash

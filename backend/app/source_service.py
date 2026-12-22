@@ -13,9 +13,8 @@ import unicodedata
 
 from app import source_ledger
 from app.folder_import import ImportPathError, hidden, locate, relative, resolve_roots, root_candidates
-from app.formats import extension_of
 from app.service import Conflict, DocumentService, InvalidName, MissingDocument, QueueUnavailable
-from app.source_store import SourceStore, StaleScan
+from app.source_store import SourceStore, StaleScan, row_format
 
 logger = logging.getLogger(__name__)
 
@@ -145,13 +144,20 @@ class SourceService:
             scan["progress"] = dict(job)
         return scan
 
-    def _left_out(self, row: dict, supported: set[str]) -> str:
-        """문서함에 넣지 않을 까닭(넣으면 '')."""
-        if not row["size"]:
-            return "0바이트 파일이라 문서함에 넣지 않음"
-        if extension_of(row["path"]) not in supported:
-            return "처리 경로가 없는 형식이라 문서함에 넣지 않음"
-        return ""
+    def _matches(self, rows: list[dict]):
+        groups: dict[tuple[str, str], list[dict]] = {}
+        left: dict[str, str] = {}
+        for row in rows:
+            if row["verdict"] not in source_ledger.PRESENT:
+                continue
+            fmt = row["match_format"] = row_format(row)
+            if not row["size"]:
+                left[row["key"]] = "0바이트 파일이라 문서함에 넣지 않음"
+            elif not fmt:
+                left[row["key"]] = "처리 경로가 없는 형식이라 문서함에 넣지 않음"
+            else:
+                groups.setdefault((row["sha256"], fmt), []).append(row)
+        return groups, left, self.store.documents_by_content(list(groups))
 
     def _place(self, source: dict) -> Path | None:
         try:
@@ -238,14 +244,15 @@ class SourceService:
         return self.scan_of(source_id, scan["id"])
 
     def _scan_then_apply(self, scan: dict, folder: Path, name: str) -> None:
-        if not self._scan(scan, folder, name, then="applying"):
+        rows = self._scan(scan, folder, name, then="applying")
+        if rows is None:
             return
         done = self.store.scan(scan["id"])
         record = not done["counts"]["missing_alert"]
         self.job.update(kind="apply", phase="importing", files=0, files_done=0, bytes=0, bytes_done=0)
-        self._apply(done, name, folder, record, False, "agent")
+        self._apply(done, name, folder, record, False, "agent", rows)
 
-    def _scan(self, scan: dict, folder: Path, name: str, then: str = "ready") -> bool:
+    def _scan(self, scan: dict, folder: Path, name: str, then: str = "ready") -> list[dict] | None:
         job, started = self.job, time.monotonic()
         try:
             found = list(source_ledger.walk(folder))
@@ -274,32 +281,25 @@ class SourceService:
                 raise source_ledger.Interrupted
             previous = self.store.previous(scan["source_id"])
             rows = source_ledger.classify(previous, found)
-            docs = self.store.documents_by_sha({row["sha256"] for row in rows if row["sha256"]})
+            groups, left, docs = self._matches(rows)
             counts = source_ledger.counts(rows)
-            needs = {"new": 0, "new_contents": 0, "new_bytes": 0, "unparsed": 0, "parsed": 0, "failed": 0, "processing": 0, "left_out": 0}
-            copies: set[str] = set()
-            supported = set(self.documents.parsers.routes())
-            for row in rows:
-                if row["verdict"] not in source_ledger.PRESENT:
-                    continue
-                doc = docs.get(row["sha256"])
-                if doc is None and self._left_out(row, supported):
-                    needs["left_out"] += 1
-                elif doc is None:
-                    needs["new"] += 1
-                    if row["sha256"] not in copies:
-                        copies.add(row["sha256"])
-                        needs["new_contents"] += 1
-                        needs["new_bytes"] += row["size"] or 0
+            needs = {"new": 0, "new_contents": 0, "new_bytes": 0, "unparsed": 0, "parsed": 0, "failed": 0, "processing": 0, "left_out": len(left)}
+            for key, members in groups.items():
+                doc = docs.get(key)
+                if doc is None:
+                    needs["new"] += len(members)
+                    needs["new_contents"] += 1
+                    needs["new_bytes"] += members[0]["size"]
                 else:
                     status = doc["status"]
                     needs["parsed" if status == "completed" else "unparsed" if status == "uploaded"
-                          else "processing" if status == "processing" else "failed"] += 1
+                          else "processing" if status == "processing" else "failed"] += len(members)
             counts["needs"] = needs
+            counts["parse_candidates"] = needs["new_contents"] + sum(doc["status"] == "uploaded" for doc in docs.values())
             counts["missing_alert"] = source_ledger.missing_alert(len(previous), counts["missing"])
             self.store.finish_scan(scan["id"], rows, files=len(found), size=job["bytes"], seconds=time.monotonic() - started,
                                    previous_present=len(previous), counts=counts, state=then)
-            return True
+            return rows
         except source_ledger.Interrupted:
             self.store.fail_scan(scan["id"], "서버를 멈춰 비교를 끝내지 못했습니다. 다시 비교하세요.")
         except OSError as exc:
@@ -307,7 +307,7 @@ class SourceService:
         except Exception as exc:
             self.store.fail_scan(scan["id"], f"비교 중 오류: {type(exc).__name__}")
             raise
-        return False
+        return None
 
     def apply(self, source_id: str, scan_id: str, *, record_missing: bool, parse: bool, via: str = "screen") -> dict:
         scan = self.scan_of(source_id, scan_id)
@@ -331,51 +331,57 @@ class SourceService:
             raise
         return self.scan_of(source_id, scan_id)
 
-    def _apply(self, scan: dict, name: str, folder: Path, record_missing: bool, parse: bool, via: str) -> None:
+    def _apply(self, scan: dict, name: str, folder: Path, record_missing: bool, parse: bool, via: str,
+               rows: list[dict] | None = None) -> None:
         job = self.job
         try:
-            rows = self.store.scan_rows(scan["id"], source_ledger.PRESENT)
-            docs = self.store.documents_by_sha({row["sha256"] for row in rows})
-            supported = set(self.documents.parsers.routes())
-            left = {row["key"]: reason for row in rows if row["sha256"] not in docs and (reason := self._left_out(row, supported))}
-            todo = [row for row in rows if row["sha256"] not in docs and row["key"] not in left]
-            job.update(files=len(todo), bytes=sum(row["size"] or 0 for row in todo))
+            if rows is None:
+                rows = self.store.scan_rows(scan["id"], source_ledger.PRESENT)
+            groups, left, docs = self._matches(rows)
+            todo = [members[0] for key, members in groups.items() if key not in docs]
+            job.update(files=len(todo), bytes=sum(row["size"] for row in todo))
             links: dict[str, str] = {}
             skipped: dict[str, str] = {}
+            candidates: set[str] = set()
             imported = 0
             label = f"원천 '{name}' 비교 {scan['seq']}"
 
             def advance(count: int) -> None:
-                job["bytes_done"] += count
+                job["bytes_done"] = min(job["bytes_done"] + count, end)
 
-            for row in rows:
-                if self._stop.is_set():
-                    raise source_ledger.Interrupted
-                doc = docs.get(row["sha256"])
-                if doc is None and row["key"] in left:
-                    continue
-                if doc is None:
+            for key, members in groups.items():
+                doc = docs.get(key)
+                copying = doc is None
+                end = job["bytes_done"] + members[0]["size"]
+                for row in members:
+                    if self._stop.is_set():
+                        raise source_ledger.Interrupted
+                    path = folder / row["path"]
                     try:
-                        doc = self.documents.store_local(folder / row["path"], f"{label}: {row['path']}", expected_sha256=row["sha256"], progress=advance)
+                        if doc is None:
+                            doc = self.documents.store_local(path, f"{label}: {row['path']}", expected_sha256=row["sha256"], progress=advance)
+                            imported += 1
+                        elif not source_ledger.still_matches(path, row, self._stop.is_set):
+                            raise Conflict("비교한 뒤 파일 내용이 바뀌었습니다.")
+                        links[row["key"]] = doc["id"]
+                        if parse and doc["status"] == "uploaded":
+                            candidates.add(doc["id"])
                     except Conflict as exc:
                         skipped[row["key"]] = str(exc)
                     except InvalidName as exc:
                         skipped[row["key"]] = f"문서함에 넣을 수 없는 이름: {exc}"
                     except OSError as exc:
                         skipped[row["key"]] = f"읽을 수 없음: {exc.strerror or exc}"
-                    else:
-                        docs[row["sha256"]] = doc
-                        imported += 1
+                if copying:
                     job["files_done"] += 1
-                if doc is not None:
-                    links[row["key"]] = doc["id"]
+                    job["bytes_done"] = end
             job["phase"] = "recording"
             outcome = {"imported": imported, "linked": len(links), "skipped": len(skipped), "left_out": len(left), "queued": 0, "not_queued": 0}
             options = {"record_missing": record_missing, "parse": parse, "via": via}
             self.store.apply(scan, links, skipped, record_missing=record_missing, options=options, outcome=outcome, notes=left)
             if parse:
                 job["phase"] = "queueing"
-                queued, refused = self._queue(set(links.values()))
+                queued, refused = self._queue(candidates)
                 outcome.update(queued=queued, not_queued=refused)
                 self.store.set_outcome(scan["id"], outcome)
         except StaleScan:

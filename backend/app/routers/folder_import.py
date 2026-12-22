@@ -68,7 +68,9 @@ def import_files(body: ImportRequest, request: Request):
     """고른 파일을 로컬 저장소에 복사한다. 같은 원본(이름·크기·SHA-256)이 이미 있으면 그 문서를 돌려준다."""
     base = _root(body.root)
     service = request.app.state.documents
-    docs = service.repo.list_all()
+    by_key: dict[tuple[str, int], list[dict]] = {}
+    for doc in service.repo.list_all():
+        by_key.setdefault((doc["name"], doc["size_bytes"]), []).append(doc)
     items = []
     for rel in dict.fromkeys(body.paths):
         try:
@@ -79,13 +81,13 @@ def import_files(body: ImportRequest, request: Request):
             if size == 0:
                 raise ImportPathError("빈 파일은 가져오지 않습니다.")
             name, _ = clean_name(path.name)
-            candidates = [doc for doc in docs if doc["name"] == name and doc["size_bytes"] == size]
+            candidates = by_key.setdefault((name, size), [])
             same = service.same_original(path, candidates, file_sha256(path)) if candidates else None
             if same:
                 items.append({"path": rel, "outcome": "reused", "document": service.get(same["id"])})
                 continue
             doc = service.store_local(path, str(path))
-            docs.insert(0, doc)
+            candidates.insert(0, doc)
             items.append({"path": rel, "outcome": "imported", "document": doc})
         except ImportPathError as exc:
             items.append({"path": rel, "outcome": "failed", "reason": str(exc)})

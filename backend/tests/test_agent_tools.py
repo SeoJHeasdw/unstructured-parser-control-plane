@@ -873,3 +873,15 @@ def test_open_agent_uses_saved_ocr_for_next_parse(live, monkeypatch):
             assert ("chat_template_kwargs" in fake.requests[-1]["body"]) == (kind == "general")
     finally:
         fake.close()
+
+
+def test_folder_ledger_reports_byte_duplicates_but_parses_each_format(live, monkeypatch):
+    ops, docs = live["ops"], live["docs"]
+    monkeypatch.setenv("DOCOPS_AGENT_ROOTS", str(docs))
+    data = (docs / "sub" / "온도기록.csv").read_bytes()
+    (docs / "copy.txt").write_bytes(data)
+    (docs / "more.TXT").write_bytes(data)
+    first = call(ops, "parse", target=str(docs))
+    assert "끝 — 3건" in first and "같은 내용 2" in first
+    second = call(ops, "parse", target=str(docs))
+    assert "이미 처리해 다시 하지 않은 문서 3건 포함" in second and "같은 내용 2" in second

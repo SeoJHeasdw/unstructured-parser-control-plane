@@ -149,3 +149,24 @@ def test_other_sites_cannot_use_folder_import(client):
 def test_request_limits(client):
     assert client.post("/api/live/import", json={"root": 0, "paths": []}).status_code == 422
     assert client.post("/api/live/import", json={"root": 3, "paths": ["기록.csv"]}).status_code == 404
+
+
+def test_import_only_rechecks_matching_versions_on_disk(client, folder, monkeypatch):
+    path = folder / "기록.csv"
+    versions = []
+    for i in range(4):
+        path.write_bytes(f"name,value\nx,{i}\n".encode())
+        versions.append(bring(client, path.name)[0]["document"]["id"])
+    path.write_bytes(b"name,value\nx,0\n")
+    service = client.app.state.documents
+    original = service._source_path
+    reads = []
+
+    def read(doc):
+        reads.append(doc["id"])
+        return original(doc)
+
+    monkeypatch.setattr(service, "_source_path", read)
+    item, = bring(client, path.name)
+    assert item["outcome"] == "reused" and item["document"]["id"] == versions[0]
+    assert reads == [versions[0]]

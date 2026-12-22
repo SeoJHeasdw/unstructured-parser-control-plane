@@ -78,6 +78,34 @@ describe('원천 장부', () => {
     await waitFor(() => expect(posted).toEqual([{ record_missing: false, parse: true }]));
   });
 
+  it('같은 내용과 제외 사유를 함께 보이고 경로 수와 접수 건수를 구분한다', async () => {
+    const next = { ...scan, counts: { ...counts, parse_candidates: 4, needs: { ...counts.needs, unparsed: 6, left_out: 1 } } };
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      calls.push(path);
+      if (path === '/api/live/sources') return json({ sources: [source], job: null });
+      if (path === '/api/live/sources/a') return json({ ...source, scans: [next, applied] });
+      if (path.startsWith('/api/live/sources/a/scans/s2/items')) return json({ total: 1, items: [
+        item('사본.bin', 'moved', { moved_from: '이전.bin', duplicate_of: '정본.txt', note: '처리 경로 없음' }),
+      ] });
+      if (path.startsWith('/api/live/sources/a/items')) return json({ total: 0, items: [] });
+      throw new Error(path);
+    }));
+    const user = userEvent.setup();
+    render(<SourceLedger active onNavigate={() => {}}/>);
+    expect(await screen.findByText('정본.txt')).toBeTruthy();
+    expect(screen.getByText('이전.bin')).toBeTruthy();
+    expect(screen.getByText('처리 경로 없음')).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: /파싱 접수.*약 4건/ })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /가져오지 않음 1/ }));
+    await waitFor(() => expect(calls.some(path => path.includes('need=left_out'))).toBe(true));
+    await user.click(screen.getByRole('tab', { name: /^장부/ }));
+    const download = await screen.findByRole('link', { name: /현재 문서 전체 JSONL/ });
+    expect(download.getAttribute('href')).toBe('/api/live/sources/a/document-set.jsonl');
+    expect(calls.some(path => path.includes('document-set'))).toBe(false);
+  });
+
   it('OpenCode가 반영한 비교를 표시하고, 원천은 확인을 받아 장부만 지운다', async () => {
     const byAgent = { ...applied, options: { record_missing: true, parse: false, via: 'agent' } };
     const removed: string[] = [];

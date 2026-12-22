@@ -30,6 +30,7 @@ from app.agent import codes
 from app.agent.client import Api, ApiError, ServerDown
 from app.filelock import try_lock, unlock
 from app.folder_import import hidden, resolve_roots, root_candidates
+from app.source_ledger import source_format
 
 PROJECT = Path(__file__).resolve().parents[3]
 APP_DIR = Path(__file__).resolve().parents[1]
@@ -1003,10 +1004,11 @@ class Ops:
 
     def _documents_by_id(self, ids: list[str]) -> dict[str, dict]:
         found: dict[str, dict] = {}
-        ids = list(dict.fromkeys(ids))
+        wanted = dict.fromkeys(ids)
+        ids = list(wanted)
         for start in range(0, len(ids), 200):  # 서버가 한 번에 받는 ID 수
             for doc in self.api.get("/api/live/documents", ids=",".join(ids[start:start + 200]))["documents"]:
-                if doc["id"] in ids:  # ids를 모르는 이전 서버는 전체 목록을 준다
+                if doc["id"] in wanted:  # ids를 모르는 이전 서버는 전체 목록을 준다
                     found[doc["id"]] = doc
         return found
 
@@ -1028,6 +1030,8 @@ class Ops:
             if known:
                 return known, digest
         for candidate in candidates:
+            if candidate.get("source_sha256") and candidate["source_sha256"] != digest:
+                continue
             try:
                 if self.api.source_digest(candidate["id"]) == digest:
                     return candidate, digest
@@ -1154,20 +1158,22 @@ class Ops:
     def _ledger_failed(self, batch: dict, message: str) -> None:
         batch["ledger"].update(state="failed", error=message)
 
-    def _ledger_items(self, batch: dict, scan: dict) -> None:
-        ledger, folder = batch["ledger"], Path(batch["ledger"]["path"])
-        rows, offset = [], 0
+    def _ledger_rows(self, ledger: dict):
+        offset = 0
         while True:
             page = self.api.get(f"/api/live/sources/{ledger['source']}/scans/{ledger['scan']}/items", verdict="present", offset=offset, limit=500)
-            rows.extend(page["items"])
+            yield from page["items"]
             offset += len(page["items"])
             if not page["items"] or offset >= page["total"]:
                 break
+
+    def _ledger_items(self, batch: dict, scan: dict) -> None:
+        ledger, folder = batch["ledger"], Path(batch["ledger"]["path"])
         supported = set(self.parsers()["routes"])
         skips, items, seen, unlinked = Counter(batch.get("skips", {})), [], set(), 0
-        for row in rows:
+        for row in self._ledger_rows(ledger):
             doc_id = row.get("document_id")
-            extension = Path(row["path"]).suffix.lstrip(".").upper()
+            extension = source_format(row["path"])
             if not row.get("size"):
                 skips["empty"] += 1
                 continue
@@ -1952,7 +1958,7 @@ VERDICT_WORDS = {"ok": "경고 없음", "warn": "경고", "empty": "글자 없�
 VERDICT_LABELS = {"open": "확인 전", "correct": "맞음", "wrong": "틀림", "unclear": "보류"}
 SEVERITY_WORDS = {"high": "높음", "medium": "보통", "low": "낮음"}
 UNIT_STATES = {"hidden": "숨김", "empty": "글자 없음", "garbled": "글자 층 깨짐", "scan": "스캔"}
-LEDGER_WORDS = {"added": "추가", "modified": "변경", "moved": "이동", "unchanged": "그대로", "missing": "사라짐", "unreadable": "읽지 못함"}
+LEDGER_WORDS = {"added": "추가", "modified": "변경", "moved": "이동", "unchanged": "그대로", "missing": "사라짐", "unreadable": "읽지 못함", "duplicates": "같은 내용"}
 SKIP_WORDS = {"lock": "Office 잠금 파일", "hidden": "숨김·시스템 파일", "empty": "0바이트"}
 
 TOOL_ARGS = {

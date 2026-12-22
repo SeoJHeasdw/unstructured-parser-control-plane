@@ -1,7 +1,9 @@
 """원천 장부 API: 원천 폴더를 지난 장부와 비교하고, 확인한 뒤 반영한다."""
 from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.document_set import json_lines, records
 from app.service import Conflict
 from app.source_service import Busy, SourceError
 
@@ -90,6 +92,18 @@ def ledger_items(source_id: str, request: Request, state: str = Query("present",
     return service.store.items(source_id, state=state, query=q, offset=offset, limit=limit)
 
 
+@router.get("/{source_id}/document-set.jsonl")
+def export_document_set(source_id: str, request: Request, include_deleted: bool = False):
+    service = _service(request)
+    source, rows = _call(service.store.document_set, source_id, include_deleted)
+    if not source["last_scan_id"]:
+        raise HTTPException(409, "비교를 장부에 반영한 뒤 내려받을 수 있습니다.")
+    filename = f"document-set-{source['id']}-{source['last_scan_id']}.jsonl"
+    data = records(source, rows, service.documents.settings.results)
+    return StreamingResponse(json_lines(data), media_type="application/x-ndjson",
+                             headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
 @router.post("/{source_id}/scans", status_code=202)
 def start_scan(source_id: str, request: Request):
     return _call(_service(request).scan, source_id)
@@ -103,7 +117,7 @@ def get_scan(source_id: str, scan_id: str, request: Request):
 @router.get("/{source_id}/scans/{scan_id}/items")
 def scan_items(source_id: str, scan_id: str, request: Request,
                verdict: str = Query("", pattern="^(|added|modified|moved|unchanged|missing|unreadable|duplicates|present)$"),
-               need: str = Query("", pattern="^(|new|unparsed|parsed|failed|processing)$"),
+               need: str = Query("", pattern="^(|new|unparsed|parsed|failed|processing|left_out)$"),
                q: str = Query("", max_length=200), offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500)):
     service = _service(request)
     _call(service.scan_of, source_id, scan_id)

@@ -4,7 +4,7 @@ import type { LiveStatus } from './live';
 export type Verdict = 'added' | 'modified' | 'moved' | 'unchanged' | 'missing' | 'unreadable';
 export type ScanState = 'scanning' | 'ready' | 'applying' | 'applied' | 'failed' | 'discarded';
 export type ScanNeeds = { new: number; new_contents: number; new_bytes: number; unparsed: number; parsed: number; failed: number; processing: number; left_out?: number };
-export type ScanCounts = Record<Verdict, number> & { duplicates: number; needs: ScanNeeds; missing_alert: boolean };
+export type ScanCounts = Record<Verdict, number> & { duplicates: number; parse_candidates?: number; needs: ScanNeeds; missing_alert: boolean };
 export type SourceJob = {
   kind: 'scan' | 'apply'; scan_id: string; source_id: string;
   phase: 'listing' | 'hashing' | 'matching' | 'importing' | 'recording' | 'queueing';
@@ -33,9 +33,10 @@ export type LedgerItem = DocFields & {
   first_scan_id: string; last_scan_id: string; changed_scan_id: string | null; deleted_scan_id: string | null; moved_to: string | null; document_id: string | null;
 };
 export type Page<T> = { total: number; items: T[] };
-export type ItemFilter = { verdict?: Verdict | 'duplicates' | ''; need?: 'new' | 'unparsed' | 'parsed' | 'failed' | 'processing' | ''; q?: string; offset?: number; limit?: number };
+export type ItemFilter = { verdict?: Verdict | 'duplicates' | ''; need?: 'new' | 'left_out' | 'unparsed' | 'parsed' | 'failed' | 'processing' | ''; q?: string; offset?: number; limit?: number };
 
 const URL_BASE = '/api/live/sources';
+export const documentSetUrl = (id: string) => `${URL_BASE}/${encodeURIComponent(id)}/document-set.jsonl`;
 
 async function read<T>(response: Response): Promise<T> {
   if (!response.ok) {
