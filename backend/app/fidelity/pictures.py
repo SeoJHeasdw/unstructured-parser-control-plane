@@ -3,7 +3,7 @@
 문서를 훑는 동안 start()로 그림을 맡기면 모델 호출은 OCR 연결의 동시 호출 수까지 동시에 나가고, 끝에 finish()·description()을
 문서 순서대로 불러 결과를 받는다. 그림 풀기와 한도 계산은 맡긴 스레드에서 해 순서가 매번 같다.
 """
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from hashlib import sha256
 from io import BytesIO
 
@@ -29,6 +29,7 @@ class PictureOcr:
         self.errors: list[str] = []
         self.truncated: list[str] = []  # 답이 끊긴 그림의 위치
         self._pool: ThreadPoolExecutor | None = None
+        self._pending: set[Future] = set()
 
     @property
     def applied(self) -> bool:
@@ -44,7 +45,11 @@ class PictureOcr:
             return future
         if self._pool is None:
             self._pool = ThreadPoolExecutor(self.ocr.width, thread_name_prefix="picture-ocr")
-        return self._pool.submit(fn, *args)
+        if len(self._pending) >= self.ocr.width:
+            _, self._pending = wait(self._pending, return_when=FIRST_COMPLETED)
+        future = self._pool.submit(fn, *args)
+        self._pending.add(future)
+        return future
 
     def _read_frames(self, frames):
         try:
@@ -116,6 +121,7 @@ class PictureOcr:
         if self._pool is not None:
             self._pool.shutdown(wait=True, cancel_futures=True)
             self._pool = None
+            self._pending.clear()
 
     def notes(self) -> list[str]:
         notes = self.ocr.notes()

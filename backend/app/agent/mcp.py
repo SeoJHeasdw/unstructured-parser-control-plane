@@ -41,10 +41,12 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "check": {"type": "string", "enum": ["connection"], "description": "연결 시험에서만 connection. 문서 조회 없이 확인 코드만 반환."}}}, "annotations": _READ},
     {"name": "files", "title": "원본 파일 찾기",
-     "description": "허용 폴더 안의 원본 파일(아직 등록 전)을 형식별로 셉니다. folder를 비우면 허용 폴더 전체.",
+     "description": "파싱에서 건너뛴 파일과 이유는 batch에 B번호만 넣으세요. 현재 폴더는 state=skipped로 건너뜀만, 기본은 처리 가능한 파일을 봅니다.",
      "inputSchema": {"type": "object", "properties": {
          "folder": {"type": "string", "description": "볼 폴더 경로 또는 *.pdf 같은 패턴(선택)"},
-         "offset": {"type": "integer", "minimum": 0, "description": "목록 시작 위치. 기본 0, 다음은 결과에 표시."}}}, "annotations": _READ},
+         "offset": {"type": "integer", "minimum": 0, "description": "목록 시작 위치. 기본 0, 다음은 결과에 표시. folder와 별도 인자."},
+         "state": {"type": "string", "enum": ["ready", "skipped"], "description": "ready 처리 가능, skipped 건너뜀 사유와 파일명."},
+         "batch": {"type": "string", "description": "파싱 당시 건너뛴 파일을 볼 묶음 번호. 예 B1. folder와 함께 쓰지 않음."}}}, "annotations": _READ},
     {"name": "parse", "title": "등록·파싱",
      "description": ("파일을 등록하고 파싱합니다. target에는 파일 경로, 폴더 경로, 파일 이름, '*.pdf' 같은 패턴, "
                      "문서 번호('D12', 'D3 D7'), 또는 'failed'(실패한 문서 다시)를 넣습니다. "

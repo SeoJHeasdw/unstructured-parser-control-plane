@@ -239,3 +239,22 @@ def test_office_pictures_and_descriptions_run_concurrently_once_per_picture(tmp_
     assert inventory["ocr"]["attempted"] == len(sizes) + 1 and inventory["ocr"]["recognized"] == len(sizes) + 1
     assert 1 < gauge.peak <= 4
     assert elapsed < len(posts) * gauge.delay / 2
+
+
+def test_office_ocr_does_not_queue_every_decoded_image_when_service_is_slow(tmp_path, monkeypatch):
+    from app.adapters.ocr import OcrText
+
+    session = ModelOcr(Settings(tmp_path))
+    session.width = 2
+    def slow_read(image):
+        time.sleep(0.04)
+        return OcrText(str(image.width), 1, False)
+
+    monkeypatch.setattr(session, "read", slow_read)
+    pictures = PictureOcr(session)
+    try:
+        keys = [pictures.start(files.png(size, 10)) for size in range(8, 20)]
+        assert sum(not job.done() for job in pictures.cache.values()) <= session.width
+        assert [pictures.finish(key, "슬라이드 1") for key in keys] == [str(i) for i in range(8, 20)]
+    finally:
+        pictures.close()

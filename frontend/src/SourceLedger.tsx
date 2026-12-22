@@ -130,6 +130,8 @@ function ScanResult({ source, scan, job, onNavigate, onStarted, onChanged }: {
     <p>아직 비교하지 않았습니다. <b>지난번과 비교</b>를 누르면 폴더의 파일을 모두 읽어 원본 해시를 만들고 지난 장부와 비교합니다. 비교만으로는 문서함과 장부가 바뀌지 않습니다.
       OpenCode에서 이 폴더를 parse 하면 비교와 반영을 함께 합니다.</p></div>;
   const running = job?.scan_id === scan.id;
+  const appliedSkips = scan.state === 'applied' ? scan.outcome?.left_out ?? 0 : 0;
+  const showSkipped = appliedSkips > 0 && need === 'left_out';
   const stale = scan.state === 'ready' && scan.base_scan_id !== source.last_scan_id;
   const verdictCount = (id: Verdict | 'duplicates') => id === 'duplicates' ? counts?.duplicates ?? 0 : counts?.[id] ?? 0;
   const candidates = counts ? counts.parse_candidates ?? counts.needs.new_contents + counts.needs.unparsed : 0;
@@ -173,9 +175,11 @@ function ScanResult({ source, scan, job, onNavigate, onStarted, onChanged }: {
       {counts.missing_alert && scan.state === 'ready' && <p className="sl-alert is-warn" role="status"><TriangleAlert size={16}/>
         지난 장부 {n(scan.previous_present)}건 중 {n(counts.missing)}건({Math.round(counts.missing / Math.max(1, scan.previous_present ?? 1) * 100)}%)이 이번 폴더에 없습니다. 덤프를 덜 받았는지 확인하세요. 삭제 기록은 기본으로 꺼 두었습니다.</p>}
       <div className="sl-filters" role="group" aria-label="판정으로 거르기">
-        <button type="button" aria-pressed={!filter} onClick={() => setFilter('')}>전체 <b>{n(scan.files != null ? scan.files + counts.missing : 0)}</b></button>
+        <button type="button" aria-pressed={!filter && !showSkipped} onClick={() => { setFilter(''); if (showSkipped) setNeed(''); }}>전체 <b>{n(scan.files != null ? scan.files + counts.missing : 0)}</b></button>
         {VERDICT_ORDER.filter(id => verdictCount(id) > 0).map(id => <button key={id} type="button" aria-pressed={filter === id} className={`is-${id}`}
-          onClick={() => setFilter(filter === id ? '' : id)} data-tip={VERDICTS[id].tip}>{VERDICTS[id].label} <b>{n(verdictCount(id))}</b></button>)}
+          onClick={() => { setFilter(filter === id ? '' : id); if (showSkipped) setNeed(''); }} data-tip={VERDICTS[id].tip}>{VERDICTS[id].label} <b>{n(verdictCount(id))}</b></button>)}
+        {appliedSkips > 0 && <button type="button" aria-pressed={showSkipped} onClick={() => { setFilter(''); setNeed(showSkipped ? '' : 'left_out'); }}
+          data-tip="처리 경로가 없는 형식과 0바이트 파일의 경로 및 사유를 봅니다.">가져오지 않음 <b>{n(appliedSkips)}</b></button>}
       </div>
       {scan.state !== 'applied' && <div className="sl-needs" role="group" aria-label="문서함 상태로 거르기">
         <span className="sl-muted">문서함</span>
@@ -188,7 +192,7 @@ function ScanResult({ source, scan, job, onNavigate, onStarted, onChanged }: {
         {!!counts.needs.processing && <span className="sl-muted">처리 중 {n(counts.needs.processing)}</span>}
         <HelpTip text="숫자는 비교를 마친 때의 문서함 기준이고, 아래 목록의 문서 상태는 지금 값입니다."/>
       </div>}
-      <ScanItems source={source} scan={scan} filter={filter} need={scan.state === 'applied' ? '' : need} onNavigate={onNavigate}/>
+      <ScanItems source={source} scan={scan} filter={filter} need={scan.state === 'applied' && !showSkipped ? '' : need} onNavigate={onNavigate}/>
       {scan.state === 'ready' && <div className="sl-apply">
         <div className="sl-apply-options">
           {counts.missing > 0 && <label><input type="checkbox" checked={recordMissing} onChange={event => setRecordMissing(event.target.checked)}/>사라진 {n(counts.missing)}건을 삭제로 기록</label>}

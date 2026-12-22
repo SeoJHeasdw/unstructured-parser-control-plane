@@ -885,3 +885,62 @@ def test_folder_ledger_reports_byte_duplicates_but_parses_each_format(live, monk
     assert "끝 — 3건" in first and "같은 내용 2" in first
     second = call(ops, "parse", target=str(docs))
     assert "이미 처리해 다시 하지 않은 문서 3건 포함" in second and "같은 내용 2" in second
+
+
+def test_skipped_files_page_independently_and_keep_the_batch_snapshot(live, monkeypatch):
+    ops, docs = live["ops"], live["docs"]
+    monkeypatch.setenv("DOCOPS_AGENT_ROOTS", str(docs))
+    folder = docs / "sub"
+    for number in range(33):
+        (folder / f"skip{number:02d}.bin").write_bytes(b"unsupported")
+    listing = call(ops, "files", folder="sub")
+    assert "건너뜀 33개" in listing and "sub/skip00.bin" in listing
+    assert 'files(folder="sub", state="skipped")' in listing
+    skipped = call(ops, "files", folder="sub", state="skipped")
+    assert "처리 경로 없는 확장자 bin" in skipped and "sub/skip29.bin" in skipped
+    assert "skip30.bin" not in skipped and "온도기록.csv" not in skipped
+    assert 'files(folder="sub", state="skipped", offset=30)' in skipped
+    second = call(ops, "files", folder="sub", state="skipped", offset=30)
+    assert "skip30.bin" in second and "skip32.bin" in second and "skip29.bin" not in second
+    assert "다음 목록" not in second
+    assert not ops.documents()
+    parsed = call(ops, "parse", target=str(folder))
+    assert 'files(batch="B1")' in parsed and "skip00.bin" in parsed
+    (folder / "skip31.bin").rename(folder / "changed.bin")
+    assert 'files(batch="B1", offset=30)' in call(ops, "files", batch="B1")
+    snapshot = call(ops, "files", batch="B1", offset=30)
+    assert "skip31.bin" in snapshot and "changed.bin" not in snapshot
+    assert "changed.bin" in call(ops, "files", folder="sub", state="skipped")
+    assert len(ops.documents()) == 1
+
+
+def test_files_shows_reasons_and_explicit_paging_for_ready_and_skipped(live):
+    ops, docs = live["ops"], live["docs"]
+    for i in range(31):
+        (docs / f"valid{i:02d}.txt").write_bytes(b"a")
+    assert 'files(offset=30)' in call(ops, "files")
+    skipped = call(ops, "files", state="skipped")
+    assert "0바이트" in skipped and "empty.txt" in skipped and "Office 잠금 파일" in skipped and "~$잠금.docx" in skipped
+    assert "보고서.hwp" in skipped and "a.txt" not in skipped
+    assert "bad-arg" in call(ops, "files", state="wrong")
+    result = call(ops, "parse", target=str(docs))
+    assert "empty.txt" in result and "보고서.hwp" in result
+    assert "empty.txt" in call(ops, "files", batch="B1")
+    assert "bad-arg" in call(ops, "files", batch="B1", folder="sub")
+
+
+def test_skipped_files_use_recorded_ledger_for_older_batches(live, monkeypatch):
+    ops, docs = live["ops"], live["docs"]
+    monkeypatch.setenv("DOCOPS_AGENT_ROOTS", str(docs))
+    call(ops, "parse", target=str(docs))
+    batches = ops.store.load("batches", {})
+    batch = batches["items"][0]
+    batch.pop("skip_files")
+    ops.store.save("batches", batches)
+    (docs / "empty.txt").write_bytes(b"now has text")
+    report = call(ops, "files", batch="B1")
+    assert "empty.txt" in report and "보고서.hwp" in report and "~$잠금.docx" not in report
+    batch.pop("ledger")
+    ops.store.save("batches", batches)
+    fallback = call(ops, "files", batch="B1")
+    assert "기록이 없습니다" in fallback and 'state="skipped"' in fallback

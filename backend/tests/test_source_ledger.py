@@ -651,3 +651,15 @@ def test_page_boundaries_and_existing_unsupported_upload_do_not_change_the_plan(
     assert not pages[0].keys() & pages[1].keys()
     assert done["outcome"]["imported"] == 2 and done["outcome"]["linked"] == 504
     assert pages[0]["b.txt"]["doc_id"] == pages[1]["p500.txt"]["doc_id"]
+
+
+def test_applied_left_out_filter_keeps_the_recorded_reason_when_support_changes(client, dump):
+    (dump / "SYS_A" / "old.bin").write_bytes(b"binary")
+    source = make_source(client)
+    body = apply(client, source, scan(client, source))
+    with client.app.state.sources.store.connect() as conn:
+        conn.execute("UPDATE source_scan_items SET match_format=NULL, key='old.rtf', path='old.rtf' WHERE key='old.bin'")
+    assert set(items(client, source, body, need="left_out")) == {"old.rtf"}
+    (dump / "SYS_A" / "목록.csv").unlink()
+    again = apply(client, source, scan(client, source), record_missing=False)
+    assert set(items(client, source, again, need="left_out")) == {"old.bin"}

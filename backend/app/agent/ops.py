@@ -38,7 +38,6 @@ APP_DIR = Path(__file__).resolve().parents[1]
 READ_LIMIT = max(2000, min(60000, int(os.environ.get("DOCOPS_AGENT_READ_CHARS", "12000") or 12000)))
 CALL_TEXT_LIMIT = 12000  # 호출 기록에 남기는 결과 글자 수(콘솔 '호출 기록'에서 펼쳐 본다)
 REF_LIMIT = 3
-LOCK_NAMES = {"thumbs.db", "desktop.ini", ".ds_store"}
 WAIT_POLL_SECONDS = 2.0  # 처리만 기다릴 때 상태를 묻는 간격(등록할 파일이 있으면 0.2초)
 UPLOADS_PER_ROUND = 100  # 한 회차에 등록하는 파일 수(회차 끝에 진행 상황을 저장한다)
 MAX_LOST = 3             # 같은 요청의 응답이 이만큼 끊기면 오류로 남긴다
@@ -574,73 +573,132 @@ class Ops:
                             "전체 경로를 지정하세요.")
         return sorted(matches), wildcard
 
-    def classify(self, files: list[Path], filtered: bool) -> tuple[list[Path], Counter]:
-        supported = set(self.parsers()["routes"])
-        keep, skips = [], Counter()
+    def classify(self, files: list[Path], filtered: bool) -> tuple[list[Path], list[tuple[str, str]]]:
+        supported = self.parsers()["routes"]
+        keep, skipped = [], []
         for index, path in enumerate(files, 1):
             self._tick(f"파일 확인 중 {index:,}/{len(files):,}")
-            name = path.name
-            if name.startswith("~$"):
-                skips["lock"] += 1
-                continue
-            if name.startswith(".") or name.lower() in LOCK_NAMES:
-                skips["hidden"] += 1
-                continue
-            if not self._allowed_file(path) or not path.is_file():
-                skips["hidden"] += 1
-                continue
+            if path.name.startswith("~$"):
+                reason = "lock"
+            elif not self._allowed_file(path) or not path.is_file():
+                reason = "hidden"
+            else:
+                try:
+                    size = path.stat().st_size
+                except OSError:
+                    reason = "unreadable"
+                else:
+                    reason = _skip_reason(path.name, size, supported if filtered else None)
+            if reason:
+                skipped.append((str(path), reason))
+            else:
+                keep.append(path)
+        return keep, skipped
+
+    def _skip_lines(self, skipped, call: str, *, offset: int = 0, preview: bool = False) -> list[str]:
+        limit = 3 if preview else 30
+        rows = skipped[offset:offset + limit]
+        lines = []
+        for path, reason in rows:
+            name = _nfc(self._display(Path(path))).replace("\r", " ").replace("\n", " ")
+            lines.append(f"- {name} — {_skip_label(reason)}")
+        if preview:
+            lines.append(f"건너뛴 파일 전체 보기: {call}")
+        elif offset + limit < len(skipped):
+            lines.append(f"다음 목록: {call[:-1]}, offset={offset + limit})")
+        elif offset and not rows:
+            lines.append(f"이 위치에 표시할 파일이 없습니다. 처음부터 보기: {call}")
+        return lines
+
+    def _batch_skips(self, batch: dict, offset: int = 0, *, preview: bool = False) -> list[str]:
+        label = f"B{batch['n']}"
+        if (batch.get("ledger") or {}).get("state") == "comparing":
+            return [] if preview else [f'결과: {label} 비교 중입니다. 비교가 끝나면 files(batch="{label}")로 확인하세요.']
+        count = sum(batch.get("skips", {}).values())
+        if preview and not count:
+            return []
+        lines = [f"건너뜀 {count}개"] if preview else [f"결과: {label} 파싱 대상에서 건너뛴 파일 {count}개"]
+        if not count:
+            return lines
+        if not set(batch.get("roots", [])).issubset(map(str, self.roots)):
+            return [*lines, "묶음의 원래 폴더가 현재 허용 폴더에 없습니다."]
+        call = f'files(batch="{label}")'
+        skipped = batch.get("skip_files")
+        ledger = batch.get("ledger") or {}
+        if skipped is None and ledger.get("state") == "done":
+            if preview:
+                return [*lines, f"장부에서 건너뛴 파일 확인: {call}"]
+            recovered = []
             try:
-                size = path.stat().st_size
-            except OSError:
-                skips["hidden"] += 1
-                continue
-            if size == 0:
-                skips["empty"] += 1
-                continue
-            extension = path.suffix.lstrip(".").upper()
-            if filtered and extension not in supported:
-                skips["ext-" + (extension.lower() or "none")] += 1
-                continue
-            keep.append(path)
-        return keep, skips
+                for row in self._ledger_rows(ledger):
+                    ext = Path(row["path"]).suffix.lstrip(".").lower() or "none"
+                    code = "ext-" + ext if row.get("size") else "empty"
+                    if code in batch["skips"]:
+                        recovered.append((str(Path(ledger["path"]) / row["path"]), code))
+            except ApiError as exc:
+                if exc.status != 404:
+                    raise
+            else:
+                if Counter(code for _, code in recovered) == batch["skips"]:
+                    skipped = recovered
+        if skipped is None:
+            target = json.dumps(batch["target"], ensure_ascii=False)
+            return [*lines, f'이 묶음에는 확인 가능한 파일명 기록이 없습니다. 현재 폴더 기준으로 보기: files(folder={target}, state="skipped")']
+        return [*lines, *self._skip_lines(skipped, call, offset=offset, preview=preview)]
 
     # ------------------------------------------------------------------ 도구: files
-    def files(self, folder: str = "", offset=0) -> str:
+    def files(self, folder: str = "", offset=0, state: str = "", batch: str = "") -> str:
         if isinstance(offset, bool) or not re.fullmatch(r"\d{1,8}", str(offset)):
             raise ToolError("bad-arg", "offset은 0 이상의 정수입니다.")
         offset = int(offset)
+        if state not in ("", "ready", "skipped"):
+            raise ToolError("bad-arg", 'state에는 ready 또는 skipped를 넣으세요.')
+        if batch:
+            if folder or state == "ready":
+                raise ToolError("bad-arg", '묶음의 건너뜀은 folder 없이 files(batch="B번호")로 보세요.')
+            return "\n".join(self._batch_skips(self._named_batch(batch), offset))
         if folder:
             paths, _ = self.resolve(folder)
         else:
             if not self.roots:
                 raise ToolError("outside", "허용 폴더가 설정되지 않았습니다.", "사용자에게 DOCOPS_AGENT_ROOTS 설정을 요청하세요.")
             paths = list(dict.fromkeys(p for root in self.roots for p in self._walk(root)))
-        keep, skips = self.classify(paths, True)
-        by_ext = Counter(path.suffix.lstrip(".").lower() or "none" for path in keep)
+        keep, skipped = self.classify(paths, True)
+        skips = Counter(code for _, code in skipped)
+        scope = f"folder={json.dumps(folder, ensure_ascii=False)}, " if folder else ""
+        skip_call = f'files({scope}state="skipped")'
+        if state == "skipped":
+            lines = [f"결과: 현재 폴더에서 건너뛴 파일 {len(skipped)}개"]
+            lines.extend(self._skip_lines(skipped, skip_call, offset=offset))
+            return "\n".join(lines)
+        by_ext = Counter(source_format(path.name).lower() or "none" for path in keep)
         registry = self.store.load("registry", {})
         aliases = {doc["id"]: doc["n"] for doc in self.documents()} if registry else {}
-        lines = [f"결과: 처리 가능한 파일 {len(keep)}개" + (f", 건너뜀 {sum(skips.values())}개" if skips else ""),
-                 "다음: parse 에 파일·폴더 경로나 '*.pdf' 같은 패턴을 넣어 파싱하세요.",
+        lines = [f"결과: 처리 가능한 파일 {len(keep)}개" + (f", 건너뜀 {len(skipped)}개" if skips else ""),
+                 "다음: parse 에 파일·폴더 경로나 '*.pdf' 같은 패턴을 넣어 파싱하세요." if keep else "처리 가능한 파일이 없습니다.",
                  "형식: " + (" ".join(f"{ext}{count}" for ext, count in by_ext.most_common()) or "없음")]
+        if len(self.roots) == 1:
+            lines.append(f"폴더: {self.roots[0]} (아래 경로는 이 폴더 기준)")
         if skips:
             lines.append("건너뜀: " + " ".join(f"{code}{count}" for code, count in skips.most_common()))
-        if len(self.roots) == 1:
-            lines.append(f"폴더: {self.roots[0]} (아래 경로는 이 폴더 기준이고, parse 에 그대로 넣을 수 있습니다)")
+            lines.extend(self._skip_lines(skipped, skip_call, preview=True))
+        if keep:
+            lines.append("처리 가능한 파일:")
         for path in keep[offset:offset + 30]:
             entry = registry.get(os.path.normcase(str(path)))
             mark = f"  [D{aliases[entry['doc']]}]" if entry and entry.get("doc") in aliases else ""
             lines.append(f"- {self._display(path)}  {_size(path.stat().st_size)}{mark}")
         if len(keep) > offset + 30:
-            lines.append(f"다음 목록: 같은 folder에 offset={offset + 30}을 넣으세요.")
+            lines.append(f"처리 가능한 파일 다음 목록: files({scope}offset={offset + 30})")
         elif offset and offset >= len(keep):
-            lines.append("이 위치에 표시할 파일이 없습니다. offset=0부터 확인하세요.")
+            lines.append(f"이 위치에 표시할 파일이 없습니다. 처음부터 보기: files({scope}offset=0)")
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ 도구: parse / wait
     def parse(self, target: str, reparse: bool = False) -> str:
         text = as_text(target)
         lowered = text.strip().lower()
-        items, skips, label, ledger, note, joining = [], Counter(), text, None, "", False
+        items, skipped, label, ledger, note, joining = [], [], text, None, "", False
         if lowered in ("failed", "fail", "실패", "실패한 문서"):
             docs = [doc for doc in self.documents() if doc["status"] in ("failed", "unsupported")]
             if not docs:
@@ -665,17 +723,20 @@ class Ops:
             else:
                 note = self._ledger_note(run) if run else ""
                 files, filtered = self.resolve(text)
-                keep, skips = self.classify(files, filtered)
+                keep, skipped = self.classify(files, filtered)
                 if not keep:
-                    detail = " ".join(f"{code}{count}" for code, count in skips.most_common()) or "없음"
-                    raise ToolError("not-found", f"처리할 파일이 없습니다(건너뜀: {detail}).", "files 로 확인하세요.")
+                    target = json.dumps(text, ensure_ascii=False)
+                    hint = f'files(folder={target}, state="skipped")'
+                    detail = "\n".join(self._skip_lines(skipped, hint, preview=True)) if skipped else ""
+                    raise ToolError("not-found", f"처리할 파일이 없습니다(건너뜀 {len(skipped)}개).\n{detail}")
                 items = [{"path": str(path.resolve()), "doc": None, "state": "file", "note": ""} for path in keep]
         with self.store.locked():
             batches = self.store.load("batches", {"next": 1, "items": []})
             active = batch = self._active(label, reparse, batches)
             if active is None and not joining:
                 batch = {"n": batches["next"], "target": label, "reparse": bool(reparse), "started": _iso(),
-                         "finished": None, "roots": list(map(str, self.roots)), "skips": dict(skips), "items": items, "error": ""}
+                         "finished": None, "roots": list(map(str, self.roots)), "skips": dict(Counter(code for _, code in skipped)),
+                         "skip_files": skipped, "items": items, "error": ""}
                 if ledger:
                     batch["ledger"] = ledger
                 if note:
@@ -790,6 +851,7 @@ class Ops:
         else:
             lines = [f"결과: 진행 중 {label} — 전체 {len(batch['items'])}, 끝남 {done}, 처리 대기 {states['queued'] + states['pending']}, 등록 중 {states['file']}"]
         lines += self._ledger_lines(batch)
+        lines += self._batch_skips(batch, preview=True)
         ready = self._fresh_line(fresh or [])
         if ready:
             lines.append(ready[0])
@@ -1170,15 +1232,12 @@ class Ops:
     def _ledger_items(self, batch: dict, scan: dict) -> None:
         ledger, folder = batch["ledger"], Path(batch["ledger"]["path"])
         supported = set(self.parsers()["routes"])
-        skips, items, seen, unlinked = Counter(batch.get("skips", {})), [], set(), 0
+        skipped, items, seen, unlinked = [], [], set(), 0
         for row in self._ledger_rows(ledger):
             doc_id = row.get("document_id")
-            extension = source_format(row["path"])
-            if not row.get("size"):
-                skips["empty"] += 1
-                continue
-            if extension not in supported:
-                skips["ext-" + (extension.lower() or "none")] += 1
+            reason = _skip_reason(row["path"], row.get("size"), supported)
+            if reason:
+                skipped.append((str(folder / row["path"]), reason))
                 continue
             if not doc_id:
                 unlinked += 1
@@ -1199,7 +1258,8 @@ class Ops:
         ledger.update(state="done", progress={}, unlinked=unlinked, previous=scan.get("previous_present") or 0,
                       record_missing=bool((scan.get("options") or {}).get("record_missing")),
                       counts={verdict: counts.get(verdict, 0) for verdict in LEDGER_WORDS})
-        batch["items"], batch["skips"] = items, dict(skips)
+        batch["items"], batch["skip_files"] = items, skipped
+        batch["skips"] = dict(Counter(code for _, code in skipped))
 
     @staticmethod
     def _ledger_lines(batch: dict) -> list[str]:
@@ -1244,7 +1304,7 @@ class Ops:
         self._touched = list(dict.fromkeys([*self._touched, *ids]))
         text = self._batch_summary(f"B{batch['n']}", ids, Counter(batch.get("skips", {})), errors,
                                    reused=sum(1 for i in batch["items"] if i["note"] == "reuse"))
-        extra = self._ledger_lines(batch)
+        extra = self._ledger_lines(batch) + self._batch_skips(batch, preview=True)
         if extra:
             lines = text.split("\n")
             text = "\n".join([*lines[:2], *extra, *lines[2:]])
@@ -1269,6 +1329,8 @@ class Ops:
             head += f" / 등록·처리 요청 오류 {sum(errors.values())}건"
         lines = [head, "다음: 문서마다 verify(id=\"D번호\")로 원본과 대조하고, 의심 지점은 source·read로 같은 위치를 읽어 확인한 뒤 "
                        "사람이 눈으로 볼 곳을 flag로 올리세요. 경고·실패 문서부터 보세요."]
+        if not views and skips and not errors:
+            lines[1] = f'다음: files(batch="{label}")로 건너뛴 파일과 이유를 확인하세요.'
         if not bad and not verdicts["warn"] and views:
             lines.append("참고: 경고가 없어도 파싱 성공이 품질 보증은 아닙니다. verify로 원본과 대조해야 압니다.")
         by_format: dict[str, list[dict]] = {}
@@ -1299,7 +1361,7 @@ class Ops:
         if empties:
             lines.append(f"글자 없음: {len(empties)}건 {_refs(empties)} — {codes.MEANINGS['empty']}")
         if skips:
-            lines.append("건너뜀: " + ", ".join(f"{SKIP_WORDS.get(code, code) if not code.startswith('ext-') else '처리 경로 없는 확장자 ' + code[4:]} {count}"
+            lines.append("건너뜀: " + ", ".join(f"{_skip_label(code)} {count}"
                                              for code, count in skips.most_common()))
         if errors:
             lines.append("요청 오류: " + ", ".join(f"{code} {n}" for code, n in errors.most_common())
@@ -1959,11 +2021,25 @@ VERDICT_LABELS = {"open": "확인 전", "correct": "맞음", "wrong": "틀림", 
 SEVERITY_WORDS = {"high": "높음", "medium": "보통", "low": "낮음"}
 UNIT_STATES = {"hidden": "숨김", "empty": "글자 없음", "garbled": "글자 층 깨짐", "scan": "스캔"}
 LEDGER_WORDS = {"added": "추가", "modified": "변경", "moved": "이동", "unchanged": "그대로", "missing": "사라짐", "unreadable": "읽지 못함", "duplicates": "같은 내용"}
-SKIP_WORDS = {"lock": "Office 잠금 파일", "hidden": "숨김·시스템 파일", "empty": "0바이트"}
+SKIP_WORDS = {"lock": "Office 잠금 파일", "hidden": "숨김·시스템 파일", "empty": "0바이트", "unreadable": "읽기 실패"}
+
+
+def _skip_reason(path, size, supported):
+    if not size:
+        return "empty"
+    extension = source_format(path)
+    if supported is not None and extension not in supported:
+        return "ext-" + (extension.lower() or "none")
+    return ""
+
+
+def _skip_label(code: str) -> str:
+    return "처리 경로 없는 확장자 " + code[4:] if code.startswith("ext-") else SKIP_WORDS.get(code, code)
+
 
 TOOL_ARGS = {
     "status": ["check"],
-    "files": ["folder", "offset"],
+    "files": ["folder", "offset", "state", "batch"],
     "parse": ["target", "reparse"],
     "wait": ["batch"],
     "docs": ["state", "before"],

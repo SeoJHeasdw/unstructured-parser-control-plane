@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     from app.fidelity.pictures import PictureOcr
 
 EXAMPLES = 50
+MEDIA_BYTES = 256 * 1024**2
+MEDIA_VISITS = 512
 RASTER = {"png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "jfif", "webp"}
 METAFILE = {"emf", "wmf", "emz", "wmz"}
 _DRAWN_FORMULA = re.compile(r"Equation|MathType|ChemDraw|ChemSketch|ISIS|MDL", re.I)  # 화면 그림만 남는 수식·구조식 개체(OLE ProgID)
@@ -38,6 +40,7 @@ class Inventory:
         self.ocr = ocr
         self.media_bytes = 0
         self.media_visits = 0
+        self.picture_keys: dict[tuple, bytes] = {}
         self.format = fmt
         self.symbols: dict[str, int] = {}
         self.symbol_font = {"converted": 0, "unmapped": 0, "examples": []}
@@ -63,8 +66,9 @@ class Inventory:
     def add_item(self, item):
         self.items.append(item)
 
-    def add_picture(self, item: dict, key: bytes, location: str) -> None:
+    def add_picture(self, ctx: dict, key: bytes, location: str) -> None:
         """OCR 모델에 맡긴 그림의 자리. 결과는 settle()에서 문서 순서대로 채운다(모델 호출은 그 사이 동시에 돈다)."""
+        item = {k: ctx[k] for k in ("sheet", "row", "column", "columns") if k in ctx}
         self.items.append({**item, "pending": (key, location)})
 
     def settle(self) -> None:
@@ -100,7 +104,7 @@ def _picture_bytes(inv, archive, name, limit):
         info = archive.getinfo(name)
     except KeyError:
         return None
-    if info.file_size > limit or inv.media_bytes + info.file_size > 256 * 1024**2:
+    if info.file_size > limit or inv.media_bytes + info.file_size > MEDIA_BYTES:
         return None
     inv.media_bytes += info.file_size
     return archive.read(info)
@@ -147,7 +151,7 @@ def _ocr_item(inv, data, location, ctx):
     if data and ctx.get("crop"):
         data = _cropped(data, ctx["crop"])
     if inv.ocr and data:
-        inv.add_picture({k: ctx[k] for k in ("sheet", "row", "column", "columns") if k in ctx}, inv.ocr.start(data), location)
+        inv.add_picture(ctx, inv.ocr.start(data), location)
 
 
 def _svg_elements(inv, root):
@@ -177,7 +181,7 @@ def _svg_elements(inv, root):
 
 
 def read_svg_picture(inv, archive, name, data, location, ctx, depth=0):
-    if depth > 4 or not data or len(data) > 10 * 1024**2 or inv.media_visits >= 512:
+    if depth > 4 or not data or len(data) > 10 * 1024**2 or inv.media_visits >= MEDIA_VISITS:
         if "일부 SVG 그림은 크기·중첩 한도 또는 원본 참조를 확인해야 합니다." not in inv.notes:
             inv.notes.append(notice("svg", "일부 SVG 그림은 크기·중첩 한도 또는 원본 참조를 확인해야 합니다."))
         return
@@ -203,7 +207,7 @@ def read_svg_picture(inv, archive, name, data, location, ctx, depth=0):
             inv.images["raster_in_svg"] += 1
         if not nested and not inv.ocr:
             continue
-        if inv.media_visits >= 512 or inv.media_bytes > 256 * 1024**2:
+        if inv.media_visits >= MEDIA_VISITS or inv.media_bytes > MEDIA_BYTES:
             continue
         member, child = name, None
         if meta.lower().startswith("data:image/") and meta.lower().endswith(";base64"):
@@ -228,6 +232,28 @@ def read_svg_picture(inv, archive, name, data, location, ctx, depth=0):
     return True
 
 
+def _raster_ocr(inv: Inventory, archive: zipfile.ZipFile, target: str, location: str, ctx: dict) -> None:
+    ref = (target, ctx.get("crop"))
+    if ref in inv.picture_keys:
+        inv.add_picture(ctx, inv.picture_keys[ref], location)
+        return
+    limit = MEDIA_BYTES if inv.format == "PPTX" else 32 * 1024**2
+    if inv.media_visits >= MEDIA_VISITS:
+        data = None
+    else:
+        inv.media_visits += 1
+        data = _picture_bytes(inv, archive, target, limit)
+    if not data:
+        if len(inv.notes) < 10:
+            inv.notes.append(notice("ocr-limit", f"{location}: 그림 원본을 읽을 수 없거나 문서의 그림 점검 한도를 넘어 OCR을 생략했습니다."))
+        return
+    if ctx.get("crop"):
+        data = _cropped(data, ctx["crop"])
+    key = inv.ocr.start(data)
+    inv.picture_keys[ref] = key
+    inv.add_picture(ctx, key, location)
+
+
 def _image(inv: Inventory, archive: zipfile.ZipFile, target: str | None, svg_target: str | None, location: str, ctx: dict) -> None:
     inv.images["total"] += 1
     for flag, key in (("group", "in_groups"), ("textbox", "in_text_boxes"), ("object", "in_objects")):
@@ -238,17 +264,15 @@ def _image(inv: Inventory, archive: zipfile.ZipFile, target: str | None, svg_tar
     if svg:
         inv.images["svg"] += 1
         ok = read_svg_picture(inv, archive, svg, _picture_bytes(inv, archive, svg, 10 * 1024**2), location, ctx)
-        if not ok and inv.ocr and target and ext in RASTER and inv.media_visits < 512:
+        if not ok and inv.ocr and target and ext in RASTER:
             inv.images["raster"] += 1
-            inv.media_visits += 1
-            _ocr_item(inv, _picture_bytes(inv, archive, target, 32 * 1024**2), location + " 대체 그림", ctx)
+            _raster_ocr(inv, archive, target, location + " 대체 그림", ctx)
     elif ext in METAFILE:
         inv.images["metafile"] += 1
     else:
         inv.images["raster"] += 1
-        if inv.ocr and target and inv.media_visits < 512:
-            inv.media_visits += 1
-            _ocr_item(inv, _picture_bytes(inv, archive, target, 32 * 1024**2), location, ctx)
+        if inv.ocr and target:
+            _raster_ocr(inv, archive, target, location, ctx)
 
 
 def _blip_targets(blip: ET.Element, rels: dict) -> tuple[str | None, str | None]:

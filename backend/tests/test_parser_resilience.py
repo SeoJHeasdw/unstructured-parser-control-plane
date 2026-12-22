@@ -375,3 +375,89 @@ def test_large_pictures_on_digital_pdf_pages_are_read_by_ocr_model(tmp_path, mon
         assert all(loc["page"] == 1 for loc in result["locations"])
     finally:
         fake.close()
+
+
+def _picture_deck(path, png, caption=""):
+    pptx = pytest.importorskip("pptx")
+    from pptx.util import Inches
+
+    deck = pptx.Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    if caption:
+        slide.shapes.add_textbox(0, 0, Inches(7), Inches(1)).text = caption
+    slide.shapes.add_picture(io.BytesIO(png), 0, Inches(1), Inches(8), Inches(6))
+    deck.save(path)
+
+
+def test_large_pptx_picture_reaches_ocr_after_docling(tmp_path, monkeypatch):
+    pil = pytest.importorskip("PIL.Image")
+    pytest.importorskip("docling.document_converter")
+    from app.parsing import ParseEngine
+    from app.run_plan import policy_store, resolve
+    from PIL import ImageDraw
+
+    settings = Settings(tmp_path)
+    settings.work.mkdir()
+    path = tmp_path / "large.pptx"
+    _picture_deck(path, files.png())
+    seed = path.read_bytes()
+    with ZipFile(io.BytesIO(seed)) as template, ZipFile(path, "w") as archive:
+        for part in template.namelist():
+            if part == "ppt/media/image1.png":
+                with pil.new("RGB", (4000, 3920), "white") as image, archive.open(part, "w") as handle:
+                    ImageDraw.Draw(image).text((100, 100), "SAMPLE 471", fill="black")
+                    image.save(handle, "PNG", compress_level=0)
+            else:
+                archive.writestr(part, template.read(part))
+    assert 47_000_000 < path.stat().st_size < 48_000_000
+    sizes = []
+
+    def read(self, image):
+        sizes.append(image.size)
+        return ocr.OcrText("SAMPLE 471", 1, False)
+
+    monkeypatch.setattr(ocr.ModelOcr, "configured", property(lambda self: True))
+    monkeypatch.setattr(ocr.ModelOcr, "read", read)
+    plan = resolve("PPTX", {}, policy_store(settings))
+    out = io.StringIO()
+    run = ParseEngine(settings).convert(path, "PPTX", plan.options, plan.policies, out)
+    assert sizes == [(4000, 3920)] and run.ocr_enabled
+    assert "SAMPLE 471" in out.getvalue() and "슬라이드 1" in out.getvalue()
+
+
+def test_pptx_docling_keeps_picture_location_without_reencoding_pixels(tmp_path, monkeypatch):
+    pytest.importorskip("docling.document_converter")
+    from docling_core.types.doc import ImageRef
+    from app.adapters.docling import DoclingAdapter
+
+    path = tmp_path / "mixed.pptx"
+    _picture_deck(path, files.png(120, 150), "PPTX CAPTION")
+    encoded = []
+    original = ImageRef.from_pil
+
+    def observe(*args, **kwargs):
+        encoded.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ImageRef, "from_pil", staticmethod(observe))
+    parsed = DoclingAdapter(Settings(tmp_path)).parse(path, "PPTX")
+    assert "PPTX CAPTION" in parsed.markdown and "<!-- image -->" in parsed.markdown
+    assert any(location.page == 1 for location in parsed.locations)
+    assert not encoded
+
+
+def test_pptx_picture_with_broken_position_does_not_fail_the_deck(tmp_path):
+    pytest.importorskip("docling.document_converter")
+    from app.adapters.docling import DoclingAdapter
+
+    source, path = tmp_path / "source.pptx", tmp_path / "broken.pptx"
+    _picture_deck(source, files.png(120, 150), "PPTX CAPTION")
+    with ZipFile(source) as template, ZipFile(path, "w") as archive:
+        for part in template.namelist():
+            data = template.read(part)
+            if part == "ppt/slides/slide1.xml":
+                head, picture = data.split(b"<p:pic>")
+                data = head + b"<p:pic>" + picture.replace(b'<a:off x="0"', b'<a:off x="broken"')
+                assert b'x="broken"' in data
+            archive.writestr(part, data)
+    assert "PPTX CAPTION" in DoclingAdapter(Settings(tmp_path)).parse(path, "PPTX").markdown

@@ -106,6 +106,31 @@ describe('원천 장부', () => {
     expect(calls.some(path => path.includes('document-set'))).toBe(false);
   });
 
+  it('반영된 OpenCode 비교에서도 가져오지 않은 경로를 다시 확인한다', async () => {
+    const done = { ...applied, options: { ...applied.options, via: 'agent' }, outcome: { ...applied.outcome, left_out: 1 } };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path === '/api/live/sources') return json({ sources: [{ ...source, latest_scan: done }], job: null });
+      if (path === '/api/live/sources/a') return json({ ...source, scans: [done] });
+      if (path.startsWith('/api/live/sources/a/scans/s1/items')) {
+        const skipped = item('폴더/제외.bin', 'added', { note: '처리 경로가 없는 형식이라 문서함에 넣지 않음' });
+        return path.includes('need=left_out') ? json({ total: 1, items: [skipped] })
+          : json({ total: 2, items: [item('처리.txt', 'added'), skipped] });
+      }
+      throw new Error(path);
+    }));
+    const user = userEvent.setup();
+    render(<SourceLedger active onNavigate={() => {}}/>);
+    expect(await screen.findByText('처리.txt')).toBeTruthy();
+    const toggle = screen.getByRole('button', { name: /가져오지 않음 1/ });
+    await user.click(toggle);
+    await waitFor(() => expect(screen.queryByText('처리.txt')).toBeNull());
+    expect(screen.getByText('폴더/제외.bin')).toBeTruthy();
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    await user.click(toggle);
+    expect(await screen.findByText('처리.txt')).toBeTruthy();
+  });
+
   it('OpenCode가 반영한 비교를 표시하고, 원천은 확인을 받아 장부만 지운다', async () => {
     const byAgent = { ...applied, options: { record_missing: true, parse: false, via: 'agent' } };
     const removed: string[] = [];

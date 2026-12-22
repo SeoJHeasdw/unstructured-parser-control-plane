@@ -288,17 +288,30 @@ def _drop_pdf_covered(document, runs: dict[int, list[tuple[tuple[float, float, f
     return removed
 
 
+def _powerpoint_format_option():
+    from docling.backend.mspowerpoint_backend import MsPowerpointDocumentBackend
+    from docling.document_converter import PowerpointFormatOption
+    from pptx.exc import InvalidXmlError
+
+    class SlideBackend(MsPowerpointDocumentBackend):
+        def _handle_pictures(self, shape, parent_slide, slide_ind, doc, slide_size, fill_rid=None):
+            # Docling 기본 처리기는 위치만 필요한 Markdown 변환에도 그림을 PNG와 base64로 다시 담는다.
+            try:
+                prov = self._generate_prov(shape, slide_ind, "", slide_size)
+            except (InvalidXmlError, AttributeError, KeyError, ValueError):
+                return
+            doc.add_picture(parent=parent_slide, prov=prov)
+
+    return PowerpointFormatOption(backend=SlideBackend)
+
+
 class DoclingAdapter:
     def __init__(self, settings: Settings):
         self.settings = settings
         self._pdf_converter = None
         self._pdf_models = None
 
-    def _convert(self, converter, path, extension):
-        # Docling counts each Excel sheet and each slide as a page. Each is already an Office ZIP part.
-        if extension == "PPTX":
-            with zipfile.ZipFile(path) as archive:
-                count = len(slide_parts(archive))
+    def _convert(self, converter, path):
         result = converter.convert(path)
         if getattr(result.status, "value", str(result.status)) != "success":
             raise ParserError("Docling이 문서를 완전히 변환하지 못했습니다. 원본 상태를 확인해 주세요.")
@@ -536,6 +549,8 @@ class DoclingAdapter:
             if fmt == InputFormat.DOCX:
                 from app.adapters.word_numbering import word_format_option
                 format_options[fmt] = word_format_option()
+            elif fmt == InputFormat.PPTX:
+                format_options[fmt] = _powerpoint_format_option()
             elif fmt == InputFormat.XLSX:
                 from app.adapters.excel_display import excel_format_option
                 format_options[fmt] = excel_format_option()
@@ -544,7 +559,7 @@ class DoclingAdapter:
         policy = policy if policy in HIDDEN_POLICIES else DEFAULT_HIDDEN_POLICY
         warnings = []
         try:
-            result = self._convert(converter, _word_source(path) if extension in ("DOCX", "DOCM") else path, extension)
+            result = self._convert(converter, _word_source(path) if extension in ("DOCX", "DOCM") else path)
             loose, maps, evidence, remarks = {}, None, None, {}
             if extension in WORKBOOKS:
                 screened = (options or {}).get("xlsx_screened") or "include"

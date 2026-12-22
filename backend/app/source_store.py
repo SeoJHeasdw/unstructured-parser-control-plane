@@ -19,6 +19,9 @@ from app.adapters.registry import PARSER_BY_EXTENSION
 from app.repository import LATEST_RUN, now
 from app.source_ledger import PRESENT, source_format
 
+EMPTY_NOTE = "0바이트 파일이라 문서함에 넣지 않음"
+UNSUPPORTED_NOTE = "처리 경로가 없는 형식이라 문서함에 넣지 않음"
+
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS sources (
     id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, root TEXT NOT NULL, folder TEXT NOT NULL,
@@ -288,7 +291,12 @@ class SourceStore:
                         "unparsed": "d.status='uploaded'", "parsed": "d.status='completed'",
                         "failed": "d.status IN ('failed','unsupported')", "processing": "d.status='processing'"}
             if need in need_sql:
-                where.extend(["i.sha256 IS NOT NULL", need_sql[need]])
+                where.append("i.sha256 IS NOT NULL")
+                if applied and need == "left_out":
+                    where.append("i.document_id IS NULL AND (i.match_format='' OR (i.match_format IS NULL AND i.note IN (?,?)))")
+                    params.extend((EMPTY_NOTE, UNSUPPORTED_NOTE))
+                else:
+                    where.append(need_sql[need])
             clause = " AND ".join(where)
             order = "i.key" if verdict or need else "(i.verdict='missing'), i.key"
             table = "source_scan_items i"

@@ -14,7 +14,7 @@ import unicodedata
 from app import source_ledger
 from app.folder_import import ImportPathError, hidden, locate, relative, resolve_roots, root_candidates
 from app.service import Conflict, DocumentService, InvalidName, MissingDocument, QueueUnavailable
-from app.source_store import SourceStore, StaleScan, row_format
+from app.source_store import EMPTY_NOTE, UNSUPPORTED_NOTE, SourceStore, StaleScan, row_format
 
 logger = logging.getLogger(__name__)
 
@@ -152,9 +152,9 @@ class SourceService:
                 continue
             fmt = row["match_format"] = row_format(row)
             if not row["size"]:
-                left[row["key"]] = "0바이트 파일이라 문서함에 넣지 않음"
+                left[row["key"]] = EMPTY_NOTE
             elif not fmt:
-                left[row["key"]] = "처리 경로가 없는 형식이라 문서함에 넣지 않음"
+                left[row["key"]] = UNSUPPORTED_NOTE
             else:
                 groups.setdefault((row["sha256"], fmt), []).append(row)
         return groups, left, self.store.documents_by_content(list(groups))
