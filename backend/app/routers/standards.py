@@ -938,6 +938,7 @@ def _selected_chat(request, body):
 
 
 class RecommendationScope(ModelChoice, extra="forbid"):
+    compact: bool = False
     group_documents: dict[PositiveInt, list[PositiveInt]] = Body(default_factory=dict)
     revision: PositiveInt
     lines: list[PositiveInt] | None = None
@@ -1022,7 +1023,7 @@ class CandidateChoice(BaseModel, extra="forbid"):
     request_key: str = Body(min_length=1, max_length=128, pattern=r"\S")
     version: PositiveInt
     candidate_revision: str = Body(pattern="^[0-9a-f]{64}$")
-    origin: Literal["standard", "nonstandard"]
+    origin: Literal["standard", "nonstandard", "dictionary"]
     number: PositiveInt
     values: CandidateEdits = Body(default_factory=CandidateEdits)
     accept_estimates: bool = False
@@ -1137,6 +1138,7 @@ def registration_view(request: Request, rid: int):
 
 
 class RegistrationContext(BaseModel):
+    context: str | None = None
     prompt: str = Body("", max_length=2000)
     documents: list[int] = Body(default_factory=list, max_length=register.DOCUMENTS)
 
@@ -1147,6 +1149,8 @@ def registration_configure(request: Request, rid: int, body: RegistrationContext
 
 
 class StreamRequest(ModelChoice):
+    context: str | None = None
+    compact: bool = False
     stream_key: str | None = Body(None, pattern="^[a-f0-9]{32}$")
 
 
@@ -1198,7 +1202,7 @@ async def registration_suggest(request: Request, rid: int, line: int, body: Reco
 
 class RegistrationCell(BaseModel, extra="forbid"):
     version: PositiveInt
-    field: Literal["standard", "nonstandard", "english", "abbr", "definition"]
+    field: Literal["standard", "nonstandard", "name", "english", "abbr", "definition"]
     value: str = Body(max_length=4000)
 
 
@@ -1213,8 +1217,22 @@ class Choice(RowVersion):
     abbr: str = Body("", max_length=128)
     definition: str = Body("", max_length=4000)
     domain: str = Body("", max_length=200)
-    origin: Literal["standard", "nonstandard", "manual"] = "manual"
+    origin: Literal["standard", "nonstandard", "dictionary", "manual"] = "manual"
+    context: str | None = None
     target: OriginQuote | None = None
+
+
+class CandidateEnglish(ModelChoice):
+    version: PositiveInt
+    context: str
+    name: str = Body(max_length=80)
+    origin: Literal["standard", "nonstandard", "dictionary"]
+
+
+@router.post("/registrations/{rid}/rows/{line}/english")
+def registration_english(request: Request, rid: int, line: int, body: CandidateEnglish):
+    with registration_metrics.collect(getattr(request.app.state, "registration_observer", None), rid, line):
+        return register.english_draft(_store(request), rid, line, body, _selected_chat(request, body))
 
 
 @router.post("/registrations/{rid}/rows/{line}/choose")
@@ -1223,6 +1241,7 @@ def registration_choose(request: Request, rid: int, line: int, body: Choice):
 
 
 class RegistrationSubmit(BaseModel):
+    context: str | None = None
     author: str = Body(..., min_length=1, max_length=40)
     note: str = Body("", max_length=120)
     lines: list[int] = Body(default_factory=list, max_length=register.LIMIT)

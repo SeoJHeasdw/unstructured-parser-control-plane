@@ -252,6 +252,7 @@ def bump(db, design):
 
 
 def rename(row, name, rules):
+    row.pop("recommendation_context", None)
     row.update(name=name, domain=row.get("source_domain", ""),
                definition=row.get("source_definition", ""), citation="", target=None)
     row["abbr"] = columns.resolve(rules.lexicon, row["name"])["abbr"]

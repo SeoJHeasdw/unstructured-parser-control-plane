@@ -191,8 +191,10 @@ RULES: tuple[Rule, ...] = (
     # ------------------------------------------------------------ AI
     Rule("ai-standard", "AI", "AI 추천 용어",
          "고른 업무 자료를 근거로 모델이 낸 용어 후보다. 서버가 인용이 원문에 실제로 있는지 확인한 것만 남는다.",
-         "person", "최대 5개 후보의 설명과 비교 의견을 보여 준다. 사전으로 확정하지 못한 영문명·약어·도메인은 AI 추정으로 구분하고 사람이 확인한다.",
-         tests=("test_standards_register.py::test_candidates_share_context_but_only_standard_names_require_quotes",)),
+         "person", "업무 자료가 없어도 용어 사전·단어 조합은 따로 표시한다. 후보를 선택하면 신청 용어와 사전값을 저장한다. 일반 등록에서 영문명·약어가 비면 AI 보완을 요청해 확인할 수 있다.",
+         tests=("test_standards_register.py::test_candidates_share_context_but_only_standard_names_require_quotes",
+                "test_registration_stream.py::test_compact_without_documents_keeps_dictionary_separate",
+                "test_registration_stream.py::test_only_the_picked_unknown_term_gets_an_explicit_english_draft")),
     Rule("ai-nonstandard", "AI", "비표준 용어",
          "승인 용어 사전에 없는 새 조합이나 미등록 단어가 들어간 업무 표현이다.",
          "person", "업무 대상과 값의 성격이 드러나는 후보를 우선한다. 이미 승인된 이름은 빼고, 적합한 후보가 없으면 비워 둔다.",
@@ -201,7 +203,7 @@ RULES: tuple[Rule, ...] = (
                 "test_standards_register.py::test_specific_business_names_precede_literal_options_without_forcing_suffixes")),
     Rule("ai-button", "AI", "모델은 버튼을 눌렀을 때만 부른다",
          "목록을 열거나 사전을 조회하는 것으로는 모델을 부르지 않는다. 원천 매핑 현황은 모델을 쓰지 않는다.",
-         "block", "AI 답은 원문 인용을 확인한 것만 보이고, 등록·연결·승인은 사람이 누른다.",
+         "block", "원문 인용과 추정을 구분하고, 등록·연결·승인은 사람이 누른다.",
          tests=("test_standards_ai.py::test_gateway_slot_used_on_explicit_action_only",)),
 )
 BY_ID = {rule.id: rule for rule in RULES}

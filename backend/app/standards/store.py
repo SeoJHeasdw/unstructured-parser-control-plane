@@ -308,15 +308,17 @@ class StandardsStore:
         data = self.read(kind, db)
         return [from_dict(kind, entry) for entry in data["entries"]] if data else []
 
-    def lexicon(self) -> Lexicon:
-        with self.session() as db:
-            versions = tuple((self.read(kind, db) or {}).get("fingerprint") for kind in ("words", "terms"))
-            cached = self._lexicon
-            if cached and cached[0] == versions:
-                return cached[1]
-            value = Lexicon(self.items("words", db), self.items("terms", db))
-            self._lexicon = (versions, value)
-            return value
+    def lexicon(self, db=None) -> Lexicon:
+        if db is None:
+            with self.session() as conn:
+                return self.lexicon(conn)
+        versions = tuple((self.read(kind, db) or {}).get("fingerprint") for kind in ("words", "terms"))
+        cached = self._lexicon
+        if cached and cached[0] == versions:
+            return cached[1]
+        value = Lexicon(self.items("words", db), self.items("terms", db))
+        self._lexicon = (versions, value)
+        return value
 
     def described(self, kind: str) -> dict | None:
         data = self.read(kind)

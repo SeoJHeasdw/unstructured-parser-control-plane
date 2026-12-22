@@ -177,7 +177,6 @@
 }
 .term-register .term-table td:first-child code,.term-review td { overflow-wrap:anywhere; }
 .term-register .term-table td.std-desc { min-width:220px; }
-.term-register .term-table .term-preview { color:var(--accent); font-weight:650; }
 .term-register .term-table .text-button { margin-top:6px; }
 .term-register .term-compare-cell p { margin:0 0 6px; line-height:var(--leading-reading); color:#594187; }
 .term-register .design-recent a { display:grid; gap:4px; color:var(--accent); text-decoration:none; padding:10px; border-radius:var(--r-1); background:var(--accent-soft); }
@@ -233,7 +232,6 @@
 .term-agent .plain-icon,.term-toolbar .plain-icon { min-height:30px; min-width:30px; border-radius:8px; }
 .agent-context,.agent-batch button,.agent-welcome button { border:1px solid var(--rule); border-radius:20px; background:var(--surface);
   display:inline-flex; align-items:center; gap:6px; color:var(--ink-2); padding:6px 10px; font-weight:550; font-size:var(--fs-sm); }
-.agent-context i { width:6px; height:6px; background:var(--accent); border-radius:50%; }
 .agent-welcome { display:flex; flex-direction:column; align-items:flex-start; gap:10px; margin:clamp(12px,5vh,70px) 5px 12px;
   line-height:1.65; word-break:keep-all; color:var(--ink-3); }
 .agent-welcome b { font-size:var(--fs-lg); letter-spacing:-.02em; color:var(--ink-1); }
@@ -244,7 +242,7 @@
 .agent-feed .from-user { margin-left:auto; width:fit-content; max-width:90%; padding:9px 13px; background:#eef0ff;
   color:var(--ink-1); border-radius:16px 16px 4px 16px; }
 .agent-feed .is-error { color:var(--bad); }
-.agent-feed b,.agent-feed small,.registration-line,.term-preview { display:block; }
+.agent-feed b,.agent-feed small,.registration-line { display:block; }
 .agent-feed .text-button,.agent-feed p small { display:block; margin-top:7px; white-space:normal; overflow-wrap:anywhere;
   text-align:left; line-height:1.6; border-left:2px solid var(--rule-strong); padding:2px 8px; }
 .agent-verified,.agent-draft b { display:flex; align-items:center; gap:5px; font-size:var(--fs-xs); margin-bottom:5px; }
@@ -274,8 +272,8 @@
 .agent-models select { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
 .agent-models label:is(:focus-within,:hover) { background:var(--accent-soft); color:var(--accent); }
 .bulk-model { flex-wrap:wrap; }
-.agent-trace,.saved-term { margin-top:5px; font-size:var(--fs-xs); color:var(--ink-2); white-space:normal; overflow-wrap:anywhere; }
-.agent-trace summary,.saved-term summary { cursor:pointer; color:var(--ink-3); }
+.agent-trace { margin-top:5px; font-size:var(--fs-xs); color:var(--ink-2); white-space:normal; overflow-wrap:anywhere; }
+.agent-trace summary { cursor:pointer; color:var(--ink-3); }
 .agent-trace p,.prior-term p { margin:5px 0; }
 .term-agent .agent-trace[open] { max-height:130px; overflow:auto; flex:none; white-space:pre-wrap; }
 .prior-term { padding:10px; border-radius:var(--r-1); background:var(--surface-2); }
@@ -311,10 +309,9 @@
 .term-register td.term-detail[data-origin=ai] { background:#f6f3ff; }
 .term-register td.term-detail:is([data-origin=words],[data-origin=term],[data-origin=dictionary]) { background:#f1f9f7; }
 .term-register td.term-detail[data-origin=manual] { background:#eef6ff; }
-.term-register .term-table small.term-provenance,.term-custom small { display:block; margin-top:6px; color:#68509b; font-weight:600; }
+.term-register .term-table small.term-provenance { display:block; margin-top:6px; color:#68509b; font-weight:600; }
 .term-register td:is([data-origin=words],[data-origin=term],[data-origin=dictionary]) small.term-provenance { color:#21685b; }
-.term-register td[data-origin=manual] small.term-provenance,.term-register .term-custom small { color:#225c99; }
-.term-custom { padding:6px 9px; margin-bottom:6px; color:#164775; background:#e2effe; border-radius:7px; overflow-wrap:anywhere; }
+.term-register td[data-origin=manual] small.term-provenance { color:#225c99; }
 .term-register .term-editable[tabindex] { cursor:text; outline-offset:-2px; }
 .term-register .term-editable[tabindex]:hover { box-shadow:inset 0 0 0 1px #819cca; }
 .term-register .term-editable[tabindex]:focus-visible,.term-register .term-editable.is-editing { outline:2px solid var(--accent); }
@@ -329,3 +326,25 @@
 .term-toolbar .term-duplicates,.term-duplicates span { display:flex; align-items:center; gap:6px; }
 .term-toolbar .term-duplicates[aria-pressed=true] { padding-inline:9px; color:var(--accent); background:var(--accent-soft); font-weight:650; }
 .term-match + .term-match { margin-top:8px; padding-top:8px; border-top:1px solid var(--rule); }
+
+.term-table th.term-final { background:#dcf2ec; color:#175a4b; box-shadow:inset 0 -2px #26836c; }
+.term-table td.term-final { background:#f0faf6; min-width:145px; border-inline:1px solid #d0e9e0; }
+.term-table td.term-final b { color:#145846; overflow-wrap:anywhere; }
+.term-table td.term-final small,.term-table .term-dictionary { display:block; color:#236655; font-size:var(--fs-xs); }
+.agent-pin { display:flex; align-items:center; gap:6px; min-width:0; }
+.agent-pin .agent-trace { flex:1; min-width:0; margin:0; }
+.agent-pin .agent-trace summary { color:var(--accent); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+.review-selection { display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:var(--fs-sm); }
+.review-selection strong,.term-toolbar .review-selection strong { font-size:var(--fs-sm); font-variant-numeric:tabular-nums; }
+.review-selection .text-button { min-height:28px; padding:2px 4px; }
+.review-selection .text-button:disabled { color:var(--ink-3); opacity:.55; }
+.review-selection + .term-review { margin-top:8px; }
+.term-select { display:inline-flex; align-items:center; gap:7px; cursor:pointer; }
+.term-select input,.term-review input[type=checkbox] { width:16px; height:16px; flex:none; margin:0; accent-color:var(--accent); cursor:pointer; vertical-align:middle; }
+.term-select:has(:disabled),.term-select input:disabled { cursor:default; }
+.term-table .term-select small { margin:0; white-space:nowrap; }
+.term-table .term-select:has(:disabled) small { color:var(--ink-3); }
+.term-register .term-table tr.is-selected > td:first-child { background:var(--accent-soft); box-shadow:inset 3px 0 var(--accent); }
+.term-register .term-table tr.is-selected .registration-line { color:var(--accent); font-weight:650; }
+.term-review .is-excluded td:has(input) { text-decoration:none; }

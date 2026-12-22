@@ -303,3 +303,48 @@ def test_synthetic_baseline(harness, publish_standard, count, reject):
         assert total["total_tokens"] == (None if retried else 38 * n)
         assert total["elapsed_ms"] > 0
     print(json.dumps({"rows": count, "retry": reject, "stages": totals}))
+
+
+def test_compact_18_rows_with_five_thousand_dictionary_entries(harness, publish_standard, monkeypatch):
+    from app.standards import workflow
+    client, gateway, reports = harness
+    design, doc = prepare(client, publish_standard, 18)
+    store = client.app.state.standards
+    with store.session(write=True) as db:
+        for kind in ("words", "terms"):
+            entries = list(store.read(kind, db)["entries"])
+            entries.extend({"line": n + 2, "name": f"합성{n}", "abbr": f"X{n}", "english": f"Synthetic {n}"}
+                           for n in range(len(entries), 2500))
+            workflow.publish(db, kind, dict(enumerate(entries)), "합성", "담당", "", workflow.now())
+    assert sum(store.read(k)["count"] for k in ("words", "terms")) == 5000
+    lines = list(range(1, 19))
+    base = work(client, design, lines, [doc])
+    plan(client, base, lines)
+    for line in lines:
+        suggest(client, base, line)
+    old = sum(map(len, gateway.sent))
+    assert len(gateway.sent) == 55
+    reports.clear()
+    sent = []
+
+    def combined(req, **kwargs):
+        sent.append(req.data)
+        payload = json.loads(json.loads(req.data)["messages"][1]["content"])
+        hit, = payload["근거"]
+        assert "합성2499" not in str(payload)
+        result = {"standard": [{"name": "설비 번호", "definition": "설비 식별 번호", "id": hit["id"],
+                                "quote": "순서대로 부여하는 번호"}],
+                  "nonstandard": [{"name": "장비 번호", "definition": "업무용 번호"}], "note": "확인 완료"}
+        stream = BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(result)}, "finish_reason": "stop"}]}).encode())
+        stream.status = 200
+        return stream
+
+    monkeypatch.setattr(llm.request, "urlopen", combined)
+    response = client.post(base+"/agent", json={"lines": lines, "initial": True, "compact": True, "message": "추천"})
+    assert response.json()["lines"] == lines
+    for line in lines:
+        row = client.post(f"{base}/rows/{line}/suggest", json={"version": 1, "compact": True}).json()
+        assert row["standard"] and row["nonstandard"] and row["review"]
+    assert len(sent) == 18 and sum(map(len, sent)) < old / 2
+    assert summarize(reports)["combined"]["verified"] == 18
+    print({"before_bytes": old, "after_bytes": sum(map(len, sent))})

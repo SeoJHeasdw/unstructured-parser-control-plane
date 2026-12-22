@@ -22,7 +22,8 @@ export function MappingHeaders({filters, review}: {filters?:FilterSource; review
     <th>행</th>
     <th>원천 컬럼<ColumnFilter column="column" label="원천 컬럼" source={filters}/></th>
     <th>상태{review ?? <ColumnFilter column="state" label="상태" source={filters} text={false} show={value=>states[value as keyof typeof states] ?? value}/>}</th>
-    {[...fields,...extraColumns].map(key=><th key={key}>{mappingLabels[key]}
+    {[...fields,...extraColumns].map(key=><th key={key}>{key==='name' && !review ?
+      <span data-tip="용어 등록 신청에서 고른 용어가 여기에 저장됩니다. 승인 후에는 승인된 이름이 표시됩니다.">신청 용어</span> : mappingLabels[key]}
       {!(review && key==='basis') && <ColumnFilter column={review && key==='definition'?'description':key} label={mappingLabels[key]} source={filters}/>}
     </th>)}
     {!review && <th>영문명<ColumnFilter column="english" label="영문명" source={filters}/></th>}

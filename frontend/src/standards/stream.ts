@@ -9,6 +9,7 @@ export type LiveRequest = {
 };
 
 const stages:Record<string,string> = {
+  combined:'후보 추천과 검토 중',retry_output:'출력 한도를 늘려 한 번 더 요청 중',
   load:'작업표 조회 중', plan:'요청 분석 중', search:'업무 자료 검색 중', dictionary:'사전 조회 중',
   question:'답변 작성 중', verify:'인용 원문 대조 중', standard:'표준 후보 생성 중',
   nonstandard:'업무 표현 생성 중', review:'후보 검토 중',

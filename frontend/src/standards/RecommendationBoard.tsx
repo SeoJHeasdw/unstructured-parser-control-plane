@@ -156,8 +156,8 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
             <div className="std-table-wrap bulk-scroll" tabIndex={0} role="region" aria-label="원천 작업표">
               <table className="std-table term-table"><thead><tr>
                 <th>선택</th><th>원천 행 · 컬럼</th><th>진행</th><th>저장 용어</th>
-                <th className="term-col is-standard">표준 후보<small>원문 인용</small></th>
-                <th className="term-col is-nonstandard">업무 표현<small>AI 추정</small></th><th>원천 적용값</th>
+                <th className="term-col is-standard">추천 용어<small>원문 인용 · 사전 일치</small></th>
+                <th className="term-col is-nonstandard">업무 표현<small>AI 추정</small></th><th className="term-col term-final">신청 용어<small>원천 적용값</small></th>
               </tr></thead><tbody>{result?.rows.map(r=><tr key={r.line} className={r.line in selected?'is-picked':''}>
                 <td><input type="checkbox" aria-label={r.line+'행 선택'} disabled={!!r.batch && !(r.line in selected)} checked={r.line in selected}
                   onChange={e=>{const next={...selected};if(e.target.checked)next[r.line]=selection(r);else delete next[r.line];setSelected(next);}}/></td>
@@ -167,8 +167,10 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
                 <td>{r.name || '—'}</td>
                 {(['standard','nonstandard'] as const).map(kind=><td key={kind} className={'term-col is-'+kind}>
                   {r[kind].length ? <button className="text-button" onClick={()=>setLine(r.line)}>{r[kind].join(' · ')}</button>:
-                    kind==='standard' && r.execution_state==='completed'?'근거 없음':'—'}</td>)}
-                <td>{r.selected?.name || '—'}<small>{r.batch?'신청 #'+r.batch:r.applied_version?'판 '+r.applied_version:''}</small></td>
+                    kind==='standard' && r.execution_state==='completed' && !r.dictionary?.length?'인용 없음':'—'}
+                  {kind==='standard' && !!r.dictionary?.length && <button className="text-button term-dictionary" onClick={()=>setLine(r.line)}>사전 · {r.dictionary.join(' · ')}</button>}</td>)}
+                <td className="term-final"><b>{r.selected?.name || '—'}</b>
+                  {r.selected && <small>{[r.selected.english,r.selected.abbr].filter(Boolean).join(' · ')}</small>}<small>{r.batch?'신청 #'+r.batch:r.applied_version?'판 '+r.applied_version:''}</small></td>
               </tr>)}</tbody></table>
               {!result?.rows.length && <p className="std-note">{result?'해당 행이 없습니다.':'작업표를 불러오는 중…'}</p>}
             </div>

@@ -29,6 +29,7 @@ class Context:
                 denied()
             scope = json.loads(item["scope"])
             self.prompt = scope["prompt"]
+            self.compact = scope.get("compact", False)
             self.additional = ""
             self.ids = json.loads(item["documents"])
             if not set(self.ids) <= set(scope["documents"]):
@@ -134,12 +135,18 @@ class Context:
         terms = list(dict.fromkeys(q for q in queries if assist.string(q, 60)))[:5]
 
         def search():
-            extra = re.findall(r"[가-힣]{2,}|[a-zA-Z][a-zA-Z0-9_]+", self.additional + "\n" + self.prompt)[:5]
-            for part in row["column"].split("_")[:5]:
-                for word, _ in self.finish.lexicon.abbrs.get(name_key(part), [])[:2]:
-                    extra.extend([word.name, *word.synonyms[:2]])
+            instruction = self.additional + "\n" + self.prompt
+            if self.compact:
+                extra = register.search_words(self.finish, row, instruction)
+            else:
+                extra = re.findall(r"[가-힣]{2,}|[a-zA-Z][a-zA-Z0-9_]+", instruction)[:5]
+                for part in row["column"].split("_")[:5]:
+                    for word, _ in self.finish.lexicon.abbrs.get(name_key(part), [])[:2]:
+                        extra.extend([word.name, *word.synonyms[:2]])
             with self.store.session() as db:
                 hits = evidence.ranked(db, self.ids, row, register.context_tokens(row, terms), extra)
+            if self.compact:
+                hits = register.relevant(hits)
             while len(hits) > 1 and registration_budget.size(hits) > self.remaining:
                 hits.pop()
             return hits
@@ -148,7 +155,7 @@ class Context:
 
 def suggest(context, stage, line, previous, chat):
     row = context.row(line)
-    queries = previous["plan"].get(str(line), [])
+    queries = [] if context.compact else previous["plan"].get(str(line), [])
     prior = previous.get("nonstandard", previous.get("standard", {}))
     if "evidence" in prior:
         hits = [{**context.read_passage(h["id"]), "reason": h["reason"]} for h in prior["evidence"]]
@@ -164,9 +171,12 @@ def suggest(context, stage, line, previous, chat):
                                additional=context.additional, finish=context.finish)
     payload = prepared[2]
     payload["컬럼"]["관련 열"] = context.inspect_table(line)
-    for ref, hit in zip(payload["근거"], hits):
-        ref.update(위치=hit["location"], 일치=hit["reason"])
-    if stage != "review" or any(proposal.values()):
+    if context.compact:
+        register.combined(chat, prepared, hits, proposal, errors)
+        proposal["dictionary"] = register.dictionary_candidates(context.finish, row, proposal["standard"])
+    elif stage != "review" or any(proposal.values()):
+        for ref, hit in zip(payload["근거"], hits):
+            ref.update(위치=hit["location"], 일치=hit["reason"])
         register.recommend(stage, chat, prepared, hits, proposal, errors, strict=True, legacy=context.legacy)
     else:
         errors["review"] = "검토할 후보가 없습니다."

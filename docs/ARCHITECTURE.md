@@ -51,6 +51,8 @@ Unstructured Data Console는 계속 추가되는 여러 원천의 다양한 파�
 
 ### 용어 등록 신청의 실시간 표시
 
+일반 등록과 대량 초안은 화면에서 `compact=true`를 보낸다. 서버는 단어·용어 색인과 문서 검색으로 입력을 좁히고, 원문 인용·사전 일치·업무 표현 추정을 나눠 저장한다. 일반 등록은 선택한 후보의 부족한 영문명·약어만 별도로 보완할 수 있다. 두 경로 모두 신청 용어는 원천 행의 저장값이다.
+
 일반 등록에서 브라우저는 요청마다 새 키를 만들고 서버는 `registration_stream.py`에서 모델 실행과 SSE 응답을 분리한다. `main.py`가 연결과 추론 옵션을 정하고 `llm.py`가 질문의 응답 조각을 읽는다. 미검증 답변은 대화 기록과 분리한다. 연결이 끊겨도 같은 실행의 마지막 수신 번호부터 구독할 수 있다. 대량 작업은 실행기가 표준 DB에 기록한 사건을 커밋 후 구독자에게 알린다. 브라우저는 새 사건에 따라 진행 요약과 작업표를 갱신한다. [실시간 응답 계약](API_AND_DATA_CONTRACT.md#등록-도우미의-실시간-응답)
 
 ### 실제 로컬 파일 경로
@@ -158,7 +160,7 @@ flowchart LR
 
 표준 에이전트는 [등록 입력 조절](../backend/app/standards/registration_budget.py)에서 계획·추천·검토·질문의 메시지 크기를 확인한다. 표의 식별자별 구간은 `sheet_keys`, 구간 내용 지문은 `passage_indexes`에 두고 구간 변경 시 지문을 무효화한다. 원본 파일은 계속 내용으로 대조한다. [표준 터미널과 MCP](AGENT_TOOLS.md#데이터-표준-전용-opencode)는 같은 읽기 API를 사용하며 웹 추천 실행과 별개다.
 
-데이터 표준의 대량 추천은 [상세 설계](STANDARDS_AGENT_DESIGN.md)와 [구현 작업표](STANDARDS_AGENT_PLAN.md)를 따른다. 등록 요청별 계측, 대량 초안, 서버 실행·복구와 묶음별 검색을 구현했다. 원천 매핑 현황의 별도 대량 선택에서 `recommendations.py`가 자료·사전·행 판을 확인하고 `governance.sqlite3`에 작업·묶음·고정 행을 저장한다. 서버는 묶음마다 허용한 행과 선택 문서만으로 계획을 세운다. `recommendation_context.py`의 읽기 도구로 검색하고, `register.py`의 사전 계산과 검증을 재사용한다. 단계 결과는 표준 DB에 저장한다. `recommendation_review.py`는 완료한 행의 검토 결과와 적용값을 모아 충돌을 조회한다. 선택한 충돌 한 건의 의미 대조는 공용 대기열과 예산을 쓴다. 원천 반영은 `recommend_choices`에 적용 판을 남긴다. 신청할 때 `designs.enqueue_rows`에서 전체를 검증해 `workflow.enqueue`에 넘긴다. `RecommendationBoard.tsx`는 작업 주소와 사건 번호로 진행을 복원한다. `recommendation_board.py`는 저장 근거 질문과 영향 범위를 계산하고 명시적으로 확인한 재추천만 새 세대에 넣는다. 적용값과 최신 후보의 세대는 독립적이다. `recommendation_metrics.py`는 전송과 상태를 집계한다.
+데이터 표준의 대량 추천은 [상세 설계](STANDARDS_AGENT_DESIGN.md)와 [구현 작업표](STANDARDS_AGENT_PLAN.md)를 따른다. 등록 요청별 계측, 대량 초안, 서버 실행·복구와 묶음별 검색을 구현했다. 원천 매핑 현황의 별도 대량 선택에서 `recommendations.py`가 자료·사전·행 판을 확인하고 `governance.sqlite3`에 작업·묶음·고정 행을 저장한다. 새 화면에서 만든 초안은 묶음별로 허용한 자료를 검색하고 행마다 한 번의 호출로 후보와 검토 의견을 받는다. 이전 초안은 묶음 계획과 단계별 호출을 유지한다. `recommendation_context.py`의 읽기 도구로 검색하고, `register.py`의 사전 계산과 검증을 재사용한다. 단계 결과는 표준 DB에 저장한다. `recommendation_review.py`는 완료한 행의 검토 결과와 적용값을 모아 충돌을 조회한다. 선택한 충돌 한 건의 의미 대조는 공용 대기열과 예산을 쓴다. 원천 반영은 `recommend_choices`에 적용 판을 남긴다. 신청할 때 `designs.enqueue_rows`에서 전체를 검증해 `workflow.enqueue`에 넘긴다. `RecommendationBoard.tsx`는 작업 주소와 사건 번호로 진행을 복원한다. `recommendation_board.py`는 저장 근거 질문과 영향 범위를 계산하고 명시적으로 확인한 재추천만 새 세대에 넣는다. 적용값과 최신 후보의 세대는 독립적이다. `recommendation_metrics.py`는 전송과 상태를 집계한다.
 
 ```mermaid
 flowchart LR

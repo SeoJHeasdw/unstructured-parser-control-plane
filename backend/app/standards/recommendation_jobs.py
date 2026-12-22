@@ -54,6 +54,8 @@ def check_inputs(store, item, model, group=None, line=None, *, lines=None):
     frozen = json.loads(item["input_versions"])
     legacy = "agent" not in frozen
     scope = json.loads(item["scope"])
+    expected_agent = drafts.prompts.COMBINED_VERSION if scope.get("compact") else (
+        2 if frozen.get("agent") == 2 else drafts.prompts.VERSION)
     if "input_bytes" in scope and scope["input_bytes"] != registration_budget.input_bytes():
         raise HTTPException(409, drafts.STALE)
     with store.session() as db:
@@ -75,7 +77,7 @@ def check_inputs(store, item, model, group=None, line=None, *, lines=None):
         if docs != frozen["documents"]:
             raise ChangedDocuments()
         current = drafts.versions_for(store, db, docs, model, scope["prompt"], legacy=legacy,
-                                      agent=2 if frozen.get("agent") == 2 else drafts.prompts.VERSION)
+                                      agent=expected_agent)
         if not frozen["model"]:
             frozen["model"] = model
         if current != frozen:
@@ -287,8 +289,12 @@ def control(runner, job, action, body):
                     scope.update(group_digest=drafts.digest(groups), search_rules=drafts.search_revision(legacy=legacy))
                     db.execute("UPDATE recommend_jobs SET scope=? WHERE id=?", (encode(scope), job))
                 db.execute("INSERT INTO recommend_runs(job,model) VALUES(?,?)", (job, model))
-                db.execute("""INSERT INTO recommend_steps(job,group_id,line,stage)
-                              SELECT job,group_id,0,'plan' FROM recommend_groups WHERE job=?""", (job,))
+                if scope.get("compact"):
+                    db.execute("""INSERT INTO recommend_steps(job,group_id,line,stage)
+                                  SELECT job,group_id,line,'review' FROM recommend_rows WHERE job=?""", (job,))
+                else:
+                    db.execute("""INSERT INTO recommend_steps(job,group_id,line,stage)
+                                  SELECT job,group_id,0,'plan' FROM recommend_groups WHERE job=?""", (job,))
                 db.execute("UPDATE recommend_rows SET state='queued' WHERE job=?", (job,))
             elif action == "retry":
                 retry(db, job, body)

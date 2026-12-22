@@ -66,5 +66,5 @@ export function restore(id:number,key:string,lines:number[]) {
 }
 export const handover = (id:number,scope:{lines:number[]}|{filters:Filter}) =>
   send<{id:number;count:number;skipped:number}>(path(id)+'/registrations',json('POST',scope));
-export type Work = {id:number; author:string; origin?:string; created:string; count:number};
+export type Work = {id:number; author:string; origin?:string; created:string; count:number; total:number};
 export const recentWork = (id:number) => send<Work[]>(path(id)+'/registrations');

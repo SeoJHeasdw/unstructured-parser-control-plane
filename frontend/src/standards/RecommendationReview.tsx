@@ -48,7 +48,7 @@ export function RowReview({id,line,close,read,applied,again}:ReviewProps) {
     try {
       const result=await api.post<api.Applied & {applied_version:number}>(id,'rows/'+line+'/choose',{
         request_key:key, version:row.choice?.applied_version ?? row.input.version, candidate_revision:row.candidate_revision,
-        origin:candidate.origin, number:row.proposal[candidate.origin].indexOf(candidate)+1, values,
+        origin:candidate.origin, number:(row.proposal[candidate.origin] ?? []).indexOf(candidate)+1, values,
         accept_estimates:estimates,confirm_replace:!!diff && confirmed,
       });
       applied({...row.input,...result});
@@ -74,18 +74,18 @@ export function RowReview({id,line,close,read,applied,again}:ReviewProps) {
       {row.state==='stale' && <p className="std-error">원천이나 자료가 바뀌었습니다. 최신 목록에서 다시 준비하세요.</p>}
       <details><summary>단계별 기록과 이전 추천 비교</summary>
         {row.steps.map(s=><div className="bulk-history" key={s.generation+s.stage}>
-          {s.stage==='standard' && row.instructions[s.generation] && <p>담당자 지시 · {row.instructions[s.generation]}</p>}
+          {(s.stage==='standard' || s.result?.dictionary) && row.instructions[s.generation] && <p>담당자 지시 · {row.instructions[s.generation]}</p>}
           <b>{s.generation}차 · {api.label(s.stage)} · {api.label(s.status)} {api.label(s.reason)}</b>
-          {s.result && [...s.result.standard,...s.result.nonstandard].map(c=><p key={c.origin+c.name}>
+          {s.result && [...s.result.standard,...(s.result.dictionary ?? []),...s.result.nonstandard].map(c=><p key={c.origin+c.name}>
             {api.label(c.origin)} · {fields.map(k=>c[k]).filter(Boolean).join(' · ')} {c.citation}</p>)}
         </div>)}</details>
       {row.state==='needs_review' && <p className="std-note is-warn">현재 추천은 검토가 끝나지 않았습니다. 작업표에서 실패한 단계를 재시도하거나 추가 지시와 함께 다시 추천하세요.</p>}
       {proposal && <>
         <div className="bulk-comparison">{(['standard','nonstandard'] as const).map(kind=><div key={kind}>
-          <strong>{kind==='standard'?'표준 후보 · 원문 인용':'업무 표현 · AI 추정'}</strong>
-          {proposal[kind].map((c,i)=><div className="bulk-candidate" key={i}>
+          <strong>{kind==='standard'?'추천 용어 · 원문 인용 / 사전 일치':'업무 표현 · AI 추정'}</strong>
+          {[...proposal[kind],...(kind==='standard'?proposal.dictionary ?? []:[])].map((c,i)=><div className="bulk-candidate" key={i}>
             <button className="button-secondary" aria-pressed={c===candidate} disabled={!row.candidate_revision || !!row.choice?.batch || busy}
-              onClick={()=>pick(c)}>{c.name}</button> {c.abbr} {c.domain}
+              onClick={()=>pick(c)}>{c.name}</button> {c.domain}
             <p>{c.definition}</p>
             {c.basis && <small>{c.basis}</small>}
             {c.reason && <p>AI 추천 이유 · {c.reason}</p>}

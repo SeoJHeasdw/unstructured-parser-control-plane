@@ -18,7 +18,7 @@ function Counts({data}:{data:api.Summary}) {
     </dl>
     <p className="std-note">검색어 일치 {data.with_evidence.toLocaleString()}행 · 일치 구간 없음 {data.without_evidence.toLocaleString()}행
       {' · '}{data.groups.toLocaleString()}묶음 (테이블별 최대 {data.group_size}행) · 예상 모델 요청 {data.estimate.logical_calls_before_retries.toLocaleString()}회</p>
-    <p className="std-note">원천 정보로 찾은 구간과 전수 검토를 기준으로 계산했습니다. 재시도와 추가 질문은 제외하며 토큰 수와 비용은 미확인입니다.</p>
+    <p className="std-note">단어·용어 사전을 조회하고 각 행의 추천과 검토를 한 번에 요청합니다. 재시도와 추가 질문은 제외합니다.</p>
     {!!(data.failed_documents || data.empty_documents) && <p className="std-note is-warn">
       자료 추출 실패 {data.failed_documents}개 · 검색할 글 없음 {data.empty_documents}개</p>}
   </>;
@@ -31,7 +31,7 @@ type Props = {
 
 export function RecommendationDialog({design,scope,catalog,stale,close,saved}:Props) {
   const models=useModels(true);
-  const [input,setInput] = useState<api.Input>({...scope,prompt:'',include_linked:false});
+  const [input,setInput] = useState<api.Input>({...scope,prompt:'',include_linked:false,compact:true});
   const [preview,setPreview] = useState<api.Preview>();
   const [links,setLinks] = useState<api.Preview['linked_documents']>([]);
   const [error,setError] = useState('');
@@ -89,12 +89,14 @@ export function RecommendationDialog({design,scope,catalog,stale,close,saved}:Pr
       {links.length>60 && input.documents===undefined && <p className="std-note is-warn">
         연결 문서가 {links.length}개여서 자동 선택하지 않았습니다. 사용할 문서를 60개 이내로 골라 주세요.{' '}
         <button className="text-button" onClick={()=>change({documents:[]})}>문서 없이 진행</button></p>}
-      {input.documents?.length===0 && <p className="std-note is-warn">선택한 자료가 없어 원문 인용 후보를 만들 수 없습니다.</p>}
+      {input.documents?.length===0 && <p className="std-note is-warn">업무 자료 없이 사전 일치와 원천 정보 기반 추정만 확인합니다.</p>}
       {!!models.connections?.length && <div className="bulk-model"><strong>실행 모델 · 초안에 고정</strong>
         <ModelPicker models={models} choice={input} change={change}/></div>}
       <label>작업 작성자 (선택) <input maxLength={40} value={author} onChange={e=>setAuthor(e.target.value)}/></label>
       <ContextFields catalog={catalog} links={links} picked={input.documents ?? []} setPicked={documents=>change({documents})}
-        prompt={input.prompt} setPrompt={prompt=>change({prompt})} setError={setError}/>
+        setError={setError}/>
+      <label className="wide">대량 작업에 고정할 지시 (선택)
+        <textarea rows={2} maxLength={2000} value={input.prompt} onChange={e=>change({prompt:e.target.value})}/></label>
     </fieldset>
   </Modal>;
 }

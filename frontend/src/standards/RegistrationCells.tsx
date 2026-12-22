@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Check, Quote, X } from 'lucide-react';
 import { originLabels } from './designs';
@@ -6,8 +6,8 @@ import type { SourceTarget } from './governance';
 import type { Candidate, RegistrationField, WorkRow } from './register';
 import { Description } from './TermColumns';
 
-const labels = {standard:'AI 추천 용어',nonstandard:'비표준 용어',english:'영문명',abbr:'영문 약어',definition:'용어 설명'};
-const limits = {standard:80,nonstandard:80,english:200,abbr:128,definition:4000};
+const labels = {name:'신청 용어',standard:'AI 추천 용어',nonstandard:'비표준 용어',english:'영문명',abbr:'영문 약어',definition:'용어 설명'};
+const limits = {name:80,standard:80,nonstandard:80,english:200,abbr:128,definition:4000};
 const names = ['standard','nonstandard'] as const;
 const details = ['english','abbr','definition'] as const;
 
@@ -96,7 +96,7 @@ function Candidates({items,chosen,disabled,edit,pick,read}:{
   useEffect(()=>()=>window.clearTimeout(timer.current),[disabled,items]);
   return <div className="term-choices">{items.map(item=>{
     const on=chosen===item;
-    return <div key={item.name} className={'term-choice'+(on?' is-on':'')+(item.origin==='nonstandard'?' is-inferred':'')}>
+    return <div key={item.origin+item.name} className={'term-choice'+(on?' is-on':'')+(item.origin==='nonstandard'?' is-inferred':'')}>
       <button type="button" aria-pressed={on} disabled={disabled} data-tip={[item.definition,item.reason,'클릭하여 적용 · 두 번 클릭하여 편집'].filter(Boolean).join('\n')}
         onClick={e=>{
           window.clearTimeout(timer.current);
@@ -105,6 +105,7 @@ function Candidates({items,chosen,disabled,edit,pick,read}:{
         }}
         onDoubleClick={()=>{window.clearTimeout(timer.current);edit(item.name);}}
         onKeyDown={e=>{if(e.key==='Enter'||e.key==='F2'){e.preventDefault();edit(item.name);}}}>{item.name}</button>
+      {item.origin==='dictionary' && <small className="term-dictionary">{item.basis}</small>}
       {item.target && <button type="button" className="button-quiet" aria-label={item.name+' 인용 원문'} data-tip={item.citation}
         onClick={()=>read(item.target!)}><Quote size={13}/></button>}
       {!!item.unknown.length && <small className="std-code is-warn" data-tip="단어 사전에 없는 말이라 약어를 계산하지 못했습니다">미등록 {item.unknown.join(', ')}</small>}
@@ -112,37 +113,35 @@ function Candidates({items,chosen,disabled,edit,pick,read}:{
   })}</div>;
 }
 
-export function RegistrationCells({chosen,preview,stale,pick,read,...controls}:Controls & {
-  chosen?:Candidate;preview?:Candidate;stale:boolean;pick:(item:Candidate)=>void;read:(target:SourceTarget)=>void;
+export function RegistrationCells({chosen,stale,pick,read,...controls}:Controls & {
+  chosen?:Candidate;stale:boolean;pick:(item:Candidate)=>void;read:(target:SourceTarget)=>void;
 }) {
   const {row,blocked}=controls;
-  const shown=preview ?? row;
-  const manual=row.origins?.name==='manual' || (!row.origins?.name && row.basis==='직접 수정');
+  const standard=useMemo(()=>[...(row.proposal?.standard ?? []),...(row.proposal?.dictionary ?? [])],[row.proposal]);
   return <>
     {names.map(kind=>{
-      const items=row.proposal?.[kind] ?? [];
-      const custom=manual && row.name && (row.manual_column ?? 'standard')===kind;
-      const value=custom ? row.name : (chosen?.origin===kind?chosen.name:items[0]?.name) ?? row.name;
+      const items=kind==='standard'?standard: row.proposal?.nonstandard ?? [];
+      const value=(chosen?.origin===kind?chosen.name:items[0]?.name) ?? row.name;
       return <Cell key={kind} {...controls} field={kind} style={'term-col is-'+kind} value={value}
-        hint="이름을 바꾸면 직접 입력으로 저장하고 기존 인용을 해제합니다.">
-        {begin=><>
-          {custom && <div className="term-custom"><b>{row.name}</b><small>직접 입력</small></div>}
-          {items.length ? <Candidates items={items} chosen={chosen} disabled={blocked || stale} edit={begin} pick={pick} read={read}/> :
-            !custom && <span className="std-blank">{!row.proposal?'추천 전':row.proposal.errors[kind] || (kind==='standard'?'근거 있는 후보 없음':'후보 없음')}</span>}
-        </>}
+        hint="이름을 바꾸면 신청 용어에 저장하고 기존 인용을 해제합니다.">
+        {begin=>items.length ? <Candidates items={items} chosen={chosen} disabled={blocked || stale} edit={begin} pick={pick} read={read}/> :
+          <span className="std-blank">{!row.proposal?'추천 전':row.proposal.errors[kind] || (kind==='standard'?'인용·사전 일치 없음':'후보 없음')}</span>}
       </Cell>;
     })}
+    <Cell {...controls} field="name" style="term-final" value={row.name} source={row.origins?.name}
+      hint="입력한 이름을 기준으로 영문명과 약어를 계산합니다.">
+      {()=>row.name ? <><b>{row.name}</b><small className="term-provenance">{row.basis || '저장값'}</small></> :
+        <span className="std-blank">{blocked?'—':'선택 또는 직접 입력'}</span>}
+    </Cell>
     {details.map(field=>{
-      const estimate=field!=='definition' && preview?.draft_fields?.[field];
-      const value=shown[field] || estimate || '';
-      const source=estimate?'ai':shown.origins?.[field] ?? (preview && field==='definition'?'ai':undefined);
-      const inferred=source==='ai' && (field!=='definition' || preview?.origin==='nonstandard' || (!preview && row.basis==='AI 비표준 추천'));
+      const value=row[field] || '';
+      const source=row.origins?.[field];
+      const inferred=source==='ai' && (field!=='definition' || row.basis==='AI 비표준 추천');
       const label=source && (inferred?'AI 추정':originLabels[source]);
       return <Cell key={field} {...controls} field={field} value={value} source={value?source:undefined}
-        style={'term-detail '+(field==='definition'?'std-desc':'term-'+field)}
-        hint={preview?'수정한 값과 ‘'+preview.name+'’ 후보를 함께 적용합니다.':undefined}>
+        style={'term-detail '+(field==='definition'?'std-desc':'term-'+field)}>
         {()=> <>
-          {!value ? field==='abbr' && shown.name ? <span className="std-code is-warn">약어 확인 필요</span> : '—' :
+          {!value ? field==='abbr' && row.name ? <span className="std-code is-warn">약어 확인 필요</span> : '—' :
             field==='definition'?<Description text={value}/>:field==='abbr'?<code>{value}</code>:value}
           {value && label && <small className="term-provenance">{label}</small>}
         </>}

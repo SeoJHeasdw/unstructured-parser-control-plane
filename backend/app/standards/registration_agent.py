@@ -1,4 +1,6 @@
 """등록 작업 안에서 검색할 용어와 대상 행을 정하고, 후속 질문에는 확인한 근거를 붙인다."""
+import re
+
 from fastapi import HTTPException
 
 from app.standards import registration_stream
@@ -20,7 +22,7 @@ ANSWER = """담당자의 질문에 답한다. 추천 근거와 차이를 간결�
 
 def candidates(row):
     proposal = row.get("proposal") or {}
-    return [*proposal.get("standard", []), *proposal.get("nonstandard", [])]
+    return [*proposal.get("standard", []), *proposal.get("dictionary", []), *proposal.get("nonstandard", [])]
 
 
 def answer(store, documents, rows, queries, question, chat, instruction):
@@ -38,7 +40,7 @@ def answer(store, documents, rows, queries, question, chat, instruction):
                 if item.get("compare"):
                     values_text += " · 사전 대조 " + ", ".join(d["name"] + " " + d["relation"] for d in item["compare"])
                 facts.append({"title": f'{line}행 {row["column"]}', "body": f'{row["column"]} · {values_text}',
-                              "location": "저장값" if item is row else "AI 후보", "source": 0})
+                              "location": "저장값" if item is row else "사전 후보" if item.get("origin") == "dictionary" else "AI 후보", "source": 0})
             for hit in register._context(db, documents, row, 3, queries.get(line, [])):
                 facts.append({**hit, "passage": hit["id"]})
     hits = [{**fact, "id": n} for n, fact in enumerate(facts, 1)]
@@ -57,10 +59,20 @@ def answer(store, documents, rows, queries, question, chat, instruction):
 def plan(store, rid, body, chat):
     registration_stream.stage("load")
     work = register.view(store, rid)
+    if body.context and body.context != work["context"]:
+        raise HTTPException(409, "선택한 자료·지시·사전이 바뀌었습니다. 작업표를 새로고침하세요.")
     scope = set(body.lines)
     rows = [r for r in work["rows"] if r["line"] in scope]
     if not rows or len(rows) != len(scope):
         raise HTTPException(422, "등록 작업에 포함된 행을 선택하세요.")
+    if body.compact and (body.initial or re.fullmatch(
+            r"(?:전체)?(?:용어(?:를)?)?(?:다시|재)?추천(?:해(?:줘|주세요)|부탁(?:해요|합니다)?)?[.!]?",
+            "".join(body.message.split()))):
+        return {"action": "suggest", "lines": [r["line"] for r in rows], "queries": {},
+                "instruction": "", "message": f"{len(rows)}개 행을 찾았습니다."}
+    for row in rows:
+        if (row.get("proposal") or {}).get("context", work["context"]) != work["context"]:
+            row["proposal"] = None
     summary = [{"line": r["line"], "원천": [r.get(k, "") for k in ("system", "table", "column", "korean", "name")],
                 "후보": [i["name"] for i in candidates(r)]} for r in rows]
     task = PLAN
@@ -68,7 +80,7 @@ def plan(store, rid, body, chat):
         task += "\n이번 요청은 입력한 모든 행에 대한 추천이다. all은 true, lines는 빈 배열로 반환한다."
     payload = {"기본 지시": work["prompt"], "최근 대화": body.history, "담당자 요청": body.message,
                "선택 자료": [work["names"].get(str(i)) for i in work["documents"]], "원천": summary}
-    result = metrics.ask("plan", chat, task, payload)
+    result = metrics.ask("plan", chat, task, payload, retry_output=body.compact)
     action = "suggest" if body.initial else result.get("action")
     if action not in ("suggest", "answer", "duplicates", "filter"):
         raise HTTPException(422, "요청을 구분하지 못했습니다. 원천 행 번호와 함께 다시 말씀해 주세요.")

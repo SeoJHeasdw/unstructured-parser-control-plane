@@ -4,8 +4,9 @@ import type { Candidate, Proposal } from './register';
 import type { Filter } from './designs';
 
 export type Scope = {revision:number} & ({lines:number[]} | {filters:Filter;exclude_lines:number[]});
-export type Input = Scope & ModelChoice & {documents?:number[];prompt:string;include_linked:boolean};
+export type Input = Scope & ModelChoice & {compact:boolean;documents?:number[];prompt:string;include_linked:boolean};
 export type Summary = ModelChoice & {
+  compact?:boolean;
   revision:number; matched:number; excluded:number; locked:number; linked:number; retained:number; target:number;
   groups:number; group_size:number; documents:number[]; with_evidence:number; without_evidence:number;
   failed_documents:number; empty_documents:number; scope_digest:string;
@@ -24,7 +25,7 @@ export const view = (id:number) => send<Detail>(job(id));
 export const rows = (id:number, after:number) => send<{rows:Frozen[]}>(job(id)+'/rows?after_line='+after+'&limit=100');
 
 const labels:Record<string,string> = {
-  search:'업무 자료 검색',dictionary:'사전 조회',verify:'인용 대조',
+  retry_output:'출력 한도 확대 후 재시도',search:'업무 자료 검색',dictionary:'사전 조회',verify:'인용 대조',
   received:'응답 수신',option_retry:'옵션 재전송',sending:'전송 중',http:'HTTP 오류',response:'응답 오류',
   timeout:'시간 초과',transport:'연결 오류',draft:'초안', queued:'대기', running:'진행 중', pausing:'응답 대기 후 정지', paused:'일시 정지', cancelled:'취소',
   partial:'일부 완료', completed:'완료', stale:'판 변경', failed:'실패', unknown_delivery:'전송 미확인', needs_review:'검토 미완료',
@@ -52,7 +53,7 @@ export type Values = Pick<Candidate,'name'|'english'|'abbr'|'domain'|'definition
 export type Applied = Values & {basis:string;citation:string;words:string};
 export type BoardRow = Omit<Frozen,'version'> & {
   execution_state:string; applied_version:number|null; batch:number|null; selected:Applied|null;
-  standard:string[]; nonstandard:string[]; ready:boolean;
+  dictionary?:string[];standard:string[]; nonstandard:string[]; ready:boolean;
 };
 export type RowDetail = {
   input:Frozen & Values; selected:Applied|null; choice:{applied_version:number;generation:number;batch:number|null}|null;
@@ -62,7 +63,7 @@ export type RowDetail = {
 type Affected = {line:number;path:string;applied_version:number|null};
 export type Answer = {message:string} & (
   {action:'clarify'} | {action:'filter';filter:string} |
-  {action:'answer';rows:(Affected & Pick<Proposal,'standard'|'nonstandard'|'review'>)[]} |
+  {action:'answer';rows:(Affected & Pick<Proposal,'dictionary'|'standard'|'nonstandard'|'review'>)[]} |
   {action:'suggest';rows:Affected[];estimate:number;scope_digest:string;job_revision:number}
 );
 export type Conflict = {id:string;reasons:string[];lines:number[];

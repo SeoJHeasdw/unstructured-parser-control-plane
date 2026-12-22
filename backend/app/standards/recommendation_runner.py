@@ -95,6 +95,13 @@ class Transfer:
         self.blocked = ""
 
     def report(self, name):
+        if name == "retry_output":
+            with self.store.session(write=True) as db:
+                if owned(db, self.step):
+                    settle(db, self.call, self.attempt, name)
+                    jobs.event(db, self.step["job"], name, self.step)
+            self.call, self.attempt = None, {}
+            return
         if name not in ("search", "dictionary", "verify") or name == getattr(self, "last_tool", None):
             return
         self.last_tool = name
@@ -219,8 +226,12 @@ def perform(runner, step):
             result = execute(store, step, chat, legacy="agent" not in json.loads(item["input_versions"]))
         if step["stage"] == "standard" and not result["hits"]:
             state = "no_evidence"
-        elif step["stage"] == "review" and (result["errors"].keys() - ({"standard"} if not result["hits"] else set())):
-            state = "needs_review"
+        elif step["stage"] == "review":
+            if "dictionary" in result:
+                if not any(result[key] for key in ("standard", "nonstandard", "dictionary")):
+                    state = "needs_review"
+            elif result["errors"].keys() - ({"standard"} if not result["hits"] else set()):
+                state = "needs_review"
     except registration_budget.ContextLimit:
         state, reason = "failed", "context_limit"
     except assist.ThinkingOnly:

@@ -11,7 +11,8 @@ from app.standards import registration_stream
 from app.standards import assist, registration_budget, registration_prompts as prompts
 
 _calls: ContextVar[list[dict] | None] = ContextVar("registration_calls", default=None)
-_FIELDS = ("기본 지시", "담당자 요청", "추가 지시", "최근 대화", "선택 자료", "원천", "컬럼", "근거", "사전", "도메인 후보", "후보")
+_FIELDS = ("기본 지시", "담당자 요청", "추가 지시", "최근 대화", "선택 자료", "원천", "컬럼", "근거", "사전", "도메인 후보", "후보",
+           "용어", "설명", "빈 칸")
 
 
 @contextmanager
@@ -36,7 +37,7 @@ def attempt_observer():
     return calls[-1]["attempts"].append if calls else None
 
 
-def ask(stage, chat, task, payload, *, legacy=False, sent=None):
+def ask(stage, chat, task, payload, *, legacy=False, sent=None, retry_output=False):
     registration_stream.stage(stage)
     prompt, payload, temperature = prompts.compose(stage, task, payload, legacy=legacy)
     payload = registration_budget.fit(prompt, payload)
@@ -44,9 +45,21 @@ def ask(stage, chat, task, payload, *, legacy=False, sent=None):
         sent.update(h["id"] for h in payload["근거"])
     if temperature and chat:
         chat = partial(chat, temperature=temperature)
+
+    def run():
+        if not retry_output or not chat:
+            return assist.ask(chat, prompt, payload, policy="")
+        try:
+            return assist.ask(partial(chat, max_tokens=4096), prompt, payload, policy="")
+        except (assist.ThinkingOnly, assist.OutputLimit):
+            registration_stream.stage("retry_output")
+            if calls and calls[-1]["attempts"]:
+                calls[-1]["attempts"][-1]["retry"] = True
+            return assist.ask(partial(chat, max_tokens=8192), prompt, payload, policy="")
+
     calls = _calls.get()
     if calls is None:
-        return assist.ask(chat, prompt, payload, policy="")
+        return run()
     call = {"stage": stage, "temperature": temperature, "attempts": [], "error": None, "verified": 0, "rejected": 0}
     calls.append(call)
     try:
@@ -57,7 +70,7 @@ def ask(stage, chat, task, payload, *, legacy=False, sent=None):
         pass
     started = monotonic_ns()
     try:
-        return assist.ask(chat, prompt, payload, policy="")
+        return run()
     except HTTPException as exc:
         call["error"] = {409: "unconfigured", 422: "invalid_json", 502: "model"}.get(exc.status_code, "other")
         raise

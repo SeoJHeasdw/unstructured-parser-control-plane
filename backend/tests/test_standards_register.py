@@ -327,3 +327,40 @@ def test_specific_business_names_precede_literal_options_without_forcing_suffixe
     names.clear()
     empty = client.post(suggest).json()
     assert empty["nonstandard"] == [] and "nonstandard" not in empty["errors"]
+
+
+def test_recent_work_counts_only_remaining_rows_before_limit_and_reopens_rejections(client, publish_standard):
+    data = "\n".join(f"MNT\tT\tCOL_{line}\t자산 번호" for line in range(1, 100))
+    design, _, _ = setup(client, publish_standard, data + "\nMNT\tT\tLAST_COL\t설비 번호")
+    recent = f"{ROOT}/designs/{design}/registrations"
+    rid = client.post(recent, json={"lines": list(range(1, 101))}).json()["id"]
+    base = f"{ROOT}/registrations/{rid}"
+    for _ in range(21):
+        client.post(recent, json={"lines": [1]}).raise_for_status()
+    first = client.post(base+"/submit", json={"author": "신청자", "lines": list(range(1, 100))})
+    first.raise_for_status()
+    assert first.json()["count"] == 1
+    remaining, = client.get(recent).json()
+    assert remaining["id"] == rid and remaining["count"] == 1 and remaining["total"] == 100
+    assert remaining["origin"] == "MNT.T.LAST_COL"
+    last = client.post(base+"/submit", json={"author": "신청자", "lines": [100]})
+    last.raise_for_status()
+    assert client.get(recent).json() == []
+    for receipt, decision in ((first, "approved"), (last, "rejected")):
+        client.post(ROOT+"/review", headers=KEY, json={"batch": receipt.json()["batch"], "all_pending": 1,
+                    "decision": decision, "note": "다시 확인", "reviewer": "담당"}).raise_for_status()
+    assert client.get(recent).json() == [remaining]
+    rows = client.get(base).json()["rows"]
+    assert len(rows) == 100 and rows[0]["state"] == "approved" and rows[-1]["state"] == "rejected"
+
+
+def test_already_mapped_rows_are_not_remaining_work(client, publish_standard):
+    design, _, _ = setup(client, publish_standard, "LAB\tDEVICE\tEQ_ID\t\nMNT\tT\tLAST_COL\t설비 번호")
+    recent = f"{ROOT}/designs/{design}/registrations"
+    rid = client.post(recent, json={"lines": [1, 2]}).json()["id"]
+    base = f"{ROOT}/registrations/{rid}"
+    assert [r["state"] for r in client.get(base).json()["rows"]] == ["linked", "ready"]
+    work, = client.get(recent).json()
+    assert (work["count"], work["total"], work["origin"]) == (1, 2, "MNT.T.LAST_COL")
+    client.post(base+"/submit", json={"author": "신청자", "lines": [2]}).raise_for_status()
+    assert client.get(recent).json() == []

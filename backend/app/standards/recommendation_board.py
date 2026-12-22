@@ -71,7 +71,7 @@ def board(store, job, mode, offset, limit):
                 rows.append({**{k: row[k] for k in ("line", "group_id", "system", "schema", "table", "column", "name")},
                              "execution_state": state, "applied_version": applied, "selected": selected,
                              "batch": rec["batch"], "ready": ready,
-                             **{k: [c["name"] for c in proposal.get(k, [])] for k in ("standard", "nonstandard")}})
+                             **{k: [c["name"] for c in proposal.get(k, [])] for k in ("standard", "nonstandard", "dictionary")}})
     return {"total": total, "rows": rows}
 
 
@@ -103,7 +103,7 @@ def targets(db, job, message, lines):
             row = json.loads(r["frozen"])
             result = json.loads(r["result"] or "{}")
             values = [row[k] for k in ("name", "column", "korean")]
-            values.extend(c["name"] for k in ("standard", "nonstandard") for c in result.get(k, []))
+            values.extend(c["name"] for k in ("standard", "nonstandard", "dictionary") for c in result.get(k, []))
             if r["applied_version"]:
                 values.append(json.loads(r["live"] or "{}").get("name", ""))
             if term and term in map(name_key, values):
@@ -124,15 +124,15 @@ def plan(item, records, message):
     rows = [identity(r) for r in records]
     fingerprint = [(r["line"], r["version"], r["generation"], r["state"], r["applied_version"]) for r in records]
     return {"action": "suggest", "rows": rows, "message": "추가 지시를 보낼 원천을 확인하세요. 적용한 값은 유지됩니다.",
-            "job_revision": item["revision"], "estimate": 3*len(rows),
+            "job_revision": item["revision"], "estimate": len(rows) * (1 if json.loads(item["scope"]).get("compact") else 3),
             "scope_digest": drafts.digest([item["id"], item["revision"], fingerprint, message])}
 
 
 def comparison(rows):
     if len(rows) == 1:
-        return "아래는 검증한 인용과 추천 당시의 AI 의견입니다." if rows[0]["standard"] else "원문 인용 없이 추정한 표현입니다."
+        return "아래는 검증한 인용과 추천 당시의 AI 의견입니다." if rows[0]["standard"] else "업무 자료에서 확인한 인용이 없습니다."
     differences = []
-    for kind, title in (("standard", "표준 후보"), ("nonstandard", "업무 표현")):
+    for kind, title in (("standard", "표준 후보"), ("nonstandard", "업무 표현"), ("dictionary", "사전 일치")):
         for key, label in (("name", "명칭"), ("definition", "설명"), ("domain", "도메인"), ("abbr", "약어")):
             if len({tuple(sorted(c.get(key, "") for c in r[kind])) for r in rows}) > 1:
                 differences.append(title + " " + label)
@@ -159,7 +159,7 @@ def message(store, job, body):
         for record in records:
             result = jobs.checked_proposal(store, job, record["line"])
             rows.append({**identity(record), "review": result.get("review", ""),
-                         **{k: result[k] for k in ("standard", "nonstandard")}})
+                         **{k: result.get(k, []) for k in ("standard", "nonstandard", "dictionary")}})
         return {"action": "answer", "rows": rows, "message": comparison(rows)}
     return plan(item, records, text)
 
@@ -195,8 +195,9 @@ def resuggest(runner, job, body):
             if not generation:
                 raise HTTPException(409, "묶음 계획부터 재시도하세요.")
             db.execute("INSERT INTO recommend_instructions VALUES(?,?,?,?)", (job, line, generation, text))
+            stage = "review" if json.loads(item["scope"]).get("compact") else "standard"
             db.execute("""INSERT INTO recommend_steps(job,group_id,line,stage,generation)
-                VALUES(?,?,?,'standard',?)""", (job, group, line, generation))
+                VALUES(?,?,?,?,?)""", (job, group, line, stage, generation))
             db.execute("UPDATE recommend_rows SET state='queued' WHERE job=? AND line=?", (job, line))
             jobs.event(db, job, "resuggest", {"line": line, "group_id": group})
         if body.budget:

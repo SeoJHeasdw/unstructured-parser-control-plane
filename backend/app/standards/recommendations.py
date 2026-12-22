@@ -199,7 +199,9 @@ def versions_for(store, db, documents, model, prompt, *, legacy=False, agent=pro
         versions["templates"] = digest([assist.POLICY, assist.INSTRUCTIONS, registration_agent.PLAN, *tasks])
     else:
         versions["agent"] = agent
-        if agent >= 3:
+        if agent == prompts.COMBINED_VERSION:
+            tasks = [prompts.COMBINED]
+        elif agent >= 3:
             tasks.extend([register.SPACING, register.NEW_TERMS])
         versions["templates"] = digest([prompts.PREAMBLE, prompts.GUIDANCE, prompts.EXPRESSION_TEMPERATURE,
                                         prompts.GROUP_PLAN, prompts.RECONCILE, *tasks])
@@ -220,19 +222,25 @@ def _snapshot(store, db, design, body, connection):
     groups = group_scopes(db, groups, ids, body.group_documents)
     scope = _scope(body, ids)
     scope.update(group_digest=digest(groups), search_rules=search_revision(), input_bytes=registration_budget.input_bytes())
-    versions = versions_for(store, db, documents, connection(), body.prompt)
+    versions = versions_for(store, db, documents, connection(), body.prompt,
+                            agent=prompts.COMBINED_VERSION if body.compact else prompts.VERSION)
+    if body.compact:
+        scope["compact"] = True
     by_documents = defaultdict(list)
     for row in rows:
         by_documents[tuple(groups[row["group_id"]-1]["documents"])].append(row)
     evidence = sum(_evidence(db, selected, members) for selected, members in by_documents.items())
     requires_choice = body.documents is None and len(linked) > register.DOCUMENTS
     fingerprint = digest([design, scope, versions, rows, requires_choice])
-    estimate = dict(logical_calls_before_retries=len(groups) + len(rows) * 2 + evidence, billing_tokens=None, currency_cost=None)
+    calls = len(rows) if body.compact else len(groups) + len(rows) * 2 + evidence
+    estimate = dict(logical_calls_before_retries=calls, billing_tokens=None, currency_cost=None)
     summary = dict(**counts, revision=body.revision, target=len(rows), documents=ids, groups=len(groups),
                    group_size=GROUP_SIZE, without_evidence=len(rows)-evidence, with_evidence=evidence,
                    failed_documents=sum(d["failed"] for d in documents),
                    empty_documents=sum(not d["failed"] and not d["passages"] for d in documents),
                    scope_digest=fingerprint, estimate=estimate)
+    if body.compact:
+        summary["compact"] = True
     if body.connection or body.effort:
         summary.update(connection=body.connection, effort=body.effort)
     return summary, scope, versions, groups, rows, linked, requires_choice
@@ -264,7 +272,7 @@ def _stamp(db, design):
 
 def create(store, design, body, connection):
     request = body.model_dump()
-    for field in ("connection", "effort"):
+    for field in ("connection", "effort", "compact"):
         if not request[field]:
             request.pop(field)
     if not request["author"]:

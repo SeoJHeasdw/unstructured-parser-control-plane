@@ -522,12 +522,18 @@ it('AI 초안은 확인 후 적용하고 최종 검토에서 체크한 행과 �
   }));
   const {default: Register} = await import('../standards/StandardsRegister');
   render(<><Register active work={6} onNavigate={vi.fn()}/><ToastLayer/></>);
-  expect(await screen.findByText('Device Number')).toBeTruthy();
-  expect(screen.getByText(/AI 의견 · 기존 명칭/)).toBeTruthy();
+  await screen.findByLabelText('1행 신청 용어');
+  expect(screen.queryByText('Device Number')).toBeNull();
   await click(user,'장비 번호');
+  expect(await screen.findByDisplayValue('Device Number')).toBeTruthy();
+  expect(screen.getByText(/AI 의견 · 기존 명칭/)).toBeTruthy();
   expect(within(await screen.findByRole('dialog')).getByDisplayValue('DEV_NO')).toBeTruthy();
   expect(writes).toHaveLength(0);
   await click(user,'적용');
+  expect(screen.getByLabelText('1행 신청 선택')).toHaveProperty('checked',true);
+  expect(screen.getByLabelText('2행 신청 선택')).toHaveProperty('checked',false);
+  expect(screen.getByLabelText('3행 신청 선택')).toHaveProperty('disabled',true);
+  await click(user,'전체 선택');
   await click(user,'2행 신청 검토');
   const dialog=within(screen.getByRole('dialog'));
   expect(dialog.queryByText('EMPTY')).toBeNull();
@@ -609,9 +615,11 @@ it('등록의 두 용어 칸에서 후보를 두 번 누르면 즉시 적용하�
   }));
   const {default:Register}=await import('../standards/StandardsRegister');
   render(<><Register active work={4} onNavigate={vi.fn()}/><ToastLayer/></>);
-  expect((await screen.findByLabelText('7행 영문명')).dataset.origin).toBe('words');
-  expect(screen.getByLabelText('7행 영문 약어').dataset.origin).toBe('term');
-  expect(screen.getByLabelText('7행 용어 설명').dataset.origin).toBe('ai');
+  expect((await screen.findByLabelText('7행 신청 용어')).textContent).toContain('선택 또는 직접 입력');
+  for(const field of ['영문명','영문 약어','용어 설명']) {
+    expect(screen.getByLabelText('7행 '+field).textContent).toBe('—');
+    expect(screen.getByLabelText('7행 '+field).dataset.origin).toBeUndefined();
+  }
   await user.dblClick(screen.getByRole('button',{name:'설비 번호'}));
   expect(screen.getByLabelText('7행 AI 추천 용어 편집')).toHaveProperty('value','설비 번호');
   await user.keyboard('{Escape}');
@@ -660,8 +668,7 @@ it('영문명부터 입력하고 약어와 여러 줄 설명을 저장한다. �
   expect(screen.getByLabelText('3행 영문명 편집')).toHaveProperty('value','Taken');
   await user.keyboard('{Escape}');
   expect(screen.getByText('Asset Number')).toBeTruthy();
-  await user.dblClick(screen.getByLabelText('4행 영문명'));
-  expect(screen.queryByLabelText('4행 영문명 편집')).toBeNull();
+  expect(screen.queryByLabelText('4행 영문명')).toBeNull();
   expect(writes).toHaveLength(4);
 });
 
@@ -894,4 +901,118 @@ it('수정 승인 이력은 신청 원안과 관리자의 변경분을 따로 �
   expect(screen.getByText('신청 시 확인 내용')).toBeTruthy();
   expect(screen.getByText('관리자 수정 · 승인 결과')).toBeTruthy();
   expect(screen.getAllByText('사업 장').some(el=>el.tagName==='DEL')).toBe(true);
+});
+
+it('자료 두 개를 교체할 때 기존 후보를 경고하고 신청 용어는 유지한다. 지시는 대화창에서만 고정한다',async()=>{
+  const user=userEvent.setup();
+  const sources=[1,2,3].map(id=>({id,title:'자료'+id,folder:'',domain:'설비'}));
+  const old={name:'장비 번호',origin:'nonstandard',definition:'식별자',unknown:[],domains:[],compare:[],abbr:'DEV_NO',english:'Device Number'};
+  const row={line:1,column:'EQ_NO',version:1,state:'reviewed',basis:'AI 비표준 추천',name:old.name,abbr:old.abbr,
+    recommendation_context:'before',proposal:{standard:[],nonstandard:[old],errors:{},context:'before',documents:[1,2]}};
+  const saved:unknown[]=[];
+  let view={id:7,created:'',prompt:'',context:'before',documents:[1,2],linked:[],rows:[row]};
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/sources'))return json({sources,folders:[]});
+    if(url.endsWith('/ai/status'))return json({configured:true});
+    if(init?.method==='PUT'){
+      const input=JSON.parse(String(init.body));saved.push(input);view={...view,...input,context:'after'};
+    }
+    if(init?.method==='POST')saved.push('모델 호출');
+    return json(view);
+  }));
+  const {default:Register}=await import('../standards/StandardsRegister');
+  render(<><Register active work={7} onNavigate={vi.fn()}/><ToastLayer/></>);
+  await user.click(await screen.findByRole('button',{name:/맥락 문서 2개/}));
+  expect(screen.queryByLabelText('AI에게 줄 지시')).toBeNull();
+  await user.click(await screen.findByRole('button',{name:'선택 해제'}));
+  await user.click(await screen.findByLabelText('자료3'));
+  await user.click(screen.getByRole('button',{name:'저장'}));
+  const warn=within(await screen.findByRole('dialog',{name:'업무 자료 변경'}));
+  await user.click(warn.getByRole('button',{name:'취소'}));
+  expect(saved).toEqual([]);
+  await user.click(screen.getByRole('button',{name:'저장'}));
+  await user.click(await screen.findByRole('button',{name:'변경 저장'}));
+  expect(await screen.findByText('이전 맥락 · 다시 추천 필요')).toBeTruthy();
+  expect(screen.getByLabelText('1행 신청 용어').textContent).toContain(old.name);
+  expect(screen.getByRole('button',{name:old.name})).toHaveProperty('disabled',true);
+  await user.type(screen.getByLabelText('표준화 도우미에게 요청'),'정의서 우선');
+  await user.click(screen.getByRole('button',{name:'지시 고정'}));
+  await user.click(await screen.findByRole('button',{name:'변경 저장'}));
+  expect(await screen.findByText(/고정 지시 · 정의서 우선/)).toBeTruthy();
+  await user.click(screen.getByRole('button',{name:'고정 지시 해제'}));
+  await user.click(await screen.findByRole('button',{name:'변경 저장'}));
+  expect(saved).toEqual([{prompt:'',documents:[3],context:'before'},{prompt:'정의서 우선',documents:[3],context:'after'},
+    {prompt:'',documents:[3],context:'after'}]);
+});
+
+it('신청 작업표와 최종 검토가 선택을 유지하고 신청 성공 뒤 미처리 행만 남긴다',async()=>{
+  const user=userEvent.setup();
+  const rows=['reviewed','ready','reviewed','missing','pending','approved','deleted','rejected','linked'].map((state,i)=>({
+    line:i+1,version:i+3,table:'TEST',system:'SYS',column:'FIELD_'+(i+1),state,
+    name:state==='missing'?'':'용어'+(i+1),abbr:'TERM_'+(i+1),basis:'직접 수정',
+  }));
+  const sent:unknown[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/ai/status'))return json({configured:false});
+    if(url.endsWith('/submit')){
+      const body=JSON.parse(String(init?.body));
+      sent.push(body);
+      rows.forEach(row=>{if(body.lines.includes(row.line))row.state='pending';});
+      return json({batch:8,count:1});
+    }
+    return json({id:15,created:'',prompt:'',documents:[],rows});
+  }));
+  const {default:Register}=await import('../standards/StandardsRegister');
+  render(<><Register active work={15} onNavigate={vi.fn()}/><ToastLayer/></>);
+  expect(await screen.findByText(/남은 5 \/ 9행/)).toBeTruthy();
+  for(const i of [5,6,7,9])expect(screen.queryByText('FIELD_'+i)).toBeNull();
+  for(const i of [4,8])expect(screen.getByLabelText(i+'행 신청 선택')).toHaveProperty('disabled',true);
+  const all=screen.getByLabelText('표시된 신청 가능 행 전체 선택');
+  expect(all).toHaveProperty('indeterminate',true);
+  await user.click(all);
+  expect(screen.getByRole('button',{name:'3행 신청 검토'})).toHaveProperty('disabled',false);
+  await click(user,'전체 해제');
+  expect(screen.getByRole('button',{name:'0행 신청 검토'})).toHaveProperty('disabled',true);
+  await click(user,'검토 완료만');
+  await click(user,'2행 신청 검토');
+  const dialog=within(screen.getByRole('dialog'));
+  expect(dialog.queryByText('FIELD_2')).toBeNull();
+  await user.click(dialog.getByRole('button',{name:'전체 해제'}));
+  expect(dialog.getByRole('button',{name:'0행 신청하기'})).toHaveProperty('disabled',true);
+  await user.click(dialog.getByRole('button',{name:'전체 선택'}));
+  await user.click(dialog.getByLabelText('1행 신청 포함'));
+  expect(dialog.getByLabelText('검토 목록 전체 선택')).toHaveProperty('indeterminate',true);
+  await user.click(dialog.getByRole('button',{name:'돌아가기'}));
+  expect(screen.getByLabelText('1행 신청 선택')).toHaveProperty('checked',false);
+  expect(screen.getByLabelText('3행 신청 선택')).toHaveProperty('checked',true);
+  expect(sent).toHaveLength(0);
+  await click(user,'1행 신청 검토');
+  const final=within(screen.getByRole('dialog'));
+  await user.clear(final.getByLabelText('요청자'));
+  await user.type(final.getByLabelText('요청자'),'검토자');
+  await user.click(final.getByRole('button',{name:'1행 신청하기'}));
+  expect(await screen.findByText(/남은 4 \/ 9행/)).toBeTruthy();
+  expect(sent).toEqual([{author:'검토자',note:'',lines:[3],versions:{3:5}}]);
+  expect(screen.queryByText('FIELD_3')).toBeNull();
+  expect(screen.getByLabelText('1행 신청 선택')).toHaveProperty('checked',false);
+  expect(screen.getByRole('button',{name:'0행 신청 검토'})).toHaveProperty('disabled',true);
+});
+
+it('선택한 행만 검토하며 필터로 가린 행은 포함하지 않는다',async()=>{
+  const user=userEvent.setup();
+  const rows=[1,2].map(line=>({line,version:1,table:'TB',column:'ATTR_'+line,state:'reviewed',name:'항목'+line,abbr:'ATTR_'+line,
+    compare:line===1?[{relation:'같은 이름',name:'항목1',abbr:'ATTR_1',line:3,sources:1}]:[]}));
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.endsWith('/ai/status')?json({configured:false}):json({id:16,created:'',documents:[],rows})));
+  const {default:Register}=await import('../standards/StandardsRegister');
+  render(<><Register active work={16} onNavigate={vi.fn()}/><ToastLayer/></>);
+  await click(user,'사전 중복 후보만 보기');
+  await click(user,'1행 신청 검토');
+  const dialog=within(screen.getByRole('dialog'));
+  expect(dialog.getByLabelText('1행 신청 포함')).toHaveProperty('checked',true);
+  expect(dialog.queryByLabelText('2행 신청 포함')).toBeNull();
+  await user.click(dialog.getByRole('button',{name:'돌아가기'}));
+  await click(user,'전체 해제');
+  await click(user,'사전 중복 후보만 보기');
+  expect(screen.getByLabelText('1행 신청 선택')).toHaveProperty('checked',false);
+  expect(screen.getByLabelText('2행 신청 선택')).toHaveProperty('checked',true);
 });

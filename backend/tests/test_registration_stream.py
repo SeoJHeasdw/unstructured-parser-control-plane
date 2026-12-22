@@ -114,3 +114,197 @@ def test_bulk_stream_follows_commits_and_selected_model(harness):
     assert {"search", "dictionary", "sending"} <= set(kinds)
     assert gateway.sent and all(json.loads(req)["model"] == "second" and
                                 json.loads(req)["reasoning_effort"] == "medium" for req in gateway.sent)
+
+
+def test_replacing_both_linked_documents_and_retrying_thinking_only(harness, publish_standard, monkeypatch):
+    from app.standards import library
+    client, _, reports = harness
+    store = client.app.state.standards
+    design, doc, _ = setup(client, publish_standard)
+    second = library.save(store, "합성", "", "이전.txt", "EQNO 제외할 문장".encode())["id"]
+    third = library.save(store, "합성", "", "교체.txt", "자산 관리 대상만 구분하는 번호".encode())["id"]
+    rid = client.post(f"{ROOT}/designs/{design}/registrations", json={"lines": [1]}).json()["id"]
+    base = f"{ROOT}/registrations/{rid}"
+    assert set(client.get(base).json()["documents"]) == {doc, second}
+    config = dict(documents=[third], prompt="자산 관리 기준")
+    assert client.put(base, json=config).json()["documents"] == [third]
+    sent = []
+
+    def send(req, **kwargs):
+        body = json.loads(req.data)
+        sent.append(body)
+        data = json.loads(body["messages"][1]["content"])
+        if len(sent) == 1:
+            message = {"content": "", "reasoning_content": "비공개 추론"}
+        else:
+            standard = {"name": "자산번호", "definition": "대상을 구분하는 번호", "quote": "관리 대상만 구분하는 번호",
+                        "id": data["근거"][0]["id"], "english": "Wrong", "abbr": "BAD"}
+            result = {"standard": [standard, {**standard, "name": "제외", "quote": "순서대로 부여하는 번호"}],
+                      "nonstandard": [{"name": "관리 번호", "definition": "관리용 번호", "abbr": "BAD"}], "note": "대조 완료"}
+            message = {"content": json.dumps(result)}
+        reply = BytesIO(json.dumps({"choices": [{"message": message, "finish_reason": "stop"}]}).encode())
+        reply.status = 200
+        return reply
+
+    monkeypatch.setattr(llm.request, "urlopen", send)
+    result = client.post(base+"/agent", json=dict(compact=True, initial=True, lines=[1], message="추천"))
+    assert result.json()["lines"] == [1] and not sent
+    response = client.post(base+"/rows/1/suggest", json=dict(compact=True, version=1, stream_key="e"*32))
+    assert "비공개" not in response.text
+    frames = events(response.text)
+    assert [b["max_tokens"] for b in sent] == [4096, 8192]
+    assert "retry_output" in [v for _, k, v in frames if k == "stage"]
+    for body in sent:
+        system, user = body["messages"]
+        assert '"english"' not in system["content"] and '"abbr"' not in system["content"]
+        assert "제외할 문장" not in user["content"] and "순서대로" not in user["content"]
+        assert "자산 관리 대상" in user["content"]
+    assert frames[-1][1] == "result"
+    result = frames[-1][2]
+    candidate, = result["standard"]
+    assert candidate["target"]["source"] == third and not result["nonstandard"][0]["draft_fields"]
+    assert client.get(base).json()["rows"][0]["name"] == ""
+    assert len(reports[-1]["calls"][0]["attempts"]) == 2
+    choice = dict(line=1, version=1, name=candidate["name"], origin="standard", target=candidate["target"],
+                  definition=candidate["definition"], context=result["context"])
+    saved = client.post(base+"/rows/1/choose", json=choice).json()
+    assert (saved["english"], saved["abbr"], saved["origins"]["english"]) == ("Asset Number", "AST_NO", "words")
+    assert len(sent) == 2
+    client.put(base, json={**config, "documents": []}).raise_for_status()
+    assert client.post(base+"/rows/1/choose", json={**choice, "version": 2}).status_code == 409
+
+
+def test_compact_without_documents_keeps_dictionary_separate(harness, publish_standard):
+    client, _, _ = harness
+    design, _, _ = setup(client, publish_standard, "MNT\tEQUIPMENT\tEQUIP_NO\t")
+    base = work(client, design, [1], [])
+    calls = []
+
+    def chat(prompt, data, **options):
+        calls.append(json.loads(data))
+        return json.dumps({"standard": [{"name": "위조 번호", "id": 1, "quote": "없는 근거", "definition": "설명"}],
+                           "nonstandard": [{"name": "설비 번호", "definition": "기존 용어"},
+                                           {"name": "현장 번호", "definition": "업무용 번호"}], "note": "추정"})
+
+    client.app.state.standards_chat = lambda: chat
+    url = base + "/rows/1"
+    proposal = client.post(url+"/suggest", json={"compact": True, "version": 1}).json()
+    assert len(calls) == 1 and calls[0]["근거"] == [] and calls[0]["사전"]["용어"]
+    assert not proposal["standard"] and [c["name"] for c in proposal["nonstandard"]] == ["현장 번호"]
+    term, = proposal["dictionary"]
+    assert term["name"] == "설비 번호" and "target" not in term
+    saved = client.post(url+"/choose", json={**term, "context": proposal["context"], "line": 1, "version": 1}).json()
+    assert saved["basis"] == "용어 사전" and saved["origins"]["name"] == "term" and not saved["target"]
+    assert len(calls) == 1
+    client.post(base+"/submit", json={"author": "검토자", "lines": [1], "versions": {"1": saved["version"]},
+                                     "context": proposal["context"]}).raise_for_status()
+    pending, = client.get(ROOT+"/changes", params={"kind": "terms"}).json()["items"]
+    assert pending["after"]["english"] == saved["english"] == "Equipment Number"
+
+
+def test_compact_bulk_uses_one_request_per_row_and_accounts_for_retries(harness, publish_standard, monkeypatch):
+    client, _, _ = harness
+    design, _, _ = setup(client, publish_standard, "MNT\tEQUIPMENT\tEQUIP_NO\t\nMNT\tEQUIPMENT\tAST_NO\t")
+    path = f"{ROOT}/designs/{design}/recommendations"
+    revision = client.get(f"{ROOT}/designs/{design}").json()["design"]["revision"]
+    body = draft(client, path, dict(lines=[1, 2], revision=revision, documents=[], compact=True))
+    job = client.post(path, json=body).json()
+    assert job["estimate"]["logical_calls_before_retries"] == 2
+    base = f"{ROOT}/recommendations/{job['id']}"
+    requests = []
+
+    def send(req, **kwargs):
+        body = json.loads(req.data)
+        requests.append(body)
+        result = {"standard": [], "nonstandard": [{"name": "현장 번호", "definition": "식별용 번호"}], "note": "참고"}
+        message = {"content": json.dumps(result)}
+        reason = "length" if len(requests) == 1 else "stop"
+        res = BytesIO(json.dumps({"choices": [{"message": message, "finish_reason": reason}]}).encode())
+        res.status = 200
+        return res
+
+    monkeypatch.setattr(llm.request, "urlopen", send)
+    command(client, base)
+    done = until(client, base)
+    assert done["usage"]["attempts"] == len(requests) == 3 and done["usage"]["reserved"] == 0
+    assert sorted(b["max_tokens"] for b in requests) == [4096, 4096, 8192]
+    detail = client.get(base+"/rows/1").json()
+    assert detail["proposal"]["dictionary"][0]["name"] == "설비 번호"
+    choice = dict(request_key="select", version=1, candidate_revision=detail["candidate_revision"],
+                  origin="dictionary", number=1, values={"definition": "설비를 구분하는 번호"})
+    selected = client.post(base+"/rows/1/choose", json=choice).json()
+    assert selected["english"] == "Equipment Number" and selected["basis"] == "용어 사전"
+    message = {"message": "1행 다시 추천", "lines": [1]}
+    plan = client.post(base+"/messages", json=message).json()
+    assert plan["estimate"] == 1
+    command(client, base, "resuggest", scope_digest=plan["scope_digest"], **message)
+    assert until(client, base)["usage"]["attempts"] == 4
+    assert client.get(base+"/rows/1").json()["selected"]["name"] == "설비 번호"
+
+
+def test_only_the_picked_unknown_term_gets_an_explicit_english_draft(harness, publish_standard):
+    client, _, _ = harness
+    design, _, _ = setup(client, publish_standard)
+    base = work(client, design, [1], [])
+    url = base+"/rows/1"
+    calls = []
+
+    def chat(prompt, data, **kwargs):
+        calls.append(json.loads(data))
+        if len(calls) > 1:
+            return '{"english":"Device Number","abbr":"dev_no"}'
+        return '{"standard":[],"nonstandard":[{"name":"장비 번호","definition":"장비 식별자"}],"note":"추정"}'
+
+    client.app.state.standards_chat = lambda: chat
+    proposal = client.post(url+"/suggest", json={"version": 1, "compact": True}).json()
+    candidate, = proposal["nonstandard"]
+    assert len(calls) == 1 and not candidate["draft_fields"]
+    choice = dict(version=1, origin="nonstandard", context=proposal["context"], name="장비 번호")
+    assert client.post(url+"/english", json={**choice, "name": "허위 번호"}).status_code == 409
+    result = client.post(url+"/english", json=choice).json()
+    assert result["draft_fields"] == {"english": "Device Number", "abbr": "DEV_NO"}
+    assert len(calls) == 2 and "근거" not in calls[1] and calls[1]["사전"][-1] == ["번호", "Number", "NO"]
+    assert not client.get(base).json()["rows"][0]["name"]
+    row = client.post(url+"/choose", json={**choice, **result["draft_fields"], "line": 1, "definition": "장비 식별자"}).json()
+    assert row["origins"]["english"] == row["origins"]["abbr"] == "ai"
+    assert row["state"] == "reviewed" and len(calls) == 2
+    client.put(base, json={"documents": [], "prompt": "새 지시"}).raise_for_status()
+    assert client.post(base+"/submit", json={"author": "검토자", "context": proposal["context"]}).status_code == 409
+
+
+def test_compact_chat_rechecks_the_index_and_repeated_thinking_is_bounded(harness, publish_standard):
+    from app.standards import assist, library
+    client, _, reports = harness
+    store = client.app.state.standards
+    design, doc, _ = setup(client, publish_standard)
+    base = work(client, design, [1], [doc])
+    previous = client.get(base).json()
+    calls = []
+
+    def chat(prompt, data, **options):
+        calls.append(options["max_tokens"])
+        if len(calls) > 1:
+            raise assist.ThinkingOnly()
+        return json.dumps({"standard": [], "nonstandard": [{"name": "현장 번호", "definition": "구분용 번호"}]})
+
+    client.app.state.standards_chat = lambda: chat
+    req = {"lines": [1], "compact": True, "context": previous["context"], "message": "용어 추천해 줘"}
+    assert client.post(base+"/agent", json=req).json()["action"] == "suggest"
+    assert not calls
+    url = base+"/rows/1"
+    options = {"version": 1, "compact": True, "context": previous["context"]}
+    proposal = client.post(url+"/suggest", json=options).json()
+    retry = client.post(url+"/suggest", json=options)
+    assert retry.status_code == 422 and "최종 답변" in retry.json()["detail"]
+    assert calls == [4096, 4096, 8192]
+    with store.session() as db:
+        path = library.file_of(store, db, doc)
+    path.write_text("EQNO 수정된 설명", encoding="utf-8")
+    library.sync(store)
+    current = client.get(base).json()
+    assert current["documents"] == [doc] and current["context"] != previous["context"]
+    assert current["rows"][0]["proposal"] == proposal
+    assert client.post(base+"/agent", json=req).status_code == 409
+    assert client.post(url+"/suggest", json=options).status_code == 409
+    assert client.post(url+"/choose", json={**proposal["nonstandard"][0], "line": 1, "version": 1}).status_code == 409
+    assert len(calls) == 3

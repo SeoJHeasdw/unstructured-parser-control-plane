@@ -158,8 +158,8 @@ export function RecommendationAgent({job,events,lines,filter,command,read,open}:
         <p>{answer.message}</p>
         {answer.action==='answer' && answer.rows.map(row=><div key={row.line} className="bulk-answer">
           <button className="text-button" onClick={()=>open(row.line)}>{row.line}행 · {row.path}</button>
-          {[...row.standard,...row.nonstandard].map((c,n)=><div key={n}>
-            <b>{c.target?'원문 인용':'AI 추정'} · {c.name}</b>
+          {[...row.standard,...(row.dictionary ?? []),...row.nonstandard].map((c,n)=><div key={n}>
+            <b>{c.target?'원문 인용':c.origin==='dictionary'?c.basis:'AI 추정'} · {c.name}</b>
             {c.definition} {c.reason}
             {c.target && <button className="text-button" onClick={()=>read(c.target!)}>{c.citation}</button>}
           </div>)}

@@ -328,7 +328,7 @@ it('대량 선택은 여러 페이지에서 누적하고 필터 전체 전환과
   expect(previews[1]).toMatchObject({filters:{empty:false},exclude_lines:[102]});
   expect(previews[1]).not.toHaveProperty('lines');
   await user.click(screen.getByLabelText('설계서'));
-  await user.type(screen.getByLabelText('AI에게 줄 지시'),'확인 지시');
+  await user.type(screen.getByLabelText('대량 작업에 고정할 지시 (선택)'),'확인 지시');
   expect(screen.queryByRole('button',{name:/행 초안 저장/})).toBeNull();
   await user.click(screen.getByRole('button',{name:'대상 다시 계산'}));
   await user.click(await screen.findByRole('button',{name:'243행 초안 저장'}));
@@ -366,7 +366,7 @@ it('연결 문서 60개 초과 시 문서 범위를 명시해야 초안을 저�
   await user.click(screen.getByRole('button',{name:'2행 미리보기'}));
   await screen.findByText(/연결 문서가 61개/);
   expect(screen.getByRole('button',{name:/행 초안 저장/})).toHaveProperty('disabled',true);
-  await user.type(screen.getByLabelText('AI에게 줄 지시'),'기준');
+  await user.type(screen.getByLabelText('대량 작업에 고정할 지시 (선택)'),'기준');
   await user.click(screen.getByRole('button',{name:'대상 다시 계산'}));
   expect(await screen.findByRole('button',{name:/행 초안 저장/})).toHaveProperty('disabled',true);
   await user.click(screen.getByLabelText('설계서'));

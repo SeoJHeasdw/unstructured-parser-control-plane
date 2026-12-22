@@ -69,8 +69,8 @@ def collect(db, job):
         elif record["version"] != row["version"] or record["live_state"] not in register.OPEN:
             missing.append({"line": line, "state": "stale"})
         else:
-            for kind in ("standard", "nonstandard"):
-                for number, candidate in enumerate(proposal[kind], 1):
+            for kind in ("standard", "nonstandard", "dictionary"):
+                for number, candidate in enumerate(proposal.get(kind, []), 1):
                     entries.append(entry(record, row, candidate, revision, kind, number))
     return entries, missing
 
@@ -161,6 +161,8 @@ def prepare_choice(finish, candidate, body):
         raise HTTPException(422, "용어 설명을 입력하세요.")
     quoted = body.origin == "standard" and not changed_name
     basis = "직접 수정" if changed_name else "AI 원문 인용" if quoted else "AI 비표준 추천"
+    if body.origin == "dictionary" and not changed_name:
+        basis = candidate["basis"]
     return {**values, "origins": origins, "basis": basis, "reviewed": True,
             "manual": {k: values[k] for k in ("definition", "domain") if origins[k] == "manual"},
             "citation": candidate["citation"] if quoted else "", "target": candidate["target"] if quoted else None}
@@ -181,7 +183,7 @@ def choose(store, job, line, body):
         if not row:
             raise HTTPException(404, "이 작업에 없는 행입니다.")
         proposal = validated(db, job, row, body.candidate_revision)
-    options = proposal[body.origin]
+    options = proposal.get(body.origin, [])
     if body.number > len(options):
         raise HTTPException(422, "해당 종류의 후보 번호를 확인하세요.")
     model = json.loads(item["input_versions"])["model"]
@@ -203,6 +205,7 @@ def choose(store, job, line, body):
         if overwritten and not body.confirm_replace:
             raise HTTPException(409, {"message": "직접 편집한 값의 교체를 확인하세요.", "differences": overwritten})
         live.update(values)
+        live.pop("recommendation_context", None)
         live.pop("draft", None)
         designs.save(db, design, live)
         designs.bump(db, design)
