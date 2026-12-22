@@ -192,7 +192,10 @@ flowchart LR
 | `ocr-off` | OCR 모델이 연결되지 않아 스캔·그림 쪽 글자를 읽지 않음 | `parsing.PDF_OCR_WARNING` |
 | `empty-pg` | 글자·표가 없는 PDF 쪽(`doc`에서 쪽 번호) | Docling·pdf-text 어댑터 |
 | `pic-skip` | PDF 쪽의 큰 그림 속 글자를 OCR 모델 미연결로 읽지 않음 | pdf-text 어댑터 |
-| `text-only` | PDF 모델 없이 글자 층만 읽음(표 칸 구조 없음, 여러 단 순서 섞임 가능) | `adapters/pdf_text.FALLBACK_WARNING` |
+| `text-only` | PDF 모델 없이 글자 층과 괘선으로 읽음(괘선 없는 표는 줄 글자, 여러 단 순서 섞임 가능) | `adapters/pdf_text.FALLBACK_WARNING` |
+| `table-split` | PDF 표의 병합 칸이 쪽을 넘어가 다음 쪽 첫 행들의 그 열이 비어 있음 | pdf-text 어댑터 |
+| `legacy-loss` | 구형 Office 파일(DOC·XLS·PPT·RTF)에서 옮기지 못한 그림·개체나 손상된 부분 | `legacy_office.modern_copy` |
+| `legacy-content` | 확장자와 다른 내용(이름만 `.xls`·`.doc`인 HTML·RTF·새 형식 등)을 실제 내용에 맞춰 읽음 | `legacy_office.modern_copy` |
 | `docling-fallback` | PDF 모델(Docling) 경로가 글자를 못 찾아 글자 층 파서로 다시 읽음(표·순서는 글자 층 기준) | `adapters/registry.ParserRegistry.parse` |
 | `text-broken` | PDF 글자 층이 깨진 쪽(글꼴 대응표 없음) | pdf-text 어댑터 |
 | `hidden-layer` | 그림 위의 보이지 않는 글자 층(스캔 + OCR 층)에서 읽은 쪽(`doc`에서 쪽 번호). 화면에 보이는 값과 같은지 확인되지 않음 | `adapters/pdf_text.HIDDEN_LAYER_WARNING` |
@@ -205,6 +208,10 @@ flowchart LR
 | `ocr-low` | (이전 기록) EasyOCR 신뢰도 낮은 영역. 모델 OCR에는 믿을 만한 신뢰도가 없어 더 나오지 않음 | 2026-11-24 이전 OCR 어댑터 |
 | `fid-skip` | 원문 충실도 점검 실패 | `parsing.FIDELITY_FAILED_WARNING` |
 | `prep-fallback` | 기호·첨자 보정 사본 파싱 실패 → 원본으로 파싱 | `parsing.PREPARE_FALLBACK_WARNING` |
+| `part-skip` | Word 문서 안에 통째로 끼운 다른 문서(altChunk·하위 문서)를 읽지 않음 | `fidelity/probe.py`(DOCX·DOCM) |
+| `equation` | 분수·근호 등이 든 Word·PowerPoint 수식을 LaTeX로 적음(첨자만 쓰는 수식과 슬라이드 표 칸의 수식은 글자로 적고 알리지 않음) | `fidelity/probe.py`(DOCX·DOCM·PPTX) |
+| `formula-obj` | 개체로 넣은 수식·화학 구조식(Equation 3.0, ChemDraw 등)은 그림이라 읽지 못함 | `fidelity/probe.py`(DOCX·DOCM) |
+| `field-skip` | 글자를 겹쳐 그린 Word 필드(EQ)를 풀지 못함 | `fidelity/probe.py`(DOCX·DOCM) |
 | `sym-lost` | 특수기호 손실 | 충실도 `symbol_lost` |
 | `sym-font` | 유니코드로 못 바꾼 기호 글꼴 | 충실도 `symbol_font_unmapped` |
 | `sub-flat` | 첨자가 일반 글자로 붙음 | 충실도 `script_flattened` |
@@ -216,11 +223,13 @@ flowchart LR
 | `checkbox-skip` | 읽지 못한 체크박스·옵션 단추(ActiveX, VML 도형 없는 컨트롤): 선택 상태는 원본에서 확인 | Docling 어댑터(XLSX·XLSM) |
 | `supplement` | 원문에서 보충 추출해 끝에 덧붙임 | 충실도 `supplemented` |
 | `img-ocr` | 그림 OCR 검토 필요 | 충실도 `image_ocr_review` |
+| `cell-pic` | 엑셀 칸 안에 넣은 그림(셀에 배치·IMAGE 함수)이 있음. OCR 대상이며, 이 기능이 없는 Excel에서는 `#UNKNOWN!`으로 보임 | Docling 어댑터(XLSX·XLSM) |
+| `cell-pic-url` | IMAGE 함수 그림이 파일에 저장되지 않고 웹 주소만 있어 읽지 못함 | Docling 어댑터(XLSX·XLSM) |
 | `img-skip` | OCR하지 않은 래스터 그림. 메일 본문 그림·HTML 그림(읽지 않음)도 같은 코드 | 충실도 `images_not_read`, EML·MSG·HTML 어댑터 |
 | `macro` | 매크로(VBA) 포함·읽지 못함·소스 없는 모듈. 실행하지 않음 | `vba.parse_notes`(XLSX·XLSM·DOCX·DOCM) |
 | `attach-list` | 메일 첨부는 목록만, 첨부 본문은 읽지 않음 | EML·MSG 어댑터 |
 | `mail-deep` | 첨부 메일이 3단계보다 깊어 아래는 펼치지 않음 | EML·MSG 어댑터 |
-| `rtf-skip` | 메일 본문이 압축 RTF로만 저장되어 읽지 않음 | `adapters/msg.RTF_WARNING` |
+| `rtf-skip` | 압축 RTF로만 저장된 메일 본문이 손상되어 읽지 못함 | `adapters/msg.RTF_WARNING` |
 | `no-body` | 본문 없이 첨부만 있는 메일(실패 아님) | EML·MSG 어댑터 |
 | `signed` | 서명된 메일(S/MIME). 서명 확인 안 함 | MSG 어댑터 |
 | `enc-guess` | 인코딩 선언이 없어 추정해 읽음(HTML, MSG 문자열) | `adapters/html.GUESS_WARNING`, `adapters/msg.CODEPAGE_WARNING` |

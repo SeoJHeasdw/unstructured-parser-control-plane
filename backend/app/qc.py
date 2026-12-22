@@ -16,12 +16,16 @@ _RULE_MODULES = ("qc.py", "verify.py", "verify_rules/__init__.py", "verify_rules
                  "verify_rules/result.py", "verify_rules/chart.py", "verify_rules/mail_alternative.py",
                  "verify_rules/pictures.py", "verify_rules/result_only.py",
                  "verify_rules/hidden_layer.py", "verify_rules/csv_grid.py",
-                 "verify_rules/cells.py", "verify_rules/text.py", "source_text.py", "pdf_layers.py", "pdf_forms.py", "pptx_layers.py", "xlsx_charts.py", "xlsx_controls.py",
+                 "verify_rules/cells.py", "verify_rules/text.py", "source_text.py", "pdf_layers.py", "pdf_page.py", "pdf_rulings.py", "pdf_forms.py",
+                 "legacy_office.py", "adapters/office_comments.py", "adapters/pptx_notes.py", "pptx_layers.py", "xlsx_charts.py", "xlsx_controls.py",
                  "xlsx_layout.py", "xlsx_format.py", "xlsx_numfmt.py", "textnorm.py", "text_encoding.py", "formats.py", "msg.py", "cfb.py", "parse_policy.py",
                  "adapters/text.py", "adapters/eml.py", "adapters/html.py", "adapters/table_spans.py",
                  "fidelity/probe.py", "fidelity/prepare.py", "fidelity/report.py", "format_gate.py",
-                 "format_readers/ooxml.py", "format_readers/signature.py")
-_RULE_PACKAGES = ("pypdfium2", "openpyxl", "docling")
+                 "format_readers/__init__.py", "format_readers/ooxml.py", "format_readers/word_flow.py", "format_readers/slide_flow.py", "format_readers/drawing_text.py",
+                 "format_readers/html_flow.py", "format_readers/signature.py", "format_readers/doc_binary.py", "format_readers/doc_to_docx.py",
+                 "format_readers/docx_writer.py", "format_readers/rtf_to_docx.py", "format_readers/office_art.py", "format_readers/xls_to_xlsx.py",
+                 "format_readers/ppt_to_pptx.py")
+_RULE_PACKAGES = ("pypdfium2", "openpyxl", "docling", "python-pptx", "xlrd")
 _rule_key: str | None = None
 
 

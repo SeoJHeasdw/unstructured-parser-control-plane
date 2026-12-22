@@ -1,7 +1,7 @@
 """PDF 레이아웃·표 모델이 없을 때 쓰는 글자 층 파서(pypdfium2, 모델 없음).
 
-PDF 글자 층을 쪽마다 줄 단위로 꺼낸다. 표는 칸 구조 없이 줄 글자로 나오고, 여러 단 문서는 읽는 순서가 섞일 수 있어
-늘 경고를 남긴다. 글자 층이 없는 쪽은 OCR 모델이 연결되어 있으면 그 모델로 읽는다.
+PDF 글자 층을 글자 좌표로 읽는다(app/pdf_page.py). 괘선으로 그린 표는 칸으로 읽고, 선이 없는 표는 줄 글자로 나온다.
+여러 단 문서는 읽는 순서가 섞일 수 있어 늘 경고를 남긴다. 글자 층이 없는 쪽은 OCR 모델이 연결되어 있으면 그 모델로 읽는다.
 """
 import importlib.metadata
 from pathlib import Path
@@ -12,14 +12,16 @@ from app.adapters.pdf_columns import numbered_columns
 from app.adapters.docling import PICTURE_LABEL, PICTURE_SHARE, RENDER_SCALE, _pdf_pages, ocr_pages, ocr_pictures
 from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING, ModelOcr,
                               description_block, wants_description)
+from app.adapters.text import escape_cell
 from app.config import Settings
 from app.models import ResultLocation
 from app.notices import notice
 from app.ocr_model import THINKING_ONLY
+from app.parse_policy import chosen
 
 PARSER = "pdf-text"
-FALLBACK_WARNING = notice("text-only", "PDF 레이아웃·표 모델 없이 글자 층만 읽었습니다(pdf-text). 표는 칸 구조 없이 줄 글자로 나오고, "
-                                        "여러 단·글상자가 있는 쪽은 읽는 순서가 섞일 수 있습니다. 표·순서가 중요한 문서는 원본과 대조해 주세요.")
+FALLBACK_WARNING = notice("text-only", "PDF 레이아웃·표 모델 없이 글자 층만 읽었습니다(pdf-text). 괘선으로 그린 표는 칸으로 읽고, 선이 없는 표는 "
+                                        "줄 글자로 나옵니다. 여러 단·글상자가 있는 쪽은 읽는 순서가 섞일 수 있습니다. 표·순서가 중요한 문서는 원본과 대조해 주세요.")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f￾￿]")
 _GARBLED = re.compile(r"[-�]")
 _MARK = re.compile(r"^(\s*)([#>|])")  # 줄 머리의 Markdown 기호는 글자로 남긴다(제목·인용·표로 오해하지 않게)
@@ -37,6 +39,12 @@ def clean(text: str) -> str:
     while out and not out[-1].strip():
         out.pop()
     return "\n".join(out)
+
+
+def _table(rows: list[list[str]]) -> str:
+    lines = ["| " + " | ".join(map(escape_cell, row)) + " |" for row in rows]
+    lines.insert(1, "|" + " --- |" * len(rows[0]))
+    return "\n".join(lines)
 
 
 def garbled(text: str) -> bool:
@@ -58,9 +66,12 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     count = _pdf_pages(path)
     import pypdfium2.raw as pdfium_raw
     from app.pdf_forms import form_lines
-    from app.pdf_layers import observe, removed_warning, visible_text
+    from app.pdf_layers import observe, removed_warning
+    from app.pdf_page import Table, continued_columns, read_page
     pages: dict[int, str] = {}
     reordered: list[int] = []
+    tables: dict[int, list[Table]] = {}  # 쪽 → 칸으로 읽은 표
+    read_tables = chosen(options, "pdf_tables") == "cells"
     removed: dict[int, dict] = {}  # 쪽 → 화면에 보이지 않아 뺀 글자(CropBox 밖·가린 글자)
     pictures: dict[int, list[tuple[float, float, float, float]]] = {}  # 쪽 → 큰 그림 상자(왼쪽 위 기준, PDF 포인트)
     hidden: dict[int, list[dict]] = {}  # 쪽 → 그림 위의 보이지 않는 글자 묶음(화면 값으로 확인되지 않은 글자)
@@ -73,14 +84,17 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                 textpage = page.get_textpage()
                 try:
                     layers = observe(page, textpage)
-                    text, cut = visible_text(page, textpage, layers, keep_covered=(options or {}).get("pdf_covered") == "include",
-                                             keep_outside=(options or {}).get("pdf_cropped") == "include")
-                    ordered = text if cut or layers.regions else numbered_columns(page, textpage, text)
-                    if ordered != text:
+                    columns = None if layers.regions else numbered_columns(page, textpage)
+                    shown = read_page(page, textpage, layers, keep_covered=chosen(options, "pdf_covered") == "include",
+                                      keep_outside=chosen(options, "pdf_cropped") == "include", tables=read_tables, columns=columns)
+                    if columns and not shown.tables:
                         reordered.append(index + 1)
-                    pages[index + 1] = clean(ordered)
-                    if cut:
-                        removed[index + 1] = cut
+                    pages[index + 1] = "\n\n".join(part for block in shown.blocks
+                                                   if (part := clean(block) if isinstance(block, str) else _table(block.rows)))
+                    if shown.tables:
+                        tables[index + 1] = shown.tables
+                    if shown.removed:
+                        removed[index + 1] = shown.removed
                     if layers.regions:
                         hidden[index + 1] = [region.as_dict() for region in layers.regions]
                     width, height = page.get_size()
@@ -151,6 +165,12 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
         lines.extend(text.split("\n"))
         locations.append(ResultLocation(start_line=start, end_line=len(lines), page=number))
     warnings = [FALLBACK_WARNING]
+    for number in sorted(tables):
+        columns = continued_columns(tables[number - 1][-1], tables[number][0]) if number - 1 in tables else []
+        if columns:
+            warnings.append(notice("table-split", f"PDF {number}쪽 첫 표는 {number - 1}쪽 표에서 이어지는 표로 보이고, 첫 행의 "
+                                   + ", ".join(f"'{name}'" if name else f"{at + 1}번째" for at, name in columns)
+                                   + " 칸이 비어 있습니다. 앞 쪽에서 병합한 칸이 이어진 것일 수 있으니 원본에서 확인하세요."))
     if reordered:
         warnings.append(notice("other", "문단 번호와 글자 위치를 따라 왼쪽 단부터 읽은 PDF 쪽: " + ", ".join(map(str, reordered))))
     warnings += ocr.notes()
@@ -190,6 +210,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                 "removed": {str(page): cut for page, cut in removed.items()}, "form_pages": sorted(forms),
                 "hidden_regions": {str(page): regions for page, regions in hidden.items()},
                 "picture_ocr": {str(page): items for page, items in picture_ocr.items()}, "garbled_read": garbled_read,
+                **({"tables": {str(page): len(found) for page, found in tables.items()}} if read_tables else {}),
                 "image_description": "on" if describe else "off", **ocr.timing_evidence()}
     return ParsedDocument(markdown="\n".join(lines), parser=PARSER, parser_version=f"pypdfium2 {version}",
                           ocr_enabled=ocr.configured, locations=locations, warnings=warnings, evidence=evidence)

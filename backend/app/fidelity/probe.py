@@ -15,7 +15,10 @@ import zipfile
 from urllib.parse import unquote_to_bytes
 
 from app.fidelity.prepare import WordFonts, font_slots
+from app.format_readers.drawing_text import DIAGRAM_JOIN, DrawnStats, diagram_id, diagram_reader, diagram_texts, open_paragraph
 from app.format_readers.ooxml import anchor_cell, main_part, q, read_part, read_rels, read_xml, rich_text, typed_target
+from app.format_readers.slide_flow import open_slide
+from app.format_readers.word_flow import cell_merge, read_flow, read_styles, row_cells, table_rows
 from app.notices import notice
 from app.parse_policy import chosen
 from app.textnorm import (LOW_CONTRAST, SYMBOL_PLACEHOLDER, contrast_ratio, is_symbol_font, map_symbol_font_text,
@@ -27,6 +30,7 @@ if TYPE_CHECKING:
 EXAMPLES = 50
 RASTER = {"png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "jfif", "webp"}
 METAFILE = {"emf", "wmf", "emz", "wmz"}
+_DRAWN_FORMULA = re.compile(r"Equation|MathType|ChemDraw|ChemSketch|ISIS|MDL", re.I)  # 화면 그림만 남는 수식·구조식 개체(OLE ProgID)
 
 
 class Inventory:
@@ -258,8 +262,6 @@ def _blip_targets(blip: ET.Element, rels: dict) -> tuple[str | None, str | None]
 
 _SKIP_W = {q("w", "del"), q("w", "delText"), q("w", "instrText"), q("w", "rPrChange"), q("w", "pPrChange"), q("mc", "Fallback"),
            q("w", "moveFrom")}
-# 변경 전 글(파싱 설정 docx_changes=original): 삽입·이동해 온 글은 빼고, 삭제·이동해 간 옛 자리의 글을 읽는다.
-_SKIP_W_ORIGINAL = (_SKIP_W - {q("w", "del"), q("w", "delText"), q("w", "moveFrom")}) | {q("w", "ins"), q("w", "moveTo")}
 
 
 def _shd(props: ET.Element | None) -> str | None:
@@ -270,23 +272,22 @@ def _shd(props: ET.Element | None) -> str | None:
 
 
 class _Docx:
+    """word_flow로 편 부분을 읽는다(감싼 글·행을 풀고 변경 추적을 반영한 뒤라 표의 행·칸은 바로 아래 자식이다)."""
+
     def __init__(self, archive: zipfile.ZipFile, inv: Inventory, part: str):
         self.archive, self.inv = archive, inv
         self.rels = read_rels(archive, part)
         self.fonts = WordFonts.of(archive)
         self.paragraphs = self.tables = 0
         self.crops: dict | None = None
-        self.skip, self.text_tags, self.keep_hidden = _SKIP_W, {q("w", "t")}, False
+        self.keep_hidden = False
         self.fields: list[dict] = []  # 열린 필드(바깥 → 안쪽): 코드를 읽는 중인지, SYMBOL 필드면 그 기호
-
-    def track_original(self) -> None:
-        self.skip, self.text_tags = _SKIP_W_ORIGINAL, {q("w", "t"), q("w", "delText")}
 
     def walk(self, el: ET.Element, st: dict) -> None:
         if self.crops is None:  # 처음 받는 요소가 부분의 뿌리다
             self.crops = _crops(el)
         tag = el.tag
-        if tag in self.skip:
+        if tag in _SKIP_W:
             return
         if tag == q("mc", "AlternateContent"):
             choice = el.find(q("mc", "Choice"))
@@ -386,7 +387,7 @@ class _Docx:
         for child in el:
             tag = child.tag
             field = self.fields[-1] if self.fields else None
-            if tag in self.text_tags:
+            if tag == q("w", "t"):
                 if field and field["result"] and field.get("symbol"):
                     # Word는 필드 결과를 필드 코드로 다시 그린다: 저장된 결과 글자 대신 필드의 기호 하나
                     if not field.get("done") and (child.text or "").strip():
@@ -414,7 +415,7 @@ class _Docx:
                 parts.append(("\n", False))
             elif tag == q("w", "noBreakHyphen"):
                 parts.append(("-", False))
-            elif tag != q("w", "rPr") and tag not in self.skip:
+            elif tag != q("w", "rPr") and tag not in _SKIP_W:
                 self.walk(child, st)
         pieces = []
         for piece, convert in parts:
@@ -451,17 +452,9 @@ class _Docx:
         self.tables += 1
         name = f"{st.get('prefix', '')}표 {self.tables}"
         open_vertical: dict[int, dict] = {}
-        for row_index, tr in enumerate(el.findall(q("w", "tr")), start=1):
-            col = 0
-            for tc in tr.findall(q("w", "tc")):
-                props = tc.find(q("w", "tcPr"))
-                span, vmerge = 1, None
-                if props is not None:
-                    grid = props.find(q("w", "gridSpan"))
-                    span = int(grid.get(q("w", "val"), "1")) if grid is not None and grid.get(q("w", "val"), "1").isdigit() else 1
-                    vm = props.find(q("w", "vMerge"))
-                    if vm is not None:
-                        vmerge = "restart" if vm.get(q("w", "val")) == "restart" else "continue"
+        for row_index, tr in enumerate(table_rows(el), start=1):
+            for col, span, tc in row_cells(tr):
+                props, vmerge = tc.find(q("w", "tcPr")), cell_merge(tc)
                 loc = f"{name} {row_index}행 {col + 1}열"
                 out: list[str] = []
                 cell_st = {**st, "inside": True, "loc": loc, "bg": _shd(props) or st.get("bg"), "out": out}
@@ -477,7 +470,6 @@ class _Docx:
                         self.inv.merged.append(entry)
                         if vmerge == "restart":
                             open_vertical[col] = entry
-                col += max(1, span)
 
     def textbox(self, el: ET.Element, st: dict) -> None:
         loc = f"{st.get('loc') or '본문'} 글상자"
@@ -498,11 +490,22 @@ class _Docx:
         _image(self.inv, self.archive, target, None, st.get("loc", "본문"), st)
 
 
-def _probe_docx(archive: zipfile.ZipFile, inv: Inventory) -> None:
+def _probe_docx(archive: zipfile.ZipFile, inv: Inventory, policies: dict | None = None) -> None:
     part = main_part(archive, set(archive.namelist())) or "word/document.xml"
-    root = read_part(archive, part, inv.notes)
+    styles, tracked = read_styles(archive), chosen(policies, "docx_changes")
+    root, flow = read_flow(archive, part, styles, inv.notes, tracked=tracked)
     if root is None:
         return
+    if flow.parts_unread:
+        inv.notes.append(notice("part-skip", f"문서 안에 통째로 끼운 다른 문서 {flow.parts_unread}개(altChunk·하위 문서)는 읽지 않았습니다. 원본에서 확인해 주세요."))
+    if flow.equations_kept:
+        inv.notes.append(notice("equation", f"분수·근호 등이 든 수식 {flow.equations_kept}개는 LaTeX로 적었습니다. 원본에서 확인해 주세요."))
+    drawn = [name for el in root.iter("{urn:schemas-microsoft-com:office:office}OLEObject") if _DRAWN_FORMULA.search(name := el.get("ProgID") or "")]
+    if drawn:
+        inv.notes.append(notice("formula-obj", f"개체로 넣은 수식·화학 구조식 {len(drawn)}개({', '.join(sorted(set(drawn))[:3])})는 그림이라 글자로 읽지 못했습니다. "
+                                "원본에서 확인해 주세요."))
+    if flow.fields_unread:
+        inv.notes.append(notice("field-skip", f"글자를 겹쳐 그린 필드(EQ) {flow.fields_unread}개는 읽지 못했습니다. 원본에서 확인해 주세요."))
     body = root.find(q("w", "body"))
     if body is not None:
         parser = _Docx(archive, inv, part)
@@ -514,7 +517,7 @@ def _probe_docx(archive: zipfile.ZipFile, inv: Inventory) -> None:
                 if not target or target in visited:
                     continue
                 visited.add(target)
-                section = read_part(archive, target, inv.notes)
+                section, _ = read_flow(archive, target, styles, inv.notes, tracked=tracked)
                 if section is not None:
                     prefix = f"{label} {posixpath.basename(target)} "
                     _Docx(archive, inv, target).walk(section, {"prefix": prefix, "section": label})
@@ -524,7 +527,7 @@ def _probe_docx(archive: zipfile.ZipFile, inv: Inventory) -> None:
             for ref in body.iter(q("w", f"{kind}Reference")):
                 numbers.setdefault(ref.get(q("w", "id")) or "", len(numbers) + 1)
             target = typed_target(archive, part, f"{kind}s")
-            notes = read_part(archive, target, inv.notes) if numbers and target else None
+            notes = read_flow(archive, target, styles, inv.notes, tracked=tracked)[0] if numbers and target else None
             for note in notes.findall(q("w", kind)) if notes is not None else ():
                 number = numbers.get(note.get(q("w", "id")) or "")
                 if number is None or note.get(q("w", "type")) in ("separator", "continuationSeparator", "continuationNotice"):
@@ -570,7 +573,7 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, policies: dict | None 
     """policies: 그 실행의 통합문서 파싱 설정(xlsx_hidden·xlsx_screened·xlsx_hidden_sheets, 없으면 추천 기본값).
     결과에서 뺀 행·열·시트의 칸·수식·도형·그림은 기대 글자와 보충 후보에서도 뺀다(파서 결과와 같은 기준)."""
     from app.fidelity.prepare import workbook_symbol_styles
-    from app.xlsx_layout import CONCEALED_STATES, read_layouts
+    from app.xlsx_layout import CONCEALED_STATES, print_texts, read_layouts
     hidden, screened = chosen(policies, "xlsx_hidden"), chosen(policies, "xlsx_screened")
     keep_concealed = chosen(policies, "xlsx_hidden_sheets") == "include"
     names = set(archive.namelist())
@@ -674,7 +677,7 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, policies: dict | None 
                 if ratio < LOW_CONTRAST:
                     inv.low_contrast.append({"text": text[:200], "color": color, "ratio": ratio, "location": location})
         for (row, column), target in sorted((layout.pictures if layout else {}).items()):
-            if row not in skip_rows and column not in skip_cols:
+            if target and row not in skip_rows and column not in skip_cols:
                 _image(inv, archive, target, None, f"{name}!{_col_letters(column - 1)}{row} 칸 안 그림",
                        {"sheet": name, "row": row, "column": column, "columns": 1})
         merges = root.find(q("x", "mergeCells"))
@@ -686,6 +689,9 @@ def _probe_xlsx(archive: zipfile.ZipFile, inv: Inventory, policies: dict | None 
                 cols = _col_index(match.group(3)) - _col_index(match.group(1)) + 1
                 rows = int(match.group(4)) - int(match.group(2)) + 1
                 inv.merged.append({"location": f"{name}!{ref}", "rows": rows, "cols": cols, "value": values.get(first, "")[:120]})
+        for text in print_texts(root):  # 문서번호·개정·보안 등급이 여기에만 있는 양식이 있다
+            inv.text(text)
+            inv.add_item({"kind": "section_text", "text": text, "location": f"{name} 인쇄용", "sheet": name})
         sheet_rels = read_rels(archive, path)
         drawing = root.find(q("x", "drawing"))
         if drawing is not None and sheet_rels.get(drawing.get(q("r", "id")) or ""):
@@ -704,7 +710,7 @@ def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: s
     root = read_part(archive, part, inv.notes)
     if root is None:
         return
-    rels = read_rels(archive, part)
+    rels, diagram = read_rels(archive, part), diagram_texts(archive, part)
     crops = _crops(root)
     for anchor in root:
         start = anchor_cell(anchor, "from")
@@ -729,6 +735,7 @@ def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: s
                     body = child.find(q("xdr", "txBody"))
                     lines = []
                     for paragraph in (body.findall(q("a", "p")) if body is not None else []):
+                        open_paragraph(paragraph, DrawnStats(), cell=True)
                         text, flattened = rich_text(paragraph, "a", inv.symbol_font, inv.scripts)
                         for entry in flattened:
                             inv.scripts["flattened"] += 1
@@ -749,6 +756,12 @@ def _probe_drawing(archive: zipfile.ZipFile, inv: Inventory, part: str, sheet: s
                         if start:
                             ctx.update(row=start[1] + 1, column=start[0] + 1, columns=max(1, end[0] - start[0] + 1))
                         _image(inv, archive, target, svg_target, location, ctx)
+                elif child.tag == q("xdr", "graphicFrame") and diagram_id(child):
+                    text = DIAGRAM_JOIN.join(line for _, line in diagram(diagram_id(child)))
+                    if text:
+                        inv.text(text)
+                        inv.add_item({"kind": "floating_text", "text": text, "location": location, "sheet": sheet,
+                                      **({"row": start[1] + 1, "column": start[0] + 1, "columns": 1} if start else {})})
                 elif child.tag == q("xdr", "graphicFrame"):
                     inv.images["charts"] += 1
         visit(anchor, False)
@@ -776,6 +789,9 @@ def _probe_pptx(archive: zipfile.ZipFile, inv: Inventory) -> None:
             continue
         location = f"슬라이드 {number}"
         rels = read_rels(archive, slide)
+        flow = open_slide(root, diagram_reader(archive, slide))
+        if flow.equations_kept:
+            inv.notes.append(notice("equation", f"{location}: 분수·근호 등이 든 수식 {flow.equations_kept}개는 LaTeX로 적었습니다. 원본에서 확인해 주세요."))
         for paragraph in root.iter(q("a", "p")):
             text, flattened = rich_text(paragraph, "a", inv.symbol_font, inv.scripts)
             for entry in flattened:
@@ -802,7 +818,7 @@ def probe(path, extension: str, ocr: PictureOcr | None = None, policies: dict | 
     inv = Inventory(extension, ocr)
     with zipfile.ZipFile(path) as archive:
         if extension in ("DOCX", "DOCM"):
-            _probe_docx(archive, inv)
+            _probe_docx(archive, inv, policies)
         elif extension in ("XLSX", "XLSM"):
             _probe_xlsx(archive, inv, policies)
         elif extension in ("PPTX", "PPTM"):

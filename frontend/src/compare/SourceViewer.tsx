@@ -492,7 +492,7 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
           const style = hide ? undefined : excel ? { verticalAlign: 'bottom', ...align, ...excelCell(look, align),
             ...cellBorders(index, col, [span?.[0] ?? 1, span?.[1] ?? 1], lookAt, size, gridlines) } as CSSProperties : align;
           const tip = [span && (span[2] ? `병합 ${span[2]}` : `병합 ${span[0]}×${span[1]}칸`), formula && `수식 ${formula.formula}${formula.uncached ? ' · 저장된 계산값 없음(Excel에서 열면 계산됨)' : ''}`,
-            note && `메모: ${note}`].filter(Boolean).join(' · ');
+            note && `메모: ${note}`, cellPictures.has(key) && '칸 안에 넣은 그림 · 이 기능이 없는 Excel에서는 #UNKNOWN!으로 보임'].filter(Boolean).join(' · ');
           return <td key={data.columns[col]} data-spotlight={spotlight === data.columns[col] || undefined}
             data-folded={hide || undefined} aria-hidden={hide || undefined}
             className={classes || undefined} rowSpan={span?.[0]} colSpan={span?.[1]} style={style}

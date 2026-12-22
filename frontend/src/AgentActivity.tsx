@@ -113,7 +113,7 @@ function wrongSummary(reviews: Review[]) {
   const wrong = reviews.filter(review => review.status === 'wrong');
   const lines = [`파싱 오류(사람이 원문 대조로 확인) ${wrong.length}건 — ${fullClock.format(new Date())}`];
   wrong.forEach((review, index) => {
-    const where = reviewWhere(review, review.document_format === 'PPTX' ? 'slide' : 'page');
+    const where = reviewWhere(review, ['PPTX', 'PPT'].includes(review.document_format ?? '') ? 'slide' : 'page');
     const pair = review.source_hit || review.result_hit ? ` · 원본 '${review.source_hit ?? ''}' → 결과 ${review.result_hit ? `'${review.result_hit}'` : '없음'}` : '';
     lines.push(`${index + 1}. V${review.id} D${review.document_seq ?? '?'} ${review.document_format}${where ? ` · ${where}` : ''} · ${review.kind}${pair}`);
     lines.push(`   ${review.note.replace(/\s+/g, ' ')}${review.comment ? ` / 메모: ${review.comment.replace(/\s+/g, ' ')}` : ''}`);
@@ -122,7 +122,7 @@ function wrongSummary(reviews: Review[]) {
 }
 
 function ReviewRow({ review, onNavigate, onDecide, busy }: { review: Review; onNavigate: Navigate; onDecide: (review: Review, status: ReviewStatus) => void; busy: boolean }) {
-  const unit = review.document_format === 'PPTX' ? 'slide' : 'page';
+  const unit = ['PPTX', 'PPT'].includes(review.document_format ?? '') ? 'slide' : 'page';
   const where = reviewWhere(review, unit);
   const focus: ReviewFocus = { page: review.page ?? undefined, sheet: review.sheet ?? undefined, cell: review.cell ?? undefined,
     line: review.line ?? undefined, check: `V${review.id}`, run: review.run_id ?? undefined };

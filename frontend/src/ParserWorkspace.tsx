@@ -26,16 +26,17 @@ function extraction(format: string, engine: string) {
       if (format === 'PDF') return ['페이지 분석', '페이지의 본문·표를 추출합니다. 스캔 쪽은 OCR 모델을 연결한 뒤 읽습니다.'];
       if (format === 'XLSX') return ['워크시트 추출', '시트의 셀과 표를 읽고 원본 행·열 위치를 대조합니다.'];
       if (format === 'XLSM') return ['워크시트 추출 · 매크로 미실행', '셀과 표를 XLSX와 같이 읽습니다. 매크로는 실행하지 않고, 모듈 수와 자동 실행 여부를 경고로 남깁니다.'];
+      if (['DOC', 'XLS', 'PPT', 'RTF'].includes(format)) return ['새 형식 사본으로 변환 후 추출', `${format} 파일을 ${format === 'RTF' ? 'DOCX' : `${format}X`} 사본으로 옮긴 뒤 같은 경로로 읽습니다. 원본 파일은 바꾸지 않고, 옮기지 못한 그림·개체는 경고로 남깁니다.`];
       if (format === 'DOCM') return ['Word 구조 추출 · 매크로 미실행', '본문·표를 DOCX와 같이 읽습니다. 매크로는 실행하지 않고, 모듈 수와 자동 실행 여부를 경고로 남깁니다.'];
       if (['HTM', 'HTML', 'MHT', 'MHTML'].includes(format)) return ['웹 문서 구조 추출', '선언된 인코딩으로 HTML을 읽어 제목·문단·목록·표를 변환합니다. MHT는 대표 HTML 부분을 풀어 읽고, 외부 그림·링크는 열지 않습니다.'];
       return ['Office 구조 추출', '본문·표를 변환하고 원본의 기호, 첨자와 내장 그림을 점검합니다.'];
-    case 'pdf-text': return ['글자 층 읽기', 'PDF 모델 없이 쪽마다 글자 층을 줄 단위로 읽습니다. 표 구조는 복원하지 않고, 글자 층이 없는 쪽은 OCR 모델로 읽습니다.'];
+    case 'pdf-text': return ['글자 층 읽기', 'PDF 모델 없이 글자 층을 글자 위치로 읽습니다. 괘선으로 그린 표는 칸으로 읽고, 글자 층이 없는 쪽은 OCR 모델로 읽습니다.'];
     case 'ocr-model': return ['이미지 문자 인식', '설정한 OCR 모델로 글자를 읽습니다. 범용 비전 모델로 시험한 결과는 원본과 대조하세요.'];
     case 'easyocr': return ['이미지 문자 인식(사용 중단)', '이전 실행 기록입니다. 라이브러리 OCR은 더 이상 쓰지 않습니다.'];
     case 'python-svg': return ['벡터 글자 추출', 'SVG의 텍스트를 읽고 내장 이미지에서 추출 가능한 글자를 보충합니다.'];
     case 'python-csv': return ['행·열 복원', '인코딩과 구분자를 판별한 뒤 행과 열을 Markdown 표로 변환합니다. 구분자 후보·원래 열 수를 근거로 남기고, 모호하면 원천 형식을 지정해 다시 파싱합니다.'];
     case 'python-eml': return ['메일 본문·첨부 목록', '주요 헤더와 대표 본문(글 본문이 있으면 그것만, 없으면 HTML)을 읽고 첨부는 이름·형식·크기만 남깁니다. 첨부 본문은 읽지 않습니다.'];
-    case 'python-msg': return ['Outlook 메일 본문·첨부 목록', 'EML과 같은 모양으로 헤더·본문·첨부 목록을 남깁니다. 압축 RTF로만 저장된 본문은 아직 읽지 않고 경고합니다.'];
+    case 'python-msg': return ['Outlook 메일 본문·첨부 목록', 'EML과 같은 모양으로 헤더·본문·첨부 목록을 남깁니다. 압축 RTF로만 저장된 본문도 풀어서 읽습니다.'];
     case 'python-text': return ['텍스트 읽기', '인코딩을 판별해 본문의 줄바꿈과 문자 순서를 보존합니다.'];
     default: return ['본문 추출', '이 형식에 등록된 파서가 원본을 처리합니다.'];
   }
@@ -43,7 +44,7 @@ function extraction(format: string, engine: string) {
 
 function Environment({ engine, format, catalog }: { engine: string; format: string; catalog: ParserCatalog }) {
   const facts: string[] = [];
-  if (engine === 'pdf-text') facts.push('PDF 모델 없음 · 글자 층만 읽음', '표 구조 없음');
+  if (engine === 'pdf-text') facts.push('PDF 모델 없음 · 글자 층과 괘선으로 읽음', '선이 없는 표는 줄 글자');
   if (engine === 'docling') {
     facts.push(catalog.docling_installed ? 'Docling 설치됨' : 'Docling 설치 필요');
     if (format === 'PDF' && catalog.pdf_models_ready !== false) {
@@ -59,7 +60,7 @@ function Environment({ engine, format, catalog }: { engine: string; format: stri
     <span>문서 파싱 1개씩 · 단일 워커</span></p>
     {format === 'PDF' && catalog.pdf_models_ready === false && <details className="pr-model-help">
       <summary>PDF 모델 없음{catalog.pdf_missing_files?.length ? ` · 누락 ${catalog.pdf_missing_files.length}개` : ''} · 글자 층만 읽는 중</summary>
-      <p>지금은 PDF 글자 층만 읽습니다(표 구조 없음, 여러 단은 순서가 섞일 수 있음). 표 구조까지 읽으려면 레이아웃·표 모델이 필요합니다. 콘솔을 끄고 setup을 다시 실행하면 모델을 받습니다(huggingface.co 접속 필요). huggingface.co가 막힌 PC는 접속되는 PC에서 첫 번째 명령으로 모델 ZIP을 만들어 옮긴 뒤, 이 PC에서 두 번째 명령으로 설치하고 콘솔을 다시 시작하세요.</p>
+      <p>지금은 PDF 글자 층과 괘선으로 읽습니다(선이 없는 표는 줄 글자, 여러 단은 순서가 섞일 수 있음). 선이 없는 표까지 칸으로 읽으려면 레이아웃·표 모델이 필요합니다. 콘솔을 끄고 setup을 다시 실행하면 모델을 받습니다(huggingface.co 접속 필요). huggingface.co가 막힌 PC는 접속되는 PC에서 첫 번째 명령으로 모델 ZIP을 만들어 옮긴 뒤, 이 PC에서 두 번째 명령으로 설치하고 콘솔을 다시 시작하세요.</p>
       <code>python scripts/prepare-offline.py --models-only</code>
       <code>setup.cmd --models &lt;ZIP 경로&gt;</code>
       {!!catalog.pdf_missing_files?.length && <ul>{catalog.pdf_missing_files.map(file => <li key={file}>{file}</li>)}</ul>}

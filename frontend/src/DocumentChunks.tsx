@@ -20,7 +20,7 @@ export function regionText(place: Pick<StoredChunk, 'line' | 'regions'> & { line
   const pages = (place.regions ?? []).flatMap(region => region.page ? [region.page] : []);
   const sheets = (place.regions ?? []).flatMap(region => region.sheet ? [region.sheet] : []);
   const range = pages.length > 1 ? `${pages[0]}–${pages[pages.length - 1]}` : `${pages[0]}`;
-  if (pages.length) return ['PPTX', 'PPTM'].includes(format.toUpperCase()) ? `슬라이드 ${range}` : `${range}쪽`;
+  if (pages.length) return ['PPTX', 'PPTM', 'PPT'].includes(format.toUpperCase()) ? `슬라이드 ${range}` : `${range}쪽`;
   if (sheets.length) return sheets.length > 1 ? `${sheets[0]} 외 ${sheets.length - 1}시트` : sheets[0];
   return !place.line_end || place.line === place.line_end ? `${place.line}줄` : `${place.line}–${place.line_end}줄`;
 }

@@ -10,7 +10,11 @@ import re
 import shutil
 import zipfile
 
-from app.textnorm import (PUA_SLOT, SYMBOL_PLACEHOLDER, is_symbol_font, map_drawing_run, map_symbol_font_text, map_word_text, symbol_field,
+from app.format_readers.ooxml import transitional
+from app.format_readers.drawing_text import diagram_reader, diagram_texts
+from app.format_readers.slide_flow import open_slide
+from app.format_readers.word_flow import FlowStats, RunStyles, open_flow, read_styles
+from app.textnorm import (PUA_SLOT, SYMBOL_PLACEHOLDER, is_degree, is_symbol_font, map_drawing_run, map_symbol_font_text, map_word_text, symbol_field,
                           symbol_field_text, symbol_font_char, to_script)
 
 _FLAGS = re.DOTALL
@@ -23,12 +27,18 @@ class PrepareStats:
     scripts_converted: int = 0
     scripts_kept: int = 0
     moves_accepted: int = 0
+    flow: dict[str, int] = field(default_factory=dict)  # Word·슬라이드의 글 흐름을 편 수(FlowStats·DrawnStats, 0은 뺀다)
     parts_changed: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {"symbol_font_converted": self.symbol_font_converted, "symbol_font_unmapped": self.symbol_font_unmapped,
                 "scripts_converted": self.scripts_converted, "scripts_kept": self.scripts_kept,
-                "moves_accepted": self.moves_accepted, "parts_changed": self.parts_changed}
+                "moves_accepted": self.moves_accepted, "flow": self.flow, "parts_changed": self.parts_changed}
+
+    def add_flow(self, counts: dict[str, int]) -> None:
+        for key, value in counts.items():
+            if value:
+                self.flow[key] = self.flow.get(key, 0) + value
 
     @property
     def changed(self) -> bool:
@@ -272,6 +282,25 @@ def accept_moves(text: str, stats: PrepareStats) -> str:
     return _W_MOVE_MARK.sub("", text)
 
 
+_W_FLOW_PART = re.compile(r"<(?:\w+:)?(?:document|hdr|ftr|footnotes|endnotes|comments)[\s>]")
+
+
+def flow_text(text: str, styles: RunStyles, *, tracked: str = "final", view: bool = False, diagram=None) -> tuple[str, FlowStats]:
+    """Word 부분 XML의 글 흐름을 편 글과 편 수. 바뀐 것이 없거나 읽을 수 없으면 받은 글 그대로."""
+    if not _W_FLOW_PART.search(text[:20000]) or "<!DOCTYPE" in text[:4096] or "<!ENTITY" in text:
+        return text, FlowStats()
+    from lxml import etree  # 이름공간 접두사를 지켜 다시 쓴다(mc:Ignorable이 접두사를 가리킨다)
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True)
+    try:
+        root = etree.fromstring(transitional(text.encode("utf-8")), parser)
+    except etree.XMLSyntaxError:
+        return text, FlowStats()
+    stats = open_flow(root, styles, tracked=tracked, view=view, diagram=diagram)
+    if not stats.changed:
+        return text, stats
+    return etree.tostring(root, encoding="UTF-8", xml_declaration=True, standalone=True).decode("utf-8"), stats
+
+
 def _count_symbol(stats: PrepareStats, mapped: str | None) -> str:
     if mapped is None:
         stats.symbol_font_unmapped += 1
@@ -359,6 +388,26 @@ def _x_run(match: re.Match, stats: PrepareStats) -> str:
     return start + body + end
 
 
+_X_STRING = re.compile(r"<((?:\w+:)?(?:si|is|text))\b[^>]*>.*?</\1>", _FLAGS)
+
+
+def workbook_degrees(text: str) -> str:
+    """위첨자 o로 쓴 도(25<위첨자 o>C)를 °로 적는다: 앞뒤 글자 조각을 함께 봐야 알 수 있어 조각 변환보다 먼저 한다."""
+    def string(match: re.Match) -> str:
+        fragment = match.group(0)
+        if "superscript" not in fragment:
+            return fragment
+        runs = list(_X_RUN.finditer(fragment))
+        shown = [_texts(run.group(2)) for run in runs]
+        for index in reversed(range(1, len(runs) - 1)):
+            script = _X_SCRIPT.search(runs[index].group(2))
+            if script and script.group(1) == "superscript" and is_degree(shown[index - 1], shown[index], shown[index + 1]):
+                body, _ = _convert_texts(runs[index].group(2).replace(script.group(0), script.group(0).replace("superscript", "baseline")), _X_T, lambda _: "°")
+                fragment = fragment[:runs[index].start(2)] + body + fragment[runs[index].end(2):]
+        return fragment
+    return _X_STRING.sub(string, text) if "superscript" in text else text
+
+
 def _texts(fragment: str) -> str:
     return "".join(html.unescape(t) for t in re.findall(r"<(?:\w+:)?t(?:\s[^>]*)?>(.*?)</(?:\w+:)?t>", fragment, _FLAGS))
 
@@ -435,6 +484,25 @@ def _symbol_cells(text: str, styles: dict[int, str], shared: list[str], stats: P
 _A_RUN = re.compile(r"(<a:r(?:\s[^>]*)?>)((?:(?!<a:r[\s>]).)*?)(</a:r>)", _FLAGS)
 
 
+_A_FLOW = re.compile(r"AlternateContent|relIds|oMath|<a:fld\b|<a:br\b|buAutoNum|baseline=")
+
+
+def slide_text(text: str, diagram) -> tuple[str, dict[str, int]]:
+    """슬라이드·메모 부분 XML의 글 흐름을 편 글과 편 수. 바뀐 것이 없거나 읽을 수 없으면 받은 글 그대로."""
+    if not _A_FLOW.search(text) or "<!DOCTYPE" in text[:4096] or "<!ENTITY" in text:
+        return text, {}
+    from lxml import etree
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True)
+    try:
+        root = etree.fromstring(transitional(text.encode("utf-8")), parser)
+    except etree.XMLSyntaxError:
+        return text, {}
+    stats = open_slide(root, diagram)
+    if not stats.changed:
+        return text, vars(stats)
+    return etree.tostring(root, encoding="UTF-8", xml_declaration=True, standalone=True).decode("utf-8"), vars(stats)
+
+
 def _a_run(match: re.Match, stats: PrepareStats) -> str:
     start, body, end = match.groups()
     props = re.search(r"<a:rPr\b([^>]*)>", body)
@@ -485,12 +553,12 @@ def _read_part(archive: zipfile.ZipFile, name: str | None, read):
 
 def prepare_copy(source: Path, target: Path, extension: str, *, only_if_changed: bool = False, symbols_only: bool = False) -> PrepareStats:
     """Write corrected XML first. The service needs a complete copy only when a correction was made.
-    symbols_only: Word 기호 글꼴 글자만 바꾼다(원문 보기용: 첨자 서식·변경 추적은 그대로 둔다)."""
+    symbols_only: 원문 보기용. Word 기호 글꼴 글자를 바꾸고 감싼 글·행을 푼다(첨자 서식·변경 추적은 그대로 둔다)."""
     stats = PrepareStats()
     with zipfile.ZipFile(source) as archive, zipfile.ZipFile(target, "w") as out:
         infos = archive.infolist()
         targets = _targets(extension, archive.namelist())
-        styles, shared, fonts = {}, [], None
+        styles, shared, fonts, run_styles = {}, [], None, None
         if extension in ("XLSX", "XLSM"):
             styles = _read_part(archive, "xl/styles.xml", workbook_symbol_styles) or {}
             if styles:
@@ -505,11 +573,16 @@ def prepare_copy(source: Path, target: Path, extension: str, *, only_if_changed:
                 continue
             pattern, handler = targets[info.filename]
             before = (stats.symbol_font_converted, stats.symbol_font_unmapped, stats.scripts_converted, stats.moves_accepted)
+            opened = False
             if handler is _w_run:
                 if fonts is None:
-                    fonts = WordFonts.of(archive)
+                    fonts, run_styles = WordFonts.of(archive), read_styles(archive)
                 if not symbols_only:
                     text = accept_moves(text, stats)
+                text, flow = flow_text(text, run_styles, tracked="keep" if symbols_only else "final", view=symbols_only,
+                                       diagram=diagram_texts(archive, info.filename))
+                opened = flow.changed
+                stats.add_flow(vars(flow))
                 text = empty_symbol_fields(text, stats)
                 paragraphs, fields = _paragraph_styles(text), _symbol_fields(text)
                 updated = pattern.sub(lambda m: _w_run(m, stats, fonts, paragraphs.get(m.start()), not symbols_only, fields.get(m.start())), text)
@@ -517,10 +590,19 @@ def prepare_copy(source: Path, target: Path, extension: str, *, only_if_changed:
                 if info.filename == "word/numbering.xml":
                     updated = level_texts(updated, fonts, stats)
             else:
+                if handler is _a_run:
+                    source_text = text
+                    text, flow = slide_text(text, diagram_reader(archive, info.filename))
+                    opened = text is not source_text
+                    stats.add_flow(flow)
+                elif handler is _x_run:
+                    source_text = text
+                    text = workbook_degrees(text)
+                    opened = text != source_text
                 updated = pattern.sub(lambda m: handler(m, stats), text)
             if styles and info.filename.lower().startswith("xl/worksheets/"):
                 updated = _symbol_cells(updated, styles, shared, stats)
-            if before != (stats.symbol_font_converted, stats.symbol_font_unmapped, stats.scripts_converted, stats.moves_accepted):
+            if opened or before != (stats.symbol_font_converted, stats.symbol_font_unmapped, stats.scripts_converted, stats.moves_accepted):
                 stats.parts_changed.append(info.filename)
                 out.writestr(copy(info), updated.encode("utf-8"))
         if stats.changed or not only_if_changed:
@@ -539,7 +621,7 @@ _RUN_MARKS = ("rFont", "vertAlign")
 def _run_text(fragment: str) -> str | None:
     """문자열(<si>·<is>)을 사본 보정(_x_run)과 같이 바꾼 글. 바뀐 글자가 없으면 None."""
     body = _X_PHONETIC.sub("", fragment)
-    text = _texts(_X_RUN.sub(lambda m: _x_run(m, PrepareStats()), body))
+    text = _texts(_X_RUN.sub(lambda m: _x_run(m, PrepareStats()), workbook_degrees(body)))
     return text if text != _texts(body) else None
 
 

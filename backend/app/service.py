@@ -20,7 +20,8 @@ from app.config import Settings
 from app.fidelity import OOXML_FORMATS, prepare_copy, prepared_copy_path
 from app.filelock import try_lock, unlock
 from app.format_readers.ooxml import check_archive
-from app.formats import IMAGE_FORMATS, extension_of
+from app.formats import IMAGE_FORMATS, MODERN, extension_of
+from app.legacy_office import modern_copy
 from app.notices import codes_of
 from app.parse_worker import Crashed, Interrupted, ParseProcess, Stalled
 from app.parsing import INTERNAL_ERROR, WORK_PREFIX, ParseEngine
@@ -90,6 +91,7 @@ class DocumentService:
         # 원본은 문서마다 바뀌지 않으므로 읽은 원본 글자를 잠시 캐시한다.
         self._cache_lock = threading.Lock()
         self._sources: OrderedDict[tuple, SourceText] = OrderedDict()
+        self._modern: OrderedDict[str, tuple[int, Path, str]] = OrderedDict()  # 구형 Office 원본 보기용 사본: 문서 → (원본 시각, 사본, 형식)
         # 자동 대조는 한 번에 하나: 같은 실행의 중복 계산과 PDF 네이티브 라이브러리 동시 호출을 막는다.
         self._qc_lock = threading.Lock()
         # run_id → 접수할 때 정한 실행 조건(RunPlan). process가 꺼내 쓰고, 처리하지 못한 실행은 지운다.
@@ -603,14 +605,18 @@ class DocumentService:
 
     def display_original(self, doc_id: str) -> tuple[dict, Path, Path | None]:
         """원문 보기(브라우저)용 Word 원본: 기호 글꼴(Wingdings·Symbol) 글자만 파서 사본과 같은 유니코드 기호로 바꾼 사본.
+        구형 Word·PowerPoint(DOC·PPT)는 브라우저가 그릴 수 있는 새 형식 사본이다(파서가 읽는 것과 같은 사본).
         브라우저에는 기호 글꼴이 없을 수 있다. (문서, 보낼 파일, 다 보낸 뒤 지울 임시 폴더 | None). 바꿀 글자가 없으면 원본 그대로."""
         doc, path = self.original(doc_id)
-        if doc["format"] not in ("DOCX", "DOCM"):
+        fmt = doc["format"]
+        if fmt in MODERN:
+            path, fmt = self._modern_view(doc, path)
+        if fmt not in ("DOCX", "DOCM"):
             return doc, path, None
         workdir = Path(tempfile.mkdtemp(prefix=WORK_PREFIX, dir=self.settings.work))
-        target = prepared_copy_path(workdir, doc["format"])
+        target = prepared_copy_path(workdir, fmt)
         try:
-            changed = prepare_copy(path, target, doc["format"], only_if_changed=True, symbols_only=True).changed
+            changed = prepare_copy(path, target, fmt, only_if_changed=True, symbols_only=True).changed
         except Exception as exc:  # noqa: BLE001 — 사본을 못 만들면 원본을 그대로 보인다
             logger.warning("Display copy skipped (%s)", type(exc).__name__)
             changed = False
@@ -618,6 +624,30 @@ class DocumentService:
             shutil.rmtree(workdir, ignore_errors=True)
             return doc, path, None
         return doc, target, workdir
+
+    def _modern_view(self, doc: dict, path: Path) -> tuple[Path, str]:
+        """구형 Office 원본의 새 형식 사본(원본 보기용). 시트를 넘길 때마다 다시 만들지 않게 최근 몇 개를 작업 폴더에 둔다."""
+        stamp = path.stat().st_mtime_ns
+        with self._cache_lock:
+            kept = self._modern.get(doc["id"])
+            if kept is not None and kept[0] == stamp and kept[1].is_file():
+                self._modern.move_to_end(doc["id"])
+                return kept[1], kept[2]
+        workdir = Path(tempfile.mkdtemp(prefix=WORK_PREFIX, dir=self.settings.work))
+        try:
+            copy = modern_copy(path, doc["format"], workdir)
+        except ParserError as exc:
+            shutil.rmtree(workdir, ignore_errors=True)
+            raise Conflict(str(exc)) from exc
+        with self._cache_lock:
+            replaced = self._modern.pop(doc["id"], None)
+            self._modern[doc["id"]] = (stamp, copy.path, copy.format)
+            stale = [replaced] if replaced else []
+            while len(self._modern) > 4:
+                stale.append(self._modern.popitem(last=False)[1])
+        for _, old, _ in stale:
+            shutil.rmtree(old.parent, ignore_errors=True)
+        return copy.path, copy.format
 
     def source_image(self, doc_id: str, frame: int) -> tuple[bytes, int]:
         """그림 원본의 한 프레임(1부터)을 PNG로: 브라우저가 못 그리는 TIFF·여러 쪽 그림, EXIF 방향 적용. (PNG, 프레임 수)"""
@@ -666,7 +696,10 @@ class DocumentService:
     def source_media(self, doc_id: str, part: str) -> tuple[bytes, str]:
         """통합문서 안 그림 한 장(원본 보기의 셀 위 그림·칸 안 그림): (바이트, 형식)."""
         doc, path = self.original(doc_id)
-        if doc["format"] not in WORKBOOKS:
+        fmt = doc["format"]
+        if fmt == "XLS":
+            path, fmt = self._modern_view(doc, path)
+        if fmt not in WORKBOOKS:
             raise Conflict("통합문서 원본이 아닙니다.")
         try:
             return original_view.media(path, part)
@@ -675,10 +708,13 @@ class DocumentService:
 
     def source_preview(self, doc_id: str, sheet: str | None, cell: str) -> dict:
         doc, path = self.original(doc_id)
+        fmt = doc["format"]
+        if fmt == "XLS":
+            path, fmt = self._modern_view(doc, path)
         try:
-            if doc["format"] in WORKBOOKS:
+            if fmt in WORKBOOKS:
                 return original_view.sheet(path, sheet, cell)
-            if doc["format"] in TEXT_FORMATS:
+            if fmt in TEXT_FORMATS:
                 text = self.parsers.text.read_source(path, limit=60_001)
                 return {"kind": "text", "text": text[:60_000], "truncated": len(text) > 60_000}
         except original_view.ViewError as exc:

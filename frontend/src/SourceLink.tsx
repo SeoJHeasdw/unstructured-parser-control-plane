@@ -15,7 +15,7 @@ type Props = {
 
 export function SourceLink({doc, seq, format, focus, region, edited, stale, onNavigate}: Props) {
   const {page, sheet, line} = focus;
-  const slide = ['PPTX','PPTM'].includes(format.toUpperCase());
+  const slide = ['PPTX','PPTM','PPT'].includes(format.toUpperCase());
   const location = region || sheet || (page ? slide ? `슬라이드 ${page}` : `${page}쪽` : '');
   const located = !!(page || sheet || line);
   const route: WorkspaceRoute = located || focus.run

@@ -24,6 +24,7 @@ import re
 from app.adapters.base import ParsedDocument, ParserError
 from app.adapters.pdf_text import clean
 from app.config import Settings
+from app.format_readers.html_flow import HIDDEN_STYLE, open_markup
 from app.notices import notice
 
 PARSER = "python-eml"
@@ -33,7 +34,6 @@ _HEADERS = (("from", "보낸 사람"), ("to", "받는 사람"), ("cc", "참조")
 ATTACHMENT_WARNING = "첨부 파일의 본문은 읽지 않았습니다(목록만). 첨부 내용이 필요하면 첨부를 따로 올려 파싱하세요."
 
 
-_HIDDEN_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
 _VOID = {"br", "img", "hr", "meta", "link", "input", "wbr", "area", "base", "col", "embed", "param", "source", "track"}
 
 
@@ -46,6 +46,7 @@ class _Text(HTMLParser):
         self.out: list[str] = []
         self.skip = 0
         self.hide: tuple[str, int] | None = None
+        self.lists: list[int | None] = []  # 열린 목록(바깥 → 안쪽)의 다음 번호. 글머리표 목록은 None
 
     def handle_starttag(self, tag, attrs):
         if self.hide:
@@ -53,12 +54,18 @@ class _Text(HTMLParser):
                 self.hide = (tag, self.hide[1] + 1)
             return
         values = dict(attrs)
-        if tag not in _VOID and ("hidden" in values or _HIDDEN_STYLE.search(values.get("style") or "")):
+        if tag not in _VOID and ("hidden" in values or HIDDEN_STYLE.search(values.get("style") or "")):
             self.hide = (tag, 1)
         elif tag in ("script", "style", "head", "title"):
             self.skip += 1
         elif tag in self._BLOCK:
             self.out.append("\n")
+            if tag in ("ol", "ul"):
+                start = values.get("start") or "1"
+                self.lists.append((int(start) if start.isdigit() else 1) if tag == "ol" else None)
+            elif tag == "li" and self.lists:
+                self.out.append("- " if self.lists[-1] is None else f"{self.lists[-1]}. ")
+                self.lists[-1] = None if self.lists[-1] is None else self.lists[-1] + 1
 
     def handle_endtag(self, tag):
         if self.hide:
@@ -69,20 +76,49 @@ class _Text(HTMLParser):
             self.skip = max(0, self.skip - 1)
         elif tag in self._BLOCK:
             self.out.append("\n")
+            if tag in ("ol", "ul") and self.lists:
+                self.lists.pop()
 
     def handle_data(self, data):
         if not self.skip and not self.hide:
             self.out.append(data)
 
 
+_TABLE = re.compile(r"<(/?)table\b[^>]*>", re.I)
+
+
+def _swap_tables(markup: str, swap) -> str:
+    """바깥 표마다 swap(표 HTML)로 바꾼다. 칸 안에 든 표는 태그를 띄어쓰기로 바꿔 그 칸의 글로 둔다."""
+    out, at, depth, start = [], 0, 0, 0
+    for tag in _TABLE.finditer(markup):
+        if not tag.group(1):
+            start = tag.start() if depth == 0 else start
+            depth += 1
+        elif depth:
+            depth -= 1
+            if depth == 0:
+                table, head = markup[start:tag.end()], re.match(r"<table\b[^>]*>", markup[start:], re.I).end()
+                inner = []
+                level = 0
+                for piece in re.split(r"(<[^>]*>)", table[head:-len(tag.group(0))]):
+                    opened = _TABLE.fullmatch(piece)
+                    level += 1 if opened and not opened.group(1) else 0
+                    inner.append(" " if level and re.match(r"</?(?:table|tbody|thead|tfoot|tr|td|th|caption|colgroup|col)\b", piece, re.I) else piece)
+                    level -= 1 if opened and opened.group(1) else 0
+                out += [markup[at:start], swap(table[:head] + "".join(inner) + tag.group(0))]
+                at = tag.end()
+    return "".join([*out, markup[at:]])
+
+
 def html_text(markup: str) -> str:
     from app.ocr_model import html_table_markdown
+    markup, _ = open_markup(markup)
     tables: list[str] = []
 
-    def keep(match: re.Match) -> str:
-        tables.append(html_table_markdown(match.group(0)))
+    def keep(table: str) -> str:
+        tables.append(html_table_markdown(table))
         return f"\n\ue000T{len(tables) - 1}\ue000\n"
-    markup = re.sub(r"<table\b.*?</table>", keep, markup, flags=re.S | re.I)
+    markup = _swap_tables(markup, keep)
     parser = _Text()
     parser.feed(markup)
     parser.close()
@@ -115,15 +151,20 @@ def html_only(markup: str, plain: str) -> list[str]:
     return extra
 
 
+def choose_body(plain: str, markup: str, preference: str = "auto") -> str:
+    """같은 본문의 두 표현 중 낼 것: 'plain'·'html'. auto는 choose_alternative와 같은 기준."""
+    if not plain.strip() or not markup.strip():
+        return "html" if markup.strip() else "plain"
+    return preference if preference in ("html", "plain") else "html" if html_only(markup, plain) else "plain"
+
+
 def choose_alternative(children: list[Message], preference: str = "auto") -> Message | None:
     """multipart/alternative에서 내보낼 표현 하나(파싱 설정 mail_body). auto: HTML에만 있는 글이 있으면 HTML(메일 프로그램이 보여
     주는 쪽), 같은 글이면 표 꾸밈 없는 텍스트 본문. html·plain: 그 표현이 있으면 그것. 한쪽만 있으면 그쪽."""
     plain = next((c for c in children if c.get_content_type() == "text/plain" and _content(c).strip()), None)
     rich = next((c for c in children if html_part(c) is not None), None)
     if plain is not None and rich is not None:
-        if preference in ("html", "plain"):
-            return rich if preference == "html" else plain
-        return rich if html_only(_content(html_part(rich)), _content(plain)) else plain
+        return rich if choose_body(_content(plain), _content(html_part(rich)) or " ", preference) == "html" else plain
     return plain or rich or next((c for c in children if c.is_multipart()), None)
 
 

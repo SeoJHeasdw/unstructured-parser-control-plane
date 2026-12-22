@@ -248,7 +248,7 @@ def msg_props(header: int, fixed: dict = ()) -> bytes:
 
 
 def outlook_message(subject: str, *, sender=("", ""), recipients=(), body: str | None = None, html: bytes | None = None,
-                    rtf: bool = False, attachments=(), codepage: int | None = None, string8: bool = False,
+                    rtf: bytes | None = None, attachments=(), codepage: int | None = None, string8: bool = False,
                     headers: str | None = None, message_class: str = "IPM.Note", embedded: bool = False) -> dict:
     """MSG 저장소 트리 한 벌. recipients: [(이름, 주소, 1=받는 사람·2=참조)].
     attachments: [{'name','data','mime','cid','hidden'} 또는 {'name','message': outlook_message(..., embedded=True)}]"""
@@ -267,8 +267,8 @@ def outlook_message(subject: str, *, sender=("", ""), recipients=(), body: str |
         tree.update([text(0x1000, body)])
     if html is not None:
         tree["__substg1.0_10130102"] = html
-    if rtf:
-        tree["__substg1.0_10090102"] = b"\x10\0\0\0\x08\0\0\0MELA\0\0\0\0{\\rtf1}"
+    if rtf is not None:  # 압축하지 않은 RTF(MELA) 묶음
+        tree["__substg1.0_10090102"] = struct.pack("<II4sI", len(rtf) + 12, len(rtf), b"MELA", 0) + rtf
     if headers:
         tree.update([text(0x007D, headers)])
     for index, (name, address, kind) in enumerate(recipients):

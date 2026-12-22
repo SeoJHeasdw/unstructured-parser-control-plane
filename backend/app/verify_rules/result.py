@@ -12,20 +12,22 @@ from app.verify_rules.normalize import (LIST_MARKER, SEPARATOR, SHEET_HEADING, c
 
 
 _ITEM_MARKER = re.compile(LIST_MARKER.pattern.removeprefix("^"))
+_ITEM_BULLET = re.compile(r"\s*[-*+]\s+")
 
 
-def _matches_word_list(text: str, paragraphs: list[str]) -> bool:
-    text = fold(text)
+def _matches_word_list(text: str, paragraphs: list[tuple[bool, str]]) -> bool:
+    """결과 칸이 원본 문단들과 같은지. 번호 매기기가 걸린 문단(True) 앞에는 원본에 글자로 없는 번호·글머리표가 올 수 있다."""
+    text = fold(text) + " "  # 글 없이 번호만 있는 문단의 표시도 공백으로 끝나게
     offset = 0
-    for paragraph in paragraphs:
-        marker = _ITEM_MARKER.match(text, offset)
-        if not marker:
-            return False
+    for listed, paragraph in paragraphs:
         original = fold(" ".join(paragraph.split()))
-        if not text.startswith(original, marker.end()):
+        starts = [marker.end() for marker in (_ITEM_MARKER.match(text, offset), _ITEM_BULLET.match(text, offset)) if listed and marker]
+        starts.append(offset + len(text[offset:]) - len(text[offset:].lstrip()))
+        start = next((at for at in starts if text.startswith(original, at)), None)
+        if start is None:
             return False
-        offset = marker.end() + len(original)
-    return offset == len(text)
+        offset = start + len(original)
+    return not text[offset:].strip()
 
 
 class ResultView:

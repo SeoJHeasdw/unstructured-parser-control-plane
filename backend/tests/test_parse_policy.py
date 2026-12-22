@@ -132,7 +132,7 @@ def test_the_settings_screen_value_reaches_new_parses_and_their_comparison(clien
     deck = _deck_with_notes()
     stored, report = _parse(client, "회의.pptx", deck)
     assert "NOTE-QA-0301" in stored["markdown"] and stored["evidence"]["policies"] == {
-        "pptx_notes": "include", "pptx_hidden_slides": "exclude", "pptx_covered": "exclude", "image_description": "off", "symbol_forms": "unify"}
+        "pptx_notes": "include", "pptx_comments": "include", "pptx_hidden_slides": "exclude", "pptx_covered": "exclude", "image_description": "off", "symbol_forms": "unify"}
     saved = client.put("/api/live/parse-settings", json={"values": {"pptx_notes": "exclude"}}).json()["policies"]
     assert next(item for item in saved if item["key"] == "pptx_notes")["origin"] == "saved"
     stored, report = _parse(client, "회의 메모 뺌.pptx", deck)
@@ -143,7 +143,7 @@ def test_the_settings_screen_value_reaches_new_parses_and_their_comparison(clien
     assert client.put("/api/live/parse-settings", json={"values": {"pptx_notes": "maybe"}}).status_code == 422
     doc = client.post("/api/live/documents", **raw("a.csv", b"a,b\n1,2\n")).json()
     response = client.post(f"/api/live/documents/{doc['id']}/process", json={"mail_body": "html"})
-    assert response.status_code == 409 and "메일(EML)" in response.json()["detail"]
+    assert response.status_code == 409 and "메일(EML·MSG)" in response.json()["detail"]
 
 
 def _mail() -> bytes:

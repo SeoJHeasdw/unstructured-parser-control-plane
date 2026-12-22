@@ -145,10 +145,13 @@ class ProcessOptions(BaseModel):
     pptx_covered: Literal["exclude", "include"] | None = None
     pdf_covered: Literal["exclude", "include"] | None = None
     pdf_cropped: Literal["exclude", "include"] | None = None
+    pdf_tables: Literal["cells", "lines"] | None = None
     docx_hidden_text: Literal["exclude", "include"] | None = None
     docx_changes: Literal["final", "original"] | None = None
     docx_comments: Literal["include", "exclude"] | None = None
     pptx_notes: Literal["include", "exclude"] | None = None
+    pptx_comments: Literal["include", "exclude"] | None = None
+    xlsx_comments: Literal["include", "exclude"] | None = None
     html_details: Literal["keep", "drop"] | None = None
     mail_body: Literal["auto", "html", "plain"] | None = None
     image_description: Literal["on", "off"] | None = None

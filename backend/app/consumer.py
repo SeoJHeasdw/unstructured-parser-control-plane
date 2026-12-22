@@ -28,7 +28,7 @@ from app.connection_store import stored_environ
 from app.docling_models import PDF_FILES
 from app.fidelity import OOXML_FORMATS
 from app.format_readers.ooxml import check_archive
-from app.formats import IMAGE_FORMATS, extension_of
+from app.formats import IMAGE_FORMATS, MODERN, extension_of
 from app.notices import codes_of
 from app.ocr_model import choose_method, load_ocr
 from app.parsing import INTERNAL_ERROR, WORK_PREFIX, ParseEngine
@@ -46,10 +46,10 @@ QC_DONE = ("needs_review", "undetermined", "no_findings", "pass_candidate")
 # 대조하지 못한 상태: spots는 None이고 detail에 사유가 있다. 원본을 읽을 수 없음 · 대조하지 않음(파싱 실패·요청 안 함) · 대조 중 오류·계약 위반.
 QC_NOT_DONE = ("unavailable", "not_run", "failed")
 # 형식에 따라 OCR 모델을 부를 수 있다(PDF 쪽·그림, Office·SVG 안 그림, 이미지 파일).
-OCR_FORMATS = frozenset({"PDF", "SVG", *IMAGE_FORMATS, *OOXML_FORMATS})
+OCR_FORMATS = frozenset({"PDF", "SVG", *IMAGE_FORMATS, *OOXML_FORMATS, *MODERN})
 # 파싱 결과에 영향을 주는 라이브러리. 없는 것은 None으로 넣는다.
 LIBRARIES = ("docling", "docling-core", "docling-parse", "docling-ibm-models", "openpyxl", "pypdfium2", "pillow", "lxml", "beautifulsoup4",
-             "python-docx", "python-pptx", "marko", "torch", "transformers", "numpy")
+             "python-docx", "python-pptx", "xlrd", "marko", "torch", "transformers", "numpy")
 _RECIPE_ROOTS = ("parsing", "run_plan")   # 파싱 경로의 코드: 이 둘이 가져오는 모듈 전부와 이 모듈
 _PACKAGE = __name__.rpartition(".")[0]     # 콘솔은 app. wheel은 같은 코드를 다른 패키지 이름으로 옮긴다
 _SAMPLE = 1024 * 1024                      # 모델 파일 지문: 크기 + 앞·뒤 1 MiB (같은 구조의 다른 가중치도 값이 다르다)

@@ -1,4 +1,5 @@
-"""HTM·HTML·MHT 파서. 본문 구조는 Docling HTML 처리기, 인코딩 판정·MHT 풀기·첨자 보정은 표준 라이브러리.
+"""HTM·HTML·MHT 파서. 본문 구조는 Docling HTML 처리기, 인코딩 판정·MHT 풀기는 표준 라이브러리, 첨자·기호 글꼴·양식 칸은
+format_readers/html_flow.py가 글로 편 뒤 넘긴다.
 
 외부·로컬 자원(그림·스타일)은 열지 않는다. 첫 제목 앞의 글도 본문으로 둔다(Docling 기본값은 장식으로 빼서 결과에서 사라진다).
 """
@@ -16,8 +17,8 @@ import re
 from app.adapters.base import MARKDOWN_TEXT, ParsedDocument, ParserError
 from app.adapters.table_spans import blank_column_spans
 from app.config import Settings
+from app.format_readers.html_flow import open_markup
 from app.notices import notice
-from app.textnorm import to_script
 
 HTML_FORMATS = {"HTM", "HTML"}
 MHT_FORMATS = {"MHT", "MHTML"}
@@ -27,7 +28,6 @@ _ALIASES = {"euc-kr": "cp949", "euc_kr": "cp949", "ks_c_5601-1987": "cp949", "ks
             "korean": "cp949", "x-windows-949": "cp949", "windows-949": "cp949", "iso-8859-1": "cp1252", "latin1": "cp1252",
             "us-ascii": "cp1252", "ascii": "cp1252", "unicode": "utf-16", "utf-16": "utf-16"}
 _META = re.compile(rb"<meta[^>]+?charset\s*=\s*[\"']?\s*([A-Za-z0-9_.:-]+)", re.I)
-_SCRIPT = re.compile(r"<(sup|sub)\b[^>]*>([^<]*)</\1\s*>", re.I)
 _IMG = re.compile(r"<img\b", re.I)
 _SPAN = re.compile(r"<t[dh]\b[^>]*\b(?:colspan|rowspan)\s*=\s*[\"']?\s*([2-9]|\d{2,})", re.I)
 IMAGE_WARNING = "HTML 그림 {count}개는 읽지 않았습니다(그림 속 글자 없음). 외부 그림·링크는 열지 않습니다."
@@ -109,24 +109,6 @@ def read_markup(path: Path, extension: str, encoding: str | None = None) -> tupl
     return text, {**evidence, **stats}
 
 
-def convert_scripts(markup: str) -> tuple[str, int, int]:
-    """<sup>2</sup> → ²처럼 바꿀 수 있는 위·아래첨자만 유니코드로. (글, 바꾼 수, 못 바꾼 수)"""
-    converted = kept = 0
-
-    def swap(match: re.Match) -> str:
-        nonlocal converted, kept
-        body = match.group(2)
-        if not body.strip():
-            return match.group(0)
-        value = to_script(body, match.group(1).lower())
-        if value is None:
-            kept += 1
-            return match.group(0)
-        converted += 1
-        return value
-    return _SCRIPT.sub(swap, markup), converted, kept
-
-
 _DETAILS = re.compile(r"<(/?)details\b([^>]*)>", re.I)
 _SUMMARY = re.compile(r"<summary\b.*?</summary\s*>", re.I | re.S)
 
@@ -159,7 +141,7 @@ def parse_html(path: Path, extension: str, settings: Settings, options: dict | N
     except (ImportError, ModuleNotFoundError) as exc:
         raise ParserError("Docling이 설치되어 있지 않습니다. 선택 의존성을 설치한 뒤 다시 시도해 주세요.", code="parser_unavailable") from exc
     markup, evidence = read_markup(path, extension)
-    markup, converted, kept = convert_scripts(markup)
+    markup, shown = open_markup(markup)
     folded = 0
     if (options or {}).get("html_details") == "drop":
         markup, folded = drop_closed_details(markup)
@@ -195,8 +177,8 @@ def parse_html(path: Path, extension: str, settings: Settings, options: dict | N
         warnings.append(notice("merged", MERGED_WARNING.format(count=merged)))
     if folded:
         warnings.append(notice("other", f"닫힌 상세 영역(<details>) {folded}곳의 본문은 파싱 설정(접힌 상세 영역: 빼기)에 따라 넣지 않았습니다(요약 줄만)."))
-    if kept:
-        warnings.append(notice("sub-bad", f"유니코드로 바꿀 수 없는 위·아래첨자 {kept}건은 앞 글자에 붙어 나왔습니다(예: 각주 a → 문장a)."))
+    if shown.scripts_kept:
+        warnings.append(notice("sub-bad", f"유니코드로 바꿀 수 없는 위·아래첨자 {shown.scripts_kept}건은 앞 글자에 붙어 나왔습니다(예: 각주 a → 문장a)."))
     if evidence.get("encoding_basis") == "guess":
         warnings.append(notice("enc-guess", GUESS_WARNING.format(codec=evidence["encoding"].upper())))
     if evidence.get("declared_encoding"):
@@ -206,5 +188,5 @@ def parse_html(path: Path, extension: str, settings: Settings, options: dict | N
     except importlib.metadata.PackageNotFoundError:
         version = "unknown"
     evidence = {"kind": "mht" if extension in MHT_FORMATS else "html", **evidence, "images": images, "merged_cells": merged,
-                "scripts_converted": converted, "scripts_kept": kept}
+                "scripts_converted": shown.scripts, "scripts_kept": shown.scripts_kept, "symbols_converted": shown.symbols, "controls": shown.controls}
     return ParsedDocument(markdown, "docling", version, warnings=warnings, evidence=evidence)

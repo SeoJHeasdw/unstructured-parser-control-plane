@@ -10,7 +10,8 @@ import html
 import re
 import zipfile
 
-from app.format_readers.ooxml import anchor_cell, q, read_part, read_rels, rich_text
+from app.format_readers.drawing_text import DIAGRAM_JOIN, body_lines, diagram_id, diagram_texts
+from app.format_readers.ooxml import anchor_cell, q, read_part, read_rels
 from app.xlsx_layout import SheetLayout, read_layouts
 
 MARKS = {("checkbox", "checked"): "☑", ("checkbox", "unchecked"): "☐", ("checkbox", "mixed"): "▣",
@@ -156,6 +157,12 @@ PICTURE_MARK = "[그림 {cell}]"
 PICTURE_MARKS = re.compile(r"\[그림 [A-Z]{1,3}\d+\]")
 
 
+def cell_picture_marks(layouts: dict[str, SheetLayout]) -> dict[str, dict[tuple[int, int], str]]:
+    """{시트: {(행, 열): '[그림 B2]'}}: 칸 안 그림이 든 칸의 자리 표시."""
+    return {title: {(row, column): PICTURE_MARK.format(cell=f"{column_letters(column)}{row}") for row, column in layout.pictures}
+            for title, layout in layouts.items() if layout.pictures}
+
+
 def read_text_boxes(path, layouts: dict[str, SheetLayout] | None = None, pictures: bool = False) -> dict[str, dict[tuple[int, int], str]]:
     """{시트: {(행, 열): 글}}: 셀 위에 떠 있는 도형·글상자(DrawingML)의 글을 도형 왼쪽 위가 놓인 칸(병합이면 범위 첫 칸)에 모은다.
     한 칸(병합 범위)에 놓인 것은 위→아래, 왼쪽→오른쪽 순서다. pictures면 그림 자리에 '[그림 A1]'(그림이 놓인 칸)을 같은 순서로 넣는다.
@@ -179,13 +186,13 @@ def read_text_boxes(path, layouts: dict[str, SheetLayout] | None = None, picture
             for target in read_rels(archive, part).values():
                 if not re.fullmatch(r"xl/drawings/[^/]+\.xml", target) or target not in names:
                     continue
-                root = read_part(archive, target)
+                root, diagram = read_part(archive, target), diagram_texts(archive, target)
                 for order, anchor in enumerate(root if root is not None else []):
                     start = anchor_cell(anchor, "from")
                     if not start:
                         continue
                     mark = PICTURE_MARK.format(cell=f"{column_letters(start[0] + 1)}{start[1] + 1}") if pictures else None
-                    texts = [text for text in _shape_texts(anchor, mark) if text]
+                    texts = [text for text in _shape_texts(anchor, diagram, mark) if text]
                     if not texts:
                         continue
                     if layouts is None:
@@ -196,22 +203,24 @@ def read_text_boxes(path, layouts: dict[str, SheetLayout] | None = None, picture
             for title, cells in found.items()}
 
 
-def _shape_texts(element, picture: str | None = None):
+def _shape_texts(element, diagram, picture: str | None = None):
     for child in element:
         tag = child.tag.rsplit("}", 1)[-1]
         if tag == "sp":
             body = child.find(q("xdr", "txBody"))
-            lines = [rich_text(paragraph, "a")[0] for paragraph in (body.findall(q("a", "p")) if body is not None else [])]
+            lines = body_lines(body)
             yield " ".join(" ".join(line.split()) for line in lines if line.strip())
         elif tag == "pic" and picture and child.find(f".//{q('a', 'blip')}") is not None:
             yield picture
         elif tag == "grpSp":
-            yield from _shape_texts(child, picture)
+            yield from _shape_texts(child, diagram, picture)
+        elif tag == "graphicFrame" and (rid := diagram_id(child)):
+            yield DIAGRAM_JOIN.join(text for _, text in diagram(rid))
         elif tag == "AlternateContent":
             # 첫 선택지(Choice)만 읽는다. Fallback은 같은 도형의 대체 표현이다.
             choice = next(iter(child), None)
             if choice is not None:
-                yield from _shape_texts(choice, picture)
+                yield from _shape_texts(choice, diagram, picture)
 
 
 def column_letters(column: int) -> str:

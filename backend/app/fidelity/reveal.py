@@ -11,23 +11,16 @@ import re
 import shutil
 import zipfile
 
+from app.fidelity.prepare import flow_text
+from app.format_readers.word_flow import RunStyles
 from app.notices import notice
 
 
 _SHEET_STATE = re.compile(r'(<(?:\w+:)?sheet\b[^>]*?)\s+state\s*=\s*"(?:hidden|veryHidden)"')
 _SLIDE_SHOW = re.compile(r'(<p:sld\b[^>]*?)\s+show\s*=\s*"(?:0|false)"')
+_SHAPE_HIDDEN = re.compile(r'(<p:cNvPr\b[^>]*?)\s+hidden\s*=\s*"(?:1|true)"')
 _VANISH = re.compile(r"<w:vanish\b(?:(?!/>)[^>])*/>")
-_INSERTED = re.compile(r"<w:(ins|moveTo)\b(?:[^>]*[^/])?>.*?</w:\1>", re.S)
-_DELETED = re.compile(r"<w:(del|moveFrom)\b(?:[^>]*[^/])?>(.*?)</w:\1>", re.S)
-_DELETED_TEXT = re.compile(r"<(/?)w:del(Text|InstrText)\b")
 _WORD_PART = re.compile(r"word/[^/]+\.xml")
-
-
-def _original(text: str) -> tuple[str, int]:
-    """변경 전 글: 삽입(이동해 온 곳 포함)은 지우고 삭제(이동해 간 옛 자리 포함)는 보통 글로 되살린다."""
-    text, inserted = _INSERTED.subn("", text)
-    text, deleted = _DELETED.subn(lambda m: _DELETED_TEXT.sub(lambda t: f"<{t.group(1)}w:{'t' if t.group(2) == 'Text' else 'instrText'}", m.group(2)), text)
-    return text, inserted + deleted
 
 
 def reveal_copy(source: Path, target: Path, extension: str, options: dict) -> list[str]:
@@ -37,14 +30,15 @@ def reveal_copy(source: Path, target: Path, extension: str, options: dict) -> li
     slides = extension == "PPTX" and options.get("pptx_hidden_slides") == "include"
     hidden_text = extension in ("DOCX", "DOCM") and options.get("docx_hidden_text") == "include"
     original = extension in ("DOCX", "DOCM") and options.get("docx_changes") == "original"
-    if not (sheets or slides or hidden_text or original):
+    shapes = extension == "PPTX" and options.get("pptx_covered") == "include"
+    if not (sheets or slides or shapes or hidden_text or original):
         return []
-    counts = {"sheets": 0, "slides": 0, "hidden": 0, "changes": 0}
+    counts = {"sheets": 0, "slides": 0, "shapes": 0, "hidden": 0, "changes": 0}
     changed: dict[str, bytes] = {}
     with zipfile.ZipFile(source) as archive:
         for info in archive.infolist():
             name = info.filename
-            wanted = ((sheets and name == "xl/workbook.xml") or (slides and re.fullmatch(r"ppt/slides/slide\d+\.xml", name))
+            wanted = ((sheets and name == "xl/workbook.xml") or ((slides or shapes) and re.fullmatch(r"ppt/slides/slide\d+\.xml", name))
                       or ((hidden_text or original) and _WORD_PART.fullmatch(name)))
             if not wanted or info.flag_bits & 1:
                 continue
@@ -59,12 +53,15 @@ def reveal_copy(source: Path, target: Path, extension: str, options: dict) -> li
             if slides:
                 text, n = _SLIDE_SHOW.subn(r"\1", text)
                 counts["slides"] += n
+            if shapes:
+                text, n = _SHAPE_HIDDEN.subn(r"\1", text)
+                counts["shapes"] += n
             if hidden_text:
                 text, n = _VANISH.subn("", text)
                 counts["hidden"] += n
             if original:
-                text, n = _original(text)
-                counts["changes"] += n
+                text, flow = flow_text(text, RunStyles(), tracked="original")
+                counts["changes"] += flow.changes
             if text != before:
                 changed[name] = text.encode("utf-8")
         if not changed:
@@ -81,6 +78,8 @@ def reveal_copy(source: Path, target: Path, extension: str, options: dict) -> li
         notes.append(notice("other", f"숨긴 시트 {counts['sheets']}개를 파싱 설정(숨긴 시트: 넣기)에 따라 결과에 넣었습니다."))
     if counts["slides"]:
         notes.append(notice("other", f"숨긴 슬라이드 {counts['slides']}장을 파싱 설정(숨긴 슬라이드: 넣기)에 따라 결과에 넣었습니다(발표 화면에는 나오지 않음)."))
+    if counts["shapes"]:
+        notes.append(notice("other", f"숨긴 도형 {counts['shapes']}개의 글을 파싱 설정(가린 글자·숨긴 도형: 넣기)에 따라 결과에 넣었습니다(발표 화면에는 나오지 않음)."))
     if counts["hidden"]:
         notes.append(notice("other", f"Word 숨김 서식 글자 {counts['hidden']}곳을 파싱 설정(숨김 글자: 넣기)에 따라 결과에 넣었습니다(인쇄본에는 없음)."))
     if counts["changes"]:

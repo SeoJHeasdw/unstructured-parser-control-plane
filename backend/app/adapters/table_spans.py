@@ -106,8 +106,10 @@ def _cell_of(data, r: int, c: int):
 
 
 def replace_cell_texts(document, texts: dict[str, dict[tuple[int, int], str]]) -> int:
-    """{시트: {(행, 열): 글자}}로 그 칸 글자를 바꾼다(칸 안 체크박스의 True/False → ☑/☐). 바꾼 칸 수."""
-    changed = 0
+    """{시트: {(행, 열): 글자}}로 그 칸 글자를 바꾼다(칸 안 체크박스의 True/False → ☑/☐, 칸 안 그림 → '[그림 B2]'). 바꾼 칸 수."""
+    from docling_core.types.doc.document import TableCell
+
+    changed, doomed = 0, []
     for table in getattr(document, "tables", None) or []:
         origin = _sheet_origin(document, table)
         if origin is None or not texts.get(origin[0]):
@@ -115,9 +117,17 @@ def replace_cell_texts(document, texts: dict[str, dict[tuple[int, int], str]]) -
         sheet, top, first = origin
         for (row, column), text in texts[sheet].items():
             cell = _cell_of(table.data, row - 1 - top, column - 1 - first)
-            if cell is not None and cell.text != text:
+            if cell is None or type(cell) is TableCell and cell.text == text:
+                continue
+            if type(cell) is TableCell:
                 cell.text = text
-                changed += 1
+            else:  # 그림을 담은 칸은 글자 대신 담은 항목을 내보낸다
+                plain = TableCell(**{**{name: getattr(cell, name) for name in TableCell.model_fields}, "text": text})
+                table.data.table_cells[next(i for i, item in enumerate(table.data.table_cells) if item is cell)] = plain
+                doomed.append(cell.ref.resolve(document))
+            changed += 1
+    if doomed:  # 칸에서 떼어 낸 항목이 표 밖의 그림으로 다시 나오지 않게
+        document.delete_items(node_items=doomed)
     return changed
 
 

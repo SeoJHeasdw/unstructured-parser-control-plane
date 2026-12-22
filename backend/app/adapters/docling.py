@@ -19,12 +19,13 @@ from app.adapters.docling_locations import markdown_locations, markdown_parts, s
 from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
 from app.adapters.table_spans import blank_column_spans, drop_hidden, leading_titles, place_cell_texts, replace_cell_texts
 from app.format_readers.ooxml import check_archive
-from app.xlsx_controls import PICTURE_MARKS, cell_checkboxes, column_letters, control_texts, read_controls, read_text_boxes
+from app.xlsx_controls import PICTURE_MARKS, cell_checkboxes, cell_picture_marks, column_letters, control_texts, read_controls, read_text_boxes
 from app.xlsx_layout import DEFAULT_HIDDEN_POLICY, HIDDEN_POLICIES, concealed_sheets, describe_ranges, read_layouts
 from app.adapters.docx_comments import comment_lines, docx_comments
+from app.adapters.office_comments import comment_block, sheet_comments, slide_comments, visible_comments
 from app.adapters.pptx_notes import note_lines, pptx_notes
 from app.pdf_layers import _overlap, covered_runs, removed_warning
-from app.pptx_layers import covered_by_slide, slide_parts
+from app.pptx_layers import covered_by_slide, hidden_by_slide, slide_parts
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,9 @@ CONTROLS_UNREAD = "읽지 못한 체크박스·옵션 단추 {count}개(ActiveX 
 BOXES_NOTE = "셀 위 글상자·도형 {count}개의 글을 도형 왼쪽 위가 놓인 칸에 넣었습니다(표 밖이면 시트 끝에 칸 주소와 함께). 파서 결과에는 없던 글자입니다."
 PICTURES_NOTE = ("셀 위 그림 {count}개는 그림이 놓인 칸(병합이면 범위 첫 칸)에 '[그림 칸 주소]'로 표시했습니다(같은 칸의 글상자와 위→아래, 왼쪽→오른쪽 순서). "
                  "그림 OCR을 적용하면 그 자리에 '[그림 OCR] 읽은 글'을 넣습니다.")
+CELL_PICTURES_NOTE = ("칸 안에 넣은 그림 {count}개({cells})를 그 칸에 '[그림 칸 주소]'로 표시했습니다. 글자가 아니라 그림이라 OCR 대상이며, OCR을 적용하면 그 자리에 "
+                      "'[그림 OCR] 읽은 글'을 넣습니다. 이 기능이 없는 Excel(2021 이하)에서 열면 칸에 #UNKNOWN!으로 보입니다.")
+CELL_PICTURES_UNSTORED = "IMAGE 함수 그림 {count}개({cells})는 파일에 웹 주소만 있고 그림이 저장되지 않아 읽지 못했습니다. 그림 속 글자는 원본에서 확인하세요."
 CELL_CHECKS_NOTE = "칸 안 체크박스 {count}개의 TRUE/FALSE 값을 ☑ · ☐로 적었습니다."
 OFFICE = {"DOCX", "DOCM", "PPTX", *WORKBOOKS}
 LOCATED = {"PDF", "PPTX", *WORKBOOKS}  # 원문 위치를 남기는 형식: PDF 쪽, PPTX 슬라이드, 워크시트 행
@@ -315,10 +319,11 @@ class DoclingAdapter:
         self._pdf_models = model_key
         return self._pdf_converter
 
-    def _structure(self, path: Path, extension: str, document, markdown: str, locations: list, parts, loose=None, notes_policy: str = "include",
-                   comments_policy: str = "include"):
-        """파서 결과에 빠진 구조를 보탠다: 시트 제목, 발표자 메모(파싱 설정 pptx_notes), Word 메모(docx_comments), 목록 바로 뒤 표 앞의
-        빈 줄. 기존 줄은 바꾸지 않는다."""
+    def _structure(self, path: Path, extension: str, document, markdown: str, locations: list, parts, loose=None, remarks=None,
+                   options: dict | None = None):
+        """파서 결과에 빠진 구조를 보탠다: 시트 제목, 셀 메모(remarks), 발표자 메모(파싱 설정 pptx_notes), 슬라이드 댓글(pptx_comments),
+        Word 메모(docx_comments), 목록 바로 뒤 표 앞의 빈 줄. 기존 줄은 바꾸지 않는다."""
+        notes_policy, comments_policy = ((options or {}).get(key) or "include" for key in ("pptx_notes", "docx_comments"))
         inserts, notes = [], []
         if extension in WORKBOOKS and parts:
             seen = set()
@@ -336,6 +341,16 @@ class DoclingAdapter:
             for (row, column), (label, text) in sorted(cells.items()):
                 line = text if not PICTURE_MARKS.sub("", text).strip() else f"{label} {column_letters(column)}{row}: {text}"
                 inserts.append((at, [line], {"sheet": sheet, "row": row, "column": column, "columns": 1}))
+        for sheet, cells in (remarks or {}).items():
+            ends = [end for _, end, _, items in parts or [] if any(sheet_of(document, item) == sheet for item in items)]
+            at = max(ends) + 1 if ends else line_count + 1
+            if not ends and sheet not in (loose or {}):
+                inserts.append((at, [*([""] if markdown else []), f"## 시트: {sheet}"], None))
+            for (row, column), texts in cells.items():
+                for author, text in texts:
+                    inserts.append((at, [""], None))
+                    inserts += [(at, [line], {"sheet": sheet, "row": row, "column": column, "columns": 1})
+                                for line in comment_block(f"셀 메모 {column_letters(column)}{row}", author, text)]
         if extension == "PPTX":
             try:
                 slides = pptx_notes(path)
@@ -351,19 +366,33 @@ class DoclingAdapter:
             if slides and notes_policy == "exclude":
                 notes.append(notice("notes-dropped", f"발표자 메모 {len(slides)}개는 파싱 설정(발표자 메모: 빼기)에 따라 넣지 않았습니다."))
                 slides = {}
-            line_count = markdown.count("\n") + 1
-            for number, text in sorted(slides.items()):
-                pages = [(start, end, {prov.page_no for item in items for prov in item.prov}) for start, end, _, items in parts or []]
+            pages = [(start, end, {prov.page_no for item in items for prov in item.prov}) for start, end, _, items in parts or []]
+
+            def place(number: int, block: list[str]) -> None:
+                """그 슬라이드 내용 끝에. 내용이 없는 슬라이드면 다음 슬라이드 앞, 그것도 없으면 문서 끝."""
                 own = [end for _, end, seen_pages in pages if seen_pages == {number}]
                 later = [start for start, _, seen_pages in pages if seen_pages and min(seen_pages) > number]
-                if own:
-                    inserts.append((max(own) + 1, ["", *note_lines(number, text)], {"page": number}))
-                elif later:
-                    inserts.append((min(later), [*note_lines(number, text), ""], {"page": number}))
-                else:
-                    inserts.append((line_count + 1, ["", *note_lines(number, text)], {"page": number}))
+                at = max(own) + 1 if own else min(later) if later else markdown.count("\n") + 2
+                inserts.append((at, [*block, ""] if later and not own else ["", *block], {"page": number}))
+
+            for number, text in sorted(slides.items()):
+                place(number, note_lines(number, text))
             if slides:
                 notes.append(notice("notes-added", f"발표자 메모 {len(slides)}개를 슬라이드 내용 끝에 '> 발표자 메모(슬라이드 N)'으로 붙였습니다(파서 결과에는 없던 글자)."))
+            try:
+                remarked = {number: items for number, items in slide_comments(path).items() if number not in hidden}
+            except Exception as exc:
+                logger.warning("Slide comments could not be read (%s)", type(exc).__name__)
+                remarked = {}
+                notes.append(notice("other", "슬라이드 댓글을 읽지 못했습니다. 댓글은 원본에서 확인해 주세요."))
+            total = sum(len(items) for items in remarked.values())
+            if total and (options or {}).get("pptx_comments") == "exclude":
+                notes.append(notice("other", f"슬라이드 댓글 {total}개는 파싱 설정(슬라이드 댓글: 빼기)에 따라 넣지 않았습니다."))
+            elif total:
+                for number, items in sorted(remarked.items()):
+                    for author, text in items:
+                        place(number, comment_block(f"댓글(슬라이드 {number})", author, text))
+                notes.append(notice("other", f"슬라이드 댓글 {total}개를 슬라이드 내용 끝에 '> 댓글(슬라이드 N, 작성자)'로 붙였습니다(붙은 자리는 원본에서 확인)."))
         if extension in ("DOCX", "DOCM"):
             try:
                 comments = docx_comments(path)
@@ -402,6 +431,15 @@ class DoclingAdapter:
         blank_column_spans(document)
         if checks and replace_cell_texts(document, checks):
             notes.append(notice("other", CELL_CHECKS_NOTE.format(count=sum(len(cells) for cells in checks.values()))))
+        excluded = {sheet: layout.excluded(policy, screened) for sheet, layout in layouts.items() if any(layout.excluded(policy, screened))}
+        marks = {sheet: {cell: mark for cell, mark in cells.items() if cell[0] not in excluded.get(sheet, ((), ()))[0] and cell[1] not in excluded.get(sheet, ((), ()))[1]}
+                 for sheet, cells in cell_picture_marks(layouts).items() if sheet not in concealed}
+        replace_cell_texts(document, marks)
+        for stored, code, note in ((True, "cell-pic", CELL_PICTURES_NOTE), (False, "cell-pic-url", CELL_PICTURES_UNSTORED)):
+            held = [f"{sheet}!{column_letters(column)}{row}" for sheet, cells in marks.items() for row, column in sorted(cells)
+                    if bool(layouts[sheet].pictures[(row, column)]) == stored]
+            if held:
+                notes.append(notice(code, note.format(count=len(held), cells=", ".join(held[:8]) + (" 외" if len(held) > 8 else ""))))
         loose: dict[str, dict[tuple[int, int], tuple[str, str]]] = {}
         for label, texts in (("체크박스", {sheet: control_texts(items) for sheet, items in controls.items()}), ("글상자", boxes)):
             if not texts:
@@ -420,7 +458,6 @@ class DoclingAdapter:
             notes.append(notice("other", BOXES_NOTE.format(count=texts)))
         if pictures:
             notes.append(notice("other", PICTURES_NOTE.format(count=pictures)))
-        excluded = {sheet: layout.excluded(policy, screened) for sheet, layout in layouts.items() if any(layout.excluded(policy, screened))}
         maps, dropped = {}, 0
         if excluded:
             loose = {sheet: {cell: value for cell, value in cells.items()
@@ -452,6 +489,20 @@ class DoclingAdapter:
             notes.append(notice("other", f"필터·그룹 접기로 가려진 행·열 {sum(folded.values())}개는 저장할 때의 화면 상태라 데이터로 보고 결과에 넣었습니다."))
         evidence = {"kind": "xlsx", "hidden": policy, "hidden_sheets": hidden_summary, "hidden_dropped_cells": dropped}
         return loose, maps, notes, evidence
+
+    def _cell_comments(self, path: Path, policy: str, screened: str, wanted: str) -> tuple[dict, list[str]]:
+        """결과에 넣을 셀 메모 {시트: {(행, 열): [(작성자, 글)]}}. 결과에서 뺀 시트·행·열의 메모는 넣지 않는다."""
+        try:
+            found = visible_comments(sheet_comments(path), read_layouts(path), policy, screened, concealed_sheets(path))
+        except Exception as exc:
+            logger.warning("Cell comments could not be read (%s)", type(exc).__name__)
+            return {}, [notice("other", "셀 메모를 읽지 못했습니다. 메모는 원본에서 확인해 주세요.")]
+        total = sum(len(items) for cells in found.values() for items in cells.values())
+        if not total:
+            return {}, []
+        if wanted == "exclude":
+            return {}, [notice("other", f"셀 메모 {total}개는 파싱 설정(셀 메모·댓글: 빼기)에 따라 넣지 않았습니다.")]
+        return found, [notice("other", f"셀 메모 {total}개를 시트 내용 끝에 '> 셀 메모 D3(작성자)'처럼 칸 주소와 함께 붙였습니다.")]
 
     def parse(self, path: Path, extension: str, options: dict | None = None) -> ParsedDocument:
         """options: xlsx_hidden(exclude·include) — 통합문서의 숨긴 행·열 정책."""
@@ -494,9 +545,12 @@ class DoclingAdapter:
         warnings = []
         try:
             result = self._convert(converter, _word_source(path) if extension in ("DOCX", "DOCM") else path, extension)
-            loose, maps, evidence = {}, None, None
+            loose, maps, evidence, remarks = {}, None, None, {}
             if extension in WORKBOOKS:
-                loose, maps, notes, evidence = self._workbook(path, result.document, policy, (options or {}).get("xlsx_screened") or "include")
+                screened = (options or {}).get("xlsx_screened") or "include"
+                loose, maps, notes, evidence = self._workbook(path, result.document, policy, screened)
+                remarks, said = self._cell_comments(path, policy, screened, (options or {}).get("xlsx_comments") or "include")
+                notes += said
                 warnings.extend(notes)
             else:
                 blank_column_spans(result.document)
@@ -507,6 +561,10 @@ class DoclingAdapter:
                         f"슬라이드 {number} '{text[:60]}'" for number, text in removed[:5]) + (" 외" if len(removed) > 5 else "")
                         + ". 예전 값·초안일 수 있으니 원본에서 확인하세요."))
                     evidence = {"kind": "pptx", "covered": [{"slide": number, "text": text} for number, text in removed]}
+                unseen = [(number, text) for number, texts in hidden_by_slide(path).items() for text in texts]
+                if unseen:
+                    warnings.append(notice("other", "선택 창에서 숨긴 도형의 글자를 결과에서 뺐습니다: " + "; ".join(
+                        f"슬라이드 {number} '{text[:60]}'" for number, text in unseen[:5]) + (" 외" if len(unseen) > 5 else "") + "."))
             if extension == "PDF" and (options or {}).get("pdf_covered") != "include":
                 dropped = _drop_pdf_covered(result.document, covered_runs(path))
                 warnings += [removed_warning(number, {"covered": "; ".join(texts)}) for number, texts in sorted(dropped.items())]
@@ -525,10 +583,8 @@ class DoclingAdapter:
                     locations = markdown_locations(result.document, markdown, extension, parts, maps)
                 except Exception as exc:
                     logger.warning("Source locations could not be exported (%s)", type(exc).__name__)
-            if markdown or loose:
-                markdown, locations, notes = self._structure(path, extension, result.document, markdown, locations, parts, loose,
-                                                             (options or {}).get("pptx_notes") or "include",
-                                                             (options or {}).get("docx_comments") or "include")
+            if markdown or loose or remarks:
+                markdown, locations, notes = self._structure(path, extension, result.document, markdown, locations, parts, loose, remarks, options)
                 warnings.extend(notes)
             if extension == "PDF":
                 empty = sorted(set(range(1, count + 1)) - _pages_with_content(result.document))

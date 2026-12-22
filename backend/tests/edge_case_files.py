@@ -61,7 +61,7 @@ def _types(overrides: dict) -> str:
             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             '<Default Extension="xml" ContentType="application/xml"/>'
-            '<Default Extension="png" ContentType="image/png"/>'
+            '<Default Extension="png" ContentType="image/png"/><Default Extension="wmf" ContentType="image/x-wmf"/>'
             '<Default Extension="svg" ContentType="image/svg+xml"/>' + items + '</Types>')
 
 
@@ -476,11 +476,12 @@ def with_form_controls(workbook: bytes, controls: list[tuple], *, activex: int =
 RICH = "http://schemas.microsoft.com/office/spreadsheetml/2017/richdata"
 
 
-def with_cell_pictures(workbook: bytes, cells: list[tuple[str, str, str]]) -> bytes:
+def with_cell_pictures(workbook: bytes, cells: list[tuple[str, str, str]], function: bool = False, stored: bool = True) -> bytes:
     """칸 값을 서식 있는 값(rich value)으로 바꾼다. cells: (시트 부분, 칸 주소, 'image' | 'entity').
 
     'image'는 칸 안 그림(구조 _localImage, 그림 부분 xl/media/cellN.png), 'entity'는 그림이 아닌 서식 있는 값(연결된 데이터 형식 흉내).
-    두 경우 모두 칸에는 Excel처럼 t="e"와 #VALUE!, vm 번호만 남는다. 칸이 든 행은 미리 있어야 한다."""
+    function이면 그림을 '셀에 배치'가 아니라 IMAGE 함수의 구조(_webimage)로 둔다. stored가 아니면 웹 주소만 남긴다.
+    모든 경우에 칸에는 Excel처럼 t="e"와 #VALUE!, vm 번호만 남는다. 칸이 든 행은 미리 있어야 한다."""
     import re
     source = zipfile.ZipFile(io.BytesIO(workbook))
     files = {name: source.read(name) for name in source.namelist()}
@@ -522,13 +523,29 @@ def with_cell_pictures(workbook: bytes, cells: list[tuple[str, str, str]]) -> by
         f'xmlns="http://schemas.microsoft.com/office/spreadsheetml/2022/richvaluerel" xmlns:r="{R}">'
         + "".join(f'<rel r:id="rIdP{i}"/>' for i in range(len(links))) + "</richValueRels>").encode()
     files["xl/richData/_rels/richValueRel.xml.rels"] = _rels([(f"rIdP{i}", IMAGE_REL, target) for i, target in enumerate(links)]).encode()
+    if function:
+        structure = files["xl/richData/rdrichvaluestructure.xml"]
+        files["xl/richData/rdrichvaluestructure.xml"] = structure.replace(b"_localImage", b"_webimage").replace(
+            b"_rvRel:LocalImageIdentifier", b"WebImageIdentifier")
+        files["xl/richData/rdRichValueWebImage.xml"] = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><webImagesSrd '
+            f'xmlns="http://schemas.microsoft.com/office/spreadsheetml/2020/richdatawebimage" xmlns:r="{R}">'
+            + "".join(f'<webImageSrd><address r:id="rIdA{i}"/>' + (f'<blip r:id="rIdP{i}"/>' if stored else "") + "</webImageSrd>"
+                      for i in range(len(links))) + "</webImagesSrd>").encode()
+        files["xl/richData/_rels/rdRichValueWebImage.xml.rels"] = files.pop("xl/richData/_rels/richValueRel.xml.rels").replace(
+            b"</Relationships>", "".join(f'<Relationship Id="rIdA{i}" Type="{R}/hyperlink" Target="https://example.invalid/{i}.png" TargetMode="External"/>'
+                                         for i in range(len(links))).encode() + b"</Relationships>")
+        del files["xl/richData/richValueRel.xml"]
+    holder = ("http://schemas.microsoft.com/office/2020/07/relationships/rdRichValueWebImage", "richData/rdRichValueWebImage.xml",
+              "rdrichvaluewebimage") if function else (
+        "http://schemas.microsoft.com/office/2022/10/relationships/richValueRel", "richData/richValueRel.xml", "richvaluerel")
     rels = files["xl/_rels/workbook.xml.rels"].decode()
     files["xl/_rels/workbook.xml.rels"] = rels.replace("</Relationships>", (
         f'<Relationship Id="rIdM" Type="{R}/sheetMetadata" Target="metadata.xml"/>'
         '<Relationship Id="rIdRV" Type="http://schemas.microsoft.com/office/2017/06/relationships/rdRichValue" Target="richData/rdrichvalue.xml"/>'
         '<Relationship Id="rIdRS" Type="http://schemas.microsoft.com/office/2017/06/relationships/rdRichValueStructure" '
         'Target="richData/rdrichvaluestructure.xml"/>'
-        '<Relationship Id="rIdRR" Type="http://schemas.microsoft.com/office/2022/10/relationships/richValueRel" Target="richData/richValueRel.xml"/>'
+        f'<Relationship Id="rIdRR" Type="{holder[0]}" Target="{holder[1]}"/>'
         "</Relationships>")).encode()
     types = files["[Content_Types].xml"].decode()
     if 'Extension="png"' not in types:
@@ -537,6 +554,6 @@ def with_cell_pictures(workbook: bytes, cells: list[tuple[str, str, str]]) -> by
         '<Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/>'
         '<Override PartName="/xl/richData/rdrichvalue.xml" ContentType="application/vnd.ms-excel.rdrichvalue+xml"/>'
         '<Override PartName="/xl/richData/rdrichvaluestructure.xml" ContentType="application/vnd.ms-excel.rdrichvaluestructure+xml"/>'
-        '<Override PartName="/xl/richData/richValueRel.xml" ContentType="application/vnd.ms-excel.richvaluerel+xml"/>'
+        f'<Override PartName="/xl/{holder[1]}" ContentType="application/vnd.ms-excel.{holder[2]}+xml"/>'
         "</Types>")).encode()
     return _package(files)

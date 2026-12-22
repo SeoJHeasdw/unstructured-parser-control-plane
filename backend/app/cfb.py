@@ -122,7 +122,8 @@ class CompoundFile:
         for entry in self.entries[1:]:
             if entry.path == path:
                 return entry
-        return None
+        folded = path.upper()  # 이름은 대소문자를 가리지 않는다(다른 프로그램이 다시 쓴 파일)
+        return next((entry for entry in self.entries[1:] if entry.path.upper() == folded), None)
 
     def children(self, storage: str) -> list[Entry]:
         prefix = storage + "/" if storage else ""

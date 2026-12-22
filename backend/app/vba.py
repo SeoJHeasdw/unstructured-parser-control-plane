@@ -8,7 +8,7 @@ import re
 import struct
 import zipfile
 
-from app.cfb import CfbError, CompoundFile
+from app.cfb import SIGNATURE, CfbError, CompoundFile
 from app.notices import notice
 
 MAX_PROJECT = 32 * 1024 * 1024   # vbaProject.bin 크기 상한
@@ -135,12 +135,14 @@ def _codec(codepage: int) -> str:
     return "latin-1"
 
 
-def read_project(data: bytes) -> Project:
-    if len(data) > MAX_PROJECT:
+def read_project(data: bytes, storage: str = "") -> Project:
+    """storage: 구형 Office 파일 안에서 VBA 프로젝트가 든 저장소 이름(새 형식의 vbaProject.bin이면 빈 글)."""
+    if len(data) > MAX_PROJECT and not storage:
         raise VbaError("VBA 프로젝트가 크기 상한을 넘었습니다.")
+    base = f"{storage}/VBA/".upper().lstrip("/")
     try:
         cf = CompoundFile(data)
-        directory = next((entry for entry in cf.items() if entry.path.upper() == "VBA/DIR"), None)
+        directory = next((entry for entry in cf.items() if entry.path.upper() == f"{base}DIR"), None)
         if directory is None:
             raise VbaError("VBA dir 스트림이 없습니다.")
         records = list(_records(decompress(cf.read(directory, limit=MAX_PROJECT))))
@@ -176,7 +178,7 @@ def read_project(data: bytes) -> Project:
     for info in modules:
         module = Module(info["name"], info.get("stream", info["name"]), info["kind"])
         project.modules.append(module)
-        entry = next((e for e in cf.items() if e.path.upper() == f"VBA/{module.stream}".upper()), None)
+        entry = next((e for e in cf.items() if e.path.upper() == f"{base}{module.stream}".upper()), None)
         try:
             if entry is None:
                 raise VbaError("모듈 스트림이 없습니다.")
@@ -210,12 +212,22 @@ def from_package(path_or_archive) -> Project | None:
             archive.close()
 
 
-def parse_notes(path, workbook: bool = True) -> list[str]:
-    """파싱 결과에 남길 매크로 경고. workbook=False는 Word 문서(DOCM)."""
+def from_compound(path) -> Project | None:
+    """구형 Office 파일(DOC·XLS)의 VBA 프로젝트."""
+    data = path.read_bytes()
+    if not data.startswith(SIGNATURE):
+        return None
+    names = {entry.path.upper() for entry in CompoundFile(data).items()}
+    storage = next((name for name in ("Macros", "_VBA_PROJECT_CUR") if f"{name}/VBA/dir".upper() in names), None)
+    return read_project(data, storage) if storage else None
+
+
+def parse_notes(path, workbook: bool = True, legacy: bool = False) -> list[str]:
+    """파싱 결과에 남길 매크로 경고. workbook=False는 Word 문서(DOCM). legacy=True는 구형 형식(DOC·XLS)."""
     saved = "셀 값은 파일에 마지막으로 저장된 값입니다." if workbook else "본문은 파일에 마지막으로 저장된 내용입니다."
     try:
-        project = from_package(path)
-    except (VbaError, zipfile.BadZipFile, OSError, KeyError, ValueError):
+        project = from_compound(path) if legacy else from_package(path)
+    except (VbaError, CfbError, zipfile.BadZipFile, OSError, KeyError, ValueError):
         return [notice("macro", "매크로(VBA) 프로젝트가 있지만 읽지 못했습니다. 매크로는 실행하지 않았고, " + saved)]
     if project is None:
         return []

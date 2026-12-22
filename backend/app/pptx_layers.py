@@ -196,9 +196,36 @@ def _picture_opacity(el, box, picture):
     return opacity
 
 
+def not_drawn(el) -> bool:
+    """선택 창에서 숨긴 도형·묶음(cNvPr hidden)."""
+    info = next((part.find(q("p", "cNvPr")) for part in el if isinstance(part.tag, str) and part.tag.startswith(f"{q('p', 'nv')}")), None)
+    return info is not None and info.get("hidden") in ("1", "true")
+
+
+def hidden_texts(root) -> list[str]:
+    """숨긴 도형에 든 글(도형마다 한 줄)."""
+    found = []
+
+    def visit(parent, inside: bool) -> None:
+        for el in parent:
+            here = inside or not_drawn(el)
+            if el.tag in (q("p", "grpSp"), q("mc", "AlternateContent"), q("mc", "Choice")):
+                visit(el, here)
+            elif here:
+                text = " ".join(" ".join(t.text or "" for t in p.iter(q("a", "t"))) for p in el.iter(q("a", "p"))).split()
+                if text:
+                    found.append(" ".join(text))
+    tree = root.find(f"{q('p', 'cSld')}/{q('p', 'spTree')}") if root is not None else None
+    if tree is not None:
+        visit(tree, False)
+    return found
+
+
 def _walk(tree, mapper, items: list, picture=None) -> None:
     for el in tree:
         tag = el.tag
+        if not_drawn(el):  # 숨긴 도형은 그리지 않으므로 다른 글을 가리지도 않는다
+            continue
         if tag == q("mc", "AlternateContent"):
             branch = el.find(q("mc", "Choice"))
             if branch is not None:
@@ -262,6 +289,17 @@ def covered_shapes(root: ET.Element, archive: zipfile.ZipFile | None = None, par
                 covered.append({"id": item["id"], "text": item["text"], "frame": item["frame"]})
                 break
     return covered
+
+
+def hidden_by_slide(path) -> dict[int, list[str]]:
+    """{표시 번호: 숨긴 도형의 글}. 숨긴 슬라이드는 세지 않는다."""
+    found = {}
+    with zipfile.ZipFile(path) as archive:
+        for number, part, hidden in slide_parts(archive):
+            texts = hidden_texts(read_part(archive, part)) if part and not hidden else []
+            if texts:
+                found[number] = texts
+    return found
 
 
 def covered_by_slide(path) -> dict[int, list[dict]]:

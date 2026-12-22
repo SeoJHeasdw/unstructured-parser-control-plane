@@ -85,8 +85,11 @@ class CellRule:
         total = matched = row_spots = 0
         last_line = None
         mapped_targets: set[int] = set()
-        grid = {(line.row, _column_index(cell["cell"])): [value_key(t) for t in (cell["value"], *cell.get("alts", [])) if compact(t)]
-                for line in unit.lines for cell in (line.cells or []) if line.row} if unit.sheet else {}
+        grid: dict[tuple[int, int], list[str]] = {}
+        for line in unit.lines if unit.sheet else ():
+            for cell in (line.cells or []) if line.row else ():  # 셀 메모는 칸의 값과 주소가 같다: 둘 다 둔다
+                grid.setdefault((line.row, _column_index(cell["cell"])), []).extend(
+                    value_key(t) for t in (cell["value"], *cell.get("alts", [])) if compact(t))
         for line in unit.lines:
             cells = line.cells or []
             options = [[value_key(text) for text in (cell["value"], *cell.get("alts", [])) if compact(text)] for cell in cells]

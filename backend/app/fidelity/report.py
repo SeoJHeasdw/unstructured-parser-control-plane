@@ -20,11 +20,11 @@ def _examples(counter: dict[str, int], limit: int = 6) -> str:
     return ", ".join(f"{ch}×{n}" for ch, n in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[:limit])
 
 
-_PICTURE_AT = re.compile(r"!([A-Z]{1,3}\d+)(?::[A-Z]{1,3}\d+)? 도형$")
+_PICTURE_AT = re.compile(r"!([A-Z]{1,3}\d+)(?:(?::[A-Z]{1,3}\d+)? 도형| 칸 안 그림)$")
 
 
 def place_picture_text(markdown: str, locations, items: list[dict]) -> tuple[str, set[int]]:
-    """통합문서 셀 위 그림의 OCR 글을 파서가 그 칸에 남긴 '[그림 A1]' 자리에 넣는다(같은 시트 줄에서 앞의 자리부터).
+    """통합문서 셀 위 그림·칸 안 그림의 OCR 글을 파서가 그 칸에 남긴 '[그림 A1]' 자리에 넣는다(같은 시트 줄에서 앞의 자리부터).
     (바꾼 결과, 넣은 항목 번호). 자리가 없는 그림은 보충 추출로 간다."""
     from app.xlsx_controls import PICTURE_MARK
     sheets: dict[int, str] = {}

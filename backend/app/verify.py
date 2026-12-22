@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections import Counter
 
+from app.formats import MODERN
+from app.legacy_office import reading_format
 from app.qc import assign_ids, finalize, priority, reason, rule_key
 from app.source_text import SourceText, SourceUnit
 from app.verify_rules import pictures
@@ -26,8 +28,9 @@ class Verifier:
 
     def __init__(self, source: SourceText, markdown: str, locations: list[dict], parser: str | None, fmt: str,
                  evidence: dict | None = None):
-        self.source, self.fmt, self.parser = source, fmt.upper(), parser or ""
+        self.source, self.parser = source, parser or ""
         self.evidence = evidence or {}
+        self.original_fmt, self.fmt = fmt.upper(), reading_format(fmt, evidence)  # 구형 Office는 새 형식 사본의 기준으로 대조한다
         self.markdown = markdown
         self.reasons: list[dict] = []
         self.checks: list[dict] = []
@@ -143,7 +146,7 @@ class Verifier:
                    "spots": len(spots), **{name: counts.get(name, 0) for name in SEVERITY},
                    "scan_units": sum(1 for u in self.units if u["kind"] == "scan")}
         top = sorted(spots, key=lambda e: e["rank"])
-        return {"method": self.source.method, "format": self.fmt, "parser": self.parser, "rule_version": rule_key(),
+        return {"method": self.source.method, "format": self.original_fmt, "parser": self.parser, "rule_version": rule_key(),
                 "source_layer": self.source.layer, "summary": summary, "units": self.units, "spots": spots,
                 "spots_total": len(spots) + dropped, "omitted": dropped, "top": [entry["key"] for entry in top[:20]], "notes": self.notes,
                 "reasons": self.reasons, "checks": self.checks, "contract": self.contract}
@@ -182,6 +185,9 @@ class Verifier:
         if self.fmt in ("XLSX", "XLSM"):
             self.reasons.append(reason("shared_layer", "파서와 대조 기준이 같은 저장 값입니다. 빠진 시트·행·칸은 찾지만 저장 값 자체가 맞는지는 확인하지 않습니다.",
                                        blocking=False))
+        if self.original_fmt in MODERN:
+            self.reasons.append(reason("shared_layer", f"파서와 대조 기준이 같은 새 형식 사본입니다({self.original_fmt} → {self.fmt}). 사본에서 빠진 글은 찾지만, "
+                                       "구형 파일을 사본으로 옮긴 것이 맞는지는 원본과 사람이 확인해야 합니다."))
         if self.fmt == "MSG":
             self.reasons.append(reason("shared_layer", "파서와 대조 기준이 같은 MSG 속성 스트림입니다. 빠진 헤더·본문 줄·첨부는 찾지만 속성 값 자체가 맞는지는 확인하지 않습니다.",
                                        blocking=False))
@@ -213,7 +219,7 @@ class Verifier:
         excluded = sum(1 for u in units if u["state"] in ("hidden", "empty"))
         unverified = sum(1 for u in units if u["state"] in ("scan", "garbled"))
         label = "제자리 셀 값" if self.fmt in ("CSV", "XLSX", "XLSM") else "본문 글자 보존"
-        independent = not (self.fmt == "PDF" and self.parser == "pdf-text") and self.fmt not in ("XLSX", "XLSM", "MSG")
+        independent = not (self.fmt == "PDF" and self.parser == "pdf-text") and self.fmt not in ("XLSX", "XLSM", "MSG") and self.original_fmt not in MODERN
         self.checks.insert(0, {"id": "preserved", "label": label, "method": self.source.method, "source_layer": self.source.layer,
                                "derived_from": "independent" if independent else "same_layer",
                                "units": len(units), "checked": checked, "excluded": excluded, "unverified": unverified,

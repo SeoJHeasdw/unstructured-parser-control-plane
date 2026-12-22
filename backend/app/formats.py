@@ -5,6 +5,9 @@ import re
 TEXT_FORMATS = {"TXT", "CSV", "MD", "LOG"}
 IMAGE_FORMATS = {"PNG": "PNG", "JPG": "JPEG", "JPEG": "JPEG", "BMP": "BMP", "TIFF": "TIFF",
                  "TIF": "TIFF", "WEBP": "WEBP", "GIF": "GIF"}
+# 구형 Office 형식 → 같은 뜻의 사본을 만들어 읽는 형식(app/legacy_office.py)
+MODERN = {"DOC": "DOCX", "RTF": "DOCX", "XLS": "XLSX", "PPT": "PPTX"}
+
 
 def raster_format(head: bytes) -> str | None:
     if head.startswith(b"\x89PNG\r\n\x1a\n"):

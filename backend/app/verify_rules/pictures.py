@@ -1,6 +1,6 @@
 """자동 대조 규칙: 그림 속 글자.
 
-- 읽는 증거: 결과 줄(그림 자리 `<!-- image -->`, OCR 모델이 읽어 넣은 줄의 `[그림 속 글자]`·`[그림 OCR`, 결과 끝 보충 추출 줄),
+- 읽는 증거: 결과 줄(그림 자리 `<!-- image -->`, 칸 안 그림 자리 `[그림 B2]`(`SourceUnit.cell_pictures`에 있는 주소만), OCR 모델이 읽어 넣은 줄의 `[그림 속 글자]`·`[그림 OCR`, 결과 끝 보충 추출 줄),
   결과 줄이 속한 원본 단위(위치 기록), 원본 글자의 쪽별 큰 그림 수(`SourceUnit.pictures`), 메일 첨부 단위의 본문 그림 줄,
   PDF 실행 근거의 그림 OCR(`evidence.picture_ocr`).
 - 만드는 발견: `image_ocr`(중간) — OCR 모델이 읽어 넣은 결과 줄마다. `image_unread`(중간) — OCR 없이 넘어간 그림마다(앞 30곳).
@@ -9,11 +9,14 @@
 - 판정 근거로 넘기는 것: 30곳을 넘긴 그림 수(메모)."""
 from __future__ import annotations
 
+import re
+
 from app.source_text import SourceUnit
 from app.verify_rules import finding
 from app.verify_rules.normalize import CHART_KIND, IMAGE_MARK, PICTURE_LABEL, SUPPLEMENT_OCR, clip
 
 MAX_IMAGE_SPOTS = 30
+_PICTURE_ADDRESS = re.compile(r"\[그림 ([A-Z]{1,3}\d+)\]")
 
 
 def ocr_lines(view) -> list[dict]:
@@ -35,6 +38,7 @@ def unread(view, evidence: dict) -> tuple[list[dict], list[str]]:
     read_units = {view.owner(n) for n, raw in enumerate(view.raw, 1) if PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw}
     if read_units and view.fmt != "PDF":
         return [], []
+    held = {unit.key: set(unit.cell_pictures) for unit in view.source.units if unit.cell_pictures}
     places: list[tuple[SourceUnit, int | None, str]] = []
     for n, raw in enumerate(view.raw, start=1):
         if IMAGE_MARK in raw and n not in view.supplement:
@@ -44,6 +48,10 @@ def unread(view, evidence: dict) -> tuple[list[dict], list[str]]:
             if any(CHART_KIND.match(line) for line in following):
                 continue  # 차트 그림: 숫자는 차트 데이터 표로 냈고 원본 차트와 대조한다
             places.append((view.unit_of_line(n), n, "이 그림"))
+        for address in _PICTURE_ADDRESS.findall(raw) if held else ():
+            owner = view.owner(n)
+            if address in held.get(owner, ()):
+                places.append((view.unit_of_line(n), n, f"{address} 칸 안 그림"))
     picture_ocr = evidence.get("picture_ocr") or {} if evidence.get("kind") == "pdf" else {}
     marked = {unit.key for unit, _, _ in places}
     for unit in view.source.units:

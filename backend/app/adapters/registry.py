@@ -6,7 +6,7 @@ from app.adapters.base import ParsedDocument, ParserError, UnsupportedFormat
 from app.adapters.docling import DoclingAdapter
 from app.adapters.ocr import parse_image
 from app.adapters.svg import parse_svg
-from app.formats import IMAGE_FORMATS, TEXT_FORMATS
+from app.formats import IMAGE_FORMATS, MODERN, TEXT_FORMATS
 from app.adapters.text import TextAdapter
 from app.config import Settings
 from app.docling_models import missing_files
@@ -17,6 +17,7 @@ WEB_FORMATS = {"HTM", "HTML", "MHT", "MHTML"}  # HTML은 Docling HTML 처리기,
 
 PARSER_BY_EXTENSION = {
     **dict.fromkeys(sorted(DOCLING_FORMATS), "docling"),
+    **dict.fromkeys(sorted(MODERN), "docling"),  # 구형 Office: 새 형식 사본을 만들어 같은 경로로 읽는다(app/legacy_office.py)
     **dict.fromkeys(sorted(TEXT_FORMATS - {"CSV"}), "python-text"),
     "CSV": "python-csv",
     **dict.fromkeys(sorted(IMAGE_FORMATS), "ocr-model"),
@@ -56,7 +57,7 @@ class ParserRegistry:
             return parse_eml(path, self.settings, options)
         if extension == "MSG":
             from app.adapters.msg import parse_msg
-            return parse_msg(path, self.settings)
+            return parse_msg(path, self.settings, options)
         if extension in WEB_FORMATS:
             from app.adapters.html import parse_html
             return parse_html(path, extension, self.settings, options)

@@ -1,3 +1,5 @@
 -r requirements.txt
 # Optional: place already downloaded model artifacts on disk before running PDF conversion.
 docling>=2.150.0,<3
+# 구형 Excel(.xls)의 칸 값·서식을 읽는다(순수 파이썬).
+xlrd>=2.0.2,<3

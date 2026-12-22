@@ -7,10 +7,10 @@ import posixpath
 import zipfile
 import xml.etree.ElementTree as ET
 
+from app.format_readers.drawing_text import body_lines
 from app.format_readers.ooxml import main_part
 
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
-A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
 
@@ -56,9 +56,7 @@ def pptx_notes(path) -> dict[int, str]:
                 placeholder = shape.find(f"{P}nvSpPr/{P}nvPr/{P}ph")
                 if placeholder is None or placeholder.get("type") != "body":
                     continue
-                body = shape.find(f"{P}txBody")
-                paragraphs = ["".join(t.text or "" for t in p.iter(f"{A}t")) for p in (body.findall(f"{A}p") if body is not None else [])]
-                text = "\n".join(paragraphs).strip()
+                text = "\n".join(body_lines(shape.find(f"{P}txBody"))).strip()
                 if text:
                     notes[number] = text
                 break

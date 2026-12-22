@@ -17,7 +17,11 @@ from tests.raw_upload import raw
 
 APP = Path(__file__).resolve().parents[1] / "app"
 # 파서·보충 추출·원본 글자·원본 보기가 함께 쓰는 형식 판독과 그 아래 모듈
-LOW_LEVEL = ("format_readers/__init__.py", "format_readers/ooxml.py", "format_readers/signature.py", "xlsx_layout.py", "xlsx_controls.py",
+LOW_LEVEL = ("format_readers/__init__.py", "format_readers/ooxml.py", "format_readers/word_flow.py",
+             "format_readers/slide_flow.py", "format_readers/drawing_text.py", "format_readers/html_flow.py", "format_readers/docx_writer.py",
+             "format_readers/doc_binary.py", "format_readers/doc_to_docx.py", "format_readers/rtf_to_docx.py", "format_readers/office_art.py",
+             "format_readers/xls_to_xlsx.py", "format_readers/ppt_to_pptx.py", "pdf_page.py", "pdf_rulings.py",
+             "format_readers/signature.py", "xlsx_layout.py", "xlsx_controls.py",
              "xlsx_view.py", "xlsx_charts.py", "xlsx_format.py", "xlsx_numfmt.py", "pptx_layers.py", "pdf_layers.py", "pdf_forms.py", "cfb.py", "vba.py",
              "textnorm.py", "text_encoding.py", "formats.py", "format_gate.py", "structure.py", "parse_policy.py")
 UPPER = ("app.fidelity", "app.service", "app.repository", "app.routers", "app.agent", "app.verify", "app.qc", "app.source_text",

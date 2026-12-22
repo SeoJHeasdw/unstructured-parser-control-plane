@@ -6,9 +6,10 @@ from collections import Counter
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
+import re
 import zipfile
 
-from app.formats import IMAGE_FORMATS, TEXT_FORMATS, raster_format
+from app.formats import IMAGE_FORMATS, MODERN, TEXT_FORMATS, raster_format
 from app.text_encoding import text_sample
 
 from app.cfb import CfbError, CompoundFile
@@ -21,7 +22,7 @@ LABEL = {
     "zip": "일반 ZIP 압축", "cfb": "OLE 복합 문서", "pdf": "PDF", "image": "이미지", "text": "텍스트", "html": "HTML",
     "xml": "XML", "mime": "메일·웹 보관 파일(MIME, EML·MHT)", "docx": "Word(DOCX)", "xlsx": "Excel(XLSX)", "pptx": "PowerPoint(PPTX)",
     "doc": "구형 Word(DOC)", "xls": "구형 Excel(XLS)", "ppt": "구형 PowerPoint(PPT)", "hwp": "한글(HWP)",
-    "msg": "Outlook 메일(MSG)", "ole": "OLE 개체", "unknown": "알 수 없는 이진 파일",
+    "msg": "Outlook 메일(MSG)", "rtf": "서식 있는 글(RTF)", "ole": "OLE 개체", "unknown": "알 수 없는 이진 파일",
 }
 ENTROPY_SUSPECT = 7.5  # bits/byte. 압축·암호문은 8에 가깝고 일반 문서 이진은 대개 이보다 낮다.
 _SAMPLE = 64 * 1024
@@ -77,6 +78,50 @@ def _cfb_kind(data: bytes) -> tuple[str, str | None]:
     return "ole", None
 
 
+def legacy_content(path: Path, extension: str) -> tuple[str | None, str]:
+    """구형 Office 확장자 파일의 (읽을 형식 | None, 실제 내용 종류). 업무 시스템은 HTML 표나 탭 구분 글을 .xls로, RTF·새 형식 파일을 .doc로 내려 주기도 한다."""
+    with open(path, "rb") as handle:
+        head = handle.read(_SAMPLE)
+    kind = sniff(head)
+    if kind == "cfb":
+        kind, protection = _cfb_kind(path.read_bytes())
+        return (None, protection) if protection else (MODERN.get(kind.upper()), kind)
+    if extension == "XLS" and head[:2] in (b"\x09\x08", b"\x09\x04", b"\x09\x02", b"\x09\x00"):
+        return "XLSX", "xls"
+    if kind == "zip":
+        try:
+            with zipfile.ZipFile(path) as archive:
+                names = set(archive.namelist())
+                main = main_part(archive, names) if "[Content_Types].xml" in names else None
+        except (zipfile.BadZipFile, OSError, KeyError, NotImplementedError):
+            return None, "zip"
+        found = _FOLDER_KIND.get(main.split("/", 1)[0]) if main else None
+        return (found.upper(), found) if found and main.endswith(".xml") else (None, "zip")
+    if kind in ("html", "mime"):
+        return ("HTML" if kind == "html" else "MHT"), kind
+    if head.lstrip().startswith(b"{\\rtf"):
+        return "DOCX", "rtf"
+    if kind == "text" and re.match(rb"\s*<(?:table|meta|style|div|body|head)\b", head, re.I):
+        return "HTML", "html"  # 표만 내려 준 HTML 조각
+    if kind == "xml" and extension == "XLS" and b"urn:schemas-microsoft-com:office:spreadsheet" in head:
+        return "XLSX", "xml"
+    if kind == "text" and extension != "PPT":
+        return ("CSV" if extension == "XLS" else "TXT"), "text"
+    return None, kind
+
+
+def _legacy(path: Path, extension: str, head: bytes, evidence: dict) -> GateResult:
+    actual, kind = legacy_content(path, extension)
+    if actual is not None:
+        return GateResult(None, kind, evidence={**evidence, "read_as": actual})
+    if kind == "irm":
+        return GateResult("drm_protected", "encrypted-ooxml", "Microsoft 권한 관리(IRM)로 보호된 Office 문서입니다. 권한 해제본이 필요합니다.",
+                          vendor="Microsoft IRM", evidence=evidence)
+    if kind == "password":
+        return GateResult("encrypted", "encrypted-ooxml", "암호가 걸린 Office 문서입니다. 암호를 해제한 사본이 필요합니다.", evidence=evidence)
+    return _opaque(extension, head, evidence) if kind == "unknown" else _mismatch(extension, kind, evidence)
+
+
 def _mismatch(extension: str, detected: str, evidence: dict) -> GateResult:
     return GateResult("format_mismatch", detected,
                       f"확장자는 {extension}이지만 실제 내용은 {LABEL.get(detected, detected)}입니다. "
@@ -108,6 +153,8 @@ def check(path: Path, extension: str, signatures: tuple[DrmSignature, ...] = ())
     if extension in TEXT_FORMATS and text_sample(head, final=len(head) < _SAMPLE) is not None:
         return GateResult(None, "text", evidence=evidence)
     detected = sniff(head)
+    if extension in MODERN:
+        return _legacy(path, extension, head, evidence)
     if extension in OOXML_KIND:
         if detected == "zip":
             try:

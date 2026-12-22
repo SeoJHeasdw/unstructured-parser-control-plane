@@ -17,7 +17,7 @@ import type { ResultPane, ReviewLocation } from './ResultReview';
 
 // DOCX·PPTX 원본 그리기는 큰 라이브러리(docx-preview·JSZip)를 쓰므로 필요할 때만 불러온다.
 const OfficeSource = lazy(() => import('./OfficeSource'));
-const OFFICE: Readonly<Record<string, 'docx' | 'pptx'>> = Object.freeze({ DOCX: 'docx', DOCM: 'docx', PPTX: 'pptx' });
+const OFFICE: Readonly<Record<string, 'docx' | 'pptx'>> = Object.freeze({ DOCX: 'docx', DOCM: 'docx', DOC: 'docx', RTF: 'docx', PPTX: 'pptx', PPT: 'pptx' });
 
 type Request<T> = (signal: AbortSignal) => Promise<T>;
 function useLoad<T>(request: Request<T>, enabled: boolean, revision = 0) {
@@ -116,7 +116,7 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
   return <ReviewDesk key={left + '/' + right} mode={mode} onMode={onMode} canCompare={runs.length > 1}
     heading={heading} fill={!!heading} initialLine={focus?.line && (!focus.run || focus.run === sourceId) ? focus.line : undefined}
     checks={(show, tools) => <ReviewChecks doc={doc} runId={sourceId} runs={runs} onRun={run => { setSourceRun(run); setLocation(undefined); }}
-      focus={focus} show={show} pageUnit={doc.format === 'PPTX' ? 'slide' : 'page'} tools={tools} />}
+      focus={focus} show={show} pageUnit={['PPTX', 'PPT'].includes(doc.format) ? 'slide' : 'page'} tools={tools} />}
     findSource={findSource}
     baseline={runPane(baseline?.data, doc)} candidate={runPane(candidate?.data, doc)}
     pairStatus={pairError ? errorPanel(pairError) : !baseline?.data || !candidate?.data ? pending : undefined}
@@ -140,7 +140,7 @@ function runPane(run: StoredParseRun | undefined, doc: LiveDoc): ResultPane | un
   const ocr = run.ocr_enabled === null ? (doc.format === 'PDF' ? 'OCR 설정 미기록' : '') :
     run.ocr_enabled ? (doc.format === 'PDF' ? 'OCR 연결됨' : 'OCR 사용') : 'OCR 미적용';
   const desc = [run.parser || '파서 미기록', run.parser_version, ocr].filter(Boolean).join(' · ');
-  return { text: run.markdown, locations: run.locations, pageUnit: doc.format === 'PPTX' ? 'slide' : 'page', meta: <div className="compare-run-meta">
+  return { text: run.markdown, locations: run.locations, pageUnit: ['PPTX', 'PPT'].includes(doc.format) ? 'slide' : 'page', meta: <div className="compare-run-meta">
     <p>{desc}</p>
     {run.is_latest && doc.status !== 'completed' && <p className="compare-warning">이전 성공 결과 · 현재 작업 결과 아님</p>}
     <OcrTimingDetails timing={run.evidence?.ocr_timing} total={run.duration_ms} />
@@ -175,7 +175,7 @@ function SourceOriginal({ doc, runId, active, location, onLocation }: {
   const href = liveSourceUrl(id);
   const pdf = format === 'PDF';
   const sheet = location?.sheet ?? undefined, cell = location?.cell;
-  const canPreview = ['TXT', 'LOG', 'CSV', 'MD', 'XLSX', 'XLSM'].includes(format);
+  const canPreview = ['TXT', 'LOG', 'CSV', 'MD', 'XLSX', 'XLSM', 'XLS'].includes(format);
   const imageType = IMAGE_MIME[format];
   const office = OFFICE[format];
   const [retry, setRetry] = useState(0);
@@ -188,10 +188,10 @@ function SourceOriginal({ doc, runId, active, location, onLocation }: {
     return new Blob([await response.blob()], { type: imageType });
   }, [href, imageType]);
   const loadOffice = useCallback(async (signal: AbortSignal) => {
-    const response = await fetch(office === 'docx' ? liveSourceViewUrl(id) : href, { signal });
+    const response = await fetch(office === 'docx' || format === 'PPT' ? liveSourceViewUrl(id) : href, { signal });
     if (!response.ok) throw Error('원본 파일을 불러오지 못했어요.');
     return response.arrayBuffer();
-  }, [href, id, office]);
+  }, [href, id, office, format]);
   const preview = useLoad(loadPreview, active && canPreview, retry);
   const image = useLoad(loadImage, active && !!imageType, retry);
   const officeFile = useLoad(loadOffice, active && !!office, retry);
@@ -223,11 +223,9 @@ function SourceOriginal({ doc, runId, active, location, onLocation }: {
   const fallback = error || imageFailed ? <div role="alert"><p>{error ?? '브라우저에서 이 이미지를 표시할 수 없어요.'}</p>
     {error && <button type="button" className="button-secondary" onClick={() => setRetry(value => value + 1)}>다시 시도</button>}</div>
     : canPreview || imageType || office ? <p role="status">원본을 불러오는 중…</p>
-    : <div><strong>전용 앱에서 원본을 확인하세요</strong><p>{['XLS', 'DOC', 'PPT'].includes(format)
-      ? '원본을 다운로드하면 전용 앱에서 페이지 배치와 서식을 그대로 확인할 수 있어요.'
-      : '원본 파일을 내려받아 열 수 있어요.'}</p></div>;
+    : <div><strong>전용 앱에서 원본을 확인하세요</strong><p>원본 파일을 내려받아 열 수 있어요.</p></div>;
 
-  return <OriginalPane name={doc.name} label={format === 'XLSX' || format === 'XLSM' ? `${format} · 서식·도형 재현` : office ? `${format} · 브라우저 재현`
+  return <OriginalPane name={doc.name} label={['XLSX', 'XLSM', 'XLS'].includes(format) ? `${format} · 서식·도형 재현` : office ? `${format} · 브라우저 재현`
     : TEXT_VIEW.has(format) ? `${format} · 원본 글자` : format || '원본 파일'}
     href={pdf ? `${href}#page=${page}` : href} downloadName={pdf ? undefined : doc.name} preview={renderPreview} fallback={fallback} />;
 }

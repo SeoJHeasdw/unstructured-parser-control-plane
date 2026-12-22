@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 from pathlib import Path
 import tempfile
@@ -23,6 +23,8 @@ from app.fidelity.pictures import PictureOcr
 from app.fidelity.reveal import reveal_copy
 from app.format_gate import check as check_format
 from app.format_readers.ooxml import check_archive
+from app.formats import MODERN
+from app.legacy_office import modern_copy
 from app.models import ResultLocation
 from app.notices import notice
 from app.textnorm import unify_forms
@@ -110,6 +112,8 @@ class ParseEngine:
         gate = check_format(path, fmt, self.settings.drm_signatures)
         if not gate.passed:
             raise ParserError(gate.message or "파일 형식을 확인할 수 없습니다.", code=gate.code)
+        if fmt in MODERN:
+            return self._legacy(path, fmt, options, policies, output)
         unify = parse_policy.chosen(options, "symbol_forms") == "unify"
         if fmt in TEXT_FORMATS and path.stat().st_size >= STREAM_BYTES:
             parsed = self.parsers.text.write_to(path, fmt, _FormsWriter(output) if unify else output, options)
@@ -132,6 +136,14 @@ class ParseEngine:
             warnings.insert(0, PDF_OCR_WARNING)
         evidence = {**(parsed.evidence or {}), "policies": policies} if policies else parsed.evidence
         return Conversion(parsed.parser, parsed.parser_version, locations, warnings, evidence, fidelity, ocr_enabled)
+
+    def _legacy(self, path: Path, fmt: str, options: dict, policies: dict, output: TextIO) -> Conversion:
+        """구형 Office(DOC·XLS·PPT): 새 형식 사본을 만들어 그 형식의 경로로 읽는다."""
+        with tempfile.TemporaryDirectory(prefix=WORK_PREFIX, dir=self.settings.work, ignore_cleanup_errors=True) as workdir:
+            copy = modern_copy(path, fmt, Path(workdir))
+            done = self.convert(copy.path, copy.format, options, policies, output)
+        notes = [*copy.notes, *macro_notes(path, workbook=fmt == "XLS", legacy=True)]
+        return replace(done, warnings=[*notes, *done.warnings], evidence={**(done.evidence or {}), "read_as": copy.format})
 
     def _office(self, path: Path, fmt: str, options: dict, markdown: str, prepared: dict | None, locations: list,
                 ocr_enabled: bool | None) -> tuple[str, list, list[str], dict | None, bool | None]:

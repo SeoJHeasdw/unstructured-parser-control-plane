@@ -15,11 +15,13 @@ import threading
 
 from app.formats import IMAGE_FORMATS
 
-WORKBOOKS = frozenset({"XLSX", "XLSM"})
-PICTURE_FORMATS = frozenset({"PDF", "DOCX", "DOCM", "PPTX", "XLSX", "XLSM", *IMAGE_FORMATS})
+WORKBOOKS = frozenset({"XLSX", "XLSM", "XLS"})
+WORD_FORMATS = frozenset({"DOCX", "DOCM", "DOC", "RTF"})
+SLIDE_FORMATS = frozenset({"PPTX", "PPT"})
+PICTURE_FORMATS = frozenset({"PDF", *WORD_FORMATS, *SLIDE_FORMATS, *WORKBOOKS, *IMAGE_FORMATS})
 HTML_FORMATS = frozenset({"HTM", "HTML", "MHT", "MHTML"})
 # 결과 글자를 내는 모든 형식
-TEXT_RESULT_FORMATS = frozenset({"PDF", "DOCX", "DOCM", "PPTX", "XLSX", "XLSM", "TXT", "CSV", "MD", "LOG", "EML", "MSG", "SVG", *HTML_FORMATS, *IMAGE_FORMATS})
+TEXT_RESULT_FORMATS = frozenset({"PDF", *WORD_FORMATS, *SLIDE_FORMATS, *WORKBOOKS, "TXT", "CSV", "MD", "LOG", "EML", "MSG", "SVG", *HTML_FORMATS, *IMAGE_FORMATS})
 
 
 @dataclass(frozen=True)
@@ -47,21 +49,21 @@ class Policy:
 
 
 POLICIES: tuple[Policy, ...] = (
-    Policy("xlsx_hidden", "숨긴 행·열", "Excel", WORKBOOKS, "통합문서(XLSX·XLSM)",
+    Policy("xlsx_hidden", "숨긴 행·열", "Excel", WORKBOOKS, "통합문서(XLSX·XLSM·XLS)",
            (Choice("exclude", "빼기 — Excel 화면에 보이는 칸만"), Choice("include", "넣기 — 숨긴 칸도 결과에")),
            "exclude", "Excel 화면에 보이는 칸이 사람이 확인한 값이다. 숨긴 칸은 이전 값·계산용 열인 경우가 많다.", legacy="include"),
-    Policy("xlsx_screened", "필터·그룹 접기로 가려진 행·열", "Excel", WORKBOOKS, "통합문서(XLSX·XLSM)",
+    Policy("xlsx_screened", "필터·그룹 접기로 가려진 행·열", "Excel", WORKBOOKS, "통합문서(XLSX·XLSM·XLS)",
            (Choice("include", "넣기 — 저장할 때 화면 상태일 뿐인 데이터"), Choice("exclude", "빼기 — 저장된 화면에 보이는 칸만")),
            "include", "필터·그룹 접기는 보는 사람이 잠시 가린 것이라 데이터의 일부다(숨기기와 다르다).", legacy="include"),
-    Policy("xlsx_hidden_sheets", "숨긴 시트(매우 숨김 포함)", "Excel", WORKBOOKS, "통합문서(XLSX·XLSM)",
+    Policy("xlsx_hidden_sheets", "숨긴 시트(매우 숨김 포함)", "Excel", WORKBOOKS, "통합문서(XLSX·XLSM·XLS)",
            (Choice("exclude", "빼기 — 시트 탭에 보이는 시트만"), Choice("include", "넣기 — 숨긴 시트도 결과에")),
            "exclude", "숨긴 시트는 계산용·이전 판·기준표인 경우가 많고 사람이 확인한 화면이 아니다. 숨긴 시트 이름은 판정 근거에 남는다.",
            legacy="exclude"),
-    Policy("pptx_hidden_slides", "숨긴 슬라이드", "PowerPoint", frozenset({"PPTX"}), "발표 파일(PPTX)",
+    Policy("pptx_hidden_slides", "숨긴 슬라이드", "PowerPoint", SLIDE_FORMATS, "발표 파일(PPTX·PPT)",
            (Choice("exclude", "빼기 — 발표 화면에 나오는 슬라이드만"), Choice("include", "넣기 — 숨긴 슬라이드와 그 메모도")),
            "exclude", "숨긴 슬라이드는 초안·예비 자료인 경우가 많아 확정 슬라이드와 값이 다를 수 있다.", legacy="exclude"),
-    Policy("pptx_covered", "도형·그림에 가린 글자", "PowerPoint", frozenset({"PPTX"}), "발표 파일(PPTX)",
-           (Choice("exclude", "빼기 — 화면에 보이는 글만(경고로 알림)"), Choice("include", "넣기 — 가려진 글도")),
+    Policy("pptx_covered", "가린 글자·숨긴 도형", "PowerPoint", SLIDE_FORMATS, "발표 파일(PPTX·PPT)",
+           (Choice("exclude", "빼기 — 화면에 보이는 글만(경고로 알림)"), Choice("include", "넣기 — 가려지거나 숨긴 도형의 글도")),
            "exclude", "뒤에 그린 불투명 도형에 가린 글은 이전 값·초안을 덮은 경우가 많다. 뺀 글은 경고에 남는다.", legacy="exclude"),
     Policy("pdf_covered", "PDF 덮개로 가린 글자", "PDF", frozenset({"PDF"}), "PDF",
            (Choice("exclude", "빼기 — 화면에 보이는 글만(경고로 알림)"), Choice("include", "넣기 — 가려진 글도")),
@@ -69,23 +71,33 @@ POLICIES: tuple[Policy, ...] = (
     Policy("pdf_cropped", "PDF 잘라 낸 영역(CropBox) 밖 글자", "PDF", frozenset({"PDF"}), "PDF",
            (Choice("exclude", "빼기 — 쪽의 보이는 범위만"), Choice("include", "넣기 — 잘린 영역 밖 글도(글자 층 파서 경로)")),
            "exclude", "잘라 낸 영역 밖은 인쇄·화면에 나오지 않는다. Docling PDF 모델 경로는 Docling이 보이는 범위를 정한다.", legacy="exclude"),
-    Policy("docx_hidden_text", "Word 숨김 글자", "Word", frozenset({"DOCX", "DOCM"}), "Word 문서(DOCX·DOCM)",
+    Policy("pdf_tables", "PDF 표", "PDF", frozenset({"PDF"}), "PDF",
+           (Choice("cells", "칸으로 읽기 — 괘선으로 그린 표(글자 층 파서 경로)"), Choice("lines", "줄 글자로 두기 — 표도 쪽에 적힌 줄 순서대로")),
+           "cells", "병합한 칸의 값이 어느 행의 값인지 줄 글자에서는 알 수 없다. 상자·화살표 그림을 표로 잘못 읽은 문서만 줄 글자로 다시 파싱한다. "
+           "Docling PDF 모델 경로는 모델이 표를 읽는다.", legacy="lines"),
+    Policy("docx_hidden_text", "Word 숨김 글자", "Word", WORD_FORMATS, "Word 문서(DOCX·DOCM·DOC·RTF)",
            (Choice("exclude", "빼기 — 화면·인쇄에 보이는 글만"), Choice("include", "넣기 — 숨김 서식 글자도")),
            "exclude", "숨김 서식 글자는 작성자 메모·이전 문구인 경우가 많고 인쇄본에 없다.", legacy="exclude"),
-    Policy("docx_changes", "Word 변경 추적", "Word", frozenset({"DOCX", "DOCM"}), "Word 문서(DOCX·DOCM)",
+    Policy("docx_changes", "Word 변경 추적", "Word", WORD_FORMATS, "Word 문서(DOCX·DOCM·DOC·RTF)",
            (Choice("final", "최종본 — 변경을 모두 받아들인 글"), Choice("original", "원본 — 변경 전 글(삽입은 빼고 삭제는 되살림)")),
            "final", "최종본이 결재·배포되는 내용이다. 원본은 무엇이 바뀌었는지 볼 때 다시 파싱해 비교한다.", legacy="final"),
-    Policy("docx_comments", "Word 메모(댓글)", "Word", frozenset({"DOCX", "DOCM"}), "Word 문서(DOCX·DOCM)",
+    Policy("docx_comments", "Word 메모(댓글)", "Word", WORD_FORMATS, "Word 문서(DOCX·DOCM·DOC·RTF)",
            (Choice("include", "넣기 — 본문 뒤에 '> 메모 N(작성자):'"), Choice("exclude", "빼기 — 본문만")),
            "include", "메모에 검토 의견·근거가 자주 있다. 이름표로 본문과 구분된다. 붙은 글의 위치는 원본에서 확인한다.", legacy="exclude"),
-    Policy("pptx_notes", "발표자 메모", "PowerPoint", frozenset({"PPTX"}), "발표 파일(PPTX)",
+    Policy("pptx_comments", "슬라이드 댓글", "PowerPoint", SLIDE_FORMATS, "발표 파일(PPTX·PPT)",
+           (Choice("include", "넣기 — 슬라이드 내용 끝에 '> 댓글(슬라이드 N, 작성자):'"), Choice("exclude", "빼기 — 슬라이드 화면의 글만")),
+           "include", "댓글에 검토 의견·수정 근거가 자주 있다. 이름표로 본문과 구분된다.", legacy="exclude"),
+    Policy("xlsx_comments", "셀 메모·댓글", "Excel", WORKBOOKS, "통합문서(XLSX·XLSM·XLS)",
+           (Choice("include", "넣기 — 시트 내용 끝에 '> 셀 메모 D3(작성자):'"), Choice("exclude", "빼기 — 칸의 값만")),
+           "include", "셀 메모에 재시험 값·판정 근거가 자주 있다. 칸 주소와 이름표로 칸의 값과 구분된다.", legacy="exclude"),
+    Policy("pptx_notes", "발표자 메모", "PowerPoint", SLIDE_FORMATS, "발표 파일(PPTX·PPT)",
            (Choice("include", "넣기 — 슬라이드 내용 끝에 '> 발표자 메모(슬라이드 N):'"), Choice("exclude", "빼기 — 슬라이드 화면의 글만")),
            "include", "메모에 검토 의견·근거 수치가 자주 있다. 이름표로 본문과 구분된다.", legacy="include"),
     Policy("html_details", "접힌 상세 영역(<details>)", "HTML", HTML_FORMATS, "웹 문서(HTM·HTML·MHT)",
            (Choice("keep", "넣기 — 펼치면 보이는 글까지"), Choice("drop", "빼기 — 처음 연 화면(요약 줄)만")),
            "keep", "닫힌 상세 영역은 숨긴 글이 아니라 눌러서 펼치는 글이다. 숨긴 요소(display:none·hidden)는 이 설정과 관계없이 뺀다.",
            legacy="keep"),
-    Policy("mail_body", "메일 본문(텍스트·HTML 대체 본문)", "메일", frozenset({"EML"}), "메일(EML)",
+    Policy("mail_body", "메일 본문(텍스트·HTML 대체 본문)", "메일", frozenset({"EML", "MSG"}), "메일(EML·MSG)",
            (Choice("auto", "자동 — HTML에만 있는 글이 있으면 HTML, 같으면 텍스트"), Choice("html", "HTML 우선 — 메일 프로그램 화면"),
             Choice("plain", "텍스트 우선 — 표 꾸밈 없이")),
            "auto", "메일 프로그램은 HTML 본문을 보여 준다. 두 본문의 글이 같으면 표 꾸밈 없는 텍스트 본문이 깔끔하다. 내지 않은 본문의 글은 "

@@ -82,8 +82,10 @@ def source_dialect(fmt: str, evidence: dict | None) -> dict | None:
     dialect: dict = {"encoding": evidence.get("encoding"), "delimiter": evidence.get("delimiter")} if evidence.get("encoding") else {}
     if fmt in parse_policy.WORKBOOKS:
         # 숨긴 행·열 정책이 생기기 전 실행은 숨긴 칸까지 결과에 넣었다(include).
-        dialect = {"hidden": evidence.get("hidden") or "include"}
+        dialect["hidden"] = evidence.get("hidden") or "include"
     policies = parse_policy.source_dialect(fmt, evidence)
+    if fmt == "PDF" and "tables" not in evidence:
+        policies["pdf_tables"] = "lines"  # 표를 칸으로 읽지 않은 실행(Docling 모델 경로 포함)은 원본도 줄 글자로 대조한다
     if policies:
         dialect["policies"] = policies
     return dialect or None

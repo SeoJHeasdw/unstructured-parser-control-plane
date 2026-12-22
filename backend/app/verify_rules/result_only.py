@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from app.textnorm import is_special
 from app.verify_rules import finding
-from app.verify_rules.normalize import (CONSOLE_LABEL, DESCRIPTION_MARK, LIST_MARKER, MAIL_STRUCTURE, PICTURE_LABEL, SUPPLEMENT_OCR, clip,
+from app.verify_rules.normalize import (CONSOLE_LABEL, DESCRIPTION_MARK, EQUATION, LIST_MARKER, MAIL_STRUCTURE, PICTURE_LABEL, SUPPLEMENT_OCR, clip,
                                         compact_map, fold, tokens as split_tokens)
 from app.verify_rules.severity import MEANINGFUL, critical, numeric, verdict
 
@@ -57,6 +57,9 @@ def check_result_only(view, coverage, fmt: str, findings: list[dict]) -> list[di
         for match in CONSOLE_LABEL.finditer(folded.strip()):
             offset = len(folded) - len(folded.lstrip())
             a, b = mapping[match.start() + offset], mapping[match.end() + offset]
+            cov[a:b] = b"\x01" * (b - a)
+        for match in EQUATION.finditer(plain) if fmt in ("DOCX", "DOCM", "PPTX", "PPTM") else ():  # 경고(equation)로 알린다
+            a, b = mapping[match.start()], mapping[match.end()]
             cov[a:b] = b"\x01" * (b - a)
         marker = LIST_MARKER.match(folded)
         if marker:

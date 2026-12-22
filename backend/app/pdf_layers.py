@@ -240,36 +240,3 @@ def symbol_chars(page, textpage) -> dict[int, str]:
         if mapped is not None and mapped != chr(code):
             out[index] = mapped
     return out
-
-
-def visible_text(page, textpage, layers: PageLayers | None, *, keep_covered: bool = False, keep_outside: bool = False) -> tuple[str, dict]:
-    """화면에 보이는 글자 층: CropBox 밖 글자와 가린 글자 객체의 글자를 뺀다(파싱 설정 pdf_cropped·pdf_covered가 넣기면 남긴다).
-    기호 글꼴 글자는 화면에 보이는 유니코드로 바꾼다. (글, {'outside': 뺀 글자, 'covered': 뺀 글자})"""
-    cut = hidden_chars(page, textpage, layers, keep_covered=keep_covered, keep_outside=keep_outside)
-    symbols = symbol_chars(page, textpage)
-    if cut is None and not symbols:
-        return textpage.get_text_range(), {}
-    dropped = {*cut["outside"], *cut["covered"]} if cut else set()
-    keep = [index not in dropped for index in range(textpage.count_chars())]
-    pieces, start = [], None
-    for index, kept in enumerate([*keep, False]):
-        if kept and index in symbols:
-            if start is not None:
-                pieces.append(textpage.get_text_range(start, index - start))
-            pieces.append(symbols[index])
-            start = None
-        elif kept and start is None:
-            start = index
-        elif not kept and start is not None:
-            pieces.append(textpage.get_text_range(start, index - start))
-            start = None
-    if cut is None:
-        return "".join(pieces), {}
-    removed = {}
-    for reason, indexes in cut.items():
-        text = "".join(textpage.get_text_range(i, 1) for i in indexes)
-        if text.strip():
-            removed[reason] = " ".join(text.split())
-    # 지운 글자 옆에 pdfium이 만든 단어·줄 구분이 줄 끝에 남는다.
-    return "\n".join(line.strip(" ") for line in "".join(pieces).split("\n")), removed
-

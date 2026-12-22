@@ -8,7 +8,7 @@ import zipfile
 
 from app.adapters.base import ParserError
 from app.notices import notice
-from app.textnorm import map_drawing_run, map_symbol_font_text, to_script
+from app.textnorm import is_degree, map_drawing_run, map_symbol_font_text, to_script
 
 NS = {
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
@@ -49,12 +49,27 @@ def check_archive(path) -> None:
         raise ParserError("Office 문서 형식을 확인할 수 없거나 파일이 손상되었습니다.", code="format_unrecognized") from exc
 
 
+_STRICT = b"http://purl.oclc.org/ooxml/"
+_TRANSITIONAL = ((b"wordprocessingml/main", b"wordprocessingml/2006/main"), (b"spreadsheetml/main", b"spreadsheetml/2006/main"),
+                 (b"presentationml/main", b"presentationml/2006/main"), (b"drawingml/", b"drawingml/2006/"),
+                 (b"officeDocument/relationships", b"officeDocument/2006/relationships"), (b"officeDocument/math", b"officeDocument/2006/math"))
+
+
+def transitional(data: bytes) -> bytes:
+    """엄격 형식(Strict Open XML)으로 저장한 부분의 이름공간을 보통 형식의 것으로 바꾼다. 요소 이름과 뜻은 같다."""
+    if _STRICT not in data:
+        return data
+    for strict, usual in _TRANSITIONAL:
+        data = data.replace(_STRICT + strict, b"http://schemas.openxmlformats.org/" + usual)
+    return data
+
+
 def read_xml(data: bytes) -> ET.Element | None:
     # OOXML 부분에는 DTD가 없다. DTD·엔터티 선언이 있으면 읽지 않는다(엔터티 확장 공격 방지).
     if b"<!DOCTYPE" in data[:4096] or b"<!ENTITY" in data:
         return None
     try:
-        return ET.fromstring(data)
+        return ET.fromstring(transitional(data))
     except ET.ParseError:
         return None
 
@@ -91,7 +106,7 @@ def typed_target(archive: zipfile.ZipFile, part: str, kind: str) -> str | None:
     folder, base = posixpath.split(part)
     root = read_part(archive, posixpath.join(folder, "_rels", base + ".rels"))
     for rel in root.iter(q("pr", "Relationship")) if root is not None else ():
-        if rel.get("Type", "").rsplit("/", 1)[-1] == kind and rel.get("TargetMode") != "External":
+        if rel.get("Type", "").rsplit("/", 1)[-1].lower() == kind.lower() and rel.get("TargetMode") != "External":
             target = rel.get("Target", "")
             return target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
     return None
@@ -130,12 +145,12 @@ def rich_text(node: ET.Element, ns: str, symbol_font: dict | None = None, script
     """서식 문자열(<si>, <is>, <a:p>)을 화면에 보이는 표기로 읽는다: 기호 글꼴 글자 → 유니코드, 위·아래첨자 → 유니코드 첨자.
     (글자, 유니코드로 바꾸지 못한 첨자 조각). symbol_font·scripts를 주면 바꾼 수를 센다({converted, unmapped}·{converted})."""
     run_tag, text_tag = (q("x", "r"), q("x", "t")) if ns == "x" else (q("a", "r"), q("a", "t"))
-    runs = node.findall(run_tag)
+    runs = [child for child in node if child.tag in (run_tag, q("a", "br"))]
     if not runs:
         return "".join(t.text or "" for t in node.findall(text_tag)), []
     out, flattened = [], []
-    for run in runs:
-        text = "".join(t.text or "" for t in run.findall(text_tag))
+    shown = ["\n" if run.tag == q("a", "br") else "".join(t.text or "" for t in run.findall(text_tag)) for run in runs]
+    for index, (run, text) in enumerate(zip(runs, shown)):
         script, font, latin_font = None, None, None
         if ns == "x":
             props = run.find(q("x", "rPr"))
@@ -158,7 +173,9 @@ def rich_text(node: ET.Element, ns: str, symbol_font: dict | None = None, script
         if symbol_font is not None:
             symbol_font["converted"] += mapped
             symbol_font["unmapped"] += unmapped
-        if script and text.strip():
+        if script == "sup" and 0 < index < len(runs) - 1 and is_degree(shown[index - 1], text, shown[index + 1]):
+            text = "°"
+        elif script and text.strip():
             converted = to_script(text, script)
             if converted is not None:
                 if scripts is not None:

@@ -20,6 +20,7 @@ _DEFAULT_WIDTH = 64 / 7   # 표준 열 너비(화면 표시 8.43자 = 저장 단
 _DEFAULT_HEIGHT = 15.0    # 표준 행 높이(pt, 20px)
 _REF = re.compile(r"\$?([A-Z]{1,3})\$?(\d{1,7})")
 _RICH = "{http://schemas.microsoft.com/office/spreadsheetml/2017/richdata}"
+_WEB = "{http://schemas.microsoft.com/office/spreadsheetml/2020/richdatawebimage}"
 
 
 def col_index(letters: str) -> int:
@@ -59,7 +60,7 @@ class SheetLayout:
     filtered_rows: set[int] = field(default_factory=set)      # 필터 범위 안에서 가려진 행
     merges: list[tuple[int, int, int, int]] = field(default_factory=list)  # (위, 왼, 아래, 오른), 1부터
     checkbox_cells: dict[tuple[int, int], bool] = field(default_factory=dict)  # 칸 안 체크박스(TRUE/FALSE 값)
-    pictures: dict[tuple[int, int], str] = field(default_factory=dict)        # 칸 안 그림 → 그림 부분 경로
+    pictures: dict[tuple[int, int], str] = field(default_factory=dict)        # 칸 안 그림 → 그림 부분 경로(파일에 그림이 없고 웹 주소만 있으면 빈 글)
 
     def fixed_height(self, row: int) -> bool:
         """Excel이 파일을 열 때 내용에 맞춰 다시 재지 않는 행(넘치는 글은 잘린다)."""
@@ -109,15 +110,26 @@ def _index(text: str | None, size: int) -> int | None:
     return number if 0 <= number < size else None
 
 
+def _picture_links(archive: zipfile.ZipFile, part: str | None, nodes) -> list[str | None]:
+    """관계 번호(r:id)를 적은 부분에서 순서대로 읽은 그림 부분 경로."""
+    root = read_part(archive, part) if part else None
+    if root is None:
+        return []
+    targets = read_rels(archive, part)
+    return [targets.get(node.get(q("r", "id")) or "") if node is not None else None for node in nodes(root)]
+
+
 def cell_pictures(archive: zipfile.ZipFile) -> dict[int, str]:
-    """칸 안 그림(Excel 365 '셀에 배치'): {칸의 vm 번호(1부터): 그림 부분 경로}. 칸 값은 옛 프로그램용 #VALUE!로 저장된다.
-    칸 vm → valueMetadata → futureMetadata XLRICHVALUE → rdrichvalue rv → 구조 '_localImage' → richValueRel → 그림."""
+    """칸 안 그림: {칸의 vm 번호(1부터): 그림 부분 경로}. 칸 값은 옛 프로그램용 #VALUE!로 저장되고, 이 기능이 없는 Excel은 #UNKNOWN!으로 보여 준다.
+    칸 vm → valueMetadata → futureMetadata XLRICHVALUE → rdrichvalue rv → 구조 → 그림. 구조는 두 가지다.
+    '셀에 배치'한 그림(_localImage)은 richValueRel이, IMAGE 함수 그림(_webimage)은 rdRichValueWebImage의 blip이 그림을 가리킨다.
+    IMAGE 함수는 그림을 저장하지 않고 웹 주소만 남기기도 한다(빈 글로 돌려준다. 주소는 열지 않는다)."""
     book = "xl/workbook.xml"
-    parts = [typed_target(archive, book, kind) for kind in ("sheetMetadata", "rdRichValue", "rdRichValueStructure", "richValueRel")]
+    parts = [typed_target(archive, book, kind) for kind in ("sheetMetadata", "rdRichValue", "rdRichValueStructure")]
     if not all(parts):
         return {}
-    metadata, values, structures, relations = (read_part(archive, part) for part in parts)
-    if metadata is None or values is None or structures is None or relations is None:
+    metadata, values, structures = (read_part(archive, part) for part in parts)
+    if metadata is None or values is None or structures is None:
         return {}
     kinds = [node.get("name") for node in metadata.iter(q("x", "metadataType"))]
     if "XLRICHVALUE" not in kinds:
@@ -127,18 +139,21 @@ def cell_pictures(archive: zipfile.ZipFile) -> dict[int, str]:
     blocks = [next((node.get("i") for node in block.iter(_RICH + "rvb")), None) for block in future.findall(q("x", "bk"))] \
         if future is not None else []
     shapes = [(node.get("t"), [key.get("n") for key in node.findall(_RICH + "k")]) for node in structures.findall(_RICH + "s")]
-    targets = read_rels(archive, parts[3])
-    linked = [targets.get(node.get(q("r", "id")) or "") for node in relations]
+    placed = _picture_links(archive, typed_target(archive, book, "richValueRel"), lambda root: list(root))
+    fetched = _picture_links(archive, typed_target(archive, book, "rdRichValueWebImage"),
+                             lambda root: [node.find(_WEB + "blip") for node in root.findall(_WEB + "webImageSrd")])
+    sources = {"_localImage": ("_rvRel:LocalImageIdentifier", placed), "_webimage": ("WebImageIdentifier", fetched)}
     images: dict[int, str] = {}
     rich_values = values.findall(_RICH + "rv")
     for number, node in enumerate(rich_values):
         shape = _index(node.get("s"), len(shapes))
-        if shape is None or shapes[shape][0] != "_localImage":
+        if shape is None or shapes[shape][0] not in sources:
             continue
+        key, linked = sources[shapes[shape][0]]
         fields = dict(zip(shapes[shape][1], (value.text for value in node.findall(_RICH + "v"))))
-        link = _index(fields.get("_rvRel:LocalImageIdentifier"), len(linked))
-        if link is not None and linked[link]:
-            images[number] = linked[link]
+        link = _index(fields.get(key), len(linked))
+        if link is not None and (linked[link] or shapes[shape][0] == "_webimage"):
+            images[number] = linked[link] or ""
     pictures: dict[int, str] = {}
     held = metadata.find(q("x", "valueMetadata"))
     for vm, block in enumerate(held.findall(q("x", "bk")) if held is not None else [], start=1):
@@ -324,3 +339,17 @@ def describe_ranges(numbers: set[int], letters: bool = False) -> str:
     name = col_letters if letters else str
     return ", ".join(name(a) if a == b else f"{name(a)}~{name(b)}" for a, b in spans[:12]) + (" …" if len(spans) > 12 else "")
 
+
+# ---------------------------------------------------------------- 인쇄용 머리글·바닥글
+
+_PRINT_CODE = re.compile(r'&(?:"[^"]*"|K(?:[0-9A-Fa-f]{6}|\d{2}[+-]\d{3})|\d{1,3}|[A-Za-z]|&)')
+
+
+def print_texts(root) -> list[str]:
+    """시트의 인쇄용 머리글·바닥글 글(왼쪽·가운데·오른쪽마다 한 줄). 쪽 번호·날짜 같은 자동 값과 글꼴 코드는 뺀다."""
+    holder, out = root.find(q("x", "headerFooter")) if root is not None else None, []
+    for item in holder if holder is not None else ():
+        for section in re.split(r"&[LCR]", item.text or ""):
+            lines = _PRINT_CODE.sub(lambda code: "&" if code.group(0) == "&&" else " ", section).splitlines()
+            out += [line for line in (" ".join(line.split()) for line in lines) if any(ch.isalnum() for ch in line) and line not in out]
+    return out

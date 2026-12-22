@@ -1,4 +1,4 @@
-"""Word 번호 매기기에서 Docling이 잃는 번호 모양(한글 번호 형식, 1)·(1) 같은 괄호)을 원본 수준 글(lvlText)대로 만든다.
+"""Word 번호 매기기에서 Docling이 잃는 번호 모양(한글 번호 형식, 1)·(1) 같은 괄호)을 원본 수준 글(lvlText)대로 만들고, 표 칸의 번호를 남긴다.
 그 밖의 번호는 Docling 처리 그대로다. Docling은 선택 의존성이라 처리기는 처음 쓸 때 만든다."""
 from __future__ import annotations
 
@@ -87,6 +87,8 @@ def word_format_option():
     """Docling DocumentConverter의 DOCX 형식 옵션: 아래 처리기를 쓰는 WordFormatOption."""
     from docling.backend import msword_backend
     from docling.document_converter import WordFormatOption
+    from docling_core.types.doc import DocItemLabel
+    from docx.text.paragraph import Paragraph
 
     class NumberingWordBackend(msword_backend.MsWordDocumentBackend):
         @contextmanager
@@ -97,7 +99,32 @@ def word_format_option():
                 self.level_at_new_list = None
                 self.nested_lists = []
                 self.parents = dict.fromkeys(self.parents)
-                yield
+                outer, self._in_cell = self.__dict__.get("_in_cell", False), True
+                try:
+                    yield
+                finally:
+                    self._in_cell = outer
+
+        def _numbering(self, paragraph) -> tuple[int, int] | None:
+            """번호가 보이는 문단의 (numId, 수준). 글머리 기호·번호 없는 문단은 None."""
+            numid, level = self._get_numId_and_ilvl(paragraph)
+            return (numid, level or 0) if numid and self._has_visible_numbering_format(numid, level or 0) else None
+
+        def _is_rich_table_cell(self, cell) -> bool:
+            # Docling은 문단 하나뿐인 칸을 저장된 글자로만 읽어 자동 번호를 잃는다.
+            return super()._is_rich_table_cell(cell) or any(self._numbering(paragraph) for paragraph in cell.paragraphs)
+
+        def _handle_text_elements(self, element, doc, skip_empty_text=False):
+            # Docling은 글이 없는 목록 문단을 버린다. 표의 번호 열은 번호만 있는 칸이다.
+            if self.__dict__.get("_in_cell"):
+                paragraph = Paragraph(element, self.docx_obj)
+                numbering = self._numbering(paragraph) if not self._get_paragraph_text(paragraph).strip() else None
+                if numbering:
+                    self._get_list_counter(*numbering)
+                    self.started_numids.add(numbering[0])
+                    return [doc.add_text(label=DocItemLabel.TEXT, parent=self.parents[self._get_level() - 1],
+                                         text=self._build_enum_marker(*numbering), content_layer=self.content_layer).get_ref()]
+            return super()._handle_text_elements(element, doc, skip_empty_text)
 
         def _level_format(self, numid: int, ilvl: int) -> tuple[str | None, str | None]:
             """(lvlText, numFmt) — 수준 재정의·연결 스타일을 따른 Docling 조회 결과를 문서마다 한 번만 읽는다."""

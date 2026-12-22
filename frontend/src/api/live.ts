@@ -21,8 +21,9 @@ export type StoredParseRun = ParseRun & { markdown: string; warnings: string[]; 
 /** 원천 계약(텍스트·CSV)과 파싱 설정 항목(서버 app/parse_policy.py). 비우면 파싱 설정 화면의 값을 쓴다. */
 export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?: 'utf-8' | 'utf-8-sig' | 'cp949' | 'utf-16' | 'utf-16-le' | 'utf-16-be' | 'utf-32';
   xlsx_hidden?: 'exclude' | 'include'; xlsx_screened?: 'include' | 'exclude'; xlsx_hidden_sheets?: 'exclude' | 'include';
-  pptx_hidden_slides?: 'exclude' | 'include'; pptx_covered?: 'exclude' | 'include'; pptx_notes?: 'include' | 'exclude';
-  pdf_covered?: 'exclude' | 'include'; pdf_cropped?: 'exclude' | 'include';
+  pptx_hidden_slides?: 'exclude' | 'include'; pptx_covered?: 'exclude' | 'include'; pptx_notes?: 'include' | 'exclude'; pptx_comments?: 'include' | 'exclude';
+  xlsx_comments?: 'include' | 'exclude';
+  pdf_covered?: 'exclude' | 'include'; pdf_cropped?: 'exclude' | 'include'; pdf_tables?: 'cells' | 'lines';
   docx_hidden_text?: 'exclude' | 'include'; docx_changes?: 'final' | 'original'; docx_comments?: 'include' | 'exclude';
   html_details?: 'keep' | 'drop'; mail_body?: 'auto' | 'html' | 'plain'; image_description?: 'on' | 'off'; symbol_forms?: 'unify' | 'keep' };
 export type PolicyKey = Exclude<keyof ProcessOptions, 'csv_delimiter' | 'encoding'>;

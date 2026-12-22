@@ -1,6 +1,7 @@
 """MSG(Outlook 메일) 파서. 결과 모양은 EML 파서와 같다: 제목, 주요 헤더 표, 본문, 본문 그림, 첨부 목록, 첨부 메일.
 
-본문은 글(PR_BODY)을 먼저, 없으면 HTML(PR_HTML)을 글로 바꾼다. 압축 RTF로만 저장된 본문은 아직 읽지 않는다(경고).
+본문은 글(PR_BODY)과 HTML(PR_HTML) 중 하나를 EML과 같은 기준(파싱 설정 mail_body)으로 고른다. HTML이 없고 압축 RTF(PR_RTF_COMPRESSED)가
+있으면 그것을 HTML로 옮겨 쓴다.
 첨부는 목록만 남기고 본문은 읽지 않는다.
 """
 from __future__ import annotations
@@ -10,7 +11,7 @@ import platform
 import re
 
 from app.adapters.base import ParsedDocument, ParserError
-from app.adapters.eml import ATTACHMENT_WARNING, _cell, _human, html_text
+from app.adapters.eml import ATTACHMENT_WARNING, _cell, _human, choose_body, html_text
 from app.adapters.pdf_text import clean
 from app.config import Settings
 from app.msg import ATT_EMBEDDED_MSG, MAX_DEPTH, MsgError, MsgMessage, MsgReader
@@ -18,12 +19,13 @@ from app.notices import notice
 
 PARSER = "python-msg"
 VERSION = f"cfb-msg-{platform.python_version()}"
-RTF_WARNING = "본문이 압축 RTF로만 저장된 메일이 있어 그 본문은 읽지 않았습니다(RTF 본문은 아직 지원하지 않음). 위치: "
+RTF_WARNING = "압축 RTF로만 저장된 메일 본문이 손상되어 읽지 못했습니다. 원본 메일에서 확인하세요. 위치: "
 CODEPAGE_WARNING = notice("enc-guess", "인코딩 선언이 없는 메일 문자열을 CP949로 추정해 읽었습니다. 글자가 깨졌으면 원본을 Outlook에서 확인하세요.")
 
 
 class _Mail:
-    def __init__(self):
+    def __init__(self, preference: str = "auto"):
+        self.preference = preference
         self.lines: list[str] = []
         self.attachments = 0
         self.inline_images = 0
@@ -46,13 +48,13 @@ class _Mail:
                 ((message.sender, "보낸 사람"), (message.to, "받는 사람"), (message.cc, "참조"), (message.date, "날짜")) if value.strip()]
         if rows:
             self.lines += ["| 항목 | 값 |", "|---|---|"] + ["| " + label + " | " + _cell(value) + " |" for label, value in rows] + [""]
-        body = clean(message.body).strip() if message.body.strip() else html_text(message.html).strip() if message.html.strip() else ""
+        body = (html_text(message.html) if choose_body(message.body, message.html, self.preference) == "html" else clean(message.body)).strip()
         if body:
             self.bodies += 1
             self.lines += [body, ""]
         elif message.rtf_only:
             self.rtf_only.append(message.address)
-            self.lines += ["_(본문이 압축 RTF로만 저장되어 읽지 않음)_", ""]
+            self.lines += ["_(압축 RTF 본문이 손상되어 읽지 못함)_", ""]
         else:
             self.lines += ["_(본문 없음)_", ""]
         images = [a for a in message.attachments if a.inline_image and a.method != ATT_EMBEDDED_MSG]
@@ -80,7 +82,8 @@ class _Mail:
             self.message(item.message, depth + 1)
 
 
-def parse_msg(path: Path, settings: Settings) -> ParsedDocument:
+def parse_msg(path: Path, settings: Settings, options: dict | None = None) -> ParsedDocument:
+    """options: mail_body(auto·html·plain) — 글·HTML 본문 중 낼 것(app/parse_policy.py)."""
     try:
         message = MsgReader(path.read_bytes()).message()
     except MsgError as exc:
@@ -90,7 +93,7 @@ def parse_msg(path: Path, settings: Settings) -> ParsedDocument:
         raise ParserError("권한 관리(IRM)로 보호된 메일입니다. 보호를 해제한 사본이 필요합니다.", code="drm_protected")
     if kind.startswith("ipm.note.smime") and "multipartsigned" not in kind:
         raise ParserError("암호화된 메일(S/MIME)입니다. 복호화한 사본이 필요합니다.", code="encrypted")
-    mail = _Mail()
+    mail = _Mail((options or {}).get("mail_body") or "auto")
     mail.message(message, 0)
     warnings = []
     if mail.attachments:

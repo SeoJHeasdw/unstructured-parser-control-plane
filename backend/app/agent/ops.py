@@ -436,7 +436,7 @@ class Ops:
         if not parsers["docling_installed"]:
             problems.append("Docling 미설치: Office 구조 파싱 제한. PDF 글자 층은 pdf-text 경로로 확인하세요.")
         elif not parsers["pdf_model_directory"] or parsers.get("pdf_models_ready") is False:
-            problems.append("PDF 모델 없음: PDF는 글자 층만 읽음(pdf-text, 표 구조 없음·스캔 쪽은 OCR 모델 필요)")
+            problems.append("PDF 모델 없음: PDF는 글자 층과 괘선으로 읽음(pdf-text, 선이 없는 표는 줄 글자·스캔 쪽은 OCR 모델 필요)")
         if not parsers["ocr_models_found"]:
             problems.append("OCR 모델 미연결: 스캔 쪽·이미지·문서 속 그림의 글자를 읽지 않음(콘솔 '모델 연결'에서 OCR 모델 설정)")
         if not self.roots:
@@ -1490,7 +1490,7 @@ class Ops:
                     ranges[-1] = (ranges[-1][0], max(last, ranges[-1][1]))
                 else:
                     ranges.append((first, last))
-            label = ("슬라이드" if doc["format"] in ("PPTX", "PPTM") else "쪽") + f" {value}" if key == "page" else f"시트 {value}"
+            label = ("슬라이드" if doc["format"] in ("PPTX", "PPTM", "PPT") else "쪽") + f" {value}" if key == "page" else f"시트 {value}"
             numbers_ = [n for first, last in ranges for n in range(first, last + 1)]
             if start:
                 numbers_ = [n for n in numbers_ if n >= start]

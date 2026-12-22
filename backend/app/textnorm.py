@@ -151,6 +151,12 @@ def map_word_text(fonts: dict, text: str, *, private_only: bool = False) -> tupl
     return "".join(out), converted, unmapped
 
 
+def is_degree(before: str, mark: str, after: str) -> bool:
+    """위첨자 o·0으로 쓴 도(25<위첨자 o>C)인지: 숫자 뒤, C·F 앞에서만."""
+    return (mark.strip() in ("o", "O", "0", "º", "∘", "○") and re.search(r"\d\s?$", before) is not None
+            and re.match(r"\s?[CF](?![a-zA-Z])", after) is not None)
+
+
 _SYMBOL_FIELD = re.compile(r"\s*SYMBOL\s+(0[xX][0-9A-Fa-f]+|\d+)(.*)", re.S | re.I)
 _FIELD_FONT = re.compile(r'\\f\s*(?:"([^"]*)"|(\S+))', re.I)
 _FIELD_SWITCH = re.compile(r"\\([uja])(?![\w])", re.I)
@@ -257,8 +263,9 @@ def pdf_font_key(name: str | None) -> str | None:
 
 # ---------------------------------------------------------------- 위·아래첨자
 
-_SUP = dict(zip("0123456789+-−=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱ"))
-_SUB = dict(zip("0123456789+-−=()", "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎"))
+# Word 자동 고침은 하이픈을 짧은 줄표(–)로 바꾼다: 첨자 자리의 줄표는 음의 부호다(10⁻³).
+_SUP = dict(zip("0123456789+-−–‐‑－＋=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁻⁻⁻⁻⁺⁼⁽⁾ⁿⁱ"))
+_SUB = dict(zip("0123456789+-−–‐‑－＋=()", "₀₁₂₃₄₅₆₇₈₉₊₋₋₋₋₋₋₊₌₍₎"))
 
 
 def to_script(text: str, kind: str) -> str | None:

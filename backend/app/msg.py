@@ -193,7 +193,14 @@ class MsgReader:
                     message.html = html.decode(codec or "utf-8", "replace")
         else:
             message.html = self._text(storage, 0x1013, codec)
-        message.rtf_only = not message.body.strip() and not message.html.strip() and self._stream(storage, 0x1009, PT_BINARY) is not None
+        packed = self._stream(storage, 0x1009, PT_BINARY) if not message.html.strip() else None
+        if packed is not None:  # Outlook은 서식 있는 본문을 압축 RTF로 저장하기도 한다
+            from app.format_readers.doc_binary import LegacyError
+            from app.format_readers.rtf_to_docx import message_html
+            try:
+                message.html = message_html(packed)
+            except (LegacyError, ValueError, LookupError, struct.error):
+                message.rtf_only = not message.body.strip()
         index = 0
         for entry in sorted(self.cf.children(storage), key=lambda e: e.name.lower()):
             if not (entry.is_storage and entry.name.lower().startswith("__attach_version1.0_")):

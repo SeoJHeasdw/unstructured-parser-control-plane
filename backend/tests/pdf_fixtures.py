@@ -74,3 +74,84 @@ def text_pdf(lines: list[str], width: int = 300, height: int = 180) -> bytes:
     out += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
     out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     return bytes(out)
+
+
+_TO_UNICODE = (b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Same def /CMapType 2 def\n"
+               b"1 begincodespacerange <0000> <FFFF> endcodespacerange\n1 beginbfrange <0000> <FFFF> <0000> endbfrange\nendcmap end end")
+
+
+class Page:
+    """합성 PDF 쪽 한 장. 자리는 왼쪽 위 기준 pt. 한글은 글자 폭이 크기와 같은 글꼴로, 영문·숫자는 Helvetica로 그린다."""
+
+    def __init__(self, width: int = 595, height: int = 842):
+        self.width, self.height, self.content = width, height, []
+
+    def raw(self, content: str) -> "Page":
+        self.content.append(content)
+        return self
+
+    def text(self, x: float, y: float, text: str, size: float = 10) -> "Page":
+        """y는 기준선 자리. 한글이 섞이면 줄 전체를 한글 글꼴로 그린다."""
+        at = f"1 0 0 1 {x} {self.height - y} Tm"
+        if text.isascii():
+            body = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            return self.raw(f"BT /F1 {size} Tf {at} ({body}) Tj ET")
+        return self.raw(f"BT /F2 {size} Tf {at} <{text.encode('utf-16-be').hex()}> Tj ET")
+
+    def line(self, x0: float, y0: float, x1: float, y1: float) -> "Page":
+        return self.raw(f"0.5 w {x0} {self.height - y0} m {x1} {self.height - y1} l S")
+
+    def box(self, x0: float, y0: float, x1: float, y1: float, paint: str = "S") -> "Page":
+        """paint: S 테두리, f 채우기."""
+        return self.raw(f"{x0} {self.height - y1} {x1 - x0} {y1 - y0} re {paint}")
+
+    def table(self, xs: list[float], ys: list[float], cells: list[tuple], draw: str = "line", size: float = 10) -> "Page":
+        """cells: (행, 열, 글[, 행 병합, 열 병합]). 칸마다 네 변을 그린다. draw: line 선, thin 얇게 채운 사각형, dots 점선."""
+        for row, column, text, *spans in cells:
+            rows, columns = (*spans, 1, 1)[:2]
+            left, top, right, bottom = xs[column], ys[row], xs[column + columns], ys[row + rows]
+            for a, b, c, d in ((left, top, right, top), (left, bottom, right, bottom), (left, top, left, bottom), (right, top, right, bottom)):
+                if draw == "line":
+                    self.line(a, b, c, d)
+                elif draw == "thin":
+                    self.box(a, b, max(c, a + 0.5), max(d, b + 0.5), "f")
+                else:
+                    steps = int(max(c - a, d - b) // 2)
+                    for step in range(steps + 1):
+                        x, y = a + (c - a) * step / steps, b + (d - b) * step / steps
+                        self.box(x, y, x + 0.5, y + 0.5, "f")
+            for number, line in enumerate(text.split("\n")):
+                if line:
+                    self.text(left + 5, top + 12 + number * 12, line, size)
+        return self
+
+
+def drawn_pdf(*pages: Page, rotate: int = 0) -> bytes:
+    """Page로 그린 쪽들의 PDF. F1 Helvetica, F2 유니코드 그대로 쓰는 한글 글꼴(글꼴 파일 없음, ToUnicode만)."""
+    first = 7
+    kids = " ".join(f"{first + 2 * index} 0 R" for index in range(len(pages)))
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        b"<< /Type /Font /Subtype /Type0 /BaseFont /Batang /Encoding /Identity-H /DescendantFonts [5 0 R] /ToUnicode 6 0 R >>",
+        b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Batang /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> "
+        b"/DW 1000 /W [32 [300]] /FontDescriptor << /Type /FontDescriptor /FontName /Batang /Flags 4 /FontBBox [0 -200 1000 800] /ItalicAngle 0 "
+        b"/Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >> >>",
+        b"<< /Length %d >>\nstream\n" % len(_TO_UNICODE) + _TO_UNICODE + b"\nendstream",
+    ]
+    for index, page in enumerate(pages):
+        content = "\n".join(page.content).encode("latin-1")
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page.width} {page.height}] /Rotate {rotate} "
+                       f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {first + 2 * index + 1} 0 R >>".encode())
+        objects.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
+    out = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(out)

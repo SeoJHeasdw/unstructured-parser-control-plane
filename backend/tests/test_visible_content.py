@@ -215,7 +215,7 @@ def test_in_cell_checkbox_values_become_marks(client):
     assert report["spots_total"] == 0, report["spots"]
 
 
-def _cell_picture_book() -> bytes:
+def _cell_picture_book(function: bool = False, stored: bool = True) -> bytes:
     """Analytical!C19는 칸 안 그림, C20은 그림이 아닌 서식 있는 값. 둘 다 칸 값은 #VALUE!로 저장된다."""
     import openpyxl
     book = openpyxl.Workbook()
@@ -226,7 +226,8 @@ def _cell_picture_book() -> bytes:
     sheet.move_range("A1:D3", rows=17)
     data = io.BytesIO()
     book.save(data)
-    return files.with_cell_pictures(data.getvalue(), [("xl/worksheets/sheet1.xml", "C19", "image"), ("xl/worksheets/sheet1.xml", "C20", "entity")])
+    return files.with_cell_pictures(data.getvalue(), [("xl/worksheets/sheet1.xml", "C19", "image"), ("xl/worksheets/sheet1.xml", "C20", "entity")],
+                                    function, stored)
 
 
 def test_a_picture_placed_in_a_cell_is_a_picture_not_its_stored_error_value(tmp_path):
@@ -247,9 +248,50 @@ def test_a_picture_in_a_cell_is_counted_as_a_picture_and_not_reported_as_a_chang
     pytest.importorskip("docling.document_converter")
     result, _, report = _parse(client, "칸 그림.xlsx", _cell_picture_book())
     row = next(line for line in result["markdown"].split("\n") if line.startswith("| Purity"))
-    assert "<!-- image -->" in row
+    assert "[그림 C19]" in row and "<!-- image -->" not in result["markdown"]
     assert [spot["kind"] for spot in report["spots"]] == ["image_unread"], report["spots"]
     assert any("래스터 그림 1개" in warning for warning in result["warnings"]), result["warnings"]
+    assert any("Analytical!C19" in warning and "#UNKNOWN!" in warning for warning in result["warnings"]), result["warnings"]
+
+
+@pytest.mark.parametrize("function", [False, True])
+def test_ocr_text_of_a_picture_in_a_cell_goes_into_that_cell(client, monkeypatch, function):
+    """'셀에 배치'한 그림과 IMAGE 함수 그림: 읽은 글이 문서 끝이 아니라 그림이 든 칸에 남는다."""
+    pytest.importorskip("docling.document_converter")
+    from tests.fake_ocr import FakeOcr
+    fake = FakeOcr(lambda prompt, png: "Main peak 98.1%")
+    fake.env(monkeypatch)
+    try:
+        result, _, report = _parse(client, "칸 그림 OCR.xlsx", _cell_picture_book(function))
+    finally:
+        fake.close()
+    row = next(line for line in result["markdown"].split("\n") if line.startswith("| Purity"))
+    assert [cell.strip() for cell in row.strip("|").split("|")] == ["Purity", "SEC-HPLC", "[그림 OCR] Main peak 98.1%", "≥ 95%"]
+    assert "보충 추출" not in result["markdown"] and "<!-- image -->" not in result["markdown"]
+    assert [spot["kind"] for spot in report["spots"]] == ["image_ocr"], report["spots"]
+
+
+def test_an_image_function_without_a_stored_picture_is_announced(client):
+    pytest.importorskip("docling.document_converter")
+    result, _, report = _parse(client, "주소만.xlsx", _cell_picture_book(True, stored=False))
+    row = next(line for line in result["markdown"].split("\n") if line.startswith("| Purity"))
+    assert "[그림 C19]" in row and "#VALUE!" not in row
+    assert any("Analytical!C19" in warning and "저장되지 않아" in warning for warning in result["warnings"]), result["warnings"]
+    assert [spot["kind"] for spot in report["spots"]] == ["image_unread"], report["spots"]
+
+
+def test_error_text_in_a_cell_is_not_sent_to_the_ocr_model(client, monkeypatch):
+    """그림 없이 오류 글자만 있는 통합문서는 OCR 모델을 부르지 않는다."""
+    pytest.importorskip("docling.document_converter")
+    from tests.fake_ocr import FakeOcr
+    calls = []
+    fake = FakeOcr(lambda prompt, png: calls.append(1) or "x")
+    fake.env(monkeypatch)
+    try:
+        result, _, report = _parse(client, "오류 글자.xlsx", files.xlsx({"A1": "항목", "B1": "값", "A2": "Purity", "B2": "#UNKNOWN!"}, sheet="Data"))
+    finally:
+        fake.close()
+    assert "#UNKNOWN!" in result["markdown"] and not calls and report["spots_total"] == 0
 
 
 def test_options_are_checked_against_the_format(client):

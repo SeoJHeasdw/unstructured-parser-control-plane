@@ -259,8 +259,8 @@ def test_msg_bodies_codepages_and_protection(tmp_path):
     _, html_only = parse(outlook_msg("HTML", html='<html><head><meta charset="euc-kr"></head><body><p>압력 <b>0.5 bar</b></p>'
                                                   '<table><tr><td>pH</td><td>7.2</td></tr></table></body></html>'.encode("cp949")))
     assert "압력 0.5 bar" in html_only.markdown and "| pH | 7.2 |" in html_only.markdown
-    path, rtf = parse(outlook_msg("RTF만", rtf=True))
-    assert "_(본문이 압축 RTF로만 저장되어 읽지 않음)_" in rtf.markdown and ("rtf-skip", "") in codes.warning_codes(rtf.warnings, None)
+    path, rtf = parse(outlook_msg("RTF만", rtf=b"not rtf"))
+    assert "_(압축 RTF 본문이 손상되어 읽지 못함)_" in rtf.markdown and ("rtf-skip", "") in codes.warning_codes(rtf.warnings, None)
     reasons = verify(read_source(path, "MSG", settings), rtf.markdown, [], rtf.parser, "MSG", rtf.evidence)["reasons"]
     assert next(r for r in reasons if r["code"] == "source_unread")["blocking"]
     for message_class, code in (("IPM.Note.rpmsg.Microsoft.Voicemail", "drm_protected"), ("IPM.Note.SMIME", "encrypted")):

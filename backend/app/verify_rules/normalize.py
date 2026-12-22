@@ -39,8 +39,9 @@ FOLD = str.maketrans({
 })
 IMAGE_MARK = "<!-- image -->"  # Docling이 그림 자리에 남기는 표시
 # 콘솔이 결과에 넣는 이름표(원본 글이 아니다): 결과에만 있는 글 검사에서 원본으로 설명된 것으로 본다.
-CONSOLE_LABEL = re.compile(r"\[양식\s*입력값\]|^\s*(?:체크박스|글상자)\s+[A-Z]{1,3}\d+\s*:|발표자\s*메모\(\s*슬라이드\s*\d+\s*\)\s*:|^\s*메모\s*\d+\s*(?:\([^)]*\))?\s*:|^Word\s*메모\s*\d+\s*개$|^\s*시트\s*:|^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)"
+CONSOLE_LABEL = re.compile(r"\[양식\s*입력값\]|^\s*(?:체크박스|글상자)\s+[A-Z]{1,3}\d+\s*:|발표자\s*메모\(\s*슬라이드\s*\d+\s*\)\s*:|^\s*댓글\(\s*슬라이드\s*\d+[^)]*\)\s*:|^\s*셀\s*메모\s+[A-Z]{1,3}\d+\s*(?:\([^)]*\))?\s*:|^\s*메모\s*\d+\s*(?:\([^)]*\))?\s*:|^Word\s*메모\s*\d+\s*개$|^\s*시트\s*:|^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)"
                            r"(?: chart)?$|^_\(.*\)_$|^\(본문 없음\)$", re.IGNORECASE)
+EQUATION = re.compile(r"\$\$?[^$\n]*\\[A-Za-z]+[^$\n]*\$\$?")  # 파서가 수식(OMML)을 LaTeX로 적은 곳: 원본 글자 층에는 수식이 없다
 MAIL_STRUCTURE = re.compile(r"^\s*(?:\||#|_\()")  # 메일 결과의 헤더·첨부 표, 제목, 콘솔 안내
 CHART_KIND = re.compile(r"^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)(?: chart)?$", re.IGNORECASE)
 PICTURE_LABEL = "[그림 속 글자]"
