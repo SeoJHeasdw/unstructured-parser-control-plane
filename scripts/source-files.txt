@@ -87,8 +87,10 @@ backend/app/original_view.py
 backend/app/parse_policy.py
 backend/app/parse_worker.py
 backend/app/parsing.py
+backend/app/pdf_aligned.py
 backend/app/pdf_find.py
 backend/app/pdf_forms.py
+backend/app/pdf_glyphs.py
 backend/app/pdf_layers.py
 backend/app/pdf_links.py
 backend/app/pdf_page.py
@@ -173,6 +175,7 @@ backend/app/verify_rules/csv_grid.py
 backend/app/verify_rules/hidden_layer.py
 backend/app/verify_rules/mail_alternative.py
 backend/app/verify_rules/normalize.py
+backend/app/verify_rules/pdf_layout.py
 backend/app/verify_rules/pictures.py
 backend/app/verify_rules/result.py
 backend/app/verify_rules/result_only.py
@@ -186,6 +189,7 @@ backend/app/xlsx_format.py
 backend/app/xlsx_formula.py
 backend/app/xlsx_layout.py
 backend/app/xlsx_numfmt.py
+backend/app/xlsx_strikes.py
 backend/app/xlsx_table_styles.py
 backend/app/xlsx_tables.py
 backend/app/xlsx_view.py
@@ -199,6 +203,7 @@ backend/tests/legacy/plan.doc
 backend/tests/legacy/results.xls
 backend/tests/legacy/slides.ppt
 backend/tests/metafiles.py
+backend/tests/mixed_workbook.py
 backend/tests/pdf_fixtures.py
 backend/tests/raw_upload.py
 backend/tests/synthetic_files.py
@@ -233,6 +238,7 @@ backend/tests/test_launcher.py
 backend/tests/test_legacy_office.py
 backend/tests/test_lineage.py
 backend/tests/test_live_api.py
+backend/tests/test_mixed_workbook.py
 backend/tests/test_model_bundle.py
 backend/tests/test_model_probes.py
 backend/tests/test_models_and_portability.py
@@ -247,6 +253,7 @@ backend/tests/test_ocr_parallel.py
 backend/tests/test_parse_policy.py
 backend/tests/test_parser_resilience.py
 backend/tests/test_parser_structure.py
+backend/tests/test_pdf_aligned.py
 backend/tests/test_pdf_hidden_layer.py
 backend/tests/test_pdf_page.py
 backend/tests/test_public_repo.py
@@ -290,6 +297,7 @@ backend/tests/test_symbol_forms.py
 backend/tests/test_unattended.py
 backend/tests/test_vectordb.py
 backend/tests/test_verify.py
+backend/tests/test_verify_blind_spots.py
 backend/tests/test_verify_rules.py
 backend/tests/test_verify_two_way.py
 backend/tests/test_visible_content.py

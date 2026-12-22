@@ -2,23 +2,25 @@
 
 - 읽는 증거: 원본 글자의 행별 칸(`SourceLine.cells`: 주소·값·다른 표기, 시트 행 번호, 결과에서 뺀 숨긴 열), 결과 줄과 표 칸, 결과 위치
   기록의 시트 행 → 결과 줄(`ResultView.rows`)과 단위 영역, 결과 끝 보충 추출, 같은 통합문서의 차트(계열 이름·범주·값·캐시, 차트 데이터 표 대조용).
-- 만드는 발견: `cell_changed`·`cell_missing`(칸마다, 뜻 있는 글자면 높음), `cell_moved`(낮음: 같은 행 다른 칸), `cell_added`(원본에서 빈 칸인데
-  결과 값이 있음, 숫자·판정어면 높음), 시트 영역에서 원본 행과 맞추지 않은 줄 중 `chart_table`(높음: 차트 데이터 표 값이 원본 차트와 다름)과
-  `added`(원본 셀·차트 값으로 설명되지 않는 줄·행).
+- 만드는 발견: `cell_changed`·`cell_missing`(칸마다, 숫자·판정어·부정하는 말이면 높음), `cell_moved`(같은 행 다른 칸. 두 값이 서로 바뀌었거나 일부 칸만
+  옮겨 갔으면 칸 값과 같은 기준, 행 전체가 같은 만큼 밀렸으면 낮음), `cell_added`(원본에서 빈 칸인데 결과 값이 있음, 숫자·판정어면 높음), 시트 영역에서
+  원본 행과 맞추지 않은 줄 중 `chart_table`(높음: 차트 데이터 표 값이 원본 차트와 다름)과 `added`(원본 셀·차트 값으로 설명되지 않거나 원본보다 많이 나오는 줄·행).
+  제자리에 있는 옆 칸의 값은 이 칸 값의 근거로 쓰지 않는다(반복 측정값 '99.2 | 99.2'에서 하나만 바뀐 것을 넘기지 않게).
 - 덮어쓰거나 억제하는 발견: 다른 규칙의 발견은 읽지 않는다. 숨긴 시트가 결과에 거의 없으면(맞춘 글자 50% 미만) 이 단위의 후보를 모두 버리고
   `hidden`으로 알린다(파서가 숨긴 시트를 넣지 않은 것).
 - 판정 근거로 넘기는 것: 숨겨서 결과에 없는 단위(`hidden`). 판정 이유는 Verifier가 만든다."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 import re
 
 from app.verify_rules import UnitCheck
 from app.verify_rules.chart import same_value, value_text
 from app.verify_rules.normalize import (CHART_KIND, CONSOLE_LABEL, HEADING, IMAGE_MARK, PICTURE_PLACE, SEPARATOR,
-                                        cell_texts as split_cell_texts, cells as split_cells, clip, compact, unlayered, value_key)
-from app.verify_rules.severity import sensitive, verdict
+                                        cell_texts as split_cell_texts, cells as split_cells, clip, compact, holds, join_values, unlayered,
+                                        value_key)
+from app.verify_rules.severity import sensitive, weighty_change
 from app.xlsx_controls import column_letters
 
 _COLUMN = re.compile(r"([A-Z]{1,3})\d+")
@@ -112,9 +114,12 @@ class CellRule:
             alternates = [(split_cells(self.view.raw[t - 1]), sp == 1 and not self.view.raw[t - 1].lstrip().startswith("|"))
                           for t, _, sp in (self.view.rows.get((unit.sheet, line.row)) or [])[1:]] if unit.sheet and located else []
             missing, shifted = [], []
-            used: set[int] = set()  # 원본 칸과 맞춘 결과 칸 위치
+            positions = [self._position(unit, cell, start_column) for cell in cells]
+            in_place = {at for at, choices in zip(positions, options) if 0 <= at < len(result_cells) and result_cells[at] in choices}
+            used = set(in_place)  # 원본 칸과 맞춘 결과 칸 위치
+            loose = [value for k, value in enumerate(result_cells) if k not in in_place]  # 제 원본 칸으로 설명되지 않은 값
             row_values = "".join(choices[0] for choices in options if choices)
-            for cell, choices in zip(cells, options):
+            for cell, choices, position in zip(cells, options, positions):
                 if not choices:
                     continue
                 if alternates and not (result_cells and any(choice in result_cells for choice in choices)) and any(
@@ -123,25 +128,22 @@ class CellRule:
                         for alt_cells, alt_single in alternates):
                     matched += len(compact(cell["value"]))
                     continue
-                position = _column_index(cell["cell"]) - start_column if unit.sheet else _csv_column(cell["cell"]) - 1
-                if unit.sheet and unit.skipped_cols:  # 결과에서 뺀 숨긴 열만큼 앞당겨진다
-                    position -= sum(1 for column in unit.skipped_cols if start_column <= column < _column_index(cell["cell"]))
                 here = result_cells[position] if 0 <= position < len(result_cells) else ""
-                if here in choices:
+                if position in in_place:
                     matched += len(compact(cell["value"]))
-                    used.add(position)
-                elif any(choice in result_cells for choice in choices):
+                elif any(choice in loose for choice in choices):
                     matched += len(compact(cell["value"]))
-                    used.update(k for k, value in enumerate(result_cells) if value in choices)
+                    found = [k for k, value in enumerate(result_cells) if value in choices and k not in in_place]
+                    used.update(found)
                     if unit.sheet and target and located:
-                        shifted.append((cell, None))
+                        shifted.append((cell, result_texts[position] if here else "", found[0] - position))
                 elif here and PICTURE_PLACE.search(result_texts[position]) and any(choice and choice in here for choice in choices):
                     matched += len(compact(cell["value"]))
                     used.add(position)
                 elif here and not single and _appended(here, choices, row_values):
                     missing.append((cell, result_texts[position]))  # 제자리 칸에 원본 값 + 원본에 없는 글('온습도계' → '온습도계37.4', '1.25bar' → '1.25mbar')
                     used.add(position)
-                elif any(choice and choice in "".join(result_cells[max(0, position - 1):position + 2] if here else result_cells)
+                elif any(holds(join_values([value for k, value in enumerate(result_cells) if k not in in_place and (not here or abs(k - position) <= 1)]), choice)
                          for choice in choices if len(choice) >= 4 or single):
                     matched += len(compact(cell["value"]))  # 칸이 합쳐졌거나 줄바꿈이 다르다(제자리 칸 앞뒤에서만: 다른 칸의 같은 글로 넘어가지 않게)
                 elif len(choices[0]) >= 4 and choices[0] in self.view.supplement_text:
@@ -167,15 +169,19 @@ class CellRule:
                 ref = f"{unit.sheet}!{cell['cell']}" if unit.sheet else f"{line.ref} {cell['cell'].split()[-1]}"
                 message = (f"{unit.label} {line.ref}: 원본 칸 {cell['cell']} '{clip(cell['value'], 0, 40)}'"
                            + (f"이(가) 결과의 같은 칸에서 '{clip(produced, 0, 40)}'(으)로 다릅니다." if produced else "이(가) 결과의 같은 행에 없습니다."))
-                out.add(unit, "high" if sensitive(cell["value"]) else "medium", "cell_changed" if produced else "cell_missing", message,
+                out.add(unit, "high" if weighty_change(cell["value"], produced) else "medium", "cell_changed" if produced else "cell_missing", message,
                         ref=ref, line=line_no, source=clip(line.text), source_hit=cell["value"], result=self.view.text_at(line_no),
                         result_hit=produced or "", cell=cell["cell"] if unit.sheet else None)
             if shifted:
                 shown = shifted[:4]
-                names = ", ".join(f"{cell['cell']} '{clip(cell['value'], 0, 40)}'" for cell, _ in shown)
+                names = ", ".join(f"{cell['cell']} '{clip(cell['value'], 0, 40)}'" + (f"(그 칸에는 '{clip(other, 0, 40)}')" if other else "")
+                                  for cell, other, _ in shown)
+                # 행 전체가 같은 만큼 밀렸으면 표의 시작 열 기록이 어긋난 것이고, 일부 칸만 옮겨 갔으면 값이 다른 열에 놓인 것이다.
+                whole_row = not in_place and len({offset for _, _, offset in shifted}) == 1
+                severity = "low" if whole_row else "high" if any(weighty_change(cell["value"], other) for cell, other, _ in shifted) else "medium"
                 more = f" 외 {len(shifted) - len(shown)}칸" if len(shifted) > len(shown) else ""
                 ref = f"{unit.sheet}!{shown[0][0]['cell']}" if unit.sheet else f"{line.ref} {shown[0][0]['cell'].split()[-1]}"
-                out.add(unit, "low", "cell_moved", f"{unit.label} {line.ref}: 원본 칸 {names}{more}이(가) 결과의 같은 행 다른 칸에 있습니다(열 밀림 확인).",
+                out.add(unit, severity, "cell_moved", f"{unit.label} {line.ref}: 원본 칸 {names}{more}이(가) 결과의 같은 행 다른 칸에 있습니다({'값이 서로 바뀌었는지' if any(other for _, other, _ in shifted) and not whole_row else '열 밀림'} 확인).",
                         ref=ref, line=line_no, source=clip(line.text), source_hit=shown[0][0]["value"], result=self.view.text_at(line_no),
                         cell=shown[0][0]["cell"] if unit.sheet else None)
         if unit.kind == "hidden" and total and matched / total < 0.5:
@@ -189,6 +195,14 @@ class CellRule:
         stats["coverage"] = round(matched / total, 4) if total else None
         stats["spots"] = len(out.findings)
         return out
+
+    @staticmethod
+    def _position(unit, cell: dict, start_column: int) -> int:
+        """원본 칸이 결과 행에서 놓일 칸 위치(0부터). 결과에서 뺀 숨긴 열만큼 앞당겨진다."""
+        if not unit.sheet:
+            return _csv_column(cell["cell"]) - 1
+        column = _column_index(cell["cell"])
+        return column - start_column - sum(1 for skipped in unit.skipped_cols if start_column <= skipped < column)
 
     def _added_cells(self, unit, row: int, result_cells: list[str], result_texts: list[str], used: set[int],
                      start_column: int, grid: dict) -> list[tuple[str, str, str]]:
@@ -221,7 +235,7 @@ class CellRule:
 
     def _added_spot(self, out: CellCheck, unit, line, target: int, added: list[tuple[str, str, str]]) -> None:
         names = ", ".join(f"{cell} '{clip(text, 0, 30)}'" for cell, _, text in added[:4]) + (f" 외 {len(added) - 4}칸" if len(added) > 4 else "")
-        out.add(unit, "high" if any(sensitive(value) or verdict(value) for _, value, _ in added) else "medium", "cell_added",
+        out.add(unit, "high" if any(weighty_change("", value) for _, value, _ in added) else "medium", "cell_added",
                 f"{unit.label} {line.ref}: 원본에서 빈 칸인 {names}에 결과 값이 있습니다(원본에 없는 값).",
                 ref=f"{unit.sheet}!{added[0][0]}", line=target, source=clip(line.text), result=self.view.text_at(target, added[0][2]),
                 result_hit=added[0][2], cell=added[0][0])
@@ -254,6 +268,10 @@ class CellRule:
                     shown = [value_text(value)] + ([str(cache.get(str(i), cache.get(i)))] if cache else [])
                     expected.setdefault(category, []).append(shown)
         source_text = None
+        values: set[str] = set()
+        rows_out = {tuple(cell for cell in self.view.table_row(n)[1] if cell) for n in mapped if self.view.is_row(n)}  # 원본 행과 맞춘 결과 행
+        texts_out = Counter(value_key(self.view.plain[n].strip()) for n in region if n in mapped and not self.view.is_row(n))
+        in_chart = False  # 차트 종류 줄 아래의 데이터 표: 원본 셀과 같은 값이 한 번 더 나온다
         sheets = self._sheet_names
         has_picture = any(IMAGE_MARK in self.view.raw[n - 1] for n in region)
         for n in region:
@@ -265,14 +283,26 @@ class CellRule:
                 entries = self.view.rows.get((unit.sheet, int(address[2])), ())
                 if (n, _column_index(address[1] + address[2]), 1) in entries:
                     continue
-            if CHART_KIND.match(plain) or (HEADING.match(raw) and CONSOLE_LABEL.match(plain)):
+            if CHART_KIND.match(plain):
+                in_chart = True
                 continue
+            if HEADING.match(raw) and CONSOLE_LABEL.match(plain):
+                continue
+            in_chart = in_chart and (not plain or raw.lstrip().startswith("|"))
             plain = CONSOLE_LABEL.sub("", plain).strip()
             key = value_key(plain)
             if not key or SEPARATOR.match(raw):
                 continue
             if source_text is None:
                 source_text = "".join(choice for choices in grid.values() for choice in choices)
+                values = {choice for choices in grid.values() for choice in choices}
+            if not raw.lstrip().startswith("|") and texts_out[key] and key not in titles:
+                times = sum(1 for choices in grid.values() if key in choices)
+                if texts_out[key] >= times > 0:
+                    out.add(unit, "high" if sensitive(plain) else "medium", "added",
+                            f"{unit.label} 결과 줄 '{clip(plain, 0, 60)}'이(가) 원본보다 많이 나옵니다(중복).",
+                            line=n, result=self.view.text_at(n), result_hit=plain)
+                    continue
             if n in rows_here and not raw.lstrip().startswith("|") and key in source_text:
                 continue
             if unlayered(raw):
@@ -299,9 +329,14 @@ class CellRule:
                                 ref=f"차트 표 {texts[0]}", line=n, source=f"원본 차트 {texts[0]} = {options[0]}", source_hit=str(options[0]),
                                 result=self.view.text_at(n, text), result_hit=text)
                     continue
-                if all(cell in source_text for cell in filled):
-                    continue  # 원본 셀 값(같은 표를 한 번 더 냄)
                 visible = [text for cell, text in zip(cells, texts) if cell]
+                if not in_chart and len(filled) > 1 and tuple(filled) in rows_out:
+                    out.add(unit, "high" if any(sensitive(cell) for cell in filled) else "medium", "added",
+                            f"{unit.label} 결과 행 '{clip(' | '.join(visible), 0, 60)}'이(가) 한 번 더 나옵니다(원본 행과 같은 내용 — 중복).",
+                            line=n, result=self.view.text_at(n, visible[0]), result_hit=visible[0])
+                    continue
+                if all(cell in values or (cell in source_text if in_chart else len(cell) >= 4 and holds(source_text, cell)) for cell in filled):
+                    continue  # 원본 셀 값(차트 표, 여러 칸을 합친 값)
                 out.add(unit, "high" if any(sensitive(cell) for cell in filled) else "medium", "added",
                         f"{unit.label} 결과 행 '{clip(' | '.join(visible), 0, 60)}'은(는) 원본 셀·차트 값으로 설명되지 않습니다.",
                         line=n, result=self.view.text_at(n, visible[0]), result_hit=visible[0])

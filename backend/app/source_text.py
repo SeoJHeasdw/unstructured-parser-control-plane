@@ -71,6 +71,8 @@ class SourceUnit:
     lines: list[SourceLine] = field(default_factory=list)
     # PDF: 그림 위의 보이지 않는 글자 묶음(pdf_layers.HiddenRegion.as_dict). 화면에 보이는 값으로 확인되지 않은 글자다.
     regions: list[dict] = field(default_factory=list)
+    # PDF: 표로 보이지만 칸을 정하지 못한 자리(pdf_aligned.Doubt). bbox는 글이 놓인 방향의 쪽 좌표(왼쪽, 위, 오른쪽, 아래).
+    layout: list[dict] = field(default_factory=list)
     # XLSX·XLSM 차트(kind='chart'): 계열마다 참조 셀의 저장 값과 차트에 저장된 표시값(numCache). 대조는 verify가 한다.
     chart: dict | None = None
     # XLSX·XLSM: 실행 정책으로 결과에서 뺀 숨긴 열(1부터). 결과 표의 칸 위치는 이 열들만큼 앞당겨진다.
@@ -169,7 +171,7 @@ def _pdf(path, budget: _Budget, policies: dict | None = None) -> SourceText:
     except ImportError as exc:
         raise SourceUnavailable("PDF 글자 층을 읽을 구성 요소(pypdfium2)가 없습니다. setup을 --lite 없이 실행해 주세요.") from exc
     from app.pdf_forms import form_lines
-    from app.pdf_layers import PDFIUM, big_pictures, observe
+    from app.pdf_layers import PDFIUM, big_pictures, blank_page, observe
     from app.pdf_page import read_page
     units: list[SourceUnit] = []
     notes: list[str] = []
@@ -188,9 +190,11 @@ def _pdf(path, budget: _Budget, policies: dict | None = None) -> SourceText:
                     layers = observe(page, textpage)
                     shown = read_page(page, textpage, layers, keep_covered=policies.get("pdf_covered") == "include",
                                       keep_outside=policies.get("pdf_cropped") == "include",
-                                      tables=policies.get("pdf_tables", "cells") == "cells")  # 파서와 같은 기준
+                                      tables=policies.get("pdf_tables", "cells") == "cells",
+                                      aligned=policies.get("pdf_aligned_tables", "cells") == "cells")  # 파서와 같은 기준
                     cut, text = shown.removed, _clean(shown.text)
                     big = len(big_pictures(page))
+                    blank = not text.strip() and blank_page(page)
                 finally:
                     textpage.close()
                     page.close()
@@ -200,8 +204,12 @@ def _pdf(path, budget: _Budget, policies: dict | None = None) -> SourceText:
                     unit.note = "화면에 보이지 않는 글자(" + ", ".join(
                         f"{'가린 글자' if reason == 'covered' else 'CropBox 밖'} '{value[:40]}'" for reason, value in cut.items()) + ")는 대조에서 뺌"
                 unit.regions = [region.as_dict() for region in layers.regions]
+                unit.layout = [{"kind": doubt.kind, "text": _clean(doubt.text), "rows": doubt.rows, "ready": doubt.ready,
+                                "bbox": [round(value, 1) for value in doubt.box]} for doubt in shown.doubts]
                 visible = [ch for ch in text if not ch.isspace()]
-                if not visible:
+                if not visible and blank:
+                    unit.note = "그려진 것이 없는 빈 쪽"
+                elif not visible:
                     unit.kind, unit.note = "scan", "글자 층 없음(스캔·그림 쪽): 결과 글자가 있다면 OCR 모델이 읽은 것이라 사람이 원본과 대조해야 합니다."
                 elif len(visible) >= 20 and len(_GARBLED.findall(text)) / len(visible) > 0.1:
                     unit.kind, unit.note = "garbled", "글자 층이 깨져 있음(글꼴의 유니코드 대응 없음): 자동 대조를 믿을 수 없어 사람이 봐야 합니다."

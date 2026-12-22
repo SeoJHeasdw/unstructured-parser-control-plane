@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowRightLeft, FileSearch, TriangleAlert } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { findOnSourcePage, findSourceText, getParseRun, getSourcePreview, listParseRuns, liveSourceMediaUrl, liveSourcePageUrl, liveSourceUrl, liveSourceViewUrl } from '../api/live';
+import { findOnSourcePage, findSourceText, getParseRun, getSourcePreview, listParseRuns, locateOnSourcePage, liveSourceMediaUrl, liveSourcePageUrl, liveSourceUrl, liveSourceViewUrl } from '../api/live';
 import type { FindQuery } from './textSearch';
 import type { LiveDoc, ParseRun, StoredParseRun } from '../api/live';
 import { ReviewDesk } from './ReviewDesk';
@@ -13,7 +13,7 @@ import { originalSize } from '../documentMetrics';
 import { OcrTimingDetails } from '../OcrTimingDetails';
 import { ImageFrames, OriginalPane, PdfSource, SourceTextView, TextSource, WorksheetSource } from './SourceViewer';
 import type { RunSide } from './RunSummary';
-import type { ResultPane, ReviewLocation } from './ResultReview';
+import type { PageMark, ResultPane, ReviewLocation } from './ResultReview';
 
 // DOCX·PPTX 원본 그리기는 큰 라이브러리(docx-preview·JSZip)를 쓰므로 필요할 때만 불러온다.
 const OfficeSource = lazy(() => import('./OfficeSource'));
@@ -60,6 +60,7 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
   const [selection, setSelection] = useState<{ left: string; right: string }>();
   const [location, setLocation] = useState<ReviewLocation | undefined>(() => focus?.page || focus?.sheet
     ? { page: focus.page ?? null, sheet: focus.sheet ?? null, cell: focus.cell } : undefined);
+  const [followed, setFollowed] = useState<{ location: ReviewLocation; n: number }>();
   const [retry, setRetry] = useState(0);
   const { id } = doc;
   const revision = retry;
@@ -80,6 +81,10 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
   const findSource = useCallback((text: string, ignoreSpaces: boolean, signal: AbortSignal) => findSourceText(id, text, ignoreSpaces, signal, 200, sourceId || undefined), [id, sourceId]);
   const other = useLoad(loadOther, active && !!sourceId && sourceId !== left && sourceId !== right, retry);
   const sourceResult = sourceId === right ? candidate : sourceId === left ? baseline : other;
+
+  // 원본에서 칸을 고르거나 쪽·시트를 옮기면 결과 칸도 그 자리로 간다.
+  const follow = useCallback((next: ReviewLocation) => setFollowed(previous => ({ location: next, n: (previous?.n ?? 0) + 1 })), []);
+  const moveOriginal = useCallback((next: ReviewLocation) => { setLocation(next); follow(next); }, [follow]);
 
   function change(next: { left: string; right: string }) {
     setSelection(next);
@@ -122,8 +127,8 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
     pairStatus={pairError ? errorPanel(pairError) : !baseline?.data || !candidate?.data ? pending : undefined}
     sourceStatus={sourceResult?.error ? errorPanel(sourceResult.error) : !sourceResult?.data ? pending : undefined}
     sourceKey={sourceId} onEvidenceSide={side => setSourceRun(side === 'left' ? left : right)}
-    sourcePane={runPane(sourceResult?.data, doc)} onLocation={setLocation}
-    original={<SourceOriginal doc={doc} runId={sourceId} active={active && (mode === 'source' || runs.length < 2)} location={location} onLocation={setLocation}/>}
+    sourcePane={runPane(sourceResult?.data, doc)} onLocation={setLocation} followed={followed}
+    original={<SourceOriginal doc={doc} runId={sourceId} active={active && (mode === 'source' || runs.length < 2)} location={location} onLocation={moveOriginal} onPick={follow}/>}
     sourceControl={<label className="reader-select">성공 실행<select className="ui-select" value={sourceId} onChange={e => { setSourceRun(e.target.value); setLocation(undefined); }}>
       {runs.map(r => <option key={r.run_id} value={r.run_id}>{runLabel(r)}</option>)}</select></label>}
     pairControls={<div className="pair-pickers"><div>이전 실행{picker('left')}</div><div>현재 실행{picker('right')}</div></div>}
@@ -167,9 +172,11 @@ const IMAGE_MIME: Readonly<Record<string, string>> = Object.freeze({
   SVG: 'image/svg+xml',
 });
 
-function SourceOriginal({ doc, runId, active, location, onLocation }: {
+function SourceOriginal({ doc, runId, active, location, onLocation, onPick }: {
   /** 원본 글자 보기(메일·HTML)를 읽을 실행. 없으면 문서 기본 보기 */
   doc: LiveDoc; runId?: string; active: boolean; location?: ReviewLocation; onLocation: (location: ReviewLocation) => void;
+  /** 원본 보기는 그대로 두고 결과만 그 칸으로(시트의 칸을 눌렀을 때) */
+  onPick?: (location: ReviewLocation) => void;
 }) {
   const { id, format } = doc;
   const href = liveSourceUrl(id);
@@ -201,6 +208,8 @@ function SourceOriginal({ doc, runId, active, location, onLocation }: {
   const media = useCallback((part: string) => liveSourceMediaUrl(id, part), [id]);
   const findOnPage = useCallback((number: number, query: FindQuery, signal: AbortSignal) => findOnSourcePage(id, number, query.text, query.ignoreSpaces, signal), [id]);
 
+  const locate = useCallback((number: number, mark: PageMark, signal: AbortSignal) => locateOnSourcePage(id, number, mark, signal), [id]);
+
   useEffect(() => {
     if (!image?.data) return;
     const url = URL.createObjectURL(image.data);
@@ -210,10 +219,11 @@ function SourceOriginal({ doc, runId, active, location, onLocation }: {
   }, [image?.data]);
 
   const renderPreview = pdf ? (expanded: boolean) => <PdfSource href={href} page={page} expanded={expanded}
-      onPage={next => onLocation({ page: next, sheet: null })} pageImage={pageImage} findOnPage={findOnPage} />
+      onPage={next => onLocation({ page: next, sheet: null })} pageImage={pageImage} findOnPage={findOnPage}
+      pageCount={doc.pdf_pages ?? undefined} mark={location?.mark} locate={locate} />
     : SERVER_IMAGE.has(format) ? () => <ImageFrames id={id} name={doc.name} />
     : TEXT_VIEW.has(format) ? () => <SourceTextView id={id} run={runId || undefined} />
-    : data?.kind === 'sheet' ? () => <WorksheetSource key={`${data.sheet}!${data.cell}`} scope={doc.id} data={data} onLocation={onLocation} media={media} />
+    : data?.kind === 'sheet' ? () => <WorksheetSource key={`${data.sheet}!${data.cell}`} scope={doc.id} data={data} onLocation={onLocation} onPick={onPick} media={media} />
     : data?.kind === 'text' ? () => <TextSource {...data} />
     : imageUrl && !imageFailed ? () => <div className="compare-image-source"><img src={imageUrl} alt={doc.name} onError={() => setImageFailed(true)} /></div>
     : office && officeFile?.data ? (expanded: boolean) => <Suspense fallback={<p className="office-status" role="status">원본 보기를 준비하는 중…</p>}>

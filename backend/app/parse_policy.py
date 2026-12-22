@@ -75,6 +75,10 @@ POLICIES: tuple[Policy, ...] = (
            (Choice("cells", "칸으로 읽기 — 괘선으로 그린 표(글자 층 파서 경로)"), Choice("lines", "줄 글자로 두기 — 표도 쪽에 적힌 줄 순서대로")),
            "cells", "병합한 칸의 값이 어느 행의 값인지 줄 글자에서는 알 수 없다. 상자·화살표 그림을 표로 잘못 읽은 문서만 줄 글자로 다시 파싱한다. "
            "Docling PDF 모델 경로는 모델이 표를 읽는다.", legacy="lines"),
+    Policy("pdf_aligned_tables", "선으로 다 나뉘지 않은 PDF 표", "PDF", frozenset({"PDF"}), "PDF",
+           (Choice("cells", "칸으로 읽기 — 글자가 놓인 자리로 열과 행을 나눔(글자 층 파서 경로)"), Choice("lines", "나누지 않기 — 선이 있는 곳만 칸으로")),
+           "cells", "선이 없거나 머리글 아래에만 선이 있는 표는 줄 글자로는 빈 칸의 자리가 사라지고, 세로선만 있는 표는 여러 행이 한 행으로 합쳐진다. "
+           "자리로 정할 수 없는 표는 줄 글자로 두고 자동 대조가 사람에게 알린다. ‘PDF 표’를 줄 글자로 두면 이 설정은 쓰지 않는다.", legacy="lines"),
     Policy("docx_hidden_text", "Word 숨김 글자", "Word", WORD_FORMATS, "Word 문서(DOCX·DOCM·DOC·RTF)",
            (Choice("exclude", "빼기 — 화면·인쇄에 보이는 글만"), Choice("include", "넣기 — 숨김 서식 글자도")),
            "exclude", "숨김 서식 글자는 작성자 메모·이전 문구인 경우가 많고 인쇄본에 없다.", legacy="exclude"),

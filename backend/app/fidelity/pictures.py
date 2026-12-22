@@ -13,6 +13,16 @@ from app.notices import notice
 from app.ocr_model import THINKING_ONLY
 
 
+def ocr_evidence(inventory: dict) -> dict | None:
+    """실행 근거에 남길 Office 그림 OCR 통계(보낸 그림이 있을 때만). left: OCR로 보내지 않아 글자를 읽지 못한 그림 수."""
+    stats, images = inventory.get("ocr") or {}, inventory.get("images") or {}
+    if not stats.get("attempted"):
+        return None
+    raster = images.get("raster", 0) + images.get("raster_in_svg", 0) - (stats["attempted"] - images.get("metafile_ocr", 0))
+    return {**{key: stats.get(key, 0) for key in ("attempted", "recognized", "empty", "failed")},
+            "left": max(0, raster) + images.get("metafile_unread", 0)}
+
+
 def _done(value) -> Future:
     future: Future = Future()
     future.set_result(value)

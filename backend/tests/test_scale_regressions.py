@@ -97,9 +97,18 @@ def test_compact_matches_the_character_by_character_definition():
     assert set(normalize.WHITESPACE) == {chr(i) for i in range(0x110000) if chr(i).isspace()}
 
     def reference(text):
-        return "".join(ch for ch in normalize.fold(text) if not ch.isspace() and ch not in normalize.IGNORED)
+        """공백·꾸밈 글자를 뺀 글. 숫자와 숫자 사이의 공백·칸 경계만 빈칸 하나로 남는다('1 2.5'와 '12.5'는 다른 수다)."""
+        out, gap = "", False
+        for ch in normalize.fold(text):
+            if ch.isspace() or ch in normalize.IGNORED:
+                gap = gap or ch.isspace() or ch == "|"
+                continue
+            out += (" " if gap and ch in "0123456789" and out[-1:] and out[-1] in "0123456789" else "") + ch
+            gap = False
+        return out
     pool = list(normalize.WHITESPACE) + list(normalize.IGNORED) + [chr(k) for k in normalize.FOLD] + list("가나 ab 0.5 ℃≤±é") + ["é"]
     rng = random.Random(7)
     for _ in range(5000):
         text = "".join(rng.choice(pool) for _ in range(rng.randint(0, 30)))
         assert normalize.compact(text) == reference(text), repr(text)
+        assert normalize.compact_map(text)[-1] == len(reference(text)), repr(text)

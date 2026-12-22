@@ -19,7 +19,7 @@ from app.adapters.ocr import DESCRIPTION_UNAVAILABLE, ModelOcr, wants_descriptio
 from app.adapters.registry import TEXT_FORMATS, ParserRegistry
 from app.config import Settings
 from app.fidelity import OOXML_FORMATS, assess, prepare_copy, prepared_copy_path, probe
-from app.fidelity.pictures import PictureOcr
+from app.fidelity.pictures import PictureOcr, ocr_evidence
 from app.fidelity.reveal import reveal_copy
 from app.format_gate import check as check_format
 from app.format_readers.ooxml import check_archive
@@ -124,7 +124,9 @@ class ParseEngine:
             warnings.extend(parsed.warnings)
             ocr_enabled = parsed.ocr_enabled
             if fmt in OOXML_FORMATS:
-                markdown, extra, notes, fidelity, ocr_enabled = self._office(path, fmt, options, markdown, prepared, locations, ocr_enabled)
+                markdown, extra, notes, fidelity, ocr_enabled, read = self._office(path, fmt, options, markdown, prepared, locations, ocr_enabled)
+                if read:
+                    parsed = replace(parsed, evidence={**(parsed.evidence or {}), "office_ocr": read})
                 locations += extra
                 warnings += notes
                 if not markdown.strip():
@@ -146,11 +148,11 @@ class ParseEngine:
         return replace(done, warnings=[*notes, *done.warnings], evidence={**(done.evidence or {}), "read_as": copy.format})
 
     def _office(self, path: Path, fmt: str, options: dict, markdown: str, prepared: dict | None, locations: list,
-                ocr_enabled: bool | None) -> tuple[str, list, list[str], dict | None, bool | None]:
+                ocr_enabled: bool | None) -> tuple[str, list, list[str], dict | None, bool | None, dict | None]:
         """Office 원문 대조: 원본(파서 사본이 아니라)을 같은 파싱 설정으로 읽어 빠진 글자를 보충하고 손실을 경고한다.
-        (최종 본문, 보충 줄 위치, 경고, 충실도 보고, OCR 적용 여부)."""
+        (최종 본문, 보충 줄 위치, 경고, 충실도 보고, OCR 적용 여부, 그림 OCR 통계)."""
         warnings: list[str] = []
-        fidelity = None
+        fidelity = read = None
         ocr = ModelOcr(self.settings, options=options)
         describe = wants_description(self.settings, options)
         pictures = PictureOcr(ocr, describe=describe) if ocr.configured else None
@@ -163,6 +165,7 @@ class ParseEngine:
             warnings += notes
             if pictures:
                 warnings += pictures.notes()
+            read = ocr_evidence(inventory)
             if inventory["images"]["total"]:
                 ocr_enabled = bool(pictures and pictures.applied)
         except Exception as exc:
@@ -171,7 +174,7 @@ class ParseEngine:
         if fmt in WORKBOOKS or fmt in ("DOCX", "DOCM"):
             # 이름만 .xlsx·.docx로 바꾼 매크로 문서도 같은 경고를 받는다.
             warnings.extend(macro_notes(path, workbook=fmt in WORKBOOKS))
-        return markdown, extra, warnings, fidelity, ocr_enabled
+        return markdown, extra, warnings, fidelity, ocr_enabled, read
 
     def _run_parser(self, path: Path, fmt: str, options: dict | None):
         return self.parsers.parse(path, fmt, options) if options else self.parsers.parse(path, fmt)

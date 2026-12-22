@@ -108,9 +108,9 @@ def test_the_cell_rule_compares_sheet_cells_by_address_and_drops_a_hidden_sheet_
     view = _view(markdown, [sheet, hidden], located, fmt="XLSX")
     rule = CellRule(view, view.source, "XLSX")
     checked = rule.check(sheet, ResultIndex(view.regions["sheet:점검"], view.plain), True)
-    # 원본에서 빈 C2에 생긴 값(숫자라 높음)과 B2 값에 덧붙은 글. 콘솔이 넣은 시트 제목 줄은 결과에만 있는 줄로 세지 않는다
+    # 원본에서 빈 C2에 생긴 값(숫자라 높음)과 뒤집힌 판정(적합 → 부적합, 높음). 콘솔이 넣은 시트 제목 줄은 결과에만 있는 줄로 세지 않는다
     assert [(f["kind"], f["cell"], f["line"], f["severity"]) for f in checked.findings] == [
-        ("cell_added", "C2", 5, "high"), ("cell_changed", "B2", 5, "medium")]
+        ("cell_added", "C2", 5, "high"), ("cell_changed", "B2", 5, "high")]
     assert not checked.hidden and checked.stats["spots"] == 2 and "id" not in checked.findings[0]
     dropped = rule.check(hidden, ResultIndex(list(view.plain), view.plain), False)
     assert dropped.hidden and dropped.findings == [] and dropped.stats["state"] == "hidden"   # 파서가 숨긴 시트를 넣지 않음

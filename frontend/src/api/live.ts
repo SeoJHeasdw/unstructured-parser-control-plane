@@ -24,7 +24,7 @@ export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?
   xlsx_hidden?: 'exclude' | 'include'; xlsx_screened?: 'include' | 'exclude'; xlsx_hidden_sheets?: 'exclude' | 'include';
   pptx_hidden_slides?: 'exclude' | 'include'; pptx_covered?: 'exclude' | 'include'; pptx_notes?: 'include' | 'exclude'; pptx_comments?: 'include' | 'exclude';
   xlsx_comments?: 'include' | 'exclude';
-  pdf_covered?: 'exclude' | 'include'; pdf_cropped?: 'exclude' | 'include'; pdf_tables?: 'cells' | 'lines';
+  pdf_covered?: 'exclude' | 'include'; pdf_cropped?: 'exclude' | 'include'; pdf_tables?: 'cells' | 'lines'; pdf_aligned_tables?: 'cells' | 'lines';
   docx_hidden_text?: 'exclude' | 'include'; docx_changes?: 'final' | 'original'; docx_comments?: 'include' | 'exclude';
   html_details?: 'keep' | 'drop'; mail_body?: 'auto' | 'html' | 'plain'; image_description?: 'diagram' | 'off' | 'on'; symbol_forms?: 'unify' | 'keep' };
 export type PolicyKey = Exclude<keyof ProcessOptions, 'csv_delimiter' | 'encoding'>;
@@ -235,6 +235,18 @@ export async function findOnSourcePage(id: string, page: number, text: string, i
   return readResponse<PageFind>(await fetch(`${documentUrl(id)}/source-page-find?${params}`, {signal}));
 }
 
+/** 결과의 칸·줄이나 자동 대조의 상자가 PDF 원본 한 쪽의 어디인지. 모양은 PageFind와 같고 hits는 0~1곳이다. */
+export async function locateOnSourcePage(id: string, page: number, mark: { text?: string; near?: string[]; nth?: number; box?: number[] }, signal: AbortSignal): Promise<PageFind> {
+  const params = new URLSearchParams({ page: String(page) });
+  if (mark.box) params.set('box', mark.box.join(','));
+  else {
+    params.set('text', (mark.text ?? '').slice(0, 2000));
+    for (const text of (mark.near ?? []).slice(0, 8)) params.append('near', text.slice(0, 200));
+    if (mark.nth) params.set('nth', String(mark.nth));
+  }
+  return readResponse<PageFind>(await fetch(`${documentUrl(id)}/source-page-locate?${params}`, {signal}));
+}
+
 /** 원본에서 찾은 줄(파서와 별개로 읽은 원본 글자). cell은 통합문서에서 처음 나온 셀. */
 export type SourceHit = { unit: string; label: string; page: number | null; sheet: string | null; ref: string; row: number | null; text: string; count: number; cell?: string };
 export type SourceFind = { hits: SourceHit[]; total: number; more: boolean; truncated: boolean; no_text_units: number; no_text_labels: string[]; method: string; basis?: SourceBasis };
@@ -248,6 +260,8 @@ export type VerifySpot = {
  key: string; id?: string; rank?: number; severity: 'high' | 'medium' | 'low'; kind: string; message: string; unit: string; label: string;
  page: number | null; sheet: string | null; cell: string | null; ref: string; line: number | null; line_end: number | null;
  source: string; source_hit: string; result: string; result_hit: string; result_role?: 'same' | 'before'; source_layer?: string;
+ /** 표 구조 의심점(PDF): 글이 놓인 방향의 쪽 좌표(왼쪽, 위, 오른쪽, 아래) */
+ bbox?: number[];
 };
 export type VerifyUnit = { key: string; label: string; page: number | null; sheet: string | null; kind: string; note: string; source_chars: number;
  matched_chars: number; coverage: number | null; numbers_missing: number; numbers_extra: number; spots: number; state: string; result_lines: number[] };

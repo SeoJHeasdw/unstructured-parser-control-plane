@@ -236,7 +236,35 @@ export function displayWidth(text: string) {
   return width;
 }
 
-export type TableLine = { role: 'head' | 'rule' | 'row'; cells: string[]; columns: string };
+/** 글이 차지하는 대강의 너비(em). 표 칸이 낱말·관리번호·숫자를 중간에서 꺾지 않을 최소 너비에 쓴다. */
+function textEm(text: string) {
+  let em = 0;
+  for (const ch of text) em += displayWidth(ch) === 2 ? 1 : /[A-Z0-9%@&±≤≥]/.test(ch) ? .68 : /[\s.,:;'|()[\]\-/]/.test(ch) ? .4 : .58;
+  return em;
+}
+const CELL_PADDING_PX = 17, VOID_PX = 10, TOKEN_MAX_EM = 15, TEXT_MIN_EM = 9;
+/** 칸 너비: 값이 하나도 없는 열(가로 병합이 남긴 빈 열)은 가늘게, 나머지는 가장 긴 낱말이 들어갈 만큼은 되게. 표가 화면보다 넓어지면 가로로 민다. */
+function tableLayout(header: string[], rows: string[][]) {
+  const columns: string[] = [];
+  let em = 0, px = 0, key = -1;
+  header.forEach((cell, c) => {
+    const texts = [cell, ...rows.map(row => row[c] ?? '')];
+    if (texts.every(text => !text.trim())) { columns.push(`${VOID_PX}px`); px += VOID_PX; return; }
+    let token = 1.2, longest = 0;
+    for (const text of texts) {
+      longest = Math.max(longest, textEm(text));
+      for (const word of text.split(/\s+/)) token = Math.max(token, textEm(word));
+    }
+    const least = Math.round(Math.max(Math.min(token, TOKEN_MAX_EM), Math.min(longest, TEXT_MIN_EM)) * 100) / 100;
+    if (key < 0 && least <= 12) key = c;
+    em += least; px += CELL_PADDING_PX;
+    columns.push(`minmax(calc(${least}em + ${CELL_PADDING_PX}px), ${Math.min(40, Math.max(3, ...texts.map(displayWidth)))}fr)`);
+  });
+  return { columns: columns.join(' '), minWidth: `calc(${Math.round(em * 100) / 100}em + ${px}px)`, key };
+}
+
+/** columns·minWidth: 같은 표의 모든 줄이 함께 쓰는 칸 너비와 표의 최소 너비. key: 가로로 밀 때 왼쪽에 남길 열(첫 값 열, 없으면 -1). head: 머리글 줄 번호. */
+export type TableLine = { role: 'head' | 'rule' | 'row'; cells: string[]; columns: string; minWidth: string; key: number; head: number };
 /** 줄 단위 화면(원문 대조)이 쓰는 줄 해석. 읽기 보기와 같은 블록 해석기(parseMarkdown)에서 나온다. */
 export type LineKind = TableLine | { role: 'heading'; level: number; text: string } | { role: 'code' }
   | { role: 'item'; depth: number; ordered: boolean; original: boolean; marker: string; text: string } | { role: 'quote'; text: string };
@@ -250,11 +278,10 @@ export function lineKinds(markdown: string): Map<number, LineKind> {
       const lines = block.text ? block.text.split('\n').length : 0;
       for (let n = block.line; n <= block.line + lines + 1; n++) result.set(n, { role: 'code' });
     } else if (block.kind === 'table') {
-      const widths = block.header.map((cell, c) => Math.min(40, Math.max(3, displayWidth(cell), ...block.rows.map(row => displayWidth(row[c] ?? '')))));
-      const columns = widths.map(w => `minmax(0, ${w}fr)`).join(' ');
-      result.set(block.line, { role: 'head', cells: block.header, columns });
-      result.set(block.line + 1, { role: 'rule', cells: [], columns });
-      block.rows.forEach((row, index) => result.set(block.line + 2 + index, { role: 'row', cells: row, columns }));
+      const layout = { ...tableLayout(block.header, block.rows), head: block.line };
+      result.set(block.line, { role: 'head', cells: block.header, ...layout });
+      result.set(block.line + 1, { role: 'rule', cells: [], ...layout });
+      block.rows.forEach((row, index) => result.set(block.line + 2 + index, { role: 'row', cells: row, ...layout }));
     } else if (block.kind === 'list') {
       for (const { line, depth, ordered, original, marker, text } of block.items) result.set(line, { role: 'item', depth, ordered, original, marker, text: text.split('\n')[0] });
     } else if (block.kind === 'quote') {

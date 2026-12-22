@@ -1,4 +1,4 @@
-"""대조 기준 글 형태: 글자 접기·공백 빼기(compact), 결과 줄·표 칸·원본 줄 정리, 숫자·낱말·칸 나누기, 결과의 콘솔 표시.
+"""대조 기준 글 형태: 글자 접기·공백 빼기(compact, 숫자 사이 틈은 남긴다), 결과 줄·표 칸·원본 줄 정리, 숫자·낱말·칸 나누기, 결과의 콘솔 표시.
 모든 대조 규칙이 원본과 결과를 같은 형태로 바꿔 비교하려고 쓴다."""
 from __future__ import annotations
 
@@ -35,14 +35,16 @@ FOLD = str.maketrans({
     "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-", "\u2015": "-", "\u2212": "-", "\ufe63": "-", "\uff0d": "-",
     "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2026": "...",
     "\u30fb": "·", "\u2219": "·", "\u22c5": "·", "\uff5e": "~", "\u00a0": " ", "\u3000": " ", "\u2007": " ", "\u202f": " ",
-    "\ufb01": "fi", "\ufb02": "fl",
+    "\ufb01": "fi", "\ufb02": "fl", "\u00b5": "\u03bc",
 })
 IMAGE_MARK = "<!-- image -->"  # Docling이 그림 자리에 남기는 표시
 # 콘솔이 결과에 넣는 이름표(원본 글이 아니다): 결과에만 있는 글 검사에서 원본으로 설명된 것으로 본다.
 CONSOLE_LABEL = re.compile(r"\[양식\s*입력값\]|^\s*(?:체크박스|글상자)\s+[A-Z]{1,3}\d+\s*:|발표자\s*메모\(\s*슬라이드\s*\d+\s*\)\s*:|^\s*댓글\(\s*슬라이드\s*\d+[^)]*\)\s*:|^\s*셀\s*메모\s+[A-Z]{1,3}\d+\s*(?:\([^)]*\))?\s*:|^\s*메모\s*\d+\s*(?:\([^)]*\))?\s*:|^Word\s*메모\s*\d+\s*개$|^\s*시트\s*:|^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)"
                            r"(?: chart)?$|^_\(.*\)_$|^\(본문 없음\)$", re.IGNORECASE)
 EQUATION = re.compile(r"\$\$?[^$\n]*\\[A-Za-z]+[^$\n]*\$\$?")  # 파서가 수식(OMML)을 LaTeX로 적은 곳: 원본 글자 층에는 수식이 없다
-MAIL_STRUCTURE = re.compile(r"^\s*(?:\||#|_\()")  # 메일 결과의 헤더·첨부 표, 제목, 콘솔 안내
+# 메일 결과에서 콘솔이 만든 줄(제목 없는 메일의 제목, 그림·첨부 목록 제목, 안내)과 헤더·첨부 표의 머리글
+MAIL_STRUCTURE = re.compile(r"^\s*(?:_\(|#+ (?:\(제목 없음\)$|본문 그림 \d+개|첨부 \d+개))")
+MAIL_TABLE = re.compile(r"^\| (?:항목 \| 값|이름 \| 형식 \| 크기 \| 위치|위치 \| 형식 \| 크기 \| 연결(?: \| 속한 본문)?) \|$")
 CHART_KIND = re.compile(r"^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)(?: chart)?$", re.IGNORECASE)
 PICTURE_LABEL = "[그림 속 글자]"
 SUPPLEMENT_OCR = "[그림 OCR"
@@ -62,15 +64,25 @@ def fold(text: str) -> str:
 
 # str.isspace()가 참인 글자 전부(Python 3.12·3.13 유니코드 표 기준, 테스트가 전체 범위와 대조).
 WHITESPACE = "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
-_COMPACT = {**FOLD, **{ord(ch): None for ch in WHITESPACE}, **{ord(ch): None for ch in IGNORED}}
+# 숫자와 숫자 사이의 공백·칸 경계는 뜻이 있다('1 2.5'와 '12.5'). 대조 글에 빈칸 하나로 남긴다.
+_KEPT_GAP = "\x00"
+_COMPACT = {**FOLD, **{ord(ch): None for ch in WHITESPACE}, **{ord(ch): None for ch in IGNORED}, ord(_KEPT_GAP): " "}
+_IGNORED_CLASS = "".join(re.escape(ch) for ch in sorted(IGNORED - {"|"}))
+_GAP_CLASS = "".join(re.escape(ch) for ch in WHITESPACE) + "|"
+_DIGIT_GAP = re.compile(f"(?<=[0-9])[{_IGNORED_CLASS}]*[{_GAP_CLASS}][{_IGNORED_CLASS}{_GAP_CLASS}]*(?=[0-9])")
 
 
 def compact(text: str) -> str:
-    """fold 뒤 공백·표 꾸밈 글자를 뺀 글(대조의 기준 형태)."""
-    return unicodedata.normalize("NFC", text).translate(_COMPACT)
+    """fold 뒤 공백·표 꾸밈 글자를 뺀 글(대조의 기준 형태). 숫자 사이의 띄어쓰기·칸 경계만 빈칸 하나로 남는다."""
+    return _DIGIT_GAP.sub(_KEPT_GAP, unicodedata.normalize("NFC", text)).translate(_COMPACT)
 
 
 def result_plain(line: str) -> str:
+    return BULLETS.sub("", result_text(line))  # 목록 표시('- ')와 굵게 쓴 기호('**●** ')를 걷은 뒤 기호
+
+
+def result_text(line: str) -> str:
+    """결과 줄에서 Markdown 표시를 걷은 글(줄 앞 글머리 기호는 남는다)."""
     if SEPARATOR.match(line):
         return ""
     text = _HTML_COMMENT.sub(" ", line)
@@ -80,7 +92,7 @@ def result_plain(line: str) -> str:
     text = _LINK.sub(r"\1", text)
     text = _EMPHASIS.sub("", text)
     text = _ESCAPE.sub(r"\1", text)
-    return BULLETS.sub("", html.unescape(text))  # 목록 표시('- ')와 굵게 쓴 기호('**●** ')를 걷은 뒤 기호
+    return html.unescape(text)
 
 
 def cell_plain(text: str) -> str:
@@ -95,6 +107,11 @@ def cell_plain(text: str) -> str:
 
 def source_plain(line: str) -> str:
     return BULLETS.sub("", line)
+
+
+def head_bullets(text: str) -> str:
+    """줄 앞에서 걷어 내는 글머리 기호들('-'·'*'·'+'는 부호·곱하기·목록 표시와 겹쳐 뺀다)."""
+    return "".join(ch for match in BULLETS.finditer(text) for ch in fold(match.group(0)) if ch not in "-*+_ " and not ch.isspace())
 
 
 def source_line(line, fmt: str) -> str:
@@ -144,6 +161,35 @@ def cell_texts(raw: str) -> list[str]:
     return [" ".join(cell_plain(part).split()) for part in _row_parts(raw)]
 
 
+def bounded(text: str, start: int, end: int) -> bool:
+    """대조 글 text[start:end]가 더 긴 숫자의 일부가 아닌지('99.2'는 '99.21'·'199.2'의 일부다)."""
+    if start and text[start].isdigit():
+        if text[start - 1].isdigit() or (text[start - 1] in ".," and start >= 2 and text[start - 2].isdigit()):
+            return False
+    if end < len(text) and text[end - 1].isdigit():
+        if text[end].isdigit() or (text[end] in ".," and end + 1 < len(text) and text[end + 1].isdigit()):
+            return False
+    return True
+
+
+def holds(text: str, value: str) -> bool:
+    """대조 글 안에 값이 온전히 있는지(더 긴 숫자의 일부는 아니다)."""
+    at = text.find(value) if value else -1
+    while at >= 0:
+        if bounded(text, at, at + len(value)):
+            return True
+        at = text.find(value, at + 1)
+    return False
+
+
+def join_values(values: list[str]) -> str:
+    """대조 기준 칸 값들을 이은 글. 맞닿은 두 숫자는 한 숫자로 잇지 않는다."""
+    out = ""
+    for value in values:
+        out += (" " if out and value and out[-1].isdigit() and value[0].isdigit() else "") + value
+    return out
+
+
 def specials(text: str) -> Counter:
     return Counter(ch for ch in fold(text) if is_special(ch))
 
@@ -168,11 +214,14 @@ def tokens(text: str) -> list[Token]:
 
 
 def compact_map(text: str) -> list[int]:
-    """fold(text)의 글자 위치 → compact(text)의 위치(마지막 원소는 compact 길이). compact는 fold에서 공백·꾸밈 글자만 뺀 글이다."""
+    """fold(text)의 글자 위치 → compact(text)의 위치(마지막 원소는 compact 길이). compact는 fold에서 공백·꾸밈 글자만 뺀 글이다
+    (숫자 사이 틈은 그 첫 글자가 빈칸 하나로 남는다)."""
+    folded = fold(text)
+    gaps = {match.start() for match in _DIGIT_GAP.finditer(folded)}
     out, kept = [], 0
-    for ch in fold(text):
+    for position, ch in enumerate(folded):
         out.append(kept)
-        if ch not in WHITESPACE and ch not in IGNORED:
+        if position in gaps or (ch not in WHITESPACE and ch not in IGNORED):
             kept += 1
     out.append(kept)
     return out

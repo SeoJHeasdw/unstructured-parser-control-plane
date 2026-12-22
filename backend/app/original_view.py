@@ -8,7 +8,7 @@ from pathlib import Path
 
 from app.adapters.base import ParserError
 from app.format_readers.ooxml import check_archive
-from app.pdf_find import PageOutOfRange, find_on_page, render_page
+from app.pdf_find import PageOutOfRange, find_on_page, locate_on_page, render_page
 from app.source_preview import worksheet_preview
 from app.xlsx_view import MAX_MEDIA_BYTES, MEDIA_TYPES
 
@@ -71,6 +71,16 @@ def find(path: Path, number: int, needle: str, ignore_spaces: bool = False) -> d
     """PDF 한 쪽에서 찾은 글자의 상자(page가 그린 그림에 대한 비율)."""
     try:
         return find_on_page(path, number, needle, ignore_spaces)
+    except PageOutOfRange as exc:
+        raise ViewError(str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 — 암호·손상 PDF, pypdfium2 없음
+        raise ViewError("PDF 원본 쪽의 글자 층을 읽을 수 없습니다(암호·손상).") from exc
+
+
+def locate(path: Path, number: int, text: str, near: list[str], nth: int, box: tuple[float, float, float, float] | None) -> dict:
+    """결과의 글(또는 자동 대조가 남긴 상자)이 PDF 한 쪽의 어디인지. find와 같은 모양."""
+    try:
+        return locate_on_page(path, number, text, near, nth, box)
     except PageOutOfRange as exc:
         raise ViewError(str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 — 암호·손상 PDF, pypdfium2 없음

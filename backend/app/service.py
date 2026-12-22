@@ -3,6 +3,7 @@ from collections import OrderedDict
 import hashlib
 import json
 import logging
+import math
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -748,6 +749,20 @@ class DocumentService:
         path = self._pdf_original(doc_id)
         try:
             return original_view.find(path, page, needle, ignore_spaces)
+        except original_view.ViewError as exc:
+            raise Conflict(str(exc)) from exc
+
+    def source_page_locate(self, doc_id: str, page: int, text: str, near: list[str], nth: int, box: str) -> dict:
+        """결과의 칸·줄이나 자동 대조의 상자가 PDF 원본 한 쪽의 어디인지(그 쪽 그림에 대한 비율)."""
+        path = self._pdf_original(doc_id)
+        try:
+            corners = tuple(float(value) for value in box.split(",")) if box else None
+        except ValueError as exc:
+            raise Conflict("상자는 왼쪽,위,오른쪽,아래 숫자 네 개입니다.") from exc
+        if corners is not None and (len(corners) != 4 or not all(map(math.isfinite, corners))) or not corners and not text.strip():
+            raise Conflict("찾을 글이나 상자가 필요합니다.")
+        try:
+            return original_view.locate(path, page, text, near, nth, corners)
         except original_view.ViewError as exc:
             raise Conflict(str(exc)) from exc
 

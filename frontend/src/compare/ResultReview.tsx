@@ -9,7 +9,9 @@ import { columnName } from './worksheet';
 /** pageUnit: 위치의 page가 PDF 쪽인지 PPTX 슬라이드인지(근거 버튼 이름). */
 export type ResultPane = { text: string; meta: ReactNode; locations?: ResultLocation[]; pageUnit?: 'page' | 'slide' };
 export const pageLabel = (page: number, unit?: 'page' | 'slide') => unit === 'slide' ? `슬라이드 ${page}` : `원문 ${page}쪽`;
-export type ReviewLocation = { page: number | null; sheet: string | null; cell?: string };
+/** PDF 쪽 안에서 표시할 자리: 결과의 글(near는 같은 행의 다른 칸 글, 그 행에 같은 글이 여럿이면 왼쪽부터 nth번째)이나 자동 대조가 남긴 상자(쪽 좌표). */
+export type PageMark = { text?: string; near?: string[]; nth?: number; box?: number[] };
+export type ReviewLocation = { page: number | null; sheet: string | null; cell?: string; mark?: PageMark };
 export type ReviewEvidence = { location: ReviewLocation; side: 'left' | 'right'; line: number };
 const PAGE_SIZE = 200;
 

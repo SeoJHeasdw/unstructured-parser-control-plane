@@ -1,13 +1,13 @@
-import { Component, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Component, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ErrorInfo, FormEvent, KeyboardEvent, PointerEvent, ReactNode } from 'react';
-import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, Eye, EyeOff, ExternalLink, FileText, Highlighter, Maximize2, MoveHorizontal, RotateCcw, Shapes } from 'lucide-react';
+import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, Eye, EyeOff, ExternalLink, FileText, Highlighter, Maximize2, MoveHorizontal, RotateCcw, Shapes, ZoomIn, ZoomOut } from 'lucide-react';
 import { getSourceImage, getSourceTextIndex, getSourceUnit } from '../api/live';
 import type { CellLook, PageFind, SheetAlign, SourceBasis, SourcePreview, SourceUnitLines, TextRun } from '../api/live';
 import { sourceBasisNote } from './sourceBasis';
-import { OriginalFind, type OriginalFindState } from './originalFind';
+import { OriginalFind } from './originalFind';
 import type { FindQuery } from './textSearch';
 import { Modal } from '../ui';
-import type { ReviewLocation } from './ResultReview';
+import type { PageMark, ReviewLocation } from './ResultReview';
 import { cellCoordinates, clampColumnWidth, COLUMN_MAX_PX, COLUMN_MIN_PX, columnName, fitColumnWidth } from './worksheet';
 import { cellBorders, fontStack, PT_PX, Runs, SheetDrawings, spillRoom, textLook, useGridGeometry } from './sheetLook';
 import { canvasFont, DistributedText, FillText, fitNumber, repeatToFill, shrunkSize } from './cellText';
@@ -50,49 +50,80 @@ export function OriginalPane({ name, label, href, downloadName, preview, fallbac
   </section>;
 }
 
-export function PdfSource({ href, page, expanded, pages, onPage, pageImage, findOnPage }: {
+const PDF_VIEW_KEY = 'docops.review.pdf';
+function readPdfView() {
+  try { return localStorage.getItem(PDF_VIEW_KEY) === 'image'; } catch { return false; }
+}
+const ZOOMS = [100, 150, 200, 300];
+
+export function PdfSource({ href, page, expanded, pages, pageCount, onPage, pageImage, findOnPage, mark, locate }: {
   href: string; page: number; expanded: boolean; pages?: number; onPage?: (page: number) => void;
+  /** 쪽 그림 보기에서만 쓰는 전체 쪽 수(브라우저 PDF 뷰어는 제 스크롤로 넘긴다) */
+  pageCount?: number;
   /** 쪽 그림 주소와 그 쪽 안 찾기: 둘 다 있으면 텍스트 찾기 중에 쪽 그림 위에 찾은 글자를 칠한다(브라우저 PDF 뷰어는 칠할 수 없다). */
   pageImage?: (page: number) => string;
   findOnPage?: (page: number, query: FindQuery, signal: AbortSignal) => Promise<PageFind>;
+  /** 고른 결과 칸·의심점의 자리. 있으면 쪽 그림 위에 표시하고, 뒤로도 쪽 그림 보기를 이어 간다. */
+  mark?: PageMark;
+  locate?: (page: number, mark: PageMark, signal: AbortSignal) => Promise<PageFind>;
 }) {
   const find = useContext(OriginalFind);
-  const [viewer, setViewer] = useState(false);
+  const [chosen, setChosen] = useState<'image' | 'viewer' | null>(() => readPdfView() ? 'image' : null);
+  const [findInViewer, setFindInViewer] = useState(false);
+  const [marked, setMarked] = useState(false);
   const [counted, setCounted] = useState<number>();
-  const canPaint = !!find && !!pageImage && !!findOnPage;
-  const paint = canPaint && !viewer;
-  const total = pages ?? counted;
+  const [zoom, setZoom] = useState(ZOOMS[0]);
+  useEffect(() => { if (mark) setMarked(true); }, [mark]);
+  const finding = !!find && !!findOnPage;
+  const paint = !!pageImage && (finding ? !findInViewer : chosen ? chosen === 'image' : !!mark || marked);
+  const total = pages ?? (paint ? pageCount ?? counted : undefined);
   const pager = (!expanded || paint) && total !== undefined && total > 1 && onPage;
+  function choose() {
+    if (finding) { setFindInViewer(paint); return; }      // 찾기를 닫으면 고르던 보기로 돌아간다
+    const next = paint ? 'viewer' : 'image';
+    setChosen(next);
+    try { if (next === 'image') localStorage.setItem(PDF_VIEW_KEY, next); else localStorage.removeItem(PDF_VIEW_KEY); } catch { /* 기억하지 못해도 동작은 같다 */ }
+  }
+  const request = useMemo<MarkRequest | undefined>(() => finding && find
+    ? { key: `find:${find.query.ignoreSpaces ? 1 : 0}:${find.query.text}`, load: signal => findOnPage!(page, find.query, signal), current: find.page === page ? find.occurrence : -1, kind: 'find' }
+    : mark && locate ? { key: 'mark:' + JSON.stringify(mark), load: signal => locate(page, mark, signal), current: 0, kind: mark.box ? 'area' : 'mark' } : undefined,
+  [finding, find, findOnPage, locate, mark, page]);
   return <div className="compare-pdf-source">
-    {(pager || canPaint) && <div className="compare-source-pages" role="group" aria-label="원본 PDF 페이지">
+    {(pager || pageImage) && <div className="compare-source-pages" role="group" aria-label="원본 PDF 페이지">
       {pager && <>
         <button type="button" className="plain-icon" aria-label="이전 원본 페이지" data-tip="이전 페이지" onClick={() => onPage(page - 1)} disabled={page <= 1}><ArrowLeft size={16} aria-hidden="true" /></button>
         <span aria-live="polite">{page} / {total}쪽</span>
         <button type="button" className="plain-icon" aria-label="다음 원본 페이지" data-tip="다음 페이지" onClick={() => onPage(page + 1)} disabled={page >= total}><ArrowRight size={16} aria-hidden="true" /></button>
       </>}
-      {canPaint && <button type="button" className="button-quiet pdf-view-toggle" aria-pressed={paint} onClick={() => setViewer(!viewer)}
-        data-tip={paint ? '브라우저 PDF 뷰어로 봅니다(확대·선택은 되지만 찾은 글자는 칠하지 않습니다)' : '쪽 그림 위에 찾은 글자를 칠해 봅니다'}>
-        <Highlighter size={14} aria-hidden="true" />찾은 글자 칠하기</button>}
+      {paint && <>
+        <button type="button" className="plain-icon" aria-label="원본 작게" data-tip="작게" onClick={() => setZoom(ZOOMS[ZOOMS.indexOf(zoom) - 1])} disabled={zoom === ZOOMS[0]}><ZoomOut size={16} aria-hidden="true" /></button>
+        <span>{zoom}%</span>
+        <button type="button" className="plain-icon" aria-label="원본 크게" data-tip="크게" onClick={() => setZoom(ZOOMS[ZOOMS.indexOf(zoom) + 1])} disabled={zoom === ZOOMS[ZOOMS.length - 1]}><ZoomIn size={16} aria-hidden="true" /></button>
+      </>}
+      {pageImage && <button type="button" className="button-quiet pdf-view-toggle" aria-pressed={paint} onClick={choose}
+        data-tip={paint ? '브라우저 PDF 뷰어로 봅니다(글자 선택은 되지만 고른 자리는 표시하지 않습니다)' : '쪽 그림으로 봅니다. 고른 결과 칸·의심점·찾은 글자의 자리를 표시하고, 쪽을 넘기면 결과도 따라옵니다'}>
+        <Highlighter size={14} aria-hidden="true" />{finding ? '찾은 글자 칠하기' : '자리 표시'}</button>}
     </div>}
-    {paint ? <PdfPageMarks key={page} src={pageImage(page)} page={page} find={find} load={findOnPage} onPages={setCounted} />
+    {paint ? <PdfPageMarks key={page} src={pageImage(page)} page={page} request={request} zoom={zoom} onPages={setCounted} />
       : <iframe key={`${href}#${page}`} title="PDF 원문" src={`${href}#page=${page}&view=FitH${expanded ? '' : '&toolbar=0'}`} />}
   </div>;
 }
 
-/** PDF 한 쪽 그림 위에 찾은 글자 상자를 칠한다. 텍스트 찾기에서 고른 자리(같은 쪽의 몇 번째)는 진하게 칠하고 그 자리로 옮긴다. */
-function PdfPageMarks({ src, page, find, load, onPages }: {
-  src: string; page: number; find: OriginalFindState;
-  load: (page: number, query: FindQuery, signal: AbortSignal) => Promise<PageFind>; onPages: (pages: number) => void;
+type MarkRequest = { key: string; load: (signal: AbortSignal) => Promise<PageFind>; current: number; kind: 'find' | 'mark' | 'area' };
+
+/** PDF 한 쪽 그림 위에 찾은 글자나 고른 자리의 상자를 칠한다. 고른 자리(텍스트 찾기는 같은 쪽의 몇 번째)는 진하게 칠하고 그 자리로 옮긴다. */
+function PdfPageMarks({ src, page, request, zoom, onPages }: {
+  src: string; page: number; request?: MarkRequest; zoom: number; onPages: (pages: number) => void;
 }) {
   const [state, setState] = useState<{ key: string; data?: PageFind; error?: string }>();
   const [image, setImage] = useState<'loading' | 'ready' | 'failed'>('loading');
   const box = useRef<HTMLDivElement>(null);
-  const { query } = find;
-  const key = `${query.ignoreSpaces ? 1 : 0}:${query.text}`;
+  const key = request?.key;
   useEffect(() => {
+    if (!request || !key) return;
     const controller = new AbortController();
     setState({ key });
-    load(page, query, controller.signal).then(data => {
+    request.load(controller.signal).then(data => {
       if (controller.signal.aborted) return;
       setState({ key, data });
       onPages(data.pages);
@@ -101,27 +132,31 @@ function PdfPageMarks({ src, page, find, load, onPages }: {
     });
     return () => controller.abort();
   }, [key, page]);
-  const loaded = state?.key === key ? state : undefined;
+  const loaded = key && state?.key === key ? state : undefined;
   const hits = loaded?.data?.hits ?? [];
-  const current = find.page === page && find.occurrence < hits.length ? find.occurrence : -1;
+  const current = request && request.current < hits.length ? request.current : -1;
   useEffect(() => {
     const scroller = box.current;
     const target = scroller?.querySelector<HTMLElement>('.pdf-find-mark.is-current') ?? scroller?.querySelector<HTMLElement>('.pdf-find-mark');
     if (!scroller || !target || image !== 'ready') return;
     const outer = scroller.getBoundingClientRect(), inner = target.getBoundingClientRect();
-    scroller.scrollTop += inner.top - outer.top - outer.height / 3;
-  }, [hits, current, image]);
+    if (inner.top < outer.top || inner.bottom > outer.bottom) scroller.scrollTop += inner.top - outer.top - outer.height / 3;
+    if (inner.left < outer.left || inner.right > outer.right) scroller.scrollLeft += inner.left - outer.left - outer.width / 3;
+  }, [hits, current, image, zoom]);
   const status = image === 'failed' ? '쪽 그림을 불러오지 못했습니다. 위 단추로 PDF 뷰어로 보세요.'
+    : !request ? ''
     : loaded?.error ? loaded.error
     : !loaded?.data ? '이 쪽에서 찾는 중…'
+    : request.kind === 'area' ? '의심점이 가리키는 표를 표시했습니다.'
+    : request.kind === 'mark' ? hits.length ? '고른 글의 자리를 표시했습니다.' : '이 쪽의 글자 층에서 고른 글을 찾지 못했습니다(스캔·그림 속 글자이거나 원본과 다르게 읽은 글).'
     : hits.length ? `이 쪽에서 ${hits.length.toLocaleString('ko-KR')}곳${loaded.data.more ? '+' : ''}을 칠했습니다.`
     : '이 쪽의 글자 층에는 찾은 글자가 없습니다(스캔·그림 속 글자는 칠하지 못합니다).';
   return <div className="pdf-page-view" ref={box}>
-    <p className="pdf-page-status" role="status">{status}</p>
-    <div className="pdf-page-sheet">
+    {status && <p className="pdf-page-status" role="status">{status}</p>}
+    <div className={'pdf-page-sheet' + (zoom > 100 ? ' is-zoomed' : '')} style={zoom > 100 ? { width: `${zoom}%` } : undefined}>
       <img src={src} alt={`원본 ${page}쪽`} onLoad={() => setImage('ready')} onError={() => setImage('failed')} />
       {hits.map((rects, index) => rects.map(([left, top, right, bottom], part) => <span key={`${index}:${part}`} aria-hidden="true"
-        className={`pdf-find-mark${index === current ? ' is-current' : ''}`}
+        className={`pdf-find-mark${index === current ? ' is-current' : ''}${request?.kind === 'area' ? ' is-area' : ''}`}
         style={{ left: `${left * 100}%`, top: `${top * 100}%`, width: `${(right - left) * 100}%`, height: `${(bottom - top) * 100}%` }} />))}
     </div>
   </div>;
@@ -196,9 +231,11 @@ function rotated(look: CellLook | undefined): CSSProperties | undefined {
   return { display: 'inline-block', transform: `rotate(${look.rotate <= 90 ? -look.rotate : look.rotate - 90}deg)` };
 }
 
-export function WorksheetSource({ data, onLocation, scope = '', media, spotlight }: {
+export function WorksheetSource({ data, onLocation, onPick, scope = '', media, spotlight }: {
   spotlight?: string;
   data: Worksheet; onLocation: (location: ReviewLocation) => void; scope?: string;
+  /** 칸을 눌렀을 때(시트 창은 그대로 두고 누른 칸만 표시한다) */
+  onPick?: (location: ReviewLocation) => void;
   /** 통합문서 안 그림 주소(셀 위 그림·칸 안 그림). 없으면 그림 자리만 표시한다 */
   media?: (part: string) => string;
 }) {
@@ -206,6 +243,7 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
   const [opened, setOpened] = useState<string[]>([]);
   const [showDrawings, setShowDrawings] = useState(true);
   const [, redraw] = useState(0);
+  const [picked, setPicked] = useState('');
   const drag = useRef<{ index: number; x: number; width: number } | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -484,7 +522,7 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
           const bar = excel && !hide ? barMap.get(key) : undefined;
           const icon = excel && !hide ? iconMap.get(key) : undefined;
           const button = excel && !hide && buttonSet.has(key);
-          const classes = [key === selected ? 'is-cell' : '', span ? 'is-merged' : '',
+          const classes = [key === selected ? 'is-cell' : '', key === picked ? 'is-picked' : '', span ? 'is-merged' : '',
             hiddenCols[col] || hiddenRows[index] ? 'is-hidden-cell' : '', formula ? 'has-formula' : '',
             excel && wrap ? 'is-wrap' : '', spill ? 'is-spill' : '', note ? 'has-note' : '',
             bar || icon || button ? 'has-mark' : '', icon ? 'has-icon' : '', button ? 'has-filter' : ''].filter(Boolean).join(' ');
@@ -494,6 +532,11 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
             note && `메모: ${note}`, cellPictures.has(key) && '칸 안에 넣은 그림 · 이 기능이 없는 Excel에서는 #UNKNOWN!으로 보임'].filter(Boolean).join(' · ');
           return <td key={data.columns[col]} data-spotlight={spotlight === data.columns[col] || undefined}
             data-folded={hide || undefined} aria-hidden={hide || undefined}
+            onClick={!onPick || hide ? undefined : () => {
+              if (window.getSelection()?.toString().trim()) return;     // 글을 끌어 고르는 중이다
+              setPicked(key);
+              onPick({ page: null, sheet: data.sheet, cell: `${data.columns[col]}${data.first_row + index}` });
+            }}
             className={classes || undefined} rowSpan={span?.[0]} colSpan={span?.[1]} style={style}
             data-tip={hide ? undefined : tip || undefined} aria-description={hide ? undefined : formula ? `수식 ${formula.formula}` : note ? `메모 ${note}` : undefined}>
             {bar && <DataBarMark bar={bar} />}{icon && <IconMark set={icon.set} index={icon.index} />}

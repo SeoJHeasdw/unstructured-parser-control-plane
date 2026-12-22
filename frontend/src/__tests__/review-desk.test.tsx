@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
+import { ReviewDesk } from '../compare/ReviewDesk';
 
 /* 원문 대조(문서 상세의 결과 검수)와 셸. 합성 응답만 쓴다. */
 const RUN = 'b'.repeat(32);
@@ -48,6 +49,7 @@ function serve() {
       locations: [{ start_line: 1, end_line: 3, page: 1 }, { start_line: 4, end_line: 6, page: 2 }] });
     if (path.startsWith(`/api/live/reviews?doc=${doc.id}`)) return json({ reviews: saved, counts: {} });
     if (path.startsWith(`/api/live/documents/${doc.id}/verify?run=${RUN}`)) return json(verify);
+    if (path.includes('/source-page-locate?')) return json({ page: 1, pages: 2, hits: [[[0.1, 0.2, 0.3, 0.25]]], more: false });
     if (path.endsWith('/result')) return json({ id: doc.id, markdown: '줄 1', parser: 'pdf-text', parser_version: '5', is_stale: false, warnings: [] });
     return json({ detail: '없음' }, 404);
   });
@@ -55,6 +57,9 @@ function serve() {
   return fetchMock;
 }
 const iframePage = () => document.querySelector<HTMLIFrameElement>('iframe[title="PDF 원문"]')?.getAttribute('src')?.match(/#page=(\d+)/)?.[1];
+/** 의심점·결과 칸을 고르면 PDF 원본은 쪽 그림 위에 그 자리를 표시한다 */
+const paintedPage = () => document.querySelector<HTMLImageElement>('.pdf-page-sheet img')?.getAttribute('alt')?.match(/원본 (\d+)쪽/)?.[1];
+const located = (calls: unknown[][]) => calls.map(([url]) => String(url)).filter(url => url.includes('/source-page-locate?')).map(url => Object.fromEntries(new URLSearchParams(url.split('?')[1])));
 const litLines = () => Array.from(document.querySelectorAll('.source-line.is-evidence')).map(line => line.querySelector('small')?.textContent);
 
 beforeEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); });
@@ -73,12 +78,68 @@ describe('원문 대조', () => {
     expect(within(bar).getByText('2쪽 · 결과 줄 5')).toBeTruthy();
     expect(within(bar).getByText('0.5').tagName).toBe('MARK');
     await waitFor(() => expect(litLines()).toEqual(['5']));
-    expect(iframePage()).toBe('2');
+    await waitFor(() => expect(paintedPage()).toBe('2'));
     await user.click(within(bar).getByRole('button', { name: '다음 확인할 곳' }));
     expect(within(bar).getByText('원본 1쪽 3줄의 글이 결과에 없습니다.')).toBeTruthy();
     expect(within(bar).getByText('결과(있어야 할 자리 앞 줄)')).toBeTruthy();
-    await waitFor(() => expect(iframePage()).toBe('1'));
+    await waitFor(() => expect(paintedPage()).toBe('1'));
     expect(litLines()).toEqual(['3']);
+  });
+
+  it('의심점과 누른 결과 줄은 PDF 원본의 그 자리에 표시하고, 원본 쪽을 넘기면 결과도 그 쪽으로 간다', async () => {
+    const user = userEvent.setup();
+    const fetchMock = serve();
+    history.replaceState(null, '', `/?view=live&doc=${doc.id}&review=source`);
+    render(<App />);
+    await screen.findByText('줄 6');
+    expect(iframePage()).toBe('1');                        // 고르기 전에는 브라우저 PDF 뷰어 그대로
+    await user.click(screen.getByText('검체 05 mL'));
+    await waitFor(() => expect(document.querySelectorAll('.pdf-find-mark.is-current').length).toBe(1));
+    expect(paintedPage()).toBe('2');
+    expect(litLines()).toEqual(['5']);
+    expect(located(fetchMock.mock.calls)).toEqual([{ page: '2', text: '검체 05 mL' }]);
+    await user.click(screen.getByRole('button', { name: '이전 원본 페이지' }));
+    await waitFor(() => expect(paintedPage()).toBe('1'));   // 이어서 쪽 그림으로 보고, 앞 표시는 남지 않는다
+    expect(document.querySelector('.pdf-find-mark')).toBeNull();
+    expect(litLines()).toEqual([]);
+    await user.click(screen.getByRole('button', { name: '자리 표시' }));
+    expect(iframePage()).toBe('1');
+  });
+
+  it('표의 칸을 누르면 같은 행의 다른 칸과 함께 자리를 묻는다(같은 값이 여러 행·열에 있다)', () => {
+    const onLocation = vi.fn();
+    const text = '| 번호 | 판정 | 재판정 |\n| --- | --- | --- |\n| EQ-1 | 적합 | 적합 |\n| EQ-2 | 적합 | 보류 |';
+    const pane = { text, meta: null, pageUnit: 'page' as const, locations: [{ start_line: 1, end_line: 4, page: 3, sheet: null, row: null, column: null, columns: null }] };
+    render(<ReviewDesk mode="source" onMode={() => {}} canCompare={false} original={null} summary={null} sourcePane={pane} onLocation={onLocation} />);
+    const cells = Array.from(document.querySelectorAll<HTMLElement>('[data-line="3"] [data-column]'));
+    fireEvent.click(cells[2]);
+    expect(onLocation).toHaveBeenLastCalledWith({ page: 3, sheet: null, mark: { text: '적합', near: ['EQ-1', '적합'], nth: 1 } });
+    expect(cells[2].className).toContain('is-hit');
+  });
+
+  it('시트 결과는 누른 칸의 셀로 가고, 원본에서 고른 셀은 결과의 그 칸을 강조한다', () => {
+    const onLocation = vi.fn();
+    const text = '## 시트: 점검\n\n| 번호 | 압력 | 판정 |\n| --- | --- | --- |\n| EQ-1 | 1.2 | 적합 |\n| EQ-2 | 1.4 | 보류 |';
+    const at = (line: number, row: number) => ({ start_line: line, end_line: line, page: null, sheet: '점검', row, column: 2, columns: 3 });
+    const pane = { text, meta: null, locations: [at(3, 5), at(5, 6), at(6, 7)] };
+    const desk = (followed?: { location: { page: null; sheet: string; cell: string }; n: number }) => <ReviewDesk mode="source" onMode={() => {}} canCompare={false}
+      original={null} summary={null} sourcePane={pane} onLocation={onLocation} followed={followed} />;
+    const { rerender } = render(desk());
+    fireEvent.click(document.querySelector('[data-line="6"] [data-column="1"]')!);
+    expect(onLocation).toHaveBeenLastCalledWith({ page: null, sheet: '점검', cell: 'C7' });
+    rerender(desk({ location: { page: null, sheet: '점검', cell: 'D6' }, n: 1 }));
+    expect(litLines()).toEqual(['5']);
+    expect(document.querySelector('.is-hit')?.textContent).toBe('적합');
+    rerender(desk({ location: { page: null, sheet: '점검', cell: 'A1' }, n: 2 }));   // 결과에 없는 칸: 강조하지 않는다
+    expect(litLines()).toEqual([]);
+  });
+
+  it('나눠 그린 표가 중간부터 보이면 머리글을 다시 보인다', async () => {
+    const text = ['| 번호 | 값 |', '| --- | --- |', ...Array.from({ length: 200 }, (_, i) => `| R-${i + 1} | ${i} |`)].join('\n');
+    render(<ReviewDesk mode="source" onMode={() => {}} canCompare={false} original={null} summary={null} sourcePane={{ text, meta: null }} onLocation={() => {}} />);
+    expect(document.querySelectorAll('.source-line.is-again').length).toBe(0);
+    await userEvent.setup().click(screen.getByRole('button', { name: '다음' }));
+    expect(document.querySelector('.source-line.is-again')?.textContent).toBe('↑번호값');
   });
 
   it('자동 대조 지점에 판정을 누르면 검수 요청(V번호)으로 남고, 판정 전에서 빠지며 메모를 붙인다', async () => {

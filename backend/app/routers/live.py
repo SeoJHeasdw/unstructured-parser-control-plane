@@ -291,6 +291,18 @@ def get_source_page(doc_id: str, request: Request, page: int = Query(1, ge=1, le
     return Response(content=data, media_type="image/png", headers={"X-Page-Count": str(total), "Cache-Control": "no-store"})
 
 
+@router.get("/{doc_id}/source-page-locate")
+def locate_on_source_page(doc_id: str, request: Request, page: int = Query(1, ge=1, le=100_000), text: str = Query("", max_length=2000),
+                          near: list[str] = Query([], max_length=8), nth: int = Query(0, ge=0, le=1000), box: str = Query("", max_length=80)):
+    """결과의 칸·줄(text, 같은 행의 다른 칸 near)이나 자동 대조의 상자(box)가 PDF 원본 한 쪽의 어디인지. 모양은 source-page-find와 같고 hits는 0~1곳."""
+    try:
+        return request.app.state.documents.source_page_locate(doc_id, page, text, near, nth, box)
+    except MissingDocument:
+        raise HTTPException(404, "문서를 찾을 수 없습니다.")
+    except Conflict as exc:
+        raise HTTPException(409, str(exc))
+
+
 @router.get("/{doc_id}/source-page-find")
 def find_on_source_page(doc_id: str, request: Request, page: int = Query(1, ge=1, le=100_000),
                         find: str = Query(..., max_length=200), ignore_spaces: bool = Query(False)):

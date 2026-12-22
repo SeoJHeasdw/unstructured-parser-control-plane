@@ -159,7 +159,7 @@ def test_two_changed_cells_in_one_sheet_row_are_two_findings():
         SourceLine(text="압력 · 정상 · 17", ref="2행", row=2, cells=[{"cell": c, "value": v, "alts": []} for c, v, _ in cells])])
     markdown = "## 시트: 기록\n| " + " | ".join(shown for _, _, shown in cells) + " |"
     result = verify(SourceText("XLSX", "test", [sheet]), markdown, [{"start_line": 2, "end_line": 2, "sheet": "기록", "row": 2}], "docling", "XLSX")
-    assert sorted((s["cell"], s["severity"]) for s in result["spots"]) == [("B2", "medium"), ("C2", "high")]
+    assert sorted((s["cell"], s["severity"]) for s in result["spots"]) == [("B2", "high"), ("C2", "high")]  # 정상 → 이상: 판정어가 뒤집혔다
 
 
 def test_cell_values_that_look_like_markdown_markers_are_kept_in_table_cells():

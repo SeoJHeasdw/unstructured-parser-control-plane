@@ -61,24 +61,25 @@ def _cells(line: str) -> list[str]:
 
 
 def _title_row(line: str) -> str | None:
-    """모든 칸이 같은 글자인 표 행(전체 너비로 병합된 제목·안내 셀)이면 그 글자. 숫자·기호만 있는 행은 아니다."""
+    """모든 칸이 같은 글자인 표 행(전체 너비로 병합된 제목·안내 셀)이나 한 칸뿐인 행이면 그 글자. 여러 칸이 같은 숫자·기호인 행은 아니다."""
     cells = _cells(line)
-    if len(cells) < 2 or len(set(cells)) != 1 or not re.search(r"[^\W\d_]", cells[0]):
+    if len(set(cells)) != 1 or len(cells) > 1 and not re.search(r"[^\W\d_]", cells[0]):
         return None
     return cells[0].replace("\\|", "|")
 
 
-def lift_title_rows(markdown: str, locations: list[ResultLocation], titles: list[list[str]]):
-    """표 맨 위의 전체 너비 병합 행(제목·안내 문구)을 표 위 문단으로 옮긴다.
+def lift_title_rows(markdown: str, locations: list[ResultLocation], titles: list[list[str | None]]):
+    """표 맨 위의 전체 너비 병합 행(제목·안내 문구)을 표 위 문단으로 옮기고, 한 칸뿐인 표를 문단으로 바꾼다.
 
     Docling은 병합 셀 값을 칸마다 반복해, 시트 제목처럼 표 전체에 걸친 셀이 26칸에 26번 들어간다(검색 청크도 오염).
-    titles: Markdown 표 순서대로 실제 전체 너비 병합 칸의 글(table_spans.leading_titles). 칸 값이 우연히 같은 행은 옮기지 않는다.
-    맨 위 행들만 옮기고(표 중간 행은 그대로), 옮긴 줄의 원문 위치는 그대로 따라간다. (새 글, 위치, 옮긴 행 수)
+    titles: Markdown 표 순서대로 그런 칸의 글(table_spans.leading_titles). None은 여러 행에 걸친 병합의 둘째 행부터라 다시 적지 않는다.
+    칸 값이 우연히 같은 행은 옮기지 않는다. 맨 위 행들만 옮기고(표 중간 행은 그대로), 옮긴 줄의 원문 위치는 그대로 따라간다.
+    (새 글, 위치, 옮긴 병합 칸 수)
     """
     lines = markdown.split("\n")
     out: list[str] = []
     moved: dict[int, int] = {}
-    lifted = 0
+    lifted = plain = 0
     tables = 0
     i = 0
     while i < len(lines):
@@ -91,7 +92,11 @@ def lift_title_rows(markdown: str, locations: list[ResultLocation], titles: list
         end = i + 2
         while end < len(lines) and lines[end].lstrip().startswith("|"):
             end += 1
-        expected = [" ".join(text.split()) for text in (titles[tables] if tables < len(titles) else [])]
+        expected: list[str] = []
+        repeats: set[int] = set()       # 여러 행에 걸친 병합 칸이 되풀이된 행
+        for index, text in enumerate(titles[tables] if tables < len(titles) else []):
+            repeats |= {index} if text is None else set()
+            expected.append(" ".join(text.split()) if text is not None else expected[-1])
         tables += 1
 
         def title(index: int, line: str) -> str | None:
@@ -113,8 +118,12 @@ def lift_title_rows(markdown: str, locations: list[ResultLocation], titles: list
                 out.append(lines[index])
             i = end
             continue
-        lifted += len(found)
-        for number, text in found:
+        single = len(_cells(lines[i])) == 1
+        plain += single
+        lifted += 0 if single else len(found) - len(repeats)
+        for index, (number, text) in enumerate(found):
+            if index in repeats:
+                continue
             moved[number] = len(out) + 1
             out.extend([text, ""])
         if row < end:  # 남은 첫 행을 머리글로 삼고 구분선을 그 아래에 둔다
@@ -130,7 +139,7 @@ def lift_title_rows(markdown: str, locations: list[ResultLocation], titles: list
                 out.pop()
             moved[i + 2] = len(out)
         i = end
-    if not lifted:
+    if not lifted and not plain:
         return markdown, locations, 0
     shifted = [loc.model_copy(update={"start_line": moved[loc.start_line], "end_line": max(moved[loc.start_line], moved[loc.end_line])})
                for loc in locations if loc.start_line in moved and loc.end_line in moved]

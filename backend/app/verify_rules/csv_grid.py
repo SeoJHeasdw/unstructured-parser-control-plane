@@ -3,7 +3,7 @@
 - 읽는 증거: 원본 글자의 CSV 레코드(`SourceText.records`: 빈 칸·줄바꿈 그대로, 글자 상한에서 잘렸는지), 결과 Markdown 전체를 콘솔 CSV 표
   문법으로 되읽은 칸(`adapters.text.decode_table`), CSV 실행 근거(구분자·인코딩과 그 확실성, 다른 구분자 후보).
 - 만드는 발견: `grid_width`(높음: 열 수가 다름), `row_missing`·`row_extra`(뜻 있는 글자가 있으면 높음)·`row_moved`(중간),
-  `cell_swapped`·`cell_changed`·`cell_missing`·`cell_added`(뜻 있는 글자가 있으면 높음). 한 행의 차이는 칸마다 한 건이다(두 칸 맞바뀜은 한 쌍에 한 건,
+  `cell_swapped`·`cell_changed`·`cell_missing`·`cell_added`(숫자·판정어·부정하는 말이 있으면 높음, 띄어쓰기만 다르면 낮음). 한 행의 차이는 칸마다 한 건이다(두 칸 맞바뀜은 한 쌍에 한 건,
   행 순서 바뀜은 행에 한 건).
 - 덮어쓰거나 억제하는 발견: 없다. 다른 규칙의 발견을 읽지 않는다. 결과가 CSV 표 문법이 아니면 발견 없이 `stats=None`과 `grid_unavailable`을 돌려주고,
   Verifier가 값 기준 칸 대조로 바꾼다.
@@ -19,7 +19,7 @@ from app.adapters.text import DELIMITERS, decode_table
 from app.qc import reason
 from app.verify_rules import UnitCheck
 from app.verify_rules.normalize import clip, compact
-from app.verify_rules.severity import sensitive
+from app.verify_rules.severity import sensitive, weighty_change
 
 GRID_DIFF_ROWS = 20_000  # 차이 구간의 원본·결과 행 수 합이 이보다 크면 행 정렬 없이 순서대로 비교한다
 
@@ -162,20 +162,24 @@ def _grid_pair_spot(out: CsvGridCheck, unit, view, i, j, record, diff, source_co
         for c2, x2, y2 in diff:
             if c1 < c2 and c1 not in used and c2 not in used and x1 == y2 and x2 == y1 and x1 != x2:
                 used.update((c1, c2))
-                out.add(unit, "high" if sensitive(a[c1] + a[c2]) else "medium", "cell_swapped",
+                out.add(unit, "high" if weighty_change(a[c1], a[c2]) else "medium", "cell_swapped",
                         f"원본 {i + 1}행 {c1 + 1}열 '{clip(a[c1], 0, 30)}'과 {c2 + 1}열 '{clip(a[c2], 0, 30)}'이 결과에서 서로 바뀌었습니다.",
                         ref=f"{i + 1}행 {c1 + 1}열", line=line, source=row_text, source_hit=x1 or "", result=view.text_at(line),
                         result_hit=y1 or "", cell=f"{i + 1}행 {c1 + 1}열")
     for c, x, y in diff:
         if c in used:
             continue
-        if not x:
+        severity = "high" if weighty_change(x or "", y or "") else "medium"
+        if compact(x or "") == compact(y or ""):
+            kind, severity = "cell_changed", "low"
+            message = f"원본 {i + 1}행 {c + 1}열 '{clip(x or '', 0, 40)}'이(가) 결과에서 띄어쓰기·줄바꿈만 다릅니다."
+        elif not x:
             kind, message = "cell_added", f"원본 {i + 1}행 {c + 1}열은 빈 칸인데 결과에 '{clip(y or '', 0, 40)}'이(가) 있습니다(원본에 없는 값)."
         elif not y:
             kind, message = "cell_missing", f"원본 {i + 1}행 {c + 1}열 '{clip(x, 0, 40)}'이(가) 결과에서 빈 칸입니다."
         else:
             kind, message = "cell_changed", f"원본 {i + 1}행 {c + 1}열 '{clip(x, 0, 40)}'이(가) 결과에서 '{clip(y, 0, 40)}'(으)로 다릅니다."
-        out.add(unit, "high" if sensitive((x or "") + (y or "")) else "medium", kind, message, ref=f"{i + 1}행 {c + 1}열", line=line,
+        out.add(unit, severity, kind, message, ref=f"{i + 1}행 {c + 1}열", line=line,
                 source=row_text, source_hit=x or "", result=view.text_at(line), result_hit=y or "", cell=f"{i + 1}행 {c + 1}열")
 
 

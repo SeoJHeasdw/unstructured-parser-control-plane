@@ -30,7 +30,7 @@ function extraction(format: string, engine: string) {
       if (format === 'DOCM') return ['Word 구조 추출 · 매크로 미실행', '본문·표를 DOCX와 같이 읽습니다. 매크로는 실행하지 않고, 모듈 수와 자동 실행 여부를 경고로 남깁니다.'];
       if (['HTM', 'HTML', 'MHT', 'MHTML'].includes(format)) return ['웹 문서 구조 추출', '선언된 인코딩으로 HTML을 읽어 제목·문단·목록·표를 변환합니다. MHT는 대표 HTML 부분을 풀어 읽고, 외부 그림·링크는 열지 않습니다.'];
       return ['Office 구조 추출', '본문·표를 변환하고 원본의 기호, 첨자와 내장 그림을 점검합니다.'];
-    case 'pdf-text': return ['글자 층 읽기', 'PDF 모델 없이 글자 층을 글자 위치로 읽습니다. 괘선으로 그린 표는 칸으로 읽고, 글자 층이 없는 쪽은 OCR 모델로 읽습니다.'];
+    case 'pdf-text': return ['글자 층 읽기', 'PDF 모델 없이 글자 층을 글자 위치로 읽습니다. 표는 괘선과 글자가 놓인 자리로 칸을 나누고, 글자 층이 없는 쪽은 OCR 모델로 읽습니다.'];
     case 'ocr-model': return ['이미지 문자 인식', '설정한 OCR 모델로 글자를 읽습니다. 범용 비전 모델로 시험한 결과는 원본과 대조하세요.'];
     case 'easyocr': return ['이미지 문자 인식(사용 중단)', '이전 실행 기록입니다. 라이브러리 OCR은 더 이상 쓰지 않습니다.'];
     case 'python-svg': return ['벡터 글자 추출', 'SVG의 텍스트를 읽고 내장 이미지에서 추출 가능한 글자를 보충합니다.'];
@@ -44,7 +44,7 @@ function extraction(format: string, engine: string) {
 
 function Environment({ engine, format, catalog }: { engine: string; format: string; catalog: ParserCatalog }) {
   const facts: string[] = [];
-  if (engine === 'pdf-text') facts.push('PDF 모델 없음 · 글자 층과 괘선으로 읽음', '선이 없는 표는 줄 글자');
+  if (engine === 'pdf-text') facts.push('PDF 모델 없음 · 글자 층으로 읽음', '표는 괘선과 글자 자리로 나눔');
   if (engine === 'docling') {
     facts.push(catalog.docling_installed ? 'Docling 설치됨' : 'Docling 설치 필요');
     if (format === 'PDF' && catalog.pdf_models_ready !== false) {
@@ -60,7 +60,7 @@ function Environment({ engine, format, catalog }: { engine: string; format: stri
     <span>문서 파싱 1개씩 · 단일 워커</span></p>
     {format === 'PDF' && catalog.pdf_models_ready === false && <details className="pr-model-help">
       <summary>PDF 모델 없음{catalog.pdf_missing_files?.length ? ` · 누락 ${catalog.pdf_missing_files.length}개` : ''} · 글자 층만 읽는 중</summary>
-      <p>지금은 PDF 글자 층과 괘선으로 읽습니다(선이 없는 표는 줄 글자, 여러 단은 순서가 섞일 수 있음). 선이 없는 표까지 칸으로 읽으려면 레이아웃·표 모델이 필요합니다. 콘솔을 끄고 setup을 다시 실행하면 모델을 받습니다(huggingface.co 접속 필요). huggingface.co가 막힌 PC는 접속되는 PC에서 첫 번째 명령으로 모델 ZIP을 만들어 옮긴 뒤, 이 PC에서 두 번째 명령으로 설치하고 콘솔을 다시 시작하세요.</p>
+      <p>지금은 PDF 글자 층으로 읽습니다. 표는 괘선과 글자가 놓인 자리로 칸을 나누고, 정하지 못한 표는 자동 대조가 ‘표 구조’로 알립니다. 여러 단은 순서가 섞일 수 있습니다. 레이아웃·표 모델을 쓰려면 설치가 필요합니다. 콘솔을 끄고 setup을 다시 실행하면 모델을 받습니다(huggingface.co 접속 필요). huggingface.co가 막힌 PC는 접속되는 PC에서 첫 번째 명령으로 모델 ZIP을 만들어 옮긴 뒤, 이 PC에서 두 번째 명령으로 설치하고 콘솔을 다시 시작하세요.</p>
       <code>python scripts/prepare-offline.py --models-only</code>
       <code>setup.cmd --models &lt;ZIP 경로&gt;</code>
       {!!catalog.pdf_missing_files?.length && <ul>{catalog.pdf_missing_files.map(file => <li key={file}>{file}</li>)}</ul>}

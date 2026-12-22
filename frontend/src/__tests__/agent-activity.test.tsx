@@ -105,7 +105,7 @@ describe('에이전트 작업 화면', () => {
     expect(await within(bar).findByText('원본 0.5 mL가 결과에서 05 mL로 보임')).toBeTruthy();
     expect(within(bar).getByText('V2')).toBeTruthy();
     await waitFor(() => expect(document.querySelector('.source-line.is-evidence')?.textContent).toContain('줄 120'));
-    expect(document.querySelector<HTMLIFrameElement>('iframe[title="PDF 원문"]')?.getAttribute('src')).toContain('#page=3');
+    expect(document.querySelector('.pdf-page-sheet img')?.getAttribute('src')).toContain('source-page?page=3');
   });
 
   it('판정 단추로 상태를 바꾸고, 틀림으로 판정한 곳을 글로 복사한다', async () => {

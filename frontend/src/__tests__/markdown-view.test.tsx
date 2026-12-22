@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { displayWidth, isNumeric, parseInline, parseMarkdown, rawParts, splitRow, tableLines } from '../markdown';
+import { displayWidth, isNumeric, lineKinds, parseInline, parseMarkdown, rawParts, splitRow, tableLines } from '../markdown';
 import { ReviewDesk } from '../compare/ReviewDesk';
 import type { ResultLocation } from '../api/live';
 import { MarkdownView, RawMarkdown } from '../MarkdownView';
@@ -312,5 +312,24 @@ describe('Markdown 원문의 표시 기호', () => {
     render(<MarkdownView markdown={'앞 글\n\n<!-- image -->\n\n<!-- image -->\n\n<!-- image -->\n\n가운데\n\n<!-- image -->\n\n끝'} />);
     expect(Array.from(document.querySelectorAll('.md-figure')).map(figure => figure.textContent)).toEqual([
       '그림 자리 3곳그림 안 글자는 이 자리에 없습니다', '그림 자리그림 안 글자는 이 자리에 없습니다']);
+  });
+});
+
+describe('원문 대조의 표 칸 너비', () => {
+  const layout = (markdown: string) => {
+    const kind = lineKinds(markdown).get(1)!;
+    if (kind.role !== 'head') throw new Error('표가 아니다');
+    return { least: Array.from(kind.columns.matchAll(/calc\(([\d.]+)em|(\d+px)(?=\s|$)/g), match => match[1] ? Number(match[1]) : match[2]), ...kind };
+  };
+  it('관리번호·날짜·숫자가 중간에서 꺾이지 않을 만큼 넓고, 열이 많으면 표를 줄이지 않고 옆으로 넘긴다', () => {
+    const { least, key } = layout('| 번호 | 관리번호 | 점검일 |\n| --- | --- | --- |\n| 1 | EQ-HVAC-042 | 2026-12-23 |');
+    expect(least[1]).toBeGreaterThan(6);      // 'EQ-HVAC-042'가 한 줄에 든다
+    expect(least[2]).toBeGreaterThan(5);
+    expect(key).toBe(0);
+    const wide = layout(`|${' 측정값 |'.repeat(28)}\n|${' --- |'.repeat(28)}\n|${' 10.25 |'.repeat(28)}`);
+    expect(Number(/([\d.]+)em/.exec(wide.minWidth)![1])).toBeGreaterThan(28 * 2.8);
+  });
+  it('값이 하나도 없는 열(가로 병합이 남긴 자리)은 가늘게 그린다', () => {
+    expect(layout('| 성명 |  | 김민수 |\n| --- | --- | --- |\n| 소속 |  | 설비관리 2팀 |').least[1]).toBe('10px');
   });
 });

@@ -1,0 +1,382 @@
+"""PDF 글자 층의 글자를 자리와 함께 읽고 줄·칸의 글로 적는다(pypdfium2, 모델 없음). 쪽 읽기(pdf_page)와 정렬로 찾는 표(pdf_aligned)가 함께 쓴다.
+
+- 글자마다 자리·크기를 읽어 작게 올려·내려 쓴 숫자를 위·아래첨자로 적는다(10⁶, H₂O).
+- 줄 끝 붙임표는 남긴다(SE-⏎HPLC → SE-HPLC). PDFium은 이 자리를 '낱말이 이어짐' 표시로 바꿔 붙임표가 없어진다.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+import re
+
+from app.pdf_rulings import Box
+from app.textnorm import to_script
+
+SMALLER = 0.82            # 옆 글자보다 이 비율 이하로 작아야 첨자
+RAISED = (0.15, 0.78)     # 옆 글자 크기에 견준 올림 폭(더 높으면 윗주·윗줄)
+LOWERED = (0.04, 0.45)
+_HANGUL = re.compile(r"[가-힣一-鿿]")
+_LATIN = re.compile(r"[0-9A-Za-z)%]")
+
+
+@dataclass(slots=True)
+class Glyph:
+    index: int
+    text: str
+    left: float
+    top: float      # 글자 몸통(기준선 위 0.7em)의 위
+    right: float
+    base: float     # 기준선
+    size: float
+    upright: bool
+    run: int = 0    # 글자를 그린 텍스트 개체(칸마다 따로 그리는 프로그램이 많다)
+    beside: Glyph | None = None  # 첨자가 붙은 글자(칸은 그 글자를 따른다: 첫 행 위첨자는 윗선에 걸친다)
+
+    @property
+    def middle(self) -> tuple[float, float]:
+        level = self.beside or self
+        return (self.left + self.right) / 2, (level.top + level.base) / 2
+
+
+# ---------------------------------------------------------------- 글자 읽기
+
+def _direction(a: float, b: float) -> int:
+    """글이 나아가는 방향(쪽 좌표): 0 오른쪽, 1 위, 2 왼쪽, 3 아래. 기울어진 글은 -1."""
+    length = math.hypot(a, b)
+    if length < 1e-6:
+        return 0
+    for direction, (x, y) in enumerate(((1, 0), (0, 1), (-1, 0), (0, -1))):
+        if (a * x + b * y) / length > 0.995:
+            return direction
+    return -1
+
+
+_TURNS = (lambda x, y: (x, -y), lambda x, y: (y, x), lambda x, y: (-x, y), lambda x, y: (-y, -x))
+
+
+class Chars:
+    """쪽의 글자를 저장 순서대로 읽는다. lines: PDFium이 나눈 줄마다 (글자 번호, 글자, Glyph 또는 None(만들어 넣은 공백))."""
+
+    def __init__(self, textpage):
+        import ctypes
+        import pypdfium2.raw as raw
+        from app.pdf_layers import _handle
+        handle, count = textpage.raw, textpage.count_chars()
+        matrix, rect = raw.FS_MATRIX(), raw.FS_RECTF()
+        objects: dict[int, tuple] = {}
+        found: list[tuple] = []
+        votes = [0, 0, 0, 0]
+        lead = 0
+        for index in range(count):
+            code = raw.FPDFText_GetUnicode(handle, index)
+            if 0xD800 <= code < 0xDC00:
+                lead = code
+                continue
+            if 0xDC00 <= code < 0xE000:
+                code = 0x10000 + ((lead - 0xD800) << 10) + (code - 0xDC00) if lead else 0xFFFD
+            lead = 0
+            if code == 0:
+                continue
+            char = chr(code)
+            if code in (0x02, 0xFFFE) and raw.FPDFText_IsHyphen(handle, index):
+                char = "-"
+            address = _handle(raw.FPDFText_GetTextObject(handle, index))
+            if address is None or char in "\r\n":
+                found.append((index, char, None))
+                continue
+            facts = objects.get(address)
+            if facts is None:
+                raw.FPDFText_GetMatrix(handle, index, matrix)
+                direction = _direction(matrix.a, matrix.b)
+                facts = objects[address] = (raw.FPDFText_GetFontSize(handle, index) * math.hypot(matrix.c, matrix.d), matrix.e, matrix.f, direction, len(objects))
+            raw.FPDFText_GetLooseCharBox(handle, index, ctypes.byref(rect))
+            if facts[3] >= 0 and not char.isspace():
+                votes[facts[3]] += 1
+            found.append((index, char, (facts, rect.left, rect.bottom, rect.right, rect.top)))
+        self.direction = votes.index(max(votes))
+        self.turn = turn = _TURNS[self.direction]
+        self.lines: list[list[tuple[int, str, Glyph | None]]] = [[]]
+        for index, char, placed in found:
+            if placed is None:
+                if char == "\n":
+                    self.lines.append([])
+                elif char != "\r":
+                    self.lines[-1].append((index, char, None))
+                continue
+            (size, e, f, direction, run), left, bottom, right, top = placed
+            (x0, y0), (x1, y1) = turn(left, bottom), turn(right, top)
+            base = turn(e, f)[1]
+            low, high = min(y0, y1), max(y0, y1)
+            if direction != self.direction or not low - size <= base <= high + size:
+                size = size if size > 0 else high - low
+                base = high
+            size = size if size > 0 else high - low
+            self.lines[-1].append((index, char, Glyph(index, char, min(x0, x1), base - 0.7 * size, max(x0, x1), base, size, direction == self.direction, run)))
+
+        self.lines, self.numbers = whole_lines(self.lines)
+        for line in self.lines:
+            near = None
+            for _, _, glyph in line:
+                if glyph is None or glyph.text.isspace():
+                    continue
+                if near is not None and glyph.left - near.right < 4 * near.size and offset(glyph, near):
+                    glyph.beside = near
+                else:
+                    near = glyph
+
+    def glyphs(self):
+        return (glyph for line in self.lines for _, _, glyph in line if glyph is not None)
+
+
+# ---------------------------------------------------------------- 줄
+
+def offset(glyph: Glyph, near: Glyph) -> str | None:
+    """near 옆에서 작게 올려 쓴 글자면 'sup', 내려 쓴 글자면 'sub'."""
+    if glyph.size > SMALLER * near.size or not glyph.upright or not near.upright:
+        return None
+    lift = (near.base - glyph.base) / near.size
+    if RAISED[0] <= lift <= RAISED[1]:
+        return "sup"
+    if LOWERED[0] <= -lift <= LOWERED[1]:
+        return "sub"
+    return None
+
+
+def scripts(line: list[Glyph]) -> dict[int, str]:
+    """왼쪽부터 놓인 한 줄의 글자 → 첨자로 바꿔 적을 글자 {글자 번호: 유니코드 첨자}."""
+    kinds: list[str | None] = [None] * len(line)
+
+    def sweep(order) -> None:
+        near = previous = None
+        for i in order:
+            glyph = line[i]
+            if glyph.text.isspace():
+                continue
+            if previous is not None and max(glyph.left - previous.right, previous.left - glyph.right) > 0.6 * max(glyph.size, near.size):
+                near = None  # 떨어진 글은 첨자가 붙은 글이 아니다
+            kind = offset(glyph, near) if near is not None else None
+            if kind is None:
+                near = glyph
+            elif kinds[i] is None:
+                kinds[i] = kind
+            previous = glyph
+
+    sweep(range(len(line)))
+    if any(a.size < SMALLER * b.size for a, b in zip(line, line[1:])):
+        sweep(range(len(line) - 1, -1, -1))  # 줄 첫머리 첨자(¹⁾ 주석, ³H)는 오른쪽 글자에 견준다
+    out: dict[int, str] = {}
+    start = 0
+    while start < len(line):
+        end = start + 1
+        if kinds[start] is not None:
+            while end < len(line) and kinds[end] == kinds[start]:
+                end += 1
+            body = "".join(glyph.text for glyph in line[start:end])
+            shown = to_script(body, kinds[start])
+            if shown is None and kinds[start] == "sup" and body in ("o", "O") and end < len(line) and line[end].text in "CF":
+                shown = "°"
+            if shown is not None and len(shown) == end - start:
+                out.update({glyph.index: char for glyph, char in zip(line[start:end], shown)})
+        start = end
+    return out
+
+
+def stacked(line: list[Glyph]) -> list[Glyph]:
+    """위·아래첨자를 겹쳐 쓴 자리(SO₄²⁻)는 아래첨자를 먼저 적는다."""
+    out: list[Glyph] = []
+    near = None
+    i = 0
+    while i < len(line):
+        if near is None or offset(line[i], near) is None:
+            near = line[i] if not line[i].text.isspace() else near
+            out.append(line[i])
+            i += 1
+            continue
+        end = i
+        while end < len(line) and offset(line[end], near) is not None:
+            end += 1
+        group = line[i:end]
+        low, high = [g for g in group if g.base > near.base], [g for g in group if g.base <= near.base]
+        stacked = low and high and min(g.left for g in high) < max(g.right for g in low) - 0.5 and min(g.left for g in low) < max(g.right for g in high) - 0.5
+        out += low + high if stacked else group
+        i = end
+    return out
+
+
+def _shared(a: Glyph, b: Glyph) -> float:
+    """두 글자 몸통이 위아래로 겹친 비율(작은 쪽 기준). 줄이 다르면 0에 가깝다."""
+    return (min(a.base, b.base) - max(a.top, b.top)) / max(min(a.base - a.top, b.base - b.top), 1e-6)
+
+
+def same_line(a: Glyph, b: Glyph) -> bool:
+    return _shared(a, b) >= 0.3
+
+
+def visual_lines(glyphs: list[Glyph]) -> list[list[Glyph]]:
+    """글자를 화면의 줄로 묶어 위에서 아래로, 줄 안은 왼쪽부터 놓는다."""
+    lines: list[list[Glyph]] = []
+    for glyph in sorted(glyphs, key=lambda g: (-round(g.size, 1), g.index)):
+        best = None
+        for line in lines:
+            if same_line(line[0], glyph) and (best is None or _shared(line[0], glyph) > _shared(best[0], glyph)):
+                best = line
+        if best is None:
+            lines.append([glyph])
+        else:
+            best.append(glyph)
+    lines.sort(key=lambda line: line[0].base)
+    return [stacked(sorted(line, key=lambda g: (g.left, g.index))) for line in lines]
+
+
+def _spacing(a: Glyph, b: Glyph) -> bool:
+    """한글과 영문·숫자가 만나는 자리의 좁은 틈(글자 크기의 1/4쯤)인지."""
+    mixed = _HANGUL.match(a.text) and _LATIN.match(b.text) or _LATIN.match(a.text) and _HANGUL.match(b.text)
+    return bool(mixed) and -0.1 <= (b.left - a.right) / max(a.size, b.size, 1e-6) <= 0.32
+
+
+class Writer:
+    """놓인 글자를 글로 적는다. spaced: PDFium이 낱말 사이에 공백을 만들어 넣은 자리 {뒤 글자 번호: 앞 글자 번호}.
+    ending: 줄 끝에 저장된 공백 글자의 번호."""
+
+    def __init__(self, symbols: dict[int, str], lines: list):
+        self.symbols = symbols
+        self.spaced: dict[int, int] = {}
+        self.tight: set[int] = set()  # 한글과 영문·숫자 사이를 조판이 살짝 띄운 자리의 뒤 글자(공백이 아니다: 2027년)
+        self.ending: set[int] = set()
+        stores_spaces = any(glyph is not None and char == " " for line in lines for _, char, glyph in line)
+        for line in lines:
+            before, gap = None, False
+            for index, char, glyph in line:
+                if glyph is None:
+                    gap = gap or char.isspace()
+                    continue
+                if gap and before is not None:
+                    if stores_spaces and _spacing(before, glyph):
+                        self.tight.add(index)
+                    else:
+                        self.spaced[index] = before.index
+                before, gap = glyph, False
+            if len(line) > 1 and line[-1][2] is not None and line[-1][1].isspace():
+                self.ending.add(line[-1][0])
+        widths = sorted((glyph.right - glyph.left) / glyph.size for line in lines for _, char, glyph in line
+                        if glyph is not None and char == " " and glyph.right - glyph.left > 0.05 * glyph.size)
+        self.space = widths[len(widths) // 2] if widths else 0.35  # 공백 폭(글자 크기에 견준 비율)
+        self.by_word = False  # 낱말 단위로 줄을 바꾸는 문서인지(wrapping)
+
+    def line(self, line: list[Glyph]) -> str:
+        shown = scripts(line)
+        out, previous = "", None
+        for glyph in line:
+            if glyph.text.isspace() and glyph.right - glyph.left < 0.05 * glyph.size:
+                continue  # 폭 없는 공백: 글자 사이가 떨어져 있는지로 정한다
+            if previous is not None and not glyph.text.isspace() and not previous.text.isspace():
+                apart = glyph.left - previous.right
+                if self.spaced.get(glyph.index) == previous.index or glyph.index != previous.index + 1 and glyph.index not in self.tight and apart > 0.22 * max(glyph.size, previous.size):
+                    out += " "
+            out += self.symbols.get(glyph.index) or shown.get(glyph.index) or glyph.text
+            previous = glyph
+        return " ".join(out.split())
+
+
+# ---------------------------------------------------------------- 표 칸
+
+@dataclass
+class CellLine:
+    text: str
+    left: float
+    right: float
+    first: float     # 첫 글자 폭
+    head: float      # 첫 낱말 폭
+    tail: float      # 마지막 낱말 폭
+    spaced: bool     # 줄 끝에 공백 글자가 저장되어 있음(낱말 사이에서 줄이 바뀜)
+    size: float
+
+
+def cell_lines(glyphs: list[Glyph], writer: Writer) -> list[CellLine]:
+    out = []
+    for line in visual_lines(glyphs):
+        solid = [glyph for glyph in line if not glyph.text.isspace()]
+        if not solid:
+            continue
+        text = writer.line(line)
+        starts = [solid[0]] + [glyph for previous, glyph in zip(solid, solid[1:])
+                               if glyph.index in writer.spaced or glyph.index != previous.index + 1]
+        head = max((glyph.right for glyph in solid if len(starts) == 1 or glyph.left < starts[1].left), default=solid[0].right)
+        out.append(CellLine(text, solid[0].left, solid[-1].right, solid[0].right - solid[0].left, head - solid[0].left,
+                             solid[-1].right - starts[-1].left, line[-1].text.isspace() or solid[-1].index + 1 in writer.ending, max(glyph.size for glyph in solid)))
+    return out
+
+
+def _inner(lines: list[CellLine], box: Box) -> float:
+    """칸 안쪽 여백을 뺀 폭. 여백은 글이 칸 옆면에 가장 가까이 간 거리로 본다."""
+    margin = min(max(min(min(line.left - box[0], box[2] - line.right) for line in lines), 0.5), 8.0)
+    return box[2] - box[0] - 2 * margin
+
+
+def wrapping(cells: list[tuple[list[CellLine], Box]], space: float) -> bool:
+    """이 쪽의 칸들이 한글을 낱말 단위로 줄바꿈했는지. 공백과 글자 하나가 더 들어갈 자리가 있는데 줄을 바꿨으면 낱말 단위다.
+    그런 곳 없이 줄바꿈이 여럿이면 글자 단위로 본다."""
+    breaks = 0
+    for lines, box in cells:
+        inner = _inner(lines, box) if len(lines) > 1 else 0.0
+        for line, following in zip(lines, lines[1:]):
+            room = inner - (line.right - line.left)
+            if not _HANGUL.match(following.text) or room >= following.head + space * following.size:
+                continue
+            breaks += 1
+            if room > following.first + space * following.size + 0.5:
+                return True
+    return breaks < 4
+
+
+def join_lines(lines: list[CellLine], box: Box, writer: Writer) -> str:
+    """칸 너비 때문에 나뉜 줄을 잇는다: 낱말 가운데에서 끊긴 줄은 붙이고 나머지는 한 칸 띄운다.
+    줄 끝에 공백 글자가 저장되어 있으면 그 공백으로, 없으면 칸 너비와 낱말 폭으로 정한다."""
+    if not lines:
+        return ""
+    if len(lines) > 1 and all(len(line.text) == 1 for line in lines):
+        return "".join(line.text for line in lines)  # 좁은 칸에 세로로 쓴 이름
+    out = lines[0].text
+    inner = _inner(lines, box)
+    loose = any(re.search(r"\d,\s", line.text) for line in lines)
+    for previous, line in zip(lines, lines[1:]):
+        a, b = previous.text, line.text
+        full = inner - (previous.right - previous.left) < line.first + 0.15
+        if previous.spaced:
+            glue = False
+        elif re.search(r"[0-9A-Za-z가-힣)][-/~∼～(]$", a) or b[0] in "),.%℃" or (a[-1] == "," and b[0].isdigit() and a[-2:-1].isdigit() and not loose):
+            glue = True
+        elif a[-1].isdigit() and b[0].isdigit():
+            glue = full and len(lines) == 2 and len(a) >= 5 and a.isdigit() and b.isdigit() and len(b) < len(a)  # 긴 번호 하나. 그 밖에는 줄마다 다른 값이다
+        elif a[-1].isascii() and a[-1].isalpha() and b[0].isascii() and b[0].isalpha():
+            glue = full and " " not in a and previous.right - previous.left > 0.6 * inner
+        elif _HANGUL.match(b[0]) and (_HANGUL.match(a[-1]) or a[-1].isdigit()) or b[0] == "(" and _HANGUL.match(a[-1]):
+            glue = full and (not writer.by_word or len(a) <= 3 and previous.tail + line.head > inner)
+        else:
+            glue = False
+        out += b if glue else " " + b
+    return out
+
+
+def whole_lines(lines):
+    """첨자·다른 글꼴 때문에 PDFium이 둘로 나눈 같은 화면 줄을 잇는다(SO₄²⁻의 '2-'가 다음 줄로 떨어진다)."""
+    out: list[list[tuple[int, str, Glyph | None]]] = []
+    numbers: list[int] = []  # 이은 줄 → PDFium 줄 번호
+    for number, line in enumerate(lines):
+        solid = [glyph for _, _, glyph in line if glyph is not None and not glyph.text.isspace()]
+        if out and solid:
+            before = [glyph for _, _, glyph in out[-1] if glyph is not None and not glyph.text.isspace()]
+            if before and _continues(before, solid):
+                out[-1] = out[-1] + line
+                continue
+        out.append(line)
+        numbers.append(number)
+    return out, numbers
+
+
+def _continues(before: list[Glyph], after: list[Glyph]) -> bool:
+    largest = max(before + after, key=lambda g: g.size)
+    if not all(glyph.upright and same_line(largest, glyph) for glyph in before + after):
+        return False
+    left, right = (min(g.left for g in before), max(g.right for g in before)), (min(g.left for g in after), max(g.right for g in after))
+    return max(left[0], right[0]) - min(left[1], right[1]) < 0.6 * largest.size

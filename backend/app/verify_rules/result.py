@@ -2,13 +2,14 @@
 결과 글자 중 원본 글로 설명된 것의 기록(Coverage)."""
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter, defaultdict
 import re
 
 from app.fidelity.report import SUPPLEMENT_MARK
 from app.source_text import SourceUnit
-from app.verify_rules.normalize import (LIST_MARKER, SEPARATOR, SHEET_HEADING, cell_texts, cells, clip, compact, compact_map,
-                                        fold, result_plain, tokens as split_tokens, value_key)
+from app.verify_rules.normalize import (BULLETS, IGNORED, LIST_MARKER, SEPARATOR, SHEET_HEADING, WHITESPACE, Token, cell_texts, cells, clip,
+                                        compact, compact_map, fold, head_bullets, result_text, tokens as split_tokens, value_key)
 
 
 _ITEM_MARKER = re.compile(LIST_MARKER.pattern.removeprefix("^"))
@@ -37,13 +38,20 @@ class ResultView:
     def __init__(self, source, markdown: str, locations: list[dict], fmt: str):
         self.source, self.fmt = source, fmt
         self.raw = markdown.split("\n")
-        self.plain = {n: result_plain(line) for n, line in enumerate(self.raw, start=1)}
+        self.plain: dict[int, str] = {}
+        self.heads: Counter = Counter()  # 줄 앞에서 걷어 낸 글머리 기호의 수
+        for n, line in enumerate(self.raw, start=1):
+            text = result_text(line)
+            self.plain[n] = plain = BULLETS.sub("", text)
+            if len(plain) != len(text):
+                self.heads.update(head_bullets(text))
         mark = next((n for n, line in enumerate(self.raw, start=1) if line.strip() == SUPPLEMENT_MARK), None)
         self.supplement: set[int] = set(range(mark, len(self.raw) + 1)) if mark else set()
         self.supplement_text = "".join(compact(self.plain[n]) for n in sorted(self.supplement))
         self.regions, self.rows, self.located = self._map_regions(locations)
         self._owner: dict[int, str] | None = None
         self._table_rows: dict[int, tuple[str, list[str]]] = {}
+        self._row_keys: Counter | None = None
         if fmt in ("DOCX", "DOCM"):
             self._word_lists()
 
@@ -147,6 +155,17 @@ class ResultView:
             row = self._table_rows[n] = (value_key(raw.replace("\\|", "")), cells(raw))
         return row
 
+    def is_row(self, n: int) -> bool:
+        raw = self.raw[n - 1]
+        return raw.lstrip().startswith("|") and not SEPARATOR.match(raw)
+
+    @property
+    def row_keys(self) -> Counter:
+        """결과 표 행의 첫 칸 값(빈 칸은 건너뜀)마다 나온 행 수."""
+        if self._row_keys is None:
+            self._row_keys = Counter(next((cell for cell in self.table_row(n)[1] if cell), "") for n in self.plain if self.is_row(n))
+        return self._row_keys
+
     def text_at(self, line: int | None, center_text: str = "") -> str:
         """의심점에 보이는 결과 문맥: 결과 줄 원문을 center_text 가까이에서 자른다."""
         if not line:
@@ -162,18 +181,28 @@ class ResultIndex:
         self.plain = plain
         chunks, owner = [], []
         self.start: dict[int, int] = {}
+        self.size: dict[int, int] = {}  # 결과 줄마다 대조 글의 길이
         offset = 0
+        previous, digit_end = 0, False
         for n in numbers_:
             c = compact(plain[n])
+            if c and digit_end and c[0].isdigit():  # 줄이 바뀐 두 숫자를 한 숫자로 잇지 않는다
+                chunks.append(" ")
+                owner.append(previous)
+                offset += 1
+            if c:
+                previous, digit_end = n, c[-1].isdigit()
             chunks.append(c)
             owner.extend([n] * len(c))
             self.start[n] = offset
+            self.size[n] = len(c)
             offset += len(c)
         self.text = "".join(chunks)
         self.owner = owner
         self.position = {n: i for i, n in enumerate(numbers_)}
         self._tokens: dict[str, set[int]] | None = None
         self._counts: Counter | None = None
+        self._shapes: dict[int, tuple[str, list[int]]] = {}
 
     @property
     def tokens(self) -> dict[str, set[int]]:
@@ -191,6 +220,23 @@ class ResultIndex:
             self._counts = Counter(t.norm for n in self.numbers for t in split_tokens(self.plain[n]))
         return self._counts
 
+    def spaced_before(self, at: int) -> bool:
+        """대조 글 위치 at 앞이 줄머리이거나 결과 줄에서 띄어쓰기·칸 경계였는지."""
+        n = self.owner[at]
+        if at == self.start[n]:
+            return True
+        folded, mapping = self._shape(n)
+        position = bisect_right(mapping, at - self.start[n]) - 2
+        while position >= 0 and folded[position] in IGNORED and folded[position] != "|":
+            position -= 1
+        return position < 0 or folded[position] == "|" or folded[position] in WHITESPACE
+
+    def _shape(self, n: int) -> tuple[str, list[int]]:
+        shape = self._shapes.get(n)
+        if shape is None:
+            shape = self._shapes[n] = (fold(self.plain[n]), compact_map(self.plain[n]))
+        return shape
+
     def line_at(self, offset: int) -> int | None:
         return self.owner[offset] if 0 <= offset < len(self.owner) else (self.owner[-1] if self.owner else None)
 
@@ -204,6 +250,7 @@ class Coverage:
         self.lines: dict[int, bytearray] = {}
         self.checked: set[int] = set()
         self.changed: set[int] = set()
+        self.spare_heads: Counter = Counter()  # 원본에서만 줄머리로 걷어 낸 글머리 기호의 수
 
     def line(self, n: int) -> bytearray:
         cov = self.lines.get(n)
@@ -216,6 +263,15 @@ class Coverage:
         cov = self.lines.get(n)
         return bool(cov) and all(cov)
 
+    def free_tokens(self, n: int) -> list[Token]:
+        """결과 줄 n의 낱말 중 아직 원본 글로 설명되지 않은 글자가 있는 것."""
+        found = split_tokens(self.plain[n])
+        cov = self.lines.get(n)
+        if not cov or not any(cov):
+            return found
+        mapping = compact_map(self.plain[n])
+        return [token for token in found if not all(cov[mapping[token.start]:mapping[token.end]])]
+
     def cover(self, index: ResultIndex, start: int, end: int) -> None:
         """index.text의 [start, end)를 원본으로 설명된 글로 표시한다."""
         position = max(0, start)
@@ -225,8 +281,8 @@ class Coverage:
             base = index.start[n]
             cov = self.line(n)
             stop = min(end, base + len(cov))
-            cov[position - base:stop - base] = b"\x01" * (stop - position)
-            position = stop
+            cov[position - base:stop - base] = b"\x01" * max(0, stop - position)
+            position = max(stop, position + 1)  # 줄 사이 틈은 어느 줄의 글자도 아니다
 
     def covered_range(self, index: ResultIndex, start: int, end: int) -> bool:
         position = start
@@ -234,10 +290,10 @@ class Coverage:
             n = index.owner[position]
             base = index.start[n]
             cov = self.lines.get(n)
-            stop = min(end, base + len(compact(self.plain[n])))
-            if cov is None or not all(cov[position - base:stop - base]):
+            stop = min(end, base + (len(cov) if cov is not None else len(compact(self.plain[n]))))
+            if stop > position and (cov is None or not all(cov[position - base:stop - base])):
                 return False
-            position = stop
+            position = max(stop, position + 1)
         return True
 
     def claim(self, index: ResultIndex, c: str, prefer: int) -> int:

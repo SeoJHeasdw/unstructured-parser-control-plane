@@ -6,7 +6,7 @@ import type { LiveDoc, ParseRun, VerifyResult, VerifySpot } from '../api/live';
 import { createReview, listReviews, reviewStatusLabels, reviewWhere, updateReview } from '../api/reviews';
 import type { Review, ReviewStatus } from '../api/reviews';
 import type { ReviewFocus } from '../navigation';
-import type { ReviewLocation } from './ResultReview';
+import type { PageMark, ReviewLocation } from './ResultReview';
 import { QcGateChip } from './QcGate';
 
 /** 원문 대조에서 원본 칸을 그 위치로, 결과 칸을 그 줄로 옮긴다. */
@@ -15,7 +15,7 @@ type Severity = 'high' | 'medium' | 'low';
 type Item = {
   key: string; review?: Review; spot?: VerifySpot; severity: Severity | null; status: ReviewStatus | null;
   page: number | null; sheet: string | null; cell: string | null; line: number | null; lineEnd: number | null; ref: string | null;
-  text: string; source: string; sourceHit: string; result: string; resultHit: string; before: boolean; runId: string | null;
+  text: string; source: string; sourceHit: string; result: string; resultHit: string; before: boolean; runId: string | null; box?: number[];
 };
 type Filter = 'todo' | 'all';
 type SeverityFilter = 'any' | Severity;
@@ -47,7 +47,14 @@ function fromReview(review: Review): Item {
 function fromSpot(spot: VerifySpot, runId: string): Item {
   return { key: spot.key, spot, severity: spot.severity, status: null, page: spot.page, sheet: spot.sheet, cell: spot.cell, line: spot.line,
     lineEnd: spot.line_end, ref: spot.ref, text: spot.message, source: spot.source, sourceHit: spot.source_hit, result: spot.result,
-    resultHit: spot.result_hit, before: spot.result_role === 'before', runId };
+    resultHit: spot.result_hit, before: spot.result_role === 'before', runId, box: spot.bbox };
+}
+
+/** PDF 쪽 안에서 짚을 자리: 자동 대조의 상자, 없으면 원본 문맥의 다른 부분(표의 행이면 나머지 칸으로 자리를 가린다). */
+function pageMark(item: Item): PageMark | undefined {
+  if (item.box) return { box: item.box };
+  const text = (item.sourceHit || item.source).split(' … ')[0].split(' | ')[0].trim();
+  return text ? { text, near: item.source.split(/\s*\|\s*|\s{2,}| … /).map(part => part.trim()).filter(part => part && part !== text) } : undefined;
 }
 
 /** 우선순위(서버의 rank, 없으면 심각도 → S번호). */
@@ -138,10 +145,11 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
   const remaining = data ? Math.max(0, (data.spots_matched ?? data.spots.length) - loadedSpots.length) : 0;
 
   const reveal = useCallback((item: Item) => {
-    const location = item.page || item.sheet ? { page: item.page, sheet: item.sheet, cell: item.cell ?? undefined } : undefined;
+    const location = item.page || item.sheet ? { page: item.page, sheet: item.sheet, cell: item.cell ?? undefined,
+      mark: item.page && pageUnit === 'page' ? pageMark(item) : undefined } : undefined;
     const sameRun = !item.runId || item.runId === runId;
     show(location, sameRun ? item.line ?? undefined : undefined, sameRun ? item.lineEnd ?? undefined : undefined);
-  }, [runId, show]);
+  }, [runId, show, pageUnit]);
   const choose = useCallback((item: Item) => {
     setSelected(item.key); setActionError(''); setMemo(null);
     reveal(item);

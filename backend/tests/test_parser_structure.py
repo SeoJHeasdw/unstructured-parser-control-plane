@@ -20,11 +20,11 @@ from tests.raw_upload import raw
 
 
 def text_pdf(pages: list[list[str] | None]) -> bytes:
-    """쪽마다 Helvetica 글자 줄(None이면 빈 쪽)을 가진 디지털 PDF."""
+    """쪽마다 Helvetica 글자 줄(None이면 글자 없이 선만 그은 쪽)을 가진 디지털 PDF."""
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>", None, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     kids = []
     for lines in pages:
-        body = b"".join(b"BT /F1 12 Tf 72 %d Td (%s) Tj ET\n" % (700 - 20 * i, line.encode("latin-1")) for i, line in enumerate(lines or []))
+        body = b"".join(b"BT /F1 12 Tf 72 %d Td (%s) Tj ET\n" % (700 - 20 * i, line.encode("latin-1")) for i, line in enumerate(lines or [])) or b"72 700 m 300 640 l S\n"
         objects.append(b"<< /Length %d >>\nstream\n" % len(body) + body + b"endstream")
         objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R /Resources << /Font << /F1 3 0 R >> >> >>" % len(objects))
         kids.append(len(objects))

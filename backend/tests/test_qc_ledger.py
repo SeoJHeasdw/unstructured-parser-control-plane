@@ -29,7 +29,7 @@ def _wait(client, doc_id, timeout=20):
 
 
 def _workbook_and_result(tmp_path):
-    """12시트: 앞 11시트는 40행씩 두 칸이 맞바뀐 결과(낮음 440곳), 마지막 시트는 17이 999로 바뀐 결과(높음 1곳)."""
+    """12시트: 앞 11시트는 40행씩 행 전체가 한 칸 밀린 결과(낮음 440곳), 마지막 시트는 17이 999로 바뀐 결과(높음 1곳)."""
     openpyxl = pytest.importorskip("openpyxl")
     book = openpyxl.Workbook()
     book.remove(book.active)
@@ -44,12 +44,12 @@ def _workbook_and_result(tmp_path):
             sheet.append(row)
         lines += [f"## {name}", ""]
         start = len(lines) + 1
-        lines += ["| 항목 | 값 |", "|---|---|"]
-        locations.append(ResultLocation(start_line=start, end_line=start, sheet=name, row=1, column=1, columns=2))
+        lines += ["| 항목 | 값 | |", "|---|---|---|"]
+        locations.append(ResultLocation(start_line=start, end_line=start, sheet=name, row=1, column=1, columns=3))
         for r, row in enumerate(rows, start=2):
-            shown = [row[1], row[0]] if index < 11 else [row[0], 999]
-            lines.append(f"| {shown[0]} | {shown[1]} |")
-            locations.append(ResultLocation(start_line=len(lines), end_line=len(lines), sheet=name, row=r, column=1, columns=2))
+            shown = ["", *row] if index < 11 else [row[0], 999, ""]
+            lines.append("| " + " | ".join(map(str, shown)) + " |")
+            locations.append(ResultLocation(start_line=len(lines), end_line=len(lines), sheet=name, row=r, column=1, columns=3))
         lines.append("")
     path = tmp_path / "압력기록.xlsx"
     book.save(path)
@@ -383,8 +383,8 @@ def test_a_row_with_a_whitespace_change_and_a_value_change_gives_two_findings(tm
     parsed, _ = _check(tmp_path, path)
     _, result = _check(tmp_path, path, parsed.markdown.replace("점검 완료", "점검완료").replace("17 bar", "71 bar"))
     cells = sorted((spot["cell"], spot["severity"], spot["source_hit"], spot["result_hit"]) for spot in result["spots"])
-    assert cells == [("2행 2열", "medium", "점검 완료", "점검완료"), ("2행 3열", "high", "17 bar", "71 bar")]
-    whitespace = next(spot for spot in result["spots"] if spot["severity"] == "medium")
+    assert cells == [("2행 2열", "low", "점검 완료", "점검완료"), ("2행 3열", "high", "17 bar", "71 bar")]
+    whitespace = next(spot for spot in result["spots"] if spot["severity"] == "low")
     assert gate(result["spots"], result["reasons"], {whitespace["id"]: "correct"}, 0, 0)["unresolved_high"] == 1
 
 

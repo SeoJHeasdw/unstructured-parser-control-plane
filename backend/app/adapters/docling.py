@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 import zipfile
 
-from app.adapters.base import MARKDOWN_TEXT, ParsedDocument, ParserError
+from app.adapters.base import MARKDOWN_TEXT, ParsedDocument, ParserError, struck_notes
 from app.config import Settings
 from app.docling_models import missing_files
 from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARNING, RENDER_PIXELS, REPEAT_WARNING, TRUNCATED_WARNING,
@@ -15,12 +15,13 @@ from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARN
 from app.models import ResultLocation
 from app.notices import notice
 from app.ocr_model import THINKING_ONLY
-from app.adapters.docling_locations import markdown_locations, markdown_parts, sheet_of
+from app.adapters.docling_locations import markdown_locations, markdown_parts, sheet_blocks, sheet_of
 from app.adapters.markdown_edit import insert_lines, lift_title_rows, table_gaps
-from app.adapters.table_spans import blank_column_spans, drop_hidden, leading_titles, place_cell_texts, replace_cell_texts
-from app.format_readers.ooxml import check_archive
+from app.adapters.table_spans import blank_column_spans, drop_hidden, leading_titles, mark_struck_cells, place_cell_texts, replace_cell_texts
+from app.format_readers.ooxml import check_archive, q
 from app.xlsx_controls import PICTURE_MARKS, cell_checkboxes, cell_picture_marks, column_letters, control_texts, read_controls, read_text_boxes
 from app.xlsx_layout import DEFAULT_HIDDEN_POLICY, HIDDEN_POLICIES, concealed_sheets, describe_ranges, read_layouts
+from app.xlsx_strikes import struck_cells
 from app.adapters.docx_comments import comment_lines, docx_comments
 from app.adapters.office_comments import comment_block, sheet_comments, slide_comments, visible_comments
 from app.adapters.pptx_notes import note_lines, pptx_notes
@@ -35,7 +36,7 @@ PICTURE_LABEL = "[그림 속 글자]"
 WORKBOOKS = {"XLSX", "XLSM"}
 CONTROLS_NOTE = "체크박스·옵션 단추 {count}개의 선택 상태를 칸 글자로 넣었습니다(☑ 선택 · ☐ 선택 안 함, 옵션 단추는 ◉ · ○). 파서 결과에는 없던 글자입니다."
 CONTROLS_UNREAD = "읽지 못한 체크박스·옵션 단추 {count}개(ActiveX 등): 선택 상태는 원본에서 확인하세요."
-BOXES_NOTE = "셀 위 글상자·도형 {count}개의 글을 도형 왼쪽 위가 놓인 칸에 넣었습니다(표 밖이면 시트 끝에 칸 주소와 함께). 파서 결과에는 없던 글자입니다."
+BOXES_NOTE = "셀 위 글상자·도형 {count}개의 글을 도형 왼쪽 위가 놓인 칸에 넣었습니다(표 밖이면 그 행 자리에 칸 주소와 함께). 파서 결과에는 없던 글자입니다."
 PICTURES_NOTE = ("셀 위 그림 {count}개는 그림이 놓인 칸(병합이면 범위 첫 칸)에 '[그림 칸 주소]'로 표시했습니다(같은 칸의 글상자와 위→아래, 왼쪽→오른쪽 순서). "
                  "그림 OCR을 적용하면 그 자리에 '[그림 OCR] 읽은 글'을 넣습니다.")
 CELL_PICTURES_NOTE = ("칸 안에 넣은 그림 {count}개({cells})를 그 칸에 '[그림 칸 주소]'로 표시했습니다. 글자가 아니라 그림이라 OCR 대상이며, OCR을 적용하면 그 자리에 "
@@ -222,7 +223,7 @@ def _drop_covered(document, covered: dict[int, list[dict]]) -> list[tuple[int, s
     위치로 찾지 못하면 그 글이 슬라이드에 하나뿐일 때만 지운다. [(슬라이드, 글)]."""
     if not covered:
         return []
-    entries = [(item, prov.page_no, prov.bbox, " ".join((getattr(item, "text", "") or "").split()))
+    entries = [(item, prov.page_no, prov.bbox, " ".join((getattr(item, "text", "") or "").replace("~~", "").split()))
                for item in getattr(document, "texts", None) or [] for prov in getattr(item, "prov", None) or []]
     doomed, removed = [], []
     for number, shapes in sorted(covered.items()):
@@ -287,6 +288,22 @@ def _drop_pdf_covered(document, runs: dict[int, list[tuple[tuple[float, float, f
     return removed
 
 
+def _mark_struck_runs(root) -> None:
+    """취소선 서식(rPr strike)의 글에 '~~'를 단다. Docling PowerPoint 처리기는 글자 서식을 읽지 않는다. 이어진 묶음은 한 번에 감싼다."""
+    for paragraph in root.iter(q("a", "p")):
+        groups, open_ = [], False
+        for child in paragraph:
+            props, text = child.find(q("a", "rPr")), child.find(q("a", "t"))
+            struck = child.tag == q("a", "r") and text is not None and props is not None and props.get("strike", "noStrike") != "noStrike"
+            if struck and (text.text or "").strip():
+                groups = groups if open_ else [*groups, []]
+                groups[-1].append(text)
+            open_ = struck and bool(groups)
+        for texts in groups:
+            texts[0].text = texts[0].text[:len(texts[0].text) - len(texts[0].text.lstrip())] + "~~" + texts[0].text.lstrip()
+            texts[-1].text = texts[-1].text.rstrip() + "~~" + texts[-1].text[len(texts[-1].text.rstrip()):]
+
+
 def _powerpoint_format_option():
     from docling.backend.mspowerpoint_backend import MsPowerpointDocumentBackend
     from docling.document_converter import PowerpointFormatOption
@@ -300,6 +317,11 @@ def _powerpoint_format_option():
             except (InvalidXmlError, AttributeError, KeyError, ValueError):
                 return
             doc.add_picture(parent=parent_slide, prov=prov)
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            for slide in self.pptx_obj.slides if self.pptx_obj is not None else ():
+                _mark_struck_runs(slide._element)
 
     return PowerpointFormatOption(backend=SlideBackend)
 
@@ -344,15 +366,23 @@ class DoclingAdapter:
                 if sheet and sheet not in seen:
                     seen.add(sheet)
                     inserts.append((start, [f"## 시트: {sheet}", ""], None))
-        # 어느 표에도 들지 않은 칸의 체크박스·글상자: 그 시트 내용 끝(시트 내용이 없으면 문서 끝)에 칸 주소와 함께.
+        # 어느 표에도 들지 않은 칸의 체크박스·글상자: 그 행에 닿기 전 마지막 덩어리 뒤(시트 내용이 없으면 문서 끝)에 칸 주소와 함께.
         line_count = markdown.count("\n") + 1 if markdown else 0
         for sheet, cells in (loose or {}).items():
             ends = [end for _, end, _, items in parts or [] if any(sheet_of(document, item) == sheet for item in items)]
-            at = max(ends) + 1 if ends else line_count + 1
-            inserts.append((at, [""] if ends else ([""] if markdown else []) + [f"## 시트: {sheet}", ""], None))
+            blocks = sheet_blocks(markdown, locations, sheet)
+            groups: dict[int, list[tuple[list[str], dict]]] = {}
             for (row, column), (label, text) in sorted(cells.items()):
                 line = text if not PICTURE_MARKS.sub("", text).strip() else f"{label} {column_letters(column)}{row}: {text}"
-                inserts.append((at, [line], {"sheet": sheet, "row": row, "column": column, "columns": 1}))
+                above = [end for top, _, end in blocks if top <= row]
+                at = max(above) + 1 if above else blocks[0][1] if blocks else max(ends) + 1 if ends else line_count + 1
+                groups.setdefault(at, []).append(([line], {"sheet": sheet, "row": row, "column": column, "columns": 1}))
+            for at, items in groups.items():
+                before = blocks and at == blocks[0][1]      # 시트의 첫 덩어리보다 위
+                inserts.append((at, [] if before else [""] if blocks or ends else ([""] if markdown else []) + [f"## 시트: {sheet}", ""], None))
+                inserts += [(at, line, place) for line, place in items]
+                if before:
+                    inserts.append((at, [""], None))
         for sheet, cells in (remarks or {}).items():
             ends = [end for _, end, _, items in parts or [] if any(sheet_of(document, item) == sheet for item in items)]
             at = max(ends) + 1 if ends else line_count + 1
@@ -441,6 +471,7 @@ class DoclingAdapter:
             checks = {sheet: cells for sheet, cells in checks.items() if sheet not in concealed}
         notes = []
         blank_column_spans(document)
+        mark_struck_cells(document, struck_cells(path))
         if checks and replace_cell_texts(document, checks):
             notes.append(notice("other", CELL_CHECKS_NOTE.format(count=sum(len(cells) for cells in checks.values()))))
         excluded = {sheet: layout.excluded(policy, screened) for sheet, layout in layouts.items() if any(layout.excluded(policy, screened))}
@@ -600,6 +631,8 @@ class DoclingAdapter:
             if markdown or loose or remarks:
                 markdown, locations, notes = self._structure(path, extension, result.document, markdown, locations, parts, loose, remarks, options)
                 warnings.extend(notes)
+            if extension in OFFICE:
+                warnings.extend(struck_notes(markdown))
             if extension == "PDF":
                 empty = sorted(set(range(1, count + 1)) - _pages_with_content(result.document))
                 describe = wants_description(self.settings, options)

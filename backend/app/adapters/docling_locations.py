@@ -94,6 +94,25 @@ def _blocks_of(tables, blocks, lines: list[str]):
     return chosen
 
 
+def sheet_blocks(markdown: str, locations: list[ResultLocation], sheet: str) -> list[tuple[int, int, int]]:
+    """그 시트의 덩어리(빈 줄로 나뉜 글·표)마다 (맨 위 시트 행, 첫 줄, 끝 줄). 시트 행을 아는 덩어리만, 줄 순서대로."""
+    lines = markdown.split("\n")
+    blocks: dict[tuple[int, int], int] = {}
+    for location in locations:
+        if location.sheet != sheet or location.row is None:
+            continue
+        start = end = location.start_line
+        known = next((span for span in reversed(blocks) if span[0] <= start <= span[1]), None)
+        if known is None:
+            while start > 1 and lines[start - 2].strip():
+                start -= 1
+            while end < len(lines) and lines[end].strip():
+                end += 1
+            known = (start, end)
+        blocks[known] = min(blocks.get(known, location.row), location.row)
+    return [(row, start, end) for (start, end), row in sorted(blocks.items())]
+
+
 def sheet_of(document, item) -> str | None:
     """항목이 속한 워크시트 이름(Docling은 시트마다 'sheet' 묶음을 둔다)."""
     node, guard = item, 0

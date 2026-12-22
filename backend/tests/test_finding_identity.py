@@ -31,12 +31,12 @@ def test_verdicts_on_repeated_text_stay_with_their_facts_after_the_rules_change(
     monkeypatch.setattr(ParserRegistry, "pdf_models_ready", lambda self: False)
     runtime = tmp_path / "runtime"
     with TestClient(create_app(Settings(runtime_dir=runtime, qc_reverify=False))) as client:
-        doc_id = client.post("/api/live/documents", **raw("압력.pdf", text_pdf(["PRESSURE 17 bar", "TEMP 5 C", "PRESSURE 17 bar"]))).json()["id"]
+        doc_id = client.post("/api/live/documents", **raw("압력.pdf", text_pdf(["PRESSURE 17 bar", "TEMP 5 C", "PRESSURE 17 bar", "PRESSURE 17 bar"]))).json()["id"]
         client.post(f"/api/live/documents/{doc_id}/process")
         _wait(client, doc_id)
         run_id = client.get(f"/api/live/documents/{doc_id}/runs").json()["runs"][0]["run_id"]
     result = runtime / "results" / f"{doc_id}-{run_id}.md"
-    result.write_text(result.read_text(encoding="utf-8").replace("17", "71"), encoding="utf-8")   # 같은 글 두 줄이 똑같이 틀린 결과
+    result.write_text(result.read_text(encoding="utf-8").replace("17", "71"), encoding="utf-8")   # 같은 글 세 줄이 똑같이 틀린 결과
     with sqlite3.connect(runtime / "documents.sqlite3") as conn:
         conn.execute("DELETE FROM qc_findings")
         conn.execute("DELETE FROM qc_runs")
@@ -44,7 +44,7 @@ def test_verdicts_on_repeated_text_stay_with_their_facts_after_the_rules_change(
     with TestClient(create_app(Settings(runtime_dir=runtime, qc_reverify=False))) as client:
         before = client.get(f"/api/live/documents/{doc_id}/verify").json()
         spots = before["spots"]
-        assert [(spot["kind"], spot["line"]) for spot in spots[:2]] == [("changed", 1), ("changed", 1)] and len(spots) == 3
+        assert [(spot["kind"], spot["line"]) for spot in spots] == [("changed", 1), ("changed", 3), ("changed", 4)]   # 저마다 제 결과 줄을 가리킨다
         for spot, status in zip(spots, ("correct", "wrong", "unclear")):
             client.post("/api/live/reviews", json={"document_id": doc_id, "finding_id": spot["id"], "status": status, "origin": "console"})
         before = client.get(f"/api/live/documents/{doc_id}/verify").json()

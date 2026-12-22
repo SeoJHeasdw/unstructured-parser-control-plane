@@ -1,5 +1,5 @@
 """Docling 표 칸 손질: 가로 병합 칸은 값을 맨 왼쪽 칸에만 남기고, 시트 칸 주소로 받은 글자(체크박스 등)를 그 칸에 붙이고,
-정책에 따라 숨긴 행·열을 뺀다.
+취소선을 표시하고, 정책에 따라 숨긴 행·열을 뺀다.
 
 Markdown 표는 병합을 나타내지 못해 Docling은 병합 범위의 칸마다 같은 값을 쓴다. 가로 병합(B:C)이면 원본에 한 번 있는 값이
 옆 칸에 한 번 더 생겨 다른 값처럼 보이고 숫자는 두 번 세어진다. 세로 병합은 행마다 반복해 둔다(각 행이 어느 구간인지 남도록).
@@ -17,8 +17,9 @@ def _leading_full_width_rows(data) -> int:
         rows = cell.end_row_offset_idx
 
 
-def leading_titles(document) -> list[list[str]]:
-    """Markdown에 나오는 표 순서대로, 맨 위 전체 너비 병합 칸의 행별 글. 병합이 아닌 표는 빈 목록."""
+def leading_titles(document) -> list[list[str | None]]:
+    """Markdown에 나오는 표 순서대로, 표가 아니라 문단인 맨 위 행의 글: 전체 너비 병합 칸(여러 행에 걸치면 둘째 행부터 None)과 한 칸뿐인 표의 글.
+    그런 행이 없는 표는 빈 목록."""
     from docling_core.types.doc.document import TableItem
 
     found = []
@@ -26,9 +27,13 @@ def leading_titles(document) -> list[list[str]]:
         data = getattr(item, "data", None) if isinstance(item, TableItem) else None
         if data is None or not data.table_cells:
             continue
-        rows = _leading_full_width_rows(data)
-        found.append([next(c.text for c in data.table_cells if c.start_col_offset_idx == 0 and c.start_row_offset_idx <= row < c.end_row_offset_idx)
-                      for row in range(rows)])
+        if data.num_rows == data.num_cols == 1:
+            found.append([data.table_cells[0].text] if data.table_cells[0].text.strip() else [])
+            continue
+        found.append([])
+        for row in range(_leading_full_width_rows(data)):
+            cell = next(c for c in data.table_cells if c.start_col_offset_idx == 0 and c.start_row_offset_idx <= row < c.end_row_offset_idx)
+            found[-1].append(cell.text if cell.start_row_offset_idx == row else None)
     return found
 
 
@@ -129,6 +134,52 @@ def replace_cell_texts(document, texts: dict[str, dict[tuple[int, int], str]]) -
     if doomed:  # 칸에서 떼어 낸 항목이 표 밖의 그림으로 다시 나오지 않게
         document.delete_items(node_items=doomed)
     return changed
+
+
+def strike(value: str) -> str:
+    """앞뒤 공백을 뺀 글에 취소선 표시(~~)."""
+    core = value.strip()
+    start = value.index(core) if core else 0
+    return f"{value[:start]}~~{core}~~{value[start + len(core):]}" if core else value
+
+
+def struck_text(text: str, pieces: list[tuple[str, bool]] | None) -> str | None:
+    """취소선 그은 글을 '~~글~~'로 적은 칸 글. 칸 글과 묶음의 글이 다르면(파서가 다르게 적은 칸) None."""
+    if pieces is None:
+        return strike(text) if text.strip() else None
+    if " ".join("".join(piece for piece, _ in pieces).split()) != " ".join(text.split()):
+        return None
+    joined: list[tuple[str, bool]] = []
+    for value, struck in pieces:
+        if joined and joined[-1][1] == struck:
+            joined[-1] = (joined[-1][0] + value, struck)
+        else:
+            joined.append((value, struck))
+    return "".join(strike(value) if struck else value for value, struck in joined)
+
+
+def mark_struck_cells(document, struck) -> int:
+    """{시트: {(행, 열): 글 묶음}}(xlsx_strikes.struck_cells)의 칸 글에 취소선 표시를 넣는다. 표시한 칸 수."""
+    marked = 0
+    for table in getattr(document, "tables", None) or []:
+        origin = _sheet_origin(document, table)
+        if origin is None or not struck.get(origin[0]):
+            continue
+        sheet, top, first = origin
+        for cell in table.data.table_cells:
+            place = (top + cell.start_row_offset_idx + 1, first + cell.start_col_offset_idx + 1)
+            if place in struck[sheet] and (text := struck_text(cell.text, struck[sheet][place])) is not None:
+                cell.text = text
+                marked += 1
+    for item in getattr(document, "texts", None) or []:
+        sheet = item.parent.resolve(document) if item.parent is not None else None
+        if getattr(sheet, "label", None) != "sheet" or len(getattr(item, "prov", None) or []) != 1 or not struck.get(sheet.name):
+            continue
+        place = (int(item.prov[0].bbox.t) + 1, int(item.prov[0].bbox.l) + 1)
+        if place in struck[sheet.name] and (text := struck_text(item.text, struck[sheet.name][place])) is not None:
+            item.text = text
+            marked += 1
+    return marked
 
 
 def _kept_span(start: int, end: int, index: dict[int, int]) -> tuple[int, int] | None:

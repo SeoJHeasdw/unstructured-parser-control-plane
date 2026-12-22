@@ -108,6 +108,20 @@ def picture_boxes(page) -> list[tuple[float, float, float, float]]:
     return boxes
 
 
+def blank_page(page) -> bool:
+    """그려진 것이 하나도 없는 쪽인지(양면 인쇄의 빈 뒷면·구역 나누기). 그림이 하나라도 있으면 빈 쪽이 아니다: 스캔한 종이이거나,
+    pdfium이 풀지 못해 하얗게 나온 그림이다."""
+    import pypdfium2.raw as raw
+    if any(True for _ in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)):
+        return False
+    bitmap = page.render(scale=1, grayscale=True)
+    try:
+        low, high = bitmap.to_pil().convert("L").getextrema()
+    finally:
+        bitmap.close()
+    return low == high
+
+
 def big_pictures(page) -> list[tuple[float, float, float, float]]:
     """글자를 읽을 큰 그림의 상자(위에서 아래로). 파서와 원본 글자 읽기가 함께 쓴다."""
     width, height = page.get_size()

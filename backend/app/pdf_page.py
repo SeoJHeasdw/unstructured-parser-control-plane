@@ -8,37 +8,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import math
-import re
 
+from app.pdf_aligned import Doubt, find_tables, loose_ends, packed_cells, split_row, text_lines
+from app.pdf_glyphs import Chars, Glyph, Writer, cell_lines, join_lines, same_line, scripts, stacked, visual_lines, wrapping
 from app.pdf_layers import PageLayers, hidden_chars, symbol_chars
 from app.pdf_rulings import Box, Grid, Region, Rulings, bands, collect, drawing, grids
-from app.textnorm import to_script
 
-SMALLER = 0.82            # 옆 글자보다 이 비율 이하로 작아야 첨자
-RAISED = (0.15, 0.78)     # 옆 글자 크기에 견준 올림 폭(더 높으면 윗주·윗줄)
-LOWERED = (0.04, 0.45)
 PAGE_FRAME = 0.35         # 쪽 높이의 이 비율을 넘는 전체 너비 칸은 표의 칸이 아니라 쪽 테두리 안 본문
-_HANGUL = re.compile(r"[가-힣一-鿿]")
-_LATIN = re.compile(r"[0-9A-Za-z)%]")
-
-
-@dataclass(slots=True)
-class Glyph:
-    index: int
-    text: str
-    left: float
-    top: float      # 글자 몸통(기준선 위 0.7em)의 위
-    right: float
-    base: float     # 기준선
-    size: float
-    upright: bool
-    beside: Glyph | None = None  # 첨자가 붙은 글자(칸은 그 글자를 따른다: 첫 행 위첨자는 윗선에 걸친다)
-
-    @property
-    def middle(self) -> tuple[float, float]:
-        level = self.beside or self
-        return (self.left + self.right) / 2, (level.top + level.base) / 2
 
 
 @dataclass
@@ -55,6 +31,7 @@ class PageText:
     removed: dict[str, str]
     page_box: Box
     drawing: tuple[Rulings, list] | None = None  # 쪽에 그린 선과 보이는 글자의 줄(도식의 연결을 읽는 pdf_links가 쓴다)
+    doubts: list[Doubt] = field(default_factory=list)  # 표로 보이지만 칸을 정하지 못했거나, 설정 때문에 칸으로 읽지 않은 자리
 
     @property
     def tables(self) -> list[Table]:
@@ -64,324 +41,6 @@ class PageText:
     def text(self) -> str:
         """표를 행 글자로 편 쪽 글."""
         return "\n".join(block if isinstance(block, str) else "\n".join(" | ".join(row) for row in block.rows) for block in self.blocks)
-
-
-# ---------------------------------------------------------------- 글자 읽기
-
-def _direction(a: float, b: float) -> int:
-    """글이 나아가는 방향(쪽 좌표): 0 오른쪽, 1 위, 2 왼쪽, 3 아래. 기울어진 글은 -1."""
-    length = math.hypot(a, b)
-    if length < 1e-6:
-        return 0
-    for direction, (x, y) in enumerate(((1, 0), (0, 1), (-1, 0), (0, -1))):
-        if (a * x + b * y) / length > 0.995:
-            return direction
-    return -1
-
-
-_TURNS = (lambda x, y: (x, -y), lambda x, y: (y, x), lambda x, y: (-x, y), lambda x, y: (-y, -x))
-
-
-class _Chars:
-    """쪽의 글자를 저장 순서대로 읽는다. lines: PDFium이 나눈 줄마다 (글자 번호, 글자, Glyph 또는 None(만들어 넣은 공백))."""
-
-    def __init__(self, textpage):
-        import ctypes
-        import pypdfium2.raw as raw
-        from app.pdf_layers import _handle
-        handle, count = textpage.raw, textpage.count_chars()
-        matrix, rect = raw.FS_MATRIX(), raw.FS_RECTF()
-        objects: dict[int, tuple] = {}
-        found: list[tuple] = []
-        votes = [0, 0, 0, 0]
-        lead = 0
-        for index in range(count):
-            code = raw.FPDFText_GetUnicode(handle, index)
-            if 0xD800 <= code < 0xDC00:
-                lead = code
-                continue
-            if 0xDC00 <= code < 0xE000:
-                code = 0x10000 + ((lead - 0xD800) << 10) + (code - 0xDC00) if lead else 0xFFFD
-            lead = 0
-            if code == 0:
-                continue
-            char = chr(code)
-            if code in (0x02, 0xFFFE) and raw.FPDFText_IsHyphen(handle, index):
-                char = "-"
-            address = _handle(raw.FPDFText_GetTextObject(handle, index))
-            if address is None or char in "\r\n":
-                found.append((index, char, None))
-                continue
-            facts = objects.get(address)
-            if facts is None:
-                raw.FPDFText_GetMatrix(handle, index, matrix)
-                direction = _direction(matrix.a, matrix.b)
-                facts = objects[address] = (raw.FPDFText_GetFontSize(handle, index) * math.hypot(matrix.c, matrix.d), matrix.e, matrix.f, direction)
-            raw.FPDFText_GetLooseCharBox(handle, index, ctypes.byref(rect))
-            if facts[3] >= 0 and not char.isspace():
-                votes[facts[3]] += 1
-            found.append((index, char, (facts, rect.left, rect.bottom, rect.right, rect.top)))
-        self.direction = votes.index(max(votes))
-        self.turn = turn = _TURNS[self.direction]
-        self.lines: list[list[tuple[int, str, Glyph | None]]] = [[]]
-        for index, char, placed in found:
-            if placed is None:
-                if char == "\n":
-                    self.lines.append([])
-                elif char != "\r":
-                    self.lines[-1].append((index, char, None))
-                continue
-            (size, e, f, direction), left, bottom, right, top = placed
-            (x0, y0), (x1, y1) = turn(left, bottom), turn(right, top)
-            base = turn(e, f)[1]
-            low, high = min(y0, y1), max(y0, y1)
-            if direction != self.direction or not low - size <= base <= high + size:
-                size = size if size > 0 else high - low
-                base = high
-            size = size if size > 0 else high - low
-            self.lines[-1].append((index, char, Glyph(index, char, min(x0, x1), base - 0.7 * size, max(x0, x1), base, size, direction == self.direction)))
-
-        self.lines, self.numbers = _whole_lines(self.lines)
-        for line in self.lines:
-            near = None
-            for _, _, glyph in line:
-                if glyph is None or glyph.text.isspace():
-                    continue
-                if near is not None and glyph.left - near.right < 4 * near.size and _offset(glyph, near):
-                    glyph.beside = near
-                else:
-                    near = glyph
-
-    def glyphs(self):
-        return (glyph for line in self.lines for _, _, glyph in line if glyph is not None)
-
-
-# ---------------------------------------------------------------- 줄
-
-def _offset(glyph: Glyph, near: Glyph) -> str | None:
-    """near 옆에서 작게 올려 쓴 글자면 'sup', 내려 쓴 글자면 'sub'."""
-    if glyph.size > SMALLER * near.size or not glyph.upright or not near.upright:
-        return None
-    lift = (near.base - glyph.base) / near.size
-    if RAISED[0] <= lift <= RAISED[1]:
-        return "sup"
-    if LOWERED[0] <= -lift <= LOWERED[1]:
-        return "sub"
-    return None
-
-
-def _scripts(line: list[Glyph]) -> dict[int, str]:
-    """왼쪽부터 놓인 한 줄의 글자 → 첨자로 바꿔 적을 글자 {글자 번호: 유니코드 첨자}."""
-    kinds: list[str | None] = [None] * len(line)
-
-    def sweep(order) -> None:
-        near = previous = None
-        for i in order:
-            glyph = line[i]
-            if glyph.text.isspace():
-                continue
-            if previous is not None and max(glyph.left - previous.right, previous.left - glyph.right) > 0.6 * max(glyph.size, near.size):
-                near = None  # 떨어진 글은 첨자가 붙은 글이 아니다
-            kind = _offset(glyph, near) if near is not None else None
-            if kind is None:
-                near = glyph
-            elif kinds[i] is None:
-                kinds[i] = kind
-            previous = glyph
-
-    sweep(range(len(line)))
-    if any(a.size < SMALLER * b.size for a, b in zip(line, line[1:])):
-        sweep(range(len(line) - 1, -1, -1))  # 줄 첫머리 첨자(¹⁾ 주석, ³H)는 오른쪽 글자에 견준다
-    out: dict[int, str] = {}
-    start = 0
-    while start < len(line):
-        end = start + 1
-        if kinds[start] is not None:
-            while end < len(line) and kinds[end] == kinds[start]:
-                end += 1
-            body = "".join(glyph.text for glyph in line[start:end])
-            shown = to_script(body, kinds[start])
-            if shown is None and kinds[start] == "sup" and body in ("o", "O") and end < len(line) and line[end].text in "CF":
-                shown = "°"
-            if shown is not None and len(shown) == end - start:
-                out.update({glyph.index: char for glyph, char in zip(line[start:end], shown)})
-        start = end
-    return out
-
-
-def _stacked(line: list[Glyph]) -> list[Glyph]:
-    """위·아래첨자를 겹쳐 쓴 자리(SO₄²⁻)는 아래첨자를 먼저 적는다."""
-    out: list[Glyph] = []
-    near = None
-    i = 0
-    while i < len(line):
-        if near is None or _offset(line[i], near) is None:
-            near = line[i] if not line[i].text.isspace() else near
-            out.append(line[i])
-            i += 1
-            continue
-        end = i
-        while end < len(line) and _offset(line[end], near) is not None:
-            end += 1
-        group = line[i:end]
-        low, high = [g for g in group if g.base > near.base], [g for g in group if g.base <= near.base]
-        stacked = low and high and min(g.left for g in high) < max(g.right for g in low) - 0.5 and min(g.left for g in low) < max(g.right for g in high) - 0.5
-        out += low + high if stacked else group
-        i = end
-    return out
-
-
-def _shared(a: Glyph, b: Glyph) -> float:
-    """두 글자 몸통이 위아래로 겹친 비율(작은 쪽 기준). 줄이 다르면 0에 가깝다."""
-    return (min(a.base, b.base) - max(a.top, b.top)) / max(min(a.base - a.top, b.base - b.top), 1e-6)
-
-
-def _same_line(a: Glyph, b: Glyph) -> bool:
-    return _shared(a, b) >= 0.3
-
-
-def _visual_lines(glyphs: list[Glyph]) -> list[list[Glyph]]:
-    """글자를 화면의 줄로 묶어 위에서 아래로, 줄 안은 왼쪽부터 놓는다."""
-    lines: list[list[Glyph]] = []
-    for glyph in sorted(glyphs, key=lambda g: (-round(g.size, 1), g.index)):
-        best = None
-        for line in lines:
-            if _same_line(line[0], glyph) and (best is None or _shared(line[0], glyph) > _shared(best[0], glyph)):
-                best = line
-        if best is None:
-            lines.append([glyph])
-        else:
-            best.append(glyph)
-    lines.sort(key=lambda line: line[0].base)
-    return [_stacked(sorted(line, key=lambda g: (g.left, g.index))) for line in lines]
-
-
-def _spacing(a: Glyph, b: Glyph) -> bool:
-    """한글과 영문·숫자가 만나는 자리의 좁은 틈(글자 크기의 1/4쯤)인지."""
-    mixed = _HANGUL.match(a.text) and _LATIN.match(b.text) or _LATIN.match(a.text) and _HANGUL.match(b.text)
-    return bool(mixed) and -0.1 <= (b.left - a.right) / max(a.size, b.size, 1e-6) <= 0.32
-
-
-class _Writer:
-    """놓인 글자를 글로 적는다. spaced: PDFium이 낱말 사이에 공백을 만들어 넣은 자리 {뒤 글자 번호: 앞 글자 번호}.
-    ending: 줄 끝에 저장된 공백 글자의 번호."""
-
-    def __init__(self, symbols: dict[int, str], lines: list):
-        self.symbols = symbols
-        self.spaced: dict[int, int] = {}
-        self.tight: set[int] = set()  # 한글과 영문·숫자 사이를 조판이 살짝 띄운 자리의 뒤 글자(공백이 아니다: 2027년)
-        self.ending: set[int] = set()
-        stores_spaces = any(glyph is not None and char == " " for line in lines for _, char, glyph in line)
-        for line in lines:
-            before, gap = None, False
-            for index, char, glyph in line:
-                if glyph is None:
-                    gap = gap or char.isspace()
-                    continue
-                if gap and before is not None:
-                    if stores_spaces and _spacing(before, glyph):
-                        self.tight.add(index)
-                    else:
-                        self.spaced[index] = before.index
-                before, gap = glyph, False
-            if len(line) > 1 and line[-1][2] is not None and line[-1][1].isspace():
-                self.ending.add(line[-1][0])
-        widths = sorted((glyph.right - glyph.left) / glyph.size for line in lines for _, char, glyph in line
-                        if glyph is not None and char == " " and glyph.right - glyph.left > 0.05 * glyph.size)
-        self.space = widths[len(widths) // 2] if widths else 0.35  # 공백 폭(글자 크기에 견준 비율)
-        self.by_word = False  # 낱말 단위로 줄을 바꾸는 문서인지(_wrapping)
-
-    def line(self, line: list[Glyph]) -> str:
-        shown = _scripts(line)
-        out, previous = "", None
-        for glyph in line:
-            if glyph.text.isspace() and glyph.right - glyph.left < 0.05 * glyph.size:
-                continue  # 폭 없는 공백: 글자 사이가 떨어져 있는지로 정한다
-            if previous is not None and not glyph.text.isspace() and not previous.text.isspace():
-                apart = glyph.left - previous.right
-                if self.spaced.get(glyph.index) == previous.index or glyph.index != previous.index + 1 and glyph.index not in self.tight and apart > 0.22 * max(glyph.size, previous.size):
-                    out += " "
-            out += self.symbols.get(glyph.index) or shown.get(glyph.index) or glyph.text
-            previous = glyph
-        return " ".join(out.split())
-
-
-# ---------------------------------------------------------------- 표 칸
-
-@dataclass
-class _CellLine:
-    text: str
-    left: float
-    right: float
-    first: float     # 첫 글자 폭
-    head: float      # 첫 낱말 폭
-    tail: float      # 마지막 낱말 폭
-    spaced: bool     # 줄 끝에 공백 글자가 저장되어 있음(낱말 사이에서 줄이 바뀜)
-    size: float
-
-
-def _cell_lines(glyphs: list[Glyph], writer: _Writer) -> list[_CellLine]:
-    out = []
-    for line in _visual_lines(glyphs):
-        solid = [glyph for glyph in line if not glyph.text.isspace()]
-        if not solid:
-            continue
-        text = writer.line(line)
-        starts = [solid[0]] + [glyph for previous, glyph in zip(solid, solid[1:])
-                               if glyph.index in writer.spaced or glyph.index != previous.index + 1]
-        head = max((glyph.right for glyph in solid if len(starts) == 1 or glyph.left < starts[1].left), default=solid[0].right)
-        out.append(_CellLine(text, solid[0].left, solid[-1].right, solid[0].right - solid[0].left, head - solid[0].left,
-                             solid[-1].right - starts[-1].left, line[-1].text.isspace() or solid[-1].index + 1 in writer.ending, max(glyph.size for glyph in solid)))
-    return out
-
-
-def _inner(lines: list[_CellLine], box: Box) -> float:
-    """칸 안쪽 여백을 뺀 폭. 여백은 글이 칸 옆면에 가장 가까이 간 거리로 본다."""
-    margin = min(max(min(min(line.left - box[0], box[2] - line.right) for line in lines), 0.5), 8.0)
-    return box[2] - box[0] - 2 * margin
-
-
-def _wrapping(cells: list[tuple[list[_CellLine], Box]], space: float) -> bool:
-    """이 쪽의 칸들이 한글을 낱말 단위로 줄바꿈했는지. 공백과 글자 하나가 더 들어갈 자리가 있는데 줄을 바꿨으면 낱말 단위다.
-    그런 곳 없이 줄바꿈이 여럿이면 글자 단위로 본다."""
-    breaks = 0
-    for lines, box in cells:
-        inner = _inner(lines, box) if len(lines) > 1 else 0.0
-        for line, following in zip(lines, lines[1:]):
-            room = inner - (line.right - line.left)
-            if not _HANGUL.match(following.text) or room >= following.head + space * following.size:
-                continue
-            breaks += 1
-            if room > following.first + space * following.size + 0.5:
-                return True
-    return breaks < 4
-
-
-def _join(lines: list[_CellLine], box: Box, writer: _Writer) -> str:
-    """칸 너비 때문에 나뉜 줄을 잇는다: 낱말 가운데에서 끊긴 줄은 붙이고 나머지는 한 칸 띄운다.
-    줄 끝에 공백 글자가 저장되어 있으면 그 공백으로, 없으면 칸 너비와 낱말 폭으로 정한다."""
-    if not lines:
-        return ""
-    if len(lines) > 1 and all(len(line.text) == 1 for line in lines):
-        return "".join(line.text for line in lines)  # 좁은 칸에 세로로 쓴 이름
-    out = lines[0].text
-    inner = _inner(lines, box)
-    loose = any(re.search(r"\d,\s", line.text) for line in lines)
-    for previous, line in zip(lines, lines[1:]):
-        a, b = previous.text, line.text
-        full = inner - (previous.right - previous.left) < line.first + 0.15
-        if previous.spaced:
-            glue = False
-        elif re.search(r"[0-9A-Za-z가-힣)][-/~∼～(]$", a) or b[0] in "),.%℃" or (a[-1] == "," and b[0].isdigit() and a[-2:-1].isdigit() and not loose):
-            glue = True
-        elif a[-1].isascii() and a[-1].isalpha() and b[0].isascii() and b[0].isalpha() or a[-1].isdigit() and b[0].isdigit():
-            glue = full and " " not in a and previous.right - previous.left > 0.6 * inner
-        elif _HANGUL.match(b[0]) and (_HANGUL.match(a[-1]) or a[-1].isdigit()) or b[0] == "(" and _HANGUL.match(a[-1]):
-            glue = full and (not writer.by_word or len(a) <= 3 and previous.tail + line.head > inner)
-        else:
-            glue = False
-        out += b if glue else " " + b
-    return out
 
 
 # ---------------------------------------------------------------- 표
@@ -407,7 +66,7 @@ def _grid_cells(grid: Grid, others: list[Grid], glyphs: list[Glyph], page_height
     return released, cells
 
 
-def _read_grid(grid: Grid, released: set[int], cells: dict[int, list[Glyph]], writer: _Writer) -> list[tuple[Table, set[int]]]:
+def _read_grid(grid: Grid, released: set[int], cells: dict[int, list[Glyph]], writer: Writer, split: _Split) -> list[tuple[Table, set[int]]]:
     """격자 하나 → 표들과 그 표가 쓴 글자 번호. 표에서 뺀 전체 너비 칸의 위·아래는 서로 다른 표다."""
     cut = {row for number in released for row in range(grid.regions[number].row, grid.regions[number].row + grid.regions[number].rows)}
     parts: list[list[int]] = []
@@ -421,13 +80,66 @@ def _read_grid(grid: Grid, released: set[int], cells: dict[int, list[Glyph]], wr
     placed = {glyph.index: number for number, members in cells.items() for glyph in members}
     out = []
     for rows in parts:
-        table = _part(grid, rows, cells, placed, writer)
+        table = _part(grid, rows, cells, placed, writer, split)
         if table is not None:
             out.append(table)
     return out
 
 
-def _part(grid: Grid, rows: list[int], cells: dict[int, list[Glyph]], placed: dict[int, int], writer: _Writer) -> tuple[Table, set[int]] | None:
+def _parted(grid: Grid, region: Region, glyphs: list[Glyph], columns: list[int], writer: Writer) -> dict[tuple[int, int], str]:
+    """가로로 병합된 칸의 한 줄 글이 아래 열마다 떨어져 놓였으면 열마다 나눈 글. 여러 열에 걸친 머리글이면 빈 값."""
+    inside = [column for column in columns if region.column <= column < region.column + region.columns]
+    if len(inside) < 2 or region.rows > 1:
+        return {}
+    lines = text_lines([glyph for glyph in glyphs if glyph.upright])
+    if len(lines) != 1 or len(lines[0].chunks()) < 2:
+        return {}
+    edges = [grid.xs[column] for column in inside] + [grid.xs[region.column + region.columns]]
+    out: dict[tuple[int, int], str] = {}
+    for chunk in lines[0].chunks():
+        at = next((k for k in range(len(inside)) if edges[k] - 1 <= chunk[0].left and chunk[-1].right <= edges[k + 1] + 1), None)
+        if at is None or (region.row, inside[at]) in out:
+            return {}
+        out[region.row, inside[at]] = writer.line([glyph for word in chunk for glyph in word.glyphs])
+    return {(region.row, column): out.get((region.row, column), "") for column in inside}
+
+
+@dataclass
+class _Split:
+    """괘선으로 나눈 한 행에 가로선 없이 여러 행이 든 표(머리행 아래에만 선이 있는 표)를 글자 정렬로 나눈다. apply가 아니면 알리기만 한다."""
+    writer: Writer
+    apply: bool
+    doubts: list[Doubt] = field(default_factory=list)
+
+    def rows(self, table: Table, glyphs: list[list[list[Glyph]]]) -> None:
+        body, merged = [], []
+        packed: list[tuple[list[list[Glyph]], list[str], bool]] = []   # 여러 행이 합쳐진 채로 둔 행
+        for at, (row, held) in enumerate(zip(table.rows, glyphs)):
+            spans = any(table.merged[at])      # 세로로 병합한 칸이 있는 행은 나누지 않고 알리기만 한다
+            parts, unsure = split_row([[] if spans and table.merged[at][column] else cell for column, cell in enumerate(held)], table.xs, self.writer)
+            if parts and self.apply and not spans:
+                body += parts
+                merged += [table.merged[at]] * len(parts)
+                continue
+            if parts or unsure:
+                if self.apply:
+                    row = [cell if table.merged[at][column] else " ".join(line.text for line in cell_lines([g for g in held[column] if g.upright], self.writer)) or cell
+                           for column, cell in enumerate(row)]
+                packed.append((held, row, bool(parts) and not spans))
+            body.append(row)
+            merged.append(table.merged[at])
+        if packed:
+            solid = [glyph for held, _, _ in packed for cell in held for glyph in cell if not glyph.text.isspace()]
+            box = (table.xs[0], min(g.top for g in solid), table.xs[-1], max(g.base for g in solid))
+            self.doubts.append(Doubt("rows", box, next(cell for cell in packed[0][1] if cell), len(packed), ready=all(ready for _, _, ready in packed)))
+        for at in range(len(table.xs) - 1):
+            parted = packed_cells([held[at] for held in glyphs], (table.xs[at], table.box[1], table.xs[at + 1], table.box[3]))
+            if parted is not None:
+                self.doubts.append(parted)
+        table.rows, table.merged = body, merged
+
+
+def _part(grid: Grid, rows: list[int], cells: dict[int, list[Glyph]], placed: dict[int, int], writer: Writer, split: _Split) -> tuple[Table, set[int]] | None:
     numbers = sorted({number for row in rows for number in grid.owner[row]})
     regions: dict[int, Region] = {number: grid.regions[number] for number in numbers}
     columns = sorted({region.column for region in regions.values()})
@@ -439,17 +151,21 @@ def _part(grid: Grid, rows: list[int], cells: dict[int, list[Glyph]], placed: di
     if not members or _crossed(members, placed, regions, writer):
         return None
     texts: dict[int, str] = {}
+    under: dict[tuple[int, int], str] = {}      # 사이 선이 빠져 병합된 것으로 보이는 칸에서 열마다 떨어져 놓인 글(행, 열)
     for number in filled:
+        under.update(_parted(grid, regions[number], cells[number], columns, writer))
         turned = sorted((g for g in cells[number] if not g.upright), key=lambda g: g.index)
-        lines = _cell_lines([g for g in cells[number] if g.upright], writer)
-        texts[number] = " ".join(part for part in (_join(lines, grid.region_box(regions[number]), writer), _turned(turned, writer)) if part)
-    body = [[texts.get(grid.owner[row][column], "") if regions[grid.owner[row][column]].column == column else "" for column in columns] for row in kept]
+        lines = cell_lines([g for g in cells[number] if g.upright], writer)
+        texts[number] = " ".join(part for part in (join_lines(lines, grid.region_box(regions[number]), writer), _turned(turned, writer)) if part)
+    body = [[under.get((regions[grid.owner[row][column]].row, column), texts.get(grid.owner[row][column], "") if regions[grid.owner[row][column]].column == column else "")
+             for column in columns] for row in kept]
     table = Table(body, (grid.xs[0], grid.ys[rows[0]], grid.xs[-1], grid.ys[rows[-1] + 1]), [*(grid.xs[column] for column in columns), grid.xs[-1]],
                   [[sum(1 for at in kept if grid.owner[at][column] == grid.owner[row][column]) > 1 for column in columns] for row in kept])
+    split.rows(table, [[cells.get(grid.owner[row][column], []) if regions[grid.owner[row][column]].column == column else [] for column in columns] for row in kept])
     return table, {glyph.index for glyph in members}
 
 
-def _turned(glyphs: list[Glyph], writer: _Writer) -> str:
+def _turned(glyphs: list[Glyph], writer: Writer) -> str:
     """돌려 쓴 글은 저장 순서대로 읽는다."""
     out, previous = "", None
     for glyph in glyphs:
@@ -460,13 +176,13 @@ def _turned(glyphs: list[Glyph], writer: _Writer) -> str:
     return " ".join(out.split())
 
 
-def _crossed(members: list[Glyph], placed: dict[int, int], regions: dict[int, Region], writer: _Writer) -> bool:
+def _crossed(members: list[Glyph], placed: dict[int, int], regions: dict[int, Region], writer: Writer) -> bool:
     """붙어 있는 글자가 세로선을 넘나들면 표가 아니라 도형·차트 위의 글이다."""
     by_index = {glyph.index: glyph for glyph in members}
     pairs = crossing = 0
     for glyph in members:
         following = by_index.get(glyph.index + 1)
-        if following is None or following.index in writer.spaced or glyph.text.isspace() or following.text.isspace() or not _same_line(glyph, following):
+        if following is None or following.index in writer.spaced or glyph.text.isspace() or following.text.isspace() or not same_line(glyph, following):
             continue
         pairs += 1
         here, there = regions.get(placed[glyph.index]), regions.get(placed[following.index])
@@ -475,11 +191,11 @@ def _crossed(members: list[Glyph], placed: dict[int, int], regions: dict[int, Re
     return crossing > 0.03 * pairs
 
 
-def _read_bands(left: float, right: float, ys: list[float], glyphs: list[Glyph], writer: _Writer) -> list[tuple[Table, set[int]]]:
+def _read_bands(left: float, right: float, ys: list[float], glyphs: list[Glyph], writer: Writer) -> list[tuple[Table, set[int]]]:
     """가로선만 나란한 표들. 선 사이 띠마다 글이 여러 묶음으로 떨어져 있는지 보고, 그런 띠가 둘 이상 이어지는 곳을 표로 읽는다."""
     inside = [g for g in glyphs if left - 2 <= g.middle[0] <= right + 2 and ys[0] <= g.middle[1] <= ys[-1] and g.upright and not g.text.isspace()]
     lines: list[list[list[list[Glyph]]]] = [[] for _ in ys[1:]]   # 띠마다 줄 → 떨어진 글 묶음들
-    for line in _visual_lines(inside):
+    for line in visual_lines(inside):
         chunks = [[line[0]]]
         for previous, glyph in zip(line, line[1:]):
             if glyph.left - max(g.right for g in chunks[-1]) > max(5.0, 0.8 * glyph.size):
@@ -506,7 +222,7 @@ def _tabular(lines: list[list[list[Glyph]]]) -> bool:
     return bool(several) and len(several) >= 0.5 * len(lines) and long <= 0.4 * len(several)
 
 
-def _band_table(left: float, right: float, ys: list[float], bands_: list[list[list[list[Glyph]]]], writer: _Writer) -> tuple[Table, set[int]] | None:
+def _band_table(left: float, right: float, ys: list[float], bands_: list[list[list[list[Glyph]]]], writer: Writer) -> tuple[Table, set[int]] | None:
     """모든 줄에서 비어 있는 세로 띠를 열 경계로 본다. 첫 열이 빈 줄은 위 행에 이어지는 글이다."""
     lines = [(band, chunks) for band, group in enumerate(bands_) for chunks in group]
     several = [chunks for _, chunks in lines if len(chunks) > 1]
@@ -549,54 +265,96 @@ def _reordered(line: list[tuple[int, str, Glyph | None]]) -> list[Glyph] | None:
     if len(solid) < 2 or not any(b.left < a.left - 0.3 * min(a.size, b.size) for a, b in zip(solid, solid[1:])):
         return None
     largest = max(solid, key=lambda g: g.size)
-    if not all(glyph.upright and _same_line(largest, glyph) for glyph in solid):
+    if not all(glyph.upright and same_line(largest, glyph) for glyph in solid):
         return None
-    return _stacked(sorted(glyphs, key=lambda g: (g.left, g.index)))
+    return stacked(sorted(glyphs, key=lambda g: (g.left, g.index)))
 
 
-def _whole_lines(lines):
-    """첨자·다른 글꼴 때문에 PDFium이 둘로 나눈 같은 화면 줄을 잇는다(SO₄²⁻의 '2-'가 다음 줄로 떨어진다)."""
-    out: list[list[tuple[int, str, Glyph | None]]] = []
-    numbers: list[int] = []  # 이은 줄 → PDFium 줄 번호
+def _struck(across, glyphs: list[Glyph]) -> dict[int, tuple[str, str]]:
+    """취소선을 그은 글의 {글자 번호: (앞, 뒤)에 붙일 표시}. 글자의 가운데 높이를 지나고 그은 글의 양 끝에 맞는 선만 취소선이다
+    (밑줄은 기준선 아래, 표의 선은 글보다 길거나 글을 지나지 않는다)."""
+    marks: dict[int, tuple[str, str]] = {}
+    solid = [glyph for glyph in glyphs if glyph.upright and not glyph.text.isspace()]
+    for line in across:
+        under = sorted((glyph for glyph in solid if 0.12 * glyph.size <= glyph.base - line.at <= 0.5 * glyph.size
+                        and line.start - 0.5 <= (glyph.left + glyph.right) / 2 <= line.end + 0.5), key=lambda glyph: glyph.left)
+        if len(under) < 2 or abs(under[0].left - line.start) > 0.35 * under[0].size or abs(under[-1].right - line.end) > 0.35 * under[-1].size:
+            continue
+        for glyph, mark in ((under[0], ("~~", "")), (under[-1], ("", "~~"))):
+            old = marks.get(glyph.index, ("", ""))
+            marks[glyph.index] = (mark[0] or old[0], old[1] or mark[1])
+    return marks
+
+
+def _by_sight(lines: list[list[tuple[int, str, Glyph | None]]], dropped: set[int], owner: dict[int, int], tables: list[Box]) -> list[int] | None:
+    """저장 순서가 화면의 위아래와 어긋난 한 단짜리 쪽이면 화면 순서로 놓은 줄 번호. 나란히 놓인 글이 두 줄 이상이면(여러 단·글상자) 어느 쪽을 먼저 읽을지
+    자리로 정할 수 없어 저장 순서를 둔다."""
+    boxes: list[tuple[float, float, float, float]] = []     # 저장 순서의 덩어리: 위, 아래, 왼쪽, 오른쪽
+    members: list[list[int]] = []
+    seen: dict[int, int] = {}
     for number, line in enumerate(lines):
-        solid = [glyph for _, _, glyph in line if glyph is not None and not glyph.text.isspace()]
-        if out and solid:
-            before = [glyph for _, _, glyph in out[-1] if glyph is not None and not glyph.text.isspace()]
-            if before and _continues(before, solid):
-                out[-1] = out[-1] + line
-                continue
-        out.append(line)
-        numbers.append(number)
-    return out, numbers
+        solid = [glyph for index, _, glyph in line if glyph is not None and index not in dropped and not glyph.text.isspace()]
+        table = next((owner[glyph.index] for glyph in solid if glyph.index in owner), None)
+        if table is None and not solid:
+            if members:
+                members[-1].append(number)
+            continue
+        if any(not glyph.upright for glyph in solid):
+            return None
+        if table is not None and table in seen:
+            members[seen[table]].append(number)
+            continue
+        if table is not None:
+            seen[table] = len(members)
+            left, top, right, base = tables[table]
+        else:
+            left, top, right, base = min(g.left for g in solid), min(g.top for g in solid), max(g.right for g in solid), max(g.base for g in solid)
+        boxes.append((top, base, left, right))
+        members.append([number])
+    if all(b[1] > a[0] + 0.3 * (a[1] - a[0]) for a, b in zip(boxes, boxes[1:])):
+        return None
+    rows: list[list[int]] = []
+    beside = 0
+    for k in sorted(range(len(boxes)), key=lambda k: boxes[k]):
+        top, base, left, right = boxes[k]
+        last = [boxes[j] for j in rows[-1]] if rows else []
+        if last and min(base, max(box[1] for box in last)) - max(top, min(box[0] for box in last)) > 0.5 * min(base - top, last[0][1] - last[0][0]):
+            if any(left < box[3] and box[2] < right for box in last):
+                return None                             # 겹쳐 놓인 글
+            rows[-1].append(k)
+            beside += 1
+        else:
+            rows.append([k])
+    if beside > 1:
+        return None
+    placed = [number for row in rows for k in sorted(row, key=lambda k: boxes[k][2]) for number in members[k]]
+    return [*(number for number in range(len(lines)) if number not in set(placed)), *placed]
 
 
-def _continues(before: list[Glyph], after: list[Glyph]) -> bool:
-    largest = max(before + after, key=lambda g: g.size)
-    if not all(glyph.upright and _same_line(largest, glyph) for glyph in before + after):
-        return False
-    left, right = (min(g.left for g in before), max(g.right for g in before)), (min(g.left for g in after), max(g.right for g in after))
-    return max(left[0], right[0]) - min(left[1], right[1]) < 0.6 * largest.size
-
-
-def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool = False, keep_outside: bool = False, tables: bool = True,
+def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool = False, keep_outside: bool = False, tables: bool = True, aligned: bool = True, strikes: bool = False,
               columns: tuple[int, int] | None = None) -> PageText:
     """화면에 보이는 글자 층을 글과 표로 읽는다. CropBox 밖 글자와 가린 글자는 빼서 removed에 남긴다(파싱 설정 pdf_cropped·pdf_covered).
     tables=False면 표도 줄 글자로 둔다(파싱 설정 pdf_tables=lines, 표를 칸으로 읽기 전 실행의 대조).
+    aligned=False면 괘선으로 다 나뉘지 않은 표는 칸으로 만들지 않고 doubts에만 남긴다(파싱 설정 pdf_aligned_tables=lines, 그 전 실행의 대조).
+    strikes: 취소선을 그은 글을 '~~글~~'로 적는다(파서만. 원본 글자는 글자 그대로 읽는다).
     columns: 오른쪽 단이 먼저 저장된 쪽의 (오른쪽 단 첫 줄, 왼쪽 단 첫 줄). 왼쪽 단부터 적는다."""
-    chars = _Chars(textpage)
+    chars = Chars(textpage)
     cut = hidden_chars(page, textpage, layers, keep_covered=keep_covered, keep_outside=keep_outside)
     dropped = {*cut["outside"], *cut["covered"]} if cut else set()
     symbols = symbol_chars(page, textpage)
-    writer = _Writer(symbols, chars.lines)
+    writer = Writer(symbols, chars.lines)
     width, height = page.get_size()
     if chars.direction % 2 != int(page.get_rotation() or 0) // 90 % 2:
         width, height = height, width
     found: list[tuple[Table, set[int]]] = []
-    drawn = None
+    drawn, doubts = None, []
     if tables:
         shown = [glyph for glyph in chars.glyphs() if glyph.index not in dropped]
         rulings = collect(page, chars.turn)
-        found = _tables(rulings, shown, writer, height)
+        if strikes:
+            faces = {glyph.index: glyph.text for glyph in shown}
+            symbols.update({index: before + symbols.get(index, faces[index]) + after for index, (before, after) in _struck(rulings.across, shown).items()})
+        found, doubts = _tables(rulings, shown, writer, height, aligned and not (layers is not None and layers.hidden_page))
         drawn = rulings, [[entry for entry in line if entry[0] not in dropped] for line in chars.lines] if dropped else chars.lines
     owner = {index: number for number, (_, used) in enumerate(found) for index in used}
     blocks: list[str | Table] = []
@@ -612,6 +370,8 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
     if columns is not None and not found:
         start, split = columns
         order.sort(key=lambda at: (0 if chars.numbers[at] < start else 1 if chars.numbers[at] >= split else 2, at))
+    elif aligned and not (layers is not None and layers.hidden_page):
+        order = _by_sight(chars.lines, dropped, owner, [table.box for table, _ in found]) or order
     for line in (chars.lines[at] for at in order):
         rest = [entry for entry in line if entry[0] not in dropped and entry[0] not in owner]
         solid = any(not char.isspace() for _, char, _ in rest)
@@ -633,14 +393,14 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
             text = " ".join("".join(everything.get(index, "") for index in indexes).split())
             if text:
                 removed[reason] = text
-    return PageText(blocks, removed, (0.0, 0.0, width, height), drawn)
+    return PageText(blocks, removed, (0.0, 0.0, width, height), drawn, doubts)
 
 
-def _line_text(line: list[tuple[int, str, Glyph | None]], writer: _Writer, symbols: dict[int, str]) -> str:
+def _line_text(line: list[tuple[int, str, Glyph | None]], writer: Writer, symbols: dict[int, str]) -> str:
     ordered = _reordered(line)
     if ordered is not None:
         return writer.line(ordered)
-    shown = _scripts([glyph for _, _, glyph in line if glyph is not None])
+    shown = scripts([glyph for _, _, glyph in line if glyph is not None])
     out: list[str] = []
     for index, char, glyph in line:
         if index in writer.tight:
@@ -650,22 +410,34 @@ def _line_text(line: list[tuple[int, str, Glyph | None]], writer: _Writer, symbo
     return "".join(out)
 
 
-def _tables(rulings: Rulings, glyphs: list[Glyph], writer: _Writer, height: float) -> list[tuple[Table, set[int]]]:
+def _tables(rulings: Rulings, glyphs: list[Glyph], writer: Writer, height: float, aligned: bool) -> tuple[list[tuple[Table, set[int]]], list[Doubt]]:
     every = [grid for grid in grids(rulings) if len(grid.xs) > 2 and not drawing(grid, rulings.boxes)]
     drafts = [draft for draft in ((grid, *_grid_cells(grid, [other for other in every if other is not grid], glyphs, height)) for grid in every)
               if not any(number in draft[2] for number in draft[0].leaking)]  # 테두리가 뚫린 칸에 글이 있으면 상자·화살표 그림이다
-    writer.by_word = _wrapping([(lines, grid.region_box(grid.regions[number])) for grid, _, cells in drafts for number, members in cells.items()
-                                if (lines := _cell_lines([glyph for glyph in members if glyph.upright], writer))], writer.space)
+    writer.by_word = wrapping([(lines, grid.region_box(grid.regions[number])) for grid, _, cells in drafts for number, members in cells.items()
+                                if (lines := cell_lines([glyph for glyph in members if glyph.upright], writer))], writer.space)
     found: list[tuple[Table, set[int]]] = []
+    split = _Split(writer, aligned)
     for grid, released, cells in drafts:
         if not any(_inside(grid.box, table.box) for table, _ in found):  # 표 안의 표는 바깥 칸의 글로 이미 읽었다
-            found += _read_grid(grid, released, cells, writer)
+            found += _read_grid(grid, released, cells, writer, split)
+    held = {index for _, indexes in found for index in indexes}
+    lined, doubts = find_tables([glyph for glyph in glyphs if glyph.index not in held], rulings, writer)
+    if aligned:
+        found += [(Table(item.rows, item.box, item.edges, [[False] * len(row) for row in item.rows]), item.used) for item in lined]
     for left, right, ys in bands(rulings):
-        if any(table.box[1] < ys[-1] and ys[0] < table.box[3] for table, _ in found):
+        if any(box[1] < ys[-1] and ys[0] < box[3] for box in [*(table.box for table, _ in found), *(doubt.box for doubt in doubts if aligned)]):
             continue
         used = {index for _, indexes in found for index in indexes}
         found += _read_bands(left, right, ys, [glyph for glyph in glyphs if glyph.index not in used], writer)
-    return found
+    if not aligned:
+        doubts += [Doubt("lines", item.box, next(cell for cell in item.rows[0] if cell), len(item.rows), True, item.used) for item in lined]
+    held = {index for _, indexes in found for index in indexes}
+    doubts = split.doubts + [doubt for doubt in doubts if not doubt.used & held]
+    if aligned:
+        rest = [glyph for glyph in glyphs if glyph.index not in held]
+        doubts += [end for item in lined for end in loose_ends(item.box, item.edges, rest)]
+    return found, doubts
 
 
 def continued_columns(before: Table, after: Table) -> list[tuple[int, str]]:

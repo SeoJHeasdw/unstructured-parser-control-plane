@@ -7,6 +7,7 @@
 
 1) 깨끗한 결과: 실제 서비스 경로로 파싱·대조한 의심 지점(종류·심각도)을 문서마다 모은다. 사람이 하나씩 진짜 오류인지 본다.
 2) 심은 오류: 성공한 결과의 한 줄에 실제로 생길 법한 오류를 하나씩 넣고 대조를 다시 돌려, 그 줄에 새 의심 지점이 생기는지 센다.
+   글자는 그대로인데 자리가 바뀐 오류(STRUCTURE: 두 행의 값이 서로 바뀜, 빈 칸 밀림, 행 순서, 줄 중복 등)도 심는다.
 3) 뜻이 같은 변화: 공백·천 단위 쉼표·굵게 등. 여기서 새 의심 지점이 생기면 과민이다.
 임시 저장소만 쓴다(runtime/를 건드리지 않음). OCR 모델은 붙이지 않는다(그림·스캔은 대조 대상이 아니라 '판정 불가').
 """
@@ -167,6 +168,72 @@ ERRORS = ("digit", "decimal", "sign", "comparator", "unit", "verdict", "ocr_look
 BENIGN = ("benign_spaces", "benign_thousands", "benign_bold", "benign_padding", "benign_minus")
 
 
+STRUCTURE = ("swap_between_rows", "copy_between_rows", "join_digits", "split_digits", "shift_column", "merge_cells", "swap_row_order", "duplicate_line")
+
+
+def restructure(kind: str, lines: list[str], number: int, others: list[int], rng: random.Random) -> tuple[list[str], list[int]] | None:
+    """글자보다 자리가 틀린 오류. (바꾼 결과 줄 전체, 손댄 줄 번호). 넣을 자리가 없으면 None. others: 본문 줄 번호."""
+    line, new = lines[number - 1], lines[:]
+    if kind == "join_digits":
+        new[number - 1] = re.sub(r"(?<=\d) +(?=\d)", "", line, count=1)
+        return (new, [number]) if new[number - 1] != line and "](" not in line else None
+    if kind == "split_digits":
+        found = [m for m in re.finditer(r"(?<![\d.,A-Za-z%/\\-])\d{3,}(?![\d.,A-Za-z%-])", line)] if "](" not in line else []
+        if not found:
+            return None
+        m = rng.choice(found)
+        at = rng.randrange(m.start() + 1, m.end())
+        new[number - 1] = line[:at] + " " + line[at:]
+        return new, [number]
+    if kind == "duplicate_line":
+        return (lines[:number] + [line] + lines[number:], [number, number + 1]) if len(line.strip()) >= 6 else None
+    if not TABLE.match(line):
+        return None
+    cells = _cells(line)
+    if kind == "shift_column":
+        spots = [i for i in range(len(cells) - 1) if bool(cells[i].strip()) != bool(cells[i + 1].strip())]
+        if not spots:
+            return None
+        i = rng.choice(spots)
+        cells[i], cells[i + 1] = cells[i + 1], cells[i]
+        new[number - 1] = _set_cells(line, cells)
+        return new, [number]
+    if kind == "merge_cells":
+        spots = [i for i in range(len(cells) - 1) if cells[i].strip() and cells[i + 1].strip()]
+        if not spots:
+            return None
+        i = rng.choice(spots)
+        cells[i], cells[i + 1] = f" {cells[i].strip()} {cells[i + 1].strip()} ", " "
+        new[number - 1] = _set_cells(line, cells)
+        return new, [number]
+    below = next((n for n in range(number + 1, min(number + 4, len(lines) + 1)) if n in others and TABLE.match(lines[n - 1])), None)
+    if below is None:
+        return None
+    other = _cells(lines[below - 1])
+    if kind == "swap_row_order":
+        if other == cells or below != number + 1:
+            return None
+        new[number - 1], new[below - 1] = lines[below - 1], line
+        return new, [number, below]
+    columns = [i for i in range(min(len(cells), len(other))) if cells[i].strip() and other[i].strip() and cells[i].strip() != other[i].strip()]
+    if len(cells) != len(other) or len(columns) < 2:  # 한 열만 다르면 그 열을 바꾼 것은 행 순서를 바꾼 것과 같다
+        return None
+    i = rng.choice(columns)
+    if kind == "copy_between_rows":
+        cells[i] = other[i]
+        new[number - 1] = _set_cells(line, cells)
+        return new, [number]
+    cells[i], other[i] = other[i], cells[i]
+    new[number - 1], new[below - 1] = _set_cells(line, cells), _set_cells(lines[below - 1], other)
+    return new, [number, below]
+
+
+def moved_locations(locations: list[dict], number: int) -> list[dict]:
+    """number줄 바로 뒤에 한 줄이 끼었을 때의 위치 기록(파서라면 그 결과에 맞게 남겼을 위치)."""
+    return [{**loc, "start_line": loc["start_line"] + (loc["start_line"] > number),
+             "end_line": loc["end_line"] + (loc["end_line"] > number or (loc["end_line"] == number and loc["start_line"] < number))} for loc in locations or []]
+
+
 def touches(spot: dict, number: int, before: str, after: str) -> bool:
     """새 의심 지점이 바꾼 줄을 가리키는지: 그 줄 근처(빠진 글은 '있어야 할 자리 앞 줄'에 붙는다)이거나, 가리킨 글이 바꾼 글과 겹친다."""
     from app.verify_rules.normalize import compact
@@ -211,8 +278,9 @@ def main() -> int:
         if "source" not in case:
             continue
 
-        def run(markdown: str) -> list[dict]:
-            return verify_result(case["source"], markdown, case["locations"], case["parser"], case["format"], case["evidence"])["spots"]
+        def run(markdown: str, locations: list[dict] | None = None) -> list[dict]:
+            return verify_result(case["source"], markdown, case["locations"] if locations is None else locations, case["parser"], case["format"],
+                                 case["evidence"])["spots"]
         base = case["markdown"]
         report_spots = run(base)
         row.update(spots_total=len(report_spots),
@@ -243,6 +311,33 @@ def main() -> int:
                                   "before": lines[number - 1][:160], "after": changed[:160],
                                   "new": len(new), "near": len(near), "severity": max((s["severity"] for s in near), key=["low", "medium", "high"].index, default=None),
                                   "spot_kinds": sorted({s["kind"] for s in near}), "ms": round((time.perf_counter() - started) * 1000),
+                                  "new_spots": [f"{s['severity']}/{s['kind']} L{s.get('line')}: {s['message'][:110]}" for s in new[:3]]})
+        plain_before = Counter((s["kind"], s.get("source_hit"), s.get("result_hit")) for s in report_spots)
+        for kind in STRUCTURE:
+            order = candidates[:]
+            rng.shuffle(order)
+            done = 0
+            for number in order:
+                if done >= args.per_kind:
+                    break
+                made = restructure(kind, lines, number, candidates, rng)
+                if made is None:
+                    continue
+                done += 1
+                edited, touched = made
+                left = plain_before.copy()
+                new = []
+                for spot in run("\n".join(edited), moved_locations(case["locations"], number) if len(edited) != len(lines) else None):
+                    key = (spot["kind"], spot.get("source_hit"), spot.get("result_hit"))  # 줄이 끼면 줄 번호가 밀리므로 글로 견준다
+                    if left[key] > 0:
+                        left[key] -= 1
+                    else:
+                        new.append(spot)
+                near = [s for s in new if s.get("line") is None or any(s["line"] - 1 <= n <= (s.get("line_end") or s["line"]) + 1 for n in touched)]
+                mutations.append({"file": row["file"], "format": case["format"], "kind": kind, "line": number, "before": lines[number - 1][:160],
+                                  "after": edited[number - 1][:160], "new": len(new), "near": len(near),
+                                  "severity": max((s["severity"] for s in near), key=["low", "medium", "high"].index, default=None),
+                                  "spot_kinds": sorted({s["kind"] for s in near}), "ms": 0,
                                   "new_spots": [f"{s['severity']}/{s['kind']} L{s.get('line')}: {s['message'][:110]}" for s in new[:3]]})
     summary = summarize(clean, mutations)
     out = {"summary": summary, "clean": clean, "mutations": mutations}
@@ -327,13 +422,13 @@ def summarize(clean: list[dict], mutations: list[dict]) -> dict:
         cell["near"] += m["near"] > 0
         cell["any_new"] += m["new"] > 0
         cell["high"] += m["severity"] == "high"
-        if m["kind"] in ERRORS:
+        if m["kind"] in ERRORS + STRUCTURE:
             by_format[m["format"]]["n"] += 1
             by_format[m["format"]]["near"] += m["near"] > 0
     return {"files": len(clean), "status": dict(Counter(row["status"] for row in clean)), "checked": len(checked),
             "clean_spots_total": sum(row["spots_total"] for row in checked),
             "clean_docs_with_spots": sum(1 for row in checked if row["spots_total"]), "clean_spot_kinds": dict(kinds.most_common()),
-            "errors": {k: dict(by_kind[k]) for k in ERRORS if k in by_kind}, "benign": {k: dict(by_kind[k]) for k in BENIGN if k in by_kind},
+            "errors": {k: dict(by_kind[k]) for k in ERRORS + STRUCTURE if k in by_kind}, "benign": {k: dict(by_kind[k]) for k in BENIGN if k in by_kind},
             "errors_by_format": {k: dict(v) for k, v in sorted(by_format.items())}}
 
 

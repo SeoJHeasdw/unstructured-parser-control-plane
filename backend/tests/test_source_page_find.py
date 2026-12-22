@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.pdf_find import find_on_page, render_page
 from main import create_app
-from tests.pdf_fixtures import raster_pdf
+from tests.pdf_fixtures import Page, drawn_pdf, raster_pdf
 from tests.test_parse_policy import _one_pdf_page
 from tests.test_parser_structure import text_pdf
 from tests.raw_upload import raw
@@ -72,3 +72,49 @@ def test_boxes_land_on_the_drawn_text_of_rotated_pages(tmp_path, rotate):
     png, total = render_page(path, 1)
     (boxes,) = find_on_page(path, 1, "world")["hits"]
     assert total == 1 and _ink(png, boxes[0]) > 100
+
+
+def _locate(client, doc_id: str, **params) -> list:
+    answer = client.get(f"/api/live/documents/{doc_id}/source-page-locate", params={"page": 1, **params})
+    assert answer.status_code == 200, answer.text
+    return answer.json()["hits"]
+
+
+@pytest.fixture
+def table_id(client):
+    page = Page()
+    for number, row in enumerate([("Asset", "Low", "High"), ("EQ-101", "PASS", "PASS"), ("EQ-102", "PASS", "FAIL"), ("EQ-103", "Leak check\nafter repair", "PASS")]):
+        for x, text in zip((60, 200, 340), row):
+            for wrapped, line in enumerate(text.split("\n")):
+                page.text(x, 100 + 40 * number + 12 * wrapped, line)
+    return _upload(client, "점검표.pdf", drawn_pdf(page))
+
+
+def test_a_result_cell_is_located_in_its_own_row_and_column(client, table_id):
+    """판정처럼 여러 번 나오는 값은 같은 행의 다른 칸과 차례로 자리를 정한다. 다른 행에 표시하면 맞는 값을 틀렸다고 보게 된다."""
+    def spot(**params):
+        ((box,),) = _locate(client, table_id, **params)
+        return box
+
+    height = {name: spot(text=name)[1] for name in ("EQ-101", "EQ-102", "EQ-103")}
+    low, high = spot(text="Low")[0], spot(text="High")[0]
+    for name, nth, left in (("EQ-101", 0, low), ("EQ-101", 1, high), ("EQ-102", 0, low), ("EQ-103", 0, high)):
+        box = spot(text="PASS", near=[name], nth=nth)
+        assert box[1] == pytest.approx(height[name], abs=0.01) and box[0] == pytest.approx(left, abs=0.01), (name, nth)
+    assert _locate(client, table_id, text="EQ-999") == []
+
+
+def test_a_cell_wrapped_over_two_lines_is_marked_line_by_line(client, table_id):
+    (boxes,) = _locate(client, table_id, text="Leak check after repair", near=["EQ-103"])
+    assert len(boxes) == 2 and boxes[0][3] <= boxes[1][1] and boxes[0][0] == pytest.approx(boxes[1][0], abs=0.01)
+
+
+def test_a_spot_box_becomes_a_fraction_of_the_page(client, table_id):
+    ((box,),) = _locate(client, table_id, text="EQ-102")
+    png = client.get(f"/api/live/documents/{table_id}/source-page", params={"page": 1}).content
+    left, top, right, base = box[0] * 595, box[1] * 842 - 842, box[2] * 595, box[3] * 842 - 842
+    ((again,),) = _locate(client, table_id, box=",".join(map(str, (left, top, right, base))))
+    assert again == pytest.approx(box, abs=0.001) and _ink(png, again) > 20
+    for wrong in ("1,2,3", "a,b,c,d", "nan,1,2,3", ""):
+        assert client.get(f"/api/live/documents/{table_id}/source-page-locate", params={"page": 1, "box": wrong}).status_code == 409
+    assert client.get(f"/api/live/documents/{table_id}/source-page-locate", params={"page": 9, "text": "PASS"}).status_code == 409

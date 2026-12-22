@@ -2,9 +2,9 @@
 
 - 읽는 증거: 결과 줄(그림 자리 `<!-- image -->`, 칸 안 그림 자리 `[그림 B2]`(`SourceUnit.cell_pictures`에 있는 주소만), OCR 모델이 읽어 넣은 줄의 `[그림 속 글자]`·`[그림 OCR`, 결과 끝 보충 추출 줄),
   결과 줄이 속한 원본 단위(위치 기록), 원본 글자의 쪽별 큰 그림 수(`SourceUnit.pictures`), 메일 첨부 단위의 본문 그림 줄,
-  PDF 실행 근거의 그림 OCR(`evidence.picture_ocr`).
+  PDF 실행 근거의 그림 OCR(`evidence.picture_ocr`), Office 실행 근거의 그림 OCR 통계(`evidence.office_ocr`).
 - 만드는 발견: `image_ocr`(중간) — OCR 모델이 읽어 넣은 결과 줄마다. `image_unread`(중간) — OCR 없이 넘어간 그림마다(앞 30곳).
-  PDF는 쪽별로 OCR 근거를 본다. 차트 그림(뒤 두 줄 안에 차트 종류 이름)은 차트 표로 대조하므로 뺀다.
+  PDF는 쪽별로 OCR 근거를 본다. Office는 OCR 통계가 있으면 실패했거나 보내지 못한 그림이 있을 때만 문서에 한 건이다. 차트 그림(뒤 두 줄 안에 차트 종류 이름)은 차트 표로 대조하므로 뺀다.
 - 덮어쓰거나 억제하는 발견: 없다. 다른 규칙의 발견을 읽지 않는다.
 - 판정 근거로 넘기는 것: 30곳을 넘긴 그림 수(메모)."""
 from __future__ import annotations
@@ -36,6 +36,16 @@ def ocr_lines(view) -> list[dict]:
 def unread(view, evidence: dict) -> tuple[list[dict], list[str]]:
     """OCR을 적용하지 않은 그림: 그림 속 글자·표는 결과에도 원본 글자 층에도 없어 기계 대조로는 드러나지 않는다. (후보, 메모)."""
     read_units = {view.owner(n) for n, raw in enumerate(view.raw, 1) if PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw}
+    office = evidence.get("office_ocr") or {}
+    if view.fmt != "PDF" and office:
+        # OCR을 보낸 문서: 글자가 없던 그림은 읽은 것이고, 요청이 실패했거나 보내지 못한 그림만 남는다.
+        rest = office.get("failed", 0) + office.get("left", 0)
+        if not rest:
+            return [], []
+        n = next((n for n, raw in enumerate(view.raw, 1) if IMAGE_MARK in raw and n not in view.supplement), None)
+        return [finding(view.unit_of_line(n or 1), "medium", "image_unread",
+                        f"문서의 그림 {office.get('attempted', 0) + office.get('left', 0)}개 중 {rest}개는 OCR 요청이 실패했거나 보내지 못해 속 글자를 읽지 못했습니다. "
+                        "어느 그림인지는 처리 경고에 있습니다. 다시 처리하거나 원본을 보고 확인하세요.", line=n, result=view.text_at(n) if n else "")], []
     if read_units and view.fmt != "PDF":
         return [], []
     held = {unit.key: set(unit.cell_pictures) for unit in view.source.units if unit.cell_pictures}
