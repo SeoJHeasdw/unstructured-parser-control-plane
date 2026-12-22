@@ -1,6 +1,7 @@
 """업무 자료와 사전 검토용 생성 모델의 입력 범위와 응답 검사."""
 from __future__ import annotations
 
+from functools import partial
 import heapq
 import json
 import re
@@ -25,6 +26,10 @@ RELATION_WINDOW = 5
 class IncompleteReply(HTTPException):
     def __init__(self):
         super().__init__(422, "모델 응답이 잘렸거나 요청하지 않은 도구 호출을 반환했습니다. 입력과 추론 설정을 확인하세요.")
+
+
+class OutputLimit(IncompleteReply):
+    pass
 
 
 class ThinkingOnly(HTTPException):
@@ -256,11 +261,19 @@ def review(store, ids, chat):
         before, after = json.loads(row["prior"]), json.loads(row["proposed"])
         inputs.append({"id": row["id"], "변경": row["action"], "이전": compact(before), "제안": compact(after),
                        "비교": nearby(after or before, approved)})
-    obj = ask(chat, """사전 변경 후보를 승인된 비교 항목, 같은 요청의 다른 후보와 대조한다.
+    task = """사전 변경 후보를 승인된 비교 항목, 같은 요청의 다른 후보와 대조한다.
 원천 시스템이나 컬럼이 다르면 동명 용어를 허용한다. 유사 용어, 중복 의미, 약어·정의 충돌과 도메인 불일치, 삭제 영향을 점검한다. 결정하지 않는다.
-입력 id마다 검토 의견 한 건을 준다. compare는 해당 비교 목록의 정확한 한글명 또는 빈 문자열이다.
-{"reviews":[{"id":후보번호,"compare":"대조한 항목명","note":"이유와 확인할 점","attention":true}]}""",
-              {"종류": rows[0]["kind"], "후보": inputs})
+입력 id를 그대로 쓰고 각 id의 검토 의견을 한 문장으로 짧게 준다. compare는 해당 비교 목록의 정확한 한글명 또는 빈 문자열이다.
+{"reviews":[{"id":1,"compare":"대조한 항목명","note":"이유와 확인할 점","attention":true}]}"""
+    payload = {"종류": rows[0]["kind"], "후보": inputs}
+    for limit in (4096, 8192):
+        try:
+            obj = ask(partial(chat, max_tokens=limit) if chat else None, task, payload, policy=INSTRUCTIONS)
+            break
+        except (ThinkingOnly, OutputLimit) as exc:
+            if limit == 8192:
+                reason = "최종 답변이 없습니다" if isinstance(exc, ThinkingOnly) else "답변이 잘렸습니다"
+                raise HTTPException(422, f"출력 한도를 늘려 다시 검토했지만 {reason}. 추론 강도를 낮추거나 한 건씩 검토하세요.") from exc
     notes = {}
     for r in objects(obj, "reviews", 5):
         current = next((i for i in inputs if str(r.get("id")) == str(i["id"])), None)

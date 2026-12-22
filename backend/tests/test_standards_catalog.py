@@ -218,3 +218,20 @@ def test_pending_domain_losing_its_classifier_is_blocked(client):
     pending = proposal(client, "domains", DOMAINS)
     assert approve(client, proposal(client, "words", mode="delete", original="명")).is_success
     assert approve(client, pending).status_code == 409
+
+
+def test_corrected_domain_preview_cascades_and_deletions_stay_locked(client, publish_standard):
+    load(client, publish_standard)
+    req = proposal(client, "domains", "분류어\t표준도메인\n명\tV12", mode="edit", original="명", original_line=2)
+    def target(batch):
+        row = client.get(ROOT + "/changes", params={"batch": batch["batch"]}).json()["items"][0]
+        return {"batch": batch["batch"], "ids": [row["id"]], "corrections": {str(row["id"]): {"domain": "V20"}}}
+
+    body = target(req)
+    impact = client.post(ROOT + "/review/impact", json=body).json()
+    assert len(impact["terms"]) == 2 and all(r["after"]["domain"] == "명 V20" for r in impact["terms"])
+    assert approve(client, body, impact=impact["version"]).is_success
+    assert all(row["domain"] == "명 V20" for row in entries(client))
+    assert next(d for d in entries(client, "domains") if d["domain"] == "V20")["length"] == "20"
+    delete = proposal(client, "domains", mode="delete", original="명", original_line=2)
+    assert client.post(ROOT + "/review/impact", json=target(delete)).status_code == 422

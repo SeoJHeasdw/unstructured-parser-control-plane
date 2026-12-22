@@ -201,3 +201,28 @@ def test_bulk_requests_paginate_and_partial_publication_keeps_the_remaining_rows
     assert decide(client, batch, ids=[page["items"][0]["id"]]).is_success
     assert decide(client, batch, all_pending=1000).is_success
     assert client.get(ROOT + "/dictionary").json()["words"]["count"] == 1001
+
+
+def test_review_corrections_are_previewed_bound_and_audited(client):
+    batch = propose(client)
+    first, other = client.get(ROOT + "/changes").json()["items"]
+    cid = first["id"]
+    target = {"ids": [cid], "corrections": {str(cid): {"name": "구매자", "abbr": "buy"}}}
+    def preview(**options):
+        return client.post(ROOT + "/review/impact", json={"batch": batch["batch"], **target, **options})
+    assert preview(corrections={str(other["id"]): {"name": "다른 행"}}).status_code == 422
+    for invalid in ({"id": "새 ID"}, {"deleted": "Y"}, {"name": " "}, {"classifier": "X"}, {"line": "3"}, {"abbr": "cust"}):
+        assert preview(corrections={str(cid): invalid}).status_code == 422
+    impact = preview().json()
+    assert impact["corrected"][str(cid)]["after"]["abbr"] == "BUY"
+    assert decide(client, batch, **target).status_code == 409
+    assert decide(client, batch, "rejected", **target).status_code == 422
+    assert decide(client, batch, ids=[cid], corrections={str(cid): {"name": "다른 값"}}, impact=impact["version"]).status_code == 409
+    assert decide(client, batch, headers={}, **target, impact=impact["version"]).status_code == 403
+    assert client.get(ROOT + "/changes").json()["items"] == [first, other]
+    assert decide(client, batch, **target, impact=impact["version"]).is_success
+    row = client.get(ROOT + "/changes?status=history").json()["items"][0]
+    assert row["submitted_entry"] == first["after"]
+    assert row["after"]["abbr"] == "BUY" and row["name"] == "구매자" and row["reviewer"] == "관리자"
+    assert client.app.state.standards.items("words")[0].name == "구매자"
+    assert client.get(ROOT + "/changes").json()["items"] == [other]

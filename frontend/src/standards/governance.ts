@@ -15,14 +15,16 @@ type RequestInfo = { kind: Kind; author: string; label: string; submitted: strin
 export type Batch = RequestInfo & { id: number; count: number; additions: number; edits: number; deletions: number; warnings: number };
 export type Change = RequestInfo & {
   id: number; batch: number; linked_terms?: number; action: Action; name: string; before: Entry | null; after: Entry | null; warnings: string[];
+  submitted_entry?: Entry; submitted_warnings?: string[];
   mapping?: Pick<Column, 'column'|'line'|'system'|'table'|'datatype'|'schema'|'korean'|'basis'>;
   compare?: {relation: string; name: string; abbr: string; domain: string; id: string; sources: number; line: number}[];
   status: 'pending' | 'approved' | 'rejected'; reviewer: string; decided: string; note: string; fingerprint: string | null;
 };
 export type ImpactRow = {before: Entry; after: Entry; group: string};
-export type Impact = {version: string; versions?: Partial<Record<Kind,string>>; choices: Record<string, string[]>; terms: ImpactRow[]; domains: ImpactRow[]};
-export type Decision = { impact?: string; replacements?: Record<number, string>; batch: number; ids?: number[]; all_pending?: number; decision: 'approved' | 'rejected'; reviewer: string; note: string };
-export const getImpact = (body: Pick<Decision,'batch'|'ids'|'all_pending'>) => send<Impact>('/api/standards/review/impact', json('POST', body));
+export type Corrections = Record<number, Record<string, string>>;
+export type Impact = {corrected?: Record<number, {after:Entry; warnings:string[]}>; version: string; versions?: Partial<Record<Kind,string>>; choices: Record<string, string[]>; terms: ImpactRow[]; domains: ImpactRow[]};
+export type Decision = { corrections?: Corrections; impact?: string; replacements?: Record<number, string>; batch: number; ids?: number[]; all_pending?: number; decision: 'approved' | 'rejected'; reviewer: string; note: string };
+export const getImpact = (body: Pick<Decision,'batch'|'ids'|'all_pending'|'corrections'>) => send<Impact>('/api/standards/review/impact', json('POST', body));
 export const getBatches = () => send<Batch[]>('/api/standards/batches');
 export const getChanges = (params: URLSearchParams) => send<{total: number; items: Change[]}>('/api/standards/changes?' + params);
 export const getChangeChoices = (params: URLSearchParams, facet: string, valueQuery: string) =>

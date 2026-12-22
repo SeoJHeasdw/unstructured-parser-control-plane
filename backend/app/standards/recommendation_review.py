@@ -186,7 +186,7 @@ def choose(store, job, line, body):
         raise HTTPException(422, "해당 종류의 후보 번호를 확인하세요.")
     model = json.loads(item["input_versions"])["model"]
     stamp = jobs.check_inputs(store, item, model, row["group_id"], line)
-    values = prepare_choice(register.Finisher(store), options[body.number-1], body)
+    values = prepare_choice(register.Finisher(store, refine_candidates=False), options[body.number-1], body)
     with store.session(write=True) as db:
         if saved := jobs.replay(db, job, body.request_key, signature):
             return saved

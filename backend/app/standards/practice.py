@@ -55,7 +55,7 @@ def _seed(store):
     for i, kind in enumerate(("words", "domains", "terms")):
         receipt = request(kind, sheet(i), FILES[i], "표준팀")
         workflow.review(store, SimpleNamespace(batch=receipt["batch"], ids=[], all_pending=receipt["count"],
-                        decision="approved", note="실습 기초 사전", reviewer="표준팀", impact="", replacements={}), "practice")
+                        decision="approved", note="실습 기초 사전", reviewer="표준팀", impact="", replacements={}, corrections={}), "practice")
     request("terms", sheet(3), "정비 접수 화면 개편과 자산명 길이 확대", "정비팀")
     request("words", "단어\t영문약어\n자산\tASST", "자산 약어를 설비 대장 표기와 통일", "자산관리팀")
     domains = {f"{r['name']} {r['domain']}": r for r in store.read("domains")["entries"]}

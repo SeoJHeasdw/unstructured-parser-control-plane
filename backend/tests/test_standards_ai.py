@@ -25,7 +25,7 @@ def note(client, title, text, domain="판매"):
 def reply(client, value):
     calls = []
 
-    def chat(prompt, data):
+    def chat(prompt, data, **options):
         payload = json.loads(data)
         calls.append(payload)
         result = value(payload) if callable(value) else value
@@ -328,3 +328,37 @@ def test_review_honors_model_choice_without_changing_defaults(tmp_path, monkeypa
         assert calls == [("secondary", "high"), ("primary", "none")]
         assert c.post(url, json={**body, "effort": "unknown"}).status_code == 422
         assert len(calls) == 2
+
+
+@pytest.mark.parametrize("first", ["thinking", "length", "always", "tool", "mixed"])
+def test_batch_opinions_retry_only_missing_final_answer_once(tmp_path, monkeypatch, first):
+    from app import llm
+
+    calls = []
+
+    def gateway(conn, method, path, body):
+        calls.append((conn.key, body["reasoning_effort"], body["max_tokens"]))
+        answer = json.dumps({"reviews": [{"id": i, "note": "약어 확인"} for i in ids]})
+        message = {"reasoning_content": "비공개 추론", "content": [{"type": "output_text", "text": answer}]}
+        finish = "stop"
+        if first == "always" or (first == "thinking" and len(calls) == 1):
+            message["content"] = None
+        if first == "length" and len(calls) == 1:
+            message["content"], finish = answer[:20], "length"
+        if first == "tool":
+            message["tool_calls"] = [{"name": "unexpected"}]
+        return 200, json.dumps({"choices": [{"message": message, "finish_reason": finish}]})
+
+    monkeypatch.setattr(llm, "_call", gateway)
+    models = (ModelConnection("primary", "모델", "http://example.invalid", "", "analysis"),)
+    with TestClient(create_app(Settings(runtime_dir=tmp_path, models=models))) as c:
+        batch = c.post(ROOT + "/dictionary/words/proposals", json={"text": WORDS, "base": None, "saved_by": "작성"}).json()
+        ids = [item["id"] for item in c.get(ROOT + f"/changes?batch={batch['batch']}").json()["items"]]
+        result = c.post(ROOT + "/ai/review", json={"ids": ids, "effort": "medium"})
+        assert "비공개 추론" not in result.text
+        if first in ("always", "tool"):
+            assert result.status_code == 422
+        else:
+            assert [r["id"] for r in result.json()["reviews"]] == ids
+        budgets = [4096] if first in ("mixed", "tool") else [4096, 8192]
+        assert calls == [("primary", "medium", limit) for limit in budgets]

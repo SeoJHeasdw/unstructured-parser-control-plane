@@ -74,7 +74,8 @@ def check_inputs(store, item, model, group=None, line=None, *, lines=None):
             raise ChangedDocuments() from exc
         if docs != frozen["documents"]:
             raise ChangedDocuments()
-        current = drafts.versions_for(store, db, docs, model, scope["prompt"], legacy=legacy)
+        current = drafts.versions_for(store, db, docs, model, scope["prompt"], legacy=legacy,
+                                      agent=2 if frozen.get("agent") == 2 else drafts.prompts.VERSION)
         if not frozen["model"]:
             frozen["model"] = model
         if current != frozen:

@@ -7,10 +7,10 @@ import uuid
 
 from fastapi import HTTPException
 
-from app.standards import column_filters, links, naming
+from app.standards import column_filters, columns, links, naming
 from app.standards.dictionary import KINDS, ISSUES, comparable, name_key, to_dict, identity, is_deleted, source_path, from_dict
 from app.standards.import_sheet import prepare
-from app.standards.store import SCHEMA, summary
+from app.standards.store import SCHEMA, fingerprint, summary
 from app.standards.table import Pasted
 
 
@@ -213,6 +213,9 @@ def change_list(store, status, batch, q, offset, limit, action, kind="", column_
     parts, values = column_filters.conditions(criteria, fields)
     source = " FROM changes c JOIN batches b ON c.batch=b.id"
     select = "SELECT c.*,b.kind,b.author,b.submitted,b.label"
+    if status != "pending":
+        source += " LEFT JOIN review_originals o ON o.change_id=c.id"
+        select += ",o.proposed AS submitted_entry,o.warnings AS submitted_warnings"
     if kind == "terms":
         source += """ LEFT JOIN design_rows m ON m.rowid=(
             SELECT r.rowid FROM design_rows r WHERE r.change_id=c.id ORDER BY r.line LIMIT 1)"""
@@ -229,6 +232,11 @@ def change_list(store, status, batch, q, offset, limit, action, kind="", column_
         items = []
         for row in rows:
             entry = dict(row)
+            if original := entry.pop("submitted_entry", None):
+                entry["submitted_entry"] = json.loads(original)
+                entry["submitted_warnings"] = json.loads(entry["submitted_warnings"])
+            else:
+                entry.pop("submitted_warnings", None)
             if payload := entry.pop("mapping", None):
                 mapping = json.loads(payload)
                 entry["mapping"] = {key: mapping.get(key, "") for key in
@@ -261,6 +269,8 @@ def change_list(store, status, batch, q, offset, limit, action, kind="", column_
 def selection(db, body):
     if bool(body.ids) == bool(body.all_pending):
         raise HTTPException(422, "선택한 후보 또는 묶음 전체 중 하나를 지정해 주세요.")
+    if not body.corrections.keys() <= set(body.ids):
+        raise HTTPException(422, "선택한 항목만 수정할 수 있습니다.")
     batch = db.execute("SELECT * FROM batches WHERE id=?", (body.batch,)).fetchone()
     sql = "SELECT c.*,s.signature FROM changes c LEFT JOIN bindings s ON c.id=s.change_id WHERE batch=? AND status='pending'"
     if body.ids:
@@ -293,11 +303,48 @@ def modified(store, db, kind, edits):
     return existing
 
 
-def preview_changes(store, db, batch, rows):
+def correct_entry(kind, proposed, patch, book):
+    if not proposed or is_deleted(proposed):
+        raise HTTPException(422, "삭제 요청은 수정할 수 없습니다.")
+    values = comparable(kind, proposed)
+    if not patch or not patch.keys() <= values.keys() - {"line", "id", "sources", "deleted"}:
+        raise HTTPException(422, "수정할 수 없는 열입니다. ID·원천 매핑·삭제 여부는 신청값을 유지하세요.")
+    values.update({key: value.strip() for key, value in patch.items()})
+    if not values["name"]:
+        raise HTTPException(422, "이름을 입력하세요.")
+    if kind == "terms" and name_key(values["name"]) != name_key(proposed["name"]) and "words" not in patch:
+        values["words"] = ""
+        values["words"] = "+".join(book.parts(values))
+    if kind == "domains" and "domain" in patch:
+        for key in ("format", "type", "length"):
+            if key not in patch:
+                values[key] = ""
+    items, issues = KINDS[kind][1](entry_sheet(kind, [values]))
+    if error := blocking_error(issues):
+        raise HTTPException(422, error)
+    if not items:
+        raise HTTPException(422, "이름과 필수 항목을 확인하세요.")
+    after = to_dict(items[0])
+    if after == comparable(kind, proposed):
+        raise HTTPException(422, "신청 원안과 같은 값입니다. 다른 값을 입력하거나 수정 되돌리기를 누르세요.")
+    if kind == "terms" and after["sources"] != proposed.get("sources", []):
+        raise HTTPException(422, "신청 원천이 바뀌었습니다. 원천을 확인하세요.")
+    warnings = [ISSUES[i.code] for i in issues]
+    if kind == "terms":
+        warnings.extend(book.describe(after)["checks"])
+        expected = links.computed(book.words, book.parts(after), "abbr")
+        if expected and expected != after["abbr"]:
+            warnings.append("단어 사전 약어와 다름 · " + expected)
+    if kind == "domains" and book.words.get(name_key(after["name"]), {}).get("classifier") != "Y":
+        warnings.append("분류어로 승인된 단어인지 확인하세요")
+    return {"after": after, "warnings": list(dict.fromkeys(warnings))}
+
+
+def preview_changes(store, db, batch, rows, corrections):
     kind = batch["kind"]
     edits = [(json.loads(r["prior"]), json.loads(r["proposed"])) for r in rows]
-    if kind != "words":
-        book = links.catalog(store, db)
+    book = links.catalog(store, db) if kind != "words" else None
+    if book:
         for row, (_, after) in zip(rows, edits):
             if not row["signature"] or row["signature"] == links.binding(book, kind, after):
                 continue
@@ -306,23 +353,41 @@ def preview_changes(store, db, batch, rows):
                     continue
                 raise HTTPException(409, f"‘{after['name']}’ 단어의 분류어 여부를 Y로 승인한 뒤 도메인을 다시 검토하세요.")
             raise HTTPException(409, f"‘{row['name']}’의 구성 단어나 도메인이 바뀌었습니다. 반려 후 다시 요청하세요.")
+    corrected, signatures = {}, {}
+    for index, row in enumerate(rows):
+        cid = row["id"]
+        if cid not in corrections:
+            continue
+        before, proposed = edits[index]
+        result = correct_entry(kind, proposed, corrections[cid], book)
+        after = result["after"]
+        if before and comparable(kind, before) == after:
+            raise HTTPException(422, "수정한 값이 기존 승인본과 같습니다. 신청 내용을 확인하세요.")
+        corrected[cid] = result
+        edits[index] = (before, after)
+        if kind != "words":
+            signatures[cid] = links.binding(book, kind, after)
     final = modified(store, db, kind, edits)
     if kind == "words":
         check_words(final.values(), {name_key(after["name"]) for _, after in edits if after})
     effects, choices, groups = links.plan(store, db, kind, edits, final)
-    return final, effects, links.impact(effects, choices, groups)
+    impact = links.impact(effects, choices, groups)
+    if corrected:
+        impact["corrected"] = corrected
+        impact["version"] = fingerprint("review", [impact, signatures, {"ids": [r["id"] for r in rows]}])
+    return final, effects, impact
 
 
 def preview_review(store, body):
     with store.session() as db:
         batch, rows = selection(db, body)
-        result = preview_changes(store, db, batch, rows)[2]
+        result = preview_changes(store, db, batch, rows, body.corrections)[2]
         result["versions"] = {kind: (store.read(kind, db) or {}).get("fingerprint") for kind in {batch["kind"], "terms"}}
         return result
 
 
-def publish(db, kind, existing, label, reviewer, address, decided):
-    fields, build, _ = KINDS[kind]
+def entry_sheet(kind, entries):
+    fields = KINDS[kind][0]
     columns = {f.key: i for i, f in enumerate(fields)}
     headers = [f.label for f in fields]
 
@@ -331,20 +396,46 @@ def publish(db, kind, existing, label, reviewer, address, decided):
             return ", ".join(map(source_path, value))
         return ", ".join(value) if isinstance(value, list) else value
 
-    sheet = Pasted(headers, True, columns, [(e["line"], [cell(f.key, e.get(f.key, "")) for f in fields]) for e in existing.values()])
-    items, issues = build(sheet)
+    return Pasted(headers, True, columns, [(e["line"], [cell(f.key, e.get(f.key, "")) for f in fields]) for e in entries])
+
+
+def publish(db, kind, existing, label, reviewer, address, decided):
+    sheet = entry_sheet(kind, existing.values())
+    items, issues = KINDS[kind][1](sheet)
     if len(items) != len(existing) or any(i.code in ("invalid_source", "duplicate_term") for i in issues):
         raise HTTPException(409, "변경 후 항목이 겹치거나 원천을 읽을 수 없습니다.")
-    result = summary(kind, items, issues, headers=headers, columns=columns, label=label,
+    result = summary(kind, items, issues, headers=sheet.headers, columns=sheet.columns, label=label,
                      saved_at=decided, saved_by=reviewer, saved_from=address)
     payload = {"schema": SCHEMA, **result, "entries": [to_dict(i) for i in items]}
     db.execute("INSERT OR REPLACE INTO published VALUES(?,?,?)", (kind, uuid.uuid4().hex, encode(payload)))
     return result["fingerprint"]
 
 
+def save_correction(db, cid, result, kind):
+    after = result["after"]
+    db.execute("INSERT INTO review_originals SELECT id,proposed,warnings FROM changes WHERE id=?", (cid,))
+    db.execute("UPDATE changes SET name=?,proposed=?,warnings=? WHERE id=?",
+               (after["name"], encode(after), encode(result["warnings"]), cid))
+    if kind != "terms":
+        return
+    rows = db.execute("SELECT design,line,payload FROM design_rows WHERE state='pending' AND change_id=?", (cid,)).fetchall()
+    for design, line, payload in rows:
+        row = json.loads(payload)
+        for key in ("name", "abbr", "english", "words", "domain", "definition"):
+            value = after["description" if key == "definition" else key]
+            if row.get(key) != value:
+                row[key] = value
+                row.setdefault("origins", {})[key] = "manual"
+        row.update(basis="관리자 수정 승인", citation="", target=None, reviewed=True)
+        row.pop("manual_column", None)
+        row.pop("manual", None)
+        db.execute("UPDATE design_rows SET payload=?,search=? WHERE design=? AND line=?",
+                   (encode(row), columns.search_text(row), design, line))
+
+
 def approve(store, db, batch, rows, body, reviewer, address, decided):
-    final, effects, impact = preview_changes(store, db, batch, rows)
-    if body.impact and body.impact != impact["version"]:
+    final, effects, impact = preview_changes(store, db, batch, rows, body.corrections)
+    if (body.corrections or body.impact) and body.impact != impact["version"]:
         raise HTTPException(409, "영향받는 항목이 달라졌습니다. 승인 창을 다시 열어 주세요.")
     for row in impact["terms"]:
         if row["group"]:
@@ -352,6 +443,8 @@ def approve(store, db, batch, rows, body, reviewer, address, decided):
             if not body.impact or replacement not in impact["choices"][row["group"]]:
                 raise HTTPException(409, "연결된 용어마다 같은 분류어의 대체 도메인을 선택하세요.")
             row["after"]["domain"] = replacement
+    for cid, result in impact.get("corrected", {}).items():
+        save_correction(db, cid, result, batch["kind"])
     version = publish(db, batch["kind"], final, batch["label"], reviewer, address, decided)
     for kind, edits in effects.items():
         updated = modified(store, db, kind, edits)
@@ -367,6 +460,8 @@ def approve(store, db, batch, rows, body, reviewer, address, decided):
 
 
 def review(store, body, address):
+    if body.corrections and body.decision != "approved":
+        raise HTTPException(422, "반려할 때는 수정한 값을 반영할 수 없습니다.")
     if not body.reviewer.strip() or (body.decision == "rejected" and not body.note.strip()):
         raise HTTPException(422, "관리자 이름과 반려 시 사유를 입력해 주세요.")
     with store.session(write=True) as db:

@@ -827,3 +827,71 @@ it('자료 새로고침으로 검색 미반영 자료를 다시 읽고 AI 분석
   expect(screen.queryByText('검색 미반영')).toBeNull();
   expect(screen.getByRole('button',{name:'판매.xlsx AI 분석'})).toHaveProperty('disabled',false);
 });
+
+it('수정 후 승인으로 신청값과 달라진 칸만 보내고 새 영향 확인 전에는 승인하지 않는다', async () => {
+  const u=userEvent.setup(), decisions:unknown[]=[];
+  const after={name:'지점 ID',abbr:'BR_ID',description:'신청 설명',line:3};
+  const change={id:7,batch:4,kind:'terms',name:after.name,action:'add',after,warnings:[]};
+  vi.stubGlobal('fetch',vi.fn(async (url:string, init?:RequestInit)=>{
+    if(url.endsWith('/ai/status'))return json({configured:false});
+    if(url.endsWith('/batches'))return json([{id:4,kind:'terms',count:1,author:'신청자'}]);
+    if(url.includes('/changes?'))return json({total:1,items:[change]});
+    const body=JSON.parse(String(init?.body));
+    if(url.endsWith('/review/impact')){
+      const patch=body.corrections?.[7];
+      return json({version:patch?'new':'old',terms:[],domains:[],choices:{},
+        corrected:patch?{7:{after:{...after,...patch},warnings:[]}}:undefined});
+    }
+    if(url.endsWith('/review'))decisions.push(body);
+    return json({count:1});
+  }));
+  render(<><StandardsReview onNavigate={vi.fn()}/><ToastLayer/></>);
+  await click(u,'지점 ID 검토');
+  const dialog=within(screen.getByRole('dialog'));
+  await u.type(dialog.getByLabelText('관리자 이름'),'관리자');
+  await u.type(dialog.getByLabelText('관리자 키'),'test-key');
+  await click(u,'직접 수정');
+  const field=dialog.getByLabelText('용어 설명');
+  fireEvent.change(field,{target:{value:'수정 설명'}});
+  const approve=dialog.getByRole('button',{name:'수정 후 승인'});
+  expect(approve).toHaveProperty('disabled',true);
+  expect(await dialog.findByText('신청 원안 → 승인 예정')).toBeTruthy();
+  await u.click(dialog.getByLabelText('용어명'));
+  await u.keyboard('{Enter}');
+  expect(decisions).toHaveLength(0);
+  await u.click(approve);
+  expect(decisions).toEqual([{batch:4,ids:[7],corrections:{7:{description:'수정 설명'}},
+    impact:'new',replacements:{},reviewer:'관리자',decision:'approved',note:''}]);
+});
+
+it('일부 묶음의 답이 없으면 그 행에만 안내하고 뒤의 AI 검토도 계속한다', async () => {
+  const u=userEvent.setup();
+  const items=Array.from({length:6},(_,i)=>({id:i+1,batch:5,kind:'words',action:'add',name:'고객'+i,after:{name:'고객'+i},warnings:[]}));
+  vi.stubGlobal('fetch',vi.fn(async (url:string,init?:RequestInit)=>{
+    if(url.endsWith('/ai/status'))return json({configured:true,connections:[{key:'primary',label:'기본',model_id:'a',reasoning:'auto'}]});
+    if(url.endsWith('/batches'))return json([{id:5,kind:'words',author:'검토자',count:6}]);
+    if(url.includes('/changes?'))return json({total:6,items});
+    return JSON.parse(String(init?.body)).ids[0]===1 ? json({detail:'최종 답변이 없습니다.'},422)
+      : json({reviews:[{id:6,note:'검토 완료',attention:false}]});
+  }));
+  render(<StandardsReview onNavigate={vi.fn()}/>);
+  await click(u,'현재 페이지 6건 AI 검토');
+  expect(await screen.findByText(/검토 완료/)).toBeTruthy();
+  expect(screen.getAllByText('최종 답변이 없습니다.')).toHaveLength(5);
+});
+
+it('수정 승인 이력은 신청 원안과 관리자의 변경분을 따로 보여 준다',async()=>{
+  const u=userEvent.setup();
+  const item={id:7,batch:4,kind:'words',action:'add',name:'사업장',before:null,
+    submitted_entry:{name:'사업 장',abbr:'SITE'},submitted_warnings:['신청 시 확인 내용'],
+    after:{name:'사업장',abbr:'SITE'},warnings:[],author:'작성자',reviewer:'검토자',
+    submitted:'2026-12-20T00:00:00Z',decided:'2026-12-21T00:00:00Z',status:'approved'};
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/changes?')?json({total:1,items:[item]}):json([])));
+  render(<StandardsReview history onNavigate={vi.fn()}/>);
+  expect(await screen.findByText(/수정 승인 · 검토자/)).toBeTruthy();
+  await click(u,/사업장/);
+  expect(screen.getByText('신청 원안')).toBeTruthy();
+  expect(screen.getByText('신청 시 확인 내용')).toBeTruthy();
+  expect(screen.getByText('관리자 수정 · 승인 결과')).toBeTruthy();
+  expect(screen.getAllByText('사업 장').some(el=>el.tagName==='DEL')).toBe(true);
+});

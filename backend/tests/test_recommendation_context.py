@@ -292,3 +292,26 @@ def test_previous_prompt_revision_keeps_original_requests(harness):
     assert all(b["temperature"] == 0 for b in rows)
     assert all("기존 작업 기준" in b["messages"][0]["content"] for b in rows)
     assert jobs.checked_proposal(store, job, 86)["standard"]
+
+
+def test_existing_candidate_prompt_version_keeps_its_original_rules(harness):
+    from app.standards import recommendations, register
+
+    client, gateway, _ = harness
+    store, url, body, _ = prepare(client)
+    job = client.post(url, json=draft(client, url, body)).json()["id"]
+    with store.session(write=True) as db:
+        item = jobs.get(db, job)
+        current = json.loads(item["input_versions"])
+        assert current["agent"] == 3
+        older = recommendations.versions_for(store, db, current["documents"], current["model"],
+                                             json.loads(item["scope"])["prompt"], agent=2)
+        assert older["templates"] != current["templates"]
+        db.execute("UPDATE recommend_jobs SET input_versions=? WHERE id=?", (json.dumps(older), job))
+    assert not Context(store, job, 1).finish.refine_candidates
+    path = f"{ROOT}/recommendations/{job}"
+    command(client, path)
+    assert until(client, path)["counts"] == {"completed": 2}
+    for request in gateway.sent:
+        system = json.loads(request)["messages"][0]["content"]
+        assert register.SPACING not in system and register.NEW_TERMS not in system

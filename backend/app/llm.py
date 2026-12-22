@@ -157,6 +157,10 @@ class IncompleteReply(ValueError):
     """생성이 중단됐거나 요청하지 않은 도구 호출이 반환됐다."""
 
 
+class OutputLimit(IncompleteReply):
+    """최종 답변을 출력하던 중 한도에 도달했다."""
+
+
 class ThinkingOnly(ValueError):
     """출력 한도를 추론에 다 쓰고 답을 내지 않았다."""
 
@@ -177,7 +181,7 @@ def _notify(observe, attempt, payload):
 def _content(message):
     content = message.get("content") or ""
     if isinstance(content, list):
-        content = "".join(part["text"] for part in content if isinstance(part, dict) and part.get("type", "text") == "text")
+        content = "".join(part["text"] for part in content if isinstance(part, dict) and part.get("type", "text") in ("text", "output_text"))
     if not isinstance(content, str):
         raise ValueError()
     return content
@@ -281,10 +285,14 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
             content = content.partition("</think>")[2]
         elif thinking:
             content = ""
+        if require_complete and message.get("tool_calls"):
+            raise IncompleteReply()
         if not content.strip() and (thinking or choice.get("finish_reason") == "length"
                                     or message.get("reasoning") or message.get("reasoning_content")):
             raise ThinkingOnly()
-        if require_complete and (choice.get("finish_reason") not in (None, "stop") or message.get("tool_calls")):
+        if require_complete and choice.get("finish_reason") == "length":
+            raise OutputLimit()
+        if require_complete and choice.get("finish_reason") not in (None, "stop"):
             raise IncompleteReply()
         return status, str(payload.get("model") or conn.model_id), content.strip()
 

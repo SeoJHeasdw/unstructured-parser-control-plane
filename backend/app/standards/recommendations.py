@@ -191,14 +191,16 @@ def _scope(body, ids):
                 include_linked=body.include_linked, prompt=body.prompt, documents=ids)
 
 
-def versions_for(store, db, documents, model, prompt, *, legacy=False):
+def versions_for(store, db, documents, model, prompt, *, legacy=False, agent=prompts.VERSION):
     tasks = [register.LEGACY_STANDARD if legacy else register.STANDARD, register.NONSTANDARD, register.REVIEW]
     versions = dict(documents=documents, model=model, rules=1, group_size=GROUP_SIZE, prompt=digest(prompt),
                     dictionary={k: (store.read(k, db) or {}).get("fingerprint") for k in ("words", "terms", "domains")})
     if legacy:
         versions["templates"] = digest([assist.POLICY, assist.INSTRUCTIONS, registration_agent.PLAN, *tasks])
     else:
-        versions["agent"] = prompts.VERSION
+        versions["agent"] = agent
+        if agent >= 3:
+            tasks.extend([register.SPACING, register.NEW_TERMS])
         versions["templates"] = digest([prompts.PREAMBLE, prompts.GUIDANCE, prompts.EXPRESSION_TEMPERATURE,
                                         prompts.GROUP_PLAN, prompts.RECONCILE, *tasks])
     return versions

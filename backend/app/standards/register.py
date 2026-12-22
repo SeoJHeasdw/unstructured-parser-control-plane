@@ -162,10 +162,46 @@ def _context(db, documents, row, limit=8, queries=()):
     return [dict(r) for r in rows]
 
 
+SPACING = """name은 단어 단위로 띄어 쓴다. 예를 들어 지점 ID, 사업장 ID처럼 쓴다. 미등록 업무 표현도 의미 단위로 띄어 쓴다.
+"""
+NEW_TERMS = """비표준 용어는 기존 사전에 없는 새 용어다. 등록 단어의 새 조합과 단어 사전에 없는 현장 표현을 모두 고려한다.
+미등록 단어라는 이유로 제외하거나 표준어로 바꾸지 않는다. 적절한 비표준 후보가 없으면 빈 배열을 준다.
+비표준 후보는 컬럼을 직역하는 데 그치지 말고 업무 대상과 저장하는 값의 성격이 드러나는 이름을 먼저 제시한다.
+유형·구분으로 끝나면 원천 설명, 원천 도메인, 관련 열과 업무 자료에서 분류 코드인지 식별 번호인지 확인한다.
+예를 들어 배송 유형은 분류표 값이면 배송 유형 코드, 유형별 식별 번호면 배송 유형 번호다. 작업 일정 구분도 구분 코드나 구분 번호인지 살핀다.
+양쪽 해석이 가능하면 각각의 단서와 가정을 reason에 구별해 적는다. 자료형만으로 단정하거나 코드·번호를 일괄로 덧붙이지 않는다.
+자체 검토에서도 더 구체적으로 고칠 근거가 있으면 비표준 후보를 보완한다.
+"""
+
+
+def spaced_name(name, lexicon):
+    compact = name.replace(" ", "")
+    result = naming.abbreviate_one(compact, lexicon)
+    if "ambiguous" in result["codes"]:
+        return name
+    positions = [i for i, char in enumerate(name) if char != " "]
+    start, parts = 0, []
+    for piece in result["pieces"]:
+        end = start + len(piece["text"])
+        value = name[positions[start]:positions[end-1]+1]
+        if piece["kind"] == "word":
+            value = piece["name"]
+        elif piece["kind"] != "unknown":
+            value = value.replace(" ", "")
+        if piece["kind"] == "digits" and parts:
+            parts[-1] += value
+        else:
+            parts.append(value)
+        start = end
+    spaced = " ".join(parts)
+    return spaced if NAME.fullmatch(spaced) else name
+
+
 class Finisher:
     """후보 이름에 사전으로 단어 조합·영문명·영문 약어·도메인·비교 항목을 붙인다."""
 
-    def __init__(self, store):
+    def __init__(self, store, *, refine_candidates=True):
+        self.refine_candidates = refine_candidates
         self.lexicon = store.lexicon()
         with store.session() as db:
             self.book = links.catalog(store, db)
@@ -175,6 +211,8 @@ class Finisher:
 
     def __call__(self, item, origin):
         name = re.sub(r"\s+", " ", item["name"]).strip()
+        if self.refine_candidates:
+            name = spaced_name(name, self.lexicon)
         result = naming.abbreviate_one(name, self.lexicon)
         pieces = result["pieces"]
         unknown = [p["text"] for p in pieces if p["kind"] == "unknown"]
@@ -218,6 +256,25 @@ def _terms(obj):
     return out
 
 
+def _new_terms(items, finish):
+    seen, candidates = set(), []
+    for item in items:
+        key = name_key(item["name"])
+        if finish.refine_candidates and (key in seen or key in finish.lexicon.term_groups):
+            continue
+        seen.add(key)
+        candidates.append(finish(item, "nonstandard"))
+    if finish.refine_candidates:
+        names = {name_key(c["name"]) for c in candidates}
+
+        def has_more_specific(candidate):
+            key = name_key(candidate["name"])
+            return key.endswith(("유형", "구분")) and any(key + suffix in names for suffix in ("코드", "번호"))
+
+        candidates.sort(key=has_more_specific)
+    return candidates
+
+
 def _verified(items, hits, finish):
     result = []
     for item in items:
@@ -227,7 +284,9 @@ def _verified(items, hits, finish):
             continue
         cited = {"citation": f'{proof["title"]} · {proof["location"]} “{proof["quote"]}”',
                  "target": {"source": proof["source"], "passage": proof["id"], "quote": proof["quote"]}}
-        result.append(finish({**item, **cited}, "standard"))
+        candidate = finish({**item, **cited}, "standard")
+        if not finish.refine_candidates or all(name_key(c["name"]) != name_key(candidate["name"]) for c in result):
+            result.append(candidate)
     return result
 
 
@@ -259,6 +318,8 @@ def inputs(store, row, hits, queries, instruction, *, additional="", finish=None
               "컬럼": row["column"], "자료형": row.get("datatype", ""), "기존 한글명": row.get("korean", ""),
               "기존 설명": row.get("source_definition", "")}
     finish = finish or Finisher(store)
+    if finish.refine_candidates and row.get("source_domain"):
+        column["원천 도메인"] = row["source_domain"]
     context = {"컬럼": column, "근거": assist.placed(store, hits)}
     if instruction:
         context["기본 지시"] = instruction
@@ -274,21 +335,24 @@ def inputs(store, row, hits, queries, instruction, *, additional="", finish=None
 def recommend(stage, chat, inputs, hits, proposal, errors, *, strict=False, legacy=False):
     finish, context, payload = inputs
     sent = set()
+    spacing = SPACING if finish.refine_candidates else ""
+    new_terms = NEW_TERMS if finish.refine_candidates else ""
     if stage == "standard":
         if not hits:
             errors[stage] = "고른 업무 자료에서 이 컬럼과 맞는 구간을 찾지 못했습니다."
             return
-        obj = metrics.ask(stage, chat, LEGACY_STANDARD if legacy else STANDARD, payload, legacy=legacy, sent=sent)
+        obj = metrics.ask(stage, chat, LEGACY_STANDARD if legacy else spacing + STANDARD, payload, legacy=legacy, sent=sent)
         proposal[stage] = _verified(_terms(obj), [h for h in hits if h["id"] in sent], finish)
         if not proposal[stage]:
             errors[stage] = assist.UNSUPPORTED
     elif stage == "nonstandard":
-        obj = metrics.ask(stage, chat, NONSTANDARD, context, legacy=legacy)
-        proposal[stage] = [finish(item, stage) for item in _terms(obj)]
-        if not proposal[stage]:
+        obj = metrics.ask(stage, chat, spacing + new_terms + NONSTANDARD, context, legacy=legacy)
+        items = _terms(obj)
+        proposal[stage] = _new_terms(items, finish)
+        if not items and (not finish.refine_candidates or obj.get("terms") != []):
             errors[stage] = "모델이 추정할 단서를 찾지 못했습니다."
     elif stage == "review":
-        verdict = metrics.ask(stage, chat, REVIEW, {**payload, "후보": proposal}, legacy=legacy, sent=sent)
+        verdict = metrics.ask(stage, chat, spacing + new_terms + REVIEW, {**payload, "후보": proposal}, legacy=legacy, sent=sent)
         hits = [h for h in hits if h["id"] in sent]
         proposal["review"] = assist.string(verdict.get("note"), 600)
         if not proposal["review"]:
@@ -298,7 +362,7 @@ def recommend(stage, chat, inputs, hits, proposal, errors, *, strict=False, lega
             if not verdict.get(kind):
                 continue
             items = _terms({"terms": verdict[kind]})
-            revised = _verified(items, hits, finish) if kind == "standard" else [finish(i, kind) for i in items]
+            revised = _verified(items, hits, finish) if kind == "standard" else _new_terms(items, finish)
             if revised and (not strict or len(revised) == len(verdict[kind])):
                 proposal[kind] = revised
                 errors.pop(kind, None)

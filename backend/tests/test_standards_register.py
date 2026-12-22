@@ -59,10 +59,11 @@ def test_candidates_share_context_but_only_standard_names_require_quotes(client,
         if "사전" in payload:
             hit = payload["근거"][0]["id"]
             return json.dumps({"terms": [
-                {"name": "설비 자산 번호", "definition": "설비 자산을 식별하는 번호", "id": hit, "quote": "순서대로 부여하는 번호", "reason": "인터뷰"},
+                {"name": "설비자산번호", "definition": "설비 자산을 식별하는 번호", "id": hit, "quote": "순서대로 부여하는 번호", "reason": "인터뷰"},
                 {"name": "설비 관리 번호", "definition": "지어낸 근거", "id": hit, "quote": "자료에 없는 말", "reason": ""}]})
         return json.dumps({"terms": [{"name": "장비 고유 번호", "definition": "장비를 구별하는 번호", "reason": "EQ와 NO"},
-                                     {"name": "설비 번호", "definition": "설비 번호", "reason": "EQNO"}]})
+                                     {"name": "설비번호", "definition": "이미 등록된 용어", "reason": "EQNO"},
+                                     {"name": "자산번호", "definition": "새 조합"}, {"name": "자산 번호", "definition": "중복"}]})
 
     client.app.state.standards_chat = lambda: chat
     client.put(f"{ROOT}/registrations/{work['id']}", json={"prompt": "정비팀 표현을 우선한다", "documents": [doc, other]})
@@ -72,8 +73,8 @@ def test_candidates_share_context_but_only_standard_names_require_quotes(client,
     first = standard[0]
     assert (first["abbr"], first["english"], first["words"], first["domain"]) == ("EQUIP_AST_NO", "Equipment Asset Number", "설비+자산+번호", "번호 V25")
     assert "순서대로 부여하는 번호" in first["citation"] and first["target"]["source"] == doc
-    assert [(c["name"], c["abbr"], c["unknown"]) for c in nonstandard] == [("장비 고유 번호", "", ["장비", "고유"]), ("설비 번호", "EQUIP_NO", [])]
-    assert nonstandard[1]["compare"][0]["relation"] == "같은 이름" and nonstandard[1]["compare"][0]["sources"] == 1
+    assert [(c["name"], c["abbr"], c["unknown"]) for c in nonstandard] == [("장비 고유 번호", "", ["장비", "고유"]), ("자산 번호", "AST_NO", [])]
+    assert "미등록 단어" in calls[1][0] and "빈 배열" in calls[1][0]
     standard_prompt, standard_data = calls[0]
     assert "정비팀 표현을 우선한다" not in standard_prompt and standard_data["기본 지시"] == "정비팀 표현을 우선한다"
     assert all("정비 인터뷰" in h["자료"] for h in standard_data["근거"])
@@ -114,12 +115,12 @@ def test_ai_drafts_fill_gaps_but_cannot_replace_dictionary_values_or_claim_a_quo
     design, _, _ = setup(client, publish_standard)
     rid = client.post(f"{ROOT}/designs/{design}/registrations", json={"author": "모델링", "lines": [2]}).json()["id"]
     client.app.state.standards_chat = lambda: lambda *_, **options: json.dumps({"terms": [
-        {"name": "설비 번호", "definition": "설비의 번호", "english": "Wrong", "abbr": "BAD", "domain": "번호 V9"},
+        {"name": "자산 번호", "definition": "자산의 번호", "english": "Wrong", "abbr": "BAD", "domain": "번호 V9"},
         {"name": "장비 번호", "definition": "장비의 번호", "english": "Device Number", "abbr": "dev_no",
          "domain": "번호 V25", "comparison": "메모보다 식별자에 가깝다.", "citation": "위조"},
         {"name": "장비 내용", "definition": "장비의 메모", "abbr": "1 - X", "domain": "설명 V500"}]})
     known, partial, invalid = client.post(f"{ROOT}/registrations/{rid}/rows/2/suggest").json()["nonstandard"]
-    assert (known["english"], known["abbr"], known["domain"]) == ("Equipment Number", "EQUIP_NO", "번호 V25")
+    assert (known["english"], known["abbr"], known["domain"]) == ("Asset Number", "AST_NO", "번호 V25")
     assert partial["draft_fields"] == {"english": "Device Number", "abbr": "DEV_NO"}
     assert partial["comparison"] == "메모보다 식별자에 가깝다." and "citation" not in partial
     assert not invalid["draft_fields"] and not invalid["domain"]
@@ -276,3 +277,53 @@ def test_registration_conflicting_english_is_not_silently_merged(client, publish
     response = client.post(url+"/submit", json={"author": "담당", "lines": [1, 2]})
     assert response.status_code == 409 and "영문명" in response.json()["detail"]
     assert not client.get(ROOT+"/changes", params={"kind": "terms"}).json()["items"]
+
+
+def test_recommendation_spacing_follows_registered_units_in_both_columns(client, publish_standard):
+    from app.standards import register
+
+    publish_standard(client, "words", "단어명\t약어\n지점\tBR\n사업\tBIZ\n장\tJ\n사업장\tSITE\nID\tID\nI\tI\nD\tD")
+    finish = register.Finisher(client.app.state.standards)
+    for origin in ("standard", "nonstandard"):
+        for raw, expected, abbr in [("지점ID", "지점 ID", "BR_ID"), ("사업 장 I D", "사업장 ID", "SITE_ID"),
+                                    ("사업장id", "사업장 ID", "SITE_ID"), ("미등록 표현ID", "미등록 표현 ID", ""),
+                                    ("지점1ID", "지점1 ID", "BR1_ID")]:
+            item = finish({"name": raw, "definition": "식별자", "citation": "사업장ID", "target": {}}, origin)
+            assert (item["name"], item["abbr"]) == (expected, abbr)
+            if origin == "standard":
+                assert item["citation"] == "사업장ID"
+            if abbr == "SITE_ID":
+                assert item["words"] == "사업장+ID"
+    assert register.Finisher(client.app.state.standards, refine_candidates=False)(
+        {"name": "지점ID", "definition": "식별자"}, "nonstandard")["name"] == "지점ID"
+
+
+def test_specific_business_names_precede_literal_options_without_forcing_suffixes(client, publish_standard):
+    publish_standard(client, "words", "단어명\t약어\n배송\tDLV\n유형\tTYP\n코드\tCD\n번호\tNO\n구분\tCLS")
+    design = client.get(ROOT + "/designs/master").json()["design"]
+    url = f"{ROOT}/designs/{design}"
+    text = "시스템\t테이블\t컬럼\t도메인\nSHOP\tORD\tDELIVERY_KIND\t코드 V10"
+    assert client.post(url + "/rows?apply=true", json={"text": text}).is_success
+    rid = client.post(url + "/registrations", json={"lines": [1]}).json()["id"]
+    suggest = f"{ROOT}/registrations/{rid}/rows/1/suggest"
+    prompts = []
+    names = ["배송유형", "배송유형코드", "배송유형번호", "새벽 배차구분", "새벽 배차구분코드"]
+
+    def chat(prompt, data, **options):
+        prompts.append((prompt, json.loads(data)))
+        if "후보" in prompts[-1][1]:
+            return json.dumps({"note": "대조 완료"})
+        return json.dumps({"terms": [{"name": name, "definition": "배송 분류 정보", "reason": "분류표 대조"} for name in names]})
+
+    client.app.state.standards_chat = lambda: chat
+    result = client.post(suggest, json={"version": 1}).json()
+    assert len(prompts) == 2 and all("분류 코드" in p and "식별 번호" in p for p, _ in prompts)
+    assert prompts[0][1]["컬럼"]["원천 도메인"] == "코드 V10"
+    assert [c["name"] for c in result["nonstandard"]] == [
+        "배송 유형 코드", "배송 유형 번호", "새벽 배차 구분 코드", "배송 유형", "새벽 배차 구분"]
+    assert result["nonstandard"][2]["unknown"] == ["새벽", "배차"]
+    names[:] = ["배송유형"]
+    assert [c["name"] for c in client.post(suggest).json()["nonstandard"]] == ["배송 유형"]
+    names.clear()
+    empty = client.post(suggest).json()
+    assert empty["nonstandard"] == [] and "nonstandard" not in empty["errors"]

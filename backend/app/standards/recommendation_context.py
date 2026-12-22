@@ -43,7 +43,7 @@ class Context:
         self.remaining = MAX_BYTES
         self.lookups = MAX_LOOKUPS
         self.cache = {}
-        self.finish = register.Finisher(store)
+        self.finish = register.Finisher(store, refine_candidates=versions.get("agent", 1) >= 3)
 
     def row(self, line):
         if type(line) is not int or line not in self.rows:

@@ -201,3 +201,28 @@ def test_cell_proposals_are_versioned_atomic_and_preserve_unedited_values(client
     assert first["name"] == "회원" and first["synonyms"] == ["손님"] and first["description"] == ""
     assert second["english"] == "Purchase"
     assert client.post(endpoint, json=body).status_code == 409
+
+
+def test_corrected_group_updates_every_pending_source_and_search(client, publish_standard):
+    publish_standard(client, "words", "단어\t약어\n고객\tCUST\n번호\tNO\n지점\tBR")
+    data = design(client, "시스템\t테이블\t컬럼명\nSHOP\tA\tCUST_NO\nSHOP\tB\tCUST_NO")
+    url = ROOT + "/designs/" + str(data["design"]["id"])
+    receipt = client.post(url + "/requests", json={"author": "작성자", "revision": data["design"]["revision"], "lines": [2, 3]}).json()
+    change = client.get(ROOT + "/changes").json()["items"][0]
+    cid = change["id"]
+    patch = {"name": "지점 번호", "description": "지점의 식별 번호", "abbr": "BR_NO"}
+    target = {"batch": receipt["batch"], "ids": [cid], "corrections": {str(cid): patch}}
+    impact = client.post(ROOT + "/review/impact", json=target).json()
+    assert impact["corrected"][str(cid)]["after"]["words"] == "지점+번호"
+    assert client.get(url + "?q=지점").json()["matched"] == 0
+    result = client.post(ROOT + "/review", headers=KEY, json={**target, "decision": "approved", "reviewer": "검토자", "impact": impact["version"]})
+    assert result.is_success, result.text
+    rows = client.get(url + "?q=지점&state=approved").json()["rows"]
+    assert len(rows) == 2 and {r["table"] for r in rows} == {"A", "B"}
+    for row in rows:
+        assert (row["name"], row["definition"], row["abbr"], row["words"]) == ("지점 번호", "지점의 식별 번호", "BR_NO", "지점+번호")
+        assert row["basis"] == "관리자 수정 승인" and not row["citation"] and not row["target"]
+    history = client.get(ROOT + "/changes?kind=terms&status=history").json()["items"][0]
+    assert history["submitted_entry"] == change["after"]
+    assert history["after"]["sources"] == change["after"]["sources"]
+    assert history["after"]["name"] == client.app.state.standards.items("terms")[0].name == "지점 번호"

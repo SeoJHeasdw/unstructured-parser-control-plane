@@ -60,6 +60,7 @@ class Proposal(Pasted):
 
 
 class ReviewSelection(BaseModel):
+    corrections: dict[PositiveInt, dict[str, str]] = Body(default_factory=dict, max_length=500)
     ids: list[int] = Body(default_factory=list, max_length=500)
     all_pending: int | None = Body(None, ge=1)
     batch: int = Body(..., ge=1)

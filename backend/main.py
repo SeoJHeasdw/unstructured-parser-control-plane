@@ -107,14 +107,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not conn or (model is not None and revision(conn, key, effort) != model):
             return None
 
-        def chat(prompt, data, *, temperature=0):
+        def chat(prompt, data, *, temperature=0, max_tokens=None):
             try:
-                return llm.answer(conn, prompt, data, max_tokens=4096 if conn.reasoning in ("low", "medium", "high") else 1536,
+                return llm.answer(conn, prompt, data, max_tokens=max_tokens or (4096 if conn.reasoning in ("low", "medium", "high") else 1536),
                                   preview=registration_stream.answer_callback(),
                                   temperature=temperature, require_complete=True, before_send=before_send,
                                   observe=observe or registration_metrics.attempt_observer())
             except llm.ThinkingOnly as exc:
                 raise standards_assist.ThinkingOnly() from exc
+            except llm.OutputLimit as exc:
+                raise standards_assist.OutputLimit() from exc
             except llm.IncompleteReply as exc:
                 raise standards_assist.IncompleteReply() from exc
             except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError, TypeError) as exc:

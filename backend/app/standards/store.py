@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS changes(
     prior TEXT, proposed TEXT, warnings TEXT, status TEXT DEFAULT 'pending',
     reviewer TEXT, decided TEXT, note TEXT, fingerprint TEXT
 );
+CREATE TABLE IF NOT EXISTS review_originals(
+    change_id INTEGER PRIMARY KEY REFERENCES changes, proposed TEXT NOT NULL, warnings TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS designs(
     id INTEGER PRIMARY KEY, label TEXT, area TEXT, source INTEGER, created TEXT, total INTEGER, revision INTEGER DEFAULT 1
 );

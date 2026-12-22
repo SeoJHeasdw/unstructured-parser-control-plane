@@ -1,6 +1,6 @@
 import { useUpdates } from './sync';
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { Check, Network, CircleAlert, ChevronDown, Inbox, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { Check, Pencil, RotateCcw, Network, CircleAlert, ChevronDown, Inbox, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { Modal, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { workspaceHref } from '../navigation';
@@ -14,7 +14,7 @@ import { actions, decide, getImpact, getBatches, getChanges, getChangeChoices, k
 import ColumnFilter, { FilterSummary } from './ColumnFilter';
 import { encodeRules } from './columnFilters';
 import type { ColumnRules, FilterSource } from './columnFilters';
-import type { Batch, Change, Decision, Impact } from './governance';
+import type { Batch, Change, Corrections, Decision, Impact } from './governance';
 import type { Kind } from './api';
 import { inspect, useModels, useQueue, setupHint } from './ai';
 import { Transfer } from './Transfer';
@@ -72,6 +72,40 @@ function Delta({ item }: { item: Change }) {
   })}{item.warnings.map(text => <span key={text} className="std-code is-warn">{text}</span>)}</div>;
 }
 
+type EditField = keyof typeof labels;
+const editableFields: Record<Kind, EditField[]> = {
+  terms: ['name','words','english','abbr','domain','description','note'],
+  words: ['name','classifier','english','abbr','synonyms','similar','forbidden','description','note'],
+  domains: ['name','domain','format','type','length','note'],
+};
+
+function CorrectionFields({item, patch, update, busy}: {
+  item:Change; patch:Record<string,string>; update:(values:Record<string,string>)=>void; busy:boolean;
+}) {
+  return <fieldset className="wide gov-form review-editor" disabled={busy}>
+    <legend>{item.name} · 직접 수정</legend>
+    {editableFields[item.kind].map(field => {
+      const original = fieldValue(item.after, field);
+      const value = patch[field] ?? original;
+      const change = (text:string) => {
+        const next = {...patch, [field]:text};
+        if (text === original) delete next[field];
+        update(next);
+      };
+      const multiline = field === 'description' || field === 'note';
+      return <label key={field} className={multiline ? 'wide' : ''}>
+        <span>{item.kind === 'terms' && field === 'name' ? '용어명' :
+          item.kind === 'terms' && field === 'description' ? '용어 설명' : fieldLabel(item.kind,field)}</span>
+        {field === 'classifier' ? <select value={value} onChange={e=>change(e.target.value)}>
+          <option value="">미지정</option><option>Y</option><option>N</option></select> :
+          multiline ? <textarea rows={2} value={value} onChange={e=>change(e.target.value)}/> :
+          <input required={field==='name'} value={value} onChange={e=>change(e.target.value)}
+            placeholder={field==='words'?'예) 지점+ID':undefined}/>}
+      </label>;
+    })}
+  </fieldset>;
+}
+
 function ReviewNote({opinion}: {opinion?: Opinion | string}) {
   if (!opinion) return null;
   if (typeof opinion === 'string') return <p className="std-error">{opinion}</p>;
@@ -119,40 +153,60 @@ function ReviewDialog({ batch, selection, close, done, ai }: {
   const [impact,setImpact] = useState<Impact>();
   const [blocked,setBlocked] = useState('');
   const [replacements,setReplacements] = useState<Record<number,string>>({});
+  const [editing,setEditing] = useState<number>();
+  const [corrections,setCorrections] = useState<Corrections>({});
+  const editor = selection?.find(i=>i.id===editing);
+  const changed = Object.keys(corrections).length;
+  function revise(id:number, values:Record<string,string>) {
+    const next = {...corrections};
+    if (Object.keys(values).length) next[id]=values;
+    else delete next[id];
+    setImpact(undefined);
+    setBlocked('');
+    setError('');
+    setCorrections(next);
+  }
   const ids = selection?.map(i => i.id);
-  const target = {batch:batch.id,...(ids ? {ids} : {all_pending:count})};
+  const target = {batch:batch.id,...(ids ? {ids} : {all_pending:count}), ...(changed ? {corrections} : {})};
   const keyOfSelection = JSON.stringify(target);
   useEffect(() => {
     let live = true;
     setImpact(undefined);setBlocked('');setReplacements({});
-    getImpact(JSON.parse(keyOfSelection)).then(result => {if(live) setImpact(result);},e => {if(live) setBlocked(e.message);});
-    return () => {live = false;};
-  },[keyOfSelection]);
+    const timer = window.setTimeout(() => {
+      getImpact(JSON.parse(keyOfSelection)).then(result => {
+        if (!live) return;
+        if (changed && Object.keys(result.corrected ?? {}).length !== changed) {
+          setBlocked('서버에서 수정안을 확인하지 못했습니다. 서버 버전을 확인하세요.');
+        } else setImpact(result);
+      },e => {if(live) setBlocked(e.message);});
+    },changed ? 300 : 0);
+    return () => {live = false;window.clearTimeout(timer);};
+  },[keyOfSelection,changed]);
   const missing = impact?.terms.filter(row => row.group && !replacements[row.before.line]).length ?? 0;
   const disabled = busy || !key.trim() || !reviewer.trim();
   async function submit(decision: Decision['decision']) {
     setBusy(true); setError('');
     try {
       await decide(key, {...target, reviewer, decision, note, impact:impact?.version, replacements});
-      done('요청 #' + batch.id + ' · ' + count.toLocaleString() + '건을 ' + (decision === 'approved' ? '승인했습니다.' : '반려했습니다.'));
+      done('요청 #' + batch.id + ' · ' + count.toLocaleString() + '건을 ' + (decision === 'approved' ? changed ? '승인했습니다. 직접 수정 '+changed+'건' : '승인했습니다.' : '반려했습니다.'));
     } catch (e) { setError((e as Error).message); setBusy(false); }
   }
   if (trace) return <RelationExplorer start={trace} close={() => setTrace(undefined)}/>;
-  return <Modal open size="lg" submitOnEnter title={selection?.length === 1 ? selection[0].name + ' · ' + actions[selection[0].action] + ' 검토' : (selection ? '선택한 ' : '묶음 전체 ') + count.toLocaleString() + '건 처리'}
+  return <Modal open size="lg" submitOnEnter={!editor && !changed} title={selection?.length === 1 ? selection[0].name + ' · ' + actions[selection[0].action] + ' 검토' : (selection ? '선택한 ' : '묶음 전체 ') + count.toLocaleString() + '건 처리'}
     subtitle={'요청 #' + batch.id + ' · ' + kinds[batch.kind] + ' · ' + batch.author + ' 요청' + (batch.label ? ' · ' + batch.label : '')}
     onClose={() => !busy && close()} footer={<div className="std-dialog-foot">
       <span role="status" className="std-dialog-status">{busy ? '처리 중…' : missing ? '대체 규격 '+missing+'건 선택 필요' :
-        disabled ? '관리자 정보를 입력하세요.' : !note.trim() ? '반려하려면 검토 의견을 입력하세요.' : '검토 의견을 이력에 남깁니다.'}</span>
+        changed ? '직접 수정 '+changed+'건 · 신청 원안은 이력에 남습니다.' : disabled ? '관리자 정보를 입력하세요.' : !note.trim() ? '반려하려면 검토 의견을 입력하세요.' : '검토 의견을 이력에 남깁니다.'}</span>
       <button className="button-quiet" disabled={busy} onClick={close}>취소</button><span className="std-spacer"/>
-      <button className="button-secondary" disabled={disabled || !note.trim()} onClick={() => submit('rejected')}>반려</button>
-      <button className="button-primary" disabled={disabled || !impact || !!missing} onClick={() => submit('approved')}><Check size={16}/>승인하고 반영</button>
+      <button className="button-secondary" disabled={disabled || !!changed || !note.trim()} onClick={() => submit('rejected')}>반려</button>
+      <button className="button-primary" disabled={disabled || !impact || !!missing} onClick={() => submit('approved')}><Check size={16}/>{changed ? '수정 후 승인' : '승인하고 반영'}</button>
     </div>}>
     <div className="gov-form">
       <div className="wide review-ai-tools">
-        <button className="button-secondary std-ai-action" disabled={!!ai.unavailable || busy || !!ai.queue.progress || running} onClick={inspectBatch}>
+        <button className="button-secondary std-ai-action" disabled={!!changed || !!ai.unavailable || busy || !!ai.queue.progress || running} onClick={inspectBatch}>
           <Sparkles size={15}/>{count===1?'AI 검토':count.toLocaleString()+'건 AI 검토'}</button>
         <ModelPicker models={ai.models} choice={ai.choice} change={ai.change} disabled={busy || running || !!ai.queue.progress}/>
-        <span>{ai.unavailable || '승인본과 비교해 유사 용어, 약어·정의 충돌, 도메인을 확인합니다.'}</span>
+        <span>{changed ? 'AI 검토는 신청 원안 기준입니다. 반려하려면 수정 내용을 되돌리세요.' : ai.unavailable || '승인본과 비교해 유사 용어, 약어·정의 충돌, 도메인을 확인합니다.'}</span>
         <Transfer title="AI 검토 중" value={ai.queue.progress ? {stage: ai.queue.progress, percent: ai.queue.percent} : undefined}
           onStop={ai.queue.stop} stopping={ai.queue.stopping}/>
       </div>
@@ -168,15 +222,30 @@ function ReviewDialog({ batch, selection, close, done, ai }: {
       {!!deletes && <p className="wide std-note is-warn"><CircleAlert size={16}/> 승인하면 사전에서 {deletes}건이 삭제됩니다. 아래에서 연결된 용어와 대체 규격을 확인하세요.</p>}
       {selection ? <div className="wide review-diffs">
         {selection.map(item => <div key={item.id}>
-          {selection.length > 1 && <strong>{item.name} · {actions[item.action]}</strong>}
+          <div className="review-edit-tools">
+            {selection.length > 1 && <strong>{item.name} · {actions[item.action]}</strong>}
+            {item.after && item.after.deleted !== 'Y' && (item.action==='add' || item.action==='edit') &&
+              <button className="text-button" disabled={busy} aria-expanded={editing===item.id}
+                aria-label={selection.length>1 ? item.name+' 직접 수정' : undefined}
+                onClick={()=>setEditing(editing===item.id ? undefined : item.id)}>
+                <Pencil size={14}/>{editing===item.id?'편집 접기':'직접 수정'}</button>}
+            {corrections[item.id] && <button className="text-button" disabled={busy} onClick={()=>revise(item.id,{})}>
+              <RotateCcw size={14}/>수정 되돌리기</button>}
+          </div>
           {item.action === 'edit' && !!item.after?.sources?.length && <OriginList rows={item.after.sources}/>}
           {item.before && impact?.versions?.[item.kind] && <button className="rel-launch" onClick={() =>
             setTrace({kind:item.kind,line:item.before!.line,version:impact.versions?.[item.kind]})}><Network size={15}/>{item.kind === 'terms' ? '승인본 사용처·근거' : '승인본 사용 용어'}</button>}
           <Delta item={item}/>
           <ReviewNote opinion={ai.queue.items[item.id]}/>
+          {impact?.corrected?.[item.id] && <div className="review-corrected">
+            <strong>신청 원안 → 승인 예정</strong>
+            <Delta item={{...item,before:item.after,...impact.corrected[item.id]}}/>
+          </div>}
         </div>)}
       </div> : <p className={'wide std-note' + (deletes || warnings ? ' is-warn' : '')}>
         다른 페이지를 포함해 이 요청 전체를 처리합니다. 삭제 {deletes}건 · 주의 {warnings}건</p>}
+      {editor && <CorrectionFields item={editor} patch={corrections[editor.id] ?? {}} busy={busy}
+        update={values=>revise(editor.id,values)}/>}
       {blocked ? <p className="std-error wide" role="alert">{blocked}</p> : !impact ? <p className="wide">연결된 용어 확인 중…</p> :
         <ImpactPreview impact={impact} explore={line => setTrace({kind:'terms',line,version:impact.versions?.terms})} selected={replacements} change={setReplacements}/>}
       {!!missing && <p className="wide std-note is-warn">대체 규격을 선택하지 않은 용어가 {missing}건 있습니다.</p>}
@@ -216,7 +285,12 @@ function RequestDetails({item}: {item: Change}) {
       {item.note && <p>{item.reviewer} · {item.note}</p>}
       {item.fingerprint && <small>판 {item.fingerprint}</small>}
     </div>
-    <Delta item={item}/>
+    <div>
+      {item.submitted_entry && <><strong>신청 원안</strong>
+        <Delta item={{...item,after:item.submitted_entry,warnings:item.submitted_warnings ?? []}}/>
+        <strong>관리자 수정 · 승인 결과</strong></>}
+      <Delta item={item.submitted_entry ? {...item,before:item.submitted_entry} : item}/>
+    </div>
   </div>;
 }
 
@@ -433,7 +507,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
             {showNotes && <td>{!!notes.length && <span className="review-warning">{notes[0]}{notes.length > 1 && ' 외 ' + (notes.length - 1) + '건'}</span>}
               {i.linked_terms != null ? <span className="review-links">연결 용어 {i.linked_terms}건</span> : !notes.length && <span className="std-blank">—</span>}</td>}
             <td>{i.author} <small>#{i.batch} · {savedAt(i.submitted).slice(5)}</small></td>
-            <td>{history ? <><b>{i.status === 'approved' ? '승인' : '반려'} · {i.reviewer}</b>
+            <td>{history ? <><b>{i.submitted_entry ? '수정 승인' : i.status === 'approved' ? '승인' : '반려'} · {i.reviewer}</b>
               <small>{savedAt(i.decided)}</small>{i.note && <small>{i.note}</small>}</> :
               <button className="button-secondary" aria-label={i.name + ' 검토'} disabled={!batch}
                 data-tip={terms && notes.length ? notes.join(' · ') : undefined}

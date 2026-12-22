@@ -103,7 +103,14 @@
 .review-context p { margin: 5px 0; }
 .review-diffs { max-height: 28vh; overflow: auto; overflow-wrap: anywhere; }
 .review-diffs > div + div { padding-top: 10px; border-top: 1px solid var(--rule); margin-top: 10px; }
-.review-diffs > div > strong { display: block; margin-bottom: 6px; }
+.review-edit-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.review-edit-tools:not(:empty) { margin-bottom: 6px; }
+.review-edit-tools button { display: inline-flex; gap: 5px; align-items: center; }
+.review-corrected { background: var(--accent-soft); margin-top: 8px; border-left: 3px solid var(--accent); padding: 9px 12px; }
+.review-corrected strong, .review-editor legend { font-weight: 650; color: var(--accent); font-size: var(--fs-sm); }
+.review-editor legend { margin-bottom: 10px; }
+.ui-dialog .review-editor.gov-form { grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 12px; }
+.ui-dialog .review-editor.gov-form textarea { min-height: 64px; }
 .review-diffs .gov-delta { font-size: var(--fs-sm); color: var(--ink-2); }
 @media (max-width: 780px) {
   .catalog-tabs { gap: 4px 12px; padding-bottom: 6px; }

@@ -49,11 +49,7 @@ def state(row):
 
 
 def fields(row):
-    search = " ".join(row.get(key, "") for key in ("system", "schema", "table", "column", "korean", "name",
-                                                  "abbr", "definition", "domain", "words", "datatype", "english")).casefold()
-    if row.get("draft"):
-        search += " " + " ".join(row["draft"].get(k, "") for k in ("name", "abbr", "definition", "domain")).casefold()
-    return encode(row), search, row.get("system", ""), row.get("table", ""), state(row)
+    return encode(row), columns.search_text(row), row.get("system", ""), row.get("table", ""), state(row)
 
 
 def matching_domain(choices, datatype):
