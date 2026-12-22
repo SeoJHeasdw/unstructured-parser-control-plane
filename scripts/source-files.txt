@@ -479,6 +479,7 @@ frontend/src/standards/FileActions.tsx
 frontend/src/standards/FolderMap.tsx
 frontend/src/standards/ImpactPreview.tsx
 frontend/src/standards/LibraryTree.tsx
+frontend/src/standards/PaneDivider.tsx
 frontend/src/standards/QuickName.tsx
 frontend/src/standards/RecommendationAgent.tsx
 frontend/src/standards/RecommendationBoard.tsx
@@ -519,6 +520,7 @@ frontend/src/standards/columnFilter.css
 frontend/src/standards/columnFilters.ts
 frontend/src/standards/designs.css
 frontend/src/standards/designs.ts
+frontend/src/standards/divider.css
 frontend/src/standards/dropFiles.ts
 frontend/src/standards/explorer.css
 frontend/src/standards/formats.ts

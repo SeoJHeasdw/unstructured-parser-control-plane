@@ -61,6 +61,7 @@ it.each([
   ['ink-1', 'surface'], ['ink-2', 'surface-3'], ['ink-3', 'surface-3'], ['ink-3', 'canvas'], ['ink-4', 'surface'], ['ink-4', 'canvas'],
   ['accent', 'surface'], ['accent', 'accent-soft'], ['on-accent', 'accent'], ['evidence-ink', 'evidence-surface'],
   ['comparison-ink', 'comparison-surface'], ['ok', 'ok-soft'], ['warn', 'warn-soft'], ['bad', 'bad-soft'],
+  ['ink-2', 'frame-2'], ['ink-3', 'frame'], ['ink-3', 'frame-2'], ['accent', 'frame'],
 ])('%s 글자는 %s 바탕에서 읽힌다', (front, back) => {
   expect(contrast(front, back)).toBeGreaterThanOrEqual(4.5);
 });

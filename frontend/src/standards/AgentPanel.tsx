@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Brain, ChevronDown, Cpu, PanelLeftClose, Quote, Sparkles } from 'lucide-react';
 import type { ModelChoice, ModelStatus } from './ai';
+import { PaneDivider, usePaneLimit, usePaneSize } from './PaneDivider';
 import './agent.css';
 
 /** 인용은 원문 그대로 받으므로 줄머리 기호와 백틱만 보기에서 뺀다. */
@@ -58,42 +59,16 @@ export function OpenAgent({busy,state,open}:{busy?:boolean;state?:string;open:()
     <span className={'agent-mark'+(busy?' is-busy':'')}><Sparkles size={12} aria-hidden="true"/></span>표준화 도우미{state && <small>{state}</small>}</button>;
 }
 
-const storageKey='standards.agent.width';
-function savedWidth() {
-  try {return Number(localStorage.getItem(storageKey)) || 360;} catch {return 360;}
-}
-
 export function AgentPanel({folded,toggle,children}:{folded:boolean;toggle:()=>void;children:[ReactNode,ReactNode]}) {
-  const host=useRef<HTMLDivElement>(null), button=useRef<HTMLButtonElement>(null), was=useRef(folded);
+  const button=useRef<HTMLButtonElement>(null), was=useRef(folded);
   useEffect(()=>{if(was.current && !folded)button.current?.focus();was.current=folded;},[folded]);
-  const [wanted,setWanted]=useState(savedWidth);
-  const [limit,setLimit]=useState(760);
+  const [wanted,setWanted]=usePaneSize('standards.agent.width',360);
+  const [host,limit]=usePaneLimit(290,350);
   const width=Math.min(limit,Math.max(290,wanted));
-  useEffect(()=>{
-    const node=host.current!;
-    if(typeof ResizeObserver==='undefined')return;
-    const observer=new ResizeObserver(()=>setLimit(Math.max(290,node.clientWidth-350)));
-    observer.observe(node);
-    return ()=>observer.disconnect();
-  },[]);
-  function resize(value:number) {
-    const next=Math.round(Math.min(limit,Math.max(290,value)));
-    setWanted(next);
-    try {localStorage.setItem(storageKey,String(next));} catch { /* 저장소 접근이 차단된 브라우저 */ }
-  }
   return <div ref={host} className={'registration-layout'+(folded?' is-folded':'')}
     style={{'--agent-width':width+'px'} as React.CSSProperties}>
     <div className="agent-slot" inert={folded} aria-hidden={folded}><Fold.Provider value={{toggle,button}}>{children[0]}</Fold.Provider></div>
-    <div className="agent-divider" inert={folded} aria-hidden={folded} role="separator" aria-label="대화창 너비" aria-orientation="vertical"
-      tabIndex={folded ? -1 : 0} aria-valuemin={290} aria-valuemax={limit} aria-valuenow={width}
-      data-tip="드래그 또는 좌우 키로 크기 조절 · 두 번 눌러 기본 너비"
-      onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);e.preventDefault();}}
-      onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))resize(e.clientX-host.current!.getBoundingClientRect().left-6);}}
-      onDoubleClick={()=>resize(360)}
-      onKeyDown={e=>{
-        const value=({ArrowLeft:width-24,ArrowRight:width+24,Home:290,End:limit,Enter:360} as Record<string,number>)[e.key];
-        if(value!==undefined){e.preventDefault();resize(value);}
-      }}/>
+    <PaneDivider label="대화창 너비" value={width} min={290} max={limit} reset={360} change={setWanted} hidden={folded}/>
     {children[1]}
   </div>;
 }

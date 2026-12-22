@@ -23,6 +23,11 @@
   --rule: #e3e6ed;
   --rule-strong: #cbd1dd;
 
+  /* 틀: 내용을 감싸는 바깥(왼쪽 메뉴, 원문 창의 머리)에만 쓴다. 내용은 흰 바탕에 둔다. */
+  --frame: #e7edf7;
+  --frame-2: #d8e1ef;
+  --frame-rule: #ccd6e7;
+
   /* 행동: 누를 수 있는 것과 지금 고른 것에만 쓴다. */
   --accent: #2454c6;
   --accent-soft: #edf2fe;
@@ -96,6 +101,13 @@
   --dur-1: .12s;
   --dur-2: .16s;
   --dur-3: .24s;
+}
+
+/* 틀 안에서는 고른 것이 흰 칸으로 떠 보이고, 옅은 글자는 한 단계 진하게 쓴다. */
+:is(.shell-sidebar, .ui-dialog:has(.gov-reader-actions) > .ui-dialog-head) {
+  --surface-2: var(--frame-2); --surface-3: var(--frame-2); --accent-soft: var(--surface);
+  --ink-4: var(--ink-3); --rule: var(--frame-rule);
+  background: var(--frame);
 }
 
 /* ---------- 툴팁 ---------- */
@@ -185,6 +197,7 @@
 .ui-dialog-tabs + .ui-dialog-body { padding-top: 20px; }
 .ui-dialog-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 24px 24px; }
 .ui-dialog-body.is-flush { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.ui-dialog-body.is-flush:last-child { border-radius: 0 0 var(--r-3) var(--r-3); }
 .ui-dialog-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 12px 24px; border-top: 1px solid var(--rule); background: var(--surface-2); border-radius: 0 0 var(--r-3) var(--r-3); }
 .ui-dialog-foot .ui-foot-note { margin-right: auto; font-size: var(--fs-sm); color: var(--ink-3); }
 

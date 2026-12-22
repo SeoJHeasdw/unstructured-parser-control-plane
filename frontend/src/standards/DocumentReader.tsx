@@ -11,6 +11,7 @@ import { IMAGE_FORMATS, KEPT_FORMATS } from './formats';
 import { getLinks, pageFind, readSource, saveLink, sheetView, sourcePath } from './governance';
 import type { Preview, Related, SourceTarget } from './governance';
 import { savedAt } from './api';
+import { PaneDivider, usePaneLimit, usePaneSize } from './PaneDivider';
 import '../compare/compare.css';
 import './reader.css';
 
@@ -378,6 +379,9 @@ export default function DocumentReader({target, close, changed, onExplore, compa
   const [picker,setPicker] = useState(false);
   const [collapsed,setCollapsed] = useState(false);
   const panelId = useId();
+  const [wanted,setWanted] = usePaneSize('standards.reader.list',315);
+  const [host,limit] = usePaneLimit(240,360);
+  const listWidth = Math.min(limit,Math.max(240,wanted));
   const panelLabel = collapsed ? '비교할 문서 열기' : '비교할 문서 접기';
   const [spotlight,setSpotlight] = useState(true);
   const [trail,setTrail] = useState<View[]>([target]);
@@ -432,12 +436,13 @@ export default function DocumentReader({target, close, changed, onExplore, compa
     </div>}>
     {doc && <RecordActions key={doc.item.id} reader token={pair ? activeToken ?? pair.other.token : current.token} record={record} title={doc.item.title}/>}
     {error ? <p role="alert" className="std-error">{error}</p> : !doc ? <p className="std-none" role="status">자료를 여는 중입니다.</p> :
-      <div className={'gov-reader'+(pair ? ' is-pair' : collapsed ? ' is-collapsed' : '')+(spotlight ? '' : ' is-muted')}>
+      <div ref={host} style={{'--picker-width':listWidth+'px'} as React.CSSProperties} className={'gov-reader'+(pair ? ' is-pair' : collapsed ? ' is-collapsed' : '')+(spotlight ? '' : ' is-muted')}>
         {pair && !pinned && !links.items && !links.error ? <p role="status" className="std-none">비교할 문서를 여는 중…</p> :
           pair ? <PairView key={pair.other.source} base={doc} current={bookmark.current} pair={pair} links={links} related={related}
             onExplore={onExplore} onToken={setActiveToken}
             open={next => move(index+1,next)} pick={() => setPicker(!picker)} stop={() => {setOther(undefined);setPicker(false);}}/>
           : <SourcePane doc={doc} current={bookmark.current} bookmark={bookmark.current}/>}
+        {!pair && <PaneDivider label="비교할 문서 너비" from="right" value={listWidth} min={240} max={limit} reset={315} change={setWanted} hidden={collapsed}/>}
         {(!pair || picker) && <div className="gov-picker" id={panelId} inert={!pair && collapsed} aria-hidden={!pair && collapsed}>
           <Connections links={links} domain={doc.item.domain} selected={other?.source} open={next => move(index+1,next)}
             compare={compare} dismiss={() => setPicker(false)}/>
@@ -514,7 +519,8 @@ function PairView({base,current,pair,stop,pick,open,onExplore,onToken,links,rela
   const anchor = position(source,left);
   const line = source.sheets[anchor.sheet]?.rows[anchor.start-1]?.join(' | ') || '';
   const prefer = movedTo ?? (token && left.token === token ? qualifiedPath(line,token) : '');
-  return <div className="gov-pair">
+  const [share,setShare] = usePaneSize('standards.reader.pair',50);
+  return <div className="gov-pair" style={{'--pair-share':share/100} as React.CSSProperties}>
     <div className="gov-pair-bar">
       <strong><Columns2 size={16}/> 나란히 보기</strong>
       {pair.matches.length > 0 ? <div className="gov-match-list" aria-label="공통 식별자">
@@ -530,6 +536,7 @@ function PairView({base,current,pair,stop,pick,open,onExplore,onToken,links,rela
       <button className="button-quiet" onClick={stop}><X size={15}/>비교 닫기</button>
     </div>
     <SpotPane key={'base'+left.token} doc={source} view={left} side="기준" memory={stay && !left.token ? current : undefined} onSpot={left.token === token ? setMovedTo : undefined}/>
+    <PaneDivider label="두 문서 너비" percent value={share} min={20} max={80} reset={50} change={setShare}/>
     {doc ? <SpotPane key={'other'+token+prefer} doc={doc} view={selected} side="비교" prefer={prefer}>
       {onExplore && <button className="button-quiet" aria-label="비교 자료 관련 용어" title="비교 자료 관련 용어" onClick={() => onExplore(doc.item.id)}><Network size={16}/></button>}
       <button className="button-quiet" aria-label="비교 자료로 이동" title="이 문서를 기준으로 열기" onClick={() => open(selected)}><ArrowRight size={16}/></button>
