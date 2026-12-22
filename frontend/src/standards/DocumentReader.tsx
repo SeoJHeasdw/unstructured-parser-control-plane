@@ -197,7 +197,7 @@ function TextPane({doc, current, bookmark}: {doc: Preview; current: View; bookma
   return <>
     <div className="gov-view-tools">
       {item.format === 'md' && <button className="button-secondary" aria-pressed={raw} onClick={() => setRaw(!raw)}>{raw ? '서식 보기' : 'Markdown 원문'}</button>}
-      {doc.sheets.length > 1 ? <select aria-label="시트 선택" value={sheet} onChange={e => {setSheet(Number(e.target.value));jump(1);}}>
+      {doc.sheets.length > 1 ? <select className="ui-select" aria-label="시트 선택" value={sheet} onChange={e => {setSheet(Number(e.target.value));jump(1);}}>
         {doc.sheets.map((s,i) => <option key={i} value={i}>{s.name}</option>)}</select> : grid && <strong>{doc.sheets[0]?.name}</strong>}
       <form onSubmit={e => {e.preventDefault(); locate();}} className="gov-find">
         <input type="search" aria-label="문서 안에서 찾기" placeholder={grid ? '시트에서 찾기' : '문서 안에서 찾기'} value={find}

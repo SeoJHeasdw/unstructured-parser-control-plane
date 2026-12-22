@@ -66,5 +66,7 @@ export function restore(id:number,key:string,lines:number[]) {
 }
 export const handover = (id:number,scope:{lines:number[]}|{filters:Filter}) =>
   send<{id:number;count:number;skipped:number}>(path(id)+'/registrations',json('POST',scope));
-export type Work = {id:number; author:string; origin?:string; created:string; count:number; total:number};
+/** states: 넘긴 행의 상태별 수, tables: 넘긴 행이 걸친 원천 테이블(시스템.테이블) */
+export type Work = {id:number; author:string; origin?:string; created:string; count:number; total:number;
+  states?:Partial<Record<keyof typeof states,number>>; tables?:string[]};
 export const recentWork = (id:number) => send<Work[]>(path(id)+'/registrations');

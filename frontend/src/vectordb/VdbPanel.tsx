@@ -177,7 +177,7 @@ function DocumentView({ source, detail, textField, field, value, onNavigate }: C
   const filtered = (values?.values ?? []).filter(v => v.value.toLowerCase().includes(query.trim().toLowerCase()));
   const pickerControls = <>
     <label className="vdb-select"><span>문서 필드</span>
-      <select value={docField} onChange={event => onNavigate({ mode: 'document', field: event.target.value, value: null })} aria-label="문서 필드">
+      <select className="ui-select" value={docField} onChange={event => onNavigate({ mode: 'document', field: event.target.value, value: null })} aria-label="문서 필드">
         {candidates.map(f => <option key={f.name} value={f.name}>{f.name}{f.name === detail.detected.doc ? ' (자동)' : ''}</option>)}
       </select>
     </label>
@@ -223,7 +223,7 @@ export function DocumentReader({ source, detail, textField, docField, value, onO
     <div className="vdb-doc-controls">
       {controls}
       <label className="vdb-select"><span>순서</span>
-        <select value={order} onChange={event => setOrder(event.target.value)} aria-label="청크 순서 기준">
+        <select className="ui-select" value={order} onChange={event => setOrder(event.target.value)} aria-label="청크 순서 기준">
           <option value="auto">자동{detail.detected.order ? ` (${detail.detected.order})` : ' (기본 키)'}</option>
           <option value="">기본 키 순</option>
           {orderChoices.map(f => <option key={f.name} value={f.name}>{f.name}</option>)}

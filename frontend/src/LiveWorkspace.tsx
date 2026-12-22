@@ -467,15 +467,15 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
     <div className="lw-sheet">
       <div className="lw-tools">
         <label className="lw-search"><Search size={17} /><input aria-label="실제 문서 검색" placeholder="파일명, D번호, 확장자 또는 ID 검색" value={query} onChange={event => setQuery(event.target.value)} /></label>
-        <label className="lw-filter"><ListFilter size={16}/><select aria-label="처리 상태 필터" value={filter} onChange={event => setFilter(event.target.value as Filter)}>
+        <label className="lw-filter"><ListFilter size={16}/><select className="ui-select" aria-label="처리 상태 필터" value={filter} onChange={event => setFilter(event.target.value as Filter)}>
           {filterOptions.filter(option => option.id !== 'no_text' || counts.no_text > 0 || filter === 'no_text').map(option => <option key={option.id} value={option.id}>{option.label}{countsAvailable ? ` (${counts[option.id]})` : ''}</option>)}
         </select></label>
-        <label className="lw-filter"><FileType2 size={16}/><select aria-label="확장자 필터" value={format === null ? '*' : format === '' ? '-' : format}
+        <label className="lw-filter"><FileType2 size={16}/><select className="ui-select" aria-label="확장자 필터" value={format === null ? '*' : format === '' ? '-' : format}
           onChange={event => setFormat(event.target.value === '*' ? null : event.target.value === '-' ? '' : event.target.value)}>
           <option value="*">모든 확장자</option>
           {formatOptions.map(([value, count]) => <option key={value || '-'} value={value || '-'}>{formatLabel(value)}{countsAvailable ? ` (${count})` : ''}</option>)}
         </select></label>
-        <label className="lw-filter"><ArrowDownWideNarrow size={16}/><select aria-label="정렬" value={sort} onChange={event => setSort(event.target.value as DocSort)}>
+        <label className="lw-filter"><ArrowDownWideNarrow size={16}/><select className="ui-select" aria-label="정렬" value={sort} onChange={event => setSort(event.target.value as DocSort)}>
           {sortOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
         </select></label>
         {filtersActive && shown.length > 0 && <button className="lw-reset" onClick={resetFilters}>조건 초기화</button>}

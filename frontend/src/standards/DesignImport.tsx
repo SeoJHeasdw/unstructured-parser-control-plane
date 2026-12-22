@@ -76,7 +76,7 @@ export default function DesignImport({design,mode='add',sources,domains,done,can
       {!removing && <Segmented value={input} label="입력 형식" options={[{id:'columns',label:'컬럼 목록'},{id:'samples',label:'조회 결과 행'}]}
         onChange={v=>{if(!busy)setInput(v);}}/>}</div>
     <div className="design-setup">
-      {!removing && <label>업무 영역<select value={area} disabled={busy} onChange={e=>setDomain(e.target.value)}>
+      {!removing && <label>업무 영역<select className="ui-select" value={area} disabled={busy} onChange={e=>setDomain(e.target.value)}>
         <option value="">지정 안 함</option>{domains.map(d=><option key={d}>{d}</option>)}</select></label>}
       <label>원천 시스템<input disabled={busy} maxLength={200} placeholder="빈 시스템 칸에 적용" value={system} onChange={e=>setSystem(e.target.value)}/></label>
       <label>테이블명<input disabled={busy} maxLength={200} placeholder="빈 테이블 칸에 적용" value={table} onChange={e=>setTable(e.target.value)}/></label>

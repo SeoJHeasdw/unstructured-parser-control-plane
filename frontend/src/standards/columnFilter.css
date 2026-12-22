@@ -1,5 +1,6 @@
 .col-filter { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; margin-left:4px; padding:0; vertical-align:middle;
-  border:0; border-radius:4px; background:transparent; color:var(--ink-4, var(--ink-3)); cursor:pointer; }
+  border:0; border-radius:var(--r-1); background:transparent; color:var(--ink-4, var(--ink-3)); cursor:pointer; opacity:.5; }
+:is(th:hover > .col-filter, .col-filter:focus-visible, .col-filter[aria-expanded=true], .col-filter.is-active) { opacity:1; }
 .col-filter:hover, .col-filter[aria-expanded="true"] { background:var(--surface-3); color:var(--ink-1); }
 .col-filter.is-active { background:var(--accent-soft); color:var(--accent); }
 .col-filter:focus-visible { outline:2px solid var(--accent-ring); outline-offset:1px; }
@@ -22,6 +23,6 @@
 .col-filter-foot { display:flex; align-items:center; gap:8px; }
 .col-filter-summary { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 8px; font-size:var(--fs-sm); }
 .col-filter-summary > span { display:inline-flex; align-items:center; gap:4px; max-width:100%; min-height:26px; padding:0 4px 0 10px; border:1px solid var(--accent);
-  border-radius:999px; background:var(--accent-soft); color:var(--accent); overflow-wrap:anywhere; }
+  border-radius:var(--r-full); background:var(--accent-soft); color:var(--accent); overflow-wrap:anywhere; }
 .col-filter-summary > span button { display:inline-flex; width:20px; height:20px; align-items:center; justify-content:center; border:0; border-radius:50%; background:transparent; color:inherit; cursor:pointer; }
-.col-filter-summary > span button:hover { background:#ffffff99; }
+.col-filter-summary > span button:hover { background:var(--surface); }

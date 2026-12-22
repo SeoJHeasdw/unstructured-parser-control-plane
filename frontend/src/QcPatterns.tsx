@@ -91,11 +91,11 @@ export function QcPatternsPanel() {
     <div className="lw-tools">
       <strong>전체 유형 분석</strong>
       {data && <span>대조 완료 {count(data.documents)}건 중 의심점이 나온 문서 {count(data.affected)}건 · {count(data.spots)}곳</span>}
-      <label className="lw-filter"><select aria-label="분석할 형식" value={format} onChange={e => setFormat(e.target.value)}>
+      <label className="lw-filter"><select className="ui-select" aria-label="분석할 형식" value={format} onChange={e => setFormat(e.target.value)}>
         <option value="">모든 형식</option>
         {[...new Set(groups.map(g => g.format))].sort().map(f => <option key={f}>{f}</option>)}
       </select></label>
-      <label className="lw-filter"><select aria-label="유형 정렬" value={sort} onChange={e => setSort(e.target.value as typeof sort)}>
+      <label className="lw-filter"><select className="ui-select" aria-label="유형 정렬" value={sort} onChange={e => setSort(e.target.value as typeof sort)}>
         <option value="open_documents">미판정 문서 많은 순</option><option value="severity">심각도 높은 순</option>
         {statuses.map(key => <option value={key} key={key}>{verdicts[key]} 지점 많은 순</option>)}
       </select></label>

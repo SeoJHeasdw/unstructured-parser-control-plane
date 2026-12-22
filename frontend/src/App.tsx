@@ -8,7 +8,7 @@ import { WorkspaceFinder } from './WorkspaceFinder';
 import type { FinderItem } from './WorkspaceFinder';
 import { ResetGuide } from './ResetGuide';
 import { Modal, PageHeader, ToastLayer, TooltipLayer } from './ui';
-import { destinations, sectionOf, standardHome, standardGroups, standardMenu, useWorkspaceRoute, workspaceHref } from './navigation';
+import { destinations, sectionOf, standardHome, standardGroups, standardMenu, standardTitle, useWorkspaceRoute, workspaceHref } from './navigation';
 import type { ChunkTransfer, Preset } from './api/retrieval';
 import type { Page, WorkspaceRoute } from './navigation';
 
@@ -227,8 +227,8 @@ export default function App() {
       </div></header>
       <div id="workspace-content" ref={content} tabIndex={-1} className={'shell-content' + (reviewing ? ' is-review' : chunking ? ' is-chunking' : '')}>
         {active !== 'live' && active !== 'edgecases' && <PageHeader
-          title={chunking ? '청킹' : section && info.group === '데이터 표준' ? destinations[standardHome(active)].label : section ? info.group : info.label}
-          description={info.group === '데이터 표준' ? info.description : pageDescriptions[active]}
+          title={chunking ? '청킹' : section && info.group === '데이터 표준' ? standardTitle(active) : section ? info.group : info.label}
+          description={route.work || route.bulk ? undefined : info.group === '데이터 표준' ? info.description : pageDescriptions[active]}
           actions={active === 'models' && route.modelTab && route.doc &&
             <WorkspaceLink className="text-button" to={{page:'chunks',doc:route.doc}} onNavigate={openRoute}>← 청크 작업으로 돌아가기</WorkspaceLink>}
           navigation={section && <nav className="section-nav" aria-label={(chunking ? '청킹' : info.group) + ' 화면'}>

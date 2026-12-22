@@ -126,7 +126,7 @@ function ModelForm({ config, candidate: c, onPatch, onRemove }: { config: Retrie
     {about.length > 0 && <p className="ee-about">{about.join(' · ')}</p>}
     <datalist id="ee-model-ids">{suggestions.map(m => <option key={m} value={m} />)}</datalist>
     <label className="ee-label">모델 ID<input list="ee-model-ids" value={c.model} onChange={e => setModel(e.target.value)} spellCheck={false} /></label>
-    <label className="ee-label">연결<select value={c.connection} onChange={e => onPatch({ connection: e.target.value })}>
+    <label className="ee-label">연결<select className="ui-select" value={c.connection} onChange={e => onPatch({ connection: e.target.value })}>
       {connections.map(x => <option key={x.key} value={x.key}>{x.label}{x.configured ? '' : ' · 연결 없음'}</option>)}</select></label>
     <div className="ee-row2">
       <label className="ee-label">질의 접두어<input value={c.query_prefix} onChange={e => onPatch({ query_prefix: e.target.value })} placeholder="없음" spellCheck={false} /></label>

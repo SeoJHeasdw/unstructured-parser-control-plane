@@ -82,7 +82,7 @@ function Usage({graph,go}:Context) {
       <p>이 {type} 쓰는 용어는 <b>{terms.length}개</b>이고, 연결된 원천 컬럼은 <b>{paths.size}개</b>입니다.</p>
       <div className="rd-search">
         <h4>사용 용어 {matches.length}개</h4>
-        {!!systems.length && <select value={system} aria-label="사용 시스템" onChange={e => setSystem(e.target.value)}>
+        {!!systems.length && <select className="ui-select" value={system} aria-label="사용 시스템" onChange={e => setSystem(e.target.value)}>
           <option value="">모든 시스템</option>{systems.map(s => <option key={s}>{s}</option>)}</select>}
         <label><Search size={15}/><input type="search" value={query} aria-label="사용 용어 검색" placeholder="용어명, ID, 원천 검색" onChange={e => setQuery(e.target.value)}/></label>
       </div>

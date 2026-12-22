@@ -96,7 +96,7 @@ function CorrectionFields({item, patch, update, busy}: {
       return <label key={field} className={multiline ? 'wide' : ''}>
         <span>{item.kind === 'terms' && field === 'name' ? '용어명' :
           item.kind === 'terms' && field === 'description' ? '용어 설명' : fieldLabel(item.kind,field)}</span>
-        {field === 'classifier' ? <select value={value} onChange={e=>change(e.target.value)}>
+        {field === 'classifier' ? <select className="ui-select" value={value} onChange={e=>change(e.target.value)}>
           <option value="">미지정</option><option>Y</option><option>N</option></select> :
           multiline ? <textarea rows={2} value={value} onChange={e=>change(e.target.value)}/> :
           <input required={field==='name'} value={value} onChange={e=>change(e.target.value)}
@@ -408,7 +408,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
     <div className="review-filters">
       <label className="search-box"><Search size={15}/><input type="search" aria-label="변경 항목 검색" maxLength={200}
         value={query} placeholder={terms ? '컬럼, 테이블, 용어, 약어, 요청자' : '이름, 약어, 요청자, 사유'} onChange={e => {setQuery(e.target.value); setPage(0);}}/></label>
-      {!history && <select aria-label="신청 묶음" value={id ?? ''} onChange={e => {setId(Number(e.target.value) || undefined);setPage(0);}}>
+      {!history && <select className="ui-select" aria-label="신청 묶음" value={id ?? ''} onChange={e => {setId(Number(e.target.value) || undefined);setPage(0);}}>
         <option value="">전체 요청 · {total}건</option>
         {batches.filter(b => !kind || b.kind === kind).map(b => <option key={b.id} value={b.id}>#{b.id} {b.author} · {kinds[b.kind]} {b.count}건 {b.label}</option>)}
       </select>}

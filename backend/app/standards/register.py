@@ -92,7 +92,17 @@ def recent(store, design, limit=20):
             work = dict(item)
             first = json.loads(work.pop("payload") or "{}")
             work["origin"] = ".".join(filter(None, (first.get(key) for key in ("system", "table", "column"))))
-            result.append(work)
+            result.append({**work, "states": {}, "tables": []})
+        works = {work["id"]: work for work in result}
+        for item in db.execute("""SELECT w.id,r.state,json_extract(r.payload,'$.system') AS system,json_extract(r.payload,'$.table') AS name
+                                  FROM registrations w CROSS JOIN json_each(w.lines) l
+                                  CROSS JOIN design_rows r ON r.design=w.design AND r.line=l.value
+                                  WHERE w.id IN (SELECT value FROM json_each(?)) ORDER BY l.key""", (encode(list(works)),)):
+            work = works[item["id"]]
+            work["states"][item["state"]] = work["states"].get(item["state"], 0) + 1
+            path = ".".join(filter(None, (item["system"], item["name"])))
+            if path and path not in work["tables"]:
+                work["tables"].append(path)
         return result
 
 

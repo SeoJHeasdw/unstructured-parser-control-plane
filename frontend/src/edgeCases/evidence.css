@@ -14,7 +14,7 @@
 .ex-file strong { flex:1; font-size:14px; }
 .ex-file a { flex:none; color:var(--ec-blue); text-decoration:none; font-size:13px; }
 .ex-file a:hover { text-decoration:underline; }
-.ex-file summary { display:flex; align-items:center; gap:5px; cursor:pointer; margin-top:9px; color:var(--ec-blue); font-size:13px; font-weight:650; }
+.ex-file summary { display:flex; align-items:center; gap:5px; cursor:pointer; margin-top:9px; color:var(--ec-blue); font-size:13px; font-weight:600; }
 .ex-file ul { padding:0; margin:6px 0 0; list-style:none; }
 .ex-file li { display:flex; gap:10px; padding:6px 0; border-top:1px solid var(--ec-line); font-size:13px; }
 .ex-file li b { flex:0 0 64px; color:var(--ec-blue); }

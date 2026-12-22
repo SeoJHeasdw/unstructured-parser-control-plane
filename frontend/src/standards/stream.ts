@@ -15,6 +15,10 @@ const stages:Record<string,string> = {
   nonstandard:'업무 표현 생성 중', review:'후보 검토 중',
 };
 
+/** 한 행이 지나는 세 단계(조회 → 추천 → 검토) 중 지금 어디인지. 단계 이름이 없으면 아직 시작 전이다. */
+const phases:Record<string,number> = {search:1,dictionary:1,combined:2,retry_output:2,standard:2,nonstandard:2,review:3,verify:3};
+export const phaseOf = (label:string) => phases[Object.keys(stages).find(key=>stages[key]===label) ?? ''] ?? 0;
+
 async function* frames(body:ReadableStream<Uint8Array>) {
   const reader=body.getReader(), decoder=new TextDecoder();
   let buffer='';

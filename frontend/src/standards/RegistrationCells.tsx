@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { Check, Quote, X } from 'lucide-react';
+import { Check, Quote } from 'lucide-react';
+import CellEditor, { measure } from './CellEditor';
+import type { CellBox } from './CellEditor';
 import { originLabels } from './designs';
 import type { SourceTarget } from './governance';
 import type { Candidate, RegistrationField, WorkRow } from './register';
@@ -16,19 +18,19 @@ type Controls = {
   save:(field:RegistrationField,value:string)=>Promise<void>;
 };
 
-function Cell({row,blocked,editing,save,field,value,style,source,hint,children}:Controls & {
-  field:RegistrationField;value:string;style:string;source?:string;hint?:string;
+function Cell({row,blocked,editing,save,field,value,style,hint,children}:Controls & {
+  field:RegistrationField;value:string;style:string;hint?:string;
   children:(begin:(initial:string)=>void)=>ReactNode;
 }) {
   const td=useRef<HTMLTableCellElement>(null);
-  const [input,setInput]=useState<{initial:string;value:string}>();
+  const [input,setInput]=useState<{initial:string;value:string;box?:CellBox}>();
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState('');
   const label=row.line+'행 '+labels[field];
   const multiline=field==='definition';
   function begin(initial:string) {
     if(blocked || input)return;
-    setError('');editing(true);setInput({initial,value:initial});
+    setError('');editing(true);setInput({initial,value:initial,box:measure(td.current)});
   }
   function close(direction=0) {
     const node=td.current!;
@@ -63,28 +65,19 @@ function Cell({row,blocked,editing,save,field,value,style,source,hint,children}:
     const next=index<2 ? tr.cells[cell.cellIndex+step] : cell.closest('table')?.rows[tr.rowIndex+step]?.cells[cell.cellIndex];
     if(next?.tabIndex===0){e.preventDefault();next.focus();}
   }
-  return <td ref={td} aria-label={label} data-origin={source} tabIndex={blocked && !input?undefined:0}
+  return <td ref={td} aria-label={label} style={input?.box} tabIndex={blocked && !input?undefined:0}
     className={style+' term-editable'+(input?' is-editing':'')} onKeyDown={keyboard}
     onDoubleClick={e=>{if(!(e.target as Element).closest('button'))begin(value);}}>
-    {input ? <div className="term-inline">
-      <textarea aria-label={label+' 편집'} rows={multiline?3:1} autoFocus readOnly={saving}
-        maxLength={limits[field]} value={input.value} onFocus={e=>e.target.select()}
-        onChange={e=>setInput({...input,value:multiline?e.target.value:e.target.value.replace(/[\r\n]+/g,' ')})}
-        onKeyDown={e=>{
-          e.stopPropagation();
-          if(e.nativeEvent.isComposing || saving)return;
-          if(e.key==='Escape'){e.preventDefault();close();}
-          if(e.key==='Tab' || (e.key==='Enter' && !(multiline && e.shiftKey))) {
-            e.preventDefault();void commit(e.key==='Tab'?(e.shiftKey?-1:1):0);
-          }
-        }}/>
-      {hint && <small>{hint}</small>}
-      {error && <small role="alert">{error}</small>}
-      <div>
-        <button className="plain-icon" disabled={saving} aria-label="셀 편집 취소" data-tip="취소 · Esc" onClick={()=>close()}><X size={15}/></button>
-        <button className="plain-icon" disabled={saving} aria-label="셀 저장" data-tip="저장 · Enter" onClick={()=>commit()}><Check size={16}/></button>
-      </div>
-    </div> : children(begin)}
+    {input ? <CellEditor label={label+' 편집'} multiline={multiline} maxLength={limits[field]} busy={saving} hint={hint} error={error}
+      value={input.value} change={next=>setInput({...input,value:next})} save={()=>commit()} cancel={()=>close()}
+      onKeyDown={e=>{
+        e.stopPropagation();
+        if(e.nativeEvent.isComposing || saving)return;
+        if(e.key==='Escape'){e.preventDefault();close();}
+        if(e.key==='Tab' || (e.key==='Enter' && !(multiline && e.shiftKey))) {
+          e.preventDefault();void commit(e.key==='Tab'?(e.shiftKey?-1:1):0);
+        }
+      }}/> : children(begin)}
   </td>;
 }
 
@@ -96,19 +89,22 @@ function Candidates({items,chosen,disabled,edit,pick,read}:{
   useEffect(()=>()=>window.clearTimeout(timer.current),[disabled,items]);
   return <div className="term-choices">{items.map(item=>{
     const on=chosen===item;
-    return <div key={item.origin+item.name} className={'term-choice'+(on?' is-on':'')+(item.origin==='nonstandard'?' is-inferred':'')}>
-      <button type="button" aria-pressed={on} disabled={disabled} data-tip={[item.definition,item.reason,'클릭하여 적용 · 두 번 클릭하여 편집'].filter(Boolean).join('\n')}
-        onClick={e=>{
-          window.clearTimeout(timer.current);
-          if(!e.detail)pick(item);
-          else if(e.detail===1)timer.current=window.setTimeout(()=>pick(item),350);
-        }}
-        onDoubleClick={()=>{window.clearTimeout(timer.current);edit(item.name);}}
-        onKeyDown={e=>{if(e.key==='Enter'||e.key==='F2'){e.preventDefault();edit(item.name);}}}>{item.name}</button>
+    const from=item.origin==='dictionary'?(item.basis==='단어 조합'?'words':'term'):item.origin==='standard'?'cited':'ai';
+    return <div key={item.origin+item.name} className={'term-choice'+(on?' is-on':'')+(item.origin==='nonstandard'?' is-inferred':'')} data-origin={from}>
+      <span className="term-chip">
+        <button type="button" aria-pressed={on} disabled={disabled} data-tip={[item.definition,item.reason,'클릭하여 적용 · 두 번 클릭하여 편집'].filter(Boolean).join('\n')}
+          onClick={e=>{
+            window.clearTimeout(timer.current);
+            if(!e.detail)pick(item);
+            else if(e.detail===1)timer.current=window.setTimeout(()=>pick(item),350);
+          }}
+          onDoubleClick={()=>{window.clearTimeout(timer.current);edit(item.name);}}
+          onKeyDown={e=>{if(e.key==='Enter'||e.key==='F2'){e.preventDefault();edit(item.name);}}}>{on && <Check size={13} aria-hidden="true"/>}{item.name}</button>
+        {item.target && <button type="button" className="term-quote" aria-label={item.name+' 인용 원문'} data-tip={item.citation}
+          onClick={()=>read(item.target!)}><Quote size={12}/></button>}
+      </span>
       {item.origin==='dictionary' && <small className="term-dictionary">{item.basis}</small>}
-      {item.target && <button type="button" className="button-quiet" aria-label={item.name+' 인용 원문'} data-tip={item.citation}
-        onClick={()=>read(item.target!)}><Quote size={13}/></button>}
-      {!!item.unknown.length && <small className="std-code is-warn" data-tip="단어 사전에 없는 말이라 약어를 계산하지 못했습니다">미등록 {item.unknown.join(', ')}</small>}
+      {!!item.unknown.length && <small className="term-unknown" data-tip="단어 사전에 없는 말이라 약어를 계산하지 못했습니다">미등록 {item.unknown.join(', ')}</small>}
     </div>;
   })}</div>;
 }
@@ -128,9 +124,9 @@ export function RegistrationCells({chosen,stale,pick,read,...controls}:Controls 
           <span className="std-blank">{!row.proposal?'추천 전':row.proposal.errors[kind] || (kind==='standard'?'인용·사전 일치 없음':'후보 없음')}</span>}
       </Cell>;
     })}
-    <Cell {...controls} field="name" style="term-final" value={row.name} source={row.origins?.name}
+    <Cell {...controls} field="name" style="term-final" value={row.name}
       hint="입력한 이름을 기준으로 영문명과 약어를 계산합니다.">
-      {()=>row.name ? <><b>{row.name}</b><small className="term-provenance">{row.basis || '저장값'}</small></> :
+      {()=>row.name ? <><b>{row.name}</b><small className="term-provenance" data-origin={row.origins?.name}>{row.basis || '저장값'}</small></> :
         <span className="std-blank">{blocked?'—':'선택 또는 직접 입력'}</span>}
     </Cell>
     {details.map(field=>{
@@ -138,12 +134,12 @@ export function RegistrationCells({chosen,stale,pick,read,...controls}:Controls 
       const source=row.origins?.[field];
       const inferred=source==='ai' && (field!=='definition' || row.basis==='AI 비표준 추천');
       const label=source && (inferred?'AI 추정':originLabels[source]);
-      return <Cell key={field} {...controls} field={field} value={value} source={value?source:undefined}
+      return <Cell key={field} {...controls} field={field} value={value}
         style={'term-detail '+(field==='definition'?'std-desc':'term-'+field)}>
         {()=> <>
           {!value ? field==='abbr' && row.name ? <span className="std-code is-warn">약어 확인 필요</span> : '—' :
             field==='definition'?<Description text={value}/>:field==='abbr'?<code>{value}</code>:value}
-          {value && label && <small className="term-provenance">{label}</small>}
+          {value && label && <small className="term-provenance" data-origin={source}>{label}</small>}
         </>}
       </Cell>;
     })}

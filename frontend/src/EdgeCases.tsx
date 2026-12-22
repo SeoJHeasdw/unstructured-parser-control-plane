@@ -33,14 +33,14 @@ function Filters({ catalog, group, kind, query, setGroup, setKind, setQuery, mat
         <label className={'ec-select' + (kind ? ' is-set' : '')}><ListFilter size={16} aria-hidden="true"/>
           <span>{KIND_ORDER.find(value => value === kind) ? KINDS[kind as keyof typeof KINDS].label : '처리 방식'}</span>
           <ChevronDown size={14} aria-hidden="true"/>
-          <select aria-label="처리 방식" value={kind} onChange={event => setKind(event.target.value)}>
+          <select className="ui-select" aria-label="처리 방식" value={kind} onChange={event => setKind(event.target.value)}>
             <option value="">모든 방식 ({inGroup.length})</option>
             {KIND_ORDER.map(value => <option key={value} value={value}>{KINDS[value].label} ({inGroup.filter(item => item.kind === value).length})</option>)}
           </select>
         </label>
       </div>
     }/>
-    <select className="ec-format-select" aria-label="문서 형식" value={group} onChange={event => setGroup(event.target.value)}>
+    <select className="ui-select ec-format-select" aria-label="문서 형식" value={group} onChange={event => setGroup(event.target.value)}>
       <option value="">전체 형식 ({inKind.length})</option>
       {catalog.groups.map(name => {
         const total = inKind.filter(item => item.group === name).length;

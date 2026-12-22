@@ -83,7 +83,7 @@ export function ChunkPlan({value, config, onChange, selected, model, onSuggest, 
     <div className="cw-params">
       <div className="cw-method-title">
         <h3>{methodName(value)}</h3>
-        <select value="" disabled={disabled} aria-label="비교 전략 불러오기" onChange={e=>{
+        <select className="ui-select" value="" disabled={disabled} aria-label="비교 전략 불러오기" onChange={e=>{
           const preset=presets.find(p=>p.id===e.target.value);
           if (preset) choose(preset);
         }}>

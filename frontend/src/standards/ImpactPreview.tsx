@@ -17,7 +17,7 @@ export default function ImpactPreview({impact, selected, change, explore}: {
     {domains.map(({before,after}) => <div key={before.line}>{before.name} {before.domain} → {after.name} {after.domain}</div>)}
     {Object.entries(choices).map(([group,options]) => <div key={group}>
       {options.length ? <label>{group} 대체 규격 일괄 지정
-        <select value="" onChange={e => {
+        <select className="ui-select" value="" onChange={e => {
           const next = {...selected};
           terms.forEach(t => {if (t.group === group) next[t.before.line] = e.target.value;});
           change(next);
@@ -32,7 +32,7 @@ export default function ImpactPreview({impact, selected, change, explore}: {
         {(['abbr','english','words','domain'] as const).map(key => before[key] !== after[key] && (key !== 'domain' || !group) &&
           <span key={key}>{before[key] || '미지정'} → {after[key] || '비우기'}</span>)}
         {group && <label><span>{group} 대체 규격</span>
-          <select required value={selected[before.line] || ''} onChange={e => change({...selected,[before.line]:e.target.value})}>
+          <select className="ui-select" required value={selected[before.line] || ''} onChange={e => change({...selected,[before.line]:e.target.value})}>
             <option value="">규격 선택</option>{choices[group].map(v => <option key={v}>{v}</option>)}
           </select></label>}
       </div>)}

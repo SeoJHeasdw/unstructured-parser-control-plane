@@ -5,6 +5,8 @@
 .office-status.is-error { color: var(--bad); }
 /* DOCX: docx-preview가 쪽(section.docx)을 만든다. 바탕만 콘솔 색에 맞춘다. */
 .docx-source { padding: 8px 0; }
+/* 문서에 글꼴이 없으면 콘솔 글꼴이 아니라 Office 한글 기본 글꼴로 그린다. */
+.docx-host, .compare-sheet-preview { font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
 .docx-host .docx-wrapper { background: transparent; padding: 8px; }
 .docx-host .docx-wrapper > section.docx { box-shadow: 0 1px 3px rgba(22, 30, 48, .18); margin-bottom: 12px; }
 /* PPTX */
@@ -13,7 +15,7 @@
 .pptx-slide { margin: 0; content-visibility: auto; contain-intrinsic-size: auto 360px; }
 .pptx-slide figcaption { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: var(--ink-2); font-size: var(--fs-sm); }
 .pptx-slide figcaption small { color: var(--ink-4); font-size: var(--fs-xs); }
-.pptx-flag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 4px; background: var(--warn-soft); color: var(--warn); font-size: var(--fs-xs); font-weight: 650; }
+.pptx-flag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 4px; background: var(--warn-soft); color: var(--warn); font-size: var(--fs-xs); font-weight: 600; }
 .pptx-slide.is-hidden .pptx-stage { opacity: .72; }
 .pptx-stage { position: relative; width: 100%; overflow: hidden; container-type: inline-size; box-shadow: 0 1px 3px rgba(22, 30, 48, .18); color: #000; font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; line-height: 1.2; }
 .pptx-shape { position: absolute; box-sizing: border-box; transform-origin: center; }
@@ -41,7 +43,7 @@
 .pptx-slide.is-target figcaption strong { color: var(--evidence-ink); }
 /* 원문 대조 칸에서는 PDF 보기와 같은 높이로 두고 안에서 스크롤한다(근거 버튼으로 슬라이드에 옮겨 갈 수 있게). */
 .office-source:not(.is-expanded) { height: clamp(420px, 68dvh, 850px); }
-.pptx-count .pptx-cut { color: var(--warn); font-weight: 650; }
+.pptx-count .pptx-cut { color: var(--warn); font-weight: 600; }
 /* 변경 추적: Word 기본 표시처럼 삽입은 밑줄, 삭제는 취소선 */
 .docx-changes { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 0 0 8px; padding: 6px 10px;
   border-radius: 5px; background: var(--warn-soft); color: var(--ink-2); font-size: 12px; }

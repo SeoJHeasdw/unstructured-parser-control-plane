@@ -75,7 +75,7 @@ export default function ChunkBrowser({ source, detail, textField, onTextField, p
   return <div className="vdb-browser">
     <div className="vdb-toolbar" role="group" aria-label="청크 목록 도구">
       <label className="vdb-select"><span>파티션</span>
-        <select value={partition ?? ''} onChange={event => onPartition(event.target.value || null)} aria-label="파티션 선택">
+        <select className="ui-select" value={partition ?? ''} onChange={event => onPartition(event.target.value || null)} aria-label="파티션 선택">
           <option value="">전체 ({fmtCount(detail.row_count)})</option>
           {detail.partitions.map(p => <option key={p.name} value={p.name}>{p.name} ({fmtCount(p.row_count)})</option>)}
         </select>
@@ -103,13 +103,13 @@ export default function ChunkBrowser({ source, detail, textField, onTextField, p
       {examples.length > 0 && <div className="vdb-examples" aria-label="조건식 예시">{examples.map(ex => <button type="button" key={ex} onClick={() => setDraft(ex)}><code>{ex}</code></button>)}</div>}
       <div className="vdb-opt-grid">
         <label className="vdb-select"><span>텍스트 필드</span>
-          <select value={textField ?? ''} onChange={event => onTextField(event.target.value || null)} aria-label="텍스트 필드">
+          <select className="ui-select" value={textField ?? ''} onChange={event => onTextField(event.target.value || null)} aria-label="텍스트 필드">
             <option value="">자동{detail.detected.text ? ` (${detail.detected.text})` : ' (없음)'}</option>
             {textChoices.map(f => <option key={f.name} value={f.name}>{f.name}</option>)}
           </select>
         </label>
         <label className="vdb-select"><span>쪽당</span>
-          <select value={pageSize} onChange={event => setPageSize(Number(event.target.value))} aria-label="한 쪽에 보일 청크 수">{[20, 50, 100].map(n => <option key={n} value={n}>{n}개</option>)}</select>
+          <select className="ui-select" value={pageSize} onChange={event => setPageSize(Number(event.target.value))} aria-label="한 쪽에 보일 청크 수">{[20, 50, 100].map(n => <option key={n} value={n}>{n}개</option>)}</select>
         </label>
         <label className="vdb-check"><input type="checkbox" checked={includeVector} onChange={event => setIncludeVector(event.target.checked)} /> 벡터 요약</label>
       </div>

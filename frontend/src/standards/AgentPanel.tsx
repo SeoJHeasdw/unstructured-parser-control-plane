@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Brain, ChevronDown, Cpu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Brain, ChevronDown, Cpu, PanelLeftClose, PanelLeftOpen, Quote, Sparkles } from 'lucide-react';
 import type { ModelChoice, ModelStatus } from './ai';
+import './agent.css';
+
+/** 인용은 '자료 이름 · 위치 “원문”' 한 줄로 온다. 원문과 출처를 나눠 보인다. */
+export function Citation({text,open}:{text:string;open?:()=>void}) {
+  const cut=text.match(/^([\s\S]*?)\s*“([\s\S]*)”$/);
+  const body=<><Quote size={14} aria-hidden="true"/><span><q>{cut?.[2] ?? text}</q>{cut && <small>{cut[1]}</small>}</span></>;
+  return open ? <button className="agent-citation" onClick={open}>{body}<em>원문 보기</em></button> : <div className="agent-citation">{body}</div>;
+}
 
 export const efforts:Record<string,string> = {auto:'자동',template:'끄기',low:'낮음',medium:'보통',high:'높음'};
 export function ModelPicker({models,choice,change,disabled}:{
@@ -29,6 +37,12 @@ export function ModelPicker({models,choice,change,disabled}:{
       </select>
     </label>
   </div>;
+}
+
+/** 도우미 머리: 이름과 지금 상태. 일반 등록과 대량 추천이 같은 모양을 쓴다. */
+export function AgentHead({state,tone,children}:{state:string;tone:'is-ready'|'is-busy'|'is-off';children?:ReactNode}) {
+  return <header className="agent-head"><span className="agent-mark"><Sparkles size={16} aria-hidden="true"/></span>
+    <div><h2>표준화 도우미</h2><small className={tone}>{state}</small></div>{children}</header>;
 }
 
 export function FoldAgent({folded,toggle}:{folded:boolean;toggle:()=>void}) {

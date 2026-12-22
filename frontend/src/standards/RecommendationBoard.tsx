@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import { AgentPanel, FoldAgent } from './AgentPanel';
-import { RefreshCw } from 'lucide-react';
+import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { toast } from '../ui';
 import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
-import { practice, savedAt } from './api';
-import { master } from './designs';
+import { practice } from './api';
 import DocumentReader from './DocumentReader';
 import type { SourceTarget } from './governance';
 import * as api from './recommendations';
@@ -14,25 +13,10 @@ import { CommandDialog, RecommendationAgent, useProgress } from './Recommendatio
 import type { Command } from './RecommendationAgent';
 import { Conflicts, MetricsDialog, RowReview, SubmitReview } from './RecommendationReview';
 import type { AppliedRow } from './RecommendationReview';
+import './register.css';
 import './recommendation.css';
 
 type Nav = {onNavigate:(route:WorkspaceRoute)=>void};
-export function RecentJobs({onNavigate}:Nav) {
-  const [list,setList]=useState<api.Job[]>([]);
-  const [error,setError]=useState('');
-  useEffect(()=>{
-    let live=true;
-    master().then(m=>api.recent(m.design)).then(rows=>{if(live && Array.isArray(rows))setList(rows);},e=>{if(live)setError(e.message);});
-    return ()=>{live=false;};
-  },[]);
-  if(error)return <p className="std-error">대량 작업 목록 · {error}</p>;
-  return list.length ? <section className="design-recent" aria-label="최근 대량 추천"><strong>최근 대량 추천</strong>
-    {list.map(j=><WorkspaceLink key={j.id} to={{page:'register',bulk:j.id}} onNavigate={onNavigate}>
-      <b>#{j.id} · {api.label(j.status)} {j.author}</b><span>{j.target}행 · {savedAt(j.created)}</span>
-    </WorkspaceLink>)}
-  </section> : null;
-}
-
 const filters:Record<string,string> = {all:'전체',completed:'완료',unsupported:'근거 부족',duplicate:'중복',stale:'판 변경',failed:'실패·확인 필요',applied:'신청 가능'};
 type Selection = Record<number,AppliedRow|null>;
 type Page = Awaited<ReturnType<typeof api.board>>;
@@ -98,20 +82,21 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
     } catch(e) {setProblem((e as Error).message);}
     finally {setBusy(false);}
   }
-  if(!job)return <div className="std-page"><p role="status">{connection || '작업표를 읽는 중…'}</p>
-    <button className="text-button" onClick={refresh}>다시 연결</button></div>;
+  if(!job)return <div className="std-page"><p className={connection?'std-error':'std-loading'} role="status">{connection || '작업표를 읽는 중…'}</p>
+    {connection && <div className="gov-bar"><WorkspaceLink className="button-secondary" to={{page:'register'}} onNavigate={onNavigate}>신청 작업 목록</WorkspaceLink>
+      <button className="button-quiet" onClick={refresh}><RefreshCw size={15}/>다시 연결</button></div>}</div>;
   const status=job.status;
   const issue=connection || failure || problem;
   const trial=practice?'실습 사전에서는 모델을 실행할 수 없습니다.':'';
   return <div className="std-page design-page bulk-board">
-    <div className="gov-bar design-top">
-      <h2>대량 추천 #{job.id}</h2>
-      <strong role="status">{api.label(status)} {job.reason && '· '+api.label(job.reason)}</strong>
-      <span>{job.author && job.author+' · '}원천 적용 {job.applied}행 · 신청 {job.submitted}행</span>
-      <button className="button-quiet" aria-label="진행 새로고침" data-tip="진행 새로고침" onClick={refresh}><RefreshCw size={15}/></button>
+    <header className="work-head">
+      <WorkspaceLink className="work-back" to={{page:'register'}} onNavigate={onNavigate} aria-label="최근 작업" data-tip="최근 작업"><ArrowLeft size={16}/></WorkspaceLink>
+      <div className="work-title"><h2>대량 추천 #{job.id} <span className="work-state" role="status">{api.label(status)}{job.reason && ', '+api.label(job.reason)}</span></h2>
+        <p>{job.author && job.author+', '}{status==='draft' ? '추천 대상 '+job.target+'행, 문서 '+job.documents.length+'개, 예상 '+job.estimate.logical_calls_before_retries+'회 (재시도 제외), '+(job.prompt || '지시 없음') :
+          '원천 적용 '+job.applied+'행, 신청 '+job.submitted+'행'}</p></div>
       <span className="std-spacer"/>
-      <button className="text-button" onClick={()=>setMetrics(true)}>작업 측정값</button>
-      <WorkspaceLink className="text-button" to={{page:'register'}} onNavigate={onNavigate}>최근 작업</WorkspaceLink>
+      <button className="button-quiet" aria-label="진행 새로고침" data-tip="진행 새로고침" onClick={refresh}><RefreshCw size={15}/></button>
+      <button className="button-quiet" onClick={()=>setMetrics(true)}>작업 측정값</button>
       {status==='draft' && <button className="button-primary" disabled={practice} data-tip={trial || undefined}
         onClick={()=>setCommand({title:'추천 시작',path:'start',revision:job.job_revision,description:job.prompt || '기본 지시'})}>추천 시작</button>}
       {['queued','running'].includes(status) && <button className="button-secondary" disabled={busy} onClick={pause}>일시 정지</button>}
@@ -119,10 +104,9 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
         onClick={()=>setCommand({title:'남은 실행 취소',path:'cancel',revision:job.job_revision})}>남은 실행 취소</button>}
       {status==='paused' && <button className="button-primary"
         onClick={()=>setCommand({title:'작업 재개',path:'resume',revision:job.job_revision,description:'대기 중인 단계부터 이어갑니다. 전송 미확인 단계는 별도로 재시도하세요.'})}>작업 재개</button>}
-    </div>
+    </header>
     {trial && <p className="std-note">{trial}</p>}
     {issue && <p className="std-error" role="alert">{issue} <button className="text-button" onClick={()=>{setProblem('');refresh();}}>다시 조회</button></p>}
-    {status==='draft' && <p className="std-note">추천 대상 {job.target}행 · 문서 {job.documents.length}개 · 예상 {job.estimate.logical_calls_before_retries}회 (재시도 제외) · {job.prompt || '지시 없음'}</p>}
     {['paused','partial'].includes(status) && !!job.retryable.length && <details open className="bulk-retry">
       <summary>재시도 가능 {job.retryable.length}건 · 한 단계씩 확인</summary>
       {job.retryable.map((s,i)=>{
@@ -134,7 +118,9 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
         })}>재시도 확인</button></p>;
       })}
     </details>}
-    <section className="panel design-sheet">
+      <AgentPanel folded={folded}>
+        <RecommendationAgent job={job} events={events} lines={lines} filter={filter} command={setCommand} read={setReading} open={setLine}/>
+      <section className="term-sheet bulk-sheet" aria-label="원천 작업표와 충돌">
       <div className="term-toolbar">
         <FoldAgent folded={folded} toggle={()=>setFolded(!folded)}/>
         <button className="button-secondary" aria-pressed={compare} onClick={()=>setCompare(!compare)}>{compare?'작업표 보기':'충돌 검토'}</button>
@@ -144,11 +130,9 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
         <button className="button-primary" disabled={!ready.length} data-tip={!ready.length?'적용한 행을 선택하세요.':undefined}
           onClick={()=>setAsking(ready)}>{ready.length}행 신청 검토</button>
       </div>
-      <AgentPanel folded={folded}>
-        <RecommendationAgent job={job} events={events} lines={lines} filter={filter} command={setCommand} read={setReading} open={setLine}/>
         {compare ? <Conflicts job={job} open={setLine} review={(key,revision)=>setCommand({
           title:'AI 의미 대조',path:'conflicts/'+key+'/review',revision,description:'후보 설명을 한 번 대조합니다. 합치기 여부는 직접 결정합니다.'})}/> :
-          <div className="bulk-sheet">
+          <>
             <div className="bulk-filters">{Object.entries(filters).map(([k,v])=>
               <button key={k} aria-pressed={mode===k} onClick={()=>filter(k)}>{v}</button>)}</div>
             {mode==='unsupported' && <p className="std-note">행을 체크한 뒤 도우미에 검색할 말과 ‘다시 추천’을 적으세요.
@@ -156,12 +140,12 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
             <div className="std-table-wrap bulk-scroll" tabIndex={0} role="region" aria-label="원천 작업표">
               <table className="std-table term-table"><thead><tr>
                 <th>선택</th><th>원천 행 · 컬럼</th><th>진행</th><th>저장 용어</th>
-                <th className="term-col is-standard">추천 용어<small>원문 인용 · 사전 일치</small></th>
+                <th className="term-col is-standard">추천 용어<small>문서 인용, 사전 일치</small></th>
                 <th className="term-col is-nonstandard">업무 표현<small>AI 추정</small></th><th className="term-col term-final">신청 용어<small>원천 적용값</small></th>
               </tr></thead><tbody>{result?.rows.map(r=><tr key={r.line} className={r.line in selected?'is-picked':''}>
                 <td><input type="checkbox" aria-label={r.line+'행 선택'} disabled={!!r.batch && !(r.line in selected)} checked={r.line in selected}
                   onChange={e=>{const next={...selected};if(e.target.checked)next[r.line]=selection(r);else delete next[r.line];setSelected(next);}}/></td>
-                <td><button className="text-button" aria-label={r.line+'행 후보 비교'} onClick={()=>setLine(r.line)}>{r.line} · {r.column}</button>
+                <td><button className="text-button bulk-column" aria-label={r.line+'행 후보 비교'} onClick={()=>setLine(r.line)}>{r.line} · {r.column}</button>
                   <small>{[r.system,r.schema,r.table].filter(Boolean).join('.')}</small></td>
                 <td>{api.label(r.execution_state)}<small>묶음 {r.group_id}</small></td>
                 <td>{r.name || '—'}</td>
@@ -180,9 +164,8 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
               {page+1} / {Math.max(1,Math.ceil((result?.total || 0)/100))}
               <button className="button-secondary" disabled={!result || (page+1)*100>=result.total} onClick={()=>move(page+1)}>다음</button>
             </div>
-          </div>}
-      </AgentPanel>
-    </section>
+          </>}
+      </section></AgentPanel>
     {metrics && <MetricsDialog id={id} close={()=>setMetrics(false)}/>}
     {command && <CommandDialog job={job} command={command} close={()=>setCommand(undefined)} refresh={refresh}/>}
     {line && <RowReview key={line} id={id} line={line} close={()=>setLine(undefined)} read={setReading} again={again}

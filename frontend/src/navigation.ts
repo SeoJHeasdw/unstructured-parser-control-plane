@@ -37,6 +37,8 @@ export type WorkspaceRoute = { page: Page; batch?: number; work?: number; bulk?:
 export const standardPages = ['dictionary', 'rules', 'candidates', 'changes', 'evidence', 'mapping', 'register', 'termcheck', 'naming'] as const;
 export const standardMenu = ['dictionary','evidence','mapping','candidates'] as const;
 export const standardGroups = { dictionary: '데이터 표준 · 공통', evidence: '', mapping: '모델링', candidates: '거버넌스' };
+/** 탭으로 묶인 데이터 표준 화면의 제목. 첫 탭과 같은 이름을 두 번 쓰지 않는다. */
+export const standardTitle = (page: Page) => standardHome(page) === 'mapping' ? standardGroups.mapping : destinations[standardHome(page)].label;
 export function standardHome(page: Page) {
   if (page === 'changes') return 'candidates';
   if (page === 'termcheck' || page === 'rules') return 'dictionary';

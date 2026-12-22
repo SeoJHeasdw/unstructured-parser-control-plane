@@ -150,7 +150,7 @@ export default function EntryEditor({ kind, edit, close, done }: {
           return <label key={key} className={key === 'description' ? 'wide' : ''}>
             <span>{label}{required && <em className="gov-required"> *</em>}{locked && <small className="gov-read">읽기 전용</small>}</span>
             {key === 'description' ? <textarea rows={3} placeholder="무엇을 뜻하는지, 어떤 기준으로 구분하는지 입력하세요." value={values[key]} onChange={e => update(e.target.value)}/>
-            : key === 'classifier' ? <select value={values[key]} onChange={e => update(e.target.value)}>
+            : key === 'classifier' ? <select className="ui-select" value={values[key]} onChange={e => update(e.target.value)}>
               <option value="">미지정</option><option value="Y">Y · 용어 끝에서 규격을 정함</option><option value="N">N · 일반 단어</option></select>
             : <input value={values[key]} required={required} readOnly={locked} onChange={e => update(e.target.value)}
               placeholder={hints[key]}/>}
@@ -174,7 +174,7 @@ export default function EntryEditor({ kind, edit, close, done }: {
         </div>)}
       </section>}
       {!remove && <div className="wide">
-        <div className="gov-bar">{catalog.domains.length > 0 && <select aria-label="정의 근거 영역" value={area} onChange={e => {setScope(e.target.value);setDraft(undefined);}}>
+        <div className="gov-bar">{catalog.domains.length > 0 && <select className="ui-select" aria-label="정의 근거 영역" value={area} onChange={e => {setScope(e.target.value);setDraft(undefined);}}>
           {catalog.domains.length > 1 && <option value="">업무 영역 선택</option>}
           {catalog.domains.map(d => <option key={d}>{d}</option>)}</select>}
           <button className="button-secondary std-ai-action" disabled={!area || !values.name.trim() || !catalog.connected} onClick={suggest}>

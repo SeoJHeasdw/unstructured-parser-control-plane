@@ -34,7 +34,7 @@ export function AskDocuments({domain, connected, changed}: {domain: string; conn
     catch (e) {setError((e as Error).message);}
     finally {setBusy(false);}
   }
-  return <section className="gov-ai">
+  return <section className="gov-ai is-ask">
     <form className="gov-bar" onSubmit={e => {e.preventDefault();submit();}}>
       <strong><Sparkles size={16}/>업무 자료에 질문</strong>
       <input className="gov-hint" aria-label="업무 자료에 질문" placeholder="컬럼명이나 용어를 넣어 질문하세요" value={query} disabled={!domain || busy}

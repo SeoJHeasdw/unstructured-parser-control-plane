@@ -108,7 +108,7 @@ function Register({ initial, places, close, done }: {initial: FolderRef; places:
           const suffix = /\.(txt|md)$/i.exec(e.target.value)?.[0];
           if (suffix) setExtension(suffix.toLowerCase());
         }}/></label>
-        <label>저장 형식<select value={extension} onChange={e => {setExtension(e.target.value);setTitle(title.replace(/\.(txt|md)$/i,''));}}>
+        <label>저장 형식<select className="ui-select" value={extension} onChange={e => {setExtension(e.target.value);setTitle(title.replace(/\.(txt|md)$/i,''));}}>
           <option value=".txt">일반 메모 (.txt)</option><option value=".md">Markdown (.md)</option></select></label>
         <label className="wide"><span>인터뷰 내용</span><textarea required rows={8} placeholder={extension === '.md' ? '# 인터뷰 주제\n\n## 확인한 내용\n- 업무 규칙과 관련 컬럼' : '업무 메모를 입력하세요. 시스템.테이블.컬럼을 함께 적으면 사전에서 찾을 수 있습니다.'} maxLength={200000} value={text} onChange={e => setText(e.target.value)}/></label>
       </>}

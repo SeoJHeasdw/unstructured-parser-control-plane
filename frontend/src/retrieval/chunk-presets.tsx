@@ -50,7 +50,7 @@ export function PresetModal({ presets, selected, initial, returnToDetail, chats,
     footer={<>
       <span className="ui-foot-note">비교에 {selected.length}개 포함 · 최대 {MAX_SELECTED}개</span>
       <label className="cb-parallel" data-tip={parallel.info || '여러 전략을 동시에 계산합니다. 문서가 클 때 빨라집니다.'}>전략 동시 실행
-        <select value={parallel.value} disabled={parallel.max <= 1} onChange={event => parallel.onChange(Number(event.target.value))}>
+        <select className="ui-select" value={parallel.value} disabled={parallel.max <= 1} onChange={event => parallel.onChange(Number(event.target.value))}>
           {Array.from({ length: Math.max(1, parallel.max) }, (_, i) => <option key={i} value={i + 1}>{i === 0 ? '1개 · 순차' : `최대 ${i + 1}개`}</option>)}
         </select></label>
       <button type="button" className="button-quiet cb-btn" onClick={onReset}><RotateCcw size={14} /> 기본값으로</button>
@@ -179,7 +179,7 @@ export function PresetForm({ preset: p, connections, chats=[], onUpdate, onDelet
     </Row>}
     {usesChat(p.kind) && <>
       {(!controlsOnly || chats.length>0) && <Row label="생성 모델" hint="문맥 경계를 판단할 모델">
-        {chats.length ? <select className="cb-input" aria-label="문맥 분할 생성 모델" value={params.chat || 'primary'}
+        {chats.length ? <select className="ui-select cb-input" aria-label="문맥 분할 생성 모델" value={params.chat || 'primary'}
           onChange={event=>set({chat:event.target.value})}>
           {!chats.some(c=>c.key===(params.chat || 'primary')) && <option value={params.chat || 'primary'} disabled>연결을 선택하세요</option>}
           {chats.map(c=><option key={c.key} value={c.key}>{c.model} · {c.label}</option>)}
@@ -192,7 +192,7 @@ export function PresetForm({ preset: p, connections, chats=[], onUpdate, onDelet
     </>}
     {usesEmbedding(p.kind) && <>
       {(!controlsOnly || models.length>0) && <Row label="임베딩 모델" hint="문장의 뜻을 비교할 모델">
-        {models.length ? <select className="cb-input" aria-label="임베딩 모델" value={modelValue} onChange={event => {
+        {models.length ? <select className="ui-select cb-input" aria-label="임베딩 모델" value={modelValue} onChange={event => {
           const [connection, ...rest] = event.target.value.split('|');
           set(event.target.value ? { connection, model: rest.join('|') } : { connection: 'embed', model: '' });
         }}>

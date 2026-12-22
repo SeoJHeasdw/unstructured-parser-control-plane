@@ -1,23 +1,22 @@
-.bulk-board { font-variant-numeric:tabular-nums; }
-.bulk-board .design-sheet { padding:14px; }
+.bulk-board { --work-height:max(460px,calc(100dvh - 226px)); font-variant-numeric:tabular-nums; }
 .bulk-sheet,.bulk-conflicts,.bulk-agent { min-width:0; }
-.bulk-sheet { display:flex; flex-direction:column; }
-.bulk-board .bulk-scroll { flex:1; min-height:240px; max-height:clamp(300px,calc(100dvh - 392px),790px); overflow:auto; }
+.bulk-board .bulk-scroll { flex:1; min-height:0; overflow:auto; border:0; border-top:1px solid var(--rule); border-radius:0; }
 .bulk-board .term-table :is(td,th) { padding:8px; vertical-align:middle; }
 .bulk-board .term-table td { min-width:88px; overflow-wrap:anywhere; }
 .bulk-board .term-table :is(th,td):first-child { min-width:46px; text-align:center; }
 .bulk-board .term-table :is(th,td):nth-child(2) { min-width:166px; }
 .bulk-board .term-table :is(th,td).term-col { min-width:135px; }
 .bulk-board .term-table .text-button,.bulk-review .text-button,.bulk-history .text-button { white-space:normal; text-align:left; overflow-wrap:anywhere; }
-.bulk-board .term-table .is-nonstandard button { color:var(--warn); }
+.bulk-board .term-table .is-nonstandard button { color:var(--comparison-ink); }
 .bulk-board .is-picked td:first-child { box-shadow:inset 3px 0 var(--accent); background:var(--accent-soft); }
-.bulk-board input[type=checkbox],.bulk-review input[type=checkbox],.bulk-checks input { width:16px; height:16px; min-height:0; accent-color:var(--accent); }
 .bulk-filters,.bulk-checks label,.bulk-review .gov-form .std-check { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
-.bulk-filters { padding-bottom:10px; }
-.bulk-filters button { border:1px solid var(--rule); background:var(--surface); padding:6px 10px; border-radius:var(--r-1); font:inherit; color:var(--ink-2); }
-.bulk-filters button:hover { border-color:var(--accent); }
-.bulk-filters button[aria-pressed=true], .bulk-candidate button[aria-pressed=true] { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); font-weight:650; }
-.bulk-board .bulk-agent { height:clamp(460px,calc(100dvh - 300px),880px); overflow:auto; }
+/* 원천 컬럼은 링크 색 대신 본문 색으로 두고, 올렸을 때만 눌리는 것임을 알린다 */
+.bulk-board .bulk-column { color:var(--ink-1); font-family:var(--font-mono); font-size:var(--fs-code); }
+.bulk-board .bulk-column:hover { color:var(--accent); }
+.bulk-filters { padding:0 12px 10px; }
+.bulk-filters button { min-height:28px; padding:0 11px; border:1px solid var(--rule-strong); border-radius:var(--r-full); background:var(--surface); color:var(--ink-2); font-size:var(--fs-xs); font-weight:500; }
+.bulk-filters button:hover { border-color:var(--ink-4); }
+.bulk-filters button[aria-pressed=true], .bulk-candidate button[aria-pressed=true] { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); font-weight:600; }
 .bulk-agent .agent-trace[open],.bulk-retry { max-height:180px; flex-shrink:0; overflow:auto; }
 .bulk-board summary,.bulk-review summary { cursor:pointer; }
 .bulk-answer,.bulk-history,.bulk-conflicts details,.bulk-checks { padding:10px 4px; border-top:1px solid var(--rule); line-height:1.65; }
@@ -25,18 +24,15 @@
 .bulk-answer small { display:block; }
 .bulk-answer .button-secondary { margin-top:8px; }
 .bulk-review,.bulk-checks { display:grid; gap:12px; overflow-wrap:anywhere; font-size:var(--fs-sm); line-height:1.6; }
-.bulk-review legend { font-weight:650; margin-bottom:10px; }
+.bulk-review legend { font-weight:600; margin-bottom:10px; }
 .bulk-comparison { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-.bulk-comparison > div { background:#f4f7fe; padding:12px; border-radius:var(--r-2); }
-.bulk-comparison > div+div { background:#fffaf0; }
+.bulk-comparison > div { background:var(--surface-2); padding:12px; border:1px solid var(--rule); border-radius:var(--r-2); }
 .bulk-candidate { padding-top:12px; }
 .bulk-conflicts { max-height:64dvh; overflow:auto; overflow-wrap:anywhere; }
 @media(min-width:760px) {
-  .bulk-board .term-table :is(td,th):nth-child(2) { position:sticky; left:0; background:var(--surface); box-shadow:2px 0 3px #19335b0b; }
+  .bulk-board .term-table :is(td,th):nth-child(2) { position:sticky; left:0; background:var(--surface); box-shadow:var(--shadow-left); }
   .bulk-board .term-table th:nth-child(2) { z-index:1; background:var(--surface-2); }
 }
 @media(max-width:960px) {
-  .bulk-board .bulk-agent { height:auto; max-height:460px; }
-  .bulk-board .design-sheet { padding:8px; }
   .bulk-comparison { grid-template-columns:minmax(0,1fr); }
 }

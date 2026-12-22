@@ -92,7 +92,7 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
     const other = side === 'left' ? right : left;
     return <div className="compare-run-select">
       <label className="compare-sr" htmlFor={`compare-run-${side}`}>{name}</label>
-      <select id={`compare-run-${side}`} value={value} disabled={!runs.length}
+      <select className="ui-select" id={`compare-run-${side}`} value={value} disabled={!runs.length}
         onChange={event => change({ left, right, [side]: event.target.value })}>
 
         {runs.map(run => <option key={run.run_id} value={run.run_id} disabled={run.run_id === other}>{runLabel(run)}</option>)}
@@ -124,7 +124,7 @@ export function DocumentRuns({ doc, active, mode, onMode, focus, heading }: {
     sourceKey={sourceId} onEvidenceSide={side => setSourceRun(side === 'left' ? left : right)}
     sourcePane={runPane(sourceResult?.data, doc)} onLocation={setLocation}
     original={<SourceOriginal doc={doc} runId={sourceId} active={active && (mode === 'source' || runs.length < 2)} location={location} onLocation={setLocation}/>}
-    sourceControl={<label className="reader-select">성공 실행<select value={sourceId} onChange={e => { setSourceRun(e.target.value); setLocation(undefined); }}>
+    sourceControl={<label className="reader-select">성공 실행<select className="ui-select" value={sourceId} onChange={e => { setSourceRun(e.target.value); setLocation(undefined); }}>
       {runs.map(r => <option key={r.run_id} value={r.run_id}>{runLabel(r)}</option>)}</select></label>}
     pairControls={<div className="pair-pickers"><div>이전 실행{picker('left')}</div><div>현재 실행{picker('right')}</div></div>}
     summary={<RunSummary before={runSide(baseline?.data)} after={runSide(candidate?.data)} original={originalSize(doc)}/>}/>;

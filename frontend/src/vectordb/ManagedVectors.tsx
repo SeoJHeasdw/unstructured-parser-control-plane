@@ -30,7 +30,7 @@ export default function ManagedVectors({requested,onNavigate}:Props) {
   return <section className="mv-root" aria-label="임베딩한 문서">
     <header className="mv-head">
       <Database size={17}/><strong>저장한 벡터</strong>
-      {group && <select aria-label="벡터 컬렉션" value={selected} onChange={e=>setSelected(e.target.value)}>
+      {group && <select className="ui-select" aria-label="벡터 컬렉션" value={selected} onChange={e=>setSelected(e.target.value)}>
         {groups!.map(g=><option key={g.id} value={g.id}>{locationLabel(g)} · {g.model} · {fmtInt(g.dims)}차원 · 문서 {fmtInt(g.documents.length)}개</option>)}
       </select>}
       <button className="button-quiet" onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={14}/>목록 새로고침</button>

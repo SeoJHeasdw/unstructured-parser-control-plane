@@ -92,11 +92,11 @@ export function RecommendationDialog({design,scope,catalog,stale,close,saved}:Pr
       {input.documents?.length===0 && <p className="std-note is-warn">업무 자료 없이 사전 일치와 원천 정보 기반 추정만 확인합니다.</p>}
       {!!models.connections?.length && <div className="bulk-model"><strong>실행 모델 · 초안에 고정</strong>
         <ModelPicker models={models} choice={input} change={change}/></div>}
-      <label>작업 작성자 (선택) <input maxLength={40} value={author} onChange={e=>setAuthor(e.target.value)}/></label>
+      <div className="gov-form"><label>작업 작성자 (선택)<input maxLength={40} value={author} onChange={e=>setAuthor(e.target.value)}/></label></div>
       <ContextFields catalog={catalog} links={links} picked={input.documents ?? []} setPicked={documents=>change({documents})}
         setError={setError}/>
-      <label className="wide">대량 작업에 고정할 지시 (선택)
-        <textarea rows={2} maxLength={2000} value={input.prompt} onChange={e=>change({prompt:e.target.value})}/></label>
+      <div className="gov-form"><label className="wide">대량 작업에 고정할 지시 (선택)
+        <textarea rows={2} maxLength={2000} value={input.prompt} onChange={e=>change({prompt:e.target.value})}/></label></div>
     </fieldset>
   </Modal>;
 }

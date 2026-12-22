@@ -47,7 +47,6 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const [loading,setLoading] = useState(false), [busy,setBusy] = useState(false);
   const [cell,setCell] = useState(false);
   const [error,setError] = useState('');
-  const [legend,setLegend] = useState(false);
   const [detail,setDetail] = useState<Row>();
   const [reading,setReading] = useState<SourceTarget>();
   const [by,setBy] = useState(rememberedName), [note,setNote] = useState(''), [key,setKey] = useState('');
@@ -210,8 +209,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const empty = !!data && !data.design.total;
   return <div className="std-page design-page">
     <div className="gov-bar design-top">
-      <h2>원천 매핑 현황</h2>
-      {data && <span>{data.design.total.toLocaleString()}행 · 시스템 {Object.keys(data.systems).filter(Boolean).length.toLocaleString()}개{data.systems[''] ? ' · 미지정 '+data.systems[''].toLocaleString()+'행' : ''}</span>}
+      {data && <span>원천 {data.design.total.toLocaleString()}행 · 시스템 {Object.keys(data.systems).filter(Boolean).length.toLocaleString()}개{data.systems[''] ? ' · 미지정 '+data.systems[''].toLocaleString()+'행' : ''}</span>}
       <span className="std-spacer"/>
       {id && <button className="text-button" disabled={locked} onClick={()=>setShowJobs(true)}>대량 추천 초안</button>}
       {id && !empty && <><button className="text-button" disabled={locked || !!adding || !!bulk} onClick={()=>{clear();setAdding('remove');}}
@@ -236,7 +234,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     </section>}
     {data && sheet && !empty && <section className="panel design-sheet">
       <div className="design-filters">
-        <select aria-label="원천 시스템 필터" className="design-system" disabled={cell || busy} value={systemValue} onChange={e=>changeSystem(e.target.value)}>
+        <select aria-label="원천 시스템 필터" className="ui-select design-system" disabled={cell || busy} value={systemValue} onChange={e=>changeSystem(e.target.value)}>
           <option value="">전체 시스템 · {Object.values(data.systems).reduce((a,b)=>a+b,0).toLocaleString()}</option>
           {systemRule && !unassigned && <option value="filtered" disabled>시스템 열 필터 적용 중</option>}
           {(!!data.systems[''] || unassigned) && <option value="empty">미지정 · {(data.systems[''] ?? 0).toLocaleString()}</option>}
@@ -246,7 +244,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
           용어가 빈 행만 <b>{(data.empty ?? 0).toLocaleString()}</b></label>
         <label className="search-box"><Search size={16}/><input type="search" aria-label="컬럼 검색" value={filter.q}
           disabled={cell || busy} maxLength={200} placeholder="테이블, 컬럼, 용어, 설명 검색" onChange={e=>change({q:e.target.value})}/></label>
-        <select aria-label="처리 상태" disabled={cell || busy} value={filter.state} onChange={e=>change({state:e.target.value})}>
+        <select className="ui-select" aria-label="처리 상태" disabled={cell || busy} value={filter.state} onChange={e=>change({state:e.target.value})}>
           <option value="">모든 상태</option>
           {Object.entries(api.states).map(([state,label])=><option key={state} value={state}>{label} · {(data.counts[state as Row['state']] ?? 0).toLocaleString()}</option>)}
         </select>
@@ -268,7 +266,10 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
             {revision:bulk.revision,lines:bulk.ids})}>{bulkCount.toLocaleString()}행 미리보기<ArrowRight size={15}/></button>
       </div> : <div className={'design-actions'+(selection.length ? ' is-selecting' : '')}>
         <strong>{loading?'조회 중…':loadFailed?'조회 실패 · 이전 결과':data.matched.toLocaleString()+'행'}</strong>
-        {selection.length>0 && <span className="design-picked">{selection.length}행 선택</span>}
+        {selection.length>0 ? <><span className="design-picked">{selection.length}행 선택</span>
+          <button className="text-button" disabled={locked} onClick={()=>setSelection([])}>선택 해제</button></> :
+          (['missing','pending','rejected','deleted'] as const).map(state=>!!data.counts[state] && <button className="design-quick" key={state} disabled={locked}
+            aria-pressed={filter.state===state} onClick={()=>change({state:filter.state===state?'':state})}>{api.states[state]} <b>{data.counts[state]?.toLocaleString()}</b></button>)}
         <span className="std-spacer"/>
         {deletedView ? <button className="button-secondary" disabled={locked || !selected.length} onClick={()=>{clear();setAsk({kind:'restore',scope:'selected'});}}>
           <Undo2 size={15}/>선택 {selected.length}행 복원</button> : <>
@@ -290,15 +291,8 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
             onClick={handover}>
             {moving.current ? '등록 작업 여는 중…' : (selection.length ? '선택 '+open.length+'행' : '앞 '+Math.min(LIMIT,available)+'행')+' 용어 등록 신청'}<ArrowRight size={15}/></button></>}
       </div>}
-      <div className="design-info">
-        {!cell && !bulk && <button type="button" className="text-button design-legend-toggle" aria-expanded={legend} onClick={()=>setLegend(!legend)}>
-          <span className="mapping-swatches" aria-hidden="true">{(['term','words','domain','manual','ai'] as const).map(key=><i key={key} data-origin={key}/>)}</span>출처 색</button>}
-        {!cell && !bulk && legend && <span className="mapping-legend">{(['term','words','domain','manual','ai'] as const).map(key=>
-          <span className="mapping-value" key={key} data-origin={key}>{api.originLabels[key]}</span>)}</span>}
-        {bulk ? (bulk.all ? '체크를 해제한 행은 제외됩니다. 필터를 바꾸면 전체 선택이 해제됩니다.' :
-          '페이지와 필터를 바꿔도 선택을 유지합니다. 필터 전체 선택은 누적 선택을 대체합니다.') : cell ? 'Enter 저장 · Tab 다음 칸 · Esc 취소' :
-          <HelpTip icon={<Keyboard size={15} aria-hidden="true"/>} text="셀 위에 마우스를 올리면 값의 출처가 보입니다. 두 번 클릭하거나 F2로 편집하고, Excel에서 여러 칸을 복사해 붙여 넣을 수 있습니다.">셀 편집</HelpTip>}
-      </div>
+      {bulk && <div className="design-info">{bulk.all ? '체크를 해제한 행은 제외됩니다. 필터를 바꾸면 전체 선택이 해제됩니다.' :
+        '페이지와 필터를 바꿔도 선택을 유지합니다. 필터 전체 선택은 누적 선택을 대체합니다.'}</div>}
       <FilterSummary rules={rules} labels={mappingLabels} show={(column,value)=>column==='state'?api.states[value as Row['state']] ?? value:value}
         change={next=>filters?.change(next)}/>
       <DesignGrid key={sheet.id} filters={filters} rows={data.rows} selected={checked} selecting={!!bulk}
@@ -306,11 +300,11 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
       {!data.rows.length &&
         <p className="std-none">조건에 맞는 컬럼이 없습니다. <button className="text-button" onClick={()=>change(api.emptyFilter)}>필터 지우기</button></p>}
       <div className="design-footer">
-        {selection.length ? <button className="text-button" disabled={locked} onClick={()=>setSelection([])}>{selection.length}행 선택 해제</button> :
-          <span>페이지당 {api.pageSize}행</span>}
-        {(['missing','pending','rejected','deleted'] as const).map(state=>!!data.counts[state] && <button className="text-button" key={state} disabled={locked}
-          onClick={()=>change({state:filter.state===state?'':state})}>{api.states[state]} {data.counts[state]?.toLocaleString()}</button>)}
+        <span className="mapping-legend" role="group" aria-label="값의 출처">{(['term','words','domain','manual','ai'] as const).map(key=>
+          <span className="mapping-value" key={key} data-origin={key}>{api.originLabels[key]}</span>)}</span>
+        <HelpTip icon={<Keyboard size={15} aria-hidden="true"/>} text="셀 위에 마우스를 올리면 값의 출처가 보입니다. 두 번 클릭하거나 F2로 편집하고, Excel에서 여러 칸을 복사해 붙여 넣을 수 있습니다.">셀 편집</HelpTip>
         <span className="std-spacer"/>
+        <span>페이지당 {api.pageSize}행</span>
         <button className="button-secondary" disabled={locked || !page} onClick={()=>setPage(page-1)}>이전</button>
         <form key={page} onSubmit={e=>{e.preventDefault();const value=Number(new FormData(e.currentTarget).get('page'));if(value>=1 && value<=pages)setPage(value-1);}}>
           <input name="page" aria-label="페이지 이동" type="number" required min={1} max={pages} disabled={locked} defaultValue={page+1}/> / {pages.toLocaleString()}</form>

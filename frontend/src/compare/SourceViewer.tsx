@@ -404,7 +404,7 @@ export function WorksheetSource({ data, onLocation, scope = '', media, spotlight
 
   return <div className={`compare-sheet-preview${excel ? ' is-excel' : ''}`}>
     <div className="compare-sheet-selector">
-      <label className="compare-sheet-select">시트 <select value={data.sheet} onChange={event => onLocation({ page: null, sheet: event.target.value, cell: 'A1' })}>
+      <label className="compare-sheet-select">시트 <select className="ui-select" value={data.sheet} onChange={event => onLocation({ page: null, sheet: event.target.value, cell: 'A1' })}>
         {data.sheets.map(name => <option key={name} value={name}>{name}{data.chart_sheets?.includes(name) ? ' (차트 시트)' : ''}{data.hidden_sheets?.[name] ? (data.hidden_sheets[name] === 'veryHidden' ? ' (매우 숨김 시트)' : ' (숨긴 시트)') : ''}</option>)}
       </select></label>
       <div className="compare-sheet-widths" role="group" aria-label="열 너비">

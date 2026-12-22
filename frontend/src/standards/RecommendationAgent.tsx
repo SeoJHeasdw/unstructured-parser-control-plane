@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Sparkles } from 'lucide-react';
-import { efforts } from './AgentPanel';
+import { ArrowUp, MessageCircleQuestion } from 'lucide-react';
+import { AgentHead, efforts } from './AgentPanel';
 import { Modal } from '../ui';
 import { practice, RequestError, standardsUrl } from './api';
 import type { SourceTarget } from './governance';
@@ -117,6 +117,7 @@ export function RecommendationAgent({job,events,lines,filter,command,read,open}:
   const [history,setHistory]=useState<Ask[]>([]);
   const [busy,setBusy]=useState(false);
   const feed=useRef<HTMLDivElement>(null);
+  const input=useRef<HTMLTextAreaElement>(null);
   useEffect(()=>{if(feed.current)feed.current.scrollTop=feed.current.scrollHeight;},[history]);
   async function ask() {
     const question=text.trim();
@@ -134,12 +135,12 @@ export function RecommendationAgent({job,events,lines,filter,command,read,open}:
   const done=job.counts.completed || 0;
   const last=events.at(-1);
   return <aside className="term-agent bulk-agent" aria-label="대량 표준화 도우미">
-    <header><Sparkles size={17}/>표준화 도우미<span className="std-spacer"/><small>{job.groups}묶음</small></header>
-    <div className="agent-progress">
-      <b>{done} / {job.target}행 완료 · 진행 {job.counts.running || 0} · 대기 {job.counts.queued || 0}</b>
+    <AgentHead state={api.label(job.status)+' · '+job.groups+'묶음'} tone={['queued','running','pausing'].includes(job.status)?'is-busy':'is-ready'}/>
+    <div className="agent-run">
+      <div className="agent-run-head"><b>{done} / {job.target}행 완료</b><span>진행 {job.counts.running || 0} · 대기 {job.counts.queued || 0}</span></div>
       <progress aria-label="추천 완료" max={job.target} value={done}/>
-      {last?.group_id && <span>묶음 {last.group_id} · {last.line?last.line+'행 · ':''}{api.label(last.stage)} {api.label(last.kind)}</span>}
-      <span>{job.usage.attempts.toLocaleString()}회 전송 · 응답 대기 {job.usage.reserved}회 · {Math.floor(job.usage.seconds)}초</span>
+      {last?.group_id && <small>묶음 {last.group_id} · {last.line?last.line+'행 · ':''}{api.label(last.stage)} {api.label(last.kind)}</small>}
+      <small>{job.usage.attempts.toLocaleString()}회 전송 · 응답 대기 {job.usage.reserved}회 · {Math.floor(job.usage.seconds)}초</small>
       {limits.map(k=>job.remaining[k]!==undefined && <small key={k}>남은 {budgetLabels[k]} {Math.floor(job.remaining[k]!).toLocaleString()}</small>)}
     </div>
     <details className="agent-trace"><summary>묶음별 진행 · 사용량과 지시</summary>
@@ -152,10 +153,13 @@ export function RecommendationAgent({job,events,lines,filter,command,read,open}:
       {events.map(e=><p key={e.seq}>#{e.seq} {e.group_id && '묶음 '+e.group_id} {e.line ? e.line+'행':''} {api.label(e.stage)} {api.label(e.kind)} {api.label(e.reason)}</p>)}
     </details>
     <div className="agent-feed" ref={feed} aria-label="현재 탭 대화">
-      {!history.length && <p>원천 행 번호로 질문하거나, 체크한 행에 추가 지시를 적으세요. 재추천 전에 대상과 예상 전송 횟수를 확인할 수 있습니다.</p>}
+      {!history.length && <div className="agent-welcome"><h3>행을 고르거나 번호로 물어보세요</h3>
+        <p>저장된 후보에서 추천 이유를 찾고, 체크한 행에는 추가 지시로 다시 추천합니다. 실행 전에 대상과 예상 전송 횟수를 보여 줍니다.</p>
+        <div className="agent-asks"><b>물어볼 수 있는 것</b>{['중복만 보여 줘',lines.length?lines.length+'행 다시 추천해 줘':''].filter(Boolean).map(item=>
+          <button key={item} onClick={()=>{setText(item);input.current?.focus();}}><MessageCircleQuestion size={15} aria-hidden="true"/>{item}</button>)}</div></div>}
       {history.map(({question,answer},i)=><div key={i}>
         <p className="from-user">{question}</p>
-        <p>{answer.message}</p>
+        <p className="agent-note">{answer.message}</p>
         {answer.action==='answer' && answer.rows.map(row=><div key={row.line} className="bulk-answer">
           <button className="text-button" onClick={()=>open(row.line)}>{row.line}행 · {row.path}</button>
           {[...row.standard,...(row.dictionary ?? []),...row.nonstandard].map((c,n)=><div key={n}>
@@ -176,13 +180,13 @@ export function RecommendationAgent({job,events,lines,filter,command,read,open}:
         </div>}
       </div>)}
     </div>
-    <small>대화는 이 화면을 떠나면 사라집니다. 실행한 지시는 공유됩니다.</small>
+    <p className="agent-foot">대화는 이 화면을 떠나면 사라집니다. 실행한 지시는 공유됩니다.</p>
     <div className="agent-compose">
-      <textarea aria-label="작업 질문 또는 추가 지시" placeholder={'중복만 보여 줘\n'+(lines.length?lines.length+'행 선택 · 다시 추천':'행 번호를 적고 추천 이유 묻기')}
+      <textarea ref={input} rows={1} aria-label="작업 질문 또는 추가 지시" placeholder={lines.length?'고른 '+lines.length+'행에 적용할 지시를 적으세요':'행 번호를 적고 추천 이유를 물어보세요'}
         value={text} maxLength={2000} onChange={e=>setText(e.target.value)}
         onKeyDown={e=>{if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();void ask();}}}/>
       <div className="agent-tools"><small>{lines.length?lines.length+'행 선택':'저장된 후보에서 조회'}</small>
-        <button className="button-primary" aria-label="질문 보내기" data-tip="질문 보내기 · Shift + Enter로 줄바꿈" disabled={!text.trim() || busy} onClick={ask}><ArrowUp size={18}/></button>
+        <span className="std-spacer"/><button className="agent-send" aria-label="질문 보내기" data-tip="질문 보내기" data-tip-key="Enter" disabled={!text.trim() || busy} onClick={ask}><ArrowUp size={17}/></button>
       </div>
     </div>
   </aside>;

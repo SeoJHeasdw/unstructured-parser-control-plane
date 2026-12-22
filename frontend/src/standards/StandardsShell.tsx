@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { BookA, ChevronRight } from 'lucide-react';
 import { PageHeader, ToastLayer, TooltipLayer } from '../ui';
-import { destinations, useWorkspaceRoute, workspaceHref, sectionOf, standardGroups, standardMenu, standardHome, standardPages as VIEWS } from '../navigation';
+import { destinations, useWorkspaceRoute, workspaceHref, sectionOf, standardGroups, standardMenu, standardHome, standardTitle, standardPages as VIEWS } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
 import { practice } from './api';
 import StandardsNaming from './StandardsNaming';
@@ -65,7 +65,7 @@ export default function StandardsShell() {
         <AiStatus/>
       </div></header>
       <div id="workspace-content" className="shell-content" tabIndex={-1}>
-        <PageHeader title={destinations[section ? home : view].label} description={destinations[view].description}
+        <PageHeader title={section ? standardTitle(view) : destinations[view].label} description={route.work || route.bulk ? undefined : destinations[view].description}
           navigation={section && <nav className="section-nav" aria-label="데이터 표준 화면">{VIEWS.filter(page => section.includes(page)).map(page =>
             <a key={page} href={workspaceHref({ page })} onClick={event => link(event, page)} aria-current={view === page ? 'page' : undefined}>
               {page === 'candidates' ? '승인 대기' : destinations[page].label}</a>)}</nav>} />

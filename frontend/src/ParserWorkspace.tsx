@@ -186,7 +186,7 @@ export default function ParserWorkspace({ format: requested, onNavigate }: { for
         return <section key={id}><h3><Icon size={17} aria-hidden="true"/>{info?.name ?? (id || '미지원 형식')}</h3><div>{formats.map(ext =>
           <WorkspaceLink key={ext} to={routeFor(ext)} onNavigate={onNavigate} aria-current={ext === format ? 'true' : undefined}>{formatName(ext)}</WorkspaceLink>)}</div></section>;
       })}</div>
-      <select className="pr-picker" aria-label="파일 형식" value={format} onChange={e => onNavigate(routeFor(e.target.value))}>
+      <select className="ui-select pr-picker" aria-label="파일 형식" value={format} onChange={e => onNavigate(routeFor(e.target.value))}>
         {Array.from(groups, ([id, formats]) => <optgroup key={id} label={engines.get(id)?.name ?? (id || '미지원 형식')}>{formats.map(ext => <option value={ext} key={ext}>{formatName(ext)}</option>)}</optgroup>)}
       </select>
     </aside>

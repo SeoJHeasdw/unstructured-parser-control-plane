@@ -3,7 +3,18 @@
 }
 .gov-ai { background: var(--comparison-surface); border-radius: var(--r-2); padding: 13px 16px; margin-bottom: 16px; }
 .gov-form .gov-ai { margin-bottom: 0; }
-.gov-ai > small, .gov-ai .gov-bar > strong, .gov-ai-answer > strong, .gov-files button.gov-analyze, .gov-index .gov-ai-result {
+/* 업무 자료에 묻는 줄: 화면의 첫 조작이라 바탕색 대신 흰 입력 줄로 둔다 */
+.gov-ai.is-ask { padding: 12px; border: 1px solid var(--rule); border-radius: var(--r-3); background: var(--surface); }
+.is-ask .gov-bar { gap: 8px; margin: 0; flex-wrap: nowrap; }
+.gov-ai.is-ask .gov-bar > strong { padding: 0 6px; white-space: nowrap; color: var(--ink-1); }
+.is-ask .gov-bar > strong svg { color: var(--comparison-ink); }
+.is-ask input.gov-hint { height: var(--control-height); min-width: 0; padding: 0 12px; border: 1px solid var(--rule-strong); border-radius: var(--r-1); background: var(--surface); color: var(--ink-1); font-size: var(--fs-md); }
+.is-ask input.gov-hint:disabled { background: var(--surface-2); }
+.is-ask > small { display: block; margin: 8px 6px 0; }
+.gov-ai.is-ask > small { color: var(--ink-3); font-size: var(--fs-xs); }
+.is-ask .gov-ai-answer { margin-top: 12px; padding: 14px 16px; border-radius: var(--r-2); background: var(--surface-2); }
+@media (max-width: 760px) { .is-ask .gov-bar { flex-wrap: wrap; } }
+.gov-ai > small, .gov-ai .gov-bar > strong, .gov-ai-answer > strong{
   color: var(--comparison-ink); font-size: var(--fs-sm);
 }
 .gov-ai .gov-bar, .gov-analysis .gov-bar { margin-bottom: 5px; }
@@ -18,12 +29,11 @@
   background: var(--surface); border: 1px solid var(--rule); border-left: 3px solid var(--evidence-ink); padding: 10px 12px; }
 .gov-quote small { font-size: var(--fs-sm); color: var(--evidence-ink); }
 .gov-quote:hover { background: var(--evidence-surface); }
-.gov-files button.gov-analyze { white-space: nowrap; }
 .gov-ai-option .gov-bar { margin: 0; }
 .gov-ai-note { white-space: normal; }
 .gov-ai .gov-ai-warning, .gov-ai-note.is-warning, .gov-suggestion.is-inferred { color: var(--warn); }
 .gov-suggestion.is-inferred { background: var(--warn-soft); }
 
-.button-secondary.std-ai-action { display:inline-flex; align-items:center; gap:6px; color:#fff; background:#604297; border-color:#604297; font-weight:650; }
-.button-secondary.std-ai-action:hover:not(:disabled) { color:#fff; background:#4b307f; border-color:#4b307f; }
-.button-secondary.std-ai-action:disabled { opacity:1; background:#f5f1fc; border-color:#d4c9e8; color:#65567d; }
+.button-secondary.std-ai-action { display:inline-flex; align-items:center; gap:6px; color:var(--comparison-ink); background:var(--surface); border-color:var(--comparison-line); font-weight:600; }
+.button-secondary.std-ai-action:hover:not(:disabled) { background:var(--comparison-surface); border-color:var(--comparison-ink); }
+.button-secondary.std-ai-action:disabled { border-color:var(--rule); background:var(--surface-3); color:var(--ink-4); }

@@ -59,10 +59,10 @@ export function QcSampler() {
   return <section className="lw-sheet qc-sample" aria-label="표본 검수">
     <div className="lw-tools">
       <strong><ListChecks size={17}/>표본 검수</strong>
-      <label className="lw-filter"><select aria-label="표본 추출 방식" value={mode} onChange={e => setMode(e.target.value as SampleMode)}>
+      <label className="lw-filter"><select className="ui-select" aria-label="표본 추출 방식" value={mode} onChange={e => setMode(e.target.value as SampleMode)}>
         <option value="priority">{modes.priority}</option><option value="random">{modes.random}</option>
       </select></label>
-      <label className="lw-filter"><select aria-label="표본 크기" value={limit} onChange={e => setLimit(Number(e.target.value))}>
+      <label className="lw-filter"><select className="ui-select" aria-label="표본 크기" value={limit} onChange={e => setLimit(Number(e.target.value))}>
         {[5, 10, 20, 30, 50, 100].map(n => <option key={n} value={n}>{n}건</option>)}
       </select></label>
       <button className="lw-btn" onClick={() => void draw()} disabled={loading}>{loading ? '뽑는 중…' : sample ? '새 표본 뽑기' : '표본 뽑기'}</button>
@@ -91,7 +91,7 @@ export function QcSampler() {
         </a>
         <span>{item.severity && <em className={'is-' + item.severity}>{severity[item.severity]}</em>}{labels[item.kind] ?? item.kind}
           <small> · 같은 유형 {count(item.group_size)}건</small></span>
-        <label className="lw-filter"><select aria-label={'D' + item.seq + ' 표본 기록'} disabled={loading} value={marks[item.id] || outcomes[0]}
+        <label className="lw-filter"><select className="ui-select" aria-label={'D' + item.seq + ' 표본 기록'} disabled={loading} value={marks[item.id] || outcomes[0]}
           onChange={e => setMarks({...marks, [item.id]: e.target.value})}>
           {outcomes.map(label => <option key={label}>{label}</option>)}
         </select></label>

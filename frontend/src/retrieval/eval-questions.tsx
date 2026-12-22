@@ -113,7 +113,7 @@ function QuestionForm({ row, autoFocus, samples, docs, known, onPatch, onRemove 
       <Segmented<KindChoice> label="유형 선택" value={q.kind ?? 'auto'} onChange={v => onPatch({ kind: v === 'auto' ? null : v })}
         options={[{ id: 'auto', label: '자동' }, ...QUESTION_KINDS.map(k => ({ id: k as KindChoice, label: <><i className="ee-sw" style={{ background: QUESTION_KIND_META[k].color }} />{KIND_SHORT[k]}</> }))]} />
     </div>
-    <label className="ee-label">정답 문서<select value={q.doc_id} onChange={e => onPatch({ doc_id: e.target.value })} className={q.doc_id ? '' : 'is-empty'}>
+    <label className="ee-label">정답 문서<select value={q.doc_id} onChange={e => onPatch({ doc_id: e.target.value })} className={'ui-select' + (q.doc_id ? '' : ' is-empty')}>
       <option value="">선택</option>
       {samples.length > 0 && <optgroup label="예시 문서">{samples.map(s => <option key={s.id} value={sampleDocId(s.id)}>{s.name}</option>)}</optgroup>}
       {docs.length > 0 && <optgroup label="실제 문서">{docs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</optgroup>}

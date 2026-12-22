@@ -36,7 +36,7 @@ export function EvalConditions({ setup, docIds, candidates, questions, docs, sam
     footer={<>{error && <span role="alert" className="ee-warn-text">{error}</span>}<button className="ee-btn" disabled={saving} onClick={cancel}>취소</button>
       <button className="ee-btn is-primary" disabled={saving} onClick={() => void apply()}>{saving ? '적용 중' : '적용'}</button></>}>
     <fieldset className="condition-fields" disabled={saving}>
-      {tab === 'docs' && <><label className="condition-preset">청킹 전략<select value={draft.presetId ?? preset?.id ?? ''} onChange={e => setDraft({...draft, presetId:e.target.value})}>{presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+      {tab === 'docs' && <><label className="condition-preset">청킹 전략<select className="ui-select" value={draft.presetId ?? preset?.id ?? ''} onChange={e => setDraft({...draft, presetId:e.target.value})}>{presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         <DocChoices samples={samples} docs={docs} questions={draftQuestions ?? []} docIds={draft.docIds ?? docIds} max={config?.caps.max_documents ?? 200} onChange={ids => setDraft({...draft,docIds:ids})}/></>}
       {tab === 'questions' && (draftQuestions ? <QuestionChoices questions={draftQuestions} onChange={setDraftQuestions} docs={docs} samples={samples} maxRows={config?.caps.max_question_rows ?? 2000}/> : <p>질문을 불러오지 못했습니다.</p>)}
       {tab === 'models' && <ModelChoices config={config} candidates={draft.candidates ?? (setup.candidates ? defaultCandidates(config) : candidates)} isDefault={draft.candidates === null}

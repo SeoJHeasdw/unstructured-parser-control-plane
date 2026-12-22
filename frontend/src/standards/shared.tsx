@@ -209,7 +209,7 @@ export function PasteBox({ label, hint, example, value, onChange, placeholder, s
       <span>{lines ? `${lines.toLocaleString()}줄` : '비어 있음'}</span>
     </div>
     {!file && !!materials?.length && <label className="std-select gov-source-picker">업무 자료에서 가져오기
-      <select disabled={reading || disabled} value="" onChange={event => {
+      <select className="ui-select" disabled={reading || disabled} value="" onChange={event => {
         const source = Number(event.target.value);
         if (source) read(async () => {
           const doc = await readSource({source});
@@ -225,7 +225,7 @@ export function PasteBox({ label, hint, example, value, onChange, placeholder, s
       <FileSpreadsheet size={18} aria-hidden="true" />
       <b>{file.data.filename}</b>
       {file.data.sheets.length > 1
-        ? <label className="std-select"><span>시트</span><select value={file.sheet} disabled={disabled} onChange={event => {
+        ? <label className="std-select"><span>시트</span><select className="ui-select" value={file.sheet} disabled={disabled} onChange={event => {
           const index = Number(event.target.value);
           setFile({ ...file, sheet: index });
           onOrigin?.(file.data.filename+' · '+file.data.sheets[index].name,file.source);
@@ -258,7 +258,7 @@ export function PasteBox({ label, hint, example, value, onChange, placeholder, s
       <label className="std-check"><input type="checkbox" checked={!!shape.has_header} disabled={disabled}
         onChange={event => onShape({ has_header: event.target.checked, columns: null })} />머리글 줄 있음{shape.has_header && shape.header_line ? ` (${shape.header_line}줄)` : ''}</label>
       {shape.fields.map(field => <label key={field.key} className="std-select"><span>{field.label} 열</span>
-        <select value={shape.columns?.[field.key] ?? ''} disabled={disabled}
+        <select className="ui-select" value={shape.columns?.[field.key] ?? ''} disabled={disabled}
           onChange={event => onShape({ has_header: shape.has_header, columns: { ...shape.columns, [field.key]: event.target.value === '' ? null : Number(event.target.value) } })}>
           {!field.required && <option value="">없음</option>}
           {headers.map((header, index) => <option key={index} value={index}>{letter(index)} · {header}</option>)}
@@ -290,10 +290,9 @@ export function DictionaryStrip({ state, onNavigate, link = true }: { state: Dic
   if (!state) return null;
   const item = (kind: Kind, name: string) => {
     const summary = state[kind];
-    return <span className={summary ? '' : 'is-missing'}>
-      <b>{name}</b>
-      {summary ? <>{summary.count.toLocaleString()}개{summary.label && ` · ${summary.label}`} · <span data-tip="같은 사전을 넣은 PC끼리 같은 값이 나옵니다">판 <code>{summary.fingerprint}</code></span>
-        {summary.saved_at && <small>{[summary.saved_by, savedAt(summary.saved_at)].filter(Boolean).join(' · ')}</small>}</> : '없음'}
+    const saved = summary && [summary.label, summary.saved_by, summary.saved_at && savedAt(summary.saved_at), '판은 같은 사전을 넣은 PC끼리 같습니다'].filter(Boolean).join('\n');
+    return <span className={summary ? '' : 'is-missing'} data-tip={saved || undefined}>
+      <b>{name}</b>{summary ? <>{summary.count.toLocaleString()}개 <small>판 <code>{summary.fingerprint}</code></small></> : '없음'}
     </span>;
   };
   return <div className="std-strip" aria-label="넣은 표준 사전">

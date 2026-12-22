@@ -3,9 +3,9 @@
 .fi-root svg, .fi-foot svg, .fi-result svg { flex: none; }
 .fi-root :is(button, input, select):focus-visible, .fi-foot button:focus-visible, .fi-result button:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
 .fi-where { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--rule); background: var(--surface-2); color: var(--ink-3); font-size: var(--fs-sm); }
-.fi-where code, .fi-where select { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-1); font: 600 12.5px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.fi-where code, .fi-where select { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-1); font: 600 var(--fs-xs)/1.4 var(--font-mono); }
 .fi-where select { height: 30px; padding: 0 8px; border: 1px solid var(--rule-strong); border-radius: var(--r-1); background: var(--surface); }
-.fi-setting { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 2px 8px; border-radius: 999px; background: var(--surface-3); color: var(--ink-2); font-size: var(--fs-xs); white-space: nowrap; }
+.fi-setting { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 2px 8px; border-radius: var(--r-full); background: var(--surface-3); color: var(--ink-2); font-size: var(--fs-xs); white-space: nowrap; }
 .fi-tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 10px 24px; border-bottom: 1px solid var(--rule); }
 .fi-crumbs { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 2px; font-size: var(--fs-md); }
 .fi-crumbs span { display: inline-flex; align-items: center; gap: 2px; color: var(--ink-4); }
@@ -20,7 +20,7 @@
 .fi-check input, .fi-cell-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .fi-list { flex: 1; min-height: 240px; overflow: auto; }
 .fi-grid { display: grid; grid-template-columns: 40px minmax(0, 1fr) 150px 150px; align-items: center; gap: 0 10px; padding: 0 24px 0 14px; }
-.fi-head { position: sticky; top: 0; z-index: 1; min-height: 36px; border-bottom: 1px solid var(--rule); background: var(--surface); color: var(--ink-3); font-size: var(--fs-xs); font-weight: 700; }
+.fi-head { position: sticky; top: 0; z-index: 1; min-height: 36px; border-bottom: 1px solid var(--rule); background: var(--surface); color: var(--ink-3); font-size: var(--fs-xs); font-weight: 500; }
 .fi-cell-check { display: grid; place-items: center; height: 100%; }
 .fi-folder, .fi-file { width: 100%; min-height: 44px; border: 0; border-bottom: 1px solid var(--surface-3); background: var(--surface); color: var(--ink-1); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer; }
 .fi-file.is-selected { background: var(--accent-soft); }
@@ -30,11 +30,12 @@
 .fi-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .fi-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: var(--fs-xs); }
 .fi-name .lw-file-glyph { width: 30px; height: 32px; }
-.fi-folder .fi-name svg { color: var(--accent); }
+.fi-folder .fi-name svg { color: var(--ink-4); }
+.fi-folder:hover .fi-name svg { color: var(--accent); }
 .fi-size { color: var(--ink-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fi-open { display: inline-flex; align-items: center; gap: 2px; justify-self: end; color: var(--accent); font-size: var(--fs-sm); font-weight: 600; }
 .fi-states { display: flex; flex-wrap: wrap; gap: 4px; }
-.fi-state { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
+.fi-state { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: var(--r-full); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
 .fi-state .lw-seq { padding: 0 3px; background: transparent; }
 .fi-state.is-known { color: var(--evidence-ink); background: var(--evidence-surface); }
 .fi-state.is-warn { color: var(--warn); background: var(--warn-soft); }
@@ -50,7 +51,7 @@
 .fi-note { margin: 0; padding: 10px 24px; border-top: 1px solid var(--rule); color: var(--ink-3); font-size: var(--fs-xs); line-height: 1.5; }
 .fi-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; width: 100%; color: var(--ink-2); font-size: var(--fs-sm); }
 .fi-foot > span, .fi-foot > div { display: flex; align-items: center; gap: 8px; }
-.fi-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 14px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: #fff; font: inherit; font-size: 12.5px; font-weight: 650; white-space: nowrap; }
+.fi-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 14px; border: 1px solid var(--accent); border-radius: var(--r-1); background: var(--accent); color: var(--on-accent); font: inherit; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
 .fi-primary:hover:not(:disabled) { background: var(--action-hover); }
 .fi-primary:disabled { opacity: .55; cursor: default; }
 .fi-result { display: grid; gap: 18px; }

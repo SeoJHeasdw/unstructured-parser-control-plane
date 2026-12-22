@@ -26,7 +26,7 @@ export function PlaceDialog({title, subtitle, places, here, action, pick, close}
       <button className="button-primary" disabled={busy || !target} onClick={run}>{action}</button></div>}>
     <fieldset className="gov-form" disabled={busy}>
       <label className="wide"><span>대상 폴더</span>
-        <select value={target} onChange={event => setTarget(event.target.value)}>
+        <select className="ui-select" value={target} onChange={event => setTarget(event.target.value)}>
           {open.map(place => <option key={key(place)} value={key(place)}>{placeText(place) || '업무자료 (최상위)'}</option>)}
         </select></label>
       <p className="wide">문서 연결과 고정한 근거는 옮겨도 그대로입니다. 끌어다 놓거나 잘라내기·붙여넣기(Ctrl+X, Ctrl+V)로도 옮길 수 있습니다.</p>

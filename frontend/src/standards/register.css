@@ -1,0 +1,91 @@
+/* ---------- 용어 등록 신청: 첫 화면 ---------- */
+.std-page.register-home { max-width:1440px; gap:28px; }
+.register-off { display:flex; align-items:flex-start; gap:9px; padding:10px 14px; border-radius:var(--r-2); background:var(--warn-soft); color:var(--ink-2); font-size:var(--fs-sm); line-height:1.6; }
+.register-off svg { flex:none; margin-top:3px; color:var(--warn); }
+.register-off a { color:var(--accent); font-weight:600; }
+
+.register-resume { display:grid; grid-template-columns:minmax(0,1fr) 268px; border:1px solid var(--rule); border-radius:var(--r-3); background:var(--surface); box-shadow:var(--shadow-2); overflow:hidden; }
+.register-resume-main { display:flex; flex-direction:column; min-width:0; padding:26px 28px 24px; }
+.std-page .register-resume h2 { font-size:var(--fs-2xl); font-weight:700; line-height:1.35; letter-spacing:-.025em; overflow-wrap:anywhere; }
+.register-resume-main > p { margin-top:6px; color:var(--ink-3); font-size:var(--fs-sm); }
+.register-resume .work-meter { margin-top:auto; padding-top:30px; }
+.register-resume .work-bar { height:10px; }
+.register-resume-next { display:flex; flex-direction:column; align-items:flex-start; padding:26px 24px 24px; border-left:1px solid var(--rule); background:var(--surface-2); }
+.register-resume-next strong { color:var(--ink-1); font-size:var(--fs-display); font-weight:700; line-height:1; letter-spacing:-.04em; font-variant-numeric:tabular-nums; }
+.register-resume-next strong small { margin-left:5px; color:var(--ink-3); font-size:var(--fs-md); font-weight:500; letter-spacing:0; }
+.register-resume-next p { margin:10px 0 22px; color:var(--ink-2); font-size:var(--fs-sm); line-height:1.6; word-break:keep-all; }
+.register-resume-next .button-primary { width:100%; min-height:40px; margin-top:auto; font-size:var(--fs-md); text-decoration:none; }
+
+.work-meter { min-width:0; }
+.work-bar { display:flex; gap:2px; height:6px; }
+.work-bar i { flex:1 1 0; min-width:4px; background:var(--part); }
+.work-bar i:first-child { border-radius:var(--r-full) 0 0 var(--r-full); }
+.work-bar i:last-child { border-radius:0 var(--r-full) var(--r-full) 0; }
+.work-bar i:only-child { border-radius:var(--r-full); }
+[data-part=sent] { --part:var(--ink-1); }
+[data-part=ready] { --part:var(--accent); }
+[data-part=check] { --part:var(--accent-line); }
+[data-part=open] { --part:var(--rule); }
+.work-meter ul { display:flex; flex-wrap:wrap; gap:6px 20px; margin:12px 0 0; padding:0; list-style:none; color:var(--ink-3); font-size:var(--fs-xs); }
+.work-meter li { display:inline-flex; align-items:center; gap:6px; }
+.work-meter li::before { content:""; width:8px; height:8px; border-radius:2px; background:var(--part); }
+.work-meter li b { color:var(--ink-1); font-weight:600; font-variant-numeric:tabular-nums; }
+
+.register-start { padding:44px 40px 40px; border:1px solid var(--rule); border-radius:var(--r-3); background:var(--surface); box-shadow:var(--shadow-2); }
+.std-page .register-start h2 { font-size:var(--fs-xl); font-weight:700; letter-spacing:-.02em; }
+.register-start > p { margin-top:6px; color:var(--ink-3); line-height:1.65; word-break:keep-all; }
+.register-start ol { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:28px; margin:32px 0; padding:0; list-style:none; }
+.register-start li { display:grid; gap:4px; color:var(--ink-3); font-size:var(--fs-sm); line-height:1.6; word-break:keep-all; }
+.register-start li svg { box-sizing:content-box; margin-bottom:8px; padding:10px; border-radius:var(--r-2); background:var(--accent-soft); color:var(--accent); }
+.register-start li b { color:var(--ink-1); font-size:var(--fs-md); }
+.register-home a:is(.button-primary,.button-secondary) { text-decoration:none; }
+
+.register-list > header { display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; margin-bottom:10px; }
+.register-list .search-box { flex:0 1 260px; }
+.register-list .ui-seg button[aria-pressed=true] { background:var(--surface); color:var(--ink-1); font-weight:600; box-shadow:0 0 0 1px rgba(21,30,46,.06),0 1px 3px rgba(21,30,46,.12); }
+.std-page .register-rows h3 { padding:14px 0 6px; color:var(--ink-3); font-size:var(--fs-xs); font-weight:500; }
+.std-page .register-rows h3:first-child { padding-top:0; }
+.register-row { display:grid; grid-template-columns:34px minmax(0,1.5fr) minmax(150px,220px) minmax(0,1.1fr) 44px 16px; align-items:center; gap:16px;
+  padding:12px 16px; border:1px solid var(--rule); border-top-width:0; background:var(--surface); color:var(--ink-2); font-size:var(--fs-sm); text-decoration:none; transition:background-color var(--dur-1); }
+.register-rows h3 + .register-row { border-top-width:1px; border-radius:var(--r-2) var(--r-2) 0 0; }
+.register-row:last-child,.register-row:has(+ h3) { border-radius:0 0 var(--r-2) var(--r-2); }
+.register-rows h3 + .register-row:is(:last-child,:has(+ h3)) { border-radius:var(--r-2); }
+.register-row:hover { background:var(--surface-2); }
+.register-row:hover b { color:var(--accent); }
+.register-row > svg { color:var(--ink-4); transition:translate var(--dur-2) var(--ease-out); }
+.register-row:hover > svg { translate:2px 0; color:var(--accent); }
+.register-icon { display:grid; place-items:center; width:34px; height:34px; border-radius:var(--r-2); background:var(--surface-3); color:var(--ink-3); }
+.register-icon.is-bulk { background:var(--comparison-surface); color:var(--comparison-ink); }
+.register-name { display:grid; gap:2px; min-width:0; }
+.register-name b { overflow:hidden; color:var(--ink-1); font-size:var(--fs-md); font-weight:600; text-overflow:ellipsis; white-space:nowrap; transition:color var(--dur-1); }
+.register-row small { color:var(--ink-3); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; }
+.register-meter { display:grid; gap:6px; }
+.register-step { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.register-step.is-ready,.register-step.is-busy { color:var(--accent); font-weight:500; }
+.register-step.is-bad { color:var(--bad); font-weight:500; }
+.register-row time { color:var(--ink-3); font-size:var(--fs-xs); text-align:right; font-variant-numeric:tabular-nums; }
+
+/* ---------- 작업 머리 ---------- */
+.work-head { display:flex; align-items:center; flex-wrap:wrap; gap:12px 20px; }
+.work-back { display:grid; place-items:center; flex:none; width:34px; height:34px; border:1px solid var(--rule-strong); border-radius:var(--r-1); background:var(--surface); color:var(--ink-2); box-shadow:var(--shadow-1); }
+.work-back:hover { border-color:var(--ink-4); color:var(--ink-1); }
+.work-title { min-width:0; }
+.std-page .work-title h2 { font-size:var(--fs-lg); font-weight:700; letter-spacing:-.015em; line-height:1.4; }
+.work-title p { color:var(--ink-3); font-size:var(--fs-xs); line-height:1.5; overflow-wrap:anywhere; }
+.work-state { display:inline-flex; align-items:center; min-height:22px; margin-left:6px; padding:0 9px; border-radius:var(--r-full); background:var(--surface-3); color:var(--ink-2); font-size:var(--fs-xs); font-weight:500; vertical-align:middle; }
+.work-head > .work-meter { flex:0 1 420px; min-width:220px; margin-left:auto; }
+.work-head > .work-meter ul { justify-content:flex-end; margin-top:7px; gap:4px 14px; }
+
+@media(max-width:900px) {
+  .register-resume { grid-template-columns:minmax(0,1fr); }
+  .register-resume-next { border-left:0; border-top:1px solid var(--rule); }
+  .register-row { grid-template-columns:34px minmax(0,1fr) 16px; }
+  .register-row > svg { grid-column:3; grid-row:1; }
+  .register-row time { display:none; }
+  .register-meter,.register-step { grid-column:2; }
+  .register-meter:empty { display:none; }
+  .register-start { padding:28px 20px; }
+  .register-start ol { grid-template-columns:minmax(0,1fr); gap:18px; }
+  .work-head > .work-meter { margin-left:0; }
+  .work-head > .work-meter ul { justify-content:flex-start; }
+}

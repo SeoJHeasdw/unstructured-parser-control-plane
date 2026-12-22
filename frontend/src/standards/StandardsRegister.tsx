@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ClipboardCheck, ListFilter, Pencil, RefreshCw, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, ClipboardCheck, CopyCheck, Pencil, RefreshCw, X } from 'lucide-react';
 import { Modal, dismissToast, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
 import { rememberedName, rememberName, savedAt } from './api';
-import { canSubmit, locked, master, recentWork, stateHelp, states } from './designs';
-import type { Work } from './designs';
+import { canSubmit, locked, stateHelp, states } from './designs';
 import { AgentPanel, FoldAgent } from './AgentPanel';
 import { useModels } from './ai';
 import RegistrationAgent, { useRegistrationAgent } from './RegistrationAgent';
 import ContextDialog from './ContextDialog';
-import RecommendationBoard, { RecentJobs } from './RecommendationBoard';
+import RecommendationBoard from './RecommendationBoard';
+import RegisterHome, { WorkMeter } from './RegisterHome';
+import type { States } from './RegisterHome';
 import TermReview from './TermReview';
 import DocumentReader from './DocumentReader';
 import type { SourceTarget } from './governance';
@@ -21,6 +22,7 @@ import { RegistrationCells } from './RegistrationCells';
 import { CompareCell, TERM_COLUMNS } from './TermColumns';
 import './standards.css';
 import './designs.css';
+import './register.css';
 
 type Props = {active: boolean; work?: number; onNavigate: (route: WorkspaceRoute) => void};
 
@@ -78,7 +80,7 @@ function EditDialog({row, candidate, close, save, supplement}: {
   }
   const field = (key: keyof typeof values, label: string, hint = '') => <label className={key === 'definition' ? 'wide' : ''}>
     <span>{label}</span>{key === 'definition' ? <textarea rows={3} value={values[key]} onChange={e => setValues({...values, [key]: e.target.value})}/> :
-      key === 'domain' && sameName && chosen?.domains.length ? <select value={values.domain} onChange={e => setValues({...values, domain: e.target.value})}>
+      key === 'domain' && sameName && chosen?.domains.length ? <select className="ui-select" value={values.domain} onChange={e => setValues({...values, domain: e.target.value})}>
         <option value="">선택 안 함</option>{chosen.domains.map(d => <option key={d}>{d}</option>)}</select> :
       <input value={values[key]} placeholder={hint} onChange={e => setValues(key==='name' && e.target.value.trim()!==source.name ?
         {...values,name:e.target.value,english:'',abbr:'',domain:''} : {...values,[key]:e.target.value})}/>}</label>;
@@ -112,7 +114,6 @@ export default function StandardsRegister({bulk,...props}: Props & {bulk?:number
 function Registration({active, work, onNavigate}: Props) {
   const [data, setView] = useState<WorkView>();
   const view=useMemo(()=>data && {...data,rows:data.rows.filter(row=>!locked(row) && row.state!=='linked')},[data]);
-  const [recent, setRecent] = useState<Work[]>();
   const models=useModels(active);
   const configured=models.configured;
   const [context, setContext] = useState(false);
@@ -136,10 +137,7 @@ function Registration({active, work, onNavigate}: Props) {
     let live = true;
     setError(''); setAsking(undefined); setChoices({}); setEditing(undefined); setCellOpen(false); setContext(false);
     setFolded(false); setReading(undefined); setView(undefined); setBy(rememberedName()); setNote('');
-    if (!work) {
-      setRecent(undefined);
-      master().then(m => recentWork(m.design)).then(rows => { if (live) setRecent(rows); }, e => { if (live) setError((e as Error).message); });
-    } else getWork(work).then(next => { if (live) setView(next); }, e => { if (live) setError((e as Error).message); });
+    if (work) getWork(work).then(next => { if (live) setView(next); }, e => { if (live) setError((e as Error).message); });
     return () => { live = false; };
   }, [active, work]);
   const rows = useMemo(() => view?.rows ?? [], [view]);
@@ -226,44 +224,34 @@ function Registration({active, work, onNavigate}: Props) {
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
-  if (!work) return <div className="std-page term-register">
-    {error && <p className="std-error" role="alert">{error}</p>}
-    <div className="gov-empty"><Sparkles size={26}/><h3>AI 용어 추천과 신청</h3>
-      <p>원천 매핑 현황에서 최대 100행을 골라 넘기세요. 문서 인용 후보와 비표준 후보를 비교하고 영문명·약어·설명·도메인을 검토할 수 있습니다.</p>
-      {configured && <p>작업을 열고 도우미에서 질문하거나 여러 행을 일괄 추천할 수 있습니다.</p>}
-      <WorkspaceLink className="button-secondary" to={{page: 'mapping'}} onNavigate={onNavigate}><ArrowLeft size={15}/>원천 매핑 현황</WorkspaceLink></div>
-    {active && <RecentJobs onNavigate={onNavigate}/>}
-    {!!recent?.length && <section className="design-recent" aria-label="최근 용어 등록 신청"><strong>최근 신청 작업</strong>
-      {recent.slice(0, 6).map(item => <WorkspaceLink key={item.id} to={{page: 'register', work: item.id}} onNavigate={onNavigate}>
-        <b>#{item.id}{item.origin && ' · ' + item.origin}{item.author && ' · ' + item.author}</b>
-        <span>남은 {item.count.toLocaleString()} / {item.total.toLocaleString()}행 · {savedAt(item.created).slice(5)}</span></WorkspaceLink>)}
-    </section>}
-  </div>;
+  if (!work) return active ? <RegisterHome active={active} configured={models.configured} onNavigate={onNavigate}/> : null;
+  const tally = (data?.rows ?? []).reduce<States>((all, row) => ({...all, [row.state]:(all[row.state] ?? 0)+1}), {});
+  const tables = [...new Set((data?.rows ?? []).map(row => [row.system, row.table].filter(Boolean).join('.')).filter(Boolean))];
   return <div className="std-page term-register">
-    <div className="gov-bar design-top">
-      <h2>용어 등록 신청 #{work}</h2>
-      {data && <span>남은 {rows.length} / {data.rows.length}행{data.author && ' · ' + data.author} · {savedAt(data.created)}</span>}
-      <span className="std-spacer"/>
-      <WorkspaceLink className="text-button" to={{page:'register'}} onNavigate={onNavigate}>최근 신청 작업</WorkspaceLink>
-      <WorkspaceLink className="text-button" to={{page: 'mapping'}} onNavigate={onNavigate}><ArrowLeft size={14}/>원천 매핑 현황</WorkspaceLink>
-    </div>
+    <header className="work-head">
+      <WorkspaceLink className="work-back" to={{page:'register'}} onNavigate={onNavigate} aria-label="최근 신청 작업" data-tip="최근 신청 작업"><ArrowLeft size={16}/></WorkspaceLink>
+      <div className="work-title"><h2>용어 등록 신청 #{work}</h2>
+        {data && <p>남은 {rows.length} / {data.rows.length}행{!!tables.length && ', '+tables.slice(0,3).join(', ')+(tables.length>3?' 외 '+(tables.length-3)+'개':'')}{data.author && ', '+data.author}, {savedAt(data.created)}</p>}</div>
+      {data && <WorkMeter states={tally} legend/>}
+    </header>
     {error && <p className="std-error" role="alert">{error}</p>}
     {!view ? !error && <p role="status">신청 작업을 읽는 중…</p> : !rows.length && !!data?.rows.length ?
       <div className="gov-empty"><ClipboardCheck size={26}/><h3>남은 행이 없습니다</h3>
         <p>이미 매핑됐거나 신청한 행은 여기 표시하지 않습니다. 신청 내역은 승인 관리에서 확인하며, 반려된 행은 이 작업에 다시 표시됩니다.</p>
         <WorkspaceLink className="button-secondary" to={{page:'candidates'}} onNavigate={onNavigate}>승인 관리</WorkspaceLink>
-      </div> : <section className="panel design-sheet">
-      <div className="term-toolbar">
+      </div> : <AgentPanel folded={folded}>
+      <RegistrationAgent key={view.id} agent={agent} view={view} models={models} targets={pending.length?pending:shownRows}
+        again={!pending.length} editing={cellOpen} disabled={busy || cellOpen || !configured || !!missingModel} context={()=>setContext(true)} saved={setView} read={setReading}/>
+      <section className="term-sheet" aria-label="후보 비교">
+      <div className={'term-toolbar'+(selected.length?' is-selecting':'')}>
         <FoldAgent folded={folded} toggle={()=>setFolded(!folded)}/>
-        <strong>후보 비교</strong>
-        <button type="button" className="plain-icon term-duplicates" disabled={busy || cellOpen || running}
+        <button type="button" className="term-duplicates" disabled={busy || cellOpen || running}
           aria-label="사전 중복 후보만 보기" aria-pressed={filtered} onClick={toggleDuplicates}
           data-tip={filtered?'사전 중복 필터 해제':'저장값·추천 후보 중 승인 용어와 이름 또는 약어가 같은 행만 보기'}>
-          <ListFilter size={16}/>{filtered && <span>사전 중복 {duplicateRows.length}행 <X size={13}/></span>}
+          <CopyCheck size={15}/>{filtered ? <>사전 중복 {duplicateRows.length}행 <X size={13}/></> : '사전 중복'}
         </button>
-        <span className="term-hint">{running && folded ? (agent.progress?.stage || agent.progress?.done+'행 처리 중') :
-          '선택·직접 입력으로 검토를 마친 행은 자동 체크됩니다.'}</span>
         {agent.visible && <button className="text-button" disabled={cellOpen} onClick={agent.reset}>{shownRows.length}행 표시 · 전체 보기</button>}
+        {running && folded && <span className="term-hint">{agent.progress?.stage || agent.progress?.done+'행 처리 중'}</span>}
         <span className="std-spacer"/>
         <div className="review-selection" role="group" aria-label="신청할 행 선택">
           <strong>신청 가능 {ready.length}행</strong>
@@ -277,15 +265,12 @@ function Registration({active, work, onNavigate}: Props) {
           data-tip="체크한 행만 최종 검토합니다. 신청은 검토창에서 제출할 때 진행됩니다."
           onClick={() => { setError(''); setAsking(selected); }}><ClipboardCheck size={16}/>{selected.length}행 신청 검토</button>
       </div>
-      <AgentPanel folded={folded}>
-      <RegistrationAgent key={view.id} agent={agent} view={view} models={models} targets={pending.length?pending:shownRows}
-        again={!pending.length} editing={cellOpen} disabled={busy || cellOpen || !configured || !!missingModel} context={()=>setContext(true)} saved={setView} read={setReading}/>
       <div className="std-table-wrap term-table-wrap"><table className="std-table term-table">
         <thead><tr><th><label className="term-select"><input type="checkbox" aria-label="표시된 신청 가능 행 전체 선택"
           disabled={selectionLocked || !ready.length} checked={!!selected.length && selected.length===ready.length}
           ref={node=>{if(node)node.indeterminate=selected.length>0 && selected.length<ready.length;}}
           onChange={e=>select(ready,e.target.checked?ready:[])}/>원천 컬럼</label></th>
-          <th className="term-col is-standard">AI 추천 용어<small>원문 인용 · 사전 일치</small></th><th className="term-col is-nonstandard">비표준 용어<small>AI 추정</small></th>
+          <th className="term-col is-standard">AI 추천 용어<small>문서 인용, 사전 일치</small></th><th className="term-col is-nonstandard">비표준 용어<small>AI 추정</small></th>
           <th className="term-col term-final">신청 용어<small>승인 요청에 사용</small></th>{TERM_COLUMNS.map((label,i) => i<3 ?
           <th key={label} className="term-detail">{label}<small>{i===2?'선택한 용어의 설명':'신청 용어 기준'}</small></th> : <th key={label}>{label}</th>)}<th>상태</th></tr></thead>
         <tbody>{shownRows.map(row => {
@@ -301,7 +286,7 @@ function Registration({active, work, onNavigate}: Props) {
                 <label className="term-select" title={stateHelp[row.state]}>
                   <input type="checkbox" aria-label={row.line+'행 신청 선택'} checked={checked.has(row.line)}
                     disabled={selectionLocked || !canSubmit(row)} onChange={e=>select([row],e.target.checked?[row]:[])}/>
-                  <small className="registration-line">{row.line}행 · {processing?(agent.progress?.steps[row.line] || '분석 중'):waiting?'대기 중':eligibility(row)}</small>
+                  <small className="registration-line">{row.line}행 · <span className={processing?'is-busy':'is-'+row.state}>{processing?(agent.progress?.steps[row.line] || '분석 중'):waiting?'대기 중':eligibility(row)}</span></small>
                 </label>
                 {!locked(row) && <button className="plain-icon" disabled={blocked} aria-label={row.line+'행 '+(row.name?'고치기':'직접 입력')}
                   data-tip={row.name?'저장값 고치기':'용어 직접 입력'} onClick={() => setEditing({row})}><Pencil size={14}/></button>}
@@ -335,8 +320,7 @@ function Registration({active, work, onNavigate}: Props) {
         })}</tbody>
       </table>
       {!shownRows.length && <p className="std-none">조건에 맞는 행이 없습니다. <button className="text-button" disabled={cellOpen} onClick={agent.reset}>전체 보기</button></p>}
-      </div></AgentPanel>
-    </section>}
+      </div></section></AgentPanel>}
     {active && context && view && <ContextDialog view={view} close={() => setContext(false)} saved={next => { setView(next); setContext(false); }}/>}
     {active && editing && view && <EditDialog {...editing} close={() => setEditing(undefined)} save={save}
       supplement={configured && !missingModel && editing.row.proposal?.context && !previousContext(editing.row) ? async item=>{

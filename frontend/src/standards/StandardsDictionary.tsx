@@ -338,42 +338,30 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
             {!!edits.counts(k) && <em className="dict-count">수정 {edits.counts(k)}</em>}
           </button>)}</div>
         <span className="std-spacer"/>
+        <div className={'dict-sync' + (behind ? ' is-stale' : '')}>
+          <span role="status" data-tip="단어별 관련 시스템과 연결 용어 수를 마지막으로 센 때입니다.">
+            {sync?.synced ? (sync.stale ? '사전 변경 후 미반영, ' : '마지막 동기화 ') + savedAt(sync.synced) : '동기화 전'}{sync?.by && ', ' + sync.by}</span>
+          <button className={behind ? 'button-primary' : 'button-secondary'} disabled={syncing || !state?.words} onClick={recount}
+            data-tip={state?.words ? '승인된 용어를 기준으로 단어별 관련 시스템과 연결 용어 수를 다시 셉니다.' : '단어 사전을 먼저 등록하세요.'}>
+            <RefreshCw size={14} className={syncing ? 'ui-spin' : undefined}/>{syncing ? '동기화 중…' : '동기화'}</button>
+        </div>
         {state?.practice_available && <button className="text-button" disabled={opening} onClick={openPractice}
           data-tip="이 PC에서 합성 Excel을 별도 사전에 불러옵니다. 기존 데이터는 유지됩니다.">{opening ? '준비 중…' : '실습 사전 열기'}</button>}
         {kind === 'terms' && <WorkspaceLink className="text-button" to={{page:'termcheck'}} onNavigate={onNavigate}>용어 점검</WorkspaceLink>}
         <WorkspaceLink className="text-button" to={{page:'candidates'}} onNavigate={onNavigate}>
           승인 대기 {pending.toLocaleString()}건 <ArrowRight size={14}/></WorkspaceLink>
       </div>
-      <div className="dict-tools">
-        <div className={'dict-sync' + (behind ? ' is-stale' : '')}>
-          <button className={behind ? 'button-primary' : 'button-secondary'} disabled={syncing || !state?.words} onClick={recount}
-            data-tip={state?.words ? '승인된 용어를 기준으로 단어별 관련 시스템과 연결 용어 수를 다시 셉니다.' : '단어 사전을 먼저 등록하세요.'}>
-            <RefreshCw size={16} className={syncing ? 'ui-spin' : undefined}/>{syncing ? '동기화 중…' : '동기화'}</button>
-          <span role="status"><b>단어별 관련 시스템 · 연결 용어 수</b>
-            {sync?.synced ? (sync.stale ? '사전 변경 후 미반영 · ' : '마지막 동기화 · ') + savedAt(sync.synced) : '동기화 전'}
-            {sync?.by && ' · ' + sync.by}</span>
-        </div>
-        <div className="dict-ai">
-          {kind === 'words' ? <button type="button" className="button-secondary std-ai-action"
-            disabled={!configured || !list?.entries.length || removed === 'only'}
-            data-tip={configured ? '현재 목록에서 뜻이 가까운 단어 쌍을 찾습니다. 단어 신청·수정에서도 AI 영문명·약어와 정의 초안을 받을 수 있습니다.' : setupHint}
-            onClick={() => setSimilar(true)}><Sparkles size={15}/>AI 유의어 후보</button> :
-            <WorkspaceLink className="button-secondary std-ai-action" to={{page:'register'}} onNavigate={onNavigate}
-              data-tip={configured ? '원천 컬럼별로 AI 후보와 사전값을 비교해 용어를 신청합니다.' : setupHint}>
-              <Sparkles size={15}/>AI 용어 추천</WorkspaceLink>}
-        </div>
-      </div>
       <div className="std-dict-search">
         {summary && <>
           <label className="search-box"><Search size={15} aria-hidden="true"/><input type="search" value={query} aria-label={label + ' 검색'}
             placeholder={kind === 'terms' ? '용어, 약어, 시스템.테이블.컬럼' : kind === 'domains' ? '도메인 그룹, 표준 도메인, TYPE' : '단어, 약어, 영문, 유의어'}
             onChange={e => {setQuery(e.target.value);setLimit(PAGE);}}/></label>
-          {kind === 'terms' && <select aria-label="원천 시스템 필터" value={system} onChange={e => {setSystem(e.target.value);setLimit(PAGE);}}>
+          {kind === 'terms' && <select className="ui-select" aria-label="원천 시스템 필터" value={system} onChange={e => {setSystem(e.target.value);setLimit(PAGE);}}>
             <option value="">전체 시스템</option>
             {Object.keys(systems).filter(k => k !== '?').sort().map(k => <option key={k} value={k}>{k} · {systems[k]}</option>)}
             <option value="?">미연결·시스템 누락 · {systems['?'] ?? 0}</option>
           </select>}
-          <select aria-label="삭제 항목 보기" value={removed} onChange={e => {setRemoved(e.target.value as Removed);setLimit(PAGE);}}>
+          <select className="ui-select" aria-label="삭제 항목 보기" value={removed} onChange={e => {setRemoved(e.target.value as Removed);setLimit(PAGE);}}>
             {(Object.keys(REMOVED) as Removed[]).map(key => <option key={key} value={key}>{REMOVED[key]}{key !== '' && ' · ' + (list?.deleted ?? summary.deleted ?? 0).toLocaleString()}</option>)}
           </select>
           {list && (query || system || columnFilter || removed) && <span>{list.matched.toLocaleString()} / {(list.total + (removed ? list.deleted ?? 0 : 0)).toLocaleString()}개</span>}
@@ -382,6 +370,13 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
         {!!summary?.count && !edits.draft && <HelpTip icon={<Keyboard size={15} aria-hidden="true"/>}
           text="두 번 클릭하거나 F2로 편집하고 Enter로 확정합니다. 수정한 셀은 모아서 신청합니다. 자물쇠가 있는 열은 자동 계산하며 ID는 행의 수정에서 바꿉니다.">셀 편집</HelpTip>}
         {summary && <a className="button-quiet" href={dictionaryXlsx(kind)} download aria-label="Excel 내려받기" data-tip="승인된 사전 Excel 내려받기"><FileSpreadsheet size={16}/></a>}
+        {kind === 'words' ? <button type="button" className="button-secondary std-ai-action"
+          disabled={!configured || !list?.entries.length || removed === 'only'}
+          data-tip={configured ? '현재 목록에서 뜻이 가까운 단어 쌍을 찾습니다. 단어 신청·수정에서도 AI 영문명·약어와 정의 초안을 받을 수 있습니다.' : setupHint}
+          onClick={() => setSimilar(true)}><Sparkles size={15}/>AI 유의어 후보</button> :
+          <WorkspaceLink className="button-secondary std-ai-action" to={{page:'register'}} onNavigate={onNavigate}
+            data-tip={configured ? '원천 컬럼별로 AI 후보와 사전값을 비교해 용어를 신청합니다.' : setupHint}>
+            <Sparkles size={15}/>AI 용어 추천</WorkspaceLink>}
         <button type="button" disabled={!state} className="button-secondary" onClick={() => setImporting(true)}>
           <ClipboardPaste size={15}/>{summary ? 'Excel 일괄 요청' : 'Excel 사전 넣기'}</button>
         <button type="button" className="button-primary" disabled={!state} onClick={() => setEdit({mode:'add', base:summary?.fingerprint ?? null})}>

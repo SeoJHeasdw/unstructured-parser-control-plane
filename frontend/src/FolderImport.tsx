@@ -151,7 +151,7 @@ export default function FolderImport({ onClose, onImported, onParse }: Props) {
    <div className="fi-where">
     <HardDrive size={16} aria-hidden="true"/>
     {roots && roots.roots.length > 1
-     ? <select aria-label="허용 폴더" value={rootIndex} onChange={event => changeRoot(Number(event.target.value))}>{roots.roots.map(item => <option key={item.index} value={item.index}>{item.path}</option>)}</select>
+     ? <select className="ui-select" aria-label="허용 폴더" value={rootIndex} onChange={event => changeRoot(Number(event.target.value))}>{roots.roots.map(item => <option key={item.index} value={item.index}>{item.path}</option>)}</select>
      : <code title={root?.path}>{root?.path ?? (rootsError ? '허용 폴더를 확인할 수 없음' : '허용 폴더 확인 중')}</code>}
     {roots && <span className="fi-setting" data-tip={`허용 폴더는 .env의 ${roots.setting}로 정합니다(여러 개는 ; 로 구분). 바꾼 뒤 run을 다시 실행하세요. 화면에서는 바꿀 수 없습니다.`}>
      <Info size={14} aria-hidden="true"/>{roots.default ? '기본값: 프로젝트 samples(합성 예시 문서)' : `.env ${roots.setting}`}</span>}

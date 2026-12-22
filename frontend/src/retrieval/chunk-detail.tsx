@@ -219,8 +219,8 @@ export function TokenModal({ column, connections, specs, conn: connKey, model: m
     footer={<><button type="button" className="button-quiet cb-btn" onClick={onClose}>전략 상세로</button><span className="ui-foot-note">표본을 연결된 임베딩 모델에 보냅니다.</span>
       <button type="button" className="button-primary cb-btn" disabled={busy || !model || !picks.length} onClick={() => void run()}><Ruler size={14} /> {busy ? '재는 중…' : '재기'}</button></>}>
     <div className="cb-measure-bar">
-      <label className="cb-field"><span>연결</span><select aria-label="임베딩 연결" value={conn?.key ?? ''} onChange={e => onPick(e.target.value, '')}>{connections.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}</select></label>
-      <label className="cb-field"><span>모델</span><select aria-label="모델" value={model} onChange={e => onPick(conn?.key ?? '', e.target.value)}>{models.map(m => <option key={m} value={m}>{m}</option>)}</select></label>
+      <label className="cb-field"><span>연결</span><select className="ui-select" aria-label="임베딩 연결" value={conn?.key ?? ''} onChange={e => onPick(e.target.value, '')}>{connections.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}</select></label>
+      <label className="cb-field"><span>모델</span><select className="ui-select" aria-label="모델" value={model} onChange={e => onPick(conn?.key ?? '', e.target.value)}>{models.map(m => <option key={m} value={m}>{m}</option>)}</select></label>
     </div>
     {error && <p className="cb-error" role="alert">{error}</p>}
     {measured && <>

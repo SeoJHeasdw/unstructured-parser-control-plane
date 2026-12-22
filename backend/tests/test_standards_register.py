@@ -349,7 +349,7 @@ def test_recent_work_counts_only_remaining_rows_before_limit_and_reopens_rejecti
     for receipt, decision in ((first, "approved"), (last, "rejected")):
         client.post(ROOT+"/review", headers=KEY, json={"batch": receipt.json()["batch"], "all_pending": 1,
                     "decision": decision, "note": "다시 확인", "reviewer": "담당"}).raise_for_status()
-    assert client.get(recent).json() == [remaining]
+    assert client.get(recent).json() == [{**remaining, "states": {"approved": 99, "rejected": 1}}]
     rows = client.get(base).json()["rows"]
     assert len(rows) == 100 and rows[0]["state"] == "approved" and rows[-1]["state"] == "rejected"
 
@@ -364,3 +364,15 @@ def test_already_mapped_rows_are_not_remaining_work(client, publish_standard):
     assert (work["count"], work["total"], work["origin"]) == (1, 2, "MNT.T.LAST_COL")
     client.post(base+"/submit", json={"author": "신청자", "lines": [2]}).raise_for_status()
     assert client.get(recent).json() == []
+
+
+def test_recent_works_tell_what_is_left_and_which_tables_they_cover(client, publish_standard):
+    design, _, _ = setup(client, publish_standard, "MNT\tEQUIPMENT\tEQNO\t설비 번호\nMNT\tEQUIPMENT\tMEMO_TXT\t\nMNT\tREPAIR\tNOTE\t")
+    url = f"{ROOT}/designs/{design}/registrations"
+    work = client.post(url, json={"author": "모델링", "lines": [1, 2, 3]}).json()["id"]
+    item = client.get(url).json()[0]
+    assert (item["id"], item["count"], item["total"]) == (work, 3, 3)
+    assert item["states"] == {"ready": 1, "missing": 2} and item["tables"] == ["MNT.EQUIPMENT", "MNT.REPAIR"]
+    client.post(f"{ROOT}/registrations/{work}/submit", json={"author": "모델링", "lines": [1]}).raise_for_status()
+    left = client.get(url).json()[0]
+    assert left["count"] == 2 and left["states"] == {"pending": 1, "missing": 2}

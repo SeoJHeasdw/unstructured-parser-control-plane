@@ -191,7 +191,7 @@ function Gateway({ conn, slot, forStandards, running, result, blocked, edit, run
       </dl>}
       <div className="mw-gateway-actions">
         {!ready && <button className="button-primary" disabled={busy} onClick={open}><Plus size={16} aria-hidden="true"/>연결 설정</button>}
-        {ready && embed && embed.models.length > 1 && <select className="mw-model-pick" aria-label="확인할 임베딩 모델" value={model}
+        {ready && embed && embed.models.length > 1 && <select className="ui-select mw-model-pick" aria-label="확인할 임베딩 모델" value={model}
           disabled={busy} onChange={event => selectModel(event.target.value)}>
           {embed.models.map(id => <option key={id} value={id}>{id}</option>)}</select>}
         {(ready || type === 'chat') && <button className={ready ? 'button-primary' : 'button-quiet'} disabled={!ready || busy}
@@ -433,7 +433,7 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
     <form className={'mw-form' + (ocr ? ' has-ocr' : '')} onSubmit={event => { event.preventDefault(); if (!invalidConcurrency) void save(); }}>
       <fieldset className="mw-fields mw-connection" aria-label="게이트웨이 연결" disabled={!!busy}>
         {protocols && <label className="mw-field"><span>API 형식</span>
-          <select className="mw-select" value={draft.protocol} onChange={event => set({protocol: event.target.value as Protocol})}>
+          <select className="ui-select mw-select" value={draft.protocol} onChange={event => set({protocol: event.target.value as Protocol})}>
             {protocols.map(p => <option key={p.value} value={p.value}>{p.name} · {p.path}</option>)}
           </select></label>}
         <div className="mw-address">
@@ -521,7 +521,7 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
         </div>
         {(value.slot === 'primary' || value.slot === 'secondary') && <label className="mw-field">
           <span>추론 방식</span>
-          <select className="mw-select" value={draft.reasoning ?? 'auto'}
+          <select className="ui-select mw-select" value={draft.reasoning ?? 'auto'}
             onChange={e => set({reasoning: e.target.value as Draft['reasoning']})}>
             <option value="auto">자동 · 추론 끄기 옵션 순차 확인</option>
             <option value="low">낮음 · reasoning_effort=low</option>
@@ -558,7 +558,7 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
         </div>
         <details className="mw-prompts" open={promptsOpen} onToggle={event => setPromptsOpen(event.currentTarget.open)}>
           <summary><SlidersHorizontal size={15} aria-hidden="true"/>고급 설정<span>{OCR_MODES[mode].name}</span><ChevronDown size={16} aria-hidden="true"/></summary>
-          <label className="mw-field"><span>읽는 방식</span><select className="mw-select" value={mode} onChange={event => set({ mode: event.target.value as OcrMode })}>
+          <label className="mw-field"><span>읽는 방식</span><select className="ui-select mw-select" value={mode} onChange={event => set({ mode: event.target.value as OcrMode })}>
             {(['auto', 'region', 'page'] as const).map(id => <option key={id} value={id}>{OCR_MODES[id].name} ({OCR_MODES[id].detail})</option>)}</select></label>
           {OCR_PROMPTS[mode].map(({ key, label }) => <label key={key} className="mw-field"><span>{label}</span>
             <input value={draft[key] ?? ''} spellCheck={false} maxLength={500} placeholder={promptDefaults(kind)[key]} onChange={event => set({ [key]: event.target.value } as Partial<Draft>)} /></label>)}

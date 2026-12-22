@@ -328,7 +328,7 @@ function SourceEditor({ source, onClose, onSaved, onRemove }: { source?: Source;
         <input ref={nameRef} value={name} onChange={event => setName(event.target.value)} maxLength={60} placeholder="예: 원천 시스템 이름"/>
         <small>검색 컬렉션과 내보낼 묶음을 가르는 이름입니다. OpenCode가 폴더를 parse 하며 만든 원천은 폴더 이름이 들어가 있으니 필요하면 바꾸세요.</small></label>
       <div className="sl-where"><HardDrive size={16} aria-hidden="true"/>
-        {roots && roots.roots.length > 1 ? <select aria-label="허용 폴더" value={rootIndex} onChange={event => { setRootIndex(Number(event.target.value)); setPath(''); }}>
+        {roots && roots.roots.length > 1 ? <select className="ui-select" aria-label="허용 폴더" value={rootIndex} onChange={event => { setRootIndex(Number(event.target.value)); setPath(''); }}>
           {roots.roots.map(item => <option key={item.index} value={item.index}>{item.path}</option>)}</select>
           : <code>{root?.path ?? (roots ? '열 수 있는 허용 폴더가 없습니다' : '허용 폴더 확인 중')}</code>}</div>
       {root && <nav className="sl-crumbs" aria-label="고른 폴더">

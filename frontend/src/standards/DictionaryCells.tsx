@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { RotateCcw, Send } from 'lucide-react';
 import { Modal, useConfirm } from '../ui';
+import CellEditor, { measure } from './CellEditor';
+import type { CellBox } from './CellEditor';
 import { json, rememberName, rememberedName, send, sourcePathText } from './api';
 import type { Entry, Kind } from './api';
 import { kinds } from './governance';
@@ -55,13 +57,13 @@ export function DictionaryCell({entry,column,children,edits}:{entry:Entry; colum
   const version=edits?.version;
   const editable=!!version && !edits?.stale && key!=='id' && !column.derived && entry.deleted!=='Y';
   const current=edits?.stale ? undefined : edits?.draft?.rows[entry.line]?.values[key];
-  const [input,setInput]=useState<{value:string;base:string}>();
+  const [input,setInput]=useState<{value:string;base:string;box?:CellBox}>();
   const ref=useRef<HTMLTableCellElement>(null);
   const done=useRef(false);
   function begin(){
     if (!editable || !version || input) return;
     done.current=false;
-    setInput({value:current ?? cell(entry,key),base:version});
+    setInput({value:current ?? cell(entry,key),base:version,box:measure(ref.current)});
   }
   function finish(cancel=false){
     if (!input || done.current) return;
@@ -70,7 +72,7 @@ export function DictionaryCell({entry,column,children,edits}:{entry:Entry; colum
     setInput(undefined);
   }
   const label=entry.line+'행 '+column.label;
-  return <td ref={ref} tabIndex={editable?0:undefined} aria-label={editable?label:undefined}
+  return <td ref={ref} data-code={column.code || undefined} data-column={key} style={input?.box} tabIndex={editable?0:undefined} aria-label={editable?label:undefined}
     data-tip={column.derived}
     className={[column.derived?'dict-derived':'',(key==='description'?'std-desc':''),editable?'dict-writable':'',current!==undefined?'dict-modified':'',input?'dict-editing':''].join(' ')}
     title={editable ? current!==undefined ? '승인본 · '+(cell(entry,key)||'빈칸') : '두 번 클릭 또는 F2로 수정' : undefined}
@@ -85,9 +87,9 @@ export function DictionaryCell({entry,column,children,edits}:{entry:Entry; colum
         row.closest('table')?.rows[row.rowIndex+(dir===3?1:-1)]?.cells[target.cellIndex];
       if (adjacent?.tabIndex===0) {event.preventDefault();adjacent.focus();}
     }}>
-    {input ? <textarea aria-label={label+' 편집'} autoFocus rows={key==='sources'||key==='description'?3:1}
-      value={input.value} onFocus={e=>e.target.select()} onBlur={()=>finish()}
-      onChange={e=>setInput({...input,value:e.target.value})} onKeyDown={event=>{
+    {input ? <CellEditor label={label+' 편집'} multiline={key==='sources'||key==='description'} value={input.value} saveText="확정"
+      hint={current===undefined ? undefined : '승인본 · '+(cell(entry,key)||'빈칸')} change={value=>setInput({...input,value})}
+      blur={()=>finish()} save={()=>{finish();ref.current?.focus();}} cancel={()=>{finish(true);ref.current?.focus();}} onKeyDown={event=>{
         event.stopPropagation();
         if (event.nativeEvent.isComposing) return;
         const tab=event.key==='Tab';

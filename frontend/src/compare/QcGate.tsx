@@ -87,7 +87,7 @@ export function ParseOptionsForm({ format, busy, onProcess }: { format: string; 
     <small>이 문서만 다른 옵션으로 다시 파싱합니다. 비워 두면 파싱 설정 화면의 값을 씁니다.</small>
     {applicable.map(policy => {
       const current = policy.choices.find(choice => choice.value === policy.value)?.label.split(' — ')[0] ?? policy.value;
-      return <label key={policy.key}>{policy.label}<select value={picked[policy.key] ?? ''} onChange={event => setPicked({ ...picked, [policy.key]: event.target.value })}>
+      return <label key={policy.key}>{policy.label}<select className="ui-select" value={picked[policy.key] ?? ''} onChange={event => setPicked({ ...picked, [policy.key]: event.target.value })}>
         <option value="">파싱 설정대로({current})</option>
         {policy.choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}{choice.value === policy.default ? ' · 추천' : ''}</option>)}
       </select></label>;
@@ -144,11 +144,11 @@ export function QcPanel({ doc, onCompare, onProcess, busy }: { doc: LiveDoc; onC
     }}>
       <strong>원천 형식 지정</strong>
       <small>{contractReasons.length ? '파서가 고른 값이 확정되지 않았습니다. 원천 시스템의 형식을 알면 지정해 다시 파싱하세요.' : '파서가 고른 값 대신 원천 시스템의 형식으로 다시 파싱합니다.'}</small>
-      {isCsv && <label>구분자<select value={delimiter} onChange={event => setDelimiter(event.target.value)}>
+      {isCsv && <label>구분자<select className="ui-select" value={delimiter} onChange={event => setDelimiter(event.target.value)}>
         <option value="">파서가 고름{used ? ` (지금 ${DELIMITER_LABELS[used] ?? used})` : ''}</option>
         {Object.entries(DELIMITER_LABELS).map(([value, label]) => <option key={value} value={value}>{label}{alternatives.includes(value) ? ' — 다른 후보' : ''}</option>)}
       </select></label>}
-      <label>인코딩<select value={encoding} onChange={event => setEncoding(event.target.value)}>
+      <label>인코딩<select className="ui-select" value={encoding} onChange={event => setEncoding(event.target.value)}>
         <option value="">파서가 고름</option>
         {ENCODINGS.map(value => <option key={value} value={value}>{value}</option>)}
       </select></label>

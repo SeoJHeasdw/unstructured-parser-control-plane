@@ -1,0 +1,55 @@
+/* ---------- 셀 편집기 ---------- */
+td:has(> .cell-editor) { position:relative; z-index:6; padding:0; overflow:visible; }
+.cell-editor {
+  position:absolute; z-index:6; inset:-1px auto auto -1px; display:flex; flex-direction:column; width:max(calc(100% + 2px), 264px);
+  border-radius:var(--r-2); background:var(--surface); box-shadow:0 0 0 2px var(--accent), var(--shadow-float);
+  text-align:left; white-space:normal; animation:ui-fade .1s ease-out;
+}
+.cell-editor.is-long { width:max(calc(100% + 2px), 380px); }
+.cell-editor.is-up { inset-block:auto -1px; }
+.cell-editor.has-error { box-shadow:0 0 0 2px var(--bad), var(--shadow-float); }
+.cell-editor textarea {
+  display:block; width:100%; min-height:40px; max-height:220px; padding:10px 12px; border:0; border-radius:var(--r-2) var(--r-2) 0 0; outline:none; resize:none;
+  field-sizing:content; background:transparent; color:var(--ink-1); font-size:var(--fs-md); font-weight:400; line-height:1.5; overflow-wrap:anywhere;
+}
+.cell-editor textarea:focus-visible { outline:none; }
+:is(.term-abbr, [data-code]) > .cell-editor textarea { font-family:var(--font-mono); font-size:var(--fs-sm); line-height:1.6; }
+.cell-hint,.cell-error { margin:0; padding:0 12px 8px; color:var(--ink-3); font-size:var(--fs-xs); font-weight:400; line-height:1.5; word-break:keep-all; }
+.cell-error { color:var(--bad); }
+.cell-choices { display:flex; flex-wrap:wrap; gap:4px; padding:0 12px 10px; }
+.cell-choices button { min-height:24px; padding:0 8px; border:1px solid var(--rule-strong); border-radius:var(--r-full); background:var(--surface); color:var(--ink-2); font-size:var(--fs-xs); }
+.cell-choices button:is(:hover,[aria-pressed=true]) { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
+.cell-foot { display:flex; justify-content:flex-end; gap:4px; padding:6px; border-top:1px solid var(--rule); border-radius:0 0 var(--r-2) var(--r-2); background:var(--surface-2); }
+.cell-foot button { display:inline-flex; align-items:center; gap:6px; min-height:28px; padding:0 6px 0 9px; border:0; border-radius:var(--r-1); background:transparent;
+  color:var(--ink-2); font-size:var(--fs-xs); font-weight:500; white-space:nowrap; }
+.cell-foot button:hover:enabled { background:var(--surface-3); color:var(--ink-1); }
+.cell-foot .is-save { background:var(--accent); color:var(--on-accent); font-weight:600; }
+.cell-foot .is-save:hover:enabled { background:var(--action-hover); color:var(--on-accent); }
+.cell-foot .is-save .ui-kbd { border-color:transparent; background:rgba(255,255,255,.18); color:inherit; }
+@media(pointer:coarse) { .cell-foot button { min-height:40px; padding-inline:12px; } .cell-foot .ui-kbd { display:none; } }
+
+/* 편집할 수 있는 칸: 올리면 옅은 테두리와 연필, 초점이 오면 굵은 테두리 */
+:is(.term-editable[tabindex], .design-grid .writable, .std-dictionary .dict-writable) { cursor:text; }
+@media(hover:hover) {
+  :is(.term-editable[tabindex], .design-grid .writable, .std-dictionary .dict-writable):not(:has(> .cell-editor)):hover { box-shadow:inset 0 0 0 1px var(--accent-line); }
+}
+:is(.term-editable, .design-grid td[data-cell], .std-dictionary .dict-writable):focus { outline:2px solid var(--accent); outline-offset:-2px; }
+td:has(> .cell-editor):focus-within { outline:none; }
+
+/* ---------- 값의 출처 ----------
+ * 값 앞의 짧은 막대가 어디서 온 값인지 알린다. AI 추정만 끊긴 막대라 색을 못 가려도 구별된다. */
+[data-origin] { --tick:var(--ink-4); }
+[data-origin=term],[data-origin=dictionary] { --tick:var(--origin-term); }
+[data-origin=words] { --tick:var(--origin-words); }
+[data-origin=domain] { --tick:var(--origin-domain); }
+[data-origin=manual] { --tick:var(--origin-manual); }
+[data-origin=ai] { --tick:var(--origin-ai); }
+[data-origin=cited] { --tick:var(--evidence-ink); }
+.mapping-value,.term-provenance { position:relative; display:inline-block; max-width:100%; padding-left:9px; }
+.term-provenance:not([data-origin]) { padding-left:0; }
+.term-provenance:not([data-origin])::before { display:none; }
+.mapping-value::before,.term-provenance::before { content:""; position:absolute; left:0; top:50%; width:3px; height:1em; border-radius:2px; background:var(--tick); transform:translateY(-50%); }
+:is(.mapping-value,.term-provenance)[data-origin=ai]::before { border-radius:0; background:repeating-linear-gradient(var(--tick) 0 4px,transparent 4px 6px); }
+/* 사람이 확인해야 하는 AI 추정값만 칸 바탕까지 칠한다. */
+.term-table td.term-detail:has(> .term-provenance[data-origin=ai]), .mapping-grid > tbody > tr > td:has(> .mapping-value[data-origin=ai]):not([colspan]) { background:var(--comparison-surface); }
+.mapping-value { vertical-align:middle; overflow:hidden; text-overflow:ellipsis; }

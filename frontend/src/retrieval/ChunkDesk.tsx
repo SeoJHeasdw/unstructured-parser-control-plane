@@ -251,11 +251,11 @@ export function ChunkDesk({active,doc,config,transfer,onConsumed,onCompare,onDir
         {dialog==='embed' && <>
           <p>{saved.strategy_label} · 청크 {fmtInt(rows.length)}개</p>
           <div className="cw-model-heading"><strong>임베딩 모델</strong>{!busy && settings('embed')}</div>
-          {target ? <select aria-label="저장 청크 임베딩 모델" disabled={!!busy} value={target.key} onChange={e=>setModel(e.target.value)}>
+          {target ? <select className="ui-select" aria-label="저장 청크 임베딩 모델" disabled={!!busy} value={target.key} onChange={e=>setModel(e.target.value)}>
             {models.map(m=><option value={m.key} key={m.key}>{m.model} · {m.label}</option>)}
           </select> : <p className="cw-info">설정에서 임베딩 모델을 연결하면 실행할 수 있습니다.</p>}
           <strong>저장 위치</strong>
-          {config.milvus?.configured ? <select aria-label="벡터 저장 위치" value={local?'local':'milvus'} disabled={!!busy} onChange={e=>setLocal(e.target.value==='local')}>
+          {config.milvus?.configured ? <select className="ui-select" aria-label="벡터 저장 위치" value={local?'local':'milvus'} disabled={!!busy} onChange={e=>setLocal(e.target.value==='local')}>
             <option value="milvus">Milvus · {config.milvus.db} · {config.milvus.uri}</option><option value="local">이 PC에만 저장</option>
           </select> : <p>이 PC · Milvus 미연결</p>}
           {target && <p>아직 임베딩하지 않은 청크 본문을 선택한 모델로 보냅니다. {milvus?'본문과 벡터를 Milvus의 모델별 전용 컬렉션에 적재합니다. 없으면 새로 만들고 이 PC에도 벡터를 캐시합니다.':'벡터는 이 PC에 저장합니다.'}</p>}
@@ -267,7 +267,7 @@ export function ChunkDesk({active,doc,config,transfer,onConsumed,onCompare,onDir
           <strong>청크 {selected+2}</strong><pre>{suggestion.right}</pre>
         </> : <>
           <div className="cw-model-heading"><strong><Sparkles size={15}/>생성 모델</strong>{!busy && settings('chat')}</div>
-          {llm ? <select aria-label="분할 제안 모델" disabled={!!busy} value={llm.key} onChange={e=>setChat(e.target.value)}>
+          {llm ? <select className="ui-select" aria-label="분할 제안 모델" disabled={!!busy} value={llm.key} onChange={e=>setChat(e.target.value)}>
             {chats.map(c=><option key={c.key} value={c.key}>{c.label} · {c.model}</option>)}
           </select> : <p className="cw-info">설정에서 생성 모델을 연결하면 이 청크를 두 개로 나눌 위치를 제안받을 수 있습니다.</p>}
           <p>제안받기를 누르면 청크 {selected+1}의 본문만 생성 모델로 보냅니다. 문장이나 행 사이에서 한 곳을 추천합니다.</p>

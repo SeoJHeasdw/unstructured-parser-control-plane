@@ -595,7 +595,7 @@ it('추천을 중지하면 실행 중인 행만 마치고, 먼저 끝난 행의 
   expect(screen.queryByRole('dialog')).toBeNull();
   await user.click(screen.getByRole('button',{name:'중지'}));
   release(json(result));
-  expect(await screen.findByText(/중지 · 추천 3행 · 자체 검토 3행 · 미처리 1행/)).toBeTruthy();
+  expect(await screen.findByRole('group',{name:/중지 · 추천 3행 · 자체 검토 3행 · 미처리 1행/})).toBeTruthy();
   expect(asked).toEqual([1,2,3]);
 });
 
@@ -651,7 +651,7 @@ it('영문명부터 입력하고 약어와 여러 줄 설명을 저장한다. �
   english.focus();
   await user.keyboard('{Enter}Asset Number{Tab}');
   await waitFor(()=>expect(document.activeElement).toBe(screen.getByLabelText('3행 영문 약어')));
-  expect(english.dataset.origin).toBe('manual');
+  expect(within(english).getByText('직접 입력')).toBeTruthy();
   await user.keyboard('{F2}AST_NO{Enter}');
   await screen.findByText('AST_NO');
   await user.dblClick(screen.getByLabelText('3행 용어 설명'));

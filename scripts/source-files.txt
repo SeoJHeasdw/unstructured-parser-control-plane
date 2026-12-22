@@ -336,6 +336,7 @@ frontend/src/__tests__/chunk-typography.test.ts
 frontend/src/__tests__/chunk-workspace.test.tsx
 frontend/src/__tests__/compare-metrics.test.tsx
 frontend/src/__tests__/compare.test.tsx
+frontend/src/__tests__/design-tokens.test.ts
 frontend/src/__tests__/document-chunks.test.tsx
 frontend/src/__tests__/drop-files.test.ts
 frontend/src/__tests__/edge-cases.test.tsx
@@ -364,6 +365,7 @@ frontend/src/__tests__/standards-column-filters.test.tsx
 frontend/src/__tests__/standards-designs.test.tsx
 frontend/src/__tests__/standards-dictionary-columns.test.tsx
 frontend/src/__tests__/standards-progress.test.tsx
+frontend/src/__tests__/standards-register-home.test.tsx
 frontend/src/__tests__/standards-rules.test.tsx
 frontend/src/__tests__/standards.test.tsx
 frontend/src/__tests__/status-badge.test.tsx
@@ -383,6 +385,8 @@ frontend/src/api/search.ts
 frontend/src/api/sources.ts
 frontend/src/api/vectordb.ts
 frontend/src/app.css
+frontend/src/assets/fonts/PretendardVariable-LICENSE.txt
+frontend/src/assets/fonts/PretendardVariable.woff2
 frontend/src/chunkWorkspace.css
 frontend/src/compare/LiveCompare.tsx
 frontend/src/compare/OfficeSource.tsx
@@ -459,6 +463,7 @@ frontend/src/searchPipeline.css
 frontend/src/shell.css
 frontend/src/sourceLedger.css
 frontend/src/standards/AgentPanel.tsx
+frontend/src/standards/CellEditor.tsx
 frontend/src/standards/ColumnFilter.tsx
 frontend/src/standards/ColumnInspector.tsx
 frontend/src/standards/ContextDialog.tsx
@@ -478,6 +483,7 @@ frontend/src/standards/RecommendationBoard.tsx
 frontend/src/standards/RecommendationDialog.tsx
 frontend/src/standards/RecommendationReview.tsx
 frontend/src/standards/RecordActions.tsx
+frontend/src/standards/RegisterHome.tsx
 frontend/src/standards/RegistrationAgent.tsx
 frontend/src/standards/RegistrationCells.tsx
 frontend/src/standards/RelationDetails.tsx
@@ -499,10 +505,12 @@ frontend/src/standards/TermControls.tsx
 frontend/src/standards/TermReview.tsx
 frontend/src/standards/Transfer.tsx
 frontend/src/standards/TreeMenu.tsx
+frontend/src/standards/agent.css
 frontend/src/standards/ai.css
 frontend/src/standards/ai.ts
 frontend/src/standards/api.ts
 frontend/src/standards/catalog.css
+frontend/src/standards/cell.css
 frontend/src/standards/columnFilter.css
 frontend/src/standards/columnFilters.ts
 frontend/src/standards/designs.css
@@ -516,6 +524,7 @@ frontend/src/standards/main.tsx
 frontend/src/standards/reader.css
 frontend/src/standards/recommendation.css
 frontend/src/standards/recommendations.ts
+frontend/src/standards/register.css
 frontend/src/standards/register.ts
 frontend/src/standards/relations.css
 frontend/src/standards/rules.css

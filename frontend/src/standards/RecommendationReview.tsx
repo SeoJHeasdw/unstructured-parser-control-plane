@@ -3,6 +3,7 @@ import { Modal } from '../ui';
 import { RequestError, rememberName, rememberedName } from './api';
 import type { SourceTarget } from './governance';
 import type { Candidate } from './register';
+import { Citation } from './AgentPanel';
 import * as api from './recommendations';
 import { CompareCell } from './TermColumns';
 import TermReview from './TermReview';
@@ -90,7 +91,7 @@ export function RowReview({id,line,close,read,applied,again}:ReviewProps) {
             {c.basis && <small>{c.basis}</small>}
             {c.reason && <p>AI 추천 이유 · {c.reason}</p>}
             {c.comparison && <p>AI 의견 · {c.comparison}</p>}
-            {c.target && <button className="text-button" onClick={()=>read(c.target!)}>{c.citation}</button>}
+            {c.target && <Citation text={c.citation ?? ''} open={()=>read(c.target!)}/>}
             <CompareCell items={c.compare}/>
           </div>)}
           {proposal.errors[kind] && <p className="std-note is-warn">{proposal.errors[kind]}</p>}
