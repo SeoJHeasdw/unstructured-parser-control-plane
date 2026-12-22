@@ -710,7 +710,7 @@ it('같은 이름의 용어를 원천별로 펼치고 구성 단어와 정의를
   vi.stubGlobal('fetch',vi.fn(async (url:string) => url.includes('/entries?') ? json({total:2,matched:url.includes('system=BILL') ? 1 : 2,systems:{SHOP:1,BILL:1},
     entries:url.includes('system=BILL') ? entries.slice(1) : entries}) : json(state({terms}))));
   render(<><StandardsDictionary active onNavigate={()=>{}}/><ToastLayer/></>);
-  await screen.findByText('BILL.T.NM');
+  await screen.findByRole('button',{name:'BILL.T.NM 관계 보기'});
   await user.click(screen.getAllByRole('button',{name:'고객 명'})[1]);
   const details=within(screen.getByText('대상의 이름').closest('.gov-term-detail') as HTMLElement);
   expect(details.getByText('BILL 정의')).toBeTruthy();
@@ -730,7 +730,7 @@ it('같은 이름의 용어를 원천별로 펼치고 구성 단어와 정의를
   expect(edit.getByLabelText('시스템 2')).toHaveProperty('value','');
   await user.click(edit.getByRole('button',{name:'취소'}));
   await user.selectOptions(screen.getByRole('combobox',{name:'원천 시스템 필터'}),'BILL');
-  await screen.findByText('BILL.T.NM');
+  await screen.findByRole('button',{name:'BILL.T.NM 관계 보기'});
   expect(screen.queryByText('SHOP.T.NM')).toBeNull();
 });
 

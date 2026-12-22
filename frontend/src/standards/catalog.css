@@ -58,10 +58,19 @@
 .std-dictionary .std-dict-search { gap: 8px; margin-bottom: 14px; }
 .std-dictionary .std-dict-search .search-box { flex: 1 1 240px; }
 .std-dictionary > .std-table-wrap, .review-scroll { background: var(--surface); max-height: max(360px, calc(100dvh - 300px)); overflow: auto; }
+/* 사전 화면은 남은 높이를 표가 채우고 표 안에서만 스크롤한다. */
+@media (min-width:801px) and (min-height:640px) {
+  .shell-content:has(> div:not([hidden]) > .std-page > .std-dictionary > .std-table-wrap) { display:flex; flex-direction:column; height:calc(100dvh - var(--shell-header-height)); padding-bottom:14px; }
+  .shell-content > div:not([hidden]):has(> .std-page > .std-dictionary > .std-table-wrap) { flex:1; min-height:0; }
+  .std-page:has(> .std-dictionary > .std-table-wrap) { display:flex; flex-direction:column; height:100%; }
+  .std-dictionary:has(> .std-table-wrap) { display:flex; flex:1; flex-direction:column; min-height:0; }
+  .std-dictionary > .std-table-wrap { flex:0 1 auto; min-height:280px; max-height:none; }
+}
 .std-dictionary > .std-table-wrap > table > thead th, .review-table th { z-index: 1; }
 .std-dictionary .std-table.is-compact > tbody > tr > td { vertical-align: middle; }
 .std-dictionary .std-table.is-compact > tbody > tr:hover, .review-table > tbody > tr:hover { background: var(--surface-2); }
-.std-dictionary .gov-paths code { font-size: var(--fs-xs); }
+.std-dictionary .gov-paths code { font-size: var(--fs-xs); white-space:normal; }
+.gov-path-end { white-space:nowrap; }
 .std-dictionary .std-note { margin-bottom: 10px; }
 .review-page.std-page { gap: 12px; }
 .review-filters { gap: 8px; }
@@ -143,7 +152,9 @@
 .dict-edit-bar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px; padding:8px 8px 8px 14px; border-radius:var(--r-2); background:var(--accent-soft); color:var(--accent); font-size:var(--fs-sm); }
 .dict-edit-bar [role=alert] { color:var(--bad); }
 .std-dictionary .dict-writable { min-width:90px; max-width:340px; overflow-wrap:break-word; }
-.std-dictionary td:is([data-column=english],[data-column=name]) { min-width:168px; }
+.std-dictionary td[data-column=name] { min-width:168px; }
+.std-dictionary td[data-column=english] { min-width:150px; }
+.std-dictionary .has-no-note td[data-column=note] { min-width:0; }
 .std-dictionary .dict-modified { background:var(--warn-soft); color:var(--ink-1); box-shadow:inset 3px 0 var(--origin-manual); white-space:pre-wrap; }
 .dict-diff { margin-block:5px 18px; max-height:44vh; }
 .dict-diff td { white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -152,6 +163,8 @@
 .dict-sync { display:flex; align-items:center; gap:8px; color:var(--ink-3); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; }
 .dict-sync.is-stale > span { color:var(--warn); }
 .dict-sync button { min-height:28px; padding:0 10px; font-size:var(--fs-xs); }
+.dict-sync.is-stale button:enabled { border-color:var(--warn-line); background:var(--warn-soft); color:var(--warn); }
+.dict-sync.is-stale button:enabled:hover { border-color:var(--warn); }
 .review-ai-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; min-height:48px; padding:8px 14px 8px 8px; border:1px solid var(--comparison-line); border-radius:var(--r-2);
   background:var(--comparison-surface); color:var(--ink-3); font-size:var(--fs-xs); }
 .review-ai-tools .agent-models { max-width:min(420px,100%); margin-left:0; }

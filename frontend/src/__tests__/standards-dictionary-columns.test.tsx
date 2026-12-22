@@ -59,11 +59,13 @@ it('단어 사전은 고정한 열을 보이고 계산 열은 편집하지 않�
   expect(screen.getByRole('button', { name: 'AI 유의어 후보' })).toHaveProperty('disabled', true);
   expect(screen.getByRole('button', { name: 'AI 유의어 후보' }).dataset.tip).toContain('생성 모델 미설정');
   expect(screen.queryByRole('link', { name: '모델 연결' })).toBeNull();
-  expect(screen.getByRole('button', { name: '동기화' }).className).toContain('button-primary');
+  expect(screen.getByRole('button', { name: '동기화' }).closest('.dict-sync')!.className).toContain('is-stale');
+  expect(document.querySelectorAll('.button-primary')).toHaveLength(1);
+  expect(screen.queryByRole('link', { name: 'AI 용어 추천' })).toBeNull();
   await user.click(screen.getByRole('button', { name: '동기화' }));
   await waitFor(() => expect(calls.some(([url, init]) => url.includes('/dictionary/sync') && init?.method === 'POST')).toBe(true));
   await waitFor(() => expect(screen.queryByText(/사전 변경 후 미반영/)).toBeNull());
-  expect(screen.getByRole('button', { name: '동기화' }).className).toContain('button-secondary');
+  expect(screen.getByRole('button', { name: '동기화' }).closest('.dict-sync')!.className).not.toContain('is-stale');
 });
 
 it('삭제한 항목은 따로 골라 보고 관리자 키로 복원한다', async () => {

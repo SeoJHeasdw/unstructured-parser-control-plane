@@ -66,7 +66,8 @@ function EntryTable({ kind, entries, edit, history, duplicate, explore, edits, f
     return [entry.name,context].filter(Boolean).join(' ');
   };
   const columns = COLUMNS[kind].filter(column => !!edits || (!column.derived && (term || column.key === 'classifier' || column.key === 'name' || column.key === 'abbr' || entries.some(entry => cell(entry, column.key)))));
-  return <div className="std-table-wrap"><table className="std-table is-compact">
+  const noNote = !entries.some(entry => cell(entry, 'note')) && !Object.values(edits?.draft?.rows ?? {}).some(row => 'note' in row.values);
+  return <div className="std-table-wrap"><table className={'std-table is-compact' + (noNote ? ' has-no-note' : '')}>
     <thead><tr>{!edit && <th scope="col">줄</th>}{columns.map(column => <th key={column.key} scope="col" className={column.derived ? 'dict-derived' : undefined}>
         {column.label}{column.derived && <HelpTip icon={<LockKeyhole size={13} aria-hidden="true"/>} text={column.derived}/>}{column.tip && <HelpTip text={column.tip}/>}<ColumnFilter column={column.key} label={column.label} source={filters}/></th>)}
       {edit && <th scope="col" className="dict-actions">탐색 · 변경 요청
@@ -87,7 +88,11 @@ function EntryTable({ kind, entries, edit, history, duplicate, explore, edits, f
         : column.key === 'description' && entry.description ? <span className="std-clamp" title={entry.description}>{entry.description}</span>
         : column.key === 'usage' ? entry.usage === undefined ? <span className="std-blank" data-tip="동기화 전입니다">—</span> : <span>{entry.usage.toLocaleString()}개</span>
         : column.key === 'sources' ? entry.sources?.length ? <div className="gov-paths">
-          {entry.sources.slice(0,2).map(row => <code key={sourcePathText(row)}>{!row.system && <span className="std-code is-warn">시스템 미상</span>} {sourcePathText(row)} {explore && <button className="rel-path" aria-label={sourcePathText(row)+' 관계 보기'} onClick={() => explore(entry,sourcePathText(row))}><Network size={13}/></button>}</code>)}
+          {entry.sources.slice(0,2).map(row => {
+            const path = sourcePathText(row), cut = path.lastIndexOf('.') + 1;
+            return <code key={path}>{!row.system && <span className="std-code is-warn">시스템 미상</span>} {path.slice(0,cut).split(/(?<=\.)/).map((part,i) => <Fragment key={i}>{part}<wbr/></Fragment>)}
+              <span className="gov-path-end">{path.slice(cut)} {explore && <button className="rel-path" aria-label={path+' 관계 보기'} onClick={() => explore(entry,path)}><Network size={13}/></button>}</span></code>;
+          })}
           {entry.sources.length > 2 && <small>외 {entry.sources.length-2}건</small>}</div> : <span className="std-blank">미연결</span>
         : cell(entry, column.key) ? column.code ? <code>{cell(entry, column.key)}</code> : cell(entry, column.key) : <span className="std-blank">—</span>}</DictionaryCell>)}
       {edit && <td className="dict-actions"><div className="gov-row-actions">
@@ -341,7 +346,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
         <div className={'dict-sync' + (behind ? ' is-stale' : '')}>
           <span role="status" data-tip="단어별 관련 시스템과 연결 용어 수를 마지막으로 센 때입니다.">
             {sync?.synced ? (sync.stale ? '사전 변경 후 미반영, ' : '마지막 동기화 ') + savedAt(sync.synced) : '동기화 전'}{sync?.by && ', ' + sync.by}</span>
-          <button className={behind ? 'button-primary' : 'button-secondary'} disabled={syncing || !state?.words} onClick={recount}
+          <button className="button-secondary" disabled={syncing || !state?.words} onClick={recount}
             data-tip={state?.words ? '승인된 용어를 기준으로 단어별 관련 시스템과 연결 용어 수를 다시 셉니다.' : '단어 사전을 먼저 등록하세요.'}>
             <RefreshCw size={14} className={syncing ? 'ui-spin' : undefined}/>{syncing ? '동기화 중…' : '동기화'}</button>
         </div>
@@ -374,7 +379,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
           disabled={!configured || !list?.entries.length || removed === 'only'}
           data-tip={configured ? '현재 목록에서 뜻이 가까운 단어 쌍을 찾습니다. 단어 신청·수정에서도 AI 영문명·약어와 정의 초안을 받을 수 있습니다.' : setupHint}
           onClick={() => setSimilar(true)}><Sparkles size={15}/>AI 유의어 후보</button> :
-          <WorkspaceLink className="button-secondary std-ai-action" to={{page:'register'}} onNavigate={onNavigate}
+          kind === 'terms' && <WorkspaceLink className="button-secondary std-ai-action" to={{page:'register'}} onNavigate={onNavigate}
             data-tip={configured ? '원천 컬럼별로 AI 후보와 사전값을 비교해 용어를 신청합니다.' : setupHint}>
             <Sparkles size={15}/>AI 용어 추천</WorkspaceLink>}
         <button type="button" disabled={!state} className="button-secondary" onClick={() => setImporting(true)}>

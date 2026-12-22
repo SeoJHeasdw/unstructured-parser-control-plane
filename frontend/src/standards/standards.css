@@ -304,7 +304,7 @@ a.button-secondary { text-decoration: none; }
 /* 표준 화면의 목록 표: 머리글은 조용하게, 값은 또렷하게 */
 .std-dictionary .std-table.is-compact, .std-page .review-table { font-size: var(--type-control); background: var(--surface); }
 .std-dictionary .std-table.is-compact > tbody > tr > td { vertical-align: middle; padding-block: 9px; }
-.std-dictionary .gov-paths { min-width: 210px; }
+.std-dictionary .gov-paths { min-width: 165px; }
 .std-dictionary .gov-paths code { font-size: var(--fs-xs); line-height: 1.5; }
 .std-dictionary .std-table-wrap { border-radius: var(--r-2); }
 .ui-dialog .gov-form, .ui-dialog .catalog-editor.gov-form { gap: 16px; }
