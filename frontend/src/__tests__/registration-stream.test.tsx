@@ -119,6 +119,62 @@ it('여는 말, 찾은 근거, 맞은 사전 항목, 쓰는 중인 이름을 온
   expect(table.querySelector('[data-line="24"]')).toBeTruthy();
 });
 
+const row=(line:number,extra={})=>({line,column:'COL'+line,state:'missing',name:'',table:'T',version:1,...extra});
+const connections=(reasoning:string)=>[{key:'primary',label:'기본',model_id:'m',reasoning}];
+
+it('추론하는 동안 마지막 한 줄과 양을 보이고, 누르면 전체를 펼치며, 끝나면 시간 내역을 남긴다',async()=>{
+  const user=userEvent.setup(), encoder=new TextEncoder();
+  let live:ReadableStreamDefaultController<Uint8Array>|undefined, id=0;
+  const send=(...frames:[string,unknown][])=>act(()=>{for(const [event,value] of frames)live!.enqueue(encoder.encode(packet(++id,event,value)));});
+  const fetch=vi.fn(async(url:string,_init?:RequestInit)=>{
+    if(url.endsWith('/ai/status'))return json({configured:true,connections:connections('auto')});
+    if(url.endsWith('/agent'))return json({action:'suggest',lines:[23],queries:{},instruction:''});
+    if(url.endsWith('/suggest'))return sse(new ReadableStream<Uint8Array>({start(controller){live=controller;}}));
+    return json({id:7,prompt:'',created:'',documents:[],linked:[],rows:[row(23)]});
+  });
+  vi.stubGlobal('fetch',fetch);
+  render(<Register active work={7} onNavigate={()=>{}}/>);
+  await user.click(await screen.findByRole('button',{name:/1개 행 일괄 추천/}));
+  await waitFor(()=>expect(live).toBeTruthy());
+  const body=JSON.parse(String(fetch.mock.calls.find(([url])=>url.endsWith('/suggest'))![1]?.body));
+  expect(body.effort).toBe('high');
+  const log=screen.getByRole('log',{name:'작업 대화'}), table=screen.getByRole('table');
+  send(['early',{standard:[],nonstandard:[],dictionary:[{...candidate('설비 번호','dictionary'),basis:'용어 사전'}],context:'c',documents:[]}],
+    ['stage','thinking'],['thinking',{text:'먼저 식별자를 본다.\n설비를 가리키는 ',tokens:900,seconds:20}],['thinking',{text:'번호로 보인다',tokens:1200,seconds:30}]);
+  expect(await within(log).findByText('설비를 가리키는 번호로 보인다')).toBeTruthy();
+  expect(log.textContent).toContain('확인 전 · 약 1,200토큰 30초 · 초당 40');
+  expect(log.textContent).not.toContain('먼저 식별자를 본다');
+  expect(within(table).getByRole('button',{name:/설비 번호/})).toHaveProperty('disabled',true);
+  await user.click(within(log).getByRole('button',{name:'모델의 추론 펼치기'}));
+  expect(within(log).getByLabelText('모델의 추론').textContent).toContain('먼저 식별자를 본다');
+  send(['spent',{wait:12,thinking:{tokens:6200,seconds:123},answer:{tokens:180,seconds:4}}],
+    ['result',{standard:[candidate('자산 번호')],nonstandard:[],errors:{},hits:0,matches:1}]);
+  expect(await within(log).findByText('첫 글자까지 12초, 추론 약 6,200토큰 2분 3초, 답 약 180토큰 4초')).toBeTruthy();
+});
+
+it('추론에 한도를 다 쓴 행이 잇따르면 멈추고, 사전 후보는 남겨 다시 추천할 수 있게 한다',async()=>{
+  const user=userEvent.setup();
+  const asked:string[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+    if(url.endsWith('/ai/status'))return json({configured:true,connections:connections('low')});
+    if(url.endsWith('/agent'))return json({action:'suggest',lines:[1,2,3,4,5],queries:{},instruction:''});
+    if(url.endsWith('/suggest')){
+      asked.push(url);
+      return sse(packet(1,'early',{standard:[],nonstandard:[],dictionary:[{...candidate('설비 번호','dictionary'),basis:'용어 사전'}],context:'c',documents:[]})+
+        packet(2,'failure',{status:422,code:'limit',message:'추론에 출력 한도를 다 썼습니다.'}));
+    }
+    return json({id:7,prompt:'',created:'',context:'c',documents:[],linked:[],rows:[1,2,3,4,5].map(line=>row(line))});
+  }));
+  render(<Register active work={7} onNavigate={()=>{}}/>);
+  await user.click(await screen.findByRole('button',{name:/5개 행 일괄 추천/}));
+  expect(await screen.findByRole('button',{name:'남은 5행 이어서 추천'})).toBeTruthy();
+  expect(asked.length).toBeLessThanOrEqual(3);
+  const table=screen.getByRole('table');
+  expect(within(table).getAllByRole('button',{name:/설비 번호/})).toHaveLength(asked.length);
+  expect(within(table).getAllByText('모델의 추천을 받지 못함')).toHaveLength(asked.length);
+  expect(screen.getByRole('button',{name:/5개 행 일괄 추천/})).toBeTruthy();
+});
+
 it('위로 올려 읽는 동안에만 따라가기를 멈춘다',async()=>{
   const observers=new Set<()=>void>(), grow=()=>observers.forEach(call=>call());
   vi.stubGlobal('ResizeObserver',class {constructor(call:()=>void){observers.add(call);}observe(){}disconnect(){}});

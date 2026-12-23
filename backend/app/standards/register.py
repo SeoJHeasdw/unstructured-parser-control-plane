@@ -502,7 +502,7 @@ def combined(chat, prepared, hits, proposal, errors):
     for ref, hit in zip(payload["근거"], hits):
         ref.update(위치=hit["location"], 일치=hit["reason"])
     sent = set()
-    reply = metrics.ask("combined", chat, registration_prompts.COMBINED, payload, sent=sent, retry_output=True)
+    reply = metrics.ask("combined", chat, registration_prompts.COMBINED, payload, sent=sent, whole=True)
     kinds = ("standard", "nonstandard")
     if not any(isinstance(reply.get(kind), list) for kind in kinds):
         raise HTTPException(422, "추천 목록을 받지 못했습니다. 이 행을 다시 추천해 주세요.")
@@ -546,14 +546,22 @@ def suggest(store, rid, line, chat, options=None):
                               [{"name": t[0], "abbr": t[1], "term": True} for t in entries["용어"]] +
                               [{"name": w[0], "abbr": w[2], "term": False} for w in entries["단어"]])
     proposal, errors = {"standard": [], "nonstandard": []}, {}
+    facts = dict(version=row["version"], prompt=work["prompt"], documents=documents, queries=queries, hits=len(hits), instruction=instruction)
+
+    def matches():
+        return sum(map(len, prepared[2]["사전"].values()))
+
     if compact:
+        known = {**proposal, **facts, "context": context, "dictionary": dictionary_candidates(finish, row, []), "matches": matches()}
+        registration_stream.early(known)
         try:
             combined(chat, prepared, hits, proposal, errors)
-        except assist.ThinkingOnly as exc:
-            raise HTTPException(422, f"모델이 출력 한도 {metrics.LIMITS[1]:,}토큰을 추론에 다 쓰고 답을 내지 않았습니다. 추론을 끄거나 낮추고, "
-                                     "그래도 같으면 다른 모델을 고르세요.") from exc
-        except assist.OutputLimit as exc:
-            raise HTTPException(422, "출력 한도를 늘려 다시 요청했지만 답이 끝까지 오지 않았습니다. 이 행을 다시 추천하거나 다른 모델을 고르세요.") from exc
+        except HTTPException as exc:
+            if isinstance(exc, (assist.ThinkingOnly, assist.OutputLimit)):
+                reason = exc.detail if isinstance(exc, assist.ThinkingOnly) else "답이 출력 한도에서 잘렸습니다. 이 행을 다시 추천하거나 다른 모델을 고르세요."
+                exc = assist.LimitReached(422, reason)
+            _keep_known(store, rid, line, row, {**known, "errors": {"model": exc.detail}, "at": now()})
+            raise exc
         proposal.update(context=context, dictionary=dictionary_candidates(finish, row, proposal["standard"]))
     else:
         for stage in ("standard", "nonstandard", "review"):
@@ -565,13 +573,10 @@ def suggest(store, rid, line, chat, options=None):
                 if stage == "nonstandard" and exc.status_code == 409:
                     raise
                 errors[stage] = exc.detail
-    dictionary = prepared[2]["사전"]
     for candidate in (*proposal["standard"], *proposal["nonstandard"]):
         if "target" in candidate:
             candidate["target"]["token"] = row["column"]
-    proposal.update(errors=errors, at=now(), version=row["version"], prompt=work["prompt"],
-                    documents=documents, queries=queries, hits=len(hits),
-                    matches=sum(map(len, dictionary.values())), instruction=instruction)
+    proposal.update(facts, errors=errors, at=now(), matches=matches())
     registration_stream.check()
     with store.session(write=True) as db:
         designs.checked(db, work["design"], line, row["version"])
@@ -581,6 +586,20 @@ def suggest(store, rid, line, chat, options=None):
             raise HTTPException(409, "맥락 문서 또는 지시가 변경됐습니다. 다시 추천해 주세요.")
         db.execute("INSERT OR REPLACE INTO registration_rows VALUES(?,?,?)", (rid, line, encode(proposal)))
     return proposal
+
+
+def _keep_known(store, rid, line, row, known):
+    """모델이 실패한 행에도 사전 후보를 남긴다. 같은 맥락에서 이미 받은 추천은 덮지 않는다."""
+    if not known["dictionary"]:
+        return
+    with store.session(write=True) as db:
+        work = _work(db, rid)
+        saved = db.execute("SELECT payload FROM registration_rows WHERE registration=? AND line=?", (rid, line)).fetchone()
+        previous = json.loads(saved[0]) if saved else {}
+        if (previous.get("context") == known["context"] and "model" not in previous["errors"] or _row(db, work["design"], line)["version"] != row["version"]
+                or context_key(store, db, work, _selection(db, work)) != known["context"]):
+            return
+        db.execute("INSERT OR REPLACE INTO registration_rows VALUES(?,?,?)", (rid, line, encode(known)))
 
 
 def _editable(db, rid, line, version):
@@ -595,13 +614,15 @@ def check_context(store, db, work, expected):
         raise HTTPException(409, "업무 자료·지시·사전이 바뀌었습니다. 새로고침한 뒤 신청 용어와 근거를 확인하세요.")
 
 
+UNCITED = "인용할 업무 자료가 없어 구성 단어의 뜻으로 쓴 설명입니다. 확인하세요."
 DESCRIBE = """확정된 용어의 업무 뜻을 한국어 한 문장으로 쓴다. 구성 단어의 뜻과 원천 컬럼, 근거에 맞춘다.
 단어 관계의 금칙어는 그 단어의 뜻으로 쓰지 않고, 유의어는 뜻을 구별해 쓴다. 용어 이름을 되풀이하거나 모르는 사실을 더하지 않는다.
-컬럼의 뜻을 직접 설명하는 근거가 있으면 id와 연속 원문 3~160자 quote를 함께 쓴다. 뜻을 알 단서가 없으면 definition을 빈 문자열로 둔다.
+컬럼의 뜻을 직접 설명하는 근거가 있으면 id와 연속 원문 3~160자 quote를 함께 쓴다. 그런 근거가 없으면 구성 단어의 뜻만 이어서 쓰고
+코드 값·시점·부서 같은 업무 사실은 짐작해 넣지 않는다. 구성 단어의 뜻도 없을 때만 definition을 빈 문자열로 둔다.
 {"definition":"설명","id":1,"quote":"원문"}"""
 
 
-def finalize(store, rid, line, body, chat):
+def finalize(store, rid, line, chat, body):
     """확정 용어의 영문명·영문 약어·도메인을 사전으로 채우고 용어 설명을 쓴다. 신청 검토를 열 때 부르며, 사람이 쓴 값은 두고 같은 맥락에서는 다시 만들지 않는다."""
     with store.session() as db:
         work, row = _editable(db, rid, line, body.version)
@@ -618,8 +639,10 @@ def finalize(store, rid, line, body, chat):
         mark = hashlib.sha256(encode([row["name"], context]).encode()).hexdigest()
         wanted = not (origins.get("definition") == "manual" and row["definition"] or term and term.description or row.get("described") == mark)
         shared = _shared(db, work, row, mark) if wanted else None
+        # 고른 후보의 설명은 같은 맥락에서 추천할 때 받은 것이라 다시 묻지 않는다.
+        picked = origins.get("definition") == "ai" and row["definition"] and row.get("recommendation_context") == context
         wanted = wanted and not shared
-        hits = relevant(evidence.ranked(db, documents, row, context_tokens(row), search_words(finish, row, work["prompt"]))) if wanted and chat else []
+        hits = relevant(evidence.ranked(db, documents, row, context_tokens(row), search_words(finish, row, work["prompt"]))) if wanted and chat and not picked else []
     before = encode(row)
     values = finish({"name": row["name"], "definition": row["definition"]}, "final")
     for key in ("english", "abbr", "domain"):
@@ -632,6 +655,8 @@ def finalize(store, rid, line, body, chat):
     elif shared:
         row.update(definition=shared, described=mark)
         origins["definition"] = "ai"
+    elif wanted and picked:
+        row["described"] = mark
     elif wanted:
         notice = _describe(store, chat, row, hits, finish, values, work["prompt"], mark)
     if encode(row) == before:
@@ -664,10 +689,10 @@ def _describe(store, chat, row, hits, finish, values, instruction, mark):
         payload["단어 관계"] = relations
     sent = set()
     try:
-        result = metrics.ask("describe", chat, DESCRIBE, payload, sent=sent, retry_output=True)
+        result = metrics.ask("describe", chat, DESCRIBE, payload, sent=sent, whole=True)
     except HTTPException as exc:
         return f"용어 설명을 만들지 못했습니다 · {exc.detail}"
-    text = assist.string(result.get("definition"), 500)
+    text = assist.string(result.get("definition"), 2000)
     if not text:
         return "용어 설명을 쓸 단서를 찾지 못했습니다. 직접 입력하세요."
     row.update(definition=text, described=mark)
@@ -676,10 +701,11 @@ def _describe(store, chat, row, hits, finish, values, instruction, mark):
         try:
             proof = metrics.citation(result, [h for h in hits if h["id"] in sent])
         except HTTPException:
-            return ""
+            return UNCITED
         row["target"] = {"source": proof["source"], "passage": proof["id"], "quote": proof["quote"], "token": row["column"]}
         row["citation"] = f'{proof["title"]} · {proof["location"]} “{proof["quote"]}”'
-    return ""
+        return ""
+    return UNCITED
 
 
 def _name(value):

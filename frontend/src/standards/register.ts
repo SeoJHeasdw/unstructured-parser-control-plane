@@ -1,5 +1,4 @@
 import { registrationRequest } from './stream';
-import type { ModelChoice } from './ai';
 import type { LiveRequest } from './stream';
 import { json, send } from './api';
 import type { Piece } from './api';
@@ -16,7 +15,8 @@ export type Candidate = {
   draft_fields?: Partial<Record<'english' | 'abbr' | 'domain', string>>; comparison?: string;
   unknown: string[]; domain: string; domains: string[]; compare: Similar[]; citation?: string; target?: Quote;
 };
-export type Proposal = {context?:string;dictionary?:Candidate[];version?:number; prompt?:string; standard: Candidate[]; nonstandard: Candidate[]; errors: {standard?: string; nonstandard?: string; review?:string}; review?:string; hits?:number; matches?:number; queries?:string[]; instruction?:string; at: string; documents: number[]};
+export type Proposal = {context?:string;dictionary?:Candidate[];version?:number; prompt?:string; standard: Candidate[]; nonstandard: Candidate[]; /** model: 모델이 답하지 못해 사전 후보만 남은 까닭 */
+  errors: {standard?: string; nonstandard?: string; review?:string; model?:string}; review?:string; hits?:number; matches?:number; queries?:string[]; instruction?:string; at: string; documents: number[]};
 export type RegistrationField = 'standard' | 'nonstandard' | 'name' | 'english' | 'abbr' | 'domain' | 'definition';
 export type WorkRow = Row & {recommendation_context?:string;manual_column?:'name'|'standard'|'nonstandard'; compare?: Similar[]; pieces?: TermPiece[]; proposal?: Proposal | null};
 export type FinalRow = WorkRow & {domains?: string[]; notice?: string};
@@ -47,5 +47,5 @@ export const submitWork = (id: number, author: string, note: string, rows: Row[]
     versions: Object.fromEntries(rows.map(r => [r.line, r.version]))}));
 
 /** 신청 검토를 열 때 확정 용어의 영문명·영문 약어·도메인·용어 설명을 채운다. notice는 채우지 못한 까닭. */
-export const finalizeRow = (id: number, row: WorkRow, choice: ModelChoice, context?: string) =>
-  send<FinalRow>(root + id + '/rows/' + row.line + '/finalize', json('POST', {version: row.version, context, ...choice}));
+export const finalizeRow = (id: number, row: WorkRow, live: LiveRequest, context?: string) =>
+  registrationRequest<FinalRow>(root + id, '/rows/' + row.line + '/finalize', {version: row.version, context}, live);

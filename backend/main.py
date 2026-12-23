@@ -120,12 +120,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         def chat(prompt, data, *, temperature=0, max_tokens=None):
             try:
-                return llm.answer(conn, prompt, data, max_tokens=max_tokens or (4096 if conn.reasoning in ("low", "medium", "high") else 1536),
+                return llm.answer(conn, prompt, data, max_tokens=max_tokens or (llm.LONG_ANSWER if conn.reasoning in ("low", "medium", "high") else 1536),
                                   preview=registration_stream.preview_callback(),
                                   temperature=temperature, require_complete=True, before_send=before_send,
                                   observe=observe or registration_metrics.attempt_observer())
             except llm.ThinkingOnly as exc:
-                raise standards_assist.ThinkingOnly(exc.max_tokens) from exc
+                raise standards_assist.ThinkingOnly(exc.max_tokens, exc.cut) from exc
             except llm.OutputLimit as exc:
                 raise standards_assist.OutputLimit() from exc
             except llm.IncompleteReply as exc:

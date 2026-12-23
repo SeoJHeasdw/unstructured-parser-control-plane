@@ -15,9 +15,12 @@ export function Citation({text,open}:{text:string;open?:()=>void}) {
   return open ? <button className="agent-citation" onClick={open}>{body}<em>원문 보기</em></button> : <div className="agent-citation">{body}</div>;
 }
 
-export const efforts:Record<string,string> = {auto:'자동',template:'끄기',low:'낮음',medium:'보통',high:'높음'};
-export function ModelPicker({models,choice,change,disabled}:{
-  models:ModelStatus; choice:ModelChoice; change:(choice:ModelChoice)=>void; disabled?:boolean;
+export const efforts:Record<string,string> = {auto:'끄기',template:'끄기',low:'낮음',medium:'보통',high:'높음'};
+/** 고를 수 있는 강도. 보통은 모델에 따라 높음보다 오래 추론해 넣지 않는다. */
+const levels = ['high','low','auto'];
+/** fixed면 늘 강도를 정해 보내는 화면이다. 연결에 정한 값이 없으면 '연결 설정' 항목을 두지 않는다. */
+export function ModelPicker({models,choice,change,disabled,fixed}:{
+  models:ModelStatus; choice:ModelChoice; change:(choice:ModelChoice)=>void; disabled?:boolean; fixed?:boolean;
 }) {
   const list=models.connections ?? [];
   const selected=list.find(c=>c.key===choice.connection) ?? list[0];
@@ -32,12 +35,12 @@ export function ModelPicker({models,choice,change,disabled}:{
         {list.map(c=><option key={c.key} value={c.key}>{c.label} · {c.model_id}</option>)}
       </select>
     </label>
-    <label data-tip="추론 강도 · 자동은 추론 끄기를 먼저 시도합니다. 지원 범위는 모델마다 다릅니다.">
+    <label data-tip="추론 강도 · 높을수록 오래 따져 보고 답합니다. 추론을 끌 수 없는 모델은 ‘끄기’를 골라도 낮음으로 추론합니다.">
       <Brain size={14}/><span>추론 {efforts[choice.effort || selected.reasoning]}</span><ChevronDown size={13}/>
       <select aria-label="추론 강도" disabled={disabled} value={choice.effort || ''}
         onChange={e=>change({...choice,effort:e.target.value})}>
-        <option value="">연결 설정 · {efforts[selected.reasoning]}</option>
-        {Object.entries(efforts).map(([k,v])=><option value={k} key={k}>{v}{k==='template'?' (템플릿)':''}</option>)}
+        {!(fixed && selected.reasoning==='auto') && <option value="">연결 설정 · {efforts[selected.reasoning]}</option>}
+        {levels.map(level=><option value={level} key={level}>{efforts[level]}</option>)}
       </select>
     </label>
   </div>;

@@ -126,14 +126,16 @@ export function RegistrationCells({chosen,stale,pick,read,run,waiting,request,..
 }) {
   const {row,blocked}=controls;
   const recommended=useMemo(()=>recommendations(row.proposal),[row.proposal]);
+  const early=useMemo(()=>recommendations(run?.early),[run?.early]);
   return <>
     {names.map(kind=>{
       const items=recommended[kind];
       const value=(chosen && items.includes(chosen)?chosen.name:items[0]?.name) ?? row.name;
       return <Cell key={kind} {...controls} field={kind} style={'term-col is-'+kind} value={value}
         hint="고친 이름은 확정 용어에 저장합니다.">
-        {begin=>run?.state==='active' ? <Writing run={run} kind={kind}/> : items.length ? <Candidates items={items} chosen={chosen} disabled={blocked || stale} edit={begin} pick={pick} read={read} waiting={waiting} request={request}/> :
-          <span className="std-blank">{!row.proposal?'추천 전':row.proposal.errors[kind] || (kind==='standard'?'맞는 표준 용어 없음':'추천 없음')}</span>}
+        {begin=>run?.state==='active' ? <>
+          {!!early[kind].length && <Candidates items={early[kind]} disabled edit={begin} pick={pick} read={read} waiting={waiting} request={request}/>}<Writing run={run} kind={kind}/></> : items.length ? <Candidates items={items} chosen={chosen} disabled={blocked || stale} edit={begin} pick={pick} read={read} waiting={waiting} request={request}/> :
+          <span className="std-blank">{!row.proposal?'추천 전':row.proposal.errors.model?'모델의 추천을 받지 못함':row.proposal.errors[kind] || (kind==='standard'?'맞는 표준 용어 없음':'추천 없음')}</span>}
       </Cell>;
     })}
     <Cell {...controls} field="name" style="term-final" value={row.name}

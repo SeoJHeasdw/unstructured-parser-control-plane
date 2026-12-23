@@ -1,20 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { RequestError } from './api';
-import type { ModelChoice } from './ai';
+import { thorough } from './ai';
+import type { ModelChoice, ModelStatus } from './ai';
 import { locked } from './designs';
 import type { SourceTarget } from './governance';
 import { planWork, suggestRow } from './register';
 import type { Candidate, Proposal, WorkRow, WorkView } from './register';
-import { pause, RETRYING, STOPPED } from './stream';
-import type { Draft, Found } from './stream';
+import { outOfRoom, pause, RETRYING, settled, STOPPED, think } from './stream';
+import type { Draft, Found, Thought } from './stream';
 
 /** 이만큼 잇따라 연결에 실패하면 나머지 행을 보내지 않고 멈춘다. */
 const GIVE_UP = 3;
+/** 이만큼 잇따라 추론에 한도를 다 쓰면 멈춘다. 한 행에 몇 분씩 걸리고 다음 행도 같기 쉽다. */
+const NO_ANSWER = 2;
 
 export type Basis = 'cited' | 'term' | 'words' | 'ai';
 export type RowRun = {
   line:number; column:string; state:'waiting'|'active'|'done'|'empty'|'failed'; step:string;
   evidence?:Found; dictionary?:Found; drafts:Draft[]; pick?:{name:string;from:Basis;overlap:boolean}; note?:string;
+  thought?:Thought; early?:Proposal;
 };
 /** 끝난 뒤 이어서 할 일. lines만 있으면 작업표를 그 행으로 좁히고, run이면 그 행을 추천한다. */
 export type Offer = {label:string; lines:number[]; run?:boolean};
@@ -22,7 +26,7 @@ export type Offer = {label:string; lines:number[]; run?:boolean};
 export type Turn = {
   id:number; context?:string; user:string; say:string; step:string; state:'running'|'done'|'stopped'|'failed'; started:number; ended?:number;
   rows:RowRun[]; sources?:Found; queries:string[]; instruction:string;
-  answer:string; verified?:boolean; citation?:string; target?:SourceTarget; closing:string; offers:Offer[]; error:string;
+  answer:string; verified?:boolean; citation?:string; target?:SourceTarget; closing:string; offers:Offer[]; error:string; thought?:Thought;
 };
 
 const names = (items:string[], unit='행') => items.slice(0,3).join(', ')+(items.length>3?' 외 '+(items.length-3)+unit:'');
@@ -75,10 +79,11 @@ export function wrapUp(rows:RowRun[], stopped:boolean) {
   return {closing:text.join(' ').trim(),offers:offers.slice(0,3)};
 }
 
-export function useRegistrationAgent(view:WorkView|undefined, active:boolean, update:(line:number, proposal:Proposal)=>void) {
+export function useRegistrationAgent(view:WorkView|undefined, active:boolean, models:ModelStatus, update:(line:number, proposal:Proposal)=>void) {
   const [turns,setTurns] = useState<Turn[]>([]);
   const [visible,setVisible] = useState<number[]>();
-  const [choice,setChoice]=useState<ModelChoice>({});
+  const [picked,setChoice]=useState<ModelChoice>({});
+  const choice=thorough(models,picked);
   const task = useRef<{stop:boolean;controller:AbortController} | null>(null);
   const latest=useRef(view), serial=useRef(0);
   latest.current=view;
@@ -109,6 +114,7 @@ export function useRegistrationAgent(view:WorkView|undefined, active:boolean, up
     try {
       const plan=await planWork(view.id,user,history,rows.map(r=>r.line),!request,{...options,
         stage:step=>patch({step}),say:say=>patch({say}),found:sources=>patch({sources}),
+        thinking:part=>patch(t=>({thought:think(t.thought,part)})),spent:value=>patch(t=>({thought:settled(t.thought,value)})),
         delta:value=>patch(t=>({answer:t.answer+value}))},view.context);
       if(!live()) return;
       if(current.stop) {end({state:'stopped',answer:'',closing:'멈췄습니다.'});return;}
@@ -128,19 +134,23 @@ export function useRegistrationAgent(view:WorkView|undefined, active:boolean, up
       const settle=(line:number,change:Partial<RowRun>)=>{log.set(line,{...log.get(line)!,...change});patchRow(line,()=>change);};
       const instruction=[...new Set([request,plan.instruction].filter(Boolean))].join('\n');
       const queue=[...targets], again=new Set<number>();
-      let limit=2, running=0, missed=0;
+      let limit=2, running=0, missed=0, silent=0;
       async function worker() {
         running++;
         while(live() && !current.stop && queue.length && running<=limit) {
           const row=queue.shift()!;
+          let early:Proposal|undefined;
           settle(row.line,{state:'active',step:'요청을 보내는 중'});
           try {
             const result=await suggestRow(view!.id,row,plan.queries[row.line] ?? [],instruction,{...options,
-              stage:step=>patchRow(row.line,()=>RETRYING.includes(step)?{step,drafts:[]}:{step}),
+              stage:step=>patchRow(row.line,()=>step===RETRYING?{step,drafts:[]}:{step}),
               found:value=>patchRow(row.line,()=>({[value.kind]:value})),
+              thinking:part=>patchRow(row.line,r=>({thought:think(r.thought,part)})),
+              spent:value=>patchRow(row.line,r=>({thought:settled(r.thought,value)})),
+              early:value=>{early=value;patchRow(row.line,()=>({early:value}));},
               draft:value=>patchRow(row.line,r=>({drafts:[...r.drafts,value]}))},view!.context);
             if(!live()) return;
-            missed=0;
+            missed=silent=0;
             update(row.line,result);
             const item=best(result);
             settle(row.line,item ? {state:'done',pick:{name:item.name,from:basisOf(item),overlap:!existing(item) && !!item.compare?.length},
@@ -158,7 +168,10 @@ export function useRegistrationAgent(view:WorkView|undefined, active:boolean, up
                 await pause(1000*missed,signal);
                 continue;
               }
-            } else if(status!==422) current.stop=true;
+            } else if(status!==422 || outOfRoom(e) && ++silent>=NO_ANSWER) current.stop=true;
+            const before=latest.current?.rows.find(r=>r.line===row.line)?.proposal;
+            if(early?.dictionary?.length && (before?.context!==early.context || before?.errors.model))
+              update(row.line,{...early,at:'',errors:{model:(e as Error).message}});
             settle(row.line,{state:'failed',note:(e as Error).message});
           }
         }

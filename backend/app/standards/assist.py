@@ -21,6 +21,7 @@ POLICY = INSTRUCTIONS + """근거의 id와 직접 인용인 quote는 입력에 �
 UNSUPPORTED = "답변을 뒷받침하는 원문을 확인하지 못했습니다. 검색어와 업무 자료를 확인하세요."
 DOC_WINDOW = 8
 RELATION_WINDOW = 5
+LIMIT = 32768  # 추론과 답을 함께 담는 출력 한도
 
 
 class IncompleteReply(HTTPException):
@@ -33,9 +34,15 @@ class OutputLimit(IncompleteReply):
 
 
 class ThinkingOnly(HTTPException):
-    def __init__(self, max_tokens=0):
-        self.max_tokens = max_tokens
-        super().__init__(502, "모델이 추론만 하고 답을 내지 않았습니다. 생성 모델의 추론 방식과 출력 한도를 확인하세요.")
+    def __init__(self, max_tokens=0, cut=False):
+        self.cut = cut
+        super().__init__(502, f"추론에 출력 한도 {max_tokens:,}토큰을 다 써서 답을 받지 못했습니다. 추론 강도를 ‘낮음’으로 바꾸거나 다른 모델을 고르세요."
+                         if cut else "모델이 추론만 하고 답을 내지 않았습니다. 다시 요청하거나 추론 강도를 바꿔 보세요.")
+
+
+class LimitReached(HTTPException):
+    """출력 한도까지 받고도 답이 없다. 다음 행도 같을 수 있어 화면이 이 까닭을 가려 멈춘다."""
+    code = "limit"
 
 
 class ModelFailure(Exception):
@@ -61,6 +68,18 @@ def ask(chat, task, payload, *, policy=POLICY):
     except (ValueError, TypeError, RecursionError):
         pass
     raise HTTPException(422, "모델이 답변 형식을 지키지 못했습니다. 입력 범위를 좁혀 다시 시도하세요.")
+
+
+def ask_fully(chat, task, payload, *, policy=POLICY, again=lambda: None):
+    """추론까지 담을 한도로 묻는다. 한도에 닿지 않았는데 추론만 왔을 때만 한 번 더 묻는다."""
+    chat = chat and partial(chat, max_tokens=LIMIT)
+    try:
+        return ask(chat, task, payload, policy=policy)
+    except ThinkingOnly as exc:
+        if exc.cut:
+            raise
+    again()
+    return ask(chat, task, payload, policy=policy)
 
 
 def string(value, limit=300):
@@ -267,14 +286,11 @@ def review(store, ids, chat):
 입력 id를 그대로 쓰고 각 id의 검토 의견을 한 문장으로 짧게 준다. compare는 해당 비교 목록의 정확한 한글명 또는 빈 문자열이다.
 {"reviews":[{"id":1,"compare":"대조한 항목명","note":"이유와 확인할 점","attention":true}]}"""
     payload = {"종류": rows[0]["kind"], "후보": inputs}
-    for limit in (4096, 8192):
-        try:
-            obj = ask(partial(chat, max_tokens=limit) if chat else None, task, payload, policy=INSTRUCTIONS)
-            break
-        except (ThinkingOnly, OutputLimit) as exc:
-            if limit == 8192 or getattr(exc, "max_tokens", 0) >= 8192:
-                reason = "최종 답변이 없습니다" if isinstance(exc, ThinkingOnly) else "답변이 잘렸습니다"
-                raise HTTPException(422, f"출력 한도를 늘려 다시 검토했지만 {reason}. 추론 강도를 낮추거나 한 건씩 검토하세요.") from exc
+    try:
+        obj = ask_fully(chat, task, payload, policy=INSTRUCTIONS)
+    except (ThinkingOnly, OutputLimit) as exc:
+        reason = "최종 답변이 없습니다" if isinstance(exc, ThinkingOnly) else "답변이 잘렸습니다"
+        raise HTTPException(422, f"검토를 요청했지만 {reason}. 추론 강도를 낮추거나 한 건씩 검토하세요.") from exc
     notes = {}
     for r in objects(obj, "reviews", 5):
         current = next((i for i in inputs if str(r.get("id")) == str(i["id"])), None)

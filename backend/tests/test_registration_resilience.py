@@ -1,6 +1,7 @@
 """게이트웨이가 잠깐 흔들려도 등록 도우미의 요청 방식이 굳지 않고, 중지와 실패 까닭이 제대로 전달된다."""
 from http.client import RemoteDisconnected
 from io import BytesIO
+from functools import partial
 import json
 from threading import Event
 from urllib import error
@@ -9,10 +10,11 @@ import pytest
 
 from app import llm
 from tests.test_registration_metrics import harness, work  # noqa: F401
-from tests.test_registration_stream import events, of, stream
+from tests.test_registration_stream import events, of, stream as reasoning_stream
 from tests.test_standards_register import setup
 
 ANSWER = '{"standard":[],"nonstandard":[{"name":"장비 번호","definition":"설명"}],"note":""}'
+stream = partial(reasoning_stream, thought="")
 
 
 def thinking(finish="length"):
@@ -34,12 +36,12 @@ def ask(harness, publish_standard, monkeypatch):  # noqa: F811
     base = work(client, design, [1], [doc])
     sent = []
 
-    def run(reply, key):
+    def run(reply, key, **options):
         def send(req, **_):
             sent.append(json.loads(req.data))
             return reply(req, len(sent))
         monkeypatch.setattr(llm.request, "urlopen", send)
-        body = dict(version=1, compact=True, stream_key=key*32)
+        body = dict(version=1, compact=True, stream_key=key*32, **options)
         return events(client.post(base+"/rows/1/suggest", json=body).text)
     run.client, run.base, run.sent, run.reports = client, base, sent, reports
     return run
@@ -94,31 +96,18 @@ def test_one_empty_stream_does_not_turn_streaming_off(ask):
 
 
 def test_the_second_request_streams_and_says_why(ask):
-    frames = ask(lambda _, n: thinking() if n == 1 else stream([ANSWER]), "1")
+    frames = ask(lambda _, n: thinking("stop") if n == 1 else stream([ANSWER]), "1", effort="high")
     stages = of(frames, "stage")
-    assert stages.index("thinking") < stages.index("retry_thinking") and "retry_output" not in stages
-    assert [b["max_tokens"] for b in ask.sent] == [4096, 8192] and all(b["stream"] for b in ask.sent)
+    assert stages.index("thinking") < stages.index("retry_thinking")
+    assert [b["max_tokens"] for b in ask.sent] == [32768] * 2 and all(b["stream"] for b in ask.sent)
     assert of(frames, "draft") == [{"kind": "nonstandard", "name": "장비 번호"}]
-    assert "비공개" not in json.dumps(frames, ensure_ascii=False)
 
 
-def test_an_answer_cut_short_is_told_apart_and_its_drafts_are_sent_again(ask):
-    frames = ask(lambda _, n: stream([ANSWER], "length" if n == 1 else "stop"), "1")
-    stages = of(frames, "stage")
-    assert "retry_output" in stages and "retry_thinking" not in stages
-    assert len(of(frames, "draft")) == 2
-
-
-def test_a_model_known_to_reason_gets_the_larger_limit_from_the_start(ask):
-    frames = ask(lambda *_: thinking(), "1")
-    assert frames[-1][1] == "failure" and "추론" in frames[-1][2]["message"]
-    ask(lambda *_: thinking(), "2")
-    assert [b["max_tokens"] for b in ask.sent] == [4096, 8192, 8192]
-    plain = BytesIO(json.dumps({"choices": [{"message": {"content": ANSWER}, "finish_reason": "stop"}]}).encode())
-    plain.status = 200
-    ask(lambda *_: plain, "3")
-    ask(lambda *_: stream([ANSWER]), "4")
-    assert ask.sent[-1]["max_tokens"] == 4096
+def test_an_answer_cut_short_is_told_apart_from_endless_reasoning(ask):
+    cut = ask(lambda *_: stream([ANSWER], "length"), "1", effort="high")[-1][2]
+    endless = ask(lambda *_: thinking(), "2", effort="high")[-1][2]
+    assert len(ask.sent) == 2 and cut["code"] == endless["code"] == "limit"
+    assert "잘렸습니다" in cut["message"] and "추론에" in endless["message"]
 
 
 def test_a_dropped_connection_reports_when_and_how_much(ask):

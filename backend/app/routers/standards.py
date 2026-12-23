@@ -1225,7 +1225,7 @@ class AgentRequest(StreamRequest):
     initial: bool = False
 
 
-async def _registration(request, rid, body, line=None):
+async def _registration(request, rid, body, line=None, action=register.suggest):
     store = _store(request)
     state = request.app.state
 
@@ -1234,7 +1234,7 @@ async def _registration(request, rid, body, line=None):
             chat = _selected_chat(request, body)
             if line is None:
                 return registration_agent.plan(store, rid, body, chat)
-            return register.suggest(store, rid, line, chat, body)
+            return action(store, rid, line, chat, body)
 
     if body and body.stream_key:
         return state.registration_streams.start(rid, body.stream_key, execute)
@@ -1291,16 +1291,14 @@ class Choice(RowVersion):
     target: OriginQuote | None = None
 
 
-class FinalTerm(ModelChoice):
+class FinalTerm(StreamRequest):
     version: PositiveInt
-    context: str | None = None
 
 
 @router.post("/registrations/{rid}/rows/{line}/finalize")
-def registration_finalize(request: Request, rid: int, line: int, body: FinalTerm):
+async def registration_finalize(request: Request, rid: int, line: int, body: FinalTerm):
     """신청 검토를 열 때 확정 용어의 영문명·영문 약어·도메인·용어 설명을 채운다. 표준 단어가 아닌 말이 있으면 거절한다."""
-    with registration_metrics.collect(getattr(request.app.state, "registration_observer", None), rid, line):
-        return register.finalize(_store(request), rid, line, body, _selected_chat(request, body))
+    return await _registration(request, rid, body, line, register.finalize)
 
 
 @router.post("/registrations/{rid}/rows/{line}/choose")

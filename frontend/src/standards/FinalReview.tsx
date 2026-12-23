@@ -3,6 +3,10 @@ import { LoaderCircle } from 'lucide-react';
 import type { ModelChoice } from './ai';
 import { canSubmit } from './designs';
 import { editRegistrationCell, finalizeRow } from './register';
+import { Shimmer } from './AgentTurn';
+import { settled, think } from './stream';
+import type { Thought } from './stream';
+import { Thinking } from './Thinking';
 import type { WorkRow } from './register';
 import TermReview from './TermReview';
 import type { EditableField } from './TermReview';
@@ -11,7 +15,7 @@ const labels: Record<EditableField, string> = {english:'영문명', abbr:'영문
 const limits: Record<EditableField, number> = {english:200, abbr:128, domain:200, definition:4000};
 const ABBR = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
 const PARALLEL = 2;
-type Status = {waiting?: boolean; failed?: string; notice?: string; domains?: string[]};
+type Status = {waiting?: boolean; failed?: string; notice?: string; domains?: string[]; step?: string; text?: string; thought?: Thought};
 
 function Field({row, field, domains = [], busy, save}: {
   row: WorkRow; field: EditableField; domains?: string[]; busy: boolean; save: (value: string) => void;
@@ -44,7 +48,9 @@ export default function FinalReview({work: id, context, choice, rows, replace, c
   const store = useRef(replace);
   store.current = replace;
   const nameOf = (line: number) => latest.current.get(line)?.name ?? '';
-  function patch(line: number, change: Status) { setStatus(prev => ({...prev, [line]: {...prev[line], ...change}})); }
+  function patch(line: number, change: Status | ((now: Status) => Status)) {
+    setStatus(prev => ({...prev, [line]: {...prev[line], ...(typeof change === 'function' ? change(prev[line] ?? {}) : change)}}));
+  }
   function keep(row: WorkRow) { latest.current.set(row.line, row); store.current(row); }
   /** 같은 확정 용어는 앞 행의 설명을 이어 쓰므로 한 묶음으로 차례로 만든다. */
   async function fill(lines: number[]) {
@@ -55,9 +61,12 @@ export default function FinalReview({work: id, context, choice, rows, replace, c
     async function worker() {
       while (next < work.length) for (const line of work[next++]) {
         if (!live.current) return;
-        patch(line, {waiting:true, failed:undefined});
+        patch(line, {waiting:true, failed:undefined, step:'', text:'', thought:undefined});
         try {
-          const {domains, notice, ...row} = await finalizeRow(id, latest.current.get(line)!, choice, context);
+          const {domains, notice, ...row} = await finalizeRow(id, latest.current.get(line)!, {choice, signal:new AbortController().signal,
+            stage:step => patch(line, {step}), delta:value => patch(line, now => ({text:(now.text ?? '') + value})),
+            thinking:part => patch(line, now => ({thought:think(now.thought, part)})),
+            spent:value => patch(line, now => ({thought:settled(now.thought, value)}))}, context);
           keep(row);
           patch(line, {waiting:false, domains, notice});
         } catch (e) { patch(line, {waiting:false, failed:(e as Error).message}); }
@@ -113,8 +122,11 @@ export default function FinalReview({work: id, context, choice, rows, replace, c
       !!failed.length && <button className="text-button" disabled={busy || settling} onClick={() => { void fill(failed.map(row => row.line)); }}>실패한 {failed.length}행 다시 만들기</button>}
     cell={(row, field) => {
       const now = status[row.line] ?? {};
+      if (now.waiting && field === 'definition' && now.step) return <div className="term-describing">
+        {now.text ? <p>{now.text}</p> : <Shimmer>{now.step}</Shimmer>}{now.thought && <Thinking thought={now.thought}/>}</div>;
       if (now.waiting) return <i className="term-writing-cell" aria-hidden="true"/>;
       return <><Field row={row} field={field} domains={now.domains} busy={busy || settling} save={value => edit(row.line, field, value)}/>
-        {field === 'definition' && now.notice && <small className="term-problem">{now.notice}</small>}</>;
+        {field === 'definition' && now.notice && <small className="term-problem">{now.notice}</small>}
+        {field === 'definition' && now.thought && <Thinking thought={now.thought}/>}</>;
     }}/>;
 }

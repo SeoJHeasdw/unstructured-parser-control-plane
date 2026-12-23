@@ -19,8 +19,8 @@ def events(text):
                   (line.split(": ", 1) for line in frame.splitlines())) for frame in text.strip().split("\n\n")]
 
 
-def stream(parts, finish="stop"):
-    chunks = [{"reasoning_content": "비공개 추론"}, *[{"content": text} for text in parts], {}]
+def stream(parts, finish="stop", thought="비공개 추론"):
+    chunks = [*[{"reasoning_content": thought}][:bool(thought)], *[{"content": text} for text in parts], {}]
     frames = [json.dumps({"choices": [{"delta": d, "finish_reason": None if d else finish}]}) for d in chunks]
     result = BytesIO((": comment\r\n\r\n" + "".join("data: "+f+"\r\n\r\n" for f in frames)
                       + ("data: [DONE]\n\n" if finish else "")).encode())
@@ -55,9 +55,10 @@ def test_only_answer_text_is_previewed_before_citation(harness, publish_standard
     res = client.post(base+"/agent", json=body)
     assert res.headers["content-type"].startswith("text/event-stream")
     frames = events(res.text)
-    assert "비공개" not in res.text and "숨김" not in res.text
+    checked = json.dumps([f for f in frames if f[1] != "thinking"], ensure_ascii=False)
+    assert "비공개" not in checked and "숨김" not in checked and "".join(f["text"] for f in of(frames, "thinking")) == "비공개 추론숨김"
     assert "".join(v for _, k, v in frames if k == "delta") == "설비의 번호"
-    assert [v for _, k, v in frames if k == "stage"][:4] == ["load", "plan", "search", "question"]
+    assert [v for _, k, v in frames if k == "stage"][:6] == ["load", "plan", "waiting", "search", "question", "waiting"]
     _, kind, final = frames[-1]
     if outcome == "valid":
         assert frames[-2][2] == "verify"
@@ -242,8 +243,7 @@ def test_replacing_both_linked_documents_and_retrying_thinking_only(harness, pub
     response = client.post(base+"/rows/1/suggest", json=dict(compact=True, version=1, stream_key="e"*32))
     assert "비공개" not in response.text
     frames = events(response.text)
-    assert [b["max_tokens"] for b in sent] == [4096, 8192]
-    assert "retry_thinking" in [v for _, k, v in frames if k == "stage"]
+    assert [(b["max_tokens"], b["reasoning_effort"]) for b in sent] == [(32768, "none"), (32768, "low")]
     for body in sent:
         system, user = body["messages"]
         assert '"english"' not in system["content"] and '"abbr"' not in system["content"]
@@ -308,9 +308,8 @@ def test_compact_bulk_uses_one_request_per_row_and_accounts_for_retries(harness,
         body = json.loads(req.data)
         requests.append(body)
         result = {"standard": [], "nonstandard": [{"name": "현장 번호", "definition": "식별용 번호"}], "note": "참고"}
-        message = {"content": json.dumps(result)}
-        reason = "length" if len(requests) == 1 else "stop"
-        res = BytesIO(json.dumps({"choices": [{"message": message, "finish_reason": reason}]}).encode())
+        message = {"content": "" if len(requests) == 1 else json.dumps(result), "reasoning_content": "추론" if len(requests) == 1 else ""}
+        res = BytesIO(json.dumps({"choices": [{"message": message, "finish_reason": "stop"}]}).encode())
         res.status = 200
         return res
 
@@ -318,7 +317,7 @@ def test_compact_bulk_uses_one_request_per_row_and_accounts_for_retries(harness,
     command(client, base)
     done = until(client, base)
     assert done["usage"]["attempts"] == len(requests) == 3 and done["usage"]["reserved"] == 0
-    assert sorted(b["max_tokens"] for b in requests) == [4096, 4096, 8192]
+    assert {b["max_tokens"] for b in requests} == {32768} and "low" in [b["reasoning_effort"] for b in requests]
     detail = client.get(base+"/rows/1").json()
     assert detail["proposal"]["dictionary"][0]["name"] == "설비 번호"
     choice = dict(request_key="select", version=1, candidate_revision=detail["candidate_revision"],
@@ -393,8 +392,8 @@ def test_compact_chat_rechecks_the_index_and_repeated_thinking_is_bounded(harnes
     options = {"version": 1, "compact": True, "context": previous["context"]}
     proposal = client.post(url+"/suggest", json=options).json()
     retry = client.post(url+"/suggest", json=options)
-    assert retry.status_code == 422 and "추론에 다 쓰고" in retry.json()["detail"]
-    assert calls == [4096, 4096, 8192]
+    assert retry.status_code == 422 and "추론만 하고" in retry.json()["detail"]
+    assert calls == [32768] * 3
     with store.session() as db:
         path = library.file_of(store, db, doc)
     path.write_text("EQNO 수정된 설명", encoding="utf-8")

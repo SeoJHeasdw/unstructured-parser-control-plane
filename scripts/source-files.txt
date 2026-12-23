@@ -276,6 +276,7 @@ backend/tests/test_recommendation_runner.py
 backend/tests/test_recommendations.py
 backend/tests/test_registration_large_sources.py
 backend/tests/test_registration_metrics.py
+backend/tests/test_registration_reasoning.py
 backend/tests/test_registration_resilience.py
 backend/tests/test_registration_stream.py
 backend/tests/test_rtf.py
@@ -535,6 +536,7 @@ frontend/src/standards/TermColumns.tsx
 frontend/src/standards/TermControls.tsx
 frontend/src/standards/TermPieces.tsx
 frontend/src/standards/TermReview.tsx
+frontend/src/standards/Thinking.tsx
 frontend/src/standards/Transfer.tsx
 frontend/src/standards/TreeMenu.tsx
 frontend/src/standards/WorkTitle.tsx

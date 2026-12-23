@@ -80,7 +80,7 @@ function Registration({active, work, onNavigate}: Props) {
   const [duplicatesOnly,setDuplicatesOnly]=useState(false);
   const filterNote=useRef<number>(undefined);
   const [error, setError] = useState('');
-  const agent = useRegistrationAgent(view,active,(line,proposal)=>setView(prev=>prev && prev.id===work ?
+  const agent = useRegistrationAgent(view,active,models,(line,proposal)=>setView(prev=>prev && prev.id===work ?
     {...prev,rows:prev.rows.map(r=>r.line===line?{...r,proposal}:r)}:prev));
   const running = !!agent.progress;
   const runs=new Map(agent.progress?.rows.map(row=>[row.line,row]));
@@ -132,7 +132,7 @@ function Registration({active, work, onNavigate}: Props) {
     return (!!proposal.context && proposal.context!==view.context) || proposal.documents.length !== view.documents.length || proposal.documents.some(id=>!view.documents.includes(id)) ||
       (proposal.prompt !== undefined && proposal.prompt !== view.prompt);
   }
-  const pending = shownRows.filter(row => !row.proposal || previousContext(row) ||
+  const pending = shownRows.filter(row => !row.proposal || previousContext(row) || !!row.proposal.errors.model ||
     (!row.proposal.dictionary?.length && !row.proposal.standard.length && !row.proposal.nonstandard.length && !!row.proposal.at));
   const ready = shownRows.filter(reviewable);
   const selected=ready.filter(row=>choices[row.line] ?? row.state==='reviewed');
@@ -299,6 +299,7 @@ function Registration({active, work, onNavigate}: Props) {
                 {row.proposal.instruction && <p>지시 · {row.proposal.instruction}</p>}
                 {!!row.proposal.queries?.length && <p>검색어 · {row.proposal.queries.join(', ')}</p>}
                 {row.proposal.review && <p>AI 검토 · {row.proposal.review}</p>}
+                {row.proposal.errors.model && <p className="std-error">사전 후보만 있습니다 · {row.proposal.errors.model}</p>}
                 {row.proposal.errors.review && <p className="std-error">{row.proposal.errors.review}</p>}</details>}
             </td>
             <RegistrationCells row={row} run={run} chosen={chosen} stale={stale} blocked={blocked}

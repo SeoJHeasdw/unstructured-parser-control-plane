@@ -247,6 +247,7 @@ button.term-request:hover:enabled { border-style:solid; }
 .term-review td b + :is(input,i) { margin-top:6px; }
 .term-review .term-problem { display:block; margin-top:5px; color:var(--warn); }
 .term-filling { display:inline-flex; align-items:center; gap:6px; margin-left:12px; color:var(--accent); font-size:var(--fs-sm); }
+.term-describing { display:grid; gap:6px; min-width:220px; font-size:var(--fs-sm); line-height:1.6; }
 .term-writing-cell { display:block; width:100%; min-width:72px; height:20px; margin-top:6px; border-radius:var(--r-1); background:linear-gradient(90deg,var(--surface-3) 30%,var(--rule) 50%,var(--surface-3) 70%) 100% 0/250% 100%; animation:agent-shimmer 1.5s linear infinite; }
 .gov-form.term-review-fields { margin-top:16px; }
 

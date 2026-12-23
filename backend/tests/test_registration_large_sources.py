@@ -99,7 +99,7 @@ def test_chat_profiles_have_independent_options_and_cache(harness, monkeypatch):
         sent.append(body)
         if body.get("reasoning_effort") == "low" and "chat_template_kwargs" in body:
             raise HTTPError(req.full_url, 422, "unsupported", {}, None)
-        message = {"reasoning_content": "생략", "content": [{"type": "text", "text": "완료"}]}
+        message = {"content": [{"type": "text", "text": "완료"}], **({"reasoning_content": "생략"} if body.get("reasoning_effort") == "low" else {})}
         stream = BytesIO(json.dumps({"choices": [{"message": message, "finish_reason": "stop"}]}).encode())
         stream.status = 200
         return stream
@@ -113,7 +113,7 @@ def test_chat_profiles_have_independent_options_and_cache(harness, monkeypatch):
     assert client.put(url, json=body).json()["connections"][0]["reasoning"] == "low"
     revision = client.app.state.standards_model_revision()
     assert client.app.state.standards_chat()("질문", "{}") == "완료"
-    assert len(sent) == 3 and sent[-1]["reasoning_effort"] == "low" and sent[-1]["max_tokens"] == 4096
+    assert len(sent) == 3 and sent[-1]["reasoning_effort"] == "low" and sent[-1]["max_tokens"] == 32768
     assert "chat_template_kwargs" not in sent[-1] and "tools" not in sent[-1]
     client.put(url, json={**body, "reasoning": "template"}).raise_for_status()
     assert client.app.state.standards_model_revision() != revision
@@ -143,7 +143,7 @@ def test_cut_or_unexpected_tool_replies_do_not_advance(harness, monkeypatch):
 
     client, _, _ = harness
     url = create(client)
-    messages = iter([{"content": "", "reasoning_content": "추론"}, {"content": '{"search":[]}'},
+    messages = iter([*[{"content": "", "reasoning_content": "추론"}] * 2, {"content": '{"search":[]}'},
                      {"content": '{"search":[]}', "tool_calls": [{"name": "shell"}]}])
 
     def send(req, **kwargs):
@@ -159,7 +159,7 @@ def test_cut_or_unexpected_tool_replies_do_not_advance(harness, monkeypatch):
     for n in (2, 3):
         command(client, url, "retry", line=0, stage="plan", group_id=1)
         result = until(client, url, "partial")
-        assert result["usage"]["attempts"] == n
+        assert result["usage"]["attempts"] == n + 1
         assert result["retryable"][0]["reason"] == "incomplete_reply"
 
 

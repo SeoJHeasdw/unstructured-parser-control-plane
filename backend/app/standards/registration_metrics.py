@@ -11,7 +11,6 @@ from app.standards import registration_stream
 from app.standards import assist, registration_budget, registration_prompts as prompts
 
 _calls: ContextVar[list[dict] | None] = ContextVar("registration_calls", default=None)
-LIMITS = (4096, 8192)
 _FIELDS = ("기본 지시", "담당자 요청", "추가 지시", "최근 대화", "선택 자료", "원천", "컬럼", "근거", "사전", "도메인 후보", "후보",
            "용어", "구성 단어", "단어 관계")
 
@@ -38,7 +37,7 @@ def attempt_observer():
     return calls[-1]["attempts"].append if calls else None
 
 
-def ask(stage, chat, task, payload, *, sent=None, retry_output=False):
+def ask(stage, chat, task, payload, *, sent=None, whole=False):
     registration_stream.stage(stage)
     prompt, payload, temperature = prompts.compose(stage, task, payload)
     payload = registration_budget.fit(prompt, payload)
@@ -47,19 +46,20 @@ def ask(stage, chat, task, payload, *, sent=None, retry_output=False):
     if temperature and chat:
         chat = partial(chat, temperature=temperature)
 
+    registration_stream.waiting()
+
+    def again():
+        registration_stream.stage("retry_thinking")
+        if calls and calls[-1]["attempts"]:
+            calls[-1]["attempts"][-1]["retry"] = True
+
     def run():
-        if not retry_output or not chat:
-            return assist.ask(chat, prompt, payload, policy="")
         try:
-            return assist.ask(partial(chat, max_tokens=LIMITS[0]), prompt, payload, policy="")
-        except (assist.ThinkingOnly, assist.OutputLimit) as exc:
-            thinking = isinstance(exc, assist.ThinkingOnly)
-            if thinking and exc.max_tokens >= LIMITS[1]:
-                raise
-            registration_stream.stage("retry_thinking" if thinking else "retry_output")
-            if calls and calls[-1]["attempts"]:
-                calls[-1]["attempts"][-1]["retry"] = True
-            return assist.ask(partial(chat, max_tokens=LIMITS[1]), prompt, payload, policy="")
+            if whole:
+                return assist.ask_fully(chat, prompt, payload, policy="", again=again)
+            return assist.ask(chat, prompt, payload, policy="")
+        finally:
+            registration_stream.spent()
 
     calls = _calls.get()
     if calls is None:

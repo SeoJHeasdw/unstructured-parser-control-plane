@@ -63,27 +63,30 @@ def test_gateway_slot_used_on_explicit_action_only(tmp_path, monkeypatch):
         assert calls[0][3]["model"] == "local-model" and "private-key" not in str(calls)
 
 
-def test_reasoning_is_turned_off_and_thinking_only_reply_is_explained(tmp_path, monkeypatch):
+def test_a_reasoning_reply_is_asked_again_and_an_endless_one_is_explained(tmp_path, monkeypatch):
     from urllib import error
     from app import llm
 
     bodies = []
+    endless = []
 
     def gateway(conn, method, path, body):
         bodies.append(body)
         if "reasoning_effort" in body:
             raise error.HTTPError(conn.base_url, 400, "unknown field", {}, None)
-        message = {"content": "", "reasoning_content": "생각"} if len(bodies) == 2 else {"content": '{"options":[{"abbr":"NO","english":"Number"}]}'}
-        return 200, json.dumps({"choices": [{"message": message, "finish_reason": "length" if len(bodies) == 2 else "stop"}]})
+        thinking = endless or "chat_template_kwargs" in body
+        message = {"content": "", "reasoning_content": "생각"} if thinking else {"content": '{"options":[{"abbr":"NO","english":"Number"}]}'}
+        return 200, json.dumps({"choices": [{"message": message, "finish_reason": "length" if thinking else "stop"}]})
 
     monkeypatch.setattr(llm, "_call", gateway)
     models = (ModelConnection("primary", "모델 1", "http://reasoning.invalid", "", "thinking-model"),)
     with TestClient(create_app(Settings(runtime_dir=tmp_path, models=models))) as c:
-        cut = c.post(ROOT + "/ai/word", json={"name": "번호"})
-        assert cut.status_code == 502 and "추론" in cut.json()["detail"]
         assert c.post(ROOT + "/ai/word", json={"name": "번호"}).json()["options"][0]["abbr"] == "NO"
-    assert [sorted(b) for b in bodies[1:]] == [sorted(bodies[1])] * 2
-    assert bodies[1]["chat_template_kwargs"] == {"enable_thinking": False} and "reasoning_effort" not in bodies[1]
+        assert bodies[1]["chat_template_kwargs"] == {"enable_thinking": False} and "reasoning_effort" not in bodies[1]
+        assert [b.get("reasoning_effort") for b in bodies[2:]] == ["low", "low", None] and bodies[-1]["max_tokens"] == 32768
+        endless.append(True)
+        cut = c.post(ROOT + "/ai/word", json={"name": "번호"})
+        assert cut.status_code == 502 and "추론" in cut.json()["detail"] and len(bodies) == 6
 
 
 def test_model_failure_names_the_connection_and_the_cause(tmp_path, monkeypatch):
@@ -356,9 +359,8 @@ def test_batch_opinions_retry_only_missing_final_answer_once(tmp_path, monkeypat
         ids = [item["id"] for item in c.get(ROOT + f"/changes?batch={batch['batch']}").json()["items"]]
         result = c.post(ROOT + "/ai/review", json={"ids": ids, "effort": "medium"})
         assert "비공개 추론" not in result.text
-        if first in ("always", "tool"):
+        if first in ("always", "tool", "length"):
             assert result.status_code == 422
         else:
             assert [r["id"] for r in result.json()["reviews"]] == ids
-        budgets = [4096] if first in ("mixed", "tool") else [4096, 8192]
-        assert calls == [("primary", "medium", limit) for limit in budgets]
+        assert calls == [("primary", "medium", 32768)] * (2 if first in ("thinking", "always") else 1)

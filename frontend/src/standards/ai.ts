@@ -26,6 +26,11 @@ export const inspect = (ids: number[], choice: ModelChoice = {}) =>
   send<{reviews: Opinion[]}>('/api/standards/ai/review', json('POST', { ids, ...choice }));
 export type ModelChoice = {connection?:string; effort?:string};
 export type ModelStatus = {configured:boolean; connections?:{key:string;label:string;model_id:string;reasoning:string}[]};
+/** 도우미는 근거를 따져야 하므로, 연결에 추론 방식을 따로 정하지 않았으면 높음으로 묻는다. */
+export function thorough(models:ModelStatus,choice:ModelChoice):ModelChoice {
+  const selected=models.connections?.find(c=>c.key===choice.connection) ?? models.connections?.[0];
+  return !choice.effort && selected?.reasoning==='auto' ? {...choice,effort:'high'} : choice;
+}
 export const modelStatus = () => send<ModelStatus>('/api/standards/ai/status');
 
 export function useModelConfigured(active: boolean, refresh = 0) {

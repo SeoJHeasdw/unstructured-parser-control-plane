@@ -87,7 +87,7 @@ def plan(store, rid, body, chat):
         task += "\n이번 요청은 입력한 모든 행에 대한 추천이다. all은 true, lines는 빈 배열로 반환한다."
     payload = {"기본 지시": work["prompt"], "최근 대화": body.history, "담당자 요청": body.message,
                "선택 자료": [work["names"].get(str(i)) for i in work["documents"]], "원천": summary}
-    result = metrics.ask("plan", chat, task, payload, retry_output=body.compact)
+    result = metrics.ask("plan", chat, task, payload, whole=body.compact)
     registration_stream.say(result.get("say"))
     action = "suggest" if body.initial else result.get("action")
     if action not in ("suggest", "answer", "duplicates", "filter"):

@@ -120,7 +120,7 @@ export default function RegistrationAgent({agent,view,disabled,context,read,mode
           if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {e.preventDefault();send();}
         }}/>
       <div className="agent-tools">
-        <ModelPicker models={models} choice={agent.choice} change={agent.setChoice} disabled={editing || !!progress}/>
+        <ModelPicker fixed models={models} choice={agent.choice} change={agent.setChoice} disabled={editing || !!progress}/>
         <span className="std-spacer"/>
         {!progress && !!text.trim() && <button className="agent-pin-button" disabled={saving || disabled || text.trim()===view.prompt} onClick={()=>pin(text.trim())}
           data-tip="이 작업의 다음 추천·질문에 계속 적용합니다. 모델을 호출하지 않습니다."><Pin size={14}/>{view.prompt?'고정 지시 교체':'지시 고정'}</button>}

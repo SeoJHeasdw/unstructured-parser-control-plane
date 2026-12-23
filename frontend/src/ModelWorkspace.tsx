@@ -543,7 +543,7 @@ function ConnectionEditor({ value, onClose, onSaved }: { value: Editing; onClose
             <option value="low">낮음 · reasoning_effort=low</option>
             <option value="template">템플릿으로 끄기 · enable_thinking=false</option>
           </select>
-          <small>{draft.reasoning === 'low' ? '데이터 표준 응답은 추론을 포함해 최대 4,096토큰입니다.' : '데이터 표준 응답은 최대 1,536토큰입니다.'} 게이트웨이 지원 여부를 확인하세요.</small>
+          <small>{draft.reasoning === 'low' ? '데이터 표준 응답은 추론을 포함해 최대 32,768토큰입니다.' : '추론을 끌 수 없는 모델이면 낮음으로 바꿔 보냅니다. 표준화 도우미는 자동이면 높음으로 묻습니다.'}</small>
         </label>}
         <label className="mw-verify"><input type="checkbox" checked={verify} onChange={e => setVerify(e.target.checked)} />
           <span>저장 후 바로 연결 확인<small>저장한 설정으로 {ocr ? '시험 그림 한 장을' : '시험 문장을'} 보냅니다. 확인에 실패해도 설정은 유지됩니다.</small></span>

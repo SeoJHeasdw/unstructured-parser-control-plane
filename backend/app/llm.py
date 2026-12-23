@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from http.client import RemoteDisconnected
 import json
 import os
+import re
 import ssl
 import time
 from urllib import error, request
@@ -113,11 +114,17 @@ def _scrub(conn: ModelConnection, text: str) -> str:
 
 
 def _http_error(conn: ModelConnection, exc: error.HTTPError) -> str:
-    try:
-        detail = exc.read(4000).decode("utf-8", "replace")
-    except Exception:
-        detail = ""
-    return _scrub(conn, f"HTTP {exc.code} {detail}")
+    return _scrub(conn, f"HTTP {exc.code} {_detail(exc)}")
+
+
+def _detail(exc: error.HTTPError) -> str:
+    """오류 본문. 한 번만 읽을 수 있어 예외에 적어 둔다."""
+    if "detail" not in exc.__dict__:
+        try:
+            exc.detail = exc.read(4000).decode("utf-8", "replace")
+        except Exception:
+            exc.detail = ""
+    return exc.detail
 
 
 _DROPPED = (RemoteDisconnected, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
@@ -152,20 +159,25 @@ def _failure(conn: ModelConnection, exc: Exception, started: float) -> dict:
 NO_THINKING = ({"chat_template_kwargs": {"enable_thinking": False}, "reasoning": {"effort": "none"}, "reasoning_effort": "none"},
                {"chat_template_kwargs": {"enable_thinking": False}}, {})
 _OPTION_REJECTED = (400, 422, 500, 502)
-REASONING = {
-    "auto": NO_THINKING,
-    "template": ({"chat_template_kwargs": {"enable_thinking": False}},),
-    "low": ({"reasoning_effort": "low", "chat_template_kwargs": {"clear_thinking": True, "reasoning_effort": "low"}},
-            {"reasoning_effort": "low"}),
-}
-_CHAT_OPTIONS = {**REASONING, "medium": ({"reasoning_effort": "medium"},), "high": ({"reasoning_effort": "high"},)}
+def _effort(level):
+    return ({"reasoning_effort": level, "chat_template_kwargs": {"clear_thinking": True, "reasoning_effort": level}},
+            {"reasoning_effort": level}, {})
+
+
+REASONING = {"auto": NO_THINKING, "template": ({"chat_template_kwargs": {"enable_thinking": False}},), "low": _effort("low")}
+_CHAT_OPTIONS = {**REASONING, "medium": _effort("medium"), "high": _effort("high")}
+# 추론을 끄라고 보내는 방식. 추론을 끌 수 없는 모델의 채팅 템플릿은 none처럼 모르는 값을 최대 추론으로 읽기도 한다.
+_QUIET = ("auto", "template")
 _accepted: dict[tuple[str, str, str], int] = {}
 _unstreamed: set[tuple[str, str, str]] = set()
 # 500·502와 빈 스트림은 옵션을 거절한 것인지 잠깐의 장애인지 한 번으로 알 수 없다. 이만큼 잇따르면 거절로 본다.
 _DOUBTS = 3
 _doubts: Counter = Counter()
-_reasoners: set[tuple[str, str, str]] = set()
-LONG_ANSWER = 8192
+_reasoners: set[tuple[str, str]] = set()
+_ceilings: dict[tuple[str, str], int] = {}
+_NO_ROOM = re.compile(r"max_(?:completion_)?tokens|context (?:length|window)", re.I)
+# 추론과 답을 함께 담는 한도. 다 쓰라는 뜻이 아니라 끝나지 않는 추론을 끊는 자리다.
+LONG_ANSWER = 32768
 
 
 class IncompleteReply(ValueError):
@@ -181,11 +193,15 @@ class OutputLimit(IncompleteReply):
 
 
 class ThinkingOnly(ValueError):
-    """출력 한도를 추론에 다 쓰고 답을 내지 않았다."""
+    """추론만 하고 답을 내지 않았다. cut이면 출력 한도에 닿아 끊겼다."""
 
-    def __init__(self, max_tokens=0):
+    def __init__(self, max_tokens=0, cut=False):
         super().__init__()
-        self.max_tokens = max_tokens
+        self.max_tokens, self.cut = max_tokens, cut
+
+
+class _Reasoned(Exception):
+    """추론을 끄라고 보냈는데 추론이 온다."""
 
 
 def _suspect(key, what, seen):
@@ -216,19 +232,30 @@ def _content(message):
     return content
 
 
+def _inline_thought(text):
+    """추론을 본문에 <think>로 적는 모델의 추론 글. 닫는 표시가 조각나 오면 그 앞까지다."""
+    head, _, rest = text.lstrip().partition("<think>")
+    if head:
+        return ""
+    body, closed, _ = rest.partition("</think>")
+    return body[:body.rfind("<")] if not closed and "<" in body[-8:] else body
+
+
 def _read_stream(response, preview, attempt):
+    """preview에는 지금까지 받은 본문과 이번 조각의 추론 글을 준다."""
     fields = []
     total = 0
     text = ""
     finish = None
     thinking = False
+    inline = 0
     payload = {}
     while True:
         line = response.readline(512_001)
         total += len(line)
         if attempt is not None:
             attempt["response_bytes"] = total
-        if len(line) > 512_000 or total > 16_000_000:
+        if len(line) > 512_000 or total > 64_000_000:
             raise IncompleteReply()
         if not line:
             if finish is None:
@@ -257,15 +284,17 @@ def _read_stream(response, preview, attempt):
             if delta.get("tool_calls") or delta.get("function_call"):
                 raise IncompleteReply()
             content = _content(delta)
-            if delta.get("reasoning_content") or delta.get("reasoning"):
+            thought = delta.get("reasoning_content") or delta.get("reasoning") or ""
+            if thought:
                 thinking = True
-                if not text:
-                    preview("")
+                preview(text, thought if isinstance(thought, str) else "")
             if content:
                 text += content
                 if len(text) > 512_000:
                     raise IncompleteReply()
-                preview(text)
+                inside = _inline_thought(text)
+                preview(text, inside[inline:])
+                inline = max(inline, len(inside))
             finish = choice.get("finish_reason") or finish
     payload["choices"] = [{"message": {"content": text, "reasoning": thinking}, "finish_reason": finish}]
     return json.dumps(payload)
@@ -273,27 +302,40 @@ def _read_stream(response, preview, attempt):
 
 def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *, temperature: float = 0,
                 require_complete=False, observe: Callable[[dict], None] | None = None, before_send=None, preview=None) -> tuple[int, str, str]:
-    key = (conn.base_url, conn.model_id, conn.reasoning)
-    options = _CHAT_OPTIONS[conn.reasoning]
+    model = (conn.base_url, conn.model_id)
+    limit, mode = max_tokens, conn.reasoning
+    if mode in _QUIET and model in _reasoners:
+        mode, limit = "low", max(max_tokens, LONG_ANSWER)
+    limit = min(limit, _ceilings.get(model, limit))
+    key = (*model, mode)
+    options = _CHAT_OPTIONS[mode]
     first = variant = rejected = _accepted.get(key, 0)
     refused = empty = False
     streaming = bool(preview) and key not in _unstreamed
     if not streaming:
         preview = None
-    if require_complete and key in _reasoners:
-        max_tokens = max(max_tokens, LONG_ANSWER)
+
+    def quiet():
+        return mode in _QUIET and bool(options[variant])
+
+    def watch(text, thought=""):
+        if quiet() and thought.strip():
+            raise _Reasoned()
+        preview(text, thought)
+
     while True:
-        body = {"model": conn.model_id, "messages": messages, "max_tokens": max_tokens,
+        body = {"model": conn.model_id, "messages": messages, "max_tokens": limit,
                 "temperature": temperature, **options[variant]}
         if preview:
             body["stream"] = True
         payload = None
-        attempt = None if observe is None else dict(max_tokens=max_tokens, truncated=False, retry=False)
+        louder = False
+        attempt = None if observe is None else dict(max_tokens=limit, truncated=False, retry=False)
         if before_send:
             before_send(len(json.dumps(body).encode("utf-8")))
         try:
             if preview:
-                status, text = _call(conn, "POST", "/chat/completions", body, attempt=attempt, preview=preview)
+                status, text = _call(conn, "POST", "/chat/completions", body, attempt=attempt, preview=watch)
             elif attempt is None:
                 status, text = _call(conn, "POST", "/chat/completions", body)
             else:
@@ -301,11 +343,33 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
             payload = json.loads(text)
             choice = payload["choices"][0]
             message = choice["message"]
+            cut = choice.get("finish_reason") == "length"
             if attempt is not None:
-                attempt["truncated"] = choice.get("finish_reason") == "length"
+                attempt["truncated"] = cut
             content = _content(message)
+            thinking = content.lstrip().startswith("<think>")
+            if "</think>" in content:
+                content = content.partition("</think>")[2]
+            elif thinking:
+                content = ""
+            thinking = bool(thinking or message.get("reasoning") or message.get("reasoning_content"))
+            silent = not content.strip() and (thinking or cut)
+            louder = quiet() and (thinking or silent)
+            if louder and silent and attempt is not None:
+                attempt["retry"] = True
+        except _Reasoned:
+            louder = silent = True
+            if attempt is not None:
+                attempt.update(error=None, retry=True)
         except error.HTTPError as exc:
-            if exc.code in _OPTION_REJECTED and variant < len(options) - 1:
+            if exc.code in (400, 422) and limit > 1024 and _NO_ROOM.search(_detail(exc)):
+                limit = _ceilings[model] = limit // 2
+                if attempt is not None:
+                    attempt["retry"] = True
+                continue
+            # 잠깐의 장애로 고른 추론 강도를 버리지 않는다. 아무 옵션 없이 보내는 것은 거절됐을 때뿐이다.
+            last = len(options) - (1 if exc.code in (400, 422) or mode in _QUIET else 2)
+            if exc.code in _OPTION_REJECTED and variant < last:
                 if attempt is not None:
                     attempt["retry"] = True
                 variant += 1
@@ -333,20 +397,16 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
         _accepted[key] = variant if _suspect(key, "options", variant > rejected) else rejected
         if refused or streaming and _suspect(key, "stream", empty):
             _unstreamed.add(key)
-        thinking = content.lstrip().startswith("<think>")
-        if "</think>" in content:
-            content = content.partition("</think>")[2]
-        elif thinking:
-            content = ""
+        if louder:
+            _reasoners.add(model)
+            if silent:
+                return _completion(conn, messages, max_tokens, temperature=temperature, require_complete=require_complete,
+                                   observe=observe, before_send=before_send, preview=preview)
         if require_complete and message.get("tool_calls"):
             raise IncompleteReply()
-        if not content.strip() and (thinking or choice.get("finish_reason") == "length"
-                                    or message.get("reasoning") or message.get("reasoning_content")):
-            _reasoners.add(key)
-            raise ThinkingOnly(max_tokens)
-        if not (thinking or message.get("reasoning") or message.get("reasoning_content")):
-            _reasoners.discard(key)
-        if require_complete and choice.get("finish_reason") == "length":
+        if silent:
+            raise ThinkingOnly(limit, cut)
+        if require_complete and cut:
             raise OutputLimit()
         if require_complete and choice.get("finish_reason") not in (None, "stop"):
             raise IncompleteReply()

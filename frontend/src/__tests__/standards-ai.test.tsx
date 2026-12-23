@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import StandardsEvidence from '../standards/StandardsEvidence';
 import StandardsReview from '../standards/StandardsReview';
+import type { WorkRow } from '../standards/register';
 import { memoryStorage } from './testEnv';
 import { ToastLayer } from '../ui';
 
@@ -484,7 +486,7 @@ it('체크하지 않아도 개별 검토 창에 AI 검토가 보이고 누른 �
     if(url.includes('/changes?'))return json({total:1,items:[{id:7,batch:4,kind:'words',name:'구매자',action:'add',after:{name:'구매자'},warnings:[]}]});
     if(url.endsWith('/ai/review')){
       const body=JSON.parse(String(init?.body));
-      expect(body).toMatchObject({connection:'secondary',effort:'medium'});
+      expect(body).toMatchObject({connection:'secondary',effort:'high'});
       calls.push(body.ids);
       return json({reviews:[{id:7,note:'고객과 정의를 대조하세요',attention:true}]});
     }
@@ -497,7 +499,7 @@ it('체크하지 않아도 개별 검토 창에 AI 검토가 보이고 누른 �
   const popup=within(screen.getByRole('dialog'));
   expect(calls).toEqual([]);
   expect(popup.getByLabelText('생성 모델')).toHaveProperty('value','secondary');
-  await u.selectOptions(popup.getByLabelText('추론 강도'),'medium');
+  await u.selectOptions(popup.getByLabelText('추론 강도'),'high');
   await u.click(popup.getByRole('button',{name:'AI 검토'}));
   expect(await popup.findByText(/고객과 정의를 대조하세요/)).toBeTruthy();
   expect(calls).toEqual([[7]]);
@@ -686,15 +688,6 @@ it.each([
   expect(asked).toBe(drops===2?6:3);
   if(drops>2)expect(screen.getByRole('button',{name:'남은 4행 이어서 추천'})).toBeTruthy();
 },10000);
-
-it('답을 다시 받는 까닭을 잘림과 추론으로 나눠 적는다',async()=>{
-  const {registrationRequest}=await import('../standards/stream');
-  const body=['retry_output','thinking','retry_thinking'].map((s,i)=>'id: '+(i+1)+'\nevent: stage\ndata: "'+s+'"\n\n').join('')+'id: 4\nevent: result\ndata: 1\n\n';
-  vi.stubGlobal('fetch',vi.fn(async()=>new Response(body,{headers:{'Content-Type':'text/event-stream'}})));
-  const stage=vi.fn();
-  await registrationRequest('/work','/x',{},{choice:{},signal:new AbortController().signal,stage});
-  expect(stage.mock.calls.map(c=>c[0]).slice(1)).toEqual(['답이 잘려 한 번 더 받는 중','모델이 추론하는 중','추론만 하고 답이 없어 한 번 더 받는 중']);
-});
 
 it('등록의 두 용어 칸에서 후보를 두 번 누르면 즉시 적용하지 않고 직접 수정한다',async()=>{
   const user=userEvent.setup();
@@ -1155,4 +1148,27 @@ it('선택한 행만 검토하며 필터로 가린 행은 포함하지 않는다
   await click(user,'사전 중복 후보만 보기');
   expect(screen.getByLabelText('1행 신청 선택')).toHaveProperty('checked',false);
   expect(screen.getByLabelText('2행 신청 선택')).toHaveProperty('checked',true);
+});
+
+it('신청 검토는 용어 설명을 쓰는 동안 추론과 쓰인 글을 보이고, 끝나면 고칠 수 있는 칸으로 바꾼다',async()=>{
+  const encoder=new TextEncoder();
+  let live:ReadableStreamDefaultController<Uint8Array>|undefined, id=0;
+  const send=(...frames:[string,unknown][])=>act(()=>{for(const [event,value] of frames)
+    live!.enqueue(encoder.encode('id: '+(++id)+'\nevent: '+event+'\ndata: '+JSON.stringify(value)+'\n\n'));});
+  vi.stubGlobal('fetch',vi.fn(async()=>new Response(new ReadableStream<Uint8Array>({start(controller){live=controller;}}),{headers:{'Content-Type':'text/event-stream'}})));
+  const base={line:1,version:2,system:'MNT',table:'EQ',column:'EQNO',name:'설비 번호',abbr:'EQUIP_NO',english:'',domain:'',definition:'',state:'reviewed'} as unknown as WorkRow;
+  const {default:FinalReview}=await import('../standards/FinalReview');
+  function Review() {
+    const [rows,setRows]=useState([base]);
+    return <FinalReview work={7} choice={{effort:'high'}} rows={rows} replace={next=>setRows([next])} confirm={()=>{}} error="" busy={false} by="" setBy={()=>{}} note="" setNote={()=>{}} close={()=>{}}/>;
+  }
+  render(<Review/>);
+  await waitFor(()=>expect(live).toBeTruthy());
+  send(['stage','describe'],['stage','thinking'],['thinking',{text:'구성 단어의 뜻을 본다',tokens:40,seconds:3}]);
+  expect(await screen.findByText('구성 단어의 뜻을 본다')).toBeTruthy();
+  send(['delta','설비를 '],['delta','구별하는 번호']);
+  expect(await screen.findByText('설비를 구별하는 번호')).toBeTruthy();
+  send(['spent',{wait:1,thinking:{tokens:400,seconds:9},answer:{tokens:20,seconds:1}}],['result',{...base,definition:'설비를 구별하는 번호',domains:[],notice:''}]);
+  expect(await screen.findByLabelText('1행 용어 설명')).toHaveProperty('value','설비를 구별하는 번호');
+  expect(screen.getByText('추론 약 400토큰 9초, 답 약 20토큰 1초')).toBeTruthy();
 });

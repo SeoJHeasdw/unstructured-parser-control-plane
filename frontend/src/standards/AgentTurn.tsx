@@ -4,13 +4,12 @@ import { Citation } from './AgentPanel';
 import type { SourceTarget } from './governance';
 import type { Found } from './stream';
 import { StreamText } from './StreamText';
+import { span, Thinking } from './Thinking';
 import type { Basis, Offer, RowRun, Turn } from './useRegistrationAgent';
 
 const BASIS:Record<Basis,string> = {cited:'문서 인용', term:'용어 사전', words:'단어 조합', ai:'추정'};
 /** 진행 중에 펼쳐 둘 끝난 행 수. 그 앞은 한 줄로 접는다. */
 const RECENT = 4;
-
-const span = (ms:number) => { const s=Math.max(1,Math.round(ms/1000)); return s<60 ? s+'초' : Math.floor(s/60)+'분 '+(s%60 ? s%60+'초' : ''); };
 
 function useNow(running:boolean) {
   const [now,setNow]=useState(Date.now);
@@ -53,7 +52,9 @@ function Row({row,reveal}:{row:RowRun;reveal:(line:number)=>void}) {
       {!!row.dictionary?.total && <p className="agent-fact"><Check size={13} aria-hidden="true"/><span>사전에서 {row.dictionary.items.map((item,i)=>
         <span key={i} className="agent-word" data-tip={item.abbr}>{item.name}</span>)}{row.dictionary.total>row.dictionary.items.length && ' 외 '+(row.dictionary.total-row.dictionary.items.length)+'건'}</span></p>}
       <p className="agent-step"><Shimmer>{row.step}</Shimmer>{names.map(name=><span key={name} className="agent-ghost">{name}</span>)}</p>
+      {row.thought && <Thinking thought={row.thought}/>}
     </div>}
+    {row.state!=='active' && row.thought && <Thinking thought={row.thought}/>}
     {row.state==='failed' && row.note && <p className="agent-fact is-bad"><span>{row.note}</span></p>}
   </li>;
 }
@@ -70,11 +71,11 @@ function Work({turn,reveal,read}:{turn:Turn;reveal:(line:number)=>void;read:(tar
   const waiting=rows.length-finished.length-active.length;
   const elapsed=(turn.ended ?? now)-turn.started;
   const left=running && finished.length>1 && waiting+active.length ? elapsed/finished.length*(rows.length-finished.length) : 0;
-  if(!running && !rows.length && !sources?.total)return null;
+  if(!running && !rows.length && !sources?.total && !turn.thought)return null;
   const hidden=all || !running ? 0 : Math.max(0,finished.length-RECENT);
   const label=rows.length ? rows.length===1 ? running?'1행 추천':'1행 작업' : running ? finished.length+' / '+rows.length+'행' : finished.length+'행 작업' :
-    !running ? '업무 자료 '+sources!.total+'곳 확인' : turn.step;
-  const body=!!rows.length || !!sources;
+    running ? turn.step : sources?.total ? '업무 자료 '+sources.total+'곳 확인' : '요청 확인';
+  const body=!!rows.length || !!sources || !!turn.thought;
   return <section className={'agent-work'+(running?' is-running':'')} aria-label="작업 기록">
     <button className="agent-work-head" aria-expanded={body?open:undefined} disabled={!body} onClick={()=>setPicked(!open)}>
       {running ? <LoaderCircle size={14} className="ui-spin" aria-hidden="true"/> : turn.state==='stopped' ? <Square size={12} aria-hidden="true"/> : <Check size={14} aria-hidden="true"/>}
@@ -85,6 +86,7 @@ function Work({turn,reveal,read}:{turn:Turn;reveal:(line:number)=>void;read:(tar
     {rows.length>1 && running && <span className="agent-meter" role="progressbar" aria-label="추천 진행" aria-valuemin={0} aria-valuemax={rows.length} aria-valuenow={finished.length}>
       <i style={{width:finished.length/rows.length*100+'%'}}/></span>}
     <div className={'agent-fold'+(open && body?' is-open':'')} inert={!open || !body}><div>
+      {turn.thought && <Thinking thought={turn.thought}/>}
       {!!turn.queries.length && <p className="agent-queries">검색어 {turn.queries.map(q=><span key={q} className="agent-word">{q}</span>)}</p>}
       {turn.instruction && <p className="agent-queries">이번 기준: {turn.instruction}</p>}
       {rows.length ? <ol className="agent-rows">

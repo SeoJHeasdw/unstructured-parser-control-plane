@@ -119,6 +119,21 @@
 .agent-feed .agent-step { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; font-size:var(--fs-xs); }
 .agent-ghost { display:inline-block; padding:1px 8px; border:1px dashed var(--comparison-line); border-radius:var(--r-1); background:var(--comparison-surface); color:var(--comparison-ink); font-size:var(--fs-xs); line-height:1.6; animation:agent-ghost .45s var(--ease-out) both; }
 @keyframes agent-ghost { from { opacity:0; clip-path:inset(0 100% 0 0); } }
+/* 모델의 추론: 받는 동안 마지막 한 줄, 누르면 전체 */
+.agent-thought { min-width:0; padding:0 8px 6px 29px; }
+.agent-live .agent-thought,.agent-fold > div > .agent-thought,.term-review .agent-thought { padding:0; }
+.agent-fold > div > .agent-thought { margin:8px 12px 0; }
+.agent-thought > button { display:grid; grid-template-columns:13px minmax(0,1fr) 13px; align-items:start; gap:7px; width:100%; min-height:0; padding:4px 6px; border:0; border-radius:var(--r-1); background:transparent; color:var(--ink-3); font-size:var(--fs-xs); line-height:1.6; text-align:left; }
+.agent-thought > button:enabled:hover { background:var(--surface-3); }
+.agent-thought > button:disabled { opacity:1; cursor:default; }
+.agent-thought.is-live > button { background:var(--surface-2); }
+.agent-thought svg { margin-top:3px; }
+.agent-thought.is-live svg:first-child { color:var(--accent); }
+.agent-thought > button > svg:last-child:not(:first-child) { transition:rotate var(--dur-2) var(--ease-out); }
+.agent-thought > button[aria-expanded=true] > svg:last-child { rotate:180deg; }
+.agent-thought q { display:block; overflow:hidden; direction:rtl; color:var(--ink-2); quotes:none; text-align:left; text-overflow:ellipsis; white-space:nowrap; }
+.agent-thought small { display:block; color:inherit; font-size:var(--fs-xs); font-variant-numeric:tabular-nums; }
+.agent-thought pre { overflow:auto; max-height:260px; margin:4px 0 0; padding:9px 11px; border:1px solid var(--rule); border-radius:var(--r-1); background:var(--surface-2); color:var(--ink-2); font:inherit; font-size:var(--fs-xs); line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere; }
 .agent-found button,.agent-linked button { display:flex; gap:8px; width:100%; padding:7px 8px; border:0; border-radius:var(--r-1); background:transparent; color:var(--ink-1); font-size:var(--fs-xs); line-height:1.55; text-align:left; }
 .agent-found button > svg { flex:none; margin-top:3px; color:var(--evidence-ink); }
 .agent-found button:hover,.agent-linked button:hover { background:var(--evidence-surface); }

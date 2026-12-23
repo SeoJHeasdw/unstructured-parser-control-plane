@@ -15,7 +15,7 @@ def _no_ocr_connection(monkeypatch):
 def _no_learned_gateway():
     """게이트웨이가 받아들인 방식은 모듈에 남는다. 앞 시험이 배운 것을 다음 시험에 넘기지 않는다."""
     from app import llm
-    for learned in (llm._accepted, llm._unstreamed, llm._doubts, llm._reasoners):
+    for learned in (llm._accepted, llm._unstreamed, llm._doubts, llm._reasoners, llm._ceilings):
         learned.clear()
 
 
