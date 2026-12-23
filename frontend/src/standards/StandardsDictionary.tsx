@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import RelationExplorer from './RelationExplorer';
 import type { Point } from './RelationExplorer';
 import { LockKeyhole, Network, History, Maximize2, Plus, ArrowRight, BookOpen, Pencil, Trash2, ChevronDown, ClipboardPaste, FileSpreadsheet, Keyboard, LoaderCircle, Search, Sparkles, RefreshCw, TriangleAlert, Undo2 } from 'lucide-react';
-import { HelpTip, Modal, toast } from '../ui';
+import { HelpTip, LoadBar, Modal, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
@@ -331,6 +331,15 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
     choices: (column, valueQuery) => getEntryChoices(kind, query, system, columnFilter, column, valueQuery, removed),
   }), [rules, kind, query, system, columnFilter, removed]);
 
+  // 200행을 다시 그리는 비용이 커서, 검색어 입력이나 팝업을 여는 것으로는 표를 다시 만들지 않는다.
+  const table = useMemo(() => version && <EntryTable key={kind} filters={filters} edits={edits} kind={kind} entries={list?.entries ?? []} history={setHistory} checks={checks}
+          explore={(entry,path) => setTrace({kind:path ? 'origin' : kind, line:path ? 0 : entry.line, path, version:version})}
+          duplicate={({name,words,abbr,english}) => setEdit({mode:'add',seed:{name,words,abbr,english},base:version})}
+          restore={entry => setRestoring([entry])}
+          edit={(entry, remove) =>
+          setEdit({entry, mode:remove ? 'delete':'edit', base:version})} />,
+    [list, kind, version, filters, checks, edits.draft, edits.stale]);
+
   return <div className="std-page">
     {(loadError || error) && <p className="std-error" role="alert">{loadError || error}</p>}
     <section className="panel std-dictionary" aria-label={label}
@@ -388,7 +397,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
           <Plus size={15}/>{kinds[kind]} 신청</button>
       </div>
       {edits.draft && <EditBar key={'edit-'+kind} kind={kind} columns={COLUMNS[kind]} edits={edits} done={done} active={active}/>}
-      {!summary || (!summary.count && !(removed && summary.deleted)) ? <div className="gov-empty">
+      {!state ? !loadError && <LoadBar label="사전을 불러오는 중입니다."/> : !summary || (!summary.count && !(removed && summary.deleted)) ? <div className="gov-empty">
         <BookOpen size={28} aria-hidden="true"/>
         {!!summary?.deleted && <button className="button-secondary" onClick={() => {setRemoved('only'); setLimit(PAGE);}}>
           <Undo2 size={15}/>삭제된 항목 {summary.deleted.toLocaleString()}건 보기</button>}
@@ -407,12 +416,8 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
           {Object.values(summary.issue_counts).reduce((a, b) => a + b, 0) > summary.issues.length && <li className="std-blank">앞 {summary.issues.length}건만 보입니다.</li>}</ul>}
         {kind === 'terms' && !!checks.shared.length && <p className="dict-hint"><TriangleAlert size={13} aria-hidden="true"/>이 목록의 용어 모두 · {checks.shared.join(' · ')}</p>}
         <FilterSummary rules={rules} labels={Object.fromEntries(COLUMNS[kind].map(column => [column.key, column.label]))} change={next => filters.change(next)}/>
-        {(list || columnFilter) && <EntryTable key={kind} filters={filters} edits={edits} kind={kind} entries={list?.entries ?? []} history={setHistory} checks={checks}
-          explore={(entry,path) => setTrace({kind:path ? 'origin' : kind, line:path ? 0 : entry.line, path, version:summary.fingerprint})}
-          duplicate={({name,words,abbr,english}) => setEdit({mode:'add',seed:{name,words,abbr,english},base:summary.fingerprint})}
-          restore={entry => setRestoring([entry])}
-          edit={(entry, remove) =>
-          setEdit({entry, mode:remove ? 'delete':'edit', base:summary.fingerprint})} />}
+        {(list || columnFilter) && table}
+        {!list && !error && <LoadBar label={label + ' 목록을 불러오는 중입니다.'}/>}
         {list && !list.entries.length && <p className="std-none">맞는 항목이 없습니다.</p>}
         {removed === 'only' && list && list.entries.length > 1 && <div className="std-more">
           <button className="button-secondary" onClick={() => setRestoring(list.entries)}><Undo2 size={15}/>이 페이지 {list.entries.length.toLocaleString()}건 복원</button></div>}

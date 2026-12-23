@@ -245,6 +245,7 @@
 .context-tools { flex-wrap:wrap; }
 .context-tools .search-box { flex:1; min-width:180px; }
 .context-tree { max-height:38dvh; overflow:auto; border:1px solid var(--rule); border-radius:var(--r-2); }
+.context-tree:empty { display:none; }
 .context-folder,.context-file { min-height:38px; padding:4px 10px; border-bottom:1px solid var(--rule); overflow-wrap:anywhere; }
 .context-tree > :last-child { border-bottom:0; }
 .context-folder { background:var(--surface-2); }

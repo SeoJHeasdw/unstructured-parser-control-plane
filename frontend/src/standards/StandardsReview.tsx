@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, CircleAlert, Inbox, RefreshCw, Search, Sparkles } from 'lucide-react';
-import { toast } from '../ui';
+import { LoadBar, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
@@ -202,7 +202,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
     </div>}
 
     <FilterSummary rules={rules} labels={terms ? REVIEW_LABELS : {...REVIEW_LABELS,name:'대상'}} show={reviewValue} change={next => filters.change(next)}/>
-    {!list && !error && <span className="std-blank" role="status">불러오는 중…</span>}
+    {!list && !error && <LoadBar label="불러오는 중…"/>}
     {list && !rows.length && (!history && !total ? <div className="gov-empty"><Inbox size={24}/><h3>승인 대기 중인 요청이 없습니다</h3>
       <WorkspaceLink className="text-button" to={{page:'dictionary'}} onNavigate={onNavigate}>표준 사전 열기</WorkspaceLink></div> :
       <p className="std-none">{history && !query && !action && !columnFilter ? '아직 처리한 요청이 없습니다.' : '조건에 맞는 항목이 없습니다.'}</p>)}

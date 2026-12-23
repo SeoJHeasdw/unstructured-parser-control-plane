@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ClipboardCheck, CopyCheck, Pencil, RefreshCw, Trash2, X } from 'lucide-react';
-import { Modal, dismissToast, toast } from '../ui';
+import { dismissToast, LoadBar, Modal, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
@@ -273,7 +273,7 @@ function Registration({active, work, onNavigate}: Props) {
     </header>
     {data?.closed && <p className="std-note">목록에서 지운 작업입니다. 저장한 용어는 원천 매핑 현황에 그대로 있습니다. <button className="text-button" disabled={busy} onClick={bringBack}>목록에 되돌리기</button></p>}
     {error && <p className="std-error" role="alert">{error}</p>}
-    {!view ? !error && <p role="status">신청 작업을 읽는 중…</p> : !rows.length && !!data?.rows.length ?
+    {!view ? !error && <LoadBar label="신청 작업을 읽는 중…"/> : !rows.length && !!data?.rows.length ?
       <div className="gov-empty"><ClipboardCheck size={26}/><h3>남은 행이 없습니다</h3>
         <p>이미 매핑됐거나 신청한 행은 여기 표시하지 않습니다. 신청 내역은 승인 관리에서 확인하며, 반려된 행은 이 작업에 다시 표시됩니다.</p>
         <WorkspaceLink className="button-secondary" to={{page:'candidates'}} onNavigate={onNavigate}>승인 관리</WorkspaceLink>

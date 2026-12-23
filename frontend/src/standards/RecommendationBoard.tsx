@@ -3,7 +3,7 @@ import { AgentPanel, OpenAgent } from './AgentPanel';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { WorkTitle } from './WorkTitle';
 import { WorkspaceLink } from '../WorkspaceLink';
-import { toast } from '../ui';
+import { LoadBar, toast } from '../ui';
 import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
 import { practice } from './api';
@@ -83,7 +83,7 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
     } catch(e) {setProblem((e as Error).message);}
     finally {setBusy(false);}
   }
-  if(!job)return <div className="std-page"><p className={connection?'std-error':'std-loading'} role="status">{connection || '작업표를 읽는 중…'}</p>
+  if(!job)return <div className="std-page">{connection ? <p className="std-error" role="status">{connection}</p> : <LoadBar label="작업표를 읽는 중…"/>}
     {connection && <div className="gov-bar"><WorkspaceLink className="button-secondary" to={{page:'register'}} onNavigate={onNavigate}>신청 작업 목록</WorkspaceLink>
       <button className="button-quiet" onClick={refresh}><RefreshCw size={15}/>다시 연결</button></div>}</div>;
   const status=job.status;
@@ -158,7 +158,7 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
                 <td className="term-final"><b>{r.selected?.name || '—'}</b>
                   {r.selected && <small>{[r.selected.english,r.selected.abbr].filter(Boolean).join(' · ')}</small>}<small>{r.batch?'신청 #'+r.batch:r.applied_version?'판 '+r.applied_version:''}</small></td>
               </tr>)}</tbody></table>
-              {!result?.rows.length && <p className="std-note">{result?'해당 행이 없습니다.':'작업표를 불러오는 중…'}</p>}
+              {!result?.rows.length && (result ? <p className="std-note">해당 행이 없습니다.</p> : <LoadBar label="작업표를 불러오는 중…"/>)}
             </div>
             <div className="design-footer">
               <span>{result?.total ?? '…'}행 · 원천 행 번호를 눌러 비교하고 적용하세요.</span><span className="std-spacer"/>

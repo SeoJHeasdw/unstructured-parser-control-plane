@@ -5,6 +5,7 @@ import { DocNumber, displayDate, displayStatus, FileGlyph, statusNote, StatusBad
 import { WorkspaceLink } from './WorkspaceLink';
 import type { WorkspaceRoute } from './navigation';
 import './parserWorkspace.css';
+import { LoadBar } from './ui';
 
 type Navigate = (route: WorkspaceRoute) => void;
 const engines = new Map([
@@ -104,7 +105,7 @@ function RouteDocuments({ docs, error, format, canParse, pendingId, onProcess, o
       <button className="pr-filter" aria-pressed={attention} onClick={() => { setAttention(!attention); setPage(0); }}><SlidersHorizontal size={15}/>실패 · 미지원{docs && ' ' + issues.length}</button>
     </header>
     {error ? <p className="pr-empty" role="alert">{error} <button className="text-button" onClick={refresh}>다시 시도</button></p> :
-      !docs ? <p className="pr-empty" role="status">문서 목록을 불러오는 중입니다.</p> :
+      !docs ? <LoadBar label="문서 목록을 불러오는 중입니다."/> :
       rows.length ? <ul>{rows.slice(current * size, (current + 1) * size).map(doc => <li key={doc.id}>
         <WorkspaceLink className="pr-doc" to={{page:'live', doc:doc.id}} onNavigate={onNavigate}><FileGlyph format={doc.format}/><span><b>{doc.name}</b><small><DocNumber seq={doc.seq}/>{statusNote(doc) ?? displayDate(doc.updated_at)}</small></span><StatusBadge status={displayStatus(doc)}/><ChevronRight size={15}/></WorkspaceLink>
         {canParse && (doc.status === 'uploaded' || doc.status === 'failed') && <button className="pr-process" disabled={pendingId !== null}

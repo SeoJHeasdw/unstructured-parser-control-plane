@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownWideNarrow, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, Columns2, FileText, ListFilter, LoaderCircle, TextAlignStart, Search, SearchX, X } from 'lucide-react';
 import { getEdgeCases, type EdgeCase, type EdgeCaseCatalog } from './api/live';
-import { Modal, PageHeader } from './ui';
+import { LoadBar, Modal, PageHeader } from './ui';
 import { exampleOf, examples, exampleText } from './edgeCases/examples';
 import { CasePanel, Pair } from './edgeCases/CasePanel';
 import { GROUP_ICONS, KIND_ORDER, KINDS, haystack, pattern, type Navigate } from './edgeCases/shared';
@@ -266,7 +266,7 @@ export default function EdgeCases({ active = true, focus, onNavigate }: { active
   return <div className="ec-root">
     {!catalog && <PageHeader title="엣지 케이스"/>}
     {error && <div role="alert" className="ec-load">{error}<button type="button" onClick={() => setAttempt(attempt + 1)}>다시 시도</button></div>}
-    {!catalog && !error && <p role="status" className="ec-load"><LoaderCircle className="ui-spin" size={16}/>목록을 불러오는 중입니다.</p>}
+    {!catalog && !error && <LoadBar label="목록을 불러오는 중입니다."/>}
     {catalog && <Cases {...{catalog, active, focus, onNavigate}}/>}
   </div>;
 }

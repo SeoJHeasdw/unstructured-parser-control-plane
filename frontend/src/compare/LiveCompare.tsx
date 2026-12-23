@@ -14,6 +14,7 @@ import { OcrTimingDetails } from '../OcrTimingDetails';
 import { ImageFrames, OriginalPane, PdfSource, SourceTextView, TextSource, WorksheetSource } from './SourceViewer';
 import type { RunSide } from './RunSummary';
 import type { PageMark, ResultPane, ReviewLocation } from './ResultReview';
+import { LoadBar } from '../ui';
 
 // DOCX·PPTX 원본 그리기는 큰 라이브러리(docx-preview·JSZip)를 쓰므로 필요할 때만 불러온다.
 const OfficeSource = lazy(() => import('./OfficeSource'));
@@ -232,7 +233,7 @@ function SourceOriginal({ doc, runId, active, location, onLocation, onPick }: {
   const error = preview?.error ?? image?.error ?? officeFile?.error;
   const fallback = error || imageFailed ? <div role="alert"><p>{error ?? '브라우저에서 이 이미지를 표시할 수 없어요.'}</p>
     {error && <button type="button" className="button-secondary" onClick={() => setRetry(value => value + 1)}>다시 시도</button>}</div>
-    : canPreview || imageType || office ? <p role="status">원본을 불러오는 중…</p>
+    : canPreview || imageType || office ? <LoadBar label="원본을 불러오는 중…"/>
     : <div><strong>전용 앱에서 원본을 확인하세요</strong><p>원본 파일을 내려받아 열 수 있어요.</p></div>;
 
   return <OriginalPane name={doc.name} label={['XLSX', 'XLSM', 'XLS'].includes(format) ? `${format} · 서식·도형 재현` : office ? `${format} · 브라우저 재현`

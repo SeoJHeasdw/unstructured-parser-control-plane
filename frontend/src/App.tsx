@@ -1,13 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
-import { ChevronRight, FolderOpen, Layers3, Menu, RotateCcw, Search, Settings2 } from 'lucide-react';
+import { ChevronRight, FolderOpen, Menu, RotateCcw, Search, Settings2 } from 'lucide-react';
 import LiveWorkspace from './LiveWorkspace';
 import ModelWorkspace from './ModelWorkspace';
 import { WorkspaceLink } from './WorkspaceLink';
 import { WorkspaceFinder } from './WorkspaceFinder';
 import type { FinderItem } from './WorkspaceFinder';
 import { ResetGuide } from './ResetGuide';
-import { Modal, PageHeader, ToastLayer, TooltipLayer } from './ui';
+import { Held, LoadBar, Modal, PageHeader, ToastLayer, TooltipLayer } from './ui';
 import { destinations, sectionOf, standardHome, standardGroups, standardMenu, standardTitle, useWorkspaceRoute, workspaceHref } from './navigation';
 import type { ChunkTransfer, Preset } from './api/retrieval';
 import type { Page, WorkspaceRoute } from './navigation';
@@ -198,7 +198,7 @@ export default function App() {
   const settingsNav = (expanded: boolean) => <nav className="shell-nav-foot" aria-label="설정 메뉴">
     {navLink('models', '설정', Settings2, info.group === '설정', expanded)}
   </nav>;
-  const keep = (page: Page, child: ReactNode, loadingTitle?: string) => (active === page || visited.includes(page)) && <div hidden={active !== page}><Suspense fallback={loadingTitle ? <h1 tabIndex={-1}>{loadingTitle}</h1> : <p role="status" className="workspace-empty">화면을 불러오는 중입니다.</p>}>{child}</Suspense></div>;
+  const keep = (page: Page, child: ReactNode, loadingTitle?: string) => (active === page || visited.includes(page)) && <Held active={active === page}><Suspense fallback={loadingTitle ? <h1 tabIndex={-1}>{loadingTitle}</h1> : <LoadBar label="화면을 불러오는 중입니다."/>}>{child}</Suspense></Held>;
   function changeLive(next: WorkspaceRoute) {
     if (active === 'live') go(next);
   }
@@ -208,7 +208,7 @@ export default function App() {
   return <div className={'shell-root' + (sidebarOpen ? '' : ' shell-collapsed') + (!sidebarOpen && peek ? ' shell-peek' : '')}>
     <a className="shell-skip" href="#workspace-content">본문으로 건너뛰기</a>
     <aside className="shell-sidebar" aria-label="주 탐색 메뉴" {...peekHandlers}>
-      <div className="shell-brand"><span className="shell-mark"><Layers3 size={21} aria-hidden="true"/></span>
+      <div className="shell-brand"><span className="shell-mark" aria-hidden="true"/>
         <div className="shell-brand-text" aria-hidden={!expanded || undefined}><strong>비정형 관리 콘솔</strong></div>
         <button className="shell-sidebar-toggle" aria-expanded={sidebarOpen} aria-label={toggleLabel}
           data-tip={toggleLabel} data-tip-side={expanded ? 'bottom' : 'right'} onClick={() => setSidebarOpen(!sidebarOpen)}>
@@ -251,8 +251,8 @@ export default function App() {
         {keep('models', <ModelWorkspace requestedTab={active === 'models' ? route.modelTab : undefined}/>)}
         {keep('parsing', <ParseSettings active={active === 'parsing'} focus={route.policy} onNavigate={go}/>)}
         {keep('edgecases', <EdgeCases active={active === 'edgecases'} focus={route.edge} onNavigate={go}/>, destinations.edgecases.label)}
-        {active === 'candidates' && <Suspense fallback={<p role="status">검토 내역을 불러오는 중입니다.</p>}><StandardsReview key={route.batch} initialBatch={route.batch} onNavigate={openRoute}/></Suspense>}
-        {active === 'changes' && <Suspense fallback={<p role="status">검토 내역을 불러오는 중입니다.</p>}><StandardsReview history onNavigate={openRoute}/></Suspense>}
+        {active === 'candidates' && <Suspense fallback={<LoadBar label="검토 내역을 불러오는 중입니다."/>}><StandardsReview key={route.batch} initialBatch={route.batch} onNavigate={openRoute}/></Suspense>}
+        {active === 'changes' && <Suspense fallback={<LoadBar label="검토 내역을 불러오는 중입니다."/>}><StandardsReview history onNavigate={openRoute}/></Suspense>}
         {keep('evidence', <StandardsEvidence route={route} active={active === 'evidence'} onNavigate={openRoute}/>)}
         {keep('mapping', <StandardsMapping ref={mapping} active={active === 'mapping'} onNavigate={openRoute}/>)}
         {keep('register', <StandardsRegister active={active === 'register'} work={route.work} bulk={route.bulk} onNavigate={openRoute}/>)}

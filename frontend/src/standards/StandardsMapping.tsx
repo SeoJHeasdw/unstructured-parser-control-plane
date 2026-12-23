@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, FileSpreadsheet, Keyboard, Plus, RefreshCw, Search, Trash2, Undo2 } from 'lucide-react';
-import { HelpTip, Modal, toast } from '../ui';
+import { HelpTip, LoadBar, Modal, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
@@ -213,7 +213,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   return <div className="std-page design-page">
     {(error || catalog.error) && !ask && !detail && <p className="std-error" role="alert">{error || catalog.error}</p>}
     {stale && <div className="std-note is-warn">팀원이 원천 매핑 현황을 변경했습니다. <button className="text-button" disabled={locked} onClick={reload}>최신 값 불러오기</button></div>}
-    {!data && !error && <p role="status">원천 매핑 현황을 읽는 중…</p>}
+    {!data && !error && <LoadBar label="원천 매핑 현황을 읽는 중…"/>}
     {active && id && adding && <Modal open size="lg" title={adding==='remove' ? '원천 행 삭제' : '원천 컬럼 더하기'} onClose={()=>setAdding(undefined)}>
       <DesignImport key={adding} design={id} mode={adding} sources={catalog.sources} domains={catalog.domains} cancel={()=>setAdding(undefined)}
         done={(text,values)=>{setAdding(undefined);toast(text);if(values)setSamples(prev=>({...prev,...values}));reload();}}/></Modal>}

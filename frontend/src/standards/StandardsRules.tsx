@@ -6,6 +6,7 @@ import { stateHelp, states } from './designs';
 import './standards.css';
 import './designs.css';
 import './rules.css';
+import { LoadBar } from '../ui';
 
 const LISTS = '도메인';
 
@@ -85,7 +86,7 @@ export default function StandardsRules({ active, focus }: { active: boolean; foc
     return words.every(word => haystack.includes(word));
   }) : [], [catalog, words]);
   if (error) return <p className="std-error" role="alert">{error}</p>;
-  if (!catalog) return <p role="status">표준 규칙을 읽는 중…</p>;
+  if (!catalog) return <LoadBar label="표준 규칙을 읽는 중…"/>;
   const shown = matches.filter(rule => !group || rule.group === group);
   return <div className="std-page rules-page">
     <aside className="panel rules-toolbar">

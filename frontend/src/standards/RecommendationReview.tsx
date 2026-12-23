@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Modal } from '../ui';
+import { LoadBar, Modal } from '../ui';
 import { RequestError, rememberName, rememberedName } from './api';
 import type { SourceTarget } from './governance';
 import type { Candidate } from './register';
@@ -67,7 +67,7 @@ export function RowReview({id,line,close,read,applied,again}:ReviewProps) {
       <button className="button-quiet" disabled={busy} onClick={close}>닫기</button>
       <button className="button-primary" disabled={busy || !candidate || (!!diff && !confirmed)} onClick={choose}>선택 적용</button>
     </div>}>
-    {!row && !error && <p role="status">행과 근거를 확인하는 중…</p>}
+    {!row && !error && <LoadBar label="행과 근거를 확인하는 중…"/>}
     {row && <div className="bulk-review">
       <div className="prior-term">초안 저장값 · {fields.map(k=>row.input[k]).filter(Boolean).join(' · ') || '없음'}
         {row.choice && <p><b>적용값 · {row.choice.generation}차 추천 · 원천 판 {row.choice.applied_version}</b>{' '}

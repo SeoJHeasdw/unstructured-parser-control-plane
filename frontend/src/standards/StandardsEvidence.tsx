@@ -18,6 +18,7 @@ import type { DropTarget } from './LibraryTree';
 import type { Source, Hit, SourceTarget } from './governance';
 import DocumentReader, {Highlight, matchAt} from './DocumentReader';
 import { useSources } from './useSources';
+import { SourceProgress } from './SourceProgress';
 import { AskDocuments, SourceAnalysis } from './SourceAI';
 import { FolderEditor, FolderGuide, mapRows } from './FolderMap';
 import type { FolderEdit, MapRow } from './FolderMap';
@@ -383,7 +384,7 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
   }
   const crumbs = current ? [{label:current, path:''}, ...(at ? at.split('/').map((name,i,all) => ({label:name, path:all.slice(0,i+1).join('/')})) : [])] : [];
   const where = [current, at].filter(Boolean).join(' / ');
-  const empty = !catalog.domains.length;
+  const empty = catalog.loaded && !catalog.domains.length;
   const folderRows = folders.map(r => ({domain:current || r.name,path:r.path}));
   const visibleSelected = files.filter(file => selected.has(file.id)).length;
   const allSelected = files.length > 0 && visibleSelected === files.length;
@@ -392,6 +393,7 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
     <Transfer title="업무 자료 처리 중" value={transfer}/>
     {(catalog.error || error) && <p className="std-error" role="alert">{catalog.error || error}</p>}
     <AskDocuments key={current} domain={current} connected={catalog.connected} changed={catalog.reload}/>
+    <SourceProgress catalog={catalog} compact/>
     <div className={empty ? '' : 'lib-shell'} onKeyDown={shortcuts}>
     {!empty && <LibraryTree domains={catalog.domains} folders={catalog.folders} sources={catalog.sources} current={current} at={at}
       choose={choose} open={(file,event) => event.ctrlKey || event.metaKey || event.shiftKey ? mark(file,event,true) : onNavigate({page:'evidence',source:file.id})} check={file => check(file,true)}

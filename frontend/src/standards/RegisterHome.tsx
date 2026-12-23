@@ -13,6 +13,7 @@ import { closeWork, restoreWork, tableNames, workName } from './works';
 import type { WorkKind } from './works';
 import { WorkNameForm, WorkTitle } from './WorkTitle';
 import './register.css';
+import { LoadBar } from '../ui';
 
 export type States = Partial<Record<Row['state'], number>>;
 const sum = (states: States, keys: Row['state'][]) => keys.reduce((n, key) => n + (states[key] ?? 0), 0);
@@ -137,7 +138,7 @@ export default function RegisterHome({active, configured, onNavigate}: Props) {
     : <button type="button" className="button-quiet work-action is-icon is-remove" data-work-action aria-label={workName(target, id)+' 지우기'} disabled={busy}
       data-tip={busy ? '진행 중인 작업은 일시 정지한 뒤 지웁니다.' : '신청하지 않고 목록에서 지웁니다. 저장한 용어는 남습니다.'} onClick={event => act(event, target, id)}><Trash2 size={15}/></button>;
 
-  if (!works) return <div className="std-page term-register register-home"><p role="status" className="std-blank">신청 작업을 불러오는 중…</p></div>;
+  if (!works) return <div className="std-page term-register register-home"><LoadBar label="신청 작업을 불러오는 중…"/></div>;
   const entries: Entry[] = [
     ...works.map(work => ({kind:'work' as const, key:'w'+work.id, created:work.created, work, text:['#'+work.id, work.name, ...(work.tables ?? []), work.origin, work.author].join(' ')})),
     ...bulk.map(job => ({kind:'bulk' as const, key:'b'+job.id, created:job.created, job, text:['#'+job.id, job.name, '대량 추천', job.author, jobs.label(job.status)].join(' ')})),

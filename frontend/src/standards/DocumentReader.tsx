@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, Columns2, PanelRightClose, PanelRightOpen, Maxim
 import type { RecordRef } from './RecordActions';
 import RecordActions from './RecordActions';
 import { workspaceHref } from '../navigation';
-import { Modal, Segmented } from '../ui';
+import { LoadBar, Modal, Segmented } from '../ui';
 import { PdfSource, SourceErrorBoundary, WorksheetSource } from '../compare/SourceViewer';
 import type { Worksheet } from '../compare/SourceViewer';
 import { OriginalFind } from '../compare/originalFind';
@@ -328,7 +328,7 @@ function Connections({links,open,compare,selected,domain,dismiss}: {
       <div className="gov-link-filters">{filters.map(([id,label,count]) =>
         <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label} <b>{count}</b></button>)}</div>
     </header>
-    {error ? <LinkError links={links}/> : !items ? <p role="status">자료를 찾는 중…</p> :
+    {error ? <LinkError links={links}/> : !items ? <LoadBar label="자료를 찾는 중…"/> :
       !visible.length ? <p>{available.length ? '조건에 맞는 문서가 없습니다.' : '이 최상위 폴더에 비교할 다른 문서가 없습니다.'}</p> :
       visible.map(item => {
         function jump(match = item.matches[0]) {
@@ -435,9 +435,9 @@ export default function DocumentReader({target, close, changed, onExplore, compa
       {doc && doc.item.format !== 'excerpt' && <a className="button-secondary" download href={sourcePath(current.source)+'/original'} aria-label="원본 내려받기"><Download size={15}/><span>원본 내려받기</span></a>}
     </div>}>
     {doc && <RecordActions key={doc.item.id} reader token={pair ? activeToken ?? pair.other.token : current.token} record={record} title={doc.item.title}/>}
-    {error ? <p role="alert" className="std-error">{error}</p> : !doc ? <p className="std-none" role="status">자료를 여는 중입니다.</p> :
+    {error ? <p role="alert" className="std-error">{error}</p> : !doc ? <LoadBar label="자료를 여는 중입니다."/> :
       <div ref={host} style={{'--picker-width':listWidth+'px'} as React.CSSProperties} className={'gov-reader'+(pair ? ' is-pair' : collapsed ? ' is-collapsed' : '')+(spotlight ? '' : ' is-muted')}>
-        {pair && !pinned && !links.items && !links.error ? <p role="status" className="std-none">비교할 문서를 여는 중…</p> :
+        {pair && !pinned && !links.items && !links.error ? <LoadBar label="비교할 문서를 여는 중…"/> :
           pair ? <PairView key={pair.other.source} base={doc} current={bookmark.current} pair={pair} links={links} related={related}
             onExplore={onExplore} onToken={setActiveToken}
             open={next => move(index+1,next)} pick={() => setPicker(!picker)} stop={() => {setOther(undefined);setPicker(false);}}/>
@@ -540,6 +540,6 @@ function PairView({base,current,pair,stop,pick,open,onExplore,onToken,links,rela
     {doc ? <SpotPane key={'other'+token+prefer} doc={doc} view={selected} side="비교" prefer={prefer}>
       {onExplore && <button className="button-quiet" aria-label="비교 자료 관련 용어" title="비교 자료 관련 용어" onClick={() => onExplore(doc.item.id)}><Network size={16}/></button>}
       <button className="button-quiet" aria-label="비교 자료로 이동" title="이 문서를 기준으로 열기" onClick={() => open(selected)}><ArrowRight size={16}/></button>
-    </SpotPane> : error ? <p role="alert" className="std-error">{error}</p> : <p className="std-none" role="status">{pair.title} 여는 중…</p>}
+    </SpotPane> : error ? <p role="alert" className="std-error">{error}</p> : <LoadBar label={pair.title + ' 여는 중…'}/>}
   </div>;
 }

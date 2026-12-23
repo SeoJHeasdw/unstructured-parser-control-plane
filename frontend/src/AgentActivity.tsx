@@ -10,7 +10,7 @@ import { documentMetrics, originalSize } from './documentMetrics';
 import { displayStatus, statusLabels, StatusBadge } from './LiveDocumentView';
 import { WorkspaceLink } from './WorkspaceLink';
 import type { ReviewFocus, WorkspaceRoute } from './navigation';
-import { Tabs, modKey } from './ui';
+import { LoadBar, modKey, Tabs } from './ui';
 import './agent.css';
 
 type Tab = 'reviews' | 'docs' | 'batches' | 'calls';
@@ -401,7 +401,7 @@ export default function AgentActivity({ active = true, onNavigate }: { active?: 
     {!activity ? (error
       ? <div className="ag-empty" role="alert"><CircleAlert size={26} aria-hidden="true" /><h2>에이전트 활동을 확인할 수 없습니다</h2><p>{error}</p>
         <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}>다시 시도</button></div>
-      : <p className="ag-empty-tab" role="status">에이전트 활동을 불러오는 중입니다.</p>)
+      : <LoadBar label="에이전트 활동을 불러오는 중입니다."/>)
     : !anything ? <div className="ag-empty"><Bot size={30} strokeWidth={1.5} aria-hidden="true" /><h2>작업 에이전트가 아직 실행되지 않았습니다</h2>
         <p>OpenCode 같은 작업 에이전트가 이 콘솔의 작업 도구(MCP·CLI)로 문서를 원본과 대조하고 사람이 볼 곳을 검수 요청으로 올리면 여기에 쌓입니다. 연결과 사용법은 저장소의 <code>docs/AGENT_TOOLS.md</code>를 참고하세요.</p>
         <p>에이전트 없이도 원문 대조의 <b>확인할 곳</b>에서 판정한 지점은 여기 검수 요청으로 모입니다.</p>

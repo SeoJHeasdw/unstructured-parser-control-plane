@@ -12,6 +12,7 @@ from app.config import Settings
 from app import llm, original_view
 from app.agent.runner import BatchRunner
 from app.code_version import code_version
+from app.connection_checks import CheckStore
 from app.connection_store import ConnectionStore
 from app.middleware import OriginGuard, RuntimeHeader
 from app.routers.agent import router as agent_router
@@ -31,6 +32,15 @@ from app.standards import registration_metrics, registration_stream
 from app.standards.recommendation_runner import Runner
 from app.standards import assist as standards_assist
 from app.standards.store import StandardsStore
+
+
+class BuiltAssets(StaticFiles):
+    """빌드한 화면 파일. 이름에 내용 지문이 들어 있어 내용이 바뀌면 주소도 바뀐다."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -68,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Unstructured Data Console Local API", version="0.4.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.connection_store = store
+    app.state.connection_checks = CheckStore(settings.runtime_dir)
     app.state.standards = StandardsStore(settings.runtime_dir, settings.standards_files)
 
     def configured():
@@ -153,7 +164,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     if settings.static_dir:
         index = settings.static_dir / "index.html"
-        app.mount("/assets", StaticFiles(directory=settings.static_dir / "assets"), name="assets")
+        app.mount("/assets", BuiltAssets(directory=settings.static_dir / "assets"), name="assets")
 
         @app.get("/", include_in_schema=False)
         def home(practice: str = ""):

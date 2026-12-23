@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } fr
 import type { DragEvent as ReactDragEvent, ReactNode } from 'react';
 import { BookA, ClipboardCopy, FileSpreadsheet, FolderOpen, LoaderCircle, RefreshCw } from 'lucide-react';
 import EntryEditor from './EntryEditor';
-import { toast } from '../ui';
+import { LoadBar, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import { readSource } from './governance';
@@ -134,6 +134,7 @@ function FolderPicker({ disabled, onPick }: { disabled?: boolean; onPick: (folde
         {loading ? <LoaderCircle size={15} className="ui-spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}새로 읽기</button>
     </div>
     {error && <p className="std-error" role="alert">{error}</p>}
+    {loading && !listing && <LoadBar label="서버 폴더의 파일 목록을 불러오는 중입니다."/>}
     {listing && (listing.files.length ? <ul className="std-folder-files">{listing.files.map(item =>
       <li key={`${item.folder}/${item.path}`}><button type="button" disabled={disabled} onClick={() => onPick(item.folder, item.path)}>
         <FileSpreadsheet size={16} aria-hidden="true" /><b>{many ? `${item.folder + 1} · ` : ''}{item.path}</b>

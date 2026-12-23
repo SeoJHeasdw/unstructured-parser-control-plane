@@ -612,11 +612,18 @@ def pin_evidence(request: Request, body: TermEvidence):
 
 
 @router.get("/sources")
-def sources(request: Request, retry_errors: bool = False):
+def sources(request: Request, retry_errors: bool = False, scan: bool = True):
+    """업무 자료 목록. 폴더 확인이 길어지면 지금 색인으로 먼저 답하고 sync.running을 참으로 준다. scan이 거짓이면 색인만 읽는다."""
     store = _store(request)
-    library.sync(store, retry_errors=retry_errors)
+    state = library.refresh(store, retry_errors=retry_errors) if scan or retry_errors else store.syncer.state()
     return {"sources": evidence.catalog(store), "folders": library.folders(store), "root": str(store.library),
-            "connected": bool(request.app.state.standards_chat())}
+            "connected": bool(request.app.state.standards_chat()), "sync": state}
+
+
+@router.get("/sources/progress")
+def sources_progress(request: Request):
+    """업무 자료를 읽는 작업의 진행. 폴더나 DB를 읽지 않는다."""
+    return _store(request).syncer.state()
 
 
 @router.post("/folders")

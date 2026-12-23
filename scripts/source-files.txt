@@ -37,6 +37,7 @@ backend/app/chunk_work.py
 backend/app/chunking.py
 backend/app/code_version.py
 backend/app/config.py
+backend/app/connection_checks.py
 backend/app/connection_store.py
 backend/app/consumer.py
 backend/app/context_chunking.py
@@ -135,6 +136,7 @@ backend/app/standards/evidence.py
 backend/app/standards/folder.py
 backend/app/standards/import_sheet.py
 backend/app/standards/library.py
+backend/app/standards/library_sync.py
 backend/app/standards/links.py
 backend/app/standards/mcp.py
 backend/app/standards/naming.py
@@ -283,6 +285,7 @@ backend/tests/test_slide_flow.py
 backend/tests/test_source_by_run.py
 backend/tests/test_source_ledger.py
 backend/tests/test_source_page_find.py
+backend/tests/test_speed_check.py
 backend/tests/test_standards.py
 backend/tests/test_standards_ai.py
 backend/tests/test_standards_catalog.py
@@ -290,6 +293,7 @@ backend/tests/test_standards_column_filters.py
 backend/tests/test_standards_designs.py
 backend/tests/test_standards_dictionary_columns.py
 backend/tests/test_standards_file.py
+backend/tests/test_standards_loading.py
 backend/tests/test_standards_mapping_list.py
 backend/tests/test_standards_reader.py
 backend/tests/test_standards_register.py
@@ -358,6 +362,7 @@ frontend/src/__tests__/embedding-eval.test.tsx
 frontend/src/__tests__/folder-import.test.tsx
 frontend/src/__tests__/live-labels.test.tsx
 frontend/src/__tests__/live.test.tsx
+frontend/src/__tests__/load-progress.test.tsx
 frontend/src/__tests__/managed-vectors.test.tsx
 frontend/src/__tests__/markdown-view.test.tsx
 frontend/src/__tests__/model-workspace.test.tsx
@@ -429,6 +434,7 @@ frontend/src/compare/sheetMarks.tsx
 frontend/src/compare/sourceBasis.ts
 frontend/src/compare/textSearch.ts
 frontend/src/compare/worksheet.ts
+frontend/src/console-mark.svg
 frontend/src/documentChunks.css
 frontend/src/documentMetrics.ts
 frontend/src/edgeCases.css
@@ -509,6 +515,7 @@ frontend/src/standards/RelationExplorer.tsx
 frontend/src/standards/ReviewDialog.tsx
 frontend/src/standards/SimilarWords.tsx
 frontend/src/standards/SourceAI.tsx
+frontend/src/standards/SourceProgress.tsx
 frontend/src/standards/StandardsDictionary.tsx
 frontend/src/standards/StandardsEvidence.tsx
 frontend/src/standards/StandardsMapping.tsx
@@ -559,9 +566,11 @@ frontend/src/standards/useRegistrationAgent.ts
 frontend/src/standards/useSources.ts
 frontend/src/standards/works.ts
 frontend/src/ui/Confirm.tsx
+frontend/src/ui/Held.tsx
 frontend/src/ui/HelpTip.tsx
 frontend/src/ui/HoverMenu.tsx
 frontend/src/ui/ListBox.tsx
+frontend/src/ui/LoadBar.tsx
 frontend/src/ui/Modal.tsx
 frontend/src/ui/PageHeader.tsx
 frontend/src/ui/Tabs.tsx

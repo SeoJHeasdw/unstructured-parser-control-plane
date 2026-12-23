@@ -101,3 +101,33 @@ def test_embedding_connection_saved_on_screen_feeds_the_retrieval_bench(tmp_path
         assert draft["ok"] is False
         client.delete("/api/models/embedding/saved")
         assert client.get("/api/retrieval/config").json()["configured"] is False
+
+
+def test_last_check_survives_restart_and_only_matches_the_settings_it_used(tmp_path, clean_env, chat_gateway):
+    settings = Settings(runtime_dir=tmp_path, models=())
+    typed = {"base_url": chat_gateway, "model_id": "model-a", "api_key": CHAT_SECRET}
+    with TestClient(create_app(settings)) as client:
+        assert client.post("/api/models/draft/test", json={"kind": "chat", "key": "primary", **typed}).json()["ok"] is True
+        # 저장 전 확인에 성공한 값을 그대로 저장하면 확인된 상태로 남는다.
+        saved = client.put("/api/models/primary", json={"label": "이름", **typed}).json()["connections"][0]
+        assert saved["check"]["ok"] is True and saved["check"]["checked_at"]
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/api/models").json()["connections"][0]["check"]["ok"] is True
+        renamed = client.put("/api/models/primary", json={"label": "새 이름", "base_url": chat_gateway, "model_id": "model-a"}).json()
+        assert renamed["connections"][0]["check"]["ok"] is True
+        changed = client.put("/api/models/primary", json={"base_url": chat_gateway, "model_id": "model-b"}).json()
+        assert "check" not in changed["connections"][0]
+        rekeyed = client.put("/api/models/primary", json={"base_url": chat_gateway, "model_id": "model-a", "clear_api_key": True}).json()
+        assert "check" not in rekeyed["connections"][0]
+        assert client.post("/api/models/primary/test").json()["ok"] is False
+        assert client.get("/api/models").json()["connections"][0]["check"]["status"] == 401
+    assert CHAT_SECRET not in (tmp_path / "settings" / "checks.json").read_text(encoding="utf-8")
+
+
+def test_each_embedding_model_keeps_its_own_check(tmp_path, clean_env, gateway):  # noqa: F811
+    with TestClient(create_app(Settings(runtime_dir=tmp_path, models=()))) as client:
+        listed = client.put("/api/models/embedding", json={"base_url": gateway, "models": ["emb-a", "emb-b"], "api_key": EMBED_SECRET}).json()
+        assert "checks" not in listed["embedding"]
+        done = client.post("/api/models/embedding/test", json={"model": "emb-b"}).json()
+        checks = client.get("/api/models").json()["embedding"]["checks"]
+        assert set(checks) == {"emb-b"} and checks["emb-b"]["ok"] == done["ok"]

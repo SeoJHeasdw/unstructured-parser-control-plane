@@ -11,6 +11,7 @@ import type { Label, Measure } from './retrieval/chunk-outline';
 import { MarkdownView } from './MarkdownView';
 import './chunkWorkspace.css';
 import './documentChunks.css';
+import { LoadBar } from './ui';
 
 const PAGE = 100;
 const POLLS = 40;
@@ -92,7 +93,7 @@ export function DocumentChunks({ doc, onNavigate }: { doc: LiveDoc; onNavigate?:
   const work = onNavigate && data?.run_id && !data.is_stale && <WorkspaceLink className="lw-btn" to={{page:'chunks', doc:doc.id}} onNavigate={onNavigate}><Scissors size={16}/>편집·임베딩</WorkspaceLink>;
   const compare = onNavigate && data?.run_id && <WorkspaceLink className="lw-btn" to={{ page: 'chunking', doc: doc.id }} onNavigate={onNavigate}><Scissors size={16} />다른 전략과 비교</WorkspaceLink>;
   if (error && !data) return <section className="dc-root" aria-label="청크"><p className="lw-message is-error" role="alert">{error} <button className="lw-btn" onClick={() => setRevision(n => n + 1)}>다시 시도</button></p></section>;
-  if (!data) return <section className="dc-root" aria-label="청크"><p className="lw-placeholder" role="status">청크를 불러오는 중입니다.</p></section>;
+  if (!data) return <section className="dc-root" aria-label="청크"><LoadBar label="청크를 불러오는 중입니다."/></section>;
   const chunks = onlyFlagged ? data.chunks.filter(flagged) : data.chunks;
   const drafts = data.chunks.map(source => ({ refs: [], source, text: source.text }));
   const labels = new Map(labelsOf(drafts).map((label, i) => [data.chunks[i].index, label]));

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Send } from 'lucide-react';
-import { Modal } from '../ui';
+import { LoadBar, Modal } from '../ui';
 import { load, pageSize } from './designs';
 import type { Filter, Row } from './designs';
 
@@ -64,7 +64,7 @@ export default function TermReview<T extends ReviewRow>({checks, selectionChange
         <td><b>{row.name}</b><small>{row.english}</small></td><td><code>{row.abbr}</code></td><td>{row.domain || '—'}</td>
         <td>{row.definition || '—'}<small>{row.basis}{row.citation && ' · ' + row.citation}</small></td>
       </tr>)}</tbody>
-    </table></div> : !failure && <p role="status">신청할 행을 읽는 중…</p>}
+    </table></div> : !failure && <LoadBar label="신청할 행을 읽는 중…"/>}
     {filtered && pages > 1 && <div className="design-footer">
       <button className="button-secondary" disabled={busy || !preview || !page} onClick={() => move(page-1)}>이전</button>
       {page+1} / {pages}쪽

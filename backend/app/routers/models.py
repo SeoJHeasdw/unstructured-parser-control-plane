@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from app.adapters.ocr import layout_ready
+from app.connection_checks import CheckStore
 from app.connection_store import CHAT_KEYS, ConnectionStore, StoreError, clean_models, clean_ocr_patch, clean_patch, clean_probe_patch, clean_url
 from app.embedding import check_embedding, find_connection
 from app.llm import ModelConnection, check_chat, list_models
@@ -13,6 +14,15 @@ router = APIRouter(prefix="/api/models", tags=["model connections"])
 
 def _store(request: Request) -> ConnectionStore:
     return request.app.state.connection_store
+
+
+def _checks(request: Request) -> CheckStore:
+    return request.app.state.connection_checks
+
+
+def _checked(request: Request, slot: str, conn) -> dict:
+    found = _checks(request).last(slot, conn)
+    return {"check": found} if found else {}
 
 
 def _chat(request: Request) -> list[ModelConnection]:
@@ -41,14 +51,17 @@ def _embed(request: Request, model: str | None = None) -> ModelConnection:
 
 def _listing(request: Request) -> dict:
     store = _store(request)
-    chat = [{**conn.public(), "saved": store.saved(conn.key) is not None} for conn in _chat(request)]
+    chat = [{**conn.public(), "saved": store.saved(conn.key) is not None, **_checked(request, conn.key, conn)} for conn in _chat(request)]
     environ = store.environ()
     embed = find_connection("embed", environ)
     embedding = {**embed.public(), "saved": store.saved("embed") is not None} if embed else None
+    if embed:
+        checks = {model: found for model in embed.models if (found := _checks(request).last("embed", embed.for_model(model)))}
+        embedding.update({"checks": checks} if checks else {})
     conn = load_ocr(environ)
     method = choose_method(conn, layout_ready(request.app.state.settings))
-    ocr = {**conn.public(), "method": {"mode": method.mode, "reason": method.reason, "prompt_field": method.prompt_field}, "saved": store.saved("ocr") is not None, "defaults": OCR_DEFAULTS, "general_defaults": GENERAL_DEFAULTS}
-    probes = {key: {**load_probe(key, environ).public(), "saved": store.saved(key) is not None} for key in ROLES}
+    ocr = {**conn.public(), "method": {"mode": method.mode, "reason": method.reason, "prompt_field": method.prompt_field}, "saved": store.saved("ocr") is not None, "defaults": OCR_DEFAULTS, "general_defaults": GENERAL_DEFAULTS, **_checked(request, "ocr", conn)}
+    probes = {key: {**(probe := load_probe(key, environ)).public(), "saved": store.saved(key) is not None, **_checked(request, key, probe)} for key in ROLES}
     return {"connections": chat, "embedding": embedding, "ocr": ocr, **probes}
 
 
@@ -112,13 +125,13 @@ def _ocr_draft(request: Request, body: dict) -> OcrConnection:
 @router.post("/draft/test")
 def draft_test(request: Request, body: dict = Body(...)):
     if isinstance(body, dict) and body.get("kind") == "ocr":
-        return check_ocr(_ocr_draft(request, body), layout_ready(request.app.state.settings))
+        draft = _ocr_draft(request, body)
+        return _checks(request).record("ocr", draft, check_ocr(draft, layout_ready(request.app.state.settings)))
     kind, conn = _draft(request, body)
     if not conn.model_id:
         raise HTTPException(400, "확인할 모델 ID를 입력하세요.")
-    if isinstance(conn, ProbeConnection):
-        return check_probe(conn)
-    return check_embedding(conn) if kind == "embed" else check_chat(conn)
+    result = check_probe(conn) if isinstance(conn, ProbeConnection) else check_embedding(conn) if kind == "embed" else check_chat(conn)
+    return _checks(request).record("embed" if kind == "embed" else conn.key, conn, result)
 
 
 @router.post("/draft/models")
@@ -159,7 +172,8 @@ def forget_embedding(request: Request):
 
 @router.post("/embedding/test")
 def test_embedding(request: Request, body: dict | None = Body(None)):
-    return check_embedding(_embed(request, (body or {}).get("model")))
+    conn = _embed(request, (body or {}).get("model"))
+    return _checks(request).record("embed", conn, check_embedding(conn))
 
 
 @router.post("/embedding/models")
@@ -189,7 +203,7 @@ def test_ocr(request: Request):
     conn = load_ocr(_store(request).environ())
     if not conn.configured:
         raise HTTPException(409, "OCR 모델 주소와 모델 ID가 설정되지 않았습니다.")
-    return check_ocr(conn, layout_ready(request.app.state.settings))
+    return _checks(request).record("ocr", conn, check_ocr(conn, layout_ready(request.app.state.settings)))
 
 
 def _model_slot(key: str) -> str:
@@ -218,7 +232,7 @@ def forget_model(key: str, request: Request):
 @router.post("/{key}/test")
 def run_test(key: str, request: Request):
     conn = _find(request, key)
-    return check_probe(conn) if isinstance(conn, ProbeConnection) else check_chat(conn)
+    return _checks(request).record(key, conn, check_probe(conn) if isinstance(conn, ProbeConnection) else check_chat(conn))
 
 
 @router.post("/{key}/models")

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, BookOpen, ChevronRight, Database, FileText, Layers, Network, Search, WholeWord } from 'lucide-react';
-import { Modal } from '../ui';
+import { LoadBar, Modal } from '../ui';
 import { send } from './api';
 import RecordActions from './RecordActions';
 import type { Kind, Entry } from './api';
 import DocumentReader from './DocumentReader';
 import RelationDetails from './RelationDetails';
 import type { SourceTarget } from './governance';
+import { useSyncProgress } from './useSources';
 import './relations.css';
 
 type Category = Kind | 'origin' | 'source';
@@ -86,6 +87,7 @@ export default function RelationExplorer({start,close}: {start:Point;close:()=>v
   const [refresh,setRefresh] = useState(0);
   const [graph,setGraph] = useState<Graph>();
   const [error,setError] = useState('');
+  const waiting = useSyncProgress(!graph && !error);
   const current = trail[index];
   const reload = () => setRefresh(v => v+1);
   useEffect(() => {
@@ -125,7 +127,7 @@ export default function RelationExplorer({start,close}: {start:Point;close:()=>v
         {map ? <Neighbors graph={graph} go={go}/> : <RelationDetails key={key(graph.focus)} graph={graph} go={go}
           read={(first,other) => setReading({first,other})} reload={reload}/>}
       </div> : error ? <p role="alert" className="std-error">{error} <button className="text-button" onClick={reload}>다시 확인</button></p>
-        : <p className="std-none" role="status">사전과 업무 자료를 확인하고 있어요…</p>}
+        : <LoadBar label={waiting ? '새로 바뀐 업무 자료를 읽는 중입니다.' : '사전과 업무 자료를 확인하고 있어요…'} done={waiting?.done} total={waiting?.total}/>}
     </Modal>
     {reading && <DocumentReader record={record} target={reading.first} compareWith={reading.other}
       close={() => {setReading(undefined);reload();}} onExplore={id => go({kind:'source',line:id})}/>}

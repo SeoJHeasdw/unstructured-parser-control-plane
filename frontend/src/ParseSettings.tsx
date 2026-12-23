@@ -9,6 +9,7 @@ import type { ParsePolicy, PolicyKey } from './api/live';
 import { WorkspaceLink } from './WorkspaceLink';
 import type { WorkspaceRoute } from './navigation';
 import './parseSettings.css';
+import { LoadBar } from './ui';
 
 const ORIGIN: Record<ParsePolicy['origin'], string> = { saved: '이 화면에서 저장', env: '.env 값', default: '추천 기본값' };
 const GROUP_ICON: Record<string, LucideIcon> = {
@@ -185,7 +186,7 @@ export default function ParseSettings({ active = true, focus, onNavigate }: { ac
 
   if (loadError) return <div className="ps-message is-error" role="alert">{loadError}
     <button className="button-secondary" onClick={() => setReload(n => n + 1)}>다시 시도</button></div>;
-  if (!policies) return <p className="ps-message" role="status"><LoaderCircle size={14} className="ui-spin" aria-hidden="true" />파싱 설정을 불러오는 중입니다.</p>;
+  if (!policies) return <LoadBar label="파싱 설정을 불러오는 중입니다."/>;
   return <div className="ps-root" ref={root}>
     <aside className="ps-sidebar">
       <nav aria-label="파싱 설정 그룹">

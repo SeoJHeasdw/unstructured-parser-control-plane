@@ -1,12 +1,15 @@
 export type Reasoning = 'auto' | 'low' | 'template';
-export type ChatConnection = { reasoning?: Reasoning; key: 'primary' | 'secondary'; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; saved?: boolean };
-export type EmbeddingConnection = { key: string; label: string; base_url: string; models: string[]; api_key_set: boolean; configured: boolean; saved?: boolean };
+/** 서버가 남긴 마지막 확인. 지금 설정으로 확인한 것만 온다. */
+export type SavedCheck = Check & { checked_at: string };
+export type ChatConnection = { check?: SavedCheck; reasoning?: Reasoning; key: 'primary' | 'secondary'; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; saved?: boolean };
+export type EmbeddingConnection = { checks?: Record<string, SavedCheck>; key: string; label: string; base_url: string; models: string[]; api_key_set: boolean; configured: boolean; saved?: boolean };
 /** auto: 서버가 고름, region: 레이아웃 영역마다 호출, page: 쪽 전체를 한 번 호출 */
 export type OcrMode = 'auto' | 'region' | 'page';
 /** document: 문서 OCR 모델, general: 범용 비전 모델 */
 export type OcrKind = 'document' | 'general';
 export type OcrPrompts = { text_prompt: string; table_prompt: string; page_prompt: string };
 export type OcrConnection = OcrPrompts & {
+  check?: SavedCheck;
   key: 'ocr'; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; mode: OcrMode; model_kind?: OcrKind; saved?: boolean;
   /** 게이트웨이로 동시에 보내는 OCR 요청 수(1~16). 함께 처리하는 문서 전체의 합계 */
   concurrency?: number;

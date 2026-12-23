@@ -311,6 +311,8 @@ setup.cmd --models C:\경로\docling-pdf-models.zip
 | `frontend/dist 를 어느 코드로 만들었는지 기록이 없습니다` | 예전 실행기(`start.cmd`)가 남긴 화면 빌드입니다. `setup.cmd`가 Node.js로 다시 빌드합니다. Node.js가 없는 PC는 Node.js를 설치하거나 같은 코드로 만든 오프라인 ZIP을 씁니다. |
 | `콘솔이 실행 중입니다` | 콘솔 실행 창에서 `Ctrl+C`로 끈 뒤 setup(또는 reset)을 다시 실행합니다. |
 | `run --standards 는 없어졌습니다` | 데이터 표준을 따로 띄우던 서버는 콘솔에 합쳤습니다. `run.cmd`만 실행하면 같은 망에 데이터 표준이 열립니다. |
+| 화면이 전체적으로 느림 | 콘솔을 켜 둔 PC에서 `backend\.venv\Scripts\python scripts\speed-check.py`를 실행합니다. 메모리·CPU·디스크·조회 시간과 볼 것을 알려 줍니다. 업데이트 뒤 첫 시작에는 기존 문서를 다시 대조하므로 끝난 뒤 다시 재세요. |
+| 실행 창에 `… extension is not supported and will be removed` | 예전 버전에서 Excel을 읽을 때 나오던 경고입니다. 콘솔은 원본 파일을 고치지 않으므로 무시해도 됩니다. 업데이트하면 나오지 않습니다. |
 | `Docling(PDF·Office 파싱)에는 Python 3.12가 필요합니다` | Python 3.12를 설치하고 새 터미널에서 다시 실행합니다. 당장 화면만 띄우려면 `setup.cmd --lite`를 씁니다. |
 | `backend/.venv 는 Python 3.13 입니다` | 다른 버전으로 만든 환경입니다. `backend\.venv`의 이름을 바꾸고(예: `.venv-py313`) setup을 다시 실행합니다. |
 | `[안내] PDF 모델`이 뜸, PDF 결과에 `글자 층만 읽었습니다` 경고 | PDF 모델 없이 쓰는 중이라는 안내입니다(기본). 모델을 쓰려면 `setup.cmd --fetch-models`, 막힌 PC는 [모델 ZIP](#huggingfaceco가-막힌-pc-pdf-모델-zip으로-옮기기)으로 설치합니다. |

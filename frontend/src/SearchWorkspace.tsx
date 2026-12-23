@@ -13,6 +13,7 @@ import { CHUNK_KIND, errorText, flagMeta, fmtInt } from './retrieval/shared';
 import { BASIS_LABEL, KIND_SHORT, METRICS, fmtMetric } from './retrieval/eval-common';
 import type { Basis } from './retrieval/eval-common';
 import './search.css';
+import { LoadBar } from './ui';
 
 const LIMIT = 20;
 const SHOWN_FLAGS = ['confirmed-wrong', 'unverified', 'table-cut', 'table-no-header', 'caption-detached', 'image-empty'];
@@ -102,7 +103,7 @@ function Hit({ hit, rank, pattern, onNavigate }: { hit: SearchHit; rank: number;
 
 function StatusLine({ status, error, onNavigate }: { onNavigate:(route:WorkspaceRoute)=>void; status: SearchStatus | null; error: string }) {
   if (error) return <p className="sr-status is-error" role="alert">{error}</p>;
-  if (!status) return <p className="sr-status" role="status">색인 상태를 불러오는 중입니다.</p>;
+  if (!status) return <LoadBar label="색인 상태를 불러오는 중입니다."/>;
   const parts: ReactNode[] = [<>문서 <b className="ui-num">{fmtInt(status.documents)}</b>개</>, <>청크 <b className="ui-num">{fmtInt(status.chunks)}</b>개</>];
   if (status.pending) parts.push(<>나누기 전 <b className="ui-num">{fmtInt(status.pending)}</b>개</>);
   if (status.failed) parts.push(<span className="is-bad">청킹 실패 <b className="ui-num">{fmtInt(status.failed)}</b>개</span>);

@@ -12,3 +12,5 @@ export type { ToastAction, ToastOptions } from './Toast';
 export { useConfirm } from './Confirm';
 export type { ConfirmOptions } from './Confirm';
 export { HelpTip } from './HelpTip';
+export { LoadBar } from './LoadBar';
+export { Held } from './Held';

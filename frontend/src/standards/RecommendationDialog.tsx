@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Modal } from '../ui';
+import { LoadBar, Modal } from '../ui';
 import { RequestError } from './api';
 import { ModelPicker } from './AgentPanel';
 import { useModels } from './ai';
@@ -81,7 +81,7 @@ export function RecommendationDialog({design,scope,catalog,stale,close,saved}:Pr
           {busy==='preview'?'계산 중…':'대상 다시 계산'}</button>}
     </div>}>
     <fieldset className="bulk-fields" disabled={!!busy}>
-      {preview ? <Counts data={preview}/> : <p role="status">{busy?'대상과 자료를 확인하는 중…':'변경한 조건으로 대상을 다시 계산하세요.'}</p>}
+      {preview ? <Counts data={preview}/> : busy ? <LoadBar label="대상과 자료를 확인하는 중…"/> : <p role="status">변경한 조건으로 대상을 다시 계산하세요.</p>}
       <label className="std-check"><input type="checkbox" checked={input.include_linked}
         onChange={e=>change({include_linked:e.target.checked})}/>이미 매핑된 행도 재검토{preview && ' · '+preview.linked+'행'}</label>
       {links.length>60 && input.documents===undefined && <p className="std-note is-warn">

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BookPlus, Layers, Pencil, Plus, Trash2, WholeWord, X } from 'lucide-react';
-import { Modal } from '../ui';
+import { LoadBar, Modal } from '../ui';
 import { workspaceHref } from '../navigation';
 import EntryEditor from './EntryEditor';
 import type { Edit } from './EntryEditor';
@@ -41,7 +41,7 @@ function FindRecord({lookup,close,select}: {lookup:Lookup;close:()=>void;select:
         <input className="gov-hint" aria-label="승인 사전 검색" placeholder="이름, 규격, 원천 컬럼 검색" type="search" maxLength={200} value={query}
           onChange={e => {setQuery(e.target.value);setOffset(0);}}/>
       </div>
-      {error ? <p className="std-error" role="alert">{error}</p> : !results ? <p role="status">사전을 찾는 중…</p> :
+      {error ? <p className="std-error" role="alert">{error}</p> : !results ? <LoadBar label="사전을 찾는 중…"/> :
         !results.total ? <p className="std-none">해당 항목이 없습니다. 검색어나 사전 종류를 바꿔 보세요.</p> : <>
           {results.items.map(entry => <button className="gov-record-option" key={entry.line} onClick={() => select({kind,
             edit:{mode:lookup.mode,base:results.version,entry,label:lookup.title ? ('근거 자료 · '+lookup.title).slice(0,120) : ''}})}>

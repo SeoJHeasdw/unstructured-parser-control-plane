@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import partial
 import hashlib
 import os
 from pathlib import Path
@@ -29,6 +30,8 @@ DISPOSABLE = {NOTE, ".DS_Store", "Thumbs.db", "desktop.ini"}
 MAX_FILES = 5000
 MAX_DEPTH = 13
 _syncing = threading.Lock()
+# 화면이 목록을 기다리는 시간. 이보다 오래 걸리면 지금 색인으로 답하고 나머지는 뒤에서 읽는다.
+LISTING_WAIT = 0.7
 
 
 def _visible(name: str) -> bool:
@@ -59,25 +62,38 @@ def file_name(name: str) -> str:
 
 def scan(store) -> dict[str, tuple[int, float]]:
     found: dict[str, tuple[int, float]] = {}
-    base = store.library
-    if not base.is_dir():
-        return found
-    for folder, names, files in os.walk(base):
-        rel = Path(folder).relative_to(base)
-        names[:] = sorted(n for n in names if _visible(n)) if len(rel.parts) < MAX_DEPTH else []
-        if not rel.parts:
-            continue
-        for name in sorted(files):
-            if not _visible(name) or Path(name).suffix.lower() not in SUFFIXES:
-                continue
-            try:
-                stat = (Path(folder) / name).stat()
-            except OSError:
-                continue
-            found[(rel / name).as_posix()] = (stat.st_size, stat.st_mtime)
+
+    def visit(folder: Path, rel: str, depth: int) -> bool:
+        names, files = _entries(folder)
+        for name, stat in files if rel else ():
+            found[rel + name] = (stat.st_size, stat.st_mtime)
             if len(found) >= MAX_FILES:
-                return found
+                return False
+        return depth >= MAX_DEPTH or all(visit(folder / name, rel + name + "/", depth + 1) for name in names)
+
+    visit(store.library, "", 0)
     return found
+
+
+def _entries(folder: Path):
+    """폴더의 (하위 폴더, 자료 파일과 크기·시각). Windows의 scandir은 목록과 함께 받은 값을 줘 파일을 하나씩 열지 않는다."""
+    names, files = [], []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not _visible(entry.name):
+                    continue
+                try:
+                    if entry.is_dir():
+                        if not entry.is_symlink() and not getattr(entry, "is_junction", lambda: False)():
+                            names.append(entry.name)
+                    elif os.path.splitext(entry.name)[1].lower() in SUFFIXES:
+                        files.append((entry.name, entry.stat()))
+                except OSError:
+                    continue
+    except OSError:
+        return [], []
+    return sorted(names), sorted(files, key=lambda item: item[0])
 
 
 def _snippets(parts):
@@ -189,7 +205,23 @@ def retry_failed(store, source):
             _index(store, rel, data, stat.st_mtime, parts, error, file_size=stat.st_size)
 
 
+def refresh(store, *, retry_errors=False, wait=LISTING_WAIT) -> dict:
+    """폴더 확인을 시작하고 wait초까지만 기다린다. 끝나지 않았으면 running이 참인 진행 상황을 준다."""
+    syncer = store.syncer
+    if syncer.begin(partial(_sync, store), retry_errors).wait(wait) and syncer.error:
+        raise syncer.error
+    return syncer.state()
+
+
 def sync(store, *, retry_errors=False) -> None:
+    """색인이 지금 폴더와 같아질 때까지 기다린다."""
+    syncer = store.syncer
+    syncer.begin(partial(_sync, store), retry_errors, fresh=True).wait()
+    if syncer.error:
+        raise syncer.error
+
+
+def _sync(store, retry_errors, progress) -> None:
     with _syncing:
         found = scan(store)
         with store.session() as db:
@@ -200,21 +232,48 @@ def sync(store, *, retry_errors=False) -> None:
         if gone:
             with store.session(write=True) as db:
                 _forget(db, gone)
-        for rel, (size, mtime) in found.items():
-            row = known.get(rel)
-            unchanged = row is not None and (row["bytes"], row["mtime"]) == (size, mtime)
-            if unchanged and not (retry_errors and row["error"]):
-                if row["source"] in pending:
-                    with store.session(write=True) as db:
-                        index_keys(db, row["source"], sheet=Path(rel).suffix.lower() in (".xlsx", ".xlsm", ".csv", ".tsv"))
-                continue
-            try:
-                data = (store.library / rel).read_bytes()
-            except OSError:
-                continue
-            parts, error = _read(rel, data)
-            if not unchanged or error != row["error"]:
-                _index(store, rel, data, mtime, parts, error, file_size=size)
+    work = [rel for rel, version in found.items() if (row := known.get(rel)) is None or (row["bytes"], row["mtime"]) != version
+            or row["source"] in pending or (retry_errors and row["error"])]
+    progress.stage, progress.total = "파일 읽기", len(work)
+    for rel in work:
+        _catch_up(store, rel, retry_errors)
+        progress.done += 1
+
+
+def _catch_up(store, rel, retry_errors):
+    """파일 하나의 색인을 맞춘다. 내용은 잠그지 않고 읽어, 긴 작업 중에도 올리기·옮기기가 끼어들 수 있다."""
+    target = store.library / rel
+    sheet = target.suffix.lower() in (".xlsx", ".xlsm", ".csv", ".tsv")
+
+    def current(db):
+        return db.execute("""SELECT f.*,i.source IS NULL AS pending FROM source_files f
+                             LEFT JOIN passage_indexes i ON i.source=f.source WHERE f.path=?""", (rel,)).fetchone()
+
+    try:
+        stat = target.stat()
+        with store.session() as db:
+            row = current(db)
+        unchanged = row is not None and (row["bytes"], row["mtime"]) == (stat.st_size, stat.st_mtime)
+        if unchanged and not (retry_errors and row["error"]):
+            if row["pending"]:
+                with store.session(write=True) as db:
+                    if (again := current(db)) and again["pending"]:
+                        index_keys(db, again["source"], sheet=sheet)
+            return
+        data = target.read_bytes()
+    except OSError:
+        return
+    parts, error = _read(rel, data)
+    if unchanged and error == row["error"]:
+        return
+    with _syncing:
+        try:
+            after = target.stat()
+        except OSError:
+            return
+        # 읽는 사이 바뀐 파일은 다음 확인에서 읽는다.
+        if (after.st_size, after.st_mtime) == (stat.st_size, stat.st_mtime):
+            _index(store, rel, data, stat.st_mtime, parts, error, file_size=stat.st_size)
 
 
 def file_of(store, db, source: int) -> Path | None:
@@ -289,11 +348,11 @@ def folders(store) -> list[dict]:
     base = store.library
     if not base.is_dir():
         return out
-    for folder, names, _ in os.walk(base):
+    for folder, names, files in os.walk(base):
         rel = Path(folder).relative_to(base)
         names[:] = sorted(n for n in names if _visible(n)) if len(rel.parts) < MAX_DEPTH else []
         if rel.parts:
-            out.append({"domain": rel.parts[0], "path": "/".join(rel.parts[1:]), "note": _note(Path(folder))})
+            out.append({"domain": rel.parts[0], "path": "/".join(rel.parts[1:]), "note": _note(Path(folder)) if NOTE in files else ""})
     return out
 
 

@@ -5,7 +5,7 @@ import type { HistoryEntry, LiveDoc, LiveResult, LiveStatus, ParseRun, ProcessOp
 import { QcPanel } from './compare/QcGate';
 import { WorkspaceLink } from './WorkspaceLink';
 import type { DetailTab, WorkspaceRoute } from './navigation';
-import { Tabs } from './ui';
+import { LoadBar, Tabs } from './ui';
 import { StructurePanel } from './StructurePanel';
 import { DocumentChunks } from './DocumentChunks';
 import { documentMetrics } from './documentMetrics';
@@ -95,7 +95,7 @@ function History({ doc }: { doc: LiveDoc }) {
     return () => controller.abort();
   }, [doc.id, doc.updated_at, revision]);
   if (error) return <div className="lw-message" role="alert">{error}<button onClick={() => setRevision(value => value + 1)}>다시 시도</button></div>;
-  if (!events) return <p className="lw-placeholder" role="status">처리 이력을 불러오는 중입니다.</p>;
+  if (!events) return <LoadBar label="처리 이력을 불러오는 중입니다."/>;
   if (!events.length) return <p className="lw-placeholder">아직 기록된 처리 이력이 없습니다.</p>;
   return <ol className="lw-timeline">{[...events].reverse().map((event, i) => <li key={i}>
     <time dateTime={event.created_at}>{displayDate(event.created_at)}</time>
@@ -173,7 +173,7 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
           <h2>상태 이벤트</h2><History doc={doc} />
           <h2>성공한 파싱 실행</h2>
           {runError ? <p role="alert">{runError} <button className="lw-btn" onClick={() => setRetry(n => n + 1)}>다시 시도</button></p> :
-            !runs ? <p role="status">성공 실행을 불러오는 중입니다.</p> : !runs.length ? <p>저장된 성공 실행이 없습니다.</p> :
+            !runs ? <LoadBar label="성공 실행을 불러오는 중입니다."/> : !runs.length ? <p>저장된 성공 실행이 없습니다.</p> :
             <ol className="lw-timeline">{runs.map(run => <li key={run.run_id}>
               <time dateTime={run.completed_at ?? undefined}>{run.completed_at ? displayDate(run.completed_at) : '시각 미기록'}</time>
               <div><strong>{[run.parser, run.parser_version].filter(Boolean).join(' · ') || '파서 미기록'}</strong>
@@ -184,7 +184,7 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
           <section className="lw-reader" aria-label="파싱 결과">
             <div className="lw-reader-head"><span><BookOpen size={18} />{result ? [result.parser, result.parser_version].filter(Boolean).join(' · ') : '파싱 결과'}</span>
               <a className="lw-source" href={liveSourceUrl(doc.id)} download={doc.name}><Download size={15} />원본 다운로드</a></div>
-            {resultLoading ? <p className="lw-placeholder" role="status">결과를 불러오는 중입니다.</p> :
+            {resultLoading ? <LoadBar label="결과를 불러오는 중입니다."/> :
               resultError ? <p className="lw-message is-error live-result-error" role="alert"><AlertCircle size={16} />{resultError}</p> :
               result ? <>
                 {result.is_stale && <div className="lw-message is-warning" role="status"><Clock3 size={17} /><div><strong>이전 성공 결과 · 현재 작업 결과 아님</strong>{latestTime && <time dateTime={latestTime}> · {displayDate(latestTime)}</time>}</div></div>}

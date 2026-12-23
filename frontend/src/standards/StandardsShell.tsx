@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
-import { BookA, ChevronRight } from 'lucide-react';
-import { PageHeader, ToastLayer, TooltipLayer } from '../ui';
+import { ChevronRight } from 'lucide-react';
+import { Held, PageHeader, ToastLayer, TooltipLayer } from '../ui';
 import { destinations, useWorkspaceRoute, workspaceHref, sectionOf, standardGroups, standardMenu, standardHome, standardTitle, standardPages as VIEWS } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
 import { practice } from './api';
@@ -48,7 +48,7 @@ export default function StandardsShell() {
   return <div className="shell-root std-shell">
     <a className="shell-skip" href="#workspace-content">본문으로 건너뛰기</a>
     <aside className="shell-sidebar">
-      <div className="shell-brand"><span className="shell-mark"><BookA size={20}/></span><div className="shell-brand-text"><strong>데이터 표준</strong></div></div>
+      <div className="shell-brand"><span className="shell-mark" aria-hidden="true"/><div className="shell-brand-text"><strong>데이터 표준</strong></div></div>
       <nav className="shell-nav" aria-label="데이터 표준 메뉴">{standardMenu.map(page => {
         const Icon = destinations[page].icon;
         return <div key={page}>{standardGroups[page] && <strong className="shell-nav-caption">{standardGroups[page]}</strong>}<a className={'shell-nav-item' + (home === page ? ' is-active' : '')} href={workspaceHref({page})}
@@ -71,13 +71,13 @@ export default function StandardsShell() {
               {page === 'candidates' ? '승인 대기' : destinations[page].label}</a>)}</nav>} />
         {view === 'candidates' && <StandardsReview key={route.batch} initialBatch={route.batch} onNavigate={go} />}
         {view === 'changes' && <StandardsReview history onNavigate={go} />}
-        {visited.includes('evidence') && <div hidden={view !== 'evidence'}><StandardsEvidence route={route} active={view === 'evidence'} onNavigate={go} /></div>}
-        {visited.includes('mapping') && <div hidden={view !== 'mapping'}><StandardsMapping ref={mapping} active={view === 'mapping'} onNavigate={go} /></div>}
-        {visited.includes('register') && <div hidden={view !== 'register'}><StandardsRegister active={view === 'register'} work={route.work} bulk={route.bulk} onNavigate={go} /></div>}
-        {visited.includes('dictionary') && <div hidden={view !== 'dictionary'}><StandardsDictionary active={view === 'dictionary'} onNavigate={go} /></div>}
-        {visited.includes('termcheck') && <div hidden={view !== 'termcheck'}><StandardsTerms active={view === 'termcheck'} onNavigate={go} /></div>}
-        {visited.includes('naming') && <div hidden={view !== 'naming'}><StandardsNaming active={view === 'naming'} onNavigate={go} /></div>}
-        {visited.includes('rules') && <div hidden={view !== 'rules'}><StandardsRules active={view === 'rules'} focus={route.rule} /></div>}
+        {visited.includes('evidence') && <Held active={view === 'evidence'}><StandardsEvidence route={route} active={view === 'evidence'} onNavigate={go} /></Held>}
+        {visited.includes('mapping') && <Held active={view === 'mapping'}><StandardsMapping ref={mapping} active={view === 'mapping'} onNavigate={go} /></Held>}
+        {visited.includes('register') && <Held active={view === 'register'}><StandardsRegister active={view === 'register'} work={route.work} bulk={route.bulk} onNavigate={go} /></Held>}
+        {visited.includes('dictionary') && <Held active={view === 'dictionary'}><StandardsDictionary active={view === 'dictionary'} onNavigate={go} /></Held>}
+        {visited.includes('termcheck') && <Held active={view === 'termcheck'}><StandardsTerms active={view === 'termcheck'} onNavigate={go} /></Held>}
+        {visited.includes('naming') && <Held active={view === 'naming'}><StandardsNaming active={view === 'naming'} onNavigate={go} /></Held>}
+        {visited.includes('rules') && <Held active={view === 'rules'}><StandardsRules active={view === 'rules'} focus={route.rule} /></Held>}
       </div>
     </main>
     <TooltipLayer />

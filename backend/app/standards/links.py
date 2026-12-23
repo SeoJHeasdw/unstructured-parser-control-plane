@@ -60,7 +60,14 @@ class Catalog:
 
 
 def catalog(store, db):
-    return Catalog(index("words", store.read("words", db)), index("domains", store.read("domains", db)))
+    """승인된 단어·도메인 색인. 읽기만 한다: 같은 판이면 요청끼리 함께 쓴다."""
+    data = store.read("words", db), store.read("domains", db)
+    cached = store.catalog
+    if cached and all(old is new for old, new in zip(cached[0], data)):
+        return cached[1]
+    value = Catalog(index("words", data[0]), index("domains", data[1]))
+    store.catalog = (data, value)
+    return value
 
 
 def computed(words, parts, field):

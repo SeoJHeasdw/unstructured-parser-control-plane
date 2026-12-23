@@ -13,6 +13,7 @@ import threading
 from app.standards.column_filters import setup as register_filters
 from app.standards.dictionary import ISSUES, KINDS, Domain, Issue, Term, Word, from_dict, is_deleted, to_dict
 from app.standards.folder import configured, default_folder
+from app.standards.library_sync import Syncer
 from app.standards.naming import Lexicon
 
 SCHEMA = 1
@@ -209,8 +210,10 @@ class StandardsStore:
         self.default_folder = default_folder(runtime_dir)
         self.database = self.root / "governance.sqlite3"
         self.transfers = {}
+        self.syncer = Syncer()
         self._cache = {}
         self._lexicon = None
+        self.catalog = None
         self._lock = threading.Lock()
         self._initialized = False
         self._listeners = set()
@@ -233,6 +236,7 @@ class StandardsStore:
             register_filters(db)
             with self._lock:
                 if not self._initialized:
+                    db.execute("PRAGMA journal_mode=WAL")  # 자료를 색인하는 동안에도 다른 화면이 읽는다
                     db.executescript(SCHEMA_SQL)
                     self._initialized = True
             with db:

@@ -6,7 +6,7 @@ import type { CellLook, PageFind, SheetAlign, SourceBasis, SourcePreview, Source
 import { sourceBasisNote } from './sourceBasis';
 import { OriginalFind } from './originalFind';
 import type { FindQuery } from './textSearch';
-import { Modal } from '../ui';
+import { LoadBar, Modal } from '../ui';
 import type { PageMark, ReviewLocation } from './ResultReview';
 import { cellCoordinates, clampColumnWidth, COLUMN_MAX_PX, COLUMN_MIN_PX, columnName, fitColumnWidth } from './worksheet';
 import { cellBorders, fontStack, PT_PX, Runs, SheetDrawings, spillRoom, textLook, useGridGeometry } from './sheetLook';
@@ -604,7 +604,7 @@ export function SourceTextView({ id, run }: { id: string; run?: string }) {
   return <div className="compare-paper source-text-view" aria-label="원본 글자">
     <p className="source-text-note">원본 글자 · {state.method || '파서와 별개로 읽음'}{basis && ` · ${basis}`} · 서식·배치는 보이지 않습니다. 정확한 모양은 원본 다운로드로 확인하세요.</p>
     {state.error && <p role="alert">{state.error}</p>}
-    {!state.done && !state.units.length && !state.error && <p role="status">원본 글자를 읽는 중…</p>}
+    {!state.done && !state.units.length && !state.error && <LoadBar label="원본 글자를 읽는 중…"/>}
     {state.units.map(unit => <section key={unit.key} className={`source-text-unit is-${unit.kind}`} aria-label={unit.label}>
       <h3>{unit.label}{UNIT_KIND[unit.kind] && <small>{UNIT_KIND[unit.kind]}</small>}</h3>
       {unit.note && <p className="source-text-unit-note">{unit.note}</p>}

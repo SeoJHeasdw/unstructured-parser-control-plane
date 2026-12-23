@@ -12,7 +12,7 @@ import { QcFunnel, qcFilters } from './QcFunnel';
 import { QcSampler } from './QcSampler';
 import { workspaceHref, type WorkspaceRoute } from './navigation';
 import FolderImport from './FolderImport';
-import { PageHeader } from './ui';
+import { LoadBar, PageHeader } from './ui';
 import './live.css';
 
 type Filter = 'all' | 'attention' | DisplayStatus;
@@ -483,7 +483,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
         {!listError && <button className="lw-icon-btn" data-tip="문서 목록 새로고침" aria-label="문서 목록 새로고침" onClick={() => void refresh(true)}><RefreshCw size={16} /></button>}
       </div>
       <div className="live-list" aria-busy={loading || filtering} inert={filtering && !loading}>
-        {loading ? <p className="lw-placeholder" role="status">문서 목록을 불러오는 중입니다.</p> :
+        {loading ? <LoadBar label="문서 목록을 불러오는 중입니다."/> :
          listError && !documents.length ? <div className="lw-empty" role="alert"><CircleAlert size={26}/><h2>문서 목록을 확인할 수 없습니다</h2><p>{listError}</p><button className="lw-btn" onClick={() => void refresh(true)}>다시 시도</button></div> :
          !shown.length ? <div className="lw-empty"><FolderOpen size={30} strokeWidth={1.5}/><h2>{filtersActive ? '조건에 맞는 문서가 없습니다' : '업로드된 문서가 없습니다'}</h2>
            <p>{filtersActive ? '검색어나 검수 판정, 처리 상태, 확장자를 바꿔 보세요.' : '파일 추가를 누르거나 여기에 파일을 끌어 놓으세요. 브라우저 파일 첨부가 막힌 PC는 폴더에서 가져오기를 쓰세요.'}</p>

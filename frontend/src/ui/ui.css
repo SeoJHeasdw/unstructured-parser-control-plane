@@ -382,3 +382,14 @@
 .ui-help:hover { color: var(--accent); }
 .ui-help:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .ui-toast { animation: none; } }
+
+/* 읽는 중 막대. 움직임은 transform만 써서 느린 PC에서도 화면을 다시 배치하지 않는다. */
+.ui-load { display: grid; gap: 8px; width: min(360px, 100%); margin: 24px auto; color: var(--ink-3); font-size: var(--fs-sm); text-align: center; animation: ui-load-in .15s .2s both; }
+.ui-load.is-compact { width: min(520px, 100%); margin: 8px 0; text-align: left; }
+.ui-load b { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.ui-load-track { display: block; height: 4px; overflow: hidden; border-radius: var(--r-full); background: var(--surface-3); }
+.ui-load-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transition: transform .3s linear; }
+.ui-load-track i.is-moving { width: 35%; animation: ui-load-move 1.2s ease-in-out infinite; }
+@keyframes ui-load-in { from { opacity: 0; } }
+@keyframes ui-load-move { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
+@media (prefers-reduced-motion: reduce) { .ui-load { animation: none; } .ui-load-track i.is-moving { width: 100%; opacity: .5; animation: none; } }

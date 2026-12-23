@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ModelWorkspace from '../ModelWorkspace';
@@ -159,6 +159,26 @@ describe('모델 연결 화면', () => {
     expect(screen.queryByText(/768차원/)).toBeNull();
     expect(tab.textContent).toContain('확인 전');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('서버가 기억한 마지막 확인을 새로 열어도 보이고, 임베딩은 고른 모델의 결과만 보인다', async () => {
+    const user = userEvent.setup();
+    const check = { ok: true, status: 200, latency_ms: 24, dims: 768, model: 'b', checked_at: '2026-01-02T03:04:05+00:00' };
+    const fetchMock = vi.fn(async () => json({ connections: [{ ...configured, check: { ...check, model: 'demo-text', reply: 'OK' } }],
+      embedding: { ...configured, key: 'embed', label: '임베딩', models: ['a', 'b'], checks: { b: check } } }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ModelWorkspace />);
+    expect((await screen.findByRole('tab', { name: /생성 모델/ })).textContent).toContain('응답 확인');
+    expect(screen.getByText(/1\. 2\./)).toBeTruthy();
+    const tab = screen.getByRole('tab', { name: /임베딩 모델/ });
+    await user.click(tab);
+    expect(tab.textContent).toContain('확인 전');
+    await user.selectOptions(screen.getByRole('combobox', { name: '확인할 임베딩 모델' }), 'b');
+    expect(tab.textContent).toContain('응답 확인');
+    expect(screen.getByText(/768차원/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '다시 읽기' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/768차원/)).toBeTruthy();
   });
 
   it('편집 창에서 긴 모델 목록을 검색하고 주소를 바꾸면 이전 목록을 비운다', async () => {

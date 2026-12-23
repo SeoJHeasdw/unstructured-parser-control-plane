@@ -1,13 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Boxes, ChevronDown, Check as CheckIcon, CircleCheck, CircleX, Clock, Eye, EyeOff, KeyRound, ListTree, LoaderCircle, MessageSquareText, Minus, ListOrdered, Split, Pencil, PlugZap, Plus, RefreshCw, RotateCcw, ScanText, Search, Server, ShieldCheck, SlidersHorizontal, Terminal, TriangleAlert, X } from 'lucide-react';
 import { forgetConnection, draftBody, runCheck, saveConnection } from './api/models';
-import type { ChatConnection, Check, Draft, EmbeddingConnection, Listing, OcrConnection, OcrKind, OcrMode, OcrPrompts, Slot, ModelTabId as Tab, ProbeConnection, ProbeSlot, Protocol } from './api/models';
+import type { ChatConnection, Check, Draft, EmbeddingConnection, Listing, OcrConnection, OcrKind, OcrMode, OcrPrompts, Slot, ModelTabId as Tab, ProbeConnection, ProbeSlot, Protocol, SavedCheck } from './api/models';
 import { Modal, Tabs } from './ui';
 import './modelWorkspace.css';
 
 type Operation = 'test' | 'list';
 type Outcome = Check & { checkedAt: Date };
-type Results = Partial<Record<Slot, Partial<Record<Operation, Outcome>>>>;
+type Result = Partial<Record<Operation, Outcome>>;
+type Tests = Record<string, Outcome | undefined>;
 type OcrEditing = OcrPrompts & { mode: OcrMode; kind: OcrKind; defaults: OcrPrompts; general?: OcrPrompts; concurrency?: number };
 type Editing = { reasoning?: Draft['reasoning']; slot: Slot; protocol?: Protocol; label: string; base_url: string; model_id: string; models: string[]; api_key_set: boolean; saved: boolean; ocr?: OcrEditing };
 const PROTOCOLS: Record<ProbeSlot, {value: Protocol; name: string; path: string}[]> = {
@@ -18,6 +19,18 @@ const probeSlot = (slot: Slot): slot is ProbeSlot => slot === 'reranker' || slot
 const tabFor = (slot: Slot): Tab => slot === 'primary' || slot === 'secondary' ? 'chat' : slot === 'embedding' ? 'embed' : slot;
 
 const timeFormat = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const dateFormat = new Intl.DateTimeFormat('ko-KR', { month: 'numeric', day: 'numeric' });
+/** 오늘 확인한 것은 시각만, 지난 것은 날짜까지. */
+const checkedText = (at: Date) => (at.toDateString() === new Date().toDateString() ? '' : dateFormat.format(at) + ' ') + timeFormat.format(at);
+/** 임베딩은 모델마다 따로 확인한다. */
+const testKey = (slot: Slot, model = '') => slot === 'embedding' ? 'embedding:' + model : slot;
+function savedTests(listing: Listing): Tests {
+  const tests: Tests = {};
+  const put = (key: string, check?: SavedCheck) => { if (check) tests[key] = { ...check, checkedAt: new Date(check.checked_at) }; };
+  for (const conn of [...listing.connections, listing.ocr, listing.reranker, listing.decision]) if (conn) put(conn.key, conn.check);
+  for (const [model, check] of Object.entries(listing.embedding?.checks ?? {})) put(testKey('embedding', model), check);
+  return tests;
+}
 const SLOT_NAME: Record<Slot, string> = { primary: '기본 연결', secondary: '보조 연결', embedding: '임베딩 게이트웨이', ocr: 'OCR 모델', reranker: '리랭커 모델', decision: '판단 모델' };
 /** 서버(app/ocr_model.py DEFAULTS)와 같은 기본 지시문. */
 const OCR_DEFAULTS: OcrPrompts = { text_prompt: 'OCR:', table_prompt: 'Table Recognition:', page_prompt: 'document parsing.' };
@@ -70,7 +83,7 @@ function RequestError({ result, kind }: { result: Outcome; kind: Operation }) {
       {result.error && <p className="mw-error-detail">{result.error}</p>}
       {result.reply && <p className="mw-error-detail">모델 응답: {result.reply}</p>}
     </div>
-    <time dateTime={result.checkedAt.toISOString()}>{timeFormat.format(result.checkedAt)}</time>
+    <time dateTime={result.checkedAt.toISOString()}>{checkedText(result.checkedAt)}</time>
   </div>;
 }
 
@@ -82,7 +95,7 @@ function ModelList({ result, label, current }: { result: Outcome; label: string;
   return <section className="mw-list" aria-label={`${label}에서 반환된 모델 목록`}>
     <header>
       <h3><ListTree size={16} aria-hidden="true" /> 게이트웨이 모델 목록 <span className="ui-pill">{models.length}</span></h3>
-      <time dateTime={result.checkedAt.toISOString()}>{timeFormat.format(result.checkedAt)}</time>
+      <time dateTime={result.checkedAt.toISOString()}>{checkedText(result.checkedAt)}</time>
     </header>
     {models.length > 0 ? <>
       <label className="mw-search"><Search size={16} aria-hidden="true" /><input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="모델 ID 검색" aria-label={`${label} 모델 ID 검색`} /></label>
@@ -150,8 +163,8 @@ function OcrDetail({ conn }: { conn: OcrConnection }) {
 
 type Connection = ProbeConnection | ChatConnection | EmbeddingConnection | OcrConnection;
 type GatewayProps = {
-  conn: Connection; slot: Slot; forStandards: boolean; running?: Operation; result: Results[Slot]; blocked: boolean;
-  edit: (value: Editing) => void; run: (kind: Operation, body?: unknown) => void;
+  conn: Connection; slot: Slot; forStandards: boolean; running?: Operation; result: Result; blocked: boolean;
+  edit: (value: Editing) => void; run: (kind: Operation, body?: { model: string }) => void;
   embedModel: string; selectModel: (id: string) => void;
 };
 
@@ -210,7 +223,7 @@ function Gateway({ conn, slot, forStandards, running, result, blocked, edit, run
       <div><strong>{type === 'chat' ? '모델 응답 확인' : checkLabel} <b className="ui-num">{check.latency_ms.toLocaleString('ko-KR')} ms</b></strong>
         <span><code>{check.model ?? model}</code>{check.dims ? <> · {check.dims.toLocaleString('ko-KR')}차원</> : null}{check.reply && <> · {check.reply}</>}</span>
         {check.note && <span>{check.note}</span>}</div>
-      <time dateTime={check.checkedAt.toISOString()}>{timeFormat.format(check.checkedAt)}</time>
+      <time dateTime={check.checkedAt.toISOString()}>{checkedText(check.checkedAt)}</time>
     </div> : <RequestError result={check} kind="test" />)}
     {result?.list && <ModelList key={result.list.checkedAt.getTime()} result={result.list} label={conn.label} current={embed?.models ?? [model]} />}
     {ocr && <OcrDetail conn={ocr}/>}
@@ -228,7 +241,8 @@ export default function ModelWorkspace({requestedTab}: {requestedTab?: Tab}) {
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<Partial<Record<Slot, Operation>>>({});
-  const [results, setResults] = useState<Results>({});
+  const [tests, setTests] = useState<Tests>({});
+  const [lists, setLists] = useState<Partial<Record<Slot, Outcome>>>({});
   const [reload, setReload] = useState(0);
   const [tab, setTab] = useState<Tab>(requestedTab ?? 'chat');
   useEffect(() => { if (requestedTab) setTab(requestedTab); }, [requestedTab]);
@@ -246,7 +260,7 @@ export default function ModelWorkspace({requestedTab}: {requestedTab?: Tab}) {
       if (!response.ok) throw new Error();
       const body = await response.json() as Partial<Listing>;
       if (!Array.isArray(body.connections)) throw new Error();
-      if (!signal.aborted) { setListing(normalizeListing(body)); setResults({}); }
+      if (!signal.aborted) { const next = normalizeListing(body); setListing(next); setTests(savedTests(next)); setLists({}); }
     }).catch(() => {
       if (!signal.aborted) setLoadError('로컬 서버에서 모델 설정을 읽지 못했습니다. 서버 실행 상태를 확인하세요.');
     }).finally(() => { if (!signal.aborted) setLoading(false); });
@@ -254,29 +268,35 @@ export default function ModelWorkspace({requestedTab}: {requestedTab?: Tab}) {
   }, [reload]);
   useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(''), 5000); return () => window.clearTimeout(timer); }, [notice]);
 
-  const run = async (key: Slot, kind: Operation, body?: unknown) => {
+  const run = async (key: Slot, kind: Operation, body?: { model: string }) => {
     const url = `/api/models/${key}/${kind === 'test' ? 'test' : 'models'}`;
     setPending(prev => ({ ...prev, [key]: kind }));
     const result = await runCheck(url, body);
-    setResults(prev => ({ ...prev, [key]: { ...prev[key], [kind]: { ...result, checkedAt: new Date() } } }));
+    const outcome = { ...result, checkedAt: new Date() };
+    if (kind === 'test') setTests(prev => ({ ...prev, [testKey(key, body?.model)]: outcome }));
+    else setLists(prev => ({ ...prev, [key]: outcome }));
     setPending(prev => ({ ...prev, [key]: undefined }));
   };
   const openEditor = (value: Editing) => { editTrigger.current = document.activeElement as HTMLElement; setEditing(value); };
   const closeEditor = () => { setEditing(null); requestAnimationFrame(() => editTrigger.current?.focus()); };
   const applyListing = (next: Listing, message: string, slot: Slot) => {
-    setListing(normalizeListing(next)); setNotice(message);
+    const listing = normalizeListing(next);
+    setListing(listing); setNotice(message);
     if (slot === 'embedding') setEmbedModel('');
-    setResults(prev => ({ ...prev, [slot]: undefined }));
+    setLists(prev => ({ ...prev, [slot]: undefined }));
+    setTests(prev => ({ ...Object.fromEntries(Object.entries(prev).filter(([key]) => key.split(':')[0] !== slot)), ...savedTests(listing) }));
   };
 
   const chats = listing?.connections ?? [];
   const embedding = listing?.embedding;
   const ocr = listing?.ocr;
+  const chosenEmbed = embedding?.models.includes(embedModel) ? embedModel : embedding?.models[0] ?? '';
+  const testOf = (slot: Slot) => tests[testKey(slot, chosenEmbed)];
   const reloadBusy = loading || Object.values(pending).some(Boolean);
   const blocked = loading || !!loadError;
 
   function tabItem(id: Tab, slots: Slot[], configured: number, available: boolean, count: string) {
-    const checked = slots.map(slot => results[slot]?.test).filter(test => test !== undefined);
+    const checked = slots.map(testOf).filter(test => test !== undefined);
     const state = !available ? '정보 없음'
       : slots.some(slot => pending[slot] === 'test') ? '확인 중'
       : checked.some(test => !test.ok) ? '확인 실패'
@@ -287,12 +307,8 @@ export default function ModelWorkspace({requestedTab}: {requestedTab?: Tab}) {
 
   function gateway(conn: Connection) {
     const slot: Slot = 'models' in conn ? 'embedding' : conn.key;
-    return <Gateway key={slot} slot={slot} conn={conn} forStandards={slot === chats.find(c => c.configured)?.key} running={pending[slot]} result={results[slot]} blocked={blocked}
-      edit={openEditor} embedModel={embedModel}
-      selectModel={id => {
-        setEmbedModel(id);
-        setResults(prev => ({ ...prev, embedding: { list: prev.embedding?.list } }));
-      }}
+    return <Gateway key={slot} slot={slot} conn={conn} forStandards={slot === chats.find(c => c.configured)?.key} running={pending[slot]} result={{ test: testOf(slot), list: lists[slot] }} blocked={blocked}
+      edit={openEditor} embedModel={chosenEmbed} selectModel={setEmbedModel}
       run={(kind, body) => void run(slot, kind, body)} />;
   }
 
@@ -302,7 +318,7 @@ export default function ModelWorkspace({requestedTab}: {requestedTab?: Tab}) {
     <section className="mw-overview" aria-label="모델 연결 개요">
       <h2><Server size={16} aria-hidden="true"/>모델 게이트웨이</h2>
       <button className="mw-reload" onClick={() => setReload(value => value + 1)} disabled={reloadBusy}
-        data-tip="저장된 설정을 다시 읽고 화면의 확인 결과를 지웁니다">
+        data-tip="저장된 설정과 마지막 확인 결과를 다시 읽습니다">
         <RefreshCw size={14} className={loading ? 'ui-spin' : undefined} aria-hidden="true" />다시 읽기
       </button>
     </section>
@@ -340,7 +356,7 @@ export default function ModelWorkspace({requestedTab}: {requestedTab?: Tab}) {
       onSaved={(next, message, verify) => {
         applyListing(next, message, editing.slot);
         closeEditor();
-        if (verify) void run(editing.slot, 'test');
+        if (verify) void run(editing.slot, 'test', editing.slot === 'embedding' ? { model: next.embedding?.models[0] ?? '' } : undefined);
       }} />}
   </div>;
 }

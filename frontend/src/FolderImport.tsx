@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, CheckCircle2, ChevronRight, CircleAlert, Folder, HardDrive, Info, LoaderCircle, Play, RefreshCw, Search, X } from 'lucide-react';
-import { Modal } from './ui';
+import { LoadBar, Modal } from './ui';
 import { getImportRoots, importFromFolder, listImportEntries } from './api/live';
 import type { ImportFile, ImportItem, ImportListing, ImportRoots, LiveDoc } from './api/live';
 import { DocNumber, FileGlyph, displaySize } from './LiveDocumentView';
@@ -196,7 +196,7 @@ export default function FolderImport({ onClose, onImported, onParse }: Props) {
        <FileState file={file}/>
       </label>;
      })}
-     {listLoading && !listing && <p className="fi-placeholder" role="status"><LoaderCircle size={16} className="ui-spin" aria-hidden="true"/>폴더를 읽는 중입니다.</p>}
+     {listLoading && !listing && <LoadBar label="폴더를 읽는 중입니다."/>}
      {listing && !folders.length && !files.length && <p className="fi-placeholder">{needle ? '이름이 맞는 항목이 없습니다.' : '이 폴더에는 가져올 파일이 없습니다.'}</p>}
     </div>
    </>}

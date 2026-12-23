@@ -179,7 +179,7 @@ export default function EntryEditor({ kind, edit, close, done }: {
           {catalog.domains.map(d => <option key={d}>{d}</option>)}</select>}
           <button className="button-secondary std-ai-action" disabled={!area || !values.name.trim() || !catalog.connected} onClick={suggest}>
             {request === 'definition' ? '작성 중…' : 'AI 정의 초안'}</button>
-          <span>{!catalog.connected && kind !== 'words' ? setupHint : !catalog.domains.length ? '정의의 근거가 될 업무 자료를 등록하세요.' : '이름, 약어와 업무 근거를 모델에 보냅니다.'}</span>
+          <span>{!catalog.connected && kind !== 'words' ? setupHint : !catalog.domains.length ? (catalog.loaded ? '정의의 근거가 될 업무 자료를 등록하세요.' : '업무 자료 목록을 불러오는 중입니다.') : '이름, 약어와 업무 근거를 모델에 보냅니다.'}</span>
         </div>
         {draft && <div className="gov-suggestion"><strong>{draft.definition}</strong><p>“{draft.quote}”</p>
           <span>{draft.title} · {draft.location}</span><button className="text-button" onClick={() => setReading(true)}>인용 원문 열기</button>

@@ -25,6 +25,7 @@ HOST = "127.0.0.1"
 LISTEN = "0.0.0.0"
 RUNTIME_HEADER = "x-docops-runtime"
 PORT_COUNT = 20
+KEEP_ALIVE_SECONDS = 75  # 화면이 10초마다 확인하므로 그보다 길게 둔다. 짧으면 요청마다 연결을 새로 맺는다.
 GRACEFUL_SECONDS = 5  # 열린 스트림(진행 상황 SSE)이 끝나기를 기다리는 시간. 넘기면 연결을 끊고 끈다.
 CODE = code_version()
 
@@ -196,7 +197,8 @@ def launch(requested_port, browser):
         print(share_banner(port, discover_addresses(), configured(runtime_dir, files=settings.standards_files)), flush=True)
         print("Stop: Ctrl+C\n", flush=True)
         # 저장소 표식(x-docops-runtime)은 앱이 모든 응답에 붙인다(app.middleware.RuntimeHeader).
-        config = uvicorn.Config("main:app", host=LISTEN, port=port, timeout_graceful_shutdown=GRACEFUL_SECONDS)  # sets up Uvicorn's loggers, so filter after it
+        config = uvicorn.Config("main:app", host=LISTEN, port=port, timeout_graceful_shutdown=GRACEFUL_SECONDS,
+                                timeout_keep_alive=KEEP_ALIVE_SECONDS)  # sets up Uvicorn's loggers, so filter after it
         quiet_access_log()
         server = uvicorn.Server(config)
         if browser:
