@@ -95,7 +95,8 @@ class Transfer:
         self.blocked = ""
 
     def report(self, name):
-        if name == "retry_output":
+        if name in ("retry_output", "retry_thinking"):
+            name = "retry_output"
             with self.store.session(write=True) as db:
                 if owned(db, self.step):
                     settle(db, self.call, self.attempt, name)
@@ -164,10 +165,10 @@ class Transfer:
             self.attempt = {}
 
 
-def execute(store, step, chat, *, legacy):
+def execute(store, step, chat):
     job, group, line, stage = (step[k] for k in ("job", "group_id", "line", "stage"))
     if stage == "reconcile":
-        return recommendation_review.reconcile(store, step, chat, legacy=legacy)
+        return recommendation_review.reconcile(store, step, chat)
     context = recommendation_context.Context(store, job, group)
     if stage == "plan":
         return registration_agent.group_plan(context, chat)
@@ -223,7 +224,7 @@ def perform(runner, step):
     try:
         chat = runner.chat(step["model"], transfer.reserve, transfer.observe)
         with registration_stream.track(transfer):
-            result = execute(store, step, chat, legacy="agent" not in json.loads(item["input_versions"]))
+            result = execute(store, step, chat)
         if step["stage"] == "standard" and not result["hits"]:
             state = "no_evidence"
         elif step["stage"] == "review":

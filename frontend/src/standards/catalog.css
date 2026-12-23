@@ -160,6 +160,9 @@
 .dict-diff td { white-space:pre-wrap; overflow-wrap:anywhere; }
 .dict-diff td:nth-child(4) { color:var(--accent); background:var(--accent-soft); }
 
+.dict-usage { white-space:normal; text-align:left; font-weight:400; }
+.dict-usage small { margin-left:4px; color:var(--ink-3); }
+.std-dictionary .std-table small.dict-waiting { display:block; margin-top:3px; color:var(--warn); word-break:keep-all; }
 .dict-sync { display:flex; align-items:center; gap:8px; color:var(--ink-3); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; }
 .dict-sync.is-stale > span { color:var(--warn); }
 .dict-sync button { min-height:28px; padding:0 10px; font-size:var(--fs-xs); }

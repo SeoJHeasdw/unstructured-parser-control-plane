@@ -28,7 +28,7 @@ const labels:Record<string,string> = {
   received:'응답 수신',option_retry:'옵션 재전송',sending:'전송 중',http:'HTTP 오류',response:'응답 오류',
   timeout:'시간 초과',transport:'연결 오류',draft:'초안', queued:'대기', running:'진행 중', pausing:'응답 대기 후 정지', paused:'일시 정지', cancelled:'취소',
   partial:'일부 완료', completed:'완료', stale:'판 변경', failed:'실패', unknown_delivery:'전송 미확인', needs_review:'검토 미완료',
-  plan:'검색 계획', standard:'표준 추천', nonstandard:'업무 표현', review:'자체 검토', reconcile:'의미 대조',
+  plan:'검색 계획', standard:'표준 용어 추천', nonstandard:'비표준 용어 추천', review:'자체 검토', reconcile:'의미 대조',
   claimed:'시작', done:'완료', no_evidence:'근거 없음', applied:'원천 적용', submitted:'신청', resuggest:'재추천',
   user:'담당자 요청', recovery:'서버 복구', connection:'모델 연결 확인', inputs:'입력 변경', documents:'자료 변경',
   budget_attempts:'전송 횟수 한도', budget_seconds:'실행 시간 한도', budget_request_bytes:'전송량 한도', backoff:'재시도 대기',
@@ -52,7 +52,7 @@ export type Values = Pick<Candidate,'name'|'english'|'abbr'|'domain'|'definition
 export type Applied = Values & {basis:string;citation:string;words:string};
 export type BoardRow = Omit<Frozen,'version'> & {
   execution_state:string; applied_version:number|null; batch:number|null; selected:Applied|null;
-  dictionary?:string[];standard:string[]; nonstandard:string[]; ready:boolean;
+  dictionary?:string[];composed?:string[];standard:string[]; nonstandard:string[]; ready:boolean;
 };
 export type RowDetail = {
   input:Frozen & Values; selected:Applied|null; choice:{applied_version:number;generation:number;batch:number|null}|null;

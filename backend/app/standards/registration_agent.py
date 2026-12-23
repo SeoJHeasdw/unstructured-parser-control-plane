@@ -113,9 +113,6 @@ def plan(store, rid, body, chat):
     return response
 
 
-LEGACY_GROUP_PLAN = PLAN + "\n모든 행을 추천한다. 추가 검색어만 정한다."
-
-
 def plan_row(row):
     return {"line": row["line"], "원천": [row[k] for k in ("system", "schema", "table", "column", "korean", "name")]}
 
@@ -123,10 +120,7 @@ def plan_row(row):
 def group_plan(context, chat):
     summary = [plan_row(r) for r in context.rows.values()]
     data = {"기본 지시": context.prompt, "원천": summary, "선택 자료": context.list_folders()}
-    if context.legacy:
-        data["최근 대화"] = ""
-    task = LEGACY_GROUP_PLAN if context.legacy else prompts.GROUP_PLAN
-    plan = metrics.ask("plan", chat, task, data, legacy=context.legacy)
+    plan = metrics.ask("plan", chat, prompts.GROUP_PLAN, data)
     queries = {}
     for item in assist.objects(plan, "search", 12):
         line, words = item.get("line"), item.get("queries")

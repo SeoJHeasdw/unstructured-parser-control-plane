@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from itertools import islice, product
+from itertools import accumulate, islice, product
 import re
 import unicodedata
 
@@ -18,6 +18,7 @@ SEPARATOR = "_"
 # Oracle 12.1까지의 식별자 한도(30바이트). 12.2부터 128, PostgreSQL은 63.
 DEFAULT_MAX_LENGTH = 30
 MAX_OPTIONS = 8
+NONSTANDARD = ("unknown", "synonym", "forbidden")
 
 NEEDS_PERSON = ("unknown_word", "ambiguous", "no_abbr")
 WARNINGS = ("forbidden", "differs", "duplicate", "too_long")
@@ -71,6 +72,13 @@ class Lexicon:
                     if key and not any(entry_kind == "word" for _, entry_kind in names[key]):
                         names[key].append((word, kind))
         self.names = dict(names)
+        # 금칙어이면서 따로 표준 단어로도 등록된 말 → 그 말을 쓰지 않기로 한 단어(ID → 식별자)
+        self.avoid: dict[str, list[Word]] = defaultdict(list)
+        for word in words:
+            for alias in word.forbidden:
+                key = name_key(alias)
+                if key != name_key(word.name) and any(kind == "word" for _, kind in self.names.get(key, ())):
+                    self.avoid[key].append(word)
         self.longest_name = max(map(len, self.names), default=1)
         abbrs: dict[str, list[tuple[Word, str]]] = defaultdict(list)
         for word in words:
@@ -95,6 +103,26 @@ class Lexicon:
             if term.abbr:
                 self.terms_by_abbr[term.abbr].append(term)
         self.terms_by_name = {k: group[0] for k, group in self.term_groups.items() if len(group) == 1}
+        self._grams: dict[str, list[str]] | None = None
+
+    def related_terms(self, texts: list[str], limit: int) -> list[Term]:
+        """이름의 두 글자 조각이 겹치는 승인 용어. 이름 전체에서 겹친 비율이 큰 것부터."""
+        if self._grams is None:
+            index = defaultdict(list)
+            for key in self.term_groups:
+                for gram in _grams(key):
+                    index[gram].append(key)
+            self._grams = dict(index)
+        hits: dict[str, int] = defaultdict(int)
+        for gram in set().union(*(_grams(name_key(text)) for text in texts)) if texts else ():
+            for key in self._grams.get(gram, ()):
+                hits[key] += 1
+        ranked = sorted(hits, key=lambda key: (-hits[key] ** 2 / len(_grams(key)), len(key), key))
+        return [term for key in ranked[:limit] for term in self.term_groups[key]][:limit]
+
+
+def _grams(key: str) -> set[str]:
+    return {key[i:i + 2] for i in range(len(key) - 1)}
 
 
 def similar_terms(lexicon: Lexicon, name: str, abbr: str, skip: int | None = None, limit: int = 4) -> list[dict]:
@@ -234,6 +262,59 @@ def abbreviate_one(name: str, lexicon: Lexicon, *, given: str = "", max_length: 
         codes.append("differs")
     row["codes"] = codes
     return row
+
+
+def spaced_pieces(name: str, lexicon: Lexicon) -> dict:
+    """단어 사전으로 나눈 결과. 사전 단어가 띄어 쓴 자리를 가로질러 남는 글자가 생기면 띄어 쓴 단위로 나눈다."""
+    result = abbreviate_one(name.replace(" ", ""), lexicon)
+    parts = name.split()
+    gaps, start = set(accumulate(map(len, parts[:-1]))), 0
+    known = all(piece["kind"] != "unknown" for piece in result["pieces"])
+    for piece in result["pieces"]:
+        end = start + len(piece["text"])
+        if not known and piece["kind"] != "unknown" and any(start < gap < end for gap in gaps):
+            return abbreviate_one(name, lexicon)
+        start = end
+    return result
+
+
+def term_pieces(name: str, lexicon: Lexicon) -> list[dict]:
+    """용어를 이루는 말. 사전에 없는 말은 띄어 쓴 단위로 나눈다. NONSTANDARD에 드는 kind는 표준 단어가 아니다."""
+    parts = name.split()
+    gaps = set(accumulate(map(len, parts[:-1])))
+    out, start = [], 0
+    for piece in spaced_pieces(name, lexicon)["pieces"]:
+        end = start + len(piece["text"])
+        cuts = [start, *sorted(gap for gap in gaps if piece["kind"] == "unknown" and start < gap < end), end]
+        out.extend({"text": piece["text"][a - start:b - start], "kind": piece["kind"], "name": piece["name"]} for a, b in zip(cuts, cuts[1:]))
+        start = end
+    return out
+
+
+def nonstandard(name: str, lexicon: Lexicon) -> list[dict]:
+    """표준 단어가 아닌 말. 승인된 용어 이름이면 이미 합의한 것이라 비운다."""
+    if name_key(name) in lexicon.term_groups:
+        return []
+    return [piece for piece in term_pieces(name, lexicon) if piece["kind"] in NONSTANDARD]
+
+
+def word_relations(lexicon: Lexicon, words: list[Word], limit: int = 12) -> list[dict]:
+    """모델이 혼동하지 않게 줄 유의어·금칙어 관계. 관계가 있는 단어만 뜻과 함께 준다."""
+    wanted = {}
+    for word in words:
+        related = [found[0][0] for name in word.similar if (found := lexicon.names.get(name_key(name)))]
+        for item in (word, *related, *lexicon.avoid.get(name_key(word.name), ())):
+            if item.similar or item.forbidden:
+                wanted[item.name] = {"단어": item.name, "뜻": item.description[:120],
+                                     **({"유의어": list(item.similar)} if item.similar else {}),
+                                     **({"금칙어": list(item.forbidden)} if item.forbidden else {})}
+    return list(wanted.values())[:limit]
+
+
+def cautions(parts: list[str], lexicon: Lexicon) -> list[str]:
+    """금칙어 관계인 표준 단어를 쓴 용어에 남길 확인. 뜻은 이름만으로 가릴 수 없어 사람이 본다."""
+    return [f"금칙어 관계 확인 · ‘{word.name}’의 뜻이면 ‘{part}’ 대신 ‘{word.name}’"
+            for part in dict.fromkeys(parts) for word in lexicon.avoid.get(name_key(part), ())]
 
 
 def mark_duplicates(rows: list[dict]) -> None:

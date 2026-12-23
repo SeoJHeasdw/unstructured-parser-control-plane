@@ -1,34 +1,52 @@
-"""사전의 계산 열: 단어의 관련 시스템·용어 연결 현황(동기화 때 저장)과 용어의 관련 시스템(원천에서 바로)."""
+"""동기화: 단어 ID를 매기고 단어와 용어의 연결을 다시 만들며, 원천 마스터의 매핑을 승인된 사전에 맞춘다."""
 from collections import defaultdict
 import json
 
-from app.standards import links
-from app.standards.dictionary import name_key
+from app.standards import designs, links, workflow
+from app.standards.dictionary import name_key, number_words
 from app.standards.workflow import now
 
-BASIS = ("words", "terms")
+BASIS = ("words", "terms", "domains")
+SHOWN = 3
 
 
 def term_systems(term):
     return ", ".join(sorted({s["system"] for s in term.get("sources", []) if s.get("system")}))
 
 
+def _number(store, db):
+    """ID가 비었거나 겹치거나 건너뛴 단어 사전은 승인 때와 같은 방식으로 다시 매긴다."""
+    data = store.read("words", db, deleted=True)
+    if not data:
+        return
+    entries = data["entries"]
+    if [entry.get("id", "") for entry in number_words(entries)] == [entry.get("id", "") for entry in entries]:
+        return
+    links.rebind(store, db)
+    workflow.publish(db, "words", links.index("words", data), data["label"], data["saved_by"], data["saved_from"], data["saved_at"])
+
+
 def sync(store, author=""):
-    """단어마다 그 단어로 만든 승인 용어 수와 그 용어들의 원천 시스템을 다시 센다."""
+    """단어 ID, 단어마다 연결된 승인 용어와 원천 시스템, 원천 마스터의 매핑 상태를 승인본 기준으로 맞춘다."""
     with store.session(write=True) as db:
+        _number(store, db)
         book = links.catalog(store, db)
-        systems, counts = defaultdict(set), defaultdict(int)
+        systems, connected = defaultdict(set), defaultdict(list)
         for term in (store.read("terms", db) or {}).get("entries", []):
             found = {s["system"] for s in term.get("sources", []) if s.get("system")}
             for key in {name_key(part) for part in book.parts(term)} & book.words.keys():
                 systems[key] |= found
-                counts[key] += 1
+                connected[key].append((key, term["line"], term["name"]))
         db.execute("DELETE FROM word_usage")
+        db.execute("DELETE FROM word_terms")
         db.executemany("INSERT INTO word_usage VALUES(?,?,?)",
-                       ((key, ", ".join(sorted(systems[key])), counts[key]) for key in counts))
+                       ((key, ", ".join(sorted(systems[key])), len(rows)) for key, rows in connected.items()))
+        db.executemany("INSERT INTO word_terms VALUES(?,?,?)", (row for rows in connected.values() for row in rows))
         versions = {kind: (store.read(kind, db) or {}).get("fingerprint") for kind in BASIS}
         db.execute("INSERT OR REPLACE INTO usage_sync VALUES(1,?,?,?)", (now(), author.strip(), json.dumps(versions)))
-        return state(store, db)
+    master = designs.refresh(store)
+    with store.session() as db:
+        return {**state(store, db), "master": master}
 
 
 def state(store, db):
@@ -44,3 +62,13 @@ def word_values(db):
     if not db.execute("SELECT 1 FROM usage_sync WHERE id=1").fetchone():
         return None
     return {row["word"]: (row["systems"], row["terms"]) for row in db.execute("SELECT * FROM word_usage")}
+
+
+def word_terms(db, name):
+    """마지막 동기화 때 그 단어로 만든 용어 이름 몇 개."""
+    return [row[0] for row in db.execute("SELECT DISTINCT name FROM word_terms WHERE word=? ORDER BY term LIMIT ?", (name_key(name), SHOWN))]
+
+
+def word_ids(book, term):
+    """용어를 이루는 단어의 ID. 숫자와 등록하지 않은 말은 ID가 없다."""
+    return [word["id"] for part in book.parts(term) if (word := book.words.get(name_key(part))) and word.get("id")]

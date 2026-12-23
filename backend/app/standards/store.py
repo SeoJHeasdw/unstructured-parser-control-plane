@@ -161,6 +161,7 @@ CREATE TABLE IF NOT EXISTS work_marks(
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS mapping_master(id INTEGER PRIMARY KEY CHECK(id=1), design INTEGER REFERENCES designs);
 CREATE TABLE IF NOT EXISTS word_usage(word TEXT PRIMARY KEY, systems TEXT NOT NULL, terms INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS word_terms(word TEXT, term INTEGER, name TEXT NOT NULL, PRIMARY KEY(word,term)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS usage_sync(id INTEGER PRIMARY KEY CHECK(id=1), synced TEXT, author TEXT, versions TEXT);
 CREATE TABLE IF NOT EXISTS source_files(
     source INTEGER PRIMARY KEY REFERENCES sources, path TEXT NOT NULL UNIQUE, bytes INTEGER NOT NULL,
@@ -179,8 +180,9 @@ for _topic, _tables in {"sources": ("sources", "source_files", "source_links"),
 
 
 def fingerprint(kind: str, entries: list[dict]) -> str:
-    """같은 사전인지 PC끼리 맞춰 볼 짧은 지문. 줄 번호와 빈 값은 빼고 내용만 본다(읽는 열이 늘어도 같은 사전이면 같다)."""
-    body = [{key: value for key, value in entry.items() if key != "line" and value not in ("", [], None)} for entry in entries]
+    """같은 사전인지 PC끼리 맞춰 볼 짧은 지문. 줄 번호, 순서대로 매기는 단어 ID, 빈 값은 빼고 내용만 본다(읽는 열이 늘어도 같은 사전이면 같다)."""
+    skip = ("line", "id") if kind == "words" else ("line",)
+    body = [{key: value for key, value in entry.items() if key not in skip and value not in ("", [], None)} for entry in entries]
     digest = hashlib.sha256(json.dumps([kind, body], ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     return digest[:12]
 
@@ -308,6 +310,7 @@ class StandardsStore:
                 db.execute("INSERT INTO published VALUES(?, 'reset', 'null')", (kind,))
             if kind in ("words", "terms"):
                 db.execute("DELETE FROM word_usage")
+                db.execute("DELETE FROM word_terms")
                 db.execute("DELETE FROM usage_sync")
             return len(rows)
 

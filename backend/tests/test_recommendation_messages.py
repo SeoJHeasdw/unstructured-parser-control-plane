@@ -1,7 +1,7 @@
 """대량 작업표의 대화·선택 범위와 재추천 판."""
 import json
 
-from tests.test_recommendation_review import apply, choice, run, submission
+from tests.test_recommendation_review import WORDS, apply, choice, run, submission
 from tests.test_recommendation_runner import until, command
 from tests.test_registration_metrics import harness
 
@@ -18,15 +18,16 @@ def test_questions_use_source_numbers_and_checked_evidence(harness):
     assert ask(client, url, "1번과 2번은 왜 달라?")["action"] == "clarify"
     answer = ask(client, url, "86번과 87번은 왜 달라?")
     assert answer["action"] == "answer" and [r["line"] for r in answer["rows"]] == [86, 87]
-    assert "ORDER_LOG" in answer["rows"][0]["path"] and "순서대로" in str(answer["rows"][0]["standard"])
+    assert "ORDER_LOG" in answer["rows"][0]["path"] and "순서대로" in str(answer["rows"][0]["nonstandard"])
     assert ask(client, url, "중복만 보여 줘")["filter"] == "duplicate"
     assert client.get(url+"/board?filter=duplicate").json()["total"] == 2
     assert client.get(url+"/board?filter=unsupported").json()["total"] == 0
     assert len(gateway.sent) == 7
 
 
-def test_generation_does_not_replace_selection_or_cross_lines(harness):
+def test_generation_does_not_replace_selection_or_cross_lines(harness, publish_standard):
     client, gateway, _ = harness
+    publish_standard(client, "words", WORDS)
     url = run(client)
     applied = apply(client, url, 86)
     before = client.get(url+"/rows/87").json()
@@ -87,7 +88,7 @@ def test_metrics_are_aggregates_even_without_usage(harness):
     result = client.get(url+"/metrics").json()
     assert result["usage"]["attempts"] == result["timed"] == 8
     assert result["stages"]["plan"]["attempts"] == 2
-    assert result["choices"] == {"standard": 1}
+    assert result["choices"] == {"nonstandard": 1}
     assert result["usage"]["prompt_tokens"] is None and result["first_review_ms"] is not None
     assert result["outcomes"] == {"option_retry": 1, "received": 7}
     assert result["latency_ms"]["p99"] >= result["latency_ms"]["p50"]

@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
-import { LoadBar, Modal } from '../ui';
-import { RequestError, rememberName, rememberedName } from './api';
+import { LoadBar, Modal, toast } from '../ui';
+import { getDictionary, RequestError, rememberName, rememberedName } from './api';
 import type { SourceTarget } from './governance';
 import type { Candidate } from './register';
 import { Citation } from './AgentPanel';
 import * as api from './recommendations';
 import { CompareCell } from './TermColumns';
+import EntryEditor from './EntryEditor';
+import type { Edit } from './EntryEditor';
+import { recommendations } from './RegistrationCells';
+import { nonstandard, TermName, WordRequests } from './TermPieces';
 import TermReview from './TermReview';
 
 const fields = ['name','english','abbr','domain','definition'] as const;
@@ -32,6 +36,7 @@ export function RowReview({id,line,close,read,applied,again}:ReviewProps) {
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [key,setKey]=useState(api.key);
+  const [word,setWord]=useState<Edit>(), [waiting,setWaiting]=useState<string[]>([]);
   useEffect(()=>{
     let live=true;
     api.detail(id,line).then(r=>{if(live)setRow(r);},e=>{if(live)setError(e.message);});
@@ -55,8 +60,19 @@ export function RowReview({id,line,close,read,applied,again}:ReviewProps) {
       applied({...row.input,...result});
     } catch(e) {setError((e as Error).message);setDiff(checks(e).differences);setConfirmed(false);setBusy(false);}
   }
+  async function request(text:string) {
+    setError('');
+    try {
+      setWord({mode:'add',seed:{name:text},base:(await getDictionary()).words?.fingerprint ?? null,label:[row?.input.table,row?.input.column].filter(Boolean).join('.').slice(0,120),
+        note:'표준 단어가 아닌 말입니다. 뜻과 영문 약어를 적어 신청하세요. 승인되면 이 말을 넣은 용어를 신청할 수 있습니다.'});
+    } catch(e) {setError((e as Error).message);}
+  }
   const changed=values.name!==undefined && values.name.trim()!==candidate?.name;
   const proposal=row?.proposal;
+  const lists=recommendations(proposal);
+  if(word)return <EntryEditor kind="words" edit={word} close={()=>setWord(undefined)} done={receipt=>{
+    setWaiting([...waiting,word.seed!.name!]);setWord(undefined);toast('단어 신청 #'+receipt.batch+'을 승인 관리로 보냈습니다.');
+  }}/>;
   return <Modal open size="lg" title={line+'행 · 후보 비교와 적용'} onClose={()=>{if(!busy)close();}}
     subtitle={row && [row.input.system,row.input.schema,row.input.table,row.input.column,api.label(row.state)].filter(Boolean).join(' · ')}
     footer={<div className="std-dialog-foot">
@@ -83,10 +99,11 @@ export function RowReview({id,line,close,read,applied,again}:ReviewProps) {
       {row.state==='needs_review' && <p className="std-note is-warn">현재 추천은 검토가 끝나지 않았습니다. 작업표에서 실패한 단계를 재시도하거나 추가 지시와 함께 다시 추천하세요.</p>}
       {proposal && <>
         <div className="bulk-comparison">{(['standard','nonstandard'] as const).map(kind=><div key={kind}>
-          <strong>{kind==='standard'?'추천 용어 · 원문 인용 / 사전 일치':'업무 표현 · AI 추정'}</strong>
-          {[...proposal[kind],...(kind==='standard'?proposal.dictionary ?? []:[])].map((c,i)=><div className="bulk-candidate" key={i}>
+          <strong>{kind==='standard'?'표준 용어 추천 · 기존 용어 사전':'비표준 용어 추천 · 단어 조합과 새 표현'}</strong>
+          {lists[kind].map((c,i)=><div className="bulk-candidate" key={i}>
             <button className="button-secondary" aria-pressed={c===candidate} disabled={!row.candidate_revision || !!row.choice?.batch || busy}
-              onClick={()=>pick(c)}>{c.name}</button> {c.domain}
+              onClick={()=>pick(c)}><span><TermName name={c.name} pieces={c.pieces}/></span></button> {c.domain}
+            <WordRequests pieces={c.pieces} waiting={waiting} disabled={busy} request={request}/>
             <p>{c.definition}</p>
             {c.basis && <small>{c.basis}</small>}
             {c.reason && <p>AI 추천 이유 · {c.reason}</p>}
@@ -100,6 +117,7 @@ export function RowReview({id,line,close,read,applied,again}:ReviewProps) {
       </>}
       {candidate && <fieldset className="gov-form bulk-fields" disabled={busy}>
         <legend>{candidate.name} 적용값</legend>
+        {!changed && !!nonstandard(candidate.pieces).length && <p className="wide std-note is-warn">비표준 단어가 있어 적용해도 바로 신청할 수 없습니다. 위에서 비표준 단어를 눌러 먼저 신청하세요.</p>}
         {!!Object.keys(candidate.draft_fields ?? {}).length && !changed && <label className="wide std-check">
           <input type="checkbox" checked={estimates} onChange={e=>{reset();setEstimates(e.target.checked);}}/>
           AI 추정값 확인 후 포함 · {Object.entries(candidate.draft_fields!).map(([k,v])=>api.label(k)+' '+v).join(' · ')}</label>}

@@ -51,5 +51,5 @@ td:has(> .cell-editor):focus-within { outline:none; }
 .mapping-value::before,.term-provenance::before { content:""; position:absolute; left:0; top:50%; width:3px; height:1em; border-radius:2px; background:var(--tick); transform:translateY(-50%); }
 :is(.mapping-value,.term-provenance)[data-origin=ai]::before { border-radius:0; background:repeating-linear-gradient(var(--tick) 0 4px,transparent 4px 6px); }
 /* 사람이 확인해야 하는 AI 추정값만 칸 바탕까지 칠한다. */
-.term-table td.term-detail:has(> .term-provenance[data-origin=ai]), .mapping-grid > tbody > tr > td:has(> .mapping-value[data-origin=ai]):not([colspan]) { background:var(--comparison-surface); }
+.mapping-grid > tbody > tr > td:has(> .mapping-value[data-origin=ai]):not([colspan]) { background:var(--comparison-surface); }
 .mapping-value { vertical-align:middle; overflow:hidden; text-overflow:ellipsis; }

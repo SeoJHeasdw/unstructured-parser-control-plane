@@ -56,7 +56,7 @@ it('행별 상태가 없는 응답이면 남은 수로 진행을 그리고, 작�
   serve([]);
   render(<RegisterHome active configured onNavigate={vi.fn()}/>);
   expect(await screen.findByRole('heading', {name:'아직 이어서 할 작업이 없습니다'})).toBeTruthy();
-  expect(screen.getByRole('link', {name:'원천 매핑 현황에서 행 고르기'})).toBeTruthy();
+  expect(screen.getByRole('link', {name:'원천 마스터에서 행 고르기'})).toBeTruthy();
 });
 
 it('신청 작업을 읽지 못해도 대량 추천은 보이고 실패를 알린다', async () => {

@@ -1,5 +1,6 @@
 """승인된 구성 단어, 도메인과 용어 사이의 연결."""
 from collections import defaultdict
+import json
 import re
 
 from fastapi import HTTPException
@@ -177,7 +178,20 @@ def impact(effects, choices, groups):
 
 
 def binding(book, kind, entry):
+    """신청이 기대는 단어·도메인의 지문. 단어 ID는 사전이 바뀔 때마다 다시 매기고 유의어는 용어를 바꾸지 않아 뺀다."""
     if kind == "domains":
         word = book.words.get(name_key(entry["name"]), {})
         return fingerprint(kind, [{"classifier": word.get("classifier")}])
-    return fingerprint(kind, [book.describe(entry)])
+    found = book.describe(entry)
+    parts = [{key: value for key, value in part.items() if key not in ("id", "similar")} for part in found["parts"]]
+    return fingerprint(kind, [{**found, "parts": parts}])
+
+
+def rebind(store, db):
+    """단어 ID까지 지문에 넣던 때의 용어 신청을 지금 지문으로 옮긴다. ID를 다시 매기기 전에 부른다."""
+    book = catalog(store, db)
+    for row in db.execute("""SELECT c.id,c.proposed,s.signature FROM changes c JOIN bindings s ON s.change_id=c.id
+                             JOIN batches b ON b.id=c.batch WHERE b.kind='terms' AND c.status='pending'""").fetchall():
+        entry = json.loads(row["proposed"])
+        if row["signature"] == fingerprint("terms", [book.describe(entry)]):
+            db.execute("UPDATE bindings SET signature=? WHERE change_id=?", (binding(book, "terms", entry), row["id"]))

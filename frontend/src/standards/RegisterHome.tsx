@@ -66,9 +66,9 @@ const KINDS = {'':'전체', work:'용어 등록', bulk:'대량 추천'} as const
 const running = ['queued','running','pausing'];
 
 const STEPS = [
-  {icon:Columns3, title:'원천 고르기', text:'원천 매핑 현황에서 용어가 빈 행을 최대 100행까지 고릅니다.'},
-  {icon:GitCompareArrows, title:'후보 비교', text:'문서에서 인용한 용어, 사전 값, AI가 추정한 표현을 나란히 봅니다.'},
-  {icon:Send, title:'신청', text:'고른 행만 모아 승인 관리로 보냅니다.'},
+  {icon:Columns3, title:'원천 고르기', text:'원천 마스터에서 용어가 빈 행을 최대 100행까지 고릅니다.'},
+  {icon:GitCompareArrows, title:'확정 용어 정하기', text:'표준 용어 추천과 비표준 용어 추천을 나란히 보고 확정 용어를 고르거나 적습니다.'},
+  {icon:Send, title:'신청 검토', text:'영문명·약어·설명을 만들어 확인하고 승인 관리로 보냅니다.'},
 ];
 
 type Props = {active: boolean; configured?: boolean; onNavigate: (route: WorkspaceRoute) => void};
@@ -148,7 +148,7 @@ export default function RegisterHome({active, configured, onNavigate}: Props) {
   const words = query.trim().toLowerCase();
   const others = entries.filter(entry => entry.kind === 'bulk' || entry.work !== latest);
   const shown = others.filter(entry => (!kind || entry.kind === kind) && entry.text.toLowerCase().includes(words));
-  const start = <WorkspaceLink className={latest ? 'button-secondary' : 'button-primary'} to={{page:'mapping'}} onNavigate={onNavigate}><Columns3 size={15}/>원천 매핑 현황에서 행 고르기</WorkspaceLink>;
+  const start = <WorkspaceLink className={latest ? 'button-secondary' : 'button-primary'} to={{page:'mapping'}} onNavigate={onNavigate}><Columns3 size={15}/>원천 마스터에서 행 고르기</WorkspaceLink>;
 
   return <div className="std-page term-register register-home" ref={page} tabIndex={-1}>
     {error && <p className="std-error" role="alert">{error}</p>}

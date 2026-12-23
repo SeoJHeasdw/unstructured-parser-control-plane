@@ -37,7 +37,7 @@ def test_last_row_of_large_sheet_across_multiple_files(harness):
             assert "업무 설명" in first["text"] and "순서대로 부여하는 번호" in first["text"]
             assert any("인터뷰.txt" in r["자료"] for r in payload["근거"])
     result = client.get(path+"/rows/1").json()["proposal"]
-    assert result["standard"][0]["target"]["source"] == sheet
+    assert result["nonstandard"][0]["target"]["source"] == sheet
 
 
 def test_folder_map_does_not_consume_the_whole_plan(harness):

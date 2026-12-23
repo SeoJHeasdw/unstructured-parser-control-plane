@@ -2,7 +2,7 @@
 from collections import Counter
 import re
 import secrets
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path as Segment, Query, Request
@@ -55,6 +55,7 @@ class Proposal(Pasted):
     base: str | None
     mode: Literal["add", "edit", "delete", "merge", "replace", "cells"] = "merge"
     prefixes: dict[int, str] = Body(default_factory=dict)
+    reasons: dict[int, Annotated[str, Body(max_length=1000)]] = Body(default_factory=dict)
     original_line: int | None = Body(None, ge=1)
     original: str = Body("", max_length=1000)
 
@@ -279,6 +280,10 @@ def entries(request: Request, kind: str, q: str = Query("", max_length=200), off
         if kind == "terms" and page:
             book = links.catalog(store, db)
             page = [{**entry, **book.describe(entry)} for entry in page]
+        if kind == "words" and page:
+            waiting = similar.requested(db, "pending")
+            page = [{**entry, "usage_terms": usage.word_terms(db, entry["name"]),
+                     "similar_pending": waiting.get(name_key(entry["name"]), [])} for entry in page]
         result = {"total": len(data["entries"]) - removed, "matched": len(matched), "entries": page, "deleted": removed}
         if kind == "terms":
             result.update(systems=systems, incomplete=missing)
@@ -296,7 +301,7 @@ def sync_state(request: Request):
 
 @router.post("/dictionary/sync")
 def sync_usage(request: Request, by: str = Query("", max_length=40)):
-    """단어의 관련 시스템·용어 연결 현황을 승인된 용어로 다시 센다."""
+    """단어 ID와 단어·용어 연결, 원천 마스터의 매핑 상태를 승인된 사전에 맞춘다."""
     return usage.sync(_store(request), by)
 
 
@@ -347,15 +352,20 @@ def check_word(request: Request, body: WordCheck):
         raise HTTPException(422, "단어 하나를 입력하세요.")
     item = to_dict(words[0])
     current = (_store(request).read("words") or {}).get("entries", [])
-    existing = [entry for entry in current if entry["line"] != body.original_line]
+    existing = {entry["line"]: entry for entry in current if entry["line"] != body.original_line}
     key = name_key(item["name"])
-    if any(name_key(entry["name"]) == key for entry in existing):
+    if any(name_key(entry["name"]) == key for entry in existing.values()):
         return {"conflict": "이미 등록한 단어입니다. 단어 사전에서 수정하세요."}
+    promoted = []
     try:
-        workflow.check_words([*existing, item], {key})
+        if body.original_line is None:
+            promoted = workflow.released(list(existing.values()), item)
+            existing.update((after["line"], after) for _, _, _, after, _ in promoted)
+        workflow.check_words([*existing.values(), item], {key})
     except HTTPException as exc:
         return {"conflict": exc.detail}
-    return {"conflict": ""}
+    owners = ", ".join(f"‘{name}’" for _, name, *_ in promoted)
+    return {"conflict": "", "notice": owners and f"{owners}의 동의어로 등록된 말입니다. 승인되면 동의어에서 빼고 표준 단어로 등록합니다."}
 
 
 @router.post("/dictionary/{kind}/proposals")
@@ -534,9 +544,19 @@ def dictionary_xlsx(request: Request, kind: str):
         if not data:
             raise HTTPException(404, "저장한 사전이 없습니다.")
         rows = _with_values(kind, data["entries"], db)
+        book = links.catalog(store, db) if kind == "terms" else None
+        connected = db.execute("SELECT word,name FROM word_terms ORDER BY word,term").fetchall() if kind == "words" else []
     columns = [(key, label) for key, label in ENTRY_COLUMNS[kind] if key != "line"]
+    if book:
+        columns.insert(-2, ("word_ids", "구성 단어 ID"))
+        for row in rows:
+            row["word_ids"] = usage.word_ids(book, row)
     sheets = [(KIND_LABELS[kind], [label for _, label in columns],
                [[_entry_value(key, row) or ("N" if key == "deleted" else "") for key, _ in columns] for row in rows])]
+    if connected:
+        words = {name_key(row["name"]): row for row in rows if not is_deleted(row)}
+        sheets.append(("용어 연결", ["단어 ID", "단어명", "용어"],
+                       [[words[row["word"]].get("id", ""), words[row["word"]]["name"], row["name"]] for row in connected if row["word"] in words]))
     if data["issues"]:
         sheets.append(("사전 자체 점검", ["줄", "이름", "문제", "내용"],
                        [[issue["line"], issue["name"], ISSUES.get(issue["code"], issue["code"]), issue["detail"]] for issue in data["issues"]]))
@@ -882,7 +902,7 @@ def standard_rules(request: Request):
 
 @router.get("/designs/master")
 def design_master(request: Request):
-    """원천 매핑 현황 목록의 번호. 처음 부르면 목록을 만들고 기존 작업표의 행을 모은다."""
+    """원천 마스터 목록의 번호. 처음 부르면 목록을 만들고 기존 작업표의 행을 모은다."""
     return {"design": designs.master(_store(request))}
 
 
@@ -1150,7 +1170,7 @@ class Handover(BaseModel):
 
 @router.post("/designs/{design}/registrations")
 def registration_start(request: Request, design: int, body: Handover):
-    """원천 매핑 현황에서 고른 행(또는 필터 결과의 앞 100행)을 용어 등록 신청으로 넘긴다."""
+    """원천 마스터에서 고른 행(또는 필터 결과의 앞 100행)을 용어 등록 신청으로 넘긴다."""
     return register.start(_store(request), design, body)
 
 
@@ -1226,6 +1246,11 @@ async def registration_resume(request: Request, rid: int, key: str, after: int =
     return request.app.state.registration_streams.resume(rid, key, after)
 
 
+@router.delete("/registrations/{rid}/streams/{key}", status_code=204)
+async def registration_cancel(request: Request, rid: int, key: str):
+    request.app.state.registration_streams.cancel(rid, key)
+
+
 @router.post("/registrations/{rid}/agent")
 async def registration_plan(request: Request, rid: int, body: AgentRequest):
     return await _registration(request, rid, body)
@@ -1246,7 +1271,7 @@ async def registration_suggest(request: Request, rid: int, line: int, body: Reco
 
 class RegistrationCell(BaseModel, extra="forbid"):
     version: PositiveInt
-    field: Literal["standard", "nonstandard", "name", "english", "abbr", "definition"]
+    field: Literal["standard", "nonstandard", "name", "english", "abbr", "definition", "domain"]
     value: str = Body(max_length=4000)
 
 
@@ -1266,17 +1291,16 @@ class Choice(RowVersion):
     target: OriginQuote | None = None
 
 
-class CandidateEnglish(ModelChoice):
+class FinalTerm(ModelChoice):
     version: PositiveInt
-    context: str
-    name: str = Body(max_length=80)
-    origin: Literal["standard", "nonstandard", "dictionary"]
+    context: str | None = None
 
 
-@router.post("/registrations/{rid}/rows/{line}/english")
-def registration_english(request: Request, rid: int, line: int, body: CandidateEnglish):
+@router.post("/registrations/{rid}/rows/{line}/finalize")
+def registration_finalize(request: Request, rid: int, line: int, body: FinalTerm):
+    """신청 검토를 열 때 확정 용어의 영문명·영문 약어·도메인·용어 설명을 채운다. 표준 단어가 아닌 말이 있으면 거절한다."""
     with registration_metrics.collect(getattr(request.app.state, "registration_observer", None), rid, line):
-        return register.english_draft(_store(request), rid, line, body, _selected_chat(request, body))
+        return register.finalize(_store(request), rid, line, body, _selected_chat(request, body))
 
 
 @router.post("/registrations/{rid}/rows/{line}/choose")
@@ -1404,7 +1428,7 @@ class SimilarInput(BaseModel):
 
 @router.post("/ai/similar")
 def similar_words(request: Request, body: SimilarInput):
-    """단어마다 뜻이 가까운 다른 표준 단어(유의어) 후보. 확정은 사람이 단어 수정 신청으로 한다."""
+    """단어마다 뜻이 가까운 다른 표준 단어(유의어) 추천. 화면이 단어 수정 신청으로 올리고 관리자가 승인해 확정한다."""
     return similar.suggest(_store(request), body.lines, request.app.state.standards_chat())
 
 

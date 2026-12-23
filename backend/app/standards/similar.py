@@ -1,8 +1,9 @@
-"""유의어 후보: 표준 단어끼리 뜻이 가까운 쌍(접수-등록, 상차-적재)을 생성 모델이 고르고 사람이 확정한다.
+"""유의어 추천: 표준 단어끼리 뜻이 가까운 쌍(접수-등록, 상차-적재)을 생성 모델이 고르고 관리자가 승인해 확정한다.
 
 모든 쌍을 모델에 물을 수 없어 단어마다 이름·정의의 두 글자 조각이 겹치는 단어로 후보를 먼저 좁힌다.
 """
-from collections import Counter
+from collections import Counter, defaultdict
+import json
 import re
 
 from fastapi import HTTPException
@@ -23,10 +24,22 @@ def _grams(word):
     return Counter(text[i:i + 2] for i in range(len(text) - 1))
 
 
-def pool(word, words, grams):
-    """이름·정의의 두 글자 조각이 많이 겹치는 단어부터 POOL개. 이미 유의어이거나 동의어·금칙어인 말은 뺀다."""
+def requested(db, status):
+    """그 상태의 단어 수정 신청이 더하려던 유의어. 이름 → 유의어 이름들."""
+    found = defaultdict(list)
+    for row in db.execute("""SELECT c.prior,c.proposed FROM changes c JOIN batches b ON b.id=c.batch
+                             WHERE b.kind='words' AND c.action='edit' AND c.status=? ORDER BY c.id""", (status,)):
+        before, after = json.loads(row["prior"]), json.loads(row["proposed"])
+        prior = set(map(name_key, before.get("similar", [])))
+        names = found[name_key(before["name"])]
+        names.extend(v for v in after.get("similar", []) if name_key(v) not in prior and v not in names)
+    return {key: names for key, names in found.items() if names}
+
+
+def pool(word, words, grams, skip=()):
+    """이름·정의의 두 글자 조각이 많이 겹치는 단어부터 POOL개. 이미 유의어이거나 동의어·금칙어인 말, 신청 중이거나 반려된 짝은 뺀다."""
     mine = grams[word["line"]]
-    taken = {name_key(v) for v in (*word.get("similar", []), *word.get("synonyms", []), *word.get("forbidden", []))}
+    taken = {name_key(v) for v in (*word.get("similar", []), *word.get("synonyms", []), *word.get("forbidden", []), *skip)}
     scored = []
     for other in words:
         if other["line"] == word["line"] or name_key(other["name"]) in taken:
@@ -41,12 +54,17 @@ def suggest(store, lines, chat):
     """lines의 단어마다 유의어 후보. 한 번에 다섯 단어까지 묻는다."""
     if not 1 <= len(lines) <= BATCH:
         raise HTTPException(422, f"한 번에 단어 {BATCH}개까지 물을 수 있습니다.")
-    words = (store.read("words") or {}).get("entries", [])
+    with store.session() as db:
+        words = (store.read("words", db) or {}).get("entries", [])
+        waiting, refused = requested(db, "pending"), requested(db, "rejected")
     by_line = {w["line"]: w for w in words}
     if any(line not in by_line for line in lines):
         raise HTTPException(409, "단어 사전이 바뀌었습니다. 목록을 새로 읽어 주세요.")
     grams = {w["line"]: _grams(w) for w in words}
-    pools = {line: pool(by_line[line], words, grams) for line in lines}
+    pools = {}
+    for line in lines:
+        key = name_key(by_line[line]["name"])
+        pools[line] = pool(by_line[line], words, grams, (*waiting.get(key, ()), *refused.get(key, ())))
     asked = [{"id": line, "단어": by_line[line]["name"], "정의": (by_line[line].get("description") or "")[:200],
               "후보": [{"단어": o["name"], "정의": (o.get("description") or "")[:120]} for o in pools[line]]}
              for line in lines if pools[line]]

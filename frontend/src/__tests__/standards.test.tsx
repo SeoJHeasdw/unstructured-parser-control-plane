@@ -239,7 +239,7 @@ describe('데이터 표준 › 함께 쓰기', () => {
     const user = userEvent.setup();
     render(<StandardsShell />);
     const menu = screen.getByRole('navigation', { name: '데이터 표준 메뉴' });
-    expect(within(menu).getAllByRole('link').map(link => link.textContent)).toEqual(['표준 사전', '업무 자료', '원천 매핑 현황', '승인 관리']);
+    expect(within(menu).getAllByRole('link').map(link => link.textContent)).toEqual(['표준 사전', '업무 자료', '용어 생성 및 신청', '승인 관리']);
     expect(screen.queryByRole('link',{name:'용어 신청'})).toBeNull();
     expect(screen.getByRole('button',{name:'용어 신청'})).toBeTruthy();
     expect(await screen.findByRole('region', { name: '표준 용어 사전' })).toBeTruthy();
@@ -247,10 +247,11 @@ describe('데이터 표준 › 함께 쓰기', () => {
     expect(kinds.map(k => k.getAttribute('aria-label'))).toEqual(['용어','단어','도메인']);
     expect(kinds[0].getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByText('문서함')).toBeNull();
-    await user.click(within(menu).getByRole('link', {name:'원천 매핑 현황'}));
+    await user.click(within(menu).getByRole('link', {name:'용어 생성 및 신청'}));
     const tabs=within(screen.getByRole('navigation',{name:'데이터 표준 화면'}));
-    expect(tabs.getAllByRole('link').map(link => link.textContent)).toEqual(['원천 매핑 현황','용어 등록 신청','이름 변환']);
-    expect(tabs.getByRole('link',{name:'원천 매핑 현황'}).getAttribute('aria-current')).toBe('page');
+    expect(tabs.getAllByRole('link').map(link => link.textContent)).toEqual(['원천 마스터','용어 등록 신청','이름 변환']);
+    expect(tabs.getByRole('link',{name:'원천 마스터'}).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('heading',{level:1,name:'용어 생성 및 신청'})).toBeTruthy();
     await user.click(tabs.getByRole('link', { name: '이름 변환' }));
     expect(window.location.search).toBe('?view=naming');
     expect(await screen.findByRole('button', { name: '약어 만들기' })).toBeTruthy();

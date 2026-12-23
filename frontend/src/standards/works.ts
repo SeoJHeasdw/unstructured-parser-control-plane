@@ -19,7 +19,7 @@ export async function restoreWork(kind: WorkKind, id: number) {
 /** 신청하지 않고 목록에서만 뺀다. 원천 행과 저장한 용어는 그대로라 묻지 않고 지우고, 알림에서 바로 되돌린다. */
 export async function closeWork(kind: WorkKind, id: number, restored?: () => void) {
   await send(path(kind, id), {method: 'DELETE'});
-  toast('목록에서 ' + workName(kind, id) + ' 한 건을 지웠습니다. 저장한 용어는 원천 매핑 현황에 남습니다.', {action: {label: '되돌리기', run: () => {
+  toast('목록에서 ' + workName(kind, id) + ' 한 건을 지웠습니다. 저장한 용어는 원천 마스터에 남습니다.', {action: {label: '되돌리기', run: () => {
     restoreWork(kind, id).then(restored, error => toast((error as Error).message, {tone: 'warn', hold: true}));
   }}});
 }

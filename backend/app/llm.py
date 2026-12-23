@@ -1,6 +1,8 @@
 """OpenAI 호환 모델 연결 설정과 연결 확인. 표준 라이브러리만 사용한다. 환경변수 설명은 .env.example."""
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from http.client import RemoteDisconnected
 import json
 import os
 import ssl
@@ -75,9 +77,9 @@ def _call(conn: ModelConnection, method: str, path: str, body: dict | None = Non
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = request.Request(url, data=data, headers=headers, method=method)
     timeout, context = _chat_timeout() if path == "/chat/completions" else _timeout(), _context()
+    started = time.monotonic_ns()
     if attempt is not None:
         attempt.update(request_bytes=len(data or b""), response_bytes=None, status=None, error=None)
-        started = time.monotonic_ns()
     try:
         with request.urlopen(req, timeout=timeout, context=context) as response:
             if attempt is not None:
@@ -98,6 +100,7 @@ def _call(conn: ModelConnection, method: str, path: str, body: dict | None = Non
                 attempt["error"] = "timeout"
             else:
                 attempt["error"] = "transport"
+        exc.sent = len(data or b""), (time.monotonic_ns() - started) / 1_000_000_000
         raise
     finally:
         if attempt is not None:
@@ -117,12 +120,18 @@ def _http_error(conn: ModelConnection, exc: error.HTTPError) -> str:
     return _scrub(conn, f"HTTP {exc.code} {detail}")
 
 
+_DROPPED = (RemoteDisconnected, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
+
+
 def chat_failure(conn: ModelConnection, exc: Exception) -> str:
     """채팅 생성 호출이 실패한 까닭 한 줄. API 키는 가린다."""
     if isinstance(exc, error.HTTPError):
         return _http_error(conn, exc)
     if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
         return f"{_chat_timeout():g}초 안에 답이 오지 않았습니다(MODEL_TIMEOUT으로 늘릴 수 있음)"
+    if isinstance(getattr(exc, "reason", exc), _DROPPED) and hasattr(exc, "sent"):
+        size, seconds = exc.sent
+        return f"게이트웨이가 {seconds:.0f}초 만에 답 없이 연결을 끊었습니다(보낸 크기 {size / 1024:.1f}KB)"
     if isinstance(exc, error.URLError):
         return _scrub(conn, f"연결 실패: {exc.reason}")
     if isinstance(exc, (ValueError, KeyError, IndexError, TypeError)):
@@ -152,6 +161,11 @@ REASONING = {
 _CHAT_OPTIONS = {**REASONING, "medium": ({"reasoning_effort": "medium"},), "high": ({"reasoning_effort": "high"},)}
 _accepted: dict[tuple[str, str, str], int] = {}
 _unstreamed: set[tuple[str, str, str]] = set()
+# 500·502와 빈 스트림은 옵션을 거절한 것인지 잠깐의 장애인지 한 번으로 알 수 없다. 이만큼 잇따르면 거절로 본다.
+_DOUBTS = 3
+_doubts: Counter = Counter()
+_reasoners: set[tuple[str, str, str]] = set()
+LONG_ANSWER = 8192
 
 
 class IncompleteReply(ValueError):
@@ -168,6 +182,16 @@ class OutputLimit(IncompleteReply):
 
 class ThinkingOnly(ValueError):
     """출력 한도를 추론에 다 쓰고 답을 내지 않았다."""
+
+    def __init__(self, max_tokens=0):
+        super().__init__()
+        self.max_tokens = max_tokens
+
+
+def _suspect(key, what, seen):
+    """잇따라 본 횟수가 차면 참. 보지 않은 요청이 하나라도 있으면 다시 센다."""
+    _doubts[key, what] = _doubts[key, what] + 1 if seen else 0
+    return _doubts[key, what] >= _DOUBTS
 
 
 def _notify(observe, attempt, payload):
@@ -232,8 +256,11 @@ def _read_stream(response, preview, attempt):
             delta = choice.get("delta") or {}
             if delta.get("tool_calls") or delta.get("function_call"):
                 raise IncompleteReply()
-            thinking |= bool(delta.get("reasoning_content") or delta.get("reasoning"))
             content = _content(delta)
+            if delta.get("reasoning_content") or delta.get("reasoning"):
+                thinking = True
+                if not text:
+                    preview("")
             if content:
                 text += content
                 if len(text) > 512_000:
@@ -248,10 +275,13 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
                 require_complete=False, observe: Callable[[dict], None] | None = None, before_send=None, preview=None) -> tuple[int, str, str]:
     key = (conn.base_url, conn.model_id, conn.reasoning)
     options = _CHAT_OPTIONS[conn.reasoning]
-    variant = _accepted.get(key, 0)
-    refused = False
-    if key in _unstreamed:
+    first = variant = rejected = _accepted.get(key, 0)
+    refused = empty = False
+    streaming = bool(preview) and key not in _unstreamed
+    if not streaming:
         preview = None
+    if require_complete and key in _reasoners:
+        max_tokens = max(max_tokens, LONG_ANSWER)
     while True:
         body = {"model": conn.model_id, "messages": messages, "max_tokens": max_tokens,
                 "temperature": temperature, **options[variant]}
@@ -279,18 +309,20 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
                 if attempt is not None:
                     attempt["retry"] = True
                 variant += 1
+                if exc.code in (400, 422):
+                    rejected = variant
                 continue
             if preview and exc.code in _OPTION_REJECTED:
                 if attempt is not None:
                     attempt["retry"] = True
                 refused = exc.code in (400, 422)
-                preview, variant = None, _accepted.get(key, 0)
+                preview, variant, rejected = None, first, first
                 continue
             raise
         except StreamRefused:
             if attempt is not None:
                 attempt.update(error="response", retry=True)
-            preview, refused = None, True
+            preview, empty = None, True
             continue
         except Exception:
             if attempt is not None and attempt.get("response_bytes") is not None:
@@ -298,8 +330,8 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
             raise
         finally:
             _notify(observe, attempt, payload)
-        _accepted[key] = variant
-        if refused:
+        _accepted[key] = variant if _suspect(key, "options", variant > rejected) else rejected
+        if refused or streaming and _suspect(key, "stream", empty):
             _unstreamed.add(key)
         thinking = content.lstrip().startswith("<think>")
         if "</think>" in content:
@@ -310,7 +342,10 @@ def _completion(conn: ModelConnection, messages: list[dict], max_tokens: int, *,
             raise IncompleteReply()
         if not content.strip() and (thinking or choice.get("finish_reason") == "length"
                                     or message.get("reasoning") or message.get("reasoning_content")):
-            raise ThinkingOnly()
+            _reasoners.add(key)
+            raise ThinkingOnly(max_tokens)
+        if not (thinking or message.get("reasoning") or message.get("reasoning_content")):
+            _reasoners.discard(key)
         if require_complete and choice.get("finish_reason") == "length":
             raise OutputLimit()
         if require_complete and choice.get("finish_reason") not in (None, "stop"):

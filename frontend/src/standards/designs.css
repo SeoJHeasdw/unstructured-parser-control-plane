@@ -151,18 +151,25 @@
 .term-table th small { display:block; margin-top:1px; color:var(--ink-4); font-size:var(--fs-xs); font-weight:400; }
 .term-table :is(th,td).term-col { min-width:172px; }
 .term-table .term-basis,.term-table td.term-domain { white-space:nowrap; }
-.term-table td.term-english { min-width:132px; }
-.term-table td.std-desc { min-width:240px; max-width:360px; }
-.term-table td.term-detail { min-width:138px; overflow-wrap:anywhere; }
-/* 추천을 받을 때 신청 용어와 함께 채워지는 세 열은 머리글로 묶는다. */
-.term-table:not(.mapping-grid) th.term-detail { background:var(--comparison-surface); color:var(--comparison-ink); }
-.term-table th.term-detail small { color:var(--comparison-ink); }
 .term-table td.term-compare-cell { min-width:200px; }
 /* 신청에 쓰는 값은 이 열 하나다: 표에서 이 열만 바탕을 준다. */
 .term-table:not(.mapping-grid) :is(th,td).term-final { min-width:156px; border-inline:1px solid var(--accent-line); background:var(--accent-soft); }
 .term-table:not(.mapping-grid) th.term-final,.term-table th.term-final small { color:var(--accent); }
 .term-table:not(.mapping-grid) th.term-final { font-weight:600; }
 .term-table td.term-final b { color:var(--ink-1); font-weight:600; overflow-wrap:anywhere; }
+.term-final-name { display:flex; align-items:flex-start; justify-content:space-between; gap:6px; }
+.term-final-name .plain-icon { flex:none; margin:-5px -6px -5px 0; color:var(--ink-3); }
+.term-word { text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:4px; text-decoration-color:var(--accent-line); }
+.term-word.is-nonstandard { color:var(--warn); text-decoration-style:dashed; text-decoration-color:currentColor; }
+.term-choice.is-on .term-word { color:inherit; text-decoration-color:currentColor; }
+.term-table th small .term-word { font-weight:500; }
+.term-requests { display:flex; flex-wrap:wrap; flex-basis:100%; gap:5px; }
+.term-final .term-requests { margin-top:7px; }
+.term-table .term-request { display:inline-flex; align-items:center; gap:4px; min-height:24px; margin:0; padding:1px 8px; border:1px dashed var(--warn); border-radius:var(--r-full);
+  background:var(--warn-soft); color:var(--warn); font-size:var(--fs-xs); font-weight:500; line-height:1.35; text-align:left; }
+.term-table .term-request small { margin:0; color:inherit; font-size:inherit; font-weight:400; }
+button.term-request:hover:enabled { border-style:solid; }
+.term-table .term-request.is-waiting { border:1px solid var(--rule-strong); background:var(--surface-2); color:var(--ink-3); }
 .term-table td small.term-provenance { display:table; margin-top:5px; color:var(--ink-3); font-size:var(--fs-xs); }
 
 .term-register .term-table td:first-child { min-width:196px; max-width:260px; }
@@ -232,7 +239,16 @@
 .term-review td:last-child { min-width:200px; white-space:pre-wrap; }
 .term-review .is-excluded { background:var(--surface-2); color:var(--ink-4); text-decoration:line-through; }
 .term-review .is-excluded td:has(input) { text-decoration:none; }
-.term-review-fields { margin-top:16px; }
+.term-review.is-editable { max-height:52dvh; }
+.term-review.is-editable td { vertical-align:top; }
+.term-review :is(td input:not([type=checkbox]),td textarea,td select) { width:100%; min-height:32px; padding:5px 8px; border:1px solid var(--rule-strong); border-radius:var(--r-1); background:var(--surface); color:var(--ink-1); font-size:var(--fs-sm); line-height:1.45; }
+.term-review td textarea { min-width:260px; resize:vertical; }
+.term-review td input.is-code { font-family:var(--font-mono); }
+.term-review td b + :is(input,i) { margin-top:6px; }
+.term-review .term-problem { display:block; margin-top:5px; color:var(--warn); }
+.term-filling { display:inline-flex; align-items:center; gap:6px; margin-left:12px; color:var(--accent); font-size:var(--fs-sm); }
+.term-writing-cell { display:block; width:100%; min-width:72px; height:20px; margin-top:6px; border-radius:var(--r-1); background:linear-gradient(90deg,var(--surface-3) 30%,var(--rule) 50%,var(--surface-3) 70%) 100% 0/250% 100%; animation:agent-shimmer 1.5s linear infinite; }
+.gov-form.term-review-fields { margin-top:16px; }
 
 /* ---------- 업무 자료 고르기 ---------- */
 .term-context { display:grid; gap:16px; }

@@ -17,10 +17,13 @@ export type LiveRequest = {
   draft?:(value:Draft)=>void;
 };
 
-export const RETRYING='답이 길어 한 번 더 받는 중';
+/** 다시 받기 시작한 단계. 앞서 받은 후보 이름을 버린다. */
+export const RETRYING=['답이 잘려 한 번 더 받는 중','추론만 하고 답이 없어 한 번 더 받는 중'];
+/** 담당자가 중지했다. 화면을 닫은 것과 달리 서버의 요청도 멈춘다. */
+export const STOPPED='stopped';
 const stages:Record<string,string> = {
   load:'작업표를 읽는 중', plan:'요청을 살펴보는 중', search:'업무 자료에서 찾는 중', dictionary:'사전과 맞추는 중',
-  combined:'후보를 쓰는 중', retry_output:RETRYING, question:'답을 쓰는 중', verify:'인용을 원문과 대조하는 중',
+  combined:'후보를 쓰는 중', retry_output:RETRYING[0], retry_thinking:RETRYING[1], thinking:'모델이 추론하는 중', question:'답을 쓰는 중', verify:'인용을 원문과 대조하는 중',
   standard:'인용할 후보를 쓰는 중', nonstandard:'업무 표현을 쓰는 중', review:'후보를 검토하는 중',
 };
 
@@ -46,8 +49,25 @@ async function* frames(body:ReadableStream<Uint8Array>) {
   } finally {await reader.cancel().catch(()=>{});}
 }
 
+export const pause=(ms:number,signal:AbortSignal)=>new Promise<void>(resolve=>{
+  if(signal.aborted)return resolve();
+  const timer=setTimeout(done,ms);
+  function done(){clearTimeout(timer);signal.removeEventListener('abort',done);resolve();}
+  signal.addEventListener('abort',done);
+});
+
 export async function registrationRequest<T>(root:string,path:string,body:object,live:LiveRequest):Promise<T> {
   const key=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+  const {signal}=live;
+  const cancel=()=>{
+    if(signal.reason===STOPPED)void fetch(standardsUrl(root+'/streams/'+key),{method:'DELETE',keepalive:true}).catch(()=>{});
+  };
+  signal.addEventListener('abort',cancel);
+  try {return await receive<T>(root,path,body,live,key);}
+  finally {signal.removeEventListener('abort',cancel);}
+}
+
+async function receive<T>(root:string,path:string,body:object,live:LiveRequest,key:string):Promise<T> {
   const {signal,stage}=live;
   let cursor=0, retries=0, started=false, current='응답을 기다리는 중';
   while(!signal.aborted) {
@@ -81,7 +101,7 @@ export async function registrationRequest<T>(root:string,path:string,body:object
     }
     if(++retries>60)throw new Error('연결을 복구하지 못했습니다. 작업표에서 저장된 행을 확인하세요.');
     stage('연결을 복구하는 중');
-    await new Promise(resolve=>setTimeout(resolve,Math.min(5000,500*2**(retries-1))));
+    await pause(Math.min(5000,500*2**(retries-1)),signal);
   }
   throw new Error('화면을 닫았습니다.');
 }

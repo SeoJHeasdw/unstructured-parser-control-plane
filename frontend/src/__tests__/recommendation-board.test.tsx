@@ -68,6 +68,31 @@ it('직접값 교체는 차이 확인 뒤 같은 후보와 원천 판으로 적�
   expect(done).toHaveBeenCalledWith(expect.objectContaining({applied_version:4}));
 });
 
+it('후보 창은 단어 조합을 비표준 용어 추천에 두고, 비표준 단어를 누르면 지금 사전 판으로 단어 신청 창을 연다',async()=>{
+  const user=userEvent.setup(), bodies:Record<string,unknown>[]=[];
+  const word=(name:string)=>({text:name,kind:'word',name});
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/rows/185'))return json({input:{...applied[0],version:3},steps:[],state:'completed',candidate_revision:'v',proposal:{standard:[],errors:{},
+      dictionary:[{...names,origin:'dictionary',basis:'단어 조합',pieces:[word('설비'),word('번호')]}],
+      nonstandard:[{...names,name:'배송지 번호',origin:'nonstandard',pieces:[{text:'배송지',kind:'unknown',name:''},word('번호')]}]}});
+    if(url.endsWith('/dictionary'))return json({words:{fingerprint:'w7'}});
+    if(url.endsWith('/words/check'))return json({conflict:'',notice:''});
+    if(url.endsWith('/proposals')){bodies.push(JSON.parse(String(init?.body)));return json({batch:4,count:1});}
+    return json({sources:[],folders:[]});
+  }));
+  render(<RowReview id={9} line={185} close={vi.fn()} applied={vi.fn()} again={vi.fn()} read={vi.fn()}/>);
+  const composed=await screen.findByRole('button',{name:'설비 번호'});
+  expect(composed.closest('.bulk-comparison > div')!.textContent).toContain('비표준 용어 추천');
+  await user.click(screen.getByRole('button',{name:'배송지 번호'}));
+  expect(screen.getByText(/적용해도 바로 신청할 수 없습니다/)).toBeTruthy();
+  await user.click(screen.getByRole('button',{name:'배송지 단어 신청'}));
+  const dialog=within(await screen.findByRole('dialog',{name:'단어 신청'}));
+  await user.type(dialog.getByLabelText(/요청자/),'모델링');
+  await user.click(dialog.getByRole('button',{name:'추가 요청'}));
+  expect(await screen.findByText('배송지 승인 대기')).toBeTruthy();
+  expect(bodies[0]).toMatchObject({mode:'add',base:'w7',label:'EQUIPMENT.EQ_185'});
+});
+
 it('테이블 간 병합과 기존 승인 용어에 반영을 각각 확인하고 페이지를 넘는 신청을 한 번에 보낸다',async()=>{
   const user=userEvent.setup(), done=vi.fn(), bodies:Record<string,unknown>[]=[];
   vi.stubGlobal('fetch',vi.fn(async(_url:string,init:RequestInit)=>{

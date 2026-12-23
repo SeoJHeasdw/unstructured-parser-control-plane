@@ -10,6 +10,13 @@ from tests.test_recommendation_runner import command, create, until
 from tests.test_recommendations import ROOT, draft
 from tests.test_registration_metrics import harness
 
+WORDS = "단어\t약어\t분류어 여부\n설비\tEQ\tN\n장비\tEQM\tN\n번호\tNO\tY"
+
+
+@pytest.fixture
+def words(harness, publish_standard):
+    publish_standard(harness[0], "words", WORDS)
+
 
 def run(client, lines=(86, 87)):
     url = create(client, lines=lines)
@@ -22,7 +29,7 @@ def choice(client, url, line, **extra):
     detail = client.get(f"{url}/rows/{line}").json()
     applied = detail.get("choice") or {}
     return {"version": applied.get("applied_version", 1), "candidate_revision": detail["candidate_revision"],
-            "origin": "standard", "number": 1, "request_key": f"choice-{line}",
+            "origin": "nonstandard", "number": 1, "request_key": f"choice-{line}",
             "values": {"abbr": "EQ_NO"}, **extra}
 
 
@@ -72,7 +79,7 @@ def test_two_pages_one_term_and_approval_boundary(harness, publish_standard):
     assert len(gateway.sent) == 732
 
 
-def test_conflicting_tables_cannot_silently_merge(harness):
+def test_conflicting_tables_cannot_silently_merge(harness, words):
     client, _, _ = harness
     _, url, body, _ = prepare(client)
     path = ROOT+"/recommendations/"+str(client.post(url, json=draft(client, url, body)).json()["id"])
@@ -101,14 +108,14 @@ def test_choose_is_fenced_idempotent_and_cannot_forge_citation(harness):
     path = url+"/rows/86/choose"
     body = choice(client, url, 86)
     for change, expected in [({"candidate_revision": "0"*64}, 409), ({"version": 2}, 409),
-                             ({"number": 2}, 422), ({"values": {}}, 422), ({"target": {}}, 422)]:
+                             ({"number": 3}, 422), ({"values": {}}, 422), ({"target": {}}, 422)]:
         assert client.post(path, json={**body, **change}).status_code == expected
     with ThreadPoolExecutor(2) as pool:
         results = list(pool.map(lambda n: client.post(path, json={**body, "request_key": str(n)}), range(2)))
     assert sorted(r.status_code for r in results) == [200, 409]
     index = next(i for i, r in enumerate(results) if r.status_code == 200)
     assert client.post(path, json={**body, "request_key": str(index)}).json() == results[index].json()
-    result = apply(client, url, 86, origin="nonstandard", request_key="second")
+    result = apply(client, url, 86, number=2, request_key="second")
     assert result["target"] is None and not result["citation"]
     edited = apply(client, url, 87, values={"name": "새 항목", "abbr": "NEW", "definition": "직접 설명"})
     assert edited["basis"] == "직접 수정" and not edited["target"]
@@ -181,7 +188,7 @@ def test_semantic_review_is_explicit_budgeted_and_does_not_apply(harness, monkey
         assert not db.execute("SELECT 1 FROM changes").fetchone()
 
 
-def test_rollback_and_distinct_request_key_race(harness, monkeypatch):
+def test_rollback_and_distinct_request_key_race(harness, words, monkeypatch):
     client, _, _ = harness
     url = run(client)
     for line in (86, 87):
@@ -203,8 +210,8 @@ def test_rollback_and_distinct_request_key_race(harness, monkeypatch):
         patch.setattr(workflow, "enqueue", fail)
         assert client.post(submit, json=body).status_code == 409
     with client.app.state.standards.session() as db:
-        assert not db.execute("SELECT 1 FROM batches").fetchone()
-        assert not db.execute("SELECT 1 FROM changes").fetchone()
+        assert not db.execute("SELECT 1 FROM batches WHERE kind='terms'").fetchone()
+        assert not db.execute("SELECT 1 FROM changes WHERE status='pending'").fetchone()
         assert not db.execute("SELECT 1 FROM recommend_choices WHERE batch IS NOT NULL").fetchone()
     with ThreadPoolExecutor(2) as pool:
         responses = list(pool.map(lambda key: client.post(submit, json={**body, "request_key": key}), ("a", "b")))
@@ -213,11 +220,12 @@ def test_rollback_and_distinct_request_key_race(harness, monkeypatch):
 
 
 def test_existing_term_requires_explicit_link_and_pending_is_not_duplicated(harness, publish_standard):
+    """승인된 용어를 고르면 표준 용어 추천이고, 영문명·약어는 사전 값을 쓴다."""
     client, _, _ = harness
     publish_standard(client, "terms", "용어\t영문 약어\t원천 매핑 현황\n설비 번호\tEQ_NO\tA.OLD_LOG.ITEM")
     url = run(client)
     for line in (86, 87):
-        apply(client, url, line)
+        assert apply(client, url, line, origin="standard")["basis"] == "AI 표준 용어 추천"
     receipt = client.post(url+"/submit", json=submission(86))
     assert receipt.status_code == 409
     expected = receipt.json()["detail"]["existing_terms"]
@@ -245,7 +253,7 @@ def test_collision_indexes_and_missing(harness):
     assert list(conflicts(1, [row, changed]))[0]["reasons"] == ["domain"]
 
 
-def test_bulk_submission_has_no_page_limit(harness):
+def test_bulk_submission_has_no_page_limit(harness, words):
     client, _, _ = harness
     store = client.app.state.standards
     from tests.test_recommendations import seed
@@ -259,7 +267,7 @@ def test_bulk_submission_has_no_page_limit(harness):
     command(client, path)
     until(client, path, timeout=60)
     for line in lines:
-        apply(client, path, line, origin="nonstandard", values={"abbr": "EQ_NO", "definition": "장비 번호"})
+        apply(client, path, line, values={"abbr": "EQM_NO", "definition": "장비 번호"})
     response = client.post(path+"/submit", json=submission(*lines))
     assert response.status_code == 200 and response.json()["count"] == 1 and response.json()["rows"] == 101
     job = client.get(path).json()
@@ -269,7 +277,7 @@ def test_bulk_submission_has_no_page_limit(harness):
     assert any("검증된 인용 없음" in w for w in pending["warnings"])
 
 
-def test_same_path_different_schemas_cannot_be_submitted(harness):
+def test_same_path_different_schemas_cannot_be_submitted(harness, words):
     client, _, _ = harness
     store, url, body, _ = prepare(client)
     with store.session(write=True) as db:
@@ -284,24 +292,25 @@ def test_same_path_different_schemas_cannot_be_submitted(harness):
     assert client.post(path+"/submit", json=submission(86, 87, merge_groups=[[86, 87]])).status_code == 409
 
 
-def test_unconfirmed_ai_estimates_and_different_meaning(harness, monkeypatch):
+def test_unconfirmed_ai_estimates_and_different_meaning(harness, publish_standard, monkeypatch):
     from app import llm
     from tests.test_recommendation_context import reply
 
     client, gateway, _ = harness
+    publish_standard(client, "words", "단어\t약어\t분류어 여부\n설비\tEQ\tN\n번호\tNO\tY\n코드\tCD\tY")
+    publish_standard(client, "domains", "도메인 그룹\t표준 도메인\n코드\tV8\n코드\tV10")
 
     def send(req, **kwargs):
         payload = json.loads(json.loads(req.data)["messages"][1]["content"])
         if "컬럼" in payload and "사전" not in payload:
-            return reply({"terms": [{"name": "설비 코드", "definition": "장치 분류", "abbr": "EQ_CD", "english": "Equipment Code"}]})
+            return reply({"terms": [{"name": "설비 코드", "definition": "장치 분류", "domain": "코드 V8"}]})
         return gateway(req, **kwargs)
 
     monkeypatch.setattr(llm.request, "urlopen", send)
     url = run(client)
-    first = choice(client, url, 86, origin="nonstandard", values={})
-    assert client.post(url+"/rows/86/choose", json=first).status_code == 422
-    saved = apply(client, url, 86, origin="nonstandard", values={}, accept_estimates=True)
-    assert saved["abbr"] == "EQ_CD" and saved["origins"]["abbr"] == "ai"
-    assert client.get(url+"/rows/86").json()["selected"]["english"] == "Equipment Code"
+    apply(client, url, 86, number=2, values={}, request_key="without")
+    assert client.get(url+"/rows/86").json()["selected"]["domain"] == ""
+    saved = apply(client, url, 86, number=2, values={}, accept_estimates=True)
+    assert saved["abbr"] == "EQ_CD" and saved["domain"] == "코드 V8" and saved["origins"]["domain"] == "ai"
     apply(client, url, 87, values={"abbr": "EQ_CD"})
     assert any(g["kind"] == "abbr" for g in client.get(url+"/conflicts").json()["items"])

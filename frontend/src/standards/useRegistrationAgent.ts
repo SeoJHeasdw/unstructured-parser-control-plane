@@ -5,8 +5,11 @@ import { locked } from './designs';
 import type { SourceTarget } from './governance';
 import { planWork, suggestRow } from './register';
 import type { Candidate, Proposal, WorkRow, WorkView } from './register';
-import { RETRYING } from './stream';
+import { pause, RETRYING, STOPPED } from './stream';
 import type { Draft, Found } from './stream';
+
+/** 이만큼 잇따라 연결에 실패하면 나머지 행을 보내지 않고 멈춘다. */
+const GIVE_UP = 3;
 
 export type Basis = 'cited' | 'term' | 'words' | 'ai';
 export type RowRun = {
@@ -35,10 +38,12 @@ export function opening(targets:WorkRow[], view:Pick<WorkView,'documents'|'promp
 }
 
 const best = (result:Proposal):Candidate|undefined => result.standard[0] ?? result.dictionary?.[0] ?? result.nonstandard[0];
-const basisOf = (item:Candidate):Basis => item.origin==='standard' ? 'cited' : item.origin==='nonstandard' ? 'ai' : item.basis==='단어 조합' ? 'words' : 'term';
+const basisOf = (item:Candidate):Basis => item.target ? 'cited' : item.origin==='standard' || item.basis==='용어 사전' ? 'term' : item.origin==='dictionary' ? 'words' : 'ai';
+/** 승인된 용어 사전에 이미 있는 이름인가. 단어를 조합하거나 새로 지은 이름은 아니다. */
+export const existing = (item:Candidate) => item.origin==='standard' || item.basis==='용어 사전';
 
 const ONE:Record<Basis,string> = {
-  cited:'업무 자료의 문장을 인용했습니다.', term:'승인된 용어와 일치합니다.', words:'등록된 단어를 조합한 이름입니다.',
+  cited:'업무 자료의 문장을 인용했습니다.', term:'승인된 용어 사전에 있는 이름입니다.', words:'표준 단어를 조합한 이름입니다.',
   ai:'인용할 자료가 없어 추정한 표현입니다. 뜻을 확인해 주세요.',
 };
 
@@ -48,7 +53,7 @@ export function wrapUp(rows:RowRun[], stopped:boolean) {
   const picked=rows.filter(r=>r.pick), missed=rows.filter(r=>r.state==='empty'), failed=rows.filter(r=>r.state==='failed'), left=rows.filter(r=>r.state==='waiting');
   const cited=of('cited'), dictionary=of('term','words'), guessed=of('ai');
   const text:string[]=[];
-  if(stopped)text.push('멈췄습니다. '+(rows.length-left.length)+'행을 마쳤고 '+left.length+'행이 남았습니다.');
+  if(stopped)text.push('멈췄습니다. '+(rows.length-left.length-failed.length)+'행을 마쳤고 '+left.length+'행이 남았습니다.');
   if(rows.length===1 && picked[0]?.pick)text.push('첫 후보는 ‘'+picked[0].pick.name+'’입니다. '+ONE[picked[0].pick.from]);
   else if(picked.length) {
     if(!stopped)text.push(picked.length===rows.length ? rows.length+'행 모두 후보를 냈습니다.' : rows.length+'행 중 '+picked.length+'행에 후보를 냈습니다.');
@@ -62,7 +67,8 @@ export function wrapUp(rows:RowRun[], stopped:boolean) {
   if(rows.length>1 && overlap.length)text.push('승인된 용어와 겹치는 행이 '+overlap.length+'개 있어 비교해 보는 편이 좋습니다.');
   const lines=(items:RowRun[])=>items.map(r=>r.line);
   const offers:Offer[]=[];
-  if(left.length)offers.push({label:'남은 '+left.length+'행 이어서 추천',lines:lines(left),run:true});
+  const rest=[...left,...failed];
+  if(left.length)offers.push({label:'남은 '+rest.length+'행 이어서 추천',lines:lines(rest),run:true});
   if(failed.length && !left.length)offers.push({label:'실패한 '+failed.length+'행 다시 추천',lines:lines(failed),run:true});
   if(rows.length>1)for(const [label,items] of [['문서 인용',cited],['추정',guessed],['단서 부족',missed]] as const)
     if(items.length && items.length<rows.length)offers.push({label:label+' '+items.length+'행 보기',lines:lines(items)});
@@ -71,18 +77,17 @@ export function wrapUp(rows:RowRun[], stopped:boolean) {
 
 export function useRegistrationAgent(view:WorkView|undefined, active:boolean, update:(line:number, proposal:Proposal)=>void) {
   const [turns,setTurns] = useState<Turn[]>([]);
-  const [stopping,setStopping] = useState(false);
   const [visible,setVisible] = useState<number[]>();
   const [choice,setChoice]=useState<ModelChoice>({});
   const task = useRef<{stop:boolean;controller:AbortController} | null>(null);
   const latest=useRef(view), serial=useRef(0);
   latest.current=view;
   useEffect(()=>{
-    setTurns([]); setVisible(undefined); setStopping(false); setChoice({});
+    setTurns([]); setVisible(undefined); setChoice({});
     return ()=>{task.current?.controller.abort();task.current=null;};
   },[view?.id,active]);
   function stop() {
-    if(task.current) {task.current.stop=true;setStopping(true);}
+    if(task.current) {task.current.stop=true;task.current.controller.abort(STOPPED);}
   }
   async function run(rows:WorkRow[], request?:string) {
     if(!view || !rows.length || task.current) return;
@@ -100,8 +105,7 @@ export function useRegistrationAgent(view:WorkView|undefined, active:boolean, up
     const patchRow=(line:number,change:(row:RowRun)=>Partial<RowRun>)=>patch(t=>({rows:t.rows.map(r=>r.line===line?{...r,...change(r)}:r)}));
     const end=(change:Partial<Turn>)=>patch({state:'done',ended:Date.now(),step:'',...change});
     setTurns(prev=>[...prev,turn]);
-    setStopping(false);
-    const options={choice,signal:current.controller.signal};
+    const signal=current.controller.signal, options={choice,signal};
     try {
       const plan=await planWork(view.id,user,history,rows.map(r=>r.line),!request,{...options,
         stage:step=>patch({step}),say:say=>patch({say}),found:sources=>patch({sources}),
@@ -123,35 +127,54 @@ export function useRegistrationAgent(view:WorkView|undefined, active:boolean, up
       patch(t=>({say:t.say || opening(targets,view),queries,instruction:plan.instruction,step:'',rows:[...log.values()]}));
       const settle=(line:number,change:Partial<RowRun>)=>{log.set(line,{...log.get(line)!,...change});patchRow(line,()=>change);};
       const instruction=[...new Set([request,plan.instruction].filter(Boolean))].join('\n');
-      let next=0;
+      const queue=[...targets], again=new Set<number>();
+      let limit=2, running=0, missed=0;
       async function worker() {
-        while(live() && !current.stop && next<targets.length) {
-          const row=targets[next++];
+        running++;
+        while(live() && !current.stop && queue.length && running<=limit) {
+          const row=queue.shift()!;
           settle(row.line,{state:'active',step:'요청을 보내는 중'});
           try {
             const result=await suggestRow(view!.id,row,plan.queries[row.line] ?? [],instruction,{...options,
-              stage:step=>patchRow(row.line,()=>step===RETRYING?{step,drafts:[]}:{step}),
+              stage:step=>patchRow(row.line,()=>RETRYING.includes(step)?{step,drafts:[]}:{step}),
               found:value=>patchRow(row.line,()=>({[value.kind]:value})),
               draft:value=>patchRow(row.line,r=>({drafts:[...r.drafts,value]}))},view!.context);
             if(!live()) return;
+            missed=0;
             update(row.line,result);
             const item=best(result);
-            settle(row.line,item ? {state:'done',pick:{name:item.name,from:basisOf(item),overlap:!!item.compare?.length},
-              note:result.errors.review} : {state:'empty',note:result.errors.nonstandard || '일치하는 사전 항목이나 추천 단서가 부족합니다.'});
+            settle(row.line,item ? {state:'done',pick:{name:item.name,from:basisOf(item),overlap:!existing(item) && !!item.compare?.length},
+              note:result.errors.review} : {state:'empty',note:result.errors.nonstandard || '맞는 표준 용어나 추천 단서가 부족합니다.'});
           } catch(e) {
+            if(signal.aborted) {settle(row.line,{state:'waiting',step:'',drafts:[]});break;}
+            const status=e instanceof RequestError ? e.status : 0;
+            // 502는 게이트웨이와의 연결 실패다. 한 번에 하나씩 보내고 이 행은 맨 뒤에서 한 번 더 한다.
+            if(status===502) {
+              limit=1;
+              if(++missed>=GIVE_UP)current.stop=true;
+              else if(!again.has(row.line)) {
+                again.add(row.line);queue.push(row);
+                settle(row.line,{state:'waiting',step:'',drafts:[]});
+                await pause(1000*missed,signal);
+                continue;
+              }
+            } else if(status!==422) current.stop=true;
             settle(row.line,{state:'failed',note:(e as Error).message});
-            if(!(e instanceof RequestError) || e.status!==422) current.stop=true;
           }
         }
+        running--;
       }
       await Promise.all([worker(),worker()]);
       const rest=[...log.values()];
       const stopped=current.stop && rest.some(r=>r.state==='waiting');
       end({state:stopped?'stopped':'done',...wrapUp(rest,stopped)});
-    } catch(e) {end({state:'failed',answer:'',error:(e as Error).message});}
-    finally {if(live()){task.current=null;setStopping(false);}}
+    } catch(e) {
+      if(signal.aborted)end({state:'stopped',answer:'',closing:'멈췄습니다.'});
+      else end({state:'failed',answer:'',error:(e as Error).message});
+    }
+    finally {if(live())task.current=null;}
   }
   const last=turns.at(-1);
   const progress=last?.state==='running' ? last : undefined;
-  return {choice,setChoice,turns,progress,stopping,visible,show:setVisible,reset:()=>setVisible(undefined),stop,run};
+  return {choice,setChoice,turns,progress,visible,show:setVisible,reset:()=>setVisible(undefined),stop,run};
 }

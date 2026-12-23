@@ -147,6 +147,8 @@ def test_an_xlsx_that_is_not_a_zip_says_it_may_be_locked_and_shows_its_first_byt
         read_file("표준사전.xlsx", b"")
     response = upload(client, "표준사전.xlsx", b"DRMHEAD\x00" * 4)
     assert response.status_code == 422 and "문서 보안(DRM)" in response.json()["detail"]
+    detail = upload(client, "표준사전.xlsx", b"<## SYNTHETIC DRM" + bytes(64)).json()["detail"]
+    assert "파일은 서버까지 왔지만" in detail and "잠겨" in detail and "8바이트" not in detail
 
 
 def test_the_import_folder_lists_table_files_only_and_never_reads_outside_it(tmp_path):

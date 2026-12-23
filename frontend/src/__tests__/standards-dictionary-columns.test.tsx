@@ -12,7 +12,7 @@ const summary = (kind: Kind, count: number, deleted = 0): DictionarySummary => (
   kind, label: '', saved_at: null, count, deleted, fingerprint: kind + '-fp', headers: [], columns: {}, issue_counts: {}, issue_labels: {}, issues: [],
 });
 const words = [
-  { line: 1, name: '접수', abbr: 'RCPT', english: 'Receipt', classifier: 'N', synonyms: ['수령'], similar: ['등록'], note: '', systems: 'ERP, MES', usage: 2 },
+  { line: 1, name: '접수', id: 'W0001', abbr: 'RCPT', english: 'Receipt', classifier: 'N', synonyms: ['수령'], similar: ['등록'], similar_pending: ['인수'], note: '', systems: 'ERP, MES', usage: 5, usage_terms: ['접수 번호', '접수 일자', '접수 코드'] },
   { line: 2, name: '등록', abbr: 'REG', english: 'Registration', classifier: 'N', similar: ['접수'], systems: 'MES', usage: 1 },
 ];
 const gone = [{ line: 3, name: '수량', abbr: 'QTY', deleted: 'Y' }];
@@ -21,7 +21,7 @@ function server(calls: [string, RequestInit | undefined][], state = { synced: '2
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push([url, init]);
     if (url.includes('/dictionary/sync')) {
-      if (init?.method === 'POST') state = { ...state, stale: false };
+      if (init?.method === 'POST') { state = { ...state, stale: false }; return json({ ...state, master: { linked: 2, unlinked: 1, filled: 0, changed: 3 } }); }
       return json(state);
     }
     if (url.includes('/proposals')) return json({ batch: 7, count: 1, counts: { delete: 1 } });
@@ -45,19 +45,21 @@ it('단어 사전은 고정한 열을 보이고 계산 열은 편집하지 않�
   const table = within((await screen.findByText('Receipt')).closest('table')!);
   expect(table.getAllByRole('columnheader').map(th => th.textContent?.replace(/필터.*$/, '').trim())).toEqual(
     ['ID', '단어명', '분류어 여부', '단어 정의', '영문', '영문 약어', '동의어', '유의어', '금칙어', '비고', '관련 시스템', '용어 연결 현황', '탐색 · 변경 요청']);
-  for (const value of ['2개', 'ERP, MES']) {
+  for (const value of ['접수 번호, 접수 일자, 접수 코드', 'ERP, MES', 'W0001']) {
     const cell = table.getByText(value).closest('td')!;
     expect(cell.classList.contains('dict-derived')).toBe(true);
-    expect(cell.dataset.tip).toContain('동기화');
-    await user.dblClick(cell);
+    expect(cell.dataset.tip).toContain(value === 'W0001' ? '순서대로 다시 매깁니다' : '동기화');
+    if (!cell.querySelector('button')) await user.dblClick(cell);
     expect(within(cell).queryByRole('textbox')).toBeNull();
   }
   expect(table.getAllByRole('img', { name: /읽기 전용.*동기화/ })).toHaveLength(2);
+  expect(table.getByRole('button', { name: '접수 W0001로 만든 용어 5개 보기' }).textContent).toContain('외 2개');
+  expect(table.getByText('승인 대기 · 인수').closest('td')!.textContent).toContain('등록');
   expect(table.getByText('ERP, MES').closest('td')!.classList.contains('dict-writable')).toBe(false);
   expect(table.getByText('Receipt').closest('td')!.classList.contains('dict-writable')).toBe(true);
   expect(screen.getByText(/사전 변경 후 미반영/)).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'AI 유의어 후보' })).toHaveProperty('disabled', true);
-  expect(screen.getByRole('button', { name: 'AI 유의어 후보' }).dataset.tip).toContain('생성 모델 미설정');
+  expect(screen.getByRole('button', { name: 'AI 유의어 추천' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: 'AI 유의어 추천' }).dataset.tip).toContain('생성 모델 미설정');
   expect(screen.queryByRole('link', { name: '모델 연결' })).toBeNull();
   expect(screen.getByRole('button', { name: '동기화' }).closest('.dict-sync')!.className).toContain('is-stale');
   expect(document.querySelectorAll('.button-primary')).toHaveLength(1);
@@ -66,6 +68,7 @@ it('단어 사전은 고정한 열을 보이고 계산 열은 편집하지 않�
   await waitFor(() => expect(calls.some(([url, init]) => url.includes('/dictionary/sync') && init?.method === 'POST')).toBe(true));
   await waitFor(() => expect(screen.queryByText(/사전 변경 후 미반영/)).toBeNull());
   expect(screen.getByRole('button', { name: '동기화' }).closest('.dict-sync')!.className).not.toContain('is-stale');
+  expect(await screen.findByText(/원천 마스터 3행 갱신\(새로 연결 2행, 연결 해제 1행\)/)).toBeTruthy();
 });
 
 it('삭제한 항목은 따로 골라 보고 관리자 키로 복원한다', async () => {
@@ -93,7 +96,7 @@ it('삭제한 항목은 따로 골라 보고 관리자 키로 복원한다', asy
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
-it('AI 유의어 후보는 고른 쌍만 양쪽 단어의 유의어로 더해 수정 신청한다', async () => {
+it('AI 유의어 추천은 찾은 관계를 모두 양쪽 단어의 승인 대기로 올리고 이유를 함께 보낸다', async () => {
   const user = userEvent.setup();
   const { default: SimilarWords } = await import('../standards/SimilarWords');
   const bodies: Record<string, unknown>[] = [];
@@ -107,15 +110,16 @@ it('AI 유의어 후보는 고른 쌍만 양쪽 단어의 유의어로 더해 �
   const done = vi.fn();
   const entries = [1, 2, 3].map(line => ({ line, name: 'W' + line, abbr: 'W' + line }));
   render(<SimilarWords words={entries} base="w1" close={() => {}} done={done}/>);
-  await user.click(screen.getByRole('button', { name: '단어 3개 후보 찾기' }));
-  await user.click(await screen.findByRole('checkbox', { name: '접수와 등록 유의어로 확정' }));
-  expect(screen.getByText(/묻지 않은 단어 1개: 번호/)).toBeTruthy();
   await user.clear(screen.getByLabelText('요청자'));
   await user.type(screen.getByLabelText('요청자'), '표준팀');
-  await user.click(screen.getByRole('button', { name: '선택 1쌍 유의어 수정 신청' }));
+  await user.click(screen.getByRole('button', { name: '단어 3개에서 추천받기' }));
   await waitFor(() => expect(done).toHaveBeenCalled());
-  expect(bodies.at(-1)).toMatchObject({ mode: 'cells', base: 'w1', saved_by: '표준팀',
-    edits: [{ line: 1, values: { similar: '등록' } }, { line: 2, values: { similar: '기록, 접수' } }] });
+  expect(screen.getByText(/묻지 않은 단어 1개: 번호/)).toBeTruthy();
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).toMatchObject({ mode: 'cells', base: 'w1', saved_by: '표준팀', label: 'AI 유의어 추천',
+    edits: [{ line: 1, values: { similar: '등록' } }, { line: 2, values: { similar: '기록, 접수' } },
+      { line: 3, values: { similar: '출고' } }, { line: 4, values: { similar: '상차' } }],
+    reasons: { 1: 'AI 유의어 추천 · 접수 ↔ 등록 · 서류를 받아 올림', 2: 'AI 유의어 추천 · 접수 ↔ 등록 · 서류를 받아 올림' } });
 });
 
 it('용어 확인 표시는 행에 이미 보이는 원천 미연결을 빼고, 목록 전체에 같은 확인은 한 번만 적는다', () => {
@@ -135,9 +139,9 @@ it('단어 행의 삭제 요청은 이름과 줄, 판을 보내고 승인 전에
   render(<StandardsDictionary active onNavigate={() => {}}/>);
   await user.click(await screen.findByRole('button', { name: '단어' }));
   const row = (await screen.findByText('Receipt')).closest('tr')!;
-  const remove = within(row).getByRole('button', { name: '접수 삭제 요청' });
-  const edit = within(row).getByRole('button', { name: '접수 수정' });
-  const usage = within(row).getByRole('button', { name: '접수 사용 용어' });
+  const remove = within(row).getByRole('button', { name: '접수 W0001 삭제 요청' });
+  const edit = within(row).getByRole('button', { name: '접수 W0001 수정' });
+  const usage = within(row).getByRole('button', { name: '접수 W0001 사용 용어' });
   expect(usage.dataset.tip).toBe('사용 용어');
   for (const button of [usage, edit, remove]) {
     expect(button.textContent).toBe('');

@@ -52,15 +52,13 @@ class ChangedDocuments(HTTPException):
 
 def check_inputs(store, item, model, group=None, line=None, *, lines=None):
     frozen = json.loads(item["input_versions"])
-    legacy = "agent" not in frozen
     scope = json.loads(item["scope"])
-    expected_agent = drafts.prompts.COMBINED_VERSION if scope.get("compact") else (
-        2 if frozen.get("agent") == 2 else drafts.prompts.VERSION)
+    agent = drafts.prompts.COMBINED_VERSION if scope.get("compact") else drafts.prompts.VERSION
     if "input_bytes" in scope and scope["input_bytes"] != registration_budget.input_bytes():
         raise HTTPException(409, drafts.STALE)
     with store.session() as db:
         stamp = drafts._stamp(db, item["design"])
-        if "group_digest" in scope and (scope.get("search_rules") != drafts.search_revision(legacy=legacy)
+        if "group_digest" in scope and (scope.get("search_rules") != drafts.search_revision()
                 or drafts.digest(groups_for(db, item["id"])) != scope["group_digest"]):
             raise HTTPException(409, drafts.STALE)
         try:
@@ -76,8 +74,7 @@ def check_inputs(store, item, model, group=None, line=None, *, lines=None):
             raise ChangedDocuments() from exc
         if docs != frozen["documents"]:
             raise ChangedDocuments()
-        current = drafts.versions_for(store, db, docs, model, scope["prompt"], legacy=legacy,
-                                      agent=expected_agent)
+        current = drafts.versions_for(store, db, docs, model, scope["prompt"], agent=agent)
         if not frozen["model"]:
             frozen["model"] = model
         if current != frozen:
@@ -212,8 +209,9 @@ def verify_citations(db, job, group, proposal):
                                 (job, group)).fetchone()[0])
     versions = json.loads(get(db, job)["input_versions"])["documents"]
     allowed = {v["id"]: v for v in versions if v["id"] in ids}
-    for candidate in proposal["standard"]:
-        target = candidate["target"]
+    for candidate in (*proposal["standard"], *proposal["nonstandard"]):
+        if not (target := candidate.get("target")):
+            continue
         source = target["source"]
         hit = db.execute("SELECT body,location FROM passages WHERE id=? AND source=?",
                          (target["passage"], source)).fetchone()
@@ -285,8 +283,7 @@ def control(runner, job, action, body):
                     groups = drafts.group_scopes(db, groups_for(db, job), scope["documents"], {})
                     db.executemany("UPDATE recommend_groups SET documents=? WHERE job=? AND group_id=?",
                                    ((encode(g["documents"]), job, g["group_id"]) for g in groups))
-                    legacy = "agent" not in json.loads(item["input_versions"])
-                    scope.update(group_digest=drafts.digest(groups), search_rules=drafts.search_revision(legacy=legacy))
+                    scope.update(group_digest=drafts.digest(groups), search_rules=drafts.search_revision())
                     db.execute("UPDATE recommend_jobs SET scope=? WHERE id=?", (encode(scope), job))
                 db.execute("INSERT INTO recommend_runs(job,model) VALUES(?,?)", (job, model))
                 if scope.get("compact"):

@@ -156,9 +156,9 @@ def _partition(rows):
     return groups
 
 
-def search_revision(*, legacy=False):
+def search_revision():
     from app.standards.recommendation_context import RULES
-    return digest([RULES, registration_agent.LEGACY_GROUP_PLAN if legacy else prompts.GROUP_PLAN])
+    return digest([RULES, prompts.GROUP_PLAN])
 
 
 def group_scopes(db, groups, ids, overrides):
@@ -192,21 +192,12 @@ def _scope(body, ids):
                 include_linked=body.include_linked, prompt=body.prompt, documents=ids)
 
 
-def versions_for(store, db, documents, model, prompt, *, legacy=False, agent=prompts.VERSION):
-    tasks = [register.LEGACY_STANDARD if legacy else register.STANDARD, register.NONSTANDARD, register.REVIEW]
-    versions = dict(documents=documents, model=model, rules=1, group_size=GROUP_SIZE, prompt=digest(prompt),
-                    dictionary={k: (store.read(k, db) or {}).get("fingerprint") for k in ("words", "terms", "domains")})
-    if legacy:
-        versions["templates"] = digest([assist.POLICY, assist.INSTRUCTIONS, registration_agent.PLAN, *tasks])
-    else:
-        versions["agent"] = agent
-        if agent == prompts.COMBINED_VERSION:
-            tasks = [prompts.COMBINED]
-        elif agent >= 3:
-            tasks.extend([register.SPACING, register.NEW_TERMS])
-        versions["templates"] = digest([prompts.PREAMBLE, prompts.GUIDANCE, prompts.EXPRESSION_TEMPERATURE,
-                                        prompts.GROUP_PLAN, prompts.RECONCILE, *tasks])
-    return versions
+def versions_for(store, db, documents, model, prompt, *, agent=prompts.VERSION):
+    tasks = [prompts.COMBINED] if agent == prompts.COMBINED_VERSION else [register.STANDARD, register.NONSTANDARD, register.REVIEW,
+                                                                       register.SPACING, register.NEW_TERMS]
+    return dict(documents=documents, model=model, rules=1, group_size=GROUP_SIZE, prompt=digest(prompt), agent=agent,
+                dictionary={k: (store.read(k, db) or {}).get("fingerprint") for k in ("words", "terms", "domains")},
+                templates=digest([prompts.PREAMBLE, prompts.GUIDANCE, prompts.EXPRESSION_TEMPERATURE, prompts.GROUP_PLAN, prompts.RECONCILE, *tasks]))
 
 
 def _snapshot(store, db, design, body, connection):

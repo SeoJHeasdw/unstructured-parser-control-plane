@@ -125,7 +125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                   temperature=temperature, require_complete=True, before_send=before_send,
                                   observe=observe or registration_metrics.attempt_observer())
             except llm.ThinkingOnly as exc:
-                raise standards_assist.ThinkingOnly() from exc
+                raise standards_assist.ThinkingOnly(exc.max_tokens) from exc
             except llm.OutputLimit as exc:
                 raise standards_assist.OutputLimit() from exc
             except llm.IncompleteReply as exc:

@@ -69,8 +69,6 @@ def harness(tmp_path, monkeypatch):
     gateway = Gateway()
     monkeypatch.setattr(llm.request, "urlopen", gateway)
     monkeypatch.setattr(llm, "_context", lambda: None)
-    monkeypatch.setattr(llm, "_accepted", {})
-    monkeypatch.setattr(llm, "_unstreamed", set())
     conn = llm.ModelConnection("primary", "", "https://synthetic.invalid", "private-key", "private-model")
     with TestClient(create_app(Settings(tmp_path, models=(conn,)))) as client:
         reports = []
@@ -199,8 +197,9 @@ def test_bad_or_slow_standard_keeps_other_candidates(harness, publish_standard, 
     assert row["nonstandard"] and row["review"] and other["error"] is review["error"] is None
     assert not client.get(url).json()["rows"][0]["name"]
     assert not client.get(ROOT + "/changes").json()["total"]
-    assert bool(row["standard"]) == (fault == "delay")
-    assert ("standard" in row["errors"]) == (fault != "delay")
+    assert bool(row["standard"]) == (fault in ("delay", "citation"))
+    assert all(("target" in c) == (fault == "delay") for c in row["standard"])
+    assert ("standard" in row["errors"]) == (fault in ("length", "timeout"))
     attempt, = standard["attempts"]
     assert attempt["total_tokens"] is attempt["completion_tokens"] is None
     assert attempt["prompt_tokens"] == (None if fault == "timeout" else 0)

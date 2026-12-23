@@ -276,6 +276,7 @@ backend/tests/test_recommendation_runner.py
 backend/tests/test_recommendations.py
 backend/tests/test_registration_large_sources.py
 backend/tests/test_registration_metrics.py
+backend/tests/test_registration_resilience.py
 backend/tests/test_registration_stream.py
 backend/tests/test_rtf.py
 backend/tests/test_scale_regressions.py
@@ -293,6 +294,7 @@ backend/tests/test_standards_column_filters.py
 backend/tests/test_standards_designs.py
 backend/tests/test_standards_dictionary_columns.py
 backend/tests/test_standards_file.py
+backend/tests/test_standards_governance.py
 backend/tests/test_standards_loading.py
 backend/tests/test_standards_mapping_list.py
 backend/tests/test_standards_reader.py
@@ -497,6 +499,7 @@ frontend/src/standards/DictionaryCells.tsx
 frontend/src/standards/DocumentReader.tsx
 frontend/src/standards/EntryEditor.tsx
 frontend/src/standards/FileActions.tsx
+frontend/src/standards/FinalReview.tsx
 frontend/src/standards/FolderMap.tsx
 frontend/src/standards/ImpactPreview.tsx
 frontend/src/standards/LibraryTree.tsx
@@ -527,8 +530,10 @@ frontend/src/standards/StandardsShell.tsx
 frontend/src/standards/StandardsStatus.tsx
 frontend/src/standards/StandardsTerms.tsx
 frontend/src/standards/StreamText.tsx
+frontend/src/standards/SyncControl.tsx
 frontend/src/standards/TermColumns.tsx
 frontend/src/standards/TermControls.tsx
+frontend/src/standards/TermPieces.tsx
 frontend/src/standards/TermReview.tsx
 frontend/src/standards/Transfer.tsx
 frontend/src/standards/TreeMenu.tsx

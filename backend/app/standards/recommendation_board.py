@@ -57,7 +57,7 @@ def board(store, job, mode, offset, limit):
             proposal = json.loads(rec["result"]) if state == "completed" and rec["result"] else {}
             ready = bool(applied and not rec["batch"] and state not in ("queued", "running", "unknown_delivery", "stale"))
             if mode != "all" and not {
-                "completed": state == "completed", "unsupported": proposal and not proposal["standard"],
+                "completed": state == "completed", "unsupported": proposal and not proposal["standard"] and not any("target" in c for c in proposal["nonstandard"]),
                 "duplicate": row["line"] in duplicate, "stale": state == "stale", "applied": ready,
                 "failed": state in ("failed", "needs_review", "unknown_delivery"),
             }[mode]:
@@ -71,7 +71,9 @@ def board(store, job, mode, offset, limit):
                 rows.append({**{k: row[k] for k in ("line", "group_id", "system", "schema", "table", "column", "name")},
                              "execution_state": state, "applied_version": applied, "selected": selected,
                              "batch": rec["batch"], "ready": ready,
-                             **{k: [c["name"] for c in proposal.get(k, [])] for k in ("standard", "nonstandard", "dictionary")}})
+                             **{k: [c["name"] for c in proposal.get(k, [])] for k in ("standard", "nonstandard")},
+                             "dictionary": [c["name"] for c in proposal.get("dictionary", []) if c.get("basis") != "단어 조합"],
+                             "composed": [c["name"] for c in proposal.get("dictionary", []) if c.get("basis") == "단어 조합"]})
     return {"total": total, "rows": rows}
 
 
@@ -130,13 +132,14 @@ def plan(item, records, message):
 
 def comparison(rows):
     if len(rows) == 1:
-        return "아래는 검증한 인용과 추천 당시의 AI 의견입니다." if rows[0]["standard"] else "업무 자료에서 확인한 인용이 없습니다."
+        cited = any(c.get("citation") for kind in ("standard", "nonstandard") for c in rows[0][kind])
+        return "아래는 검증한 인용과 추천 당시의 AI 의견입니다." if cited else "업무 자료에서 확인한 인용이 없습니다."
     differences = []
-    for kind, title in (("standard", "표준 후보"), ("nonstandard", "업무 표현"), ("dictionary", "사전 일치")):
+    for kind, title in (("standard", "표준 용어 추천"), ("nonstandard", "비표준 용어 추천"), ("dictionary", "사전 일치")):
         for key, label in (("name", "명칭"), ("definition", "설명"), ("domain", "도메인"), ("abbr", "약어")):
             if len({tuple(sorted(c.get(key, "") for c in r[kind])) for r in rows}) > 1:
                 differences.append(title + " " + label)
-    if len({tuple(c["citation"] for c in r["standard"]) for r in rows}) > 1:
+    if len({tuple(c.get("citation", "") for kind in ("standard", "nonstandard") for c in r[kind]) for r in rows}) > 1:
         differences.append("인용 근거")
     if not differences:
         return "후보 이름·설명·도메인·약어와 인용이 같습니다. 원천별 의미는 직접 확인하세요."

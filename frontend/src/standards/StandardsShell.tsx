@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Held, PageHeader, ToastLayer, TooltipLayer } from '../ui';
-import { destinations, useWorkspaceRoute, workspaceHref, sectionOf, standardGroups, standardMenu, standardHome, standardTitle, standardPages as VIEWS } from '../navigation';
+import { destinations, useWorkspaceRoute, workspaceHref, sectionOf, standardGroups, standardMenu, standardMenuLabel, standardHome, standardTitle, standardPages as VIEWS } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
 import { practice } from './api';
 import StandardsNaming from './StandardsNaming';
@@ -53,7 +53,7 @@ export default function StandardsShell() {
         const Icon = destinations[page].icon;
         return <div key={page}>{standardGroups[page] && <strong className="shell-nav-caption">{standardGroups[page]}</strong>}<a className={'shell-nav-item' + (home === page ? ' is-active' : '')} href={workspaceHref({page})}
           onClick={event => link(event, page)} aria-current={home === page ? 'location' : undefined}>
-          <Icon size={19} aria-hidden="true"/><span>{destinations[page].label}</span>{page === 'candidates' && <PendingBadge active/>}</a></div>;
+          <Icon size={19} aria-hidden="true"/><span>{standardMenuLabel(page)}</span>{page === 'candidates' && <PendingBadge active/>}</a></div>;
       })}</nav>
     </aside>
     <main className="shell-main is-standards">

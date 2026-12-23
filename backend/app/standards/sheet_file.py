@@ -258,6 +258,9 @@ def read_file(filename: str, data: bytes, progress=None) -> list[tuple[str, bool
     if suffix in (".xlsx", ".xlsm") and not data.startswith(b"PK"):
         if not data:
             raise SheetFileError("빈 파일입니다.")
+        if data.startswith(b"<## "):
+            raise SheetFileError("파일은 서버까지 왔지만 문서 보안(DRM)으로 잠겨 있어 읽을 수 없습니다. Excel에서 열어 표를 복사해 "
+                                 "'붙여넣기'에 넣거나, 보안을 해제한 사본을 올려 주세요.")
         raise SheetFileError(f"Excel 통합문서로 읽을 수 없는 파일입니다(앞 8바이트 {data[:8].hex(' ')}). 암호나 문서 보안(DRM)이 "
                              "걸린 파일이면 Excel에서 열어 표를 복사해 붙여 넣어 주세요.")
     if suffix in (".xls", ".xlsb") or data.startswith(b"\xd0\xcf\x11\xe0"):

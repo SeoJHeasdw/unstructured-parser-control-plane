@@ -74,6 +74,7 @@ export function TermDetails({entry}: {entry:Entry}) {
       <h3>단어 조합</h3>
       {entry.parts?.length ? entry.parts.map((part,i) => <div className="gov-part" key={i}>
         <b>{part.name}</b><code>{part.abbr || '—'}</code>
+        {part.id && <small data-tip="단어 사전이 바뀌면 새로 매긴 단어 ID로 함께 바뀝니다.">{part.id}</small>}
         {part.classifier === 'Y' && <span className="std-code is-info">분류어</span>}
         <span>{part.description || part.english || (part.line ? '' : '단어 확인 필요')}</span>
       </div>) : <p>{entry.words || '조합 미지정'}</p>}

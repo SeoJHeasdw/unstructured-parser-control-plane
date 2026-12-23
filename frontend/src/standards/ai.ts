@@ -50,7 +50,7 @@ export function useModels(active:boolean,refresh=0) {
   return models;
 }
 
-/** 유의어 후보 한 쌍. similar·other_similar는 두 단어에 지금 적힌 유의어다(확정하면 양쪽에 서로를 더한다). */
+/** 추천한 유의어 한 쌍. similar·other_similar는 두 단어에 지금 적힌 유의어다(승인 요청은 양쪽에 서로를 더한다). */
 export type SimilarPair = { line: number; word: string; similar: string[]; other_line: number; other: string; other_similar: string[]; reason: string };
 export const similarWords = (lines: number[]) =>
   send<{pairs: SimilarPair[]; skipped: string[]; fingerprint: string}>('/api/standards/ai/similar', json('POST', { lines }));

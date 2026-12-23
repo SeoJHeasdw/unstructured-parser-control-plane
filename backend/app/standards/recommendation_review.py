@@ -159,8 +159,8 @@ def prepare_choice(finish, candidate, body):
         raise HTTPException(422, "영문 약어를 직접 입력하거나 추천 추정값을 확인하세요.")
     if not values["definition"]:
         raise HTTPException(422, "용어 설명을 입력하세요.")
-    quoted = body.origin == "standard" and not changed_name
-    basis = "직접 수정" if changed_name else "AI 원문 인용" if quoted else "AI 비표준 추천"
+    quoted = "target" in candidate and not changed_name
+    basis = "직접 수정" if changed_name else "AI 표준 용어 추천" if body.origin == "standard" else "AI 비표준 추천"
     if body.origin == "dictionary" and not changed_name:
         basis = candidate["basis"]
     return {**values, "origins": origins, "basis": basis, "reviewed": True,
@@ -188,7 +188,7 @@ def choose(store, job, line, body):
         raise HTTPException(422, "해당 종류의 후보 번호를 확인하세요.")
     model = json.loads(item["input_versions"])["model"]
     stamp = jobs.check_inputs(store, item, model, row["group_id"], line)
-    values = prepare_choice(register.Finisher(store, refine_candidates=False), options[body.number-1], body)
+    values = prepare_choice(register.Finisher(store, respace=False), options[body.number-1], body)
     with store.session(write=True) as db:
         if saved := jobs.replay(db, job, body.request_key, signature):
             return saved
@@ -351,12 +351,12 @@ def conflict_for_step(db, step):
     return find_conflict(db, step["job"], key)
 
 
-def reconcile(store, step, chat, *, legacy):
+def reconcile(store, step, chat):
     with store.session() as db:
         group = conflict_for_step(db, step)
     facts = [{"id": i, "name": c["name"], "abbr": c["abbr"], "domain": c["domain"], "definition": c["definition"]}
              for i, c in enumerate(group["members"], 1)]
-    verdict = metrics.ask("reconcile", chat, prompts.RECONCILE, {"대조": facts}, legacy=legacy)
+    verdict = metrics.ask("reconcile", chat, prompts.RECONCILE, {"대조": facts})
     hits = [{"source": 0, "id": f["id"], "title": f["name"], "location": "후보 설명", "body": f["definition"]}
             for f in facts]
     citations = [assist.citation(c, hits) for c in assist.objects(verdict, "citations", 2)]

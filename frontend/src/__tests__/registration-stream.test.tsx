@@ -108,7 +108,7 @@ it('여는 말, 찾은 근거, 맞은 사전 항목, 쓰는 중인 이름을 온
   send('24',['found',{kind:'evidence',total:0,items:[]}]);
   await waitFor(()=>expect(log.textContent).toContain('업무 자료에 나오지 않아'));
   send('24',['result',{standard:[],nonstandard:[],errors:{},hits:0,matches:0}]);
-  expect(await screen.findByText(/2행 중 1행에 후보를 냈습니다. 업무 자료의 문장을 인용했습니다. 단서가 부족한 행은 COL24입니다/)).toBeTruthy();
+  expect(await screen.findByText(/2행 중 1행에 후보를 냈습니다. 사전으로 확인한 이름입니다. 단서가 부족한 행은 COL24입니다/)).toBeTruthy();
   const work=within(screen.getByRole('region',{name:'작업 기록'})).getAllByRole('button')[0];
   expect(work.getAttribute('aria-expanded')).toBe('false');
   await user.click(work);

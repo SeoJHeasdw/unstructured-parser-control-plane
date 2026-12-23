@@ -11,6 +11,14 @@ def _no_ocr_connection(monkeypatch):
             monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_learned_gateway():
+    """게이트웨이가 받아들인 방식은 모듈에 남는다. 앞 시험이 배운 것을 다음 시험에 넘기지 않는다."""
+    from app import llm
+    for learned in (llm._accepted, llm._unstreamed, llm._doubts, llm._reasoners):
+        learned.clear()
+
+
 @pytest.fixture
 def publish_standard(monkeypatch):
     key = "synthetic-admin-key"

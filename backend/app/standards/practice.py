@@ -85,7 +85,7 @@ def _add_notes(store):
 
 
 def _add_sources(store):
-    """원천 매핑 현황에 합성 원천을 한 번 채운다. 실습 중에 지운 행은 다시 넣지 않는다."""
+    """원천 마스터에 합성 원천을 한 번 채운다. 실습 중에 지운 행은 다시 넣지 않는다."""
     marker = store.root / ".practice-sources"
     if marker.exists():
         return

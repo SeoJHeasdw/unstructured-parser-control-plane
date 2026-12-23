@@ -21,16 +21,20 @@ export type DictionarySummary = {
 export type DictionaryState = Record<Kind, DictionarySummary | null> & {
   practice_available?: boolean; fields: Record<Kind, FieldDef[]>; labels: Record<Kind, string>; issue_labels: Record<string, string>;
 };
-/** systems·usage는 계산 열이다(단어는 마지막 동기화 값, 용어의 systems는 원천에서 바로). deleted는 DEL_YN(Y면 삭제). */
+/** systems·usage는 계산 열이다(단어는 마지막 동기화 값, 용어의 systems는 원천에서 바로). deleted는 DEL_YN(Y면 삭제).
+ *  단어의 id는 승인할 때마다 줄 순서로 다시 매긴다. usage_terms는 연결된 용어 이름 앞 3개, similar_pending은 승인 대기 중인 유의어다. */
 export type Entry = {
   name: string; abbr: string; line: number; id?: string;
   classifier?: string; sources?: Origin[]; checks?: string[]; parts?: Entry[]; standard?: Entry | null;
   english?: string; synonyms?: string[]; similar?: string[]; forbidden?: string[]; domain?: string; description?: string; words?: string;
   note?: string; deleted?: string; format?: string; type?: string; length?: string; systems?: string; usage?: number;
+  usage_terms?: string[]; similar_pending?: string[];
 };
 export type Preview = Shape & DictionarySummary & { blocking_error?: string | null; sample: Entry[]; cleanups?: Cleanup[] };
 export type Removed = '' | 'include' | 'only';
-export type SyncState = { synced: string | null; by: string; stale: boolean };
+/** master는 방금 한 동기화가 원천 마스터에서 바꾼 행 수. */
+export type SyncState = { synced: string | null; by: string; stale: boolean;
+  master?: { linked: number; unlinked: number; filled: number; changed: number } };
 export type Piece = { text: string; kind: 'word' | 'synonym' | 'forbidden' | 'digits' | 'unknown'; name: string; abbr: string };
 export type TermRef = { sources?: string[]; id?: string; name: string; abbr: string; domain: string };
 export type NameRow = {

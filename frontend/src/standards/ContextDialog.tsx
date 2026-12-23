@@ -17,7 +17,7 @@ export default function ContextDialog({view, close, saved}: {view: WorkView; clo
     const changed=picked.length!==view.documents.length || picked.some(id=>!view.documents.includes(id));
     const count=view.rows.filter(r=>r.proposal || r.recommendation_context).length;
     if(changed && count && !await ask({title:'업무 자료 변경',confirm:'변경 저장',
-      body:count+'행에 이전 자료를 참고한 후보나 신청 용어가 있습니다. 저장한 용어는 유지됩니다. 새 자료 기준으로 후보를 다시 추천하세요.'}))return;
+      body:count+'행에 이전 자료를 참고한 후보나 확정 용어가 있습니다. 저장한 용어는 유지됩니다. 새 자료 기준으로 후보를 다시 추천하세요.'}))return;
     setBusy(true); setError('');
     try { saved(await configureWork(view.id, view.prompt, picked, view.context)); }
     catch (e) { setError((e as Error).message); setBusy(false); }

@@ -12,7 +12,7 @@ import { Transfer } from './Transfer';
 
 const TEMPLATE = {add:['원천 시스템','원천 스키마','원천 테이블','원천 컬럼','자료형','기존 한글명','기존 설명'], remove:['원천 시스템','원천 스키마','원천 테이블','원천 컬럼']};
 
-/** 원천 매핑 현황에 원천 컬럼 행을 더하거나(add), Excel로 받은 목록의 행을 지운다(remove, DEL_YN=Y). 행은 시스템·스키마·테이블·컬럼으로 알아본다. */
+/** 원천 마스터에 원천 컬럼 행을 더하거나(add), Excel로 받은 목록의 행을 지운다(remove, DEL_YN=Y). 행은 시스템·스키마·테이블·컬럼으로 알아본다. */
 export default function DesignImport({design,mode='add',sources,domains,done,cancel}:{
   design:number; mode?:'add'|'remove'; sources:Source[]; domains:string[];
   done:(message:string,samples?:Record<number,string>)=>void; cancel?:()=>void;
@@ -83,7 +83,7 @@ export default function DesignImport({design,mode='add',sources,domains,done,can
     </div>
     <p className="gov-intro">{removing ? '지울 원천의 시스템·스키마·테이블·컬럼이 담긴 Excel을 올리세요. 같은 원천을 찾아 DEL_YN=Y로 남기고, 관리자가 복원할 수 있습니다. 몇 행이면 목록에서 체크해 ‘선택 행 삭제’로 바로 지웁니다. 신청이나 승인은 필요 없습니다.' :
       samples ? '첫 행을 컬럼명으로 읽고 처음 100행에서 컬럼별 표본을 최대 5개 추립니다.' :
-      '양식에 채워 올리거나 붙여 넣으세요. 내려받은 원천 매핑 현황 Excel을 고쳐 올려도 됩니다. 시스템·스키마·테이블·컬럼이 같은 행은 이미 있는 원천으로 보고 더하지 않습니다. 용어·약어·도메인은 사전으로 채웁니다.'}</p>
+      '양식에 채워 올리거나 붙여 넣으세요. 내려받은 원천 마스터 Excel을 고쳐 올려도 됩니다. 시스템·스키마·테이블·컬럼이 같은 행은 이미 있는 원천으로 보고 더하지 않습니다. 용어·약어·도메인은 사전으로 채웁니다.'}</p>
     <PasteBox label={removing ? '삭제할 원천 목록' : '원천 목록'} value={text} onChange={value=>{setText(value);setChoice(undefined);setLayout(undefined);setError('');}}
       placeholder={example.map(row=>row.join('\t')).join('\n')}
       example={<figure className="design-format">

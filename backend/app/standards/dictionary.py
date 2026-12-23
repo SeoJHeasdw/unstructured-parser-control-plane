@@ -63,7 +63,7 @@ ISSUES = {
     "duplicate_name": "같은 이름이 다른 약어로 다시 나옴(첫 줄을 씀)",
     "repeated": "같은 항목이 다시 나옴",
     "shared_abbr": "다른 단어와 약어가 같음(컬럼명 풀이가 여러 후보가 됨)",
-    "alias_is_word": "동의어·금칙어가 다른 표준단어 이름과 같음",
+    "alias_is_word": "동의어가 다른 표준단어 이름과 같음",
     "invalid_deleted": "DEL_YN은 Y 또는 N으로 입력하세요",
     "unknown_format": "형식은 I·C·V·DTM·BIG·N·B 중 하나로 입력하세요",
     "format_mismatch": "표준 도메인과 형식·TYPE·LENGTH가 다름",
@@ -145,6 +145,18 @@ class Issue:
     detail: str = ""
 
 
+def number_words(entries: list[dict]) -> list[dict]:
+    """삭제하지 않은 단어에 줄 순서대로 ID를 매긴다. 앞 글자와 자릿수는 쓰던 ID를 따르고, 없으면 W0001부터다."""
+    ordered = sorted(entries, key=lambda entry: entry["line"])
+    style = next((found for entry in ordered if (found := re.fullmatch(r"(\D*)(\d+)", entry.get("id") or ""))), None)
+    prefix, width = (style[1], len(style[2])) if style else ("W", 4)
+    result, count = [], 0
+    for entry in ordered:
+        count += not is_deleted(entry)
+        result.append({**entry, "id": "" if is_deleted(entry) else f"{prefix}{count:0{width}d}"})
+    return result
+
+
 def _aliases(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(part.strip() for part in re.split(r"[,;\n、]+", text) if part.strip()))
 
@@ -220,7 +232,7 @@ def build_words(pasted: Pasted) -> tuple[list[Word], list[Issue]]:
             issues.append(Issue(word.line, "shared_abbr", word.name, f"{abbr}: {names_in_group}"))
     names = {name_key(word.name): word for word in active}
     for word in active:
-        for alias in (*word.synonyms, *word.forbidden):
+        for alias in word.synonyms:
             other = names.get(name_key(alias))
             if other is not None and other is not word:
                 issues.append(Issue(word.line, "alias_is_word", word.name, f"{alias} → 표준단어 {other.name}"))

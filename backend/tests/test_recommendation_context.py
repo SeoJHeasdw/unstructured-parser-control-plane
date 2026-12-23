@@ -73,9 +73,10 @@ def test_group_scope_across_all_calls_and_restored_draft(harness):
             call()
     assert "검사" not in str(context.list_folders())
     result = client.get(path+"/rows/86").json()
-    candidate = result["proposal"]["standard"][0]
+    assert not result["proposal"]["standard"]
+    candidate = result["proposal"]["nonstandard"][0]
     assert candidate["target"]["source"] == ids[0] and candidate["target"]["digest"]
-    assert "target" not in result["proposal"]["nonstandard"][0]
+    assert "target" not in result["proposal"]["nonstandard"][1]
     jobs.checked_proposal(store, job, 86)
     file = store.library / "자료" / "설비" / "설비.txt"
     stat = file.stat()
@@ -144,16 +145,17 @@ def test_review_revalidates_revision_and_preserves_first_candidate(harness, monk
     def send(req, **kwargs):
         payload = json.loads(json.loads(req.data)["messages"][1]["content"])
         if "후보" in payload:
-            return reply({"note": "원천과 비교", "standard": [{"name": "장치 번호", "definition": "번호",
-                          "id": payload["근거"][0]["id"] if valid else 999, "quote": "순서대로 부여하는 번호"}]})
+            return reply({"note": "원천과 비교", "nonstandard" if valid else "standard": [{
+                "name": "장치 번호", "definition": "번호", "id": payload["근거"][0]["id"], "quote": "순서대로 부여하는 번호"}]})
         return gateway(req, **kwargs)
 
     monkeypatch.setattr(llm.request, "urlopen", send)
     command(client, url)
     until(client, url, "completed" if valid else "partial")
     result = client.get(url+"/rows/1").json()
-    first = result["steps"][0]["result"]["standard"][0]
-    candidate = result["proposal"]["standard"][0]
+    first = result["steps"][0]["result"]["nonstandard"][0]
+    candidate = result["proposal"]["nonstandard"][0]
+    assert not result["proposal"]["standard"]
     assert first["name"] == "설비 번호"
     assert candidate["name"] == ("장치 번호" if valid else "설비 번호")
     assert candidate["target"]["digest"] == first["target"]["digest"]
@@ -249,7 +251,7 @@ def test_policy_uses_evidence_and_review_feedback_without_extra_calls(harness, m
     assert rejected == [{**expression, **llm.NO_THINKING[0]}]
     assert job["usage"]["attempts"] == 5
     assert "컬럼 직접 일치가 없다" in standard["messages"][0]["content"]
-    assert "검증된 표준 후보가 없다" in review["messages"][0]["content"]
+    assert "표준 후보가 없다" in review["messages"][0]["content"]
     assert "없는 인용" not in str(review)
     assert not json.loads(review["messages"][1]["content"])["후보"]["standard"]
 
@@ -270,44 +272,13 @@ def test_policy_is_frozen_at_preview_and_start(harness, monkeypatch):
     assert not gateway.sent
 
 
-def test_previous_prompt_revision_keeps_original_requests(harness):
-    client, gateway, _ = harness
-    store, url, body, _ = prepare(client)
-    body.update(prompt="기존 작업 기준", lines=[86])
-    job = client.post(url, json=draft(client, url, body)).json()["id"]
-    with store.session(write=True) as db:
-        db.execute("""UPDATE recommend_jobs SET scope=json_set(scope,'$.search_rules',?),
-                      input_versions=json_set(json_remove(input_versions,'$.agent'),'$.templates',?) WHERE id=?""",
-                   ("a1031e0604a3846bbe2e62e799d2c6083d49c508c22f06ab33b508d538653a3d",
-                    "8abc4cfb6356b01e759c3c08bf3664e56892c6a79d5f01f14343edca4af87392", job))
-    path = f"{ROOT}/recommendations/{job}"
-    command(client, path)
-    until(client, path)
-    plan, *rows = map(json.loads, gateway.sent)
-    assert len(rows) == 3 and '"action"' in plan["messages"][0]["content"]
-    assert all(b["temperature"] == 0 for b in rows)
-    assert all("기존 작업 기준" in b["messages"][0]["content"] for b in rows)
-    assert jobs.checked_proposal(store, job, 86)["standard"]
-
-
-def test_existing_candidate_prompt_version_keeps_its_original_rules(harness):
-    from app.standards import recommendations, register
-
+@pytest.mark.parametrize("agent", [None, 2, 3])
+def test_drafts_made_before_the_term_rules_must_be_previewed_again(harness, agent):
     client, gateway, _ = harness
     store, url, body, _ = prepare(client)
     job = client.post(url, json=draft(client, url, body)).json()["id"]
+    change = "json_set(input_versions,'$.agent',2)" if agent else "json_remove(input_versions,'$.agent')"
     with store.session(write=True) as db:
-        item = jobs.get(db, job)
-        current = json.loads(item["input_versions"])
-        assert current["agent"] == 3
-        older = recommendations.versions_for(store, db, current["documents"], current["model"],
-                                             json.loads(item["scope"])["prompt"], agent=2)
-        assert older["templates"] != current["templates"]
-        db.execute("UPDATE recommend_jobs SET input_versions=? WHERE id=?", (json.dumps(older), job))
-    assert not Context(store, job, 1).finish.refine_candidates
-    path = f"{ROOT}/recommendations/{job}"
-    command(client, path)
-    assert until(client, path)["counts"] == {"completed": 2}
-    for request in gateway.sent:
-        system = json.loads(request)["messages"][0]["content"]
-        assert register.SPACING not in system and register.NEW_TERMS not in system
+        db.execute(f"UPDATE recommend_jobs SET input_versions={change.replace('2', str(agent))} WHERE id=?", (job,))
+    response = client.post(f"{ROOT}/recommendations/{job}/start", json={"job_revision": 1, "request_key": "start"})
+    assert response.status_code == 409 and not gateway.sent

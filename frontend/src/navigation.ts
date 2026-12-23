@@ -19,8 +19,8 @@ export const destinations = {
   candidates: { label: '승인 관리', group: '데이터 표준', icon: ListChecks, description: '용어별 원천과 변경 내용을 확인하고, 선택한 항목이나 신청 묶음을 처리합니다.', alias: '후보 검토 승인 대기 관리 검수' },
   changes: { label: '변경 이력', group: '데이터 표준', icon: History, description: '누가 무엇을 요청하고 처리했는지 확인합니다.', alias: '사전 수정 이력 반려 승인' },
   evidence: { label: '업무 자료', group: '데이터 표준', icon: FileSearch, description: '파일과 인터뷰를 모아 질문하고, 문서별 AI 분석으로 사전 후보와 연결할 자료를 찾습니다.', alias: '맥락 근거 문서 인터뷰 도메인' },
-  mapping: { label: '원천 매핑 현황', group: '데이터 표준', icon: Columns3, description: '원천 컬럼 목록을 시스템별로 보고 사전으로 용어를 맞춥니다. 용어가 빈 행은 골라 용어 등록 신청으로 넘깁니다.', alias: '컬럼 설계 매핑 원천 DB 모델 DM DW 시스템 빈 행 행 추가 삭제' },
-  register: { label: '용어 등록 신청', group: '데이터 표준', icon: Sparkles, description: '원천 컬럼별로 AI 추천과 사전값을 비교하고, 신청할 용어를 최종 검토합니다.', alias: 'AI 추천 비표준 용어 맥락 문서 프롬프트 용어 신청 100행' },
+  mapping: { label: '원천 마스터', group: '데이터 표준', icon: Columns3, description: '원천 컬럼과 표준 용어의 연결을 시스템별로 봅니다. 동기화하면 승인된 단어·용어·도메인에 맞춰 연결을 갱신합니다.', alias: '용어 생성 및 신청 원천 매핑 현황 동기화 컬럼 설계 매핑 원천 DB 모델 DM DW 시스템 빈 행 행 추가 삭제' },
+  register: { label: '용어 등록 신청', group: '데이터 표준', icon: Sparkles, description: '표준·비표준 용어 추천을 참고해 확정 용어를 정합니다. 영문명·약어·설명은 신청 검토에서 채웁니다.', alias: '용어 생성 및 신청 표준 용어 추천 비표준 용어 추천 확정 용어 AI 추천 맥락 문서 프롬프트 용어 신청 100행' },
   termcheck: { label: '용어 점검', group: '데이터 표준', icon: SpellCheck, description: '용어 사전 Excel 파일을 올려 단어 사전과 맞춰 보고, 빈 칸(단어 조합·LEN·구성 단어 ID·정의)을 채운 Excel을 받습니다.', alias: '데이터 표준 거버넌스 용어 사전 점검 용어 검증 단어 조합 LEN 구성 단어 ID 구성 단어 정의 약어 불일치 영문명 중복 용어 빈 칸 채우기' },
   naming: { label: '이름 변환', group: '데이터 표준', icon: CaseUpper, description: '한글명을 표준단어로 나눠 영문 약어를 만들고, 컬럼명을 한글 후보와 표준 용어로 풉니다.', alias: '데이터 표준 거버넌스 표준화 영문명 영문 약어 물리명 논리명 컬럼명 한글명 단어 분해 표준 용어 약어 생성 명명 규칙' },
   models: { label: '모델 연결', group: '설정', icon: Settings2, description: '게이트웨이 설정과 모델 응답을 확인합니다.', alias: '설정 OCR VLM 리랭커 판단 디시전 생성 임베딩' },
@@ -37,8 +37,10 @@ export type WorkspaceRoute = { page: Page; batch?: number; work?: number; bulk?:
 export const standardPages = ['dictionary', 'rules', 'candidates', 'changes', 'evidence', 'mapping', 'register', 'termcheck', 'naming'] as const;
 export const standardMenu = ['dictionary','evidence','mapping','candidates'] as const;
 export const standardGroups = { dictionary: '데이터 표준 · 공통', evidence: '', mapping: '모델링', candidates: '거버넌스' };
-/** 탭으로 묶인 데이터 표준 화면의 제목. 첫 탭과 같은 이름을 두 번 쓰지 않는다. */
-export const standardTitle = (page: Page) => standardHome(page) === 'mapping' ? standardGroups.mapping : destinations[standardHome(page)].label;
+/** 사이드바 메뉴 이름. 탭을 묶은 메뉴는 첫 탭과 이름이 다를 수 있다. */
+export const standardMenuLabel = (page: Page) => page === 'mapping' ? '용어 생성 및 신청' : destinations[page].label;
+/** 탭으로 묶인 데이터 표준 화면의 제목 */
+export const standardTitle = (page: Page) => standardMenuLabel(standardHome(page));
 export function standardHome(page: Page) {
   if (page === 'changes') return 'candidates';
   if (page === 'termcheck' || page === 'rules') return 'dictionary';

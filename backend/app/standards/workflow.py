@@ -8,7 +8,8 @@ import uuid
 from fastapi import HTTPException
 
 from app.standards import column_filters, columns, links, naming
-from app.standards.dictionary import KINDS, ISSUES, comparable, name_key, to_dict, identity, is_deleted, source_path, from_dict
+from app.standards.dictionary import (KINDS, ISSUES, comparable, name_key, to_dict, identity, is_deleted, source_path, from_dict,
+                                      number_words)
 from app.standards.import_sheet import prepare
 from app.standards.store import SCHEMA, fingerprint, summary
 from app.standards.table import Pasted
@@ -27,6 +28,12 @@ def blocking_error(issues):
         if issue.code in ("invalid_source", "invalid_classifier", "duplicate_term", "missing_domain"):
             return " · ".join(filter(None, (f"{issue.line}줄 {issue.name}".strip(), ISSUES[issue.code], issue.detail)))
     return None
+
+
+def content(kind, entry):
+    """같은 내용인지 볼 값. 단어 ID는 사전이 바뀔 때마다 다시 매기므로 뺀다."""
+    value = comparable(kind, entry)
+    return {**value, "id": ""} if value and kind == "words" else value
 
 
 def compare(kind, existing, pasted, body, book):
@@ -64,6 +71,8 @@ def compare(kind, existing, pasted, body, book):
             raise HTTPException(409, "같은 이름의 삭제된 항목이 있습니다. 관리자가 복원한 뒤 수정하세요.")
         before = comparable(kind, existing.get(prior_key if mode == "edit" else key))
         seen.add(key)
+        if kind == "words":
+            after["id"] = before["id"] if before else ""
         if before:
             after["line"] = before["line"]
             if mode == "merge":
@@ -84,7 +93,8 @@ def compare(kind, existing, pasted, body, book):
                     after["words"] = after["words"] or "+".join(parts)
                     for field in ("abbr", "english"):
                         after[field] = after[field] or links.computed(book.words, parts, field)
-            notes.extend(note for note in book.describe(after)["checks"] if note not in notes)
+            checks = book.describe(after)["checks"] + naming.cautions(book.parts(after), book.lexicon)
+            notes.extend(note for note in checks if note not in notes)
         if kind == "domains" and book.words.get(name_key(item.name), {}).get("classifier") != "Y":
             notes.append("분류어로 승인된 단어인지 확인하세요")
         if item.line in body.prefixes:
@@ -113,11 +123,30 @@ def check_words(entries, changed):
             if other != key and (other in changed or key in changed):
                 raise HTTPException(409, f"‘{names[other]['name']}’과 ‘{item['name']}’의 {label}이 같습니다 · {item[field]}")
     for key, item in names.items():
-        for field, label in (("synonyms", "동의어"), ("forbidden", "금칙어")):
-            for alias in item.get(field, []):
-                other = name_key(alias)
-                if other in names and (key in changed or other in changed):
-                    raise HTTPException(409, f"‘{alias}’은 ‘{item['name']}’의 {label}입니다. 표준 단어로 함께 등록할 수 없습니다.")
+        for alias in item.get("synonyms", []):
+            other = name_key(alias)
+            if other in names and (key in changed or other in changed):
+                raise HTTPException(409, f"‘{alias}’은 ‘{item['name']}’의 동의어입니다. {PROMOTE}")
+        if key in changed and key in map(name_key, item.get("forbidden", [])):
+            raise HTTPException(409, f"‘{item['name']}’의 금칙어에 자기 이름이 있습니다.")
+
+
+PROMOTE = "표준 단어로 쓰려면 뜻이 다른 단어 정의를 적어 단어 추가로 신청하세요."
+
+
+def released(entries, word):
+    """동의어를 표준 단어로 올릴 때 원래 단어의 동의어에서 빼는 변경. 정의가 없거나 같으면 표준 단어가 될 수 없다."""
+    key, edits = name_key(word["name"]), []
+    for owner in entries:
+        if is_deleted(owner) or key not in map(name_key, owner.get("synonyms", [])):
+            continue
+        meaning = name_key(word.get("description") or "")
+        if not meaning or meaning == name_key(owner.get("description") or ""):
+            raise HTTPException(409, f"‘{word['name']}’은 ‘{owner['name']}’의 동의어입니다. {PROMOTE}")
+        before = comparable("words", owner)
+        after = {**before, "synonyms": [alias for alias in before["synonyms"] if name_key(alias) != key]}
+        edits.append(("edit", owner["name"], before, after, [f"‘{word['name']}’을 표준 단어로 올려 동의어에서 뺌"]))
+    return edits
 
 
 def validate_word_changes(existing, changes):
@@ -144,7 +173,13 @@ def propose(store, kind, body, pasted, address):
         if not changes:
             raise HTTPException(422, "승인된 사전과 비교해 달라진 항목이 없습니다.")
         if kind == "words":
+            if body.mode == "add":
+                changes += released(existing.values(), changes[0][3])
             validate_word_changes(existing, changes)
+            reasons = getattr(body, "reasons", {})
+            for _, _, before, _, notes in changes:
+                if before and (reason := reasons.get(before["line"])):
+                    notes.append(reason)
         return enqueue(store, db, kind, body, address, changes, book)
 
 
@@ -288,7 +323,7 @@ def modified(store, db, kind, edits):
     for before, after in edits:
         key = identity(kind, before or after)
         target = identity(kind, after or before)
-        if comparable(kind, existing.get(key)) != comparable(kind, before) or (target != key and target in existing):
+        if content(kind, existing.get(key)) != content(kind, before) or (target != key and target in existing):
             raise HTTPException(409, f"‘{(before or after)['name']}’ 항목이 이미 바뀌었거나 겹칩니다. 반려하고 다시 요청해 주세요.")
         if not after:
             existing[key] = {**existing[key], "deleted": "Y"}
@@ -331,7 +366,7 @@ def correct_entry(kind, proposed, patch, book):
         raise HTTPException(422, "신청 원천이 바뀌었습니다. 원천을 확인하세요.")
     warnings = [ISSUES[i.code] for i in issues]
     if kind == "terms":
-        warnings.extend(book.describe(after)["checks"])
+        warnings.extend(book.describe(after)["checks"] + naming.cautions(book.parts(after), book.lexicon))
         expected = links.computed(book.words, book.parts(after), "abbr")
         if expected and expected != after["abbr"]:
             warnings.append("단어 사전 약어와 다름 · " + expected)
@@ -361,7 +396,7 @@ def preview_changes(store, db, batch, rows, corrections):
         before, proposed = edits[index]
         result = correct_entry(kind, proposed, corrections[cid], book)
         after = result["after"]
-        if before and comparable(kind, before) == after:
+        if before and content(kind, before) == content(kind, after):
             raise HTTPException(422, "수정한 값이 기존 승인본과 같습니다. 신청 내용을 확인하세요.")
         corrected[cid] = result
         edits[index] = (before, after)
@@ -400,7 +435,7 @@ def entry_sheet(kind, entries):
 
 
 def publish(db, kind, existing, label, reviewer, address, decided):
-    sheet = entry_sheet(kind, existing.values())
+    sheet = entry_sheet(kind, number_words(existing.values()) if kind == "words" else existing.values())
     items, issues = KINDS[kind][1](sheet)
     if len(items) != len(existing) or any(i.code in ("invalid_source", "duplicate_term") for i in issues):
         raise HTTPException(409, "변경 후 항목이 겹치거나 원천을 읽을 수 없습니다.")
@@ -445,6 +480,8 @@ def approve(store, db, batch, rows, body, reviewer, address, decided):
             row["after"]["domain"] = replacement
     for cid, result in impact.get("corrected", {}).items():
         save_correction(db, cid, result, batch["kind"])
+    if batch["kind"] == "words":
+        links.rebind(store, db)
     version = publish(db, batch["kind"], final, batch["label"], reviewer, address, decided)
     for kind, edits in effects.items():
         updated = modified(store, db, kind, edits)
@@ -528,6 +565,7 @@ def restore(store, kind, lines, reviewer, note, address):
             edits.append((row, after))
         if kind == "words":
             check_words(existing.values(), {name_key(after["name"]) for _, after in edits})
+            links.rebind(store, db)
         decided, reviewer = now(), reviewer.strip()
         version = publish(db, kind, existing, "삭제 복원", reviewer, address, decided)
         batch = db.execute("INSERT INTO batches(kind,label,author,submitted,address,base) VALUES(?,?,?,?,?,?)",

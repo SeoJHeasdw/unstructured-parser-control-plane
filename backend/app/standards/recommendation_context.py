@@ -35,7 +35,6 @@ class Context:
             if not set(self.ids) <= set(scope["documents"]):
                 denied()
             versions = json.loads(item["input_versions"])
-            self.legacy = "agent" not in versions
             self.versions = {d["id"]: d for d in versions["documents"] if d["id"] in self.ids}
             self.dictionary = versions["dictionary"]
             self.rows = {r[0]: json.loads(r[1]) for r in db.execute("""SELECT line,payload FROM recommend_rows
@@ -44,7 +43,7 @@ class Context:
         self.remaining = MAX_BYTES
         self.lookups = MAX_LOOKUPS
         self.cache = {}
-        self.finish = register.Finisher(store, refine_candidates=versions.get("agent", 1) >= 3)
+        self.finish = register.Finisher(store)
 
     def row(self, line):
         if type(line) is not int or line not in self.rows:
@@ -126,8 +125,9 @@ def suggest(context, stage, line, previous, chat):
         registration_stream.stage("search")
         hits = context.search_documents(line, queries)
     proposal = {k: prior.get(k, []) for k in ("standard", "nonstandard")}
-    for candidate in proposal["standard"]:
-        target = candidate["target"]
+    for candidate in (*proposal["standard"], *proposal["nonstandard"]):
+        if not (target := candidate.get("target")):
+            continue
         candidate["target"] = {k: target[k] for k in ("source", "passage", "quote")}
     errors = prior.get("errors", {})
     prepared = register.inputs(context.store, row, hits, queries, context.prompt,
@@ -140,16 +140,17 @@ def suggest(context, stage, line, previous, chat):
     elif stage != "review" or any(proposal.values()):
         for ref, hit in zip(payload["근거"], hits):
             ref.update(위치=hit["location"], 일치=hit["reason"])
-        register.recommend(stage, chat, prepared, hits, proposal, errors, strict=True, legacy=context.legacy)
+        register.recommend(stage, chat, prepared, hits, proposal, errors, strict=True)
     else:
         errors["review"] = "검토할 후보가 없습니다."
-    for candidate in proposal["standard"]:
-        target = candidate["target"]
+    for candidate in (*proposal["standard"], *proposal["nonstandard"]):
+        if not (target := candidate.get("target")):
+            continue
         version = context.versions[target["source"]]
         target.update(token=row["column"], digest=version["digest"], index=version["index"],
                       context=version["context"], location=next(h["location"] for h in hits if h["id"] == target["passage"]))
     for candidate in proposal["nonstandard"]:
-        candidate["basis"] = "선택 자료 기반 추정" if hits else "원천 정보 기반 추정"
+        candidate["basis"] = "원문 인용" if "target" in candidate else "선택 자료 기반 추정" if hits else "원천 정보 기반 추정"
     refs = [{k: h[k] for k in ("id", "source", "location", "reason")} for h in hits]
     return {**proposal, "errors": errors, "hits": len(hits), "queries": queries, "evidence": refs,
             "search_rules": RULES, "documents": context.ids}

@@ -1,4 +1,4 @@
-"""모델링팀의 원천 매핑 현황(원천 컬럼 한 목록)과 용어별 신청. 행은 시스템·스키마·테이블·컬럼으로 알아본다."""
+"""모델링팀의 원천 마스터(원천 컬럼 한 목록)와 용어별 신청. 행은 시스템·스키마·테이블·컬럼으로 알아본다."""
 from collections import defaultdict
 import json
 import re
@@ -6,14 +6,15 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
-from app.standards import column_filters, columns, links, workflow
+from app.standards import column_filters, columns, links, naming, workflow
 from app.standards.dictionary import FORMATS, TERM_ABBR, Term, domain_code, domain_label, name_key, source_path, to_dict
 from app.standards.workflow import encode
 
 PAGE = 100
 EDITABLE = {"name", "abbr", "definition", "domain", "system", "table"}
 LOCKED = {"approved", "pending", "deleted"}
-MASTER = "원천 매핑 현황"
+MASTER = "원천 마스터"
+LINKED = "원천 매핑 일치"
 STATES = {"missing": "입력 필요", "ready": "사전으로 채움", "ai": "AI 초안", "reviewed": "검토 완료", "linked": "이미 매핑됨",
           "pending": "승인 대기", "rejected": "반려", "approved": "승인 완료", "deleted": "삭제"}
 TEMPLATE = {"add": ("원천 시스템", "원천 스키마", "원천 테이블", "원천 컬럼", "자료형", "기존 한글명", "기존 설명"),
@@ -45,7 +46,7 @@ def state(row):
         return "missing"
     if row.get("reviewed"):
         return "reviewed"
-    return "linked" if row["basis"] == "원천 매핑 일치" else "ready"
+    return "linked" if row["basis"] == LINKED else "ready"
 
 
 def fields(row):
@@ -68,7 +69,7 @@ def provenance(row):
         return row["origins"]
     if row.get("reviewed"):
         return {k: "manual" for k in row.get("manual", {})}
-    exact = row.get("basis") in {"원천 매핑 일치", "용어 영문명 일치", "표준 용어"}
+    exact = row.get("basis") in {LINKED, "용어 영문명 일치", "표준 용어"}
     result = {}
     if row.get("abbr") and (exact or row.get("basis") == "단어 조합"):
         result["name"] = result["abbr"] = "term" if exact else "words"
@@ -253,6 +254,7 @@ def bump(db, design):
 
 def rename(row, name, rules):
     row.pop("recommendation_context", None)
+    row.pop("described", None)
     row.update(name=name, domain=row.get("source_domain", ""),
                definition=row.get("source_definition", ""), citation="", target=None)
     row["abbr"] = columns.resolve(rules.lexicon, row["name"])["abbr"]
@@ -353,7 +355,7 @@ def export_rows(store, design):
     with store.session() as db:
         info = metadata(db, design)
         rows = [unpack(r) for r in db.execute(SELECT + "r.design=? ORDER BY r.line", (design,))]
-    return info["label"], [("원천 매핑 현황", ["행", "업무 영역", "원천 시스템", "원천 스키마", "원천 테이블", "원천 컬럼",
+    return info["label"], [(MASTER, ["행", "업무 영역", "원천 시스템", "원천 스키마", "원천 테이블", "원천 컬럼",
                        "자료형", "기존 한글명", "용어", "용어 설명", "영문 컬럼명", "도메인", "단어 조합", "산출 기준", "업무 근거", "신청 번호", "처리 의견", "상태", "미적용 AI 용어", "미적용 AI 설명", "AI 근거"],
         [[r["line"], info["area"], *[r.get(k, "") for k in ("system", "schema", "table", "column", "datatype", "korean",
             "name", "definition", "abbr", "domain", "words", "basis", "citation", "batch", "note")], STATES[r["state"]],
@@ -403,6 +405,7 @@ def grouped_changes(rows, current, book):
         by_name[name_key(entry["name"])].append(entry)
         for source in entry.get("sources", []):
             by_path[name_key(source_path(source))].append(entry)
+    approved = by_name.keys() & {name_key(row["name"]) for row in rows}
     grouped, owners, english_by_group = {}, {}, {}
     for row in rows:
         source = origin(row)
@@ -415,6 +418,9 @@ def grouped_changes(rows, current, book):
         if len(matches) > 1 or (matches and name_key(matches[0]["name"]) != key[0]):
             raise HTTPException(409, f'{row["line"]}행의 기존 용어를 구별할 수 없습니다. 사전에서 원천과 동명 용어를 확인하세요.')
         prior = matches[0] if matches else None
+        if not prior and key[0] not in approved and (found := naming.nonstandard(row["name"], book.lexicon)):
+            raise HTTPException(409, f'{row["line"]}행 ‘{row["name"]}’에 표준 단어가 아닌 말이 있습니다 · '
+                                     + ", ".join(piece["text"] for piece in found) + ". 단어로 먼저 신청해 승인받거나 표준 단어로 바꾸세요.")
         group = ("existing", prior["line"]) if prior else key
         if owners.setdefault(path, (group, row.get("schema"))) != (group, row.get("schema")):
             raise HTTPException(409, f'{row["line"]}행의 원천에 서로 다른 용어 또는 스키마가 있습니다. 시스템·테이블을 구분해 주세요.')
@@ -445,12 +451,14 @@ def grouped_changes(rows, current, book):
             notes.add(row["citation"])
         elif row["basis"].startswith("AI"):
             notes.add(row["basis"] + " · 검증된 인용 없음")
+        elif row.get("origins", {}).get("definition") == "ai":
+            notes.add("AI 용어 설명 · 검증된 인용 없음")
     changes, groups = [], []
     for prior, after, sources, lines, notes in grouped.values():
         after["sources"] = list(sources.values())
         if after == prior:
             raise HTTPException(409, f"{lines[0]}행은 승인본과 같습니다. 신청 대상에서 제외하세요.")
-        checks = book.describe(after)["checks"]
+        checks = book.describe(after)["checks"] + naming.cautions(book.parts(after), book.lexicon)
         expected = links.computed(book.words, book.parts(after), "abbr")
         if expected and expected != after["abbr"]:
             checks.append("단어 사전 약어와 다름 · " + expected)
@@ -464,10 +472,11 @@ def origin_key(row):
 
 
 def master(store):
-    """원천 매핑 현황으로 쓰는 하나의 목록. 처음 열 때 만들고, 그전에 만든 작업표의 행을 모은다(같은 원천은 나중 작업표의 행)."""
+    """원천 마스터로 쓰는 하나의 목록. 처음 열 때 만들고, 그전에 만든 작업표의 행을 모은다(같은 원천은 나중 작업표의 행)."""
     with store.session(write=True) as db:
         row = db.execute("SELECT design FROM mapping_master WHERE id=1").fetchone()
         if row:
+            db.execute("UPDATE designs SET label=? WHERE id=? AND label!=?", (MASTER, row[0], MASTER))
             return row[0]
         design = db.execute("INSERT INTO designs(label,area,source,created,total) VALUES(?,?,?,?,0)",
                             (MASTER, "", None, workflow.now())).lastrowid
@@ -484,6 +493,74 @@ def master(store):
         db.execute("UPDATE designs SET total=? WHERE id=?", (len(merged), design))
         db.execute("INSERT INTO mapping_master VALUES(1,?)", (design,))
         return design
+
+
+def relinked(row, current, lexicon, rules, analyzed):
+    """승인된 사전에 맞춘 행과 상태. 사람이 고친 행은 같은 이름의 용어에 연결됐거나, 비어 있던 약어가 풀릴 때만 바꾼다."""
+    matches = lexicon.by_source.get(name_key(source_path(origin(row))), ())
+    term = matches[0] if len(matches) == 1 else None
+    if len(matches) > 1 and current in ("linked", "approved"):
+        return row, current
+    touched = current in ("rejected", "ai") or (row.get("reviewed") and current != "approved")
+    if touched and (not term or name_key(term.name) != name_key(row["name"])):
+        abbr = columns.resolve(lexicon, row["name"])["abbr"] if current == "missing" and row["name"] and not row["abbr"] else ""
+        if not abbr:
+            return row, current
+        new = {**row, "abbr": abbr}
+        rules.complete(new)
+        new.update(row.get("manual", {}))
+        new["origins"] = {**new["origins"], **{k: v for k, v in provenance(row).items() if v == "manual" and row.get(k)}}
+        return new, state(new)
+    new = {k: v for k, v in row.items() if k not in PERSONAL}
+    if term:
+        new.update(name=term.name, abbr=term.abbr, basis=LINKED, candidates=[term.name],
+                   domain=term.domain or row.get("source_domain", ""), definition=term.description or row.get("source_definition", ""))
+        rules.complete(new)
+        if current == "approved":
+            return {**row, **{k: new[k] for k in ("name", "abbr", "domain", "definition", "words", "english")}}, current
+        return new, state(new)
+    key = row["column"], row.get("korean", "")
+    if key not in analyzed:
+        analyzed[key] = columns.analyze(lexicon, *key)
+    new.update(analyzed[key], domain=row.get("source_domain", ""), definition=row.get("source_definition", ""))
+    rules.complete(new)
+    return new, state(new)
+
+
+PERSONAL = {"reviewed", "described", "draft", "manual", "manual_column", "recommendation_context", "citation", "target"}
+
+
+def refresh(store):
+    """원천 마스터의 매핑 상태와 사전으로 채운 값을 승인된 사전에 맞춘다. 승인 대기·삭제 행은 두고, 계산하는 동안 바뀐 행은 건너뛴다."""
+    counts = {"linked": 0, "unlinked": 0, "filled": 0, "changed": 0}
+    with store.session() as db:
+        item = db.execute("SELECT design FROM mapping_master WHERE id=1").fetchone()
+        if not item:
+            return counts
+        design = item[0]
+        lexicon = store.lexicon(db)
+        rules, analyzed, edits = Recommendations(links.catalog(store, db), lexicon), {}, []
+        for line, version, current, payload in db.execute(
+                "SELECT line,version,state,payload FROM design_rows WHERE design=? AND state NOT IN ('pending','deleted')", (design,)):
+            row = json.loads(payload)
+            new, after = relinked(row, current, lexicon, rules, analyzed)
+            if new != row or after != current:
+                edits.append((new, current, after, line, version))
+    if not edits:
+        return counts
+    with store.session(write=True) as db:
+        for new, before, after, line, version in edits:
+            text, search, system, table, _ = fields(new)
+            if not db.execute("""UPDATE design_rows SET version=version+1,payload=?,search=?,system=?,tbl=?,state=?,
+                                 change_id=CASE WHEN ?='approved' THEN change_id END WHERE design=? AND line=? AND version=?""",
+                              (text, search, system, table, after, after, design, line, version)).rowcount:
+                continue
+            counts["changed"] += 1
+            counts["linked"] += after == "linked" != before
+            counts["unlinked"] += before in ("linked", "approved") and after != before and after != "linked"
+            counts["filled"] += before == "missing" and after in ("ready", "reviewed")
+        bump(db, design)
+    return counts
 
 
 def add_rows(store, design, body, rows, apply):

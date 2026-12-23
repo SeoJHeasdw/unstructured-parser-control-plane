@@ -67,7 +67,7 @@ def fit(prompt, data):
     if "근거" not in data:
         raise ContextLimit()
     evidence = [{k: v for k, v in hit.items() if k != "폴더 설명"} for hit in data["근거"]]
-    protected = {c["target"]["passage"] for c in data.get("후보", {}).get("standard", [])}
+    protected = {c["target"]["passage"] for kind in ("standard", "nonstandard") for c in data.get("후보", {}).get(kind, []) if "target" in c}
     if evidence:
         protected.add(evidence[0]["id"])
     data["근거"] = [h for h in evidence if h["id"] in protected]

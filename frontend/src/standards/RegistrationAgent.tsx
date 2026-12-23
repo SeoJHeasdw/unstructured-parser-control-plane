@@ -22,7 +22,7 @@ export default function RegistrationAgent({agent,view,disabled,context,read,mode
   const input=useRef<HTMLTextAreaElement>(null);
   const follow=useRef(true), top=useRef(0);
   const [behind,setBehind]=useState(false);
-  const {turns,progress,stopping}=agent;
+  const {turns,progress}=agent;
   function toEnd() {
     follow.current=true;setBehind(false);
     if(feed.current)feed.current.scrollTop=feed.current.scrollHeight;
@@ -39,7 +39,7 @@ export default function RegistrationAgent({agent,view,disabled,context,read,mode
   async function pin(prompt:string) {
     if(saving || progress || editing || prompt===view.prompt)return;
     if(view.rows.some(r=>r.proposal || r.recommendation_context) && !await ask({
-      title:'고정 지시 변경',confirm:'변경 저장',body:'기존 후보는 이전 지시로 표시됩니다. 신청 용어는 유지되고 새 지시는 다음 추천부터 적용됩니다.'
+      title:'고정 지시 변경',confirm:'변경 저장',body:'기존 후보는 이전 지시로 표시됩니다. 확정 용어는 유지되고 새 지시는 다음 추천부터 적용됩니다.'
     }))return;
     setSaving(true);
     try {
@@ -70,7 +70,7 @@ export default function RegistrationAgent({agent,view,disabled,context,read,mode
     void agent.run(view.rows.filter(row=>offer.lines.includes(row.line)));
   }
   const finished=progress?.rows.filter(r=>!['waiting','active'].includes(r.state)).length ?? 0;
-  const state=!progress ? models.configured?'대기 중':'모델 연결 필요' : stopping ? '하던 행까지만 마치고 멈춥니다' :
+  const state=!progress ? models.configured?'대기 중':'모델 연결 필요' :
     progress.rows.length>1 ? finished+' / '+progress.rows.length+'행 추천 중' : progress.rows[0]?.step || progress.step;
   return <aside className="term-agent" aria-label="표준화 도우미">
     {dialog}
@@ -97,9 +97,9 @@ export default function RegistrationAgent({agent,view,disabled,context,read,mode
       }}><div className="agent-feed-inner">
       {!turns.length && <div className="agent-welcome">
         <h3>{!targets.length?'어떤 용어를 검토할까요?':again?targets.length+'행의 추천이 준비됐습니다':targets.length+'행이 추천을 기다립니다'}</h3>
-        <p>{again?'작업표에서 후보를 누르면 신청 용어로 들어갑니다. 근거가 궁금한 행은 아래에서 물어보세요.':
-          linked.length?'고른 업무 자료에서 이 작업의 컬럼을 이미 찾았습니다. 문장을 인용해 용어를 추천하고 사전과 맞춥니다.':
-          '컬럼의 뜻을 업무 자료에서 찾아 인용하고, 사전과 대조한 용어를 추천합니다.'}</p>
+        <p>{again?'작업표에서 추천을 누르면 확정 용어로 들어갑니다. 근거가 궁금한 행은 아래에서 물어보세요.':
+          linked.length?'고른 업무 자료에서 이 작업의 컬럼을 이미 찾았습니다. 용어 사전에서 맞는 표준 용어를 고르고, 없으면 새 용어를 제안합니다.':
+          '컬럼의 뜻을 업무 자료에서 찾아 용어 사전에서 맞는 표준 용어를 고르고, 없으면 새 용어를 제안합니다.'}</p>
         {!!linked.length && <ul className="agent-linked" aria-label="이 작업과 이어진 업무 자료">{linked.slice(0,3).map(doc=><li key={doc.id}>
           <button onClick={()=>read({source:doc.id,token:doc.tokens[0]})} data-tip="원문 열기"><FileText size={14} aria-hidden="true"/>
             <span><b>{(doc.자료 || view.names?.[doc.id] || '업무 자료').split('/').at(-1)}</b><small>{doc.tokens.slice(0,3).join(', ')}{doc.tokens.length>3 && ' 외 '+(doc.tokens.length-3)+'개'}</small></span><em>{doc.rows}행</em></button></li>)}
@@ -124,7 +124,7 @@ export default function RegistrationAgent({agent,view,disabled,context,read,mode
         <span className="std-spacer"/>
         {!progress && !!text.trim() && <button className="agent-pin-button" disabled={saving || disabled || text.trim()===view.prompt} onClick={()=>pin(text.trim())}
           data-tip="이 작업의 다음 추천·질문에 계속 적용합니다. 모델을 호출하지 않습니다."><Pin size={14}/>{view.prompt?'고정 지시 교체':'지시 고정'}</button>}
-        {progress?<button className="agent-send is-stop" aria-label="중지" data-tip="진행 중인 요청 후 중지" disabled={stopping} onClick={agent.stop}><Square size={12} fill="currentColor"/></button>:
+        {progress?<button className="agent-send is-stop" aria-label="중지" data-tip="바로 중지. 끝난 행은 남습니다." onClick={agent.stop}><Square size={12} fill="currentColor"/></button>:
           <button className="agent-send" aria-label="요청 보내기" data-tip="요청 보내기" data-tip-key="Enter" disabled={disabled || saving || !text.trim()} onClick={send}><ArrowUp size={17}/></button>}
       </div>
     </div>

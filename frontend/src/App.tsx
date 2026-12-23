@@ -8,7 +8,7 @@ import { WorkspaceFinder } from './WorkspaceFinder';
 import type { FinderItem } from './WorkspaceFinder';
 import { ResetGuide } from './ResetGuide';
 import { Held, LoadBar, Modal, PageHeader, ToastLayer, TooltipLayer } from './ui';
-import { destinations, sectionOf, standardHome, standardGroups, standardMenu, standardTitle, useWorkspaceRoute, workspaceHref } from './navigation';
+import { destinations, sectionOf, standardHome, standardGroups, standardMenu, standardMenuLabel, standardTitle, useWorkspaceRoute, workspaceHref } from './navigation';
 import type { ChunkTransfer, Preset } from './api/retrieval';
 import type { Page, WorkspaceRoute } from './navigation';
 
@@ -193,7 +193,7 @@ export default function App() {
     <hr className="shell-nav-rule" />
     {standardMenu.map(page => <div key={page}>
       {expanded && standardGroups[page] && <strong className="shell-nav-caption">{standardGroups[page]}</strong>}
-      {navLink(page, destinations[page].label, destinations[page].icon, standardHome(active) === page, expanded)}</div>)}
+      {navLink(page, standardMenuLabel(page), destinations[page].icon, standardHome(active) === page, expanded)}</div>)}
   </nav>;
   const settingsNav = (expanded: boolean) => <nav className="shell-nav-foot" aria-label="설정 메뉴">
     {navLink('models', '설정', Settings2, info.group === '설정', expanded)}

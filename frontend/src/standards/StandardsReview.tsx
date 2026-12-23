@@ -31,7 +31,7 @@ const reviewValue = (column: string, value: string) => column === 'action' ? act
 
 const TABS: Kind[] = ['terms', 'words', 'domains'];
 
-/** 용어 신청의 근거: 용어 등록 신청에서 고른 AI 추천(원문 인용)·비표준 추천, 아니면 사전·직접 입력. */
+/** 용어 신청의 근거: 용어 등록 신청에서 고른 AI 추천(원문 인용이 있거나 없는), 아니면 사전·직접 입력. */
 function basisOf(item: Change) {
   const quoted = item.warnings.find(w => w.includes('“'));
   if (quoted) return {label: 'AI 추천 · 원문 인용', detail: quoted, inferred: false};

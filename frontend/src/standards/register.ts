@@ -2,23 +2,30 @@ import { registrationRequest } from './stream';
 import type { ModelChoice } from './ai';
 import type { LiveRequest } from './stream';
 import { json, send } from './api';
+import type { Piece } from './api';
 import type { Design, Row } from './designs';
 import type { Receipt } from './governance';
 
 export type Similar = {relation: string; name: string; abbr: string; domain: string; id: string; sources: number; line: number};
 type Quote = {source: number; passage: number; quote: string; token?: string};
+/** 이름을 이루는 말. word·digits는 표준, 나머지는 비표준 단어다. name은 동의어·금칙어가 가리키는 표준 단어. */
+export type TermPiece = {text: string; kind: Piece['kind']; name: string};
 export type Candidate = {
+  pieces?: TermPiece[]; cautions?: string[];
   basis?: string; origins?: Row['origins']; name: string; origin: 'standard' | 'nonstandard' | 'dictionary'; definition: string; reason: string; words: string; abbr: string; english: string;
   draft_fields?: Partial<Record<'english' | 'abbr' | 'domain', string>>; comparison?: string;
   unknown: string[]; domain: string; domains: string[]; compare: Similar[]; citation?: string; target?: Quote;
 };
 export type Proposal = {context?:string;dictionary?:Candidate[];version?:number; prompt?:string; standard: Candidate[]; nonstandard: Candidate[]; errors: {standard?: string; nonstandard?: string; review?:string}; review?:string; hits?:number; matches?:number; queries?:string[]; instruction?:string; at: string; documents: number[]};
-export type RegistrationField = 'standard' | 'nonstandard' | 'name' | 'english' | 'abbr' | 'definition';
-export type WorkRow = Row & {recommendation_context?:string;manual_column?:'name'|'standard'|'nonstandard'; compare?: Similar[]; proposal?: Proposal | null};
+export type RegistrationField = 'standard' | 'nonstandard' | 'name' | 'english' | 'abbr' | 'domain' | 'definition';
+export type WorkRow = Row & {recommendation_context?:string;manual_column?:'name'|'standard'|'nonstandard'; compare?: Similar[]; pieces?: TermPiece[]; proposal?: Proposal | null};
+export type FinalRow = WorkRow & {domains?: string[]; notice?: string};
 export type Linked = {id: number; tokens: string[]; rows: number; 자료?: string};
 export type WorkView = {
   context?:string; id: number; name?: string; design: Design; author: string; created: string; closed?: boolean; prompt: string; documents: number[];
   linked: Linked[]; names: Record<string, string>; rows: WorkRow[];
+  /** words: 단어 사전의 판, pending_words: 승인 대기 중인 새 단어 */
+  words?: string | null; pending_words?: string[];
 };
 export type Choice = {line: number; version: number; name: string; english: string; abbr: string; definition: string; domain: string;
   origin: 'standard' | 'nonstandard' | 'dictionary' | 'manual'; context?:string; target?: Quote};
@@ -39,7 +46,6 @@ export const submitWork = (id: number, author: string, note: string, rows: Row[]
   send<Receipt>(root + id + '/submit', json('POST', {author, note, context, lines: rows.map(r => r.line),
     versions: Object.fromEntries(rows.map(r => [r.line, r.version]))}));
 
-export const englishDraft=(id:number,row:WorkRow,item:Candidate,choice:ModelChoice)=>
-  send<Candidate>(root+id+'/rows/'+row.line+'/english',json('POST',{
-    version:row.version,context:row.proposal?.context,origin:item.origin,name:item.name,...choice,
-  }));
+/** 신청 검토를 열 때 확정 용어의 영문명·영문 약어·도메인·용어 설명을 채운다. notice는 채우지 못한 까닭. */
+export const finalizeRow = (id: number, row: WorkRow, choice: ModelChoice, context?: string) =>
+  send<FinalRow>(root + id + '/rows/' + row.line + '/finalize', json('POST', {version: row.version, context, ...choice}));

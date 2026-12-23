@@ -9,9 +9,16 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
 FACTS = 4
+PREVIEWED = ("question", "plan", "combined")
 NAME = re.compile(r"[가-힣A-Za-z0-9 ]{1,80}")
 # 여는 말은 앞으로 할 일만 담는다. 사실을 단정하는 문장은 인용 없이 보일 수 없다.
 OPENING = re.compile(r"[^<>{}\n]{4,90}(?:겠습니다|볼게요|할게요|드릴게요)[.!]?")
+
+
+
+class Cancelled(Exception):
+    """담당자가 요청을 중지했다."""
+
 
 _current = ContextVar("registration_progress", default=None)
 
@@ -52,9 +59,14 @@ def say(text):
         run.say(text)
 
 
+def check():
+    if (run := _live()) and run.cancelled:
+        raise Cancelled()
+
+
 def preview_callback():
     run = _live()
-    return run and {"question": run.preview, "plan": run.opening, "combined": run.candidates}.get(run.stage)
+    return run.receive if run and run.writing else None
 
 
 def _visible(content):
@@ -111,7 +123,8 @@ class Run:
         self.loop = asyncio.get_running_loop()
         self.frames = []
         self.ready = asyncio.Event()
-        self.stage = ""
+        self.stage = self.writing = ""
+        self.cancelled = False
         self.shown = ""
         self.said = False
         self.drafts = []
@@ -122,12 +135,20 @@ class Run:
         try:
             with track(self):
                 self.emit("result", execute())
+        except Cancelled:
+            self.emit("failure", {"status": 499, "message": "중지했습니다."})
         except HTTPException as exc:
             self.emit("failure", {"status": exc.status_code, "message": exc.detail})
         except Exception:
             self.emit("failure", {"status": 500, "message": "요청 처리에 실패했습니다. 작업표를 다시 확인하세요."})
 
     def report(self, name):
+        if self.cancelled:
+            raise Cancelled()
+        if name.startswith("retry_"):
+            self.drafts = []
+        elif name != "thinking":
+            self.writing = name if name in PREVIEWED else ""
         if self.stage != name:
             self.stage = name
             self.emit("stage", name)
@@ -139,6 +160,11 @@ class Run:
         self.frames.append(_frame(len(self.frames)+1, kind, value))
         self.done = kind in ("result", "failure")
         self.ready.set()
+
+    def receive(self, content):
+        """모델이 보낸 조각마다 불린다. 아직 추론만 받았으면 빈 글이다."""
+        self.report(self.writing if _visible(content).strip() else "thinking")
+        {"question": self.preview, "plan": self.opening, "combined": self.candidates}[self.writing](content)
 
     def preview(self, content):
         text, _ = _first_field(content, "answer", 1600)
@@ -188,6 +214,10 @@ class Streams:
         run = self.runs[identity] = Run(execute)
         run.worker.add_done_callback(lambda _: run.loop.call_later(300, self.runs.pop, identity, None))
         return response(run.follow(0))
+
+    def cancel(self, rid, key):
+        if run := self.runs.get((rid, key)):
+            run.cancelled = True
 
     def resume(self, rid, key, after):
         run = self.runs.get((rid, key))

@@ -16,6 +16,7 @@ import type { FilterSource } from './columnFilters';
 import DesignImport from './DesignImport';
 import * as api from './designs';
 import type { Edit, Filter, Page, Row } from './designs';
+import SyncControl from './SyncControl';
 import { useSources } from './useSources';
 import TermReview from './TermReview';
 import { RecommendationDialog } from './RecommendationDialog';
@@ -30,7 +31,7 @@ type Ask = {kind:'request'|'delete'|'restore'; scope:'selected'|'filtered'};
 const TITLES: Record<Ask['kind'], string> = {request:'용어 일괄 신청', delete:'원천 행 삭제', restore:'삭제한 행 복원'};
 const VERBS: Record<Ask['kind'], string> = {request:'신청하기', delete:'삭제', restore:'복원'};
 
-/** 모델링팀의 원천 매핑 현황: 원천 컬럼 한 목록을 시스템별로 보고 사전으로 맞춘다. AI 추천은 용어 등록 신청에서 한다. */
+/** 모델링팀의 원천 마스터: 원천 컬럼 한 목록을 시스템별로 보고 사전으로 맞춘다. AI 추천은 용어 등록 신청에서 한다. */
 export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const catalog = useSources(active);
   const [id,setId] = useState<number>();
@@ -212,14 +213,14 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const empty = !!data && !data.design.total;
   return <div className="std-page design-page">
     {(error || catalog.error) && !ask && !detail && <p className="std-error" role="alert">{error || catalog.error}</p>}
-    {stale && <div className="std-note is-warn">팀원이 원천 매핑 현황을 변경했습니다. <button className="text-button" disabled={locked} onClick={reload}>최신 값 불러오기</button></div>}
-    {!data && !error && <LoadBar label="원천 매핑 현황을 읽는 중…"/>}
+    {stale && <div className="std-note is-warn">팀원이 원천 마스터를 변경했습니다. <button className="text-button" disabled={locked} onClick={reload}>최신 값 불러오기</button></div>}
+    {!data && !error && <LoadBar label="원천 마스터를 읽는 중…"/>}
     {active && id && adding && <Modal open size="lg" title={adding==='remove' ? '원천 행 삭제' : '원천 컬럼 더하기'} onClose={()=>setAdding(undefined)}>
       <DesignImport key={adding} design={id} mode={adding} sources={catalog.sources} domains={catalog.domains} cancel={()=>setAdding(undefined)}
         done={(text,values)=>{setAdding(undefined);toast(text);if(values)setSamples(prev=>({...prev,...values}));reload();}}/></Modal>}
     {data && sheet && empty && <section className="panel design-sheet design-empty-state">
       <h3>원천 컬럼이 아직 없습니다</h3>
-      <p>원천 매핑 현황은 원천 DB의 컬럼 한 줄마다 시스템·스키마·테이블·컬럼과 매핑된 용어를 담는 목록입니다. 처음에는 고정 열 양식에 원천 목록을 채워 한 번 올리고, 그 뒤로는 바뀐 행만 더하거나 지웁니다.</p>
+      <p>원천 마스터는 원천 DB의 컬럼 한 줄마다 시스템·스키마·테이블·컬럼과 매핑된 용어를 담는 목록입니다. 처음에는 고정 열 양식에 원천 목록을 채워 한 번 올리고, 그 뒤로는 바뀐 행만 더하거나 지웁니다.</p>
       <div className="design-empty-actions">
         <button className="button-primary" disabled={locked} onClick={()=>{clear();setAdding('add');}}><Plus size={15}/>행 추가</button>
         <a className="button-secondary" href={api.template('add')} download><FileSpreadsheet size={15}/>추가 양식 내려받기</a>
@@ -247,7 +248,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
         <span className="std-spacer"/>
         <div className="design-tools">
           <button className="button-quiet" aria-label="목록 새로고침" data-tip="목록 새로고침" disabled={locked} onClick={()=>{clear();reload();}}><RefreshCw size={15}/></button>
-          {id && <a className="button-quiet" href={api.excel(id)} aria-label="Excel 내려받기" data-tip="현재 원천 매핑 현황 전체를 Excel로 내려받기"><FileSpreadsheet size={15}/></a>}
+          {id && <a className="button-quiet" href={api.excel(id)} aria-label="Excel 내려받기" data-tip="현재 원천 마스터 전체를 Excel로 내려받기"><FileSpreadsheet size={15}/></a>}
           <button className="button-quiet" disabled={locked || !!adding || !!bulk} onClick={()=>{clear();setAdding('remove');}}
             data-tip="표에서 행을 체크하면 바로 지울 수 있습니다. 많으면 지울 목록을 Excel로 올립니다."><Trash2 size={15}/>행 삭제</button>
           <button className="button-secondary" disabled={locked || !!adding || !!bulk} onClick={()=>{clear();setAdding('add');}}><Plus size={15}/>행 추가</button>
@@ -270,6 +271,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
           <button className="text-button" disabled={locked} onClick={()=>setSelection([])}>선택 해제</button></> :
           (['missing','pending','rejected','deleted'] as const).map(state=>!!data.counts[state] && <button className="design-quick" key={state} disabled={locked}
             aria-pressed={filter.state===state} onClick={()=>change({state:filter.state===state?'':state})}>{api.states[state]} <b>{data.counts[state]?.toLocaleString()}</b></button>)}
+        {!selection.length && <SyncControl active={active} disabled={locked} watch={refresh} done={reload} failed={setError}/>}
         <span className="std-spacer"/>
         {deletedView ? <button className="button-secondary" disabled={locked || !selected.length} onClick={()=>{clear();setAsk({kind:'restore',scope:'selected'});}}>
           <Undo2 size={15}/>선택 {selected.length}행 복원</button> : <>

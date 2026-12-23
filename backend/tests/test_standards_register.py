@@ -46,7 +46,7 @@ def test_handover_is_capped_at_one_hundred_rows(client):
     assert client.get(ROOT + "/changes").json()["total"] == 0
 
 
-def test_candidates_share_context_but_only_standard_names_require_quotes(client, publish_standard):
+def test_candidates_are_sorted_by_the_term_dictionary(client, publish_standard):
     design, doc, other = setup(client, publish_standard)
     work = client.post(f"{ROOT}/designs/{design}/registrations", json={"author": "모델링", "lines": [1, 2]}).json()
     view = client.get(f"{ROOT}/registrations/{work['id']}").json()
@@ -69,11 +69,12 @@ def test_candidates_share_context_but_only_standard_names_require_quotes(client,
     client.put(f"{ROOT}/registrations/{work['id']}", json={"prompt": "정비팀 표현을 우선한다", "documents": [doc, other]})
     proposal = client.post(f"{ROOT}/registrations/{work['id']}/rows/1/suggest").json()
     standard, nonstandard = proposal["standard"], proposal["nonstandard"]
-    assert [c["name"] for c in standard] == ["설비 자산 번호"]
-    first = standard[0]
+    assert [c["name"] for c in standard] == ["설비 번호"] and "citation" not in standard[0]
+    first = nonstandard[0]
+    assert first["name"] == "설비 자산 번호"
     assert (first["abbr"], first["english"], first["words"], first["domain"]) == ("EQUIP_AST_NO", "Equipment Asset Number", "설비+자산+번호", "번호 V25")
     assert "순서대로 부여하는 번호" in first["citation"] and first["target"]["source"] == doc
-    assert [(c["name"], c["abbr"], c["unknown"]) for c in nonstandard] == [("장비 고유 번호", "", ["장비", "고유"]), ("자산 번호", "AST_NO", [])]
+    assert [(c["name"], c["abbr"], c["unknown"]) for c in nonstandard[1:]] == [("장비 고유 번호", "", ["장비", "고유"]), ("자산 번호", "AST_NO", [])]
     assert "미등록 단어" in calls[1][0] and "빈 배열" in calls[1][0]
     standard_prompt, standard_data = calls[0]
     assert "정비팀 표현을 우선한다" not in standard_prompt and standard_data["기본 지시"] == "정비팀 표현을 우선한다"
@@ -82,9 +83,9 @@ def test_candidates_share_context_but_only_standard_names_require_quotes(client,
     assert blind_data["근거"] == standard_data["근거"]
     assert "정비팀" not in blind_prompt and set(blind_data) == {"컬럼", "근거", "기본 지시"} and blind_data["컬럼"]["컬럼"] == "EQNO"
     stored = client.get(f"{ROOT}/registrations/{work['id']}").json()["rows"][0]["proposal"]
-    assert stored["standard"][0]["name"] == "설비 자산 번호"
+    assert stored["nonstandard"][0]["name"] == "설비 자산 번호"
     lonely = client.post(f"{ROOT}/registrations/{work['id']}/rows/2/suggest").json()
-    assert lonely["standard"] == [] and "찾지 못했습니다" in lonely["errors"]["standard"]
+    assert [c["name"] for c in lonely["standard"]] == ["설비 번호"] and "찾지 못했습니다" in lonely["errors"]["standard"]
 
 
 def test_a_chosen_candidate_is_written_to_the_mapping_row_and_submitted_for_approval(client, publish_standard):
@@ -94,9 +95,9 @@ def test_a_chosen_candidate_is_written_to_the_mapping_row_and_submitted_for_appr
     passage = client.get(f"{ROOT}/evidence", params={"domain": "설비관리", "q": "EQNO"}).json()[0]["id"]
     chosen = client.post(f"{ROOT}/registrations/{work}/rows/1/choose", json={
         "line": 1, "version": row["version"], "name": "설비 자산 번호", "definition": "설비 자산을 식별하는 번호",
-        "domain": "번호 V25", "english": "Equipment Asset Number", "origin": "standard",
+        "domain": "번호 V25", "english": "Equipment Asset Number", "origin": "nonstandard",
         "target": {"source": doc, "passage": passage, "quote": "순서대로 부여하는 번호"}}).json()
-    assert (chosen["abbr"], chosen["basis"], chosen["state"]) == ("EQUIP_AST_NO", "AI 원문 인용", "reviewed")
+    assert (chosen["abbr"], chosen["basis"], chosen["state"]) == ("EQUIP_AST_NO", "AI 비표준 추천", "reviewed")
     assert "순서대로 부여하는 번호" in chosen["citation"]
     stale = client.post(f"{ROOT}/registrations/{work}/rows/1/choose", json={"line": 1, "version": row["version"], "name": "다른 이름"})
     assert stale.status_code == 409
@@ -121,7 +122,8 @@ def test_ai_drafts_fill_gaps_but_cannot_replace_dictionary_values_or_claim_a_quo
         {"name": "장비 내용", "definition": "장비의 메모", "abbr": "1 - X", "domain": "설명 V500"}]})
     known, partial, invalid = client.post(f"{ROOT}/registrations/{rid}/rows/2/suggest").json()["nonstandard"]
     assert (known["english"], known["abbr"], known["domain"]) == ("Asset Number", "AST_NO", "번호 V25")
-    assert partial["draft_fields"] == {"english": "Device Number", "abbr": "DEV_NO"}
+    assert not partial["draft_fields"] and not partial["english"] and not partial["abbr"]
+    assert [(p["text"], p["kind"]) for p in partial["pieces"]] == [("장비", "unknown"), ("번호", "word")]
     assert partial["comparison"] == "메모보다 식별자에 가깝다." and "citation" not in partial
     assert not invalid["draft_fields"] and not invalid["domain"]
     assert not client.get(f"{ROOT}/registrations/{rid}").json()["rows"][0]["name"]
@@ -228,7 +230,7 @@ def test_registration_cell_edits_preserve_sources_and_check_version(client, publ
     client.app.state.standards_chat = lambda: lambda *_, **kw: json.dumps({"terms": [
         {"name": "설비 자산 번호", "definition": "설비를 식별하는 번호", "id": 1, "quote": "순서대로 부여하는 번호"}]})
     proposed = client.post(url + "/suggest").json()
-    candidate = proposed["standard"][0]
+    candidate = proposed["nonstandard"][0]
     saved = client.post(url + "/choose", json={**candidate, "line": 1, "version": 1}).json()
     assert saved["target"]["source"] == doc
 
@@ -272,7 +274,7 @@ def test_registration_conflicting_english_is_not_silently_merged(client, publish
     rid = client.post(f"{ROOT}/designs/{design}/registrations", json={"lines": [1, 2]}).json()["id"]
     url = f"{ROOT}/registrations/{rid}"
     for line, english in enumerate(["Equipment Code", "Machine Code"], 1):
-        client.post(f"{url}/rows/{line}/choose", json={"line": line, "version": 1, "name": "설비 코드",
+        client.post(f"{url}/rows/{line}/choose", json={"line": line, "version": 1, "name": "자산 설비",
                                                        "abbr": "EQ_CD", "english": english}).raise_for_status()
     response = client.post(url+"/submit", json={"author": "담당", "lines": [1, 2]})
     assert response.status_code == 409 and "영문명" in response.json()["detail"]
@@ -288,17 +290,16 @@ def test_recommendation_spacing_follows_registered_units_in_both_columns(client,
         for raw, expected, abbr in [("지점ID", "지점 ID", "BR_ID"), ("사업 장 I D", "사업장 ID", "SITE_ID"),
                                     ("사업장id", "사업장 ID", "SITE_ID"), ("미등록 표현ID", "미등록 표현 ID", ""),
                                     ("지점1ID", "지점1 ID", "BR1_ID")]:
-            item = finish({"name": raw, "definition": "식별자", "citation": "사업장ID", "target": {}}, origin)
+            item = finish({"name": raw, "definition": "식별자", "citation": "사업장ID", "target": {"source": 1}}, origin)
+            assert item["citation"] == "사업장ID"
             assert (item["name"], item["abbr"]) == (expected, abbr)
-            if origin == "standard":
-                assert item["citation"] == "사업장ID"
             if abbr == "SITE_ID":
                 assert item["words"] == "사업장+ID"
     for raw, expected, unknown in [("정지 시간", "정지 시간", ["정지", "시간"]), ("작업 지시번호", "작업 지시 번호", ["작업"]),
                                    ("정지 시간번호", "정지 시간 번호", ["정지", "시간"])]:
         item = finish({"name": raw, "definition": "설명"}, "nonstandard")
         assert (item["name"], item["unknown"]) == (expected, unknown)
-    assert register.Finisher(client.app.state.standards, refine_candidates=False)(
+    assert register.Finisher(client.app.state.standards, respace=False)(
         {"name": "지점ID", "definition": "식별자"}, "nonstandard")["name"] == "지점ID"
 
 

@@ -18,14 +18,14 @@ export const labels = {
   note: '비고', format: '형식', type: 'TYPE', length: 'LENGTH', deleted: 'DEL_YN',
 };
 type Field = keyof typeof labels;
-export type Edit = { mode: Exclude<Action, 'restore'>; entry?: Entry; seed?: Partial<Entry>; base: string | null; label?: string };
+export type Edit = { mode: Exclude<Action, 'restore'>; entry?: Entry; seed?: Partial<Entry>; base: string | null; label?: string; note?: string };
 
 export default function EntryEditor({ kind, edit, close, done }: {
   kind: Kind; edit: Edit; close: () => void; done: (receipt: Receipt) => void;
 }) {
   const fields: Field[] = kind === 'domains' ? ['name','domain','format','type','length','note'] : kind === 'terms'
     ? ['name','id','words','domain','abbr','english','description','note','sources']
-    : ['name','abbr','description','english','id','classifier','synonyms','similar','forbidden','note'];
+    : ['name','abbr','description','english','classifier','synonyms','similar','forbidden','note'];
   const [origins,setOrigins] = useState<Origin[]>(edit.entry?.sources?.length ? edit.entry.sources : [{system:'',table:'',column:''}]);
   const [values, setValues] = useState<Record<string,string>>(() => Object.fromEntries(fields.map(key => {
     const v = (edit.entry ?? edit.seed)?.[key];
@@ -39,16 +39,17 @@ export default function EntryEditor({ kind, edit, close, done }: {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [conflict,setConflict] = useState('');
+  const [promote,setPromote] = useState('');
   const wordText = kind === 'words' && edit.mode !== 'delete' && values.name.trim()
-    ? toTsv([['단어','약어','영문명','동의어','금칙어'],[values.name,values.abbr,values.english,values.synonyms,values.forbidden]]) : '';
+    ? toTsv([['단어','약어','영문명','단어 정의','동의어','금칙어'],[values.name,values.abbr,values.english,values.description,values.synonyms,values.forbidden]]) : '';
   const original = edit.mode === 'edit' ? edit.entry?.line : undefined;
   useEffect(() => {
     let live = true;
-    setConflict('');
+    setConflict(''); setPromote('');
     if (!wordText) return;
     const timer=window.setTimeout(()=>{
-      send<{conflict:string}>('/api/standards/dictionary/words/check',json('POST',{text:wordText,original_line:original}))
-        .then(result=>{if(live)setConflict(result.conflict || '');},()=>{});
+      send<{conflict:string;notice?:string}>('/api/standards/dictionary/words/check',json('POST',{text:wordText,original_line:original}))
+        .then(result=>{if(live){setConflict(result.conflict || '');setPromote(result.notice || '');}},()=>{});
     },300);
     return ()=>{live=false; window.clearTimeout(timer);};
   },[wordText,original]);
@@ -117,8 +118,8 @@ export default function EntryEditor({ kind, edit, close, done }: {
   const hints:Partial<Record<Field,string>> = {
     name:kind === 'terms' ? '예) 고객 번호' : kind === 'domains' ? '예) 코드, 일시, 수량, 번호' : '예) 고객',
     abbr:kind === 'words' ? '예) CUST' : '예) CUST_NO', english:kind === 'words' ? '예) Customer' : '예) Customer Number',
-    id:'관리하는 ID가 있으면 입력', domain:'예) V10, I10, N(12,2), DTM', synonyms:'표준 단어로 쓰지 않는 같은 뜻의 말, 쉼표로 구분',
-    similar:'뜻이 가까운 다른 표준 단어, 쉼표로 구분', forbidden:'사용을 제한할 표현을 쉼표로 구분',
+    id:'관리하는 ID가 있으면 입력', domain:'예) V10, I10, N(12,2), DTM', synonyms:'같은 뜻이라 표준으로 등록하지 않을 말, 쉼표로 구분',
+    similar:'뜻이 비슷한 다른 표준 단어, 쉼표로 구분', forbidden:'이 단어 대신 쓰지 않을 말, 쉼표로 구분',
     format:'비우면 표준 도메인에서 · I C V DTM BIG N B', type:'비우면 형식에서 · VARCHAR 등', length:'예) 10, 12,2',
   };
   const form = (
@@ -128,7 +129,7 @@ export default function EntryEditor({ kind, edit, close, done }: {
         {!!changed.length && <button className="text-button" onClick={() => {
           setValues(initial.values);setOrigins(initial.origins);setUnlock(false);setDraft(undefined);setOptions([]);setError('');
         }}><RotateCcw size={14}/> 변경 {changed.length}건 되돌리기</button>}
-        {edit.entry?.id && <button className="text-button" onClick={() => {
+        {kind !== 'words' && edit.entry?.id && <button className="text-button" onClick={() => {
           if (unlock) setValues({...values,id:initial.values.id});
           setUnlock(!unlock);
         }}><LockKeyhole size={14}/>{unlock ? '기존 ID로 잠그기' : 'ID 수정 허용'}</button>}
@@ -158,6 +159,7 @@ export default function EntryEditor({ kind, edit, close, done }: {
           </label>;
         })}
       {!remove && kind === 'domains' && <p className="wide">도메인 그룹 하나에 여러 규격을 등록할 수 있습니다. 규격을 수정하면 연결된 용어도 함께 변경됩니다. 형식·TYPE·LENGTH를 비우면 표준 도메인에서 채웁니다.</p>}
+      {promote && <p className="wide std-note" role="status">{promote}</p>}
       {!remove && kind === 'words' && <section className="wide gov-ai">
         <div className="gov-bar">
           <button className="button-secondary std-ai-action" disabled={!catalog.connected || !values.name.trim()} onClick={recommend}>
@@ -194,5 +196,5 @@ export default function EntryEditor({ kind, edit, close, done }: {
 
     </fieldset>);
   return <Modal open submitOnEnter size={kind === 'terms' ? 'lg' : undefined} title={kinds[kind] + ' ' + (edit.mode === 'add' ? '신청' : actions[edit.mode] + ' 요청')} onClose={cancel}
-    subtitle={edit.seed?.name && edit.label ? '원본에서 선택한 글을 가져왔습니다. * 필수 입력' : edit.seed ? '단어 조합과 영문 표기를 가져왔습니다. 새 용어의 원천과 규격, 설명을 입력하세요.' : '* 필수 입력 · 검토를 거쳐 승인된 내용만 사전에 반영됩니다.'} footer={footer}>{form}</Modal>;
+    subtitle={edit.note ?? (edit.seed?.name && edit.label ? '원본에서 선택한 글을 가져왔습니다. * 필수 입력' : edit.seed ? '단어 조합과 영문 표기를 가져왔습니다. 새 용어의 원천과 규격, 설명을 입력하세요.' : '* 필수 입력 · 검토를 거쳐 승인된 내용만 사전에 반영됩니다.')} footer={footer}>{form}</Modal>;
 }

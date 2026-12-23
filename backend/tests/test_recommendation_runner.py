@@ -73,7 +73,8 @@ def test_all_243_after_start_response(harness, document, count):
     assert job["usage"]["reserved"] == 0
     detail = client.get(url+"/rows/328").json()
     assert detail["proposal"]["review"] == "확인 완료"
-    assert len(detail["proposal"]["standard"]) == int(document)
+    assert not detail["proposal"]["standard"]
+    assert sum("target" in c for c in detail["proposal"]["nonstandard"]) == int(document)
     assert detail["steps"][0]["status"] == ("done" if document else "no_evidence")
     events = client.get(url+"/events?after=2").json()
     assert [e["seq"] for e in events["events"]] == list(range(3, 203))
@@ -116,7 +117,7 @@ def test_pause_during_standard_and_continue_after_saved_response(harness, monkey
     assert command(client, url, "pause")["status"] == "pausing"
     release.set()
     assert until(client, url, "paused")["usage"]["attempts"] == 2
-    assert client.get(url+"/rows/1").json()["proposal"]["standard"]
+    assert client.get(url+"/rows/1").json()["proposal"]["nonstandard"]
     command(client, url, "resume")
     assert until(client, url)["usage"]["attempts"] == len(gateway.sent) == 4
 
