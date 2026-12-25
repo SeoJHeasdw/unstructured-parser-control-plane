@@ -24,7 +24,7 @@ def read(tmp_path, *pages, options=None, earlier=False):
     policies = {"pdf_tables": "cells", **({} if earlier else {"pdf_aligned_tables": "cells", **(options or {})})}
     source = read_source(path, "PDF", settings, source_dialect("PDF", {**parsed.evidence, "policies": policies}))
     spots = verify(source, parsed.markdown, [loc.model_dump() for loc in parsed.locations], parsed.parser, "PDF", parsed.evidence)["spots"]
-    assert {spot["kind"] for spot in spots} <= {"table_layout"}
+    assert {spot["kind"] for spot in spots} <= {"table_layout", "formula_layout"}
     return parsed.markdown, spots
 
 

@@ -9,7 +9,7 @@ export const labels: Record<string, string> = {
   unit_missing: '본문 대량 누락', added: '결과에만 있는 글', missing: '원문 누락', changed: '내용 변경', moved: '위치 변경',
   garbled: '결과 글자 깨짐', extra_number: '추가 숫자', symbol: '기호 차이', alternative_only: '메일 대체 본문',
   cell_changed: '셀 값 변경', cell_swapped: '셀 뒤바뀜', cell_missing: '셀 누락', cell_added: '셀 추가', cell_moved: '셀 이동',
-  row_extra: '행 추가', row_missing: '행 누락', row_moved: '행 순서 변경', grid_width: '열 수 차이', chart_table: '차트 표 차이', chart_conflict: '차트 값 충돌', table_layout: '표 구조',
+  row_extra: '행 추가', row_missing: '행 누락', row_moved: '행 순서 변경', grid_width: '열 수 차이', chart_table: '차트 표 차이', chart_conflict: '차트 값 충돌', table_layout: '표 구조', formula_layout: '식 구조',
   no_findings: '의심점 없음', pass_candidate: '통과 후보', undetermined: '판정 불가', needs_review: '검수 필요',
 };
 export const severity = { high: '높음', medium: '보통', low: '낮음' };

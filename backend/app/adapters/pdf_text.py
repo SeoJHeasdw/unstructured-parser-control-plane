@@ -73,7 +73,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     from app.pdf_layers import big_pictures, blank_page, observe, removed_warning
     from app.pdf_links import page_links
     from app.pdf_model_grid import as_dict
-    from app.pdf_page import PageText, Table, continued_columns, read_page
+    from app.pdf_page import READING, PageText, Table, continued_columns, read_page
     pages: dict[int, str] = {}
     blank: set[int] = set()  # 그려진 것이 없는 쪽: 놓친 글이 아니라 OCR에도 보내지 않는다
     reordered: list[int] = []
@@ -81,6 +81,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     tables: dict[int, list[Table]] = {}  # 쪽 → 칸으로 읽은 표
     read_tables = chosen(options, "pdf_tables") == "cells"
     aligned = chosen(options, "pdf_aligned_tables") == "cells"
+    drawn: set[int] = set()  # 글의 일부가 글자가 아니라 그림으로 그려진 쪽
     asked: dict[int, list[Unsure]] = {}  # 쪽 → 글자가 놓인 자리로 칸을 정하지 못해 모델에 물을 표
     removed: dict[int, dict] = {}  # 쪽 → 화면에 보이지 않아 뺀 글자(CropBox 밖·가린 글자)
     pictures: dict[int, list[tuple[float, float, float, float]]] = {}  # 쪽 → 큰 그림 상자(왼쪽 위 기준, PDF 포인트)
@@ -92,7 +93,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
         columns = None if layers.regions else numbered_columns(page, textpage)
         shown = read_page(page, textpage, layers, keep_covered=chosen(options, "pdf_covered") == "include",
                           keep_outside=chosen(options, "pdf_cropped") == "include", tables=read_tables,
-                          aligned=aligned, strikes=True, columns=columns, grids=grids)
+                          aligned=aligned, strikes=True, columns=columns, grids=grids, reading=READING)
         return shown, bool(columns and not shown.tables)
 
     def written(shown: PageText) -> str:
@@ -109,7 +110,9 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                     if moved:
                         reordered.append(index + 1)
                     pages[index + 1] = written(shown)
-                    if ocr.configured and aligned and shown.doubts and not garbled(pages[index + 1]) and (found := unsure(page, shown)):
+                    if layers.drawn:
+                        drawn.add(index + 1)
+                    if ocr.configured and aligned and shown.doubts and not layers.drawn and not garbled(pages[index + 1]) and (found := unsure(page, shown)):
                         asked[index + 1] = found
                     if not pages[index + 1].strip() and blank_page(page):
                         blank.add(index + 1)
@@ -149,7 +152,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     for number, lines_ in forms.items():  # 양식 입력값: 글자 층에는 이름표만 있고 값은 위젯에만 있다
         block = "\n".join(lines_)
         pages[number] = f"{pages.get(number, '').rstrip()}\n\n{block}" if (pages.get(number) or "").strip() else block
-    broken = [number for number, text in pages.items() if text and garbled(text)]
+    broken = [number for number, text in pages.items() if text and (number in drawn or garbled(text))]
     empty = [number for number, text in pages.items() if not text.strip() and number not in blank]
     describe = wants_description(settings, options)
     read, repeated, truncated = {}, [], set()
@@ -221,7 +224,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     warnings += [*ocr.notes(), *ocr.unread_notes("PDF 쪽")]
     if read:
         warnings.append(notice("ocr-read", "OCR 모델로 읽은 PDF 쪽: " + ", ".join(map(str, sorted(read))) + f" ({ocr.name}). "
-                        + (f"이 중 {', '.join(map(str, garbled_read))}쪽은 글자 층이 깨져 있어(글꼴에 글자 대응표가 없음) 쪽 그림을 읽은 글로 바꿨습니다. "
+                        + (f"이 중 {', '.join(map(str, garbled_read))}쪽은 글자 층이 깨져 있어(글꼴에 글자 대응표가 없거나 글의 일부가 그림으로 그려짐) 쪽 그림을 읽은 글로 바꿨습니다. "
                            if garbled_read else "") + OCR_READ_WARNING.split(". ", 1)[1]))
     if describe and not ocr.configured:
         warnings.append(DESCRIPTION_UNAVAILABLE)
@@ -242,7 +245,10 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     if hidden:
         warnings.append(notice("hidden-layer", HIDDEN_LAYER_WARNING + ", ".join(map(str, sorted(hidden)))
                         + ". 이 글자는 화면에 그려지지 않는 층(스캔 + OCR 층으로 보임)에서 읽어, 보이는 값과 같은지 확인되지 않았습니다. 숫자·단위는 원본 그림과 대조해 주세요."))
-    if broken:
+    if missing := [number for number in broken if number in drawn]:
+        warnings.append(notice("text-drawn", "글의 일부(숫자·영문이 흔함)가 글자가 아니라 그림으로 그려진 PDF 쪽: " + ", ".join(map(str, missing))
+                        + " (글자 층에 없어 결과에서 빠졌습니다). OCR 모델을 연결해 다시 파싱하거나, 원본 문서에서 PDF로 바로 저장한 파일을 쓰세요."))
+    if broken := [number for number in broken if number not in drawn]:
         warnings.append(notice("text-broken", "글자 층이 깨져 보이는 PDF 쪽: " + ", ".join(map(str, broken))
                         + " (글꼴에 글자 대응표가 없음). 원본과 대조하고, 필요하면 OCR 모델로 다시 읽어야 합니다."))
     if empty:
@@ -251,7 +257,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
         warnings.append(notice("other", "PDF 양식 입력값(글 상자 값·체크 상태)을 쪽 끝 '[양식 입력값]'에 넣었습니다: " + ", ".join(map(str, sorted(forms)))
                         + "쪽. 글자 층에는 이름표만 있고 값은 양식 위젯에만 있습니다. 이름표는 위젯 옆 글자로 잡았으니 원본과 대조해 주세요."))
     warnings += [removed_warning(number, cut) for number, cut in sorted(removed.items())]
-    evidence = {"kind": "pdf", "pages": count, "hidden_layer_pages": sorted(hidden), "reordered_pages": reordered,
+    evidence = {"kind": "pdf", "reading": READING, "pages": count, "hidden_layer_pages": sorted(hidden), "reordered_pages": reordered,
                 "removed": {str(page): cut for page, cut in removed.items()}, "form_pages": sorted(forms), **({"blank_pages": sorted(blank)} if blank else {}),
                 "hidden_regions": {str(page): regions for page, regions in hidden.items()},
                 "picture_ocr": {str(page): items for page, items in picture_ocr.items()}, "garbled_read": garbled_read,

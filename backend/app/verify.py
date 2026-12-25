@@ -72,7 +72,7 @@ class Verifier:
         """단위의 결과 줄 색인. 위치가 기록된 결과인데 이 단위의 영역이 없으면 결과 전체와 대조하고 판정 근거(unlocated)에 남긴다."""
         if self.view.located and unit.key in self.view.regions:
             return ResultIndex(self.view.regions[unit.key], self.view.plain), True
-        if self.view.located and unit.lines and unit.kind not in ("scan", "hidden"):
+        if self.view.located and unit.lines and unit.kind not in ("scan", "hidden") and unit.key != "headers":     # 시트 머리말은 제자리가 없어 늘 결과 끝에 있다
             self.unlocated.append(unit.label)
         return self.whole, False
 
@@ -165,7 +165,7 @@ class Verifier:
         if scans:
             self.reasons.append(reason("scan", f"글자 층이 없는 {_names(scans)}: 결과 글자는 OCR 모델이 읽은 것이라 원본 그림과 사람이 대조해야 합니다."))
         if garbled:
-            self.reasons.append(reason("source_garbled", f"원본 글자 층이 깨진 {_names(garbled)}: 자동 대조를 할 수 없습니다."))
+            self.reasons.append(reason("source_garbled", f"원본 글자 층이 깨졌거나 글의 일부가 그림으로 그려진 {_names(garbled)}: 자동 대조를 할 수 없습니다."))
         if hidden_layer:
             agreed = f" 그림 OCR과 값이 같은 그림 {self.hidden_agreed}개도 모델 판독이라 운영 승인 근거로 쓰지 않습니다." if self.hidden_agreed else ""
             self.reasons.append(reason("hidden_layer", f"그림 위의 보이지 않는 글자 층에서 읽은 {_names(hidden_layer)}: 결과와 대조 기준이 같은 숨은 층이라 "

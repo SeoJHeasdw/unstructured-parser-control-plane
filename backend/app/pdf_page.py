@@ -10,11 +10,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from app.pdf_aligned import Doubt, find_tables, loose_ends, packed_cells, split_row, text_lines
-from app.pdf_glyphs import Chars, Glyph, Writer, cell_lines, join_lines, same_line, scripts, stacked, visual_lines, wrapping
+from app.pdf_equation import flatten
+from app.pdf_glyphs import Chars, Glyph, Writer, cell_lines, cell_padding, join_lines, same_line, scripts, stacked, visual_lines, wrapping
 from app.pdf_paragraphs import Line, joined, measured
 from app.pdf_layers import PageLayers, hidden_chars, symbol_chars
 from app.pdf_rulings import Box, Grid, Region, Rulings, bands, collect, drawing, grids
 
+_CLOSING = ".,)」』]·:;"
+READING = 2               # 결과에 적는 글이 달라지는 변경마다 올린다
 PAGE_FRAME = 0.35         # 쪽 높이의 이 비율을 넘는 전체 너비 칸은 표의 칸이 아니라 쪽 테두리 안 본문
 
 
@@ -24,6 +27,7 @@ class Table:
     box: Box
     xs: list[float]                               # 열 경계(이웃 쪽 표와 같은 표인지 볼 때)
     merged: list[list[bool]] = field(default_factory=list)  # 세로로 병합한 칸인지(rows와 같은 자리)
+    label: str = ""                               # 다른 표의 칸에 든 표: 그 칸에도 같은 이름을 적는다
 
 
 @dataclass
@@ -62,8 +66,13 @@ def _grid_cells(grid: Grid, others: list[Grid], glyphs: list[Glyph], page_height
             if box[3] - box[1] > PAGE_FRAME * page_height or any(len(other.xs) > 2 and _inside(other.box, box) for other in others):
                 released.add(number)
     cells: dict[int, list[Glyph]] = {}
+    before, held = None, None
     for glyph in glyphs:
         number = grid.region_at(*glyph.middle)
+        if glyph.text in _CLOSING and before is not None and glyph.index == before.index + 1 and held is not None and number != held and -0.3 * glyph.size < glyph.left - before.right < 0.15 * glyph.size \
+                and same_line(before, glyph):
+            number = held                       # 줄 끝에서 칸 밖으로 밀려난 문장 부호
+        before, held = glyph, number
         if number is not None and number not in released:
             cells.setdefault(number, []).append(glyph)
     return released, cells
@@ -119,7 +128,7 @@ class _Split:
         packed: list[tuple[list[list[Glyph]], list[str], bool]] = []   # 여러 행이 합쳐진 채로 둔 행
         for at, (row, held) in enumerate(zip(table.rows, glyphs)):
             spans = any(table.merged[at])      # 세로로 병합한 칸이 있는 행은 나누지 않고 알리기만 한다
-            parts, unsure = split_row([[] if spans and table.merged[at][column] else cell for column, cell in enumerate(held)], table.xs, self.writer)
+            parts, unsure = split_row([[] if spans and table.merged[at][column] else cell for column, cell in enumerate(held)], table.xs, self.writer, head=at == 0)
             if parts and self.apply and not spans:
                 body += parts
                 merged += [table.merged[at]] * len(parts)
@@ -159,7 +168,7 @@ def _part(grid: Grid, rows: list[int], cells: dict[int, list[Glyph]], placed: di
         under.update(_parted(grid, regions[number], cells[number], columns, writer))
         turned = sorted((g for g in cells[number] if not g.upright), key=lambda g: g.index)
         lines = cell_lines([g for g in cells[number] if g.upright], writer)
-        texts[number] = " ".join(part for part in (join_lines(lines, grid.text_box(regions[number]), writer), _turned(turned, writer)) if part)
+        texts[number] = " ".join(part for part in (join_lines(lines, grid.text_box(regions[number]), writer, grid.padding), _turned(turned, writer)) if part)
     body = [[under.get((regions[grid.owner[row][column]].row, column), texts.get(grid.owner[row][column], "") if regions[grid.owner[row][column]].column == column else "")
              for column in columns] for row in kept]
     table = Table(body, (grid.xs[0], grid.ys[rows[0]], grid.xs[-1], grid.ys[rows[-1] + 1]), [*(grid.xs[column] for column in columns), grid.xs[-1]],
@@ -335,17 +344,24 @@ def _by_sight(lines: list[list[tuple[int, str, Glyph | None]]], dropped: set[int
 
 
 def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool = False, keep_outside: bool = False, tables: bool = True, aligned: bool = True, strikes: bool = False,
-              columns: tuple[int, int] | None = None, grids: list[Grid] | None = None) -> PageText:
+              columns: tuple[int, int] | None = None, grids: list[Grid] | None = None, reading: int = 1) -> PageText:
     """화면에 보이는 글자 층을 글과 표로 읽는다. CropBox 밖 글자와 가린 글자는 빼서 removed에 남긴다(파싱 설정 pdf_cropped·pdf_covered).
     tables=False면 표도 줄 글자로 둔다(파싱 설정 pdf_tables=lines, 표를 칸으로 읽기 전 실행의 대조).
     aligned=False면 괘선으로 다 나뉘지 않은 표는 칸으로 만들지 않고 doubts에만 남긴다(파싱 설정 pdf_aligned_tables=lines, 그 전 실행의 대조).
     strikes: 취소선을 그은 글을 '~~글~~'로 적는다(파서만. 원본 글자는 글자 그대로 읽는다).
     columns: 오른쪽 단이 먼저 저장된 쪽의 (오른쪽 단 첫 줄, 왼쪽 단 첫 줄). 왼쪽 단부터 적는다.
-    grids: 모델이 줄과 칸을 나눈 표의 경계(pdf_model_grid). 그 자리의 글자는 이 경계로 먼저 나눈다."""
+    grids: 모델이 줄과 칸을 나눈 표의 경계(pdf_model_grid). 그 자리의 글자는 이 경계로 먼저 나눈다.
+    reading: 읽는 방식의 판(READING). 2부터 칸 안에 든 표를 따로 적고 그 칸에는 이름만 남기며, 획으로 그린 가운뎃점을 읽는다. 앞선 판으로 만든 결과는 그 판으로 대조한다."""
     chars = Chars(textpage)
     cut = hidden_chars(page, textpage, layers, keep_covered=keep_covered, keep_outside=keep_outside)
     dropped = {*cut["outside"], *cut["covered"]} if cut else set()
+    rulings = collect(page, chars.turn) if tables else None
+    if rulings is not None and reading > 1:
+        chars.put_dots(rulings.dots)
     symbols = symbol_chars(page, textpage)
+    formulas = []
+    if rulings is not None and reading > 1:
+        chars.lines, chars.numbers, formulas = flatten(chars.lines, chars.numbers, rulings.across, rulings.down, symbols, rulings.strokes)
     writer = Writer(symbols, chars.lines)
     width, height = page.get_size()
     if chars.direction % 2 != int(page.get_rotation() or 0) // 90 % 2:
@@ -354,11 +370,11 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
     drawn, doubts, shown = None, [], []
     if tables:
         shown = [glyph for glyph in chars.glyphs() if glyph.index not in dropped]
-        rulings = collect(page, chars.turn)
         if strikes:
             faces = {glyph.index: glyph.text for glyph in shown}
             symbols.update({index: before + symbols.get(index, faces[index]) + after for index, (before, after) in _struck(rulings.across, shown).items()})
-        found, doubts = _tables(rulings, shown, writer, height, aligned and not (layers is not None and layers.hidden_page), grids or [])
+        found, doubts = _tables(rulings, shown, writer, height, aligned and not (layers is not None and layers.hidden_page), grids or [], reading > 1)
+        doubts += [Doubt("formula", box, text) for box, text in formulas]
         drawn = rulings, [[entry for entry in line if entry[0] not in dropped] for line in chars.lines] if dropped else chars.lines
     owner = {index: number for number, (_, used) in enumerate(found) for index in used}
     blocks: list[str | Table] = []
@@ -388,6 +404,8 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
             if number is not None and number not in placed:
                 placed.add(number)
                 flush()
+                if found[number][0].label:
+                    blocks.append(found[number][0].label)
                 blocks.append(found[number][0])
     flush()
     removed = {}
@@ -422,10 +440,47 @@ def _line_text(line: list[tuple[int, str, Glyph | None]], writer: Writer, symbol
     return "".join(out)
 
 
-def _tables(rulings: Rulings, glyphs: list[Glyph], writer: Writer, height: float, aligned: bool, given: list[Grid]) -> tuple[list[tuple[Table, set[int]]], list[Doubt]]:
-    every = [grid for grid in grids(rulings) if len(grid.xs) > 2 and not drawing(grid, rulings.boxes)]
+def _inner_grids(every: list[Grid]) -> dict[int, tuple[int, int]]:
+    """다른 격자의 한 칸 안에 온전히 든 격자 {격자 번호: (바깥 격자, 그 칸)}. 가장 가까운 바깥 격자를 고른다."""
+    out: dict[int, tuple[int, int]] = {}
+    for at, grid in enumerate(every):
+        holders = [(k, number) for k, other in enumerate(every) if k != at for number, region in enumerate(other.regions)
+                   if region.columns < len(other.xs) - 1 and _inside(grid.box, other.region_box(region))]
+        if holders and len(grid.ys) > 2:
+            out[at] = min(holders, key=lambda held: _size_of(every[held[0]]))
+    return out
+
+
+def _size_of(grid: Grid) -> float:
+    left, top, right, bottom = grid.box
+    return (right - left) * (bottom - top)
+
+
+def _set_apart(drafts: list, writer: Writer) -> dict[int, str]:
+    """칸 안의 표를 바깥 칸의 글에서 빼고 그 자리에 이름을 적는다. {drafts 번호: 이름}"""
+    names: dict[int, str] = {}
+    inner = _inner_grids([grid for grid, _, _ in drafts])
+    for at in sorted(inner, key=lambda at: (drafts[at][0].ys[0], drafts[at][0].xs[0])):
+        (grid, _, cells), (holder, number) = drafts[at], inner[at]
+        if sum(1 for members in cells.values() if any(not glyph.text.isspace() for glyph in members)) < 4 or number in drafts[holder][1]:
+            continue
+        kept = drafts[holder][2].get(number, [])
+        inside = {glyph.index for members in cells.values() for glyph in members}
+        size = max((glyph.size for members in cells.values() for glyph in members))
+        names[at] = f"[안쪽 표 {len(names) + 1}]"
+        left, top, _, _ = grid.box
+        mark = Glyph(-1 - at, names[at], left, top, left + 4 * size, top + 0.7 * size, size, True)
+        drafts[holder][2][number] = [*(glyph for glyph in kept if glyph.index not in inside), mark]
+    return names
+
+
+def _tables(rulings: Rulings, glyphs: list[Glyph], writer: Writer, height: float, aligned: bool, given: list[Grid], nested: bool = False) -> tuple[list[tuple[Table, set[int]]], list[Doubt]]:
+    every = [grid for grid in grids(rulings) if len(grid.xs) > 2]
+    shaded = rulings.shaded
+    every = [grid for grid in every if not drawing(grid, [box for box in rulings.boxes if not any(other is not grid and _inside(other.box, grid.box) and _inside(box, other.box) for other in every)], shaded)]
     drafts = [draft for draft in ((grid, *_grid_cells(grid, [other for other in every if other is not grid], glyphs, height)) for grid in every)
               if not any(number in draft[2] for number in draft[0].leaking)]  # 테두리가 뚫린 칸에 글이 있으면 상자·화살표 그림이다
+    names = _set_apart(drafts, writer) if nested else {}
     modeled = [(grid, *_grid_cells(grid, [], glyphs, float("inf"))) for grid in given]
     for grid, _, cells in modeled:
         for number, members in cells.items():
@@ -433,8 +488,13 @@ def _tables(rulings: Rulings, glyphs: list[Glyph], writer: Writer, height: float
                 column, (left, right) = grid.regions[number].column, (min(g.left for g in solid), max(g.right for g in solid))
                 before = grid.reach.get(column, (left, right))
                 grid.reach[column] = min(before[0], left), max(before[1], right)
-    writer.by_word = wrapping([(lines, grid.text_box(grid.regions[number])) for grid, _, cells in [*drafts, *modeled] for number, members in cells.items()
-                                if (lines := cell_lines([glyph for glyph in members if glyph.upright], writer))], writer.space)
+    wrapped = []
+    for grid, _, cells in [*drafts, *modeled]:
+        held = [(lines, grid.text_box(grid.regions[number])) for number, members in cells.items()
+                if (lines := cell_lines([glyph for glyph in members if glyph.upright], writer))]
+        grid.padding = cell_padding(held)
+        wrapped += [(lines, box, grid.padding) for lines, box in held]
+    writer.by_word = wrapping(wrapped, writer.space)
     found: list[tuple[Table, set[int]]] = []
     for grid, released, cells in modeled:
         check = _Split(writer, False)
@@ -442,11 +502,14 @@ def _tables(rulings: Rulings, glyphs: list[Glyph], writer: Writer, height: float
         found += [] if check.doubts else read               # 모델이 나눈 행에도 여러 행이 들어 있으면 따르지 않는다
     taken = {index for _, indexes in found for index in indexes}
     split = _Split(writer, aligned)
-    for grid, released, cells in drafts:
+    for at, (grid, released, cells) in enumerate(drafts):
         if taken:
             cells = {number: kept for number, members in cells.items() if (kept := [glyph for glyph in members if glyph.index not in taken])}
-        if not any(_inside(grid.box, table.box) for table, _ in found):  # 표 안의 표는 바깥 칸의 글로 이미 읽었다
-            found += _read_grid(grid, released, cells, writer, split)
+        if at in names or not any(_inside(grid.box, table.box) for table, _ in found):  # 이름을 붙이지 않은 표 안의 표는 바깥 칸의 글로 이미 읽었다
+            read = _read_grid(grid, released, cells, writer, split)
+            if at in names and read and any(names[at] in cell for table, _ in found for row in table.rows for cell in row):
+                read[0][0].label = names[at]
+            found += read
     held = {index for _, indexes in found for index in indexes}
     lined, doubts = find_tables([glyph for glyph in glyphs if glyph.index not in held], rulings, writer)
     if aligned:

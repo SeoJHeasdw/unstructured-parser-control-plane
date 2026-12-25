@@ -78,6 +78,8 @@ class SourceUnit:
     chart: dict | None = None
     # XLSX·XLSM: 실행 정책으로 결과에서 뺀 숨긴 열(1부터). 결과 표의 칸 위치는 이 열들만큼 앞당겨진다.
     skipped_cols: list[int] = field(default_factory=list)
+    # PDF: 글자가 아니라 작은 그림·도형으로 그려 넣은 글의 수(pdf_layers). 글자 층에 없어 결과에서도 빠진다.
+    drawn: int = 0
     # PDF: 쪽 넓이의 10% 이상인 그림 수(파서가 OCR 대상으로 고르는 기준과 같음). 그림 속 글자는 글자 층에 없다.
     pictures: int = 0
     # XLSX·XLSM: 칸 안 그림이 든 칸 주소. 저장된 #VALUE! 대신 그림만 보이는 칸이라 글자로는 대조하지 않는다.
@@ -165,7 +167,7 @@ class _Budget:
 
 # ---------------------------------------------------------------- PDF
 
-def _pdf(path, budget: _Budget, policies: dict | None = None, modeled: dict | None = None) -> SourceText:
+def _pdf(path, budget: _Budget, policies: dict | None = None, modeled: dict | None = None, reading: int = 1) -> SourceText:
     """modeled: 그 실행에서 모델이 줄과 칸을 나눈 표의 경계(쪽 → pdf_model_grid.as_dict). 파서와 같은 경계로 읽는다."""
     policies, modeled = policies or {}, modeled or {}
     try:
@@ -195,7 +197,8 @@ def _pdf(path, budget: _Budget, policies: dict | None = None, modeled: dict | No
                                       keep_outside=policies.get("pdf_cropped") == "include",
                                       tables=policies.get("pdf_tables", "cells") == "cells",
                                       aligned=policies.get("pdf_aligned_tables", "cells") == "cells",  # 파서와 같은 기준
-                                      grids=[grid for item in modeled.get(str(index + 1)) or [] if (grid := from_dict(item))])
+                                      grids=[grid for item in modeled.get(str(index + 1)) or [] if (grid := from_dict(item))],
+                                      reading=reading)
                     cut, text = shown.removed, _clean(shown.text)
                     big = len(big_pictures(page))
                     blank = not text.strip() and blank_page(page)
@@ -217,6 +220,8 @@ def _pdf(path, budget: _Budget, policies: dict | None = None, modeled: dict | No
                     unit.kind, unit.note = "scan", "글자 층 없음(스캔·그림 쪽): 결과 글자가 있다면 OCR 모델이 읽은 것이라 사람이 원본과 대조해야 합니다."
                 elif len(visible) >= 20 and len(_GARBLED.findall(text)) / len(visible) > 0.1:
                     unit.kind, unit.note = "garbled", "글자 층이 깨져 있음(글꼴의 유니코드 대응 없음): 자동 대조를 믿을 수 없어 사람이 봐야 합니다."
+                elif layers.drawn:
+                    unit.kind, unit.drawn, unit.note = "garbled", layers.drawn, "숫자·영문 등 일부 글이 글자가 아니라 그림으로 그려져 글자 층에 없음: 사람이 봐야 합니다."
                 elif layers.hidden_page:
                     unit.kind, unit.note = "hidden_text", ("그림 위의 보이지 않는 글자 층(스캔 + OCR 층으로 보임): 파서와 대조가 같은 숨은 층을 읽어 "
                                                            "화면에 보이는 값과 같은지 확인되지 않습니다.")
@@ -542,6 +547,15 @@ def cell_texts(value, number_format: str | None) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def _under_merges(merges: list[tuple[int, int, int, int]]) -> dict[int, list[tuple[int, int, int]]]:
+    """시트 행 → 그 행을 지나는 병합 칸의 (맨 위 행, 왼쪽 열, 오른쪽 열). 시트 전체 높이의 병합은 행마다 펼치지 않는다."""
+    out: dict[int, list[tuple[int, int, int]]] = {}
+    for top, left, bottom, right in merges:
+        for row in range(top, min(bottom, top + 2000) + 1):
+            out.setdefault(row, []).append((top, left, right))
+    return out
+
+
 def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY, policies: dict | None = None) -> SourceText:
     """hidden: 그 실행의 숨긴 행·열 정책. exclude면 직접 숨긴 행·열 칸은 파서 결과처럼 대조에서 뺀다.
     policies: 필터·그룹 접기로 가려진 행·열(xlsx_screened)과 숨긴 시트(xlsx_hidden_sheets) 설정."""
@@ -624,6 +638,7 @@ def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY, 
                     part for part in (f"열 {describe_ranges(skip_cols, letters=True)}" if skip_cols else "",
                                       f"행 {describe_ranges(skip_rows)}" if skip_rows else "") if part) + ": 대조에서 뺌(실행 정책)"
             boxed = in_cell.get(title) or {}
+            under = _under_merges(layout.merges) if layout else {}
             for row in sheet.iter_rows():
                 cells = []
                 row_number = None
@@ -639,6 +654,8 @@ def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY, 
                         continue
                     if cell.row in skip_rows or cell.column in skip_cols:
                         continue
+                    if any(left <= cell.column <= right and (cell.row, cell.column) != (top, left) for top, left, right in under.get(cell.row, ())):
+                        continue        # 병합한 칸에 가려 화면에 보이지 않는 값
                     if layout and (cell.row, cell.column) in layout.pictures:
                         unit.cell_pictures.append(cell.coordinate)
                         continue  # 저장된 #VALUE!는 옛 프로그램용 값이고 화면에는 그림만 있다
@@ -1275,7 +1292,7 @@ def _read_source(path, fmt: str, settings, dialect: dict | None = None) -> Sourc
         return _legacy(path, fmt, settings, dialect)
     policies = (dialect or {}).get("policies") or {}  # 그 실행이 쓴 파싱 설정(app/parse_policy.py), 없으면 추천 기본값
     if fmt == "PDF":
-        return _pdf(path, budget, policies, (dialect or {}).get("model_tables"))
+        return _pdf(path, budget, policies, (dialect or {}).get("model_tables"), (dialect or {}).get("reading") or 1)
     if fmt in ("DOCX", "DOCM", "PPTX", "PPTM", "XLSX", "XLSM"):
         try:
             if fmt in ("DOCX", "DOCM"):

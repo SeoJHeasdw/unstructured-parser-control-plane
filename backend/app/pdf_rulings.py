@@ -42,7 +42,10 @@ class Grid:
     regions: list[Region]
     owner: list[list[int]] = field(default_factory=list)  # [행][열] → regions 번호
     leaking: set[int] = field(default_factory=set)        # 바깥 테두리가 뚫린 칸(표라면 비어 있어야 한다)
+    arms: dict[int, int] = field(default_factory=dict)    # ㄱ자 칸에서 떼어 낸 띠 → 이름이 놓인 칸
     reach: dict[int, tuple[float, float]] = field(default_factory=dict)  # 그려진 선이 없는 격자: 열마다 글이 놓인 폭(열 → 왼쪽, 오른쪽)
+    padding: float = 8.0                                  # 칸 안쪽 여백
+    holding: list[Box] = field(default_factory=list)      # 테두리가 바깥 선에 붙은 표가 든 칸들
 
     @property
     def box(self) -> Box:
@@ -61,7 +64,7 @@ class Grid:
             return None
         column = min(bisect_right(self.xs, x) - 1, len(self.xs) - 2)
         row = min(bisect_right(self.ys, y) - 1, len(self.ys) - 2)
-        return self.owner[row][column]
+        return self.arms.get(self.owner[row][column], self.owner[row][column])
 
 
 # ---------------------------------------------------------------- 선 모으기
@@ -135,6 +138,13 @@ class Rulings:
     outlines: list[tuple[Box, bool]] = field(default_factory=list)       # 글이 들어갈 만한 닫힌 도형과 테두리를 그렸는지
     strokes: list[list[tuple[float, float]]] = field(default_factory=list)  # 끝이 열린 선(연결선 후보)의 꼭짓점
     heads: list[list[tuple[float, float]]] = field(default_factory=list)    # 작은 채운 다각형과 꺾쇠(화살촉 후보)
+    dots: list[Box] = field(default_factory=list)                           # 짧은 가로획을 쌓아 그린 점(한글 프로그램의 가운뎃점)
+
+    @property
+    def shaded(self) -> set[Box]:
+        """테두리 없이 칠만 한 상자."""
+        drawn = {tuple(round(value) for value in box) for box, stroked in self.outlines if stroked}
+        return {box for box, stroked in self.outlines if not stroked and tuple(round(value) for value in box) not in drawn}
 
 
 def collect(page, turn) -> Rulings:
@@ -148,6 +158,16 @@ def collect(page, turn) -> Rulings:
     outlines: list[tuple[Box, bool]] = []
     strokes: list[list[tuple[float, float]]] = []
     heads: list[list[tuple[float, float]]] = []
+    stacks: list[list[float]] = []       # 잇달아 그린 짧은 가로획 묶음: 왼쪽, 위, 오른쪽, 아래, 획 수
+
+    def stack(points) -> None:
+        (ax, ay), (bx, by) = points
+        left, right = min(ax, bx), max(ax, bx)
+        last = stacks[-1] if stacks else None
+        if last and last[1] - 0.3 <= ay <= last[3] + 0.3 and left <= last[2] and right >= last[0]:
+            last[:] = [min(last[0], left), min(last[1], ay), max(last[2], right), max(last[3], ay), last[4] + 1]
+        else:
+            stacks.append([left, ay, right, ay, 1])
 
     def thin(box: Box) -> None:
         left, top, right, bottom = box
@@ -159,9 +179,10 @@ def collect(page, turn) -> Rulings:
 
     def edges(points) -> None:
         for (ax, ay), (bx, by) in zip(points, points[1:]):
-            if abs(ay - by) <= 0.5 and abs(ax - bx) > 0.5:
+            wide, high = abs(ax - bx), abs(ay - by)     # 점선은 0.5pt보다 짧은 토막마다 따로 그리기도 한다
+            if high <= 0.5 and wide > high:
                 across.append(Line((ay + by) / 2, min(ax, bx), max(ax, bx)))
-            elif abs(ax - bx) <= 0.5 and abs(ay - by) > 0.5:
+            elif wide <= 0.5 and high > wide:
                 down.append(Line((ax + bx) / 2, min(ay, by), max(ay, by)))
 
     fill, stroke = ctypes.c_int(), ctypes.c_int()
@@ -189,6 +210,8 @@ def collect(page, turn) -> Rulings:
                     outlines.append((box, stroked))
             if open_line:
                 strokes.append(points)
+                if len(points) == 2 and abs(points[0][1] - points[1][1]) <= 0.02 and 0.3 <= abs(points[0][0] - points[1][0]) <= THIN:
+                    stack(points)
             if max(box[2] - box[0], box[3] - box[1]) <= 20 and (len(points) == 3 if open_line else 3 <= len(set(points)) <= 5):
                 heads.append(points)
         if stroked:
@@ -207,7 +230,8 @@ def collect(page, turn) -> Rulings:
                 if all(0 <= gap <= THIN for gap in (inner[0] - outer[0], inner[1] - outer[1], outer[2] - inner[2], outer[3] - inner[3])):
                     left, top, right, bottom = outer
                     edges([(left, top), (right, top), (right, bottom), (left, bottom), (left, top)])
-    return Rulings(_joined(across), _joined(down), boxes, shades, outlines, strokes, heads)
+    dots = [(left, top, right, bottom) for left, top, right, bottom, count in stacks if count >= 6 and 0.5 <= bottom - top <= THIN]
+    return Rulings(_joined(across), _joined(down), boxes, shades, outlines, strokes, heads, dots)
 
 
 def _joined(lines: list[Line]) -> list[Line]:
@@ -246,16 +270,27 @@ def _find(parent: list[int], i: int) -> int:
     return i
 
 
-def drawing(grid: Grid, boxes: list[Box]) -> bool:
-    """칸 하나에 따로 그린 도형이 둘 이상 들어 있으면 표가 아니라 상자를 배치한 그림이다."""
+def drawing(grid: Grid, boxes: list[Box], shaded: set[Box] = frozenset()) -> bool:
+    """칸 하나에 따로 그린 도형이 둘 이상 들어 있으면 표가 아니라 상자를 배치한 그림이다.
+    테두리 없이 위아래로 맞붙은 상자(shaded)는 글줄마다 칠한 배경이라 하나로 센다."""
     inside: dict[int, set[tuple[int, ...]]] = {}
+    background: dict[int, list[Box]] = {}
     for left, top, right, bottom in boxes:
         number = grid.region_at((left + right) / 2, (top + bottom) / 2)
         if number is None or grid.regions[number].columns == len(grid.xs) - 1:
             continue
         x0, y0, x1, y1 = grid.region_box(grid.regions[number])
         if left > x0 + TOUCH and top > y0 + TOUCH and right < x1 - TOUCH and bottom < y1 - TOUCH:
-            inside.setdefault(number, set()).add((round(left), round(top), round(right), round(bottom)))
+            if (left, top, right, bottom) in shaded:
+                background.setdefault(number, []).append((left, top, right, bottom))
+            else:
+                inside.setdefault(number, set()).add((round(left), round(top), round(right), round(bottom)))
+    for number, found in background.items():
+        reached: Box | None = None
+        for box in sorted(found, key=lambda box: box[1]):
+            if reached is None or abs(box[0] - reached[0]) > 1 or abs(box[2] - reached[2]) > 1 or box[1] > reached[3] + 1:
+                inside.setdefault(number, set()).add(tuple(round(value) for value in box))
+            reached = box
     return any(len(found) > 1 for found in inside.values())
 
 
@@ -280,6 +315,19 @@ def _covered(lines: list[Line], start: float, end: float) -> float:
             total += b - a
             reached = b
     return total / max(end - start, 1e-6)
+
+
+def _elbow(cells: set[tuple[int, int]], whole: Region, xs: list[float], ys: list[float]) -> list[Region]:
+    """오른쪽 아래가 빠진 ㄱ자 칸(합계 이름이 내역 열·행 위까지 이어진 머리글)을 이름이 놓인 칸과 얇은 띠로 나눈다. 다른 모양이면 빈 목록."""
+    top, left = whole.row, whole.column
+    tall = next(k for k in range(whole.columns + 1) if k == whole.columns or (top + whole.rows - 1, left + k) not in cells)    # 아래까지 내려온 열 수
+    wide = next(k for k in range(whole.rows + 1) if k == whole.rows or (top + k, left + whole.columns - 1) not in cells)      # 오른쪽 끝까지 간 행 수
+    if not tall or not wide or len(cells) != whole.rows * tall + wide * (whole.columns - tall) \
+            or any((i, j) not in cells for i in range(top, top + whole.rows) for j in range(left, left + whole.columns) if i < top + wide or j < left + tall):
+        return []
+    if ys[top + wide] - ys[top] <= xs[left + tall] - xs[left]:
+        return [Region(top, left, whole.rows, tall), Region(top, left + tall, wide, whole.columns - tall)]
+    return [Region(top, left, wide, whole.columns), Region(top + wide, left, whole.rows - wide, tall)]
 
 
 def _grid(across: list[Line], down: list[Line], shades: tuple[list[Line], list[Line]]) -> Grid | None:
@@ -323,22 +371,45 @@ def _grid(across: list[Line], down: list[Line], shades: tuple[list[Line], list[L
     for i in range(rows):
         for j in range(columns):
             members.setdefault(_find(parent, i * columns + j), []).append((i, j))
+    holding: list[Box] = []
+    for cells in sorted(members.values(), key=len, reverse=True):
+        top, left, bottom, right = min(i for i, _ in cells), min(j for _, j in cells), max(i for i, _ in cells), max(j for _, j in cells)
+        whole = Region(top, left, bottom - top + 1, right - left + 1)
+        inside = {_find(parent, i * columns + j) for i in range(top, bottom + 1) for j in range(left, right + 1)}
+        if whole.rows * whole.columns == len(cells) or whole.columns == columns or whole.rows == rows or _elbow(set(cells), whole, xs, ys) \
+                or sum(len(members[number]) for number in inside) != whole.rows * whole.columns or len(inside) < 5:
+            continue
+        for number in inside:                   # 칸 안의 표: 테두리가 바깥 선에 붙어 그 칸이 ㄷ자로 남았다
+            if members[number] is not cells:
+                cells += members.pop(number)
+                parent[number] = _find(parent, cells[0][0] * columns + cells[0][1])
+        holding.append((xs[left], ys[top], xs[right + 1], ys[bottom + 1]))
     regions: list[Region] = []
+    arms: dict[int, int] = {}
     owner = [[0] * columns for _ in range(rows)]
     for cells in members.values():
         top, left = min(i for i, _ in cells), min(j for _, j in cells)
         height, width = max(i for i, _ in cells) - top + 1, max(j for _, j in cells) - left + 1
+        parts = [Region(top, left, height, width)]
         if height * width != len(cells):
-            return None  # ㄱ자처럼 직사각형이 아닌 칸: 도형·차트의 선이다
-        for i, j in cells:
-            owner[i][j] = len(regions)
-        regions.append(Region(top, left, height, width))
+            parts = _elbow(set(cells), parts[0], xs, ys)
+            if not parts:
+                return None  # 직사각형도 ㄱ자도 아닌 칸: 도형·차트의 선이다
+            arms[len(regions) + 1] = len(regions)
+        for part in parts:
+            for i in range(part.row, part.row + part.rows):
+                owner[i][part.column:part.column + part.columns] = [len(regions)] * part.columns
+            regions.append(part)
+    if arms and (rows < 4 or columns < 3 or len(arms) > 0.2 * len(members)):
+        return None
     leaking: set[int] = set()
-    for closed, touching in ((level[0], owner[0]), (level[-1], owner[-1]),
-                             (upright[0], [row[0] for row in owner]), (upright[-1], [row[-1] for row in owner])):
-        if any(closed):  # 한 변이 모두 열린 표(옆선 없는 표, 쪽이 바뀌어 이어지는 표)는 그 변을 테두리로 본다
+    drawn = [any(abs(line.at - marks[end]) <= tolerance and line.end - line.start > SHORT for line in lines)
+             for lines, marks, tolerance in ((across, ys, SNAP_Y), (down, xs, SNAP_X)) for end in (0, -1)]
+    for solid, closed, touching in zip(drawn, (level[0], level[-1], upright[0], upright[-1]),
+                                       (owner[0], owner[-1], [row[0] for row in owner], [row[-1] for row in owner])):
+        if solid and any(closed):  # 선이 없는 변(옆선 없는 표, 배경만 칠한 머리행, 쪽이 바뀌어 이어지는 표)은 그 변을 테두리로 본다
             leaking.update(number for wall, number in zip(closed, touching) if not wall)
-    return Grid(xs, ys, regions, owner, leaking)
+    return Grid(xs, ys, regions, owner, leaking, arms, holding=holding)
 
 
 def grids(rulings: Rulings) -> list[Grid]:
@@ -359,6 +430,11 @@ def grids(rulings: Rulings) -> list[Grid]:
     for j, line in enumerate(down, start=len(across)):
         groups.setdefault(_find(parent, j), ([], []))[1].append(line)
     found = [grid for h, v in groups.values() if h and v and len(h) + len(v) >= 3 and (grid := _grid(h, v, rulings.shades)) is not None]
+    for left, top, right, bottom in [box for grid in found for box in grid.holding]:
+        h = [line for line in across if left - TOUCH <= line.start and line.end <= right + TOUCH and top + 1 < line.at < bottom - 1]
+        v = [line for line in down if top - TOUCH <= line.start and line.end <= bottom + TOUCH and line.end - line.start < 0.98 * (bottom - top) and left + 1 < line.at < right + TOUCH]
+        if len(h) > 1 and len(v) > 1 and (inner := _grid(h, v, rulings.shades)) is not None:
+            found.append(inner)
     return sorted(found, key=lambda grid: -(grid.xs[-1] - grid.xs[0]) * (grid.ys[-1] - grid.ys[0]))
 
 

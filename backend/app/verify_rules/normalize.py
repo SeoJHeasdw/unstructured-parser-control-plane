@@ -17,7 +17,7 @@ SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
 BULLETS = re.compile(r"^(?:[^\S\n]*[*_]?[-*+•·▪●○■□◦‣⁃–∙▫►▶▸➤➢⁌⁍][^\S\n]+)+", re.MULTILINE)
 # 파서가 번호 매기기 서식으로 만든 목록 표시(원본 XML에는 글자로 없음): 1. · (1) · 1.2. · 제1조 · ① · ⑴ · I. · a) · (가) · ㄱ. · 십일. · 스물하나. · 가.1. · →1.
 LIST_MARKER = re.compile(r"^\s*(?:[-*+]\s+)?(?P<marker>(?:[^\w\s()]{1,2}\s?)?\(?(?:제\s?(?:" + LIST_NUMERAL + r")\s?[조항장절관편]"
-                         r"|(?:" + LIST_NUMERAL + r")(?:\.(?:" + LIST_NUMERAL + r"))*[.)．、]|[①-⑳㉑-㉟㊱-㊿⑴-⒇⒈-⒛㉠-㉻㈀-㈜])\)?)\s")
+                         r"|(?:" + LIST_NUMERAL + r")(?:\.(?:" + LIST_NUMERAL + r"))*(?:[.)．、]|(?<=\d)-)|[①-⑳㉑-㉟㊱-㊿⑴-⒇⒈-⒛㉠-㉻㈀-㈜])\)?)\s")
 HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
 SHEET_HEADING = re.compile(r"^## 시트: (.+)$")  # Docling 어댑터가 시트 내용 앞에 넣는 제목
 _QUOTE = re.compile(r"^\s*(?:>\s?)+")
@@ -120,7 +120,8 @@ def source_line(line, fmt: str) -> str:
     다른 형식의 글 문서 표 행은 그대로 둔다: 칸 앞 기호('● 시료 보관')는 칸 값이고 결과 표 줄('| ● …')도 걷지 않는다."""
     if fmt in ("TXT", "MD", "LOG"):
         return result_plain(line.text)
-    return line.text if line.columns is not None else source_plain(line.text)
+    text = html.unescape(line.text)             # 웹에서 내보낸 글에 남은 '&nbsp;': 결과 줄도 풀어서 견준다
+    return text if line.columns is not None else source_plain(text)
 
 
 def numbers(text: str) -> list[str]:

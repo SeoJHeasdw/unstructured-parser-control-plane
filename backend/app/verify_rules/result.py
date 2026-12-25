@@ -310,6 +310,16 @@ class Coverage:
                 at = index.text.find(c, at + 1)
         return first
 
+    def own_line(self, index: ResultIndex, c: str) -> int:
+        """이 글만 있고 아직 설명되지 않은 결과 줄의 자리(없으면 -1)."""
+        at = index.text.find(c)
+        while at >= 0:
+            n = index.owner[at]
+            if index.start[n] == at and index.size[n] == len(c) and not self.covered_range(index, at, at + len(c)):
+                return at
+            at = index.text.find(c, at + 1)
+        return -1
+
     def cover_tokens(self, tokens: list) -> None:
         """결과 낱말 (낱말, 결과 줄)들을 원본으로 설명된 글로 표시한다."""
         maps: dict[int, list[int]] = {}

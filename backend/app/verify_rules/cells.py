@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+import html
 import re
 
 from app.verify_rules import UnitCheck
@@ -26,6 +27,11 @@ from app.xlsx_controls import column_letters
 _COLUMN = re.compile(r"([A-Z]{1,3})\d+")
 _CSV_COLUMN = re.compile(r"(\d+)열")
 _PICTURE_ADDRESS = re.compile(r"\[그림\s+([A-Z]{1,3})([1-9]\d{0,6})\]")
+
+
+def _choices(cell: dict) -> list[str]:
+    """칸의 값과 다른 표기. 결과 칸처럼 글자로 적힌 '&nbsp;'는 푼다."""
+    return [value_key(html.unescape(text)) for text in (cell["value"], *cell.get("alts", [])) if compact(html.unescape(text))]
 
 
 def _appended(cell: str, choices: list[str], row_values: str) -> bool:
@@ -67,6 +73,7 @@ class CellRule:
         self.view, self.source, self.fmt = view, source, fmt
         self._sheet_lines: dict[str, set[int]] | None = None
         self._sheet_names: set[str] = set()
+        self._placed: dict[int, tuple[int, int]] = {}      # 결과 표 줄 → (시트 행, 시작 열)
         self._charts: dict[str, list[dict]] = {}
         self._grid_index: dict[int, dict] = {}
 
@@ -91,10 +98,10 @@ class CellRule:
         for line in unit.lines if unit.sheet else ():
             for cell in (line.cells or []) if line.row else ():  # 셀 메모는 칸의 값과 주소가 같다: 둘 다 둔다
                 grid.setdefault((line.row, _column_index(cell["cell"])), []).extend(
-                    value_key(t) for t in (cell["value"], *cell.get("alts", [])) if compact(t))
+                    _choices(cell))
         for line in unit.lines:
             cells = line.cells or []
-            options = [[value_key(text) for text in (cell["value"], *cell.get("alts", [])) if compact(text)] for cell in cells]
+            options = [_choices(cell) for cell in cells]
             size = sum(len(compact(cell["value"])) for cell in cells)
             total += size
             target, start_column, span = None, 1, 0
@@ -111,8 +118,8 @@ class CellRule:
             # 원본 칸 하나만 나타낸 표 밖 줄(예: '체크박스 F9: ☑ 확인'): 짧은 값도 그 줄 안에 있으면 맞다
             single = bool(target) and span == 1 and not self.view.raw[target - 1].lstrip().startswith("|")
             # 같은 시트 행이 결과에서 여러 줄로 나뉜 경우(표 머리글과 따로 떨어진 병합 칸 글 등): 다른 줄도 그 행이다.
-            alternates = [(split_cells(self.view.raw[t - 1]), sp == 1 and not self.view.raw[t - 1].lstrip().startswith("|"))
-                          for t, _, sp in (self.view.rows.get((unit.sheet, line.row)) or [])[1:]] if unit.sheet and located else []
+            alternates = [(split_cells(self.view.raw[t - 1]), sp == 1 and not self.view.raw[t - 1].lstrip().startswith("|"), start, sp)
+                          for t, start, sp in (self.view.rows.get((unit.sheet, line.row)) or [])[1:]] if unit.sheet and located else []
             missing, shifted = [], []
             positions = [self._position(unit, cell, start_column) for cell in cells]
             in_place = {at for at, choices in zip(positions, options) if 0 <= at < len(result_cells) and result_cells[at] in choices}
@@ -122,10 +129,15 @@ class CellRule:
             for cell, choices, position in zip(cells, options, positions):
                 if not choices:
                     continue
+                column = _column_index(cell["cell"])
+                beside = next((alt_cells for alt_cells, _, start, sp in alternates if start <= column < start + sp), None) if not start_column <= column < start_column + span else None
+                if beside is not None and any(choice in beside for choice in choices):
+                    matched += len(compact(cell["value"]))      # 같은 시트 행의 옆 표에 있는 칸
+                    continue
                 if alternates and not (result_cells and any(choice in result_cells for choice in choices)) and any(
                         any(choice in alt_cells for choice in choices)
                         or any(choice and choice in "".join(alt_cells) for choice in choices if len(choice) >= 4 or alt_single)
-                        for alt_cells, alt_single in alternates):
+                        for alt_cells, alt_single, _, _ in alternates):
                     matched += len(compact(cell["value"]))
                     continue
                 here = result_cells[position] if 0 <= position < len(result_cells) else ""
@@ -135,7 +147,7 @@ class CellRule:
                     matched += len(compact(cell["value"]))
                     found = [k for k, value in enumerate(result_cells) if value in choices and k not in in_place]
                     used.update(found)
-                    if unit.sheet and target and located:
+                    if unit.sheet and target and located and self.view.raw[target - 1].lstrip().startswith("|"):  # 표 위 문단으로 옮긴 줄에는 열이 없다
                         shifted.append((cell, result_texts[position] if here else "", found[0] - position))
                 elif here and PICTURE_PLACE.search(result_texts[position]) and any(choice and choice in here for choice in choices):
                     matched += len(compact(cell["value"]))
@@ -244,8 +256,9 @@ class CellRule:
         """시트 영역에서 원본 행과 맞추지 않은 결과 줄(차트 데이터 표·차트 제목·글상자 등)을 원본 차트·셀 값과 대조한다."""
         if self._sheet_lines is None:  # 시트마다 한 번 세면 시트 수 × 행 수가 된다(1,000시트 통합문서)
             self._sheet_lines = defaultdict(set)
-            for (sheet, _), entries in self.view.rows.items():
+            for (sheet, row), entries in self.view.rows.items():
                 self._sheet_lines[sheet].update(t for t, _, _ in entries)
+                self._placed.update({n: (row, column) for n, column, span in entries if span > 1 and self.view.raw[n - 1].lstrip().startswith("|")})
             self._sheet_names = {value_key(u.sheet) for u in self.source.units if u.sheet}
             self._charts = defaultdict(list)
             for u in self.source.units:
@@ -330,6 +343,8 @@ class CellRule:
                                 result=self.view.text_at(n, text), result_hit=text)
                     continue
                 visible = [text for cell, text in zip(cells, texts) if cell]
+                if not in_chart and n in self._placed and not self._added_cells(unit, self._placed[n][0], cells, texts, set(), self._placed[n][1], grid):
+                    continue  # 세로 병합 값만 되풀이된 행(묶음 이름을 빈 줄까지 병합한 표)
                 if not in_chart and len(filled) > 1 and tuple(filled) in rows_out:
                     out.add(unit, "high" if any(sensitive(cell) for cell in filled) else "medium", "added",
                             f"{unit.label} 결과 행 '{clip(' | '.join(visible), 0, 60)}'이(가) 한 번 더 나옵니다(원본 행과 같은 내용 — 중복).",

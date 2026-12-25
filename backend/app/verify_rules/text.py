@@ -35,6 +35,7 @@ _NUMBER_RUN = re.compile(r"[0-9]+")
 _PLAIN_MARKUP = ("TXT", "MD", "LOG")
 _READING_ORDER = ("DOCX", "DOCM", "HTML", "HTM", "MHT", "MHTML", "EML", "MSG", *_PLAIN_MARKUP)  # 원본 글이 읽는 순서로 저장된 형식(PDF·슬라이드는 좌표뿐이다)
 _FOOTNOTE_MARK = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]+")
+_LABEL = 12          # 문장 속에도 나올 만한 짧은 글(상자 이름)의 길이
 _MAX_REJECTED = 64  # 숫자·표 경계에 걸린 자리를 이보다 많이 건너뛰면 그 자리를 받아들인다(짧은 줄이 많은 큰 문서의 시간)
 
 
@@ -248,7 +249,9 @@ class TextRule:
             return out
         if unit.kind == "garbled":
             stats["state"] = "garbled"
-            out.add(unit, "high", "source_garbled", f"{unit.label}의 원본 글자 층이 깨져 있어(글꼴의 유니코드 대응 없음) 자동 대조를 "
+            out.add(unit, "high", "source_garbled", f"{unit.label}에는 글자가 아니라 작은 그림으로 그려진 글이 {unit.drawn}곳 있습니다(숫자·영문이 흔합니다). "
+                    "글자 층에 없어 OCR 모델 없이는 결과에서 빠지고 자동 대조도 할 수 없습니다. 숫자가 빠지지 않았는지 원본을 보고 확인하세요."
+                    if unit.drawn else f"{unit.label}의 원본 글자 층이 깨져 있어(글꼴의 유니코드 대응 없음) 자동 대조를 "
                     "할 수 없습니다. 결과 글자가 원본 화면과 같은지 사람이 확인하세요.",
                     line=unit_lines[0] if unit_lines else None, line_end=unit_lines[-1] if unit_lines else None)
             stats["spots"] = len(out.findings)
@@ -285,6 +288,7 @@ class TextRule:
         pending: list[int] = []
         shifted_rows: dict[int, dict] = {}
         verbatim: set[int] = set()
+        beyond: set[int] = set()        # 결과 끝 '보충 추출'에서 찾은 줄
         follows = -1
         for position, (line, plain, c) in enumerate(lines):
             row = bool(line.columns) and sum(1 for text in line.columns if text.strip()) > 1
@@ -308,6 +312,12 @@ class TextRule:
                         best_for[position] = n
                         pending.append(position)
                         continue
+            if found >= 0 and (len(c) <= _LABEL and index.size[index.line_at(found)] > len(c) or index.line_at(found) != index.line_at(found + len(c) - 1)) and (own := self.coverage.own_line(index, c)) >= 0:
+                matched += len(c)                    # 문장 속이나 두 줄에 걸쳐 이어져 보이는 같은 글이 아니라 그 글만 있는 줄이 제 자리다
+                verbatim.add(position)
+                self.coverage.cover(index, own, own + len(c))
+                best_for[position] = index.line_at(own)
+                continue
             if 0 <= found <= cursor + max(200, 2 * len(c)):
                 matched += len(c)
                 verbatim.add(position)
@@ -324,7 +334,11 @@ class TextRule:
                 if deficit <= 0 or reported[c] >= deficit:
                     matched += len(c)
                     verbatim.add(position)
-                    self.coverage.claim(index, c, anywhere)
+                    own = self.coverage.own_line(index, c)
+                    if own >= 0:
+                        self.coverage.cover(index, own, own + len(c))
+                    else:
+                        self.coverage.claim(index, c, anywhere)
                     cursor = max(cursor, anywhere + len(c)) if found >= 0 else cursor
                     anchor = index.line_at(anywhere) if found >= 0 else anchor
                     best_for[position] = index.line_at(anywhere)
@@ -339,7 +353,9 @@ class TextRule:
                 out.findings.append(entry)
                 flagged[position] = entry
                 continue
-            if len(c) >= 4 and c in self.view.supplement_text:
+            if len(c) >= 4 and (c in self.view.supplement_text or line.columns and unit.key == "headers" and self.fmt in ("DOCX", "DOCM")
+                                and all(compact(cell) in self.view.supplement_text or compact(cell) in self.whole.text for cell in line.columns)):
+                beyond.add(position)
                 matched += len(c)
                 self.supplement_hits += 1
                 continue
@@ -420,7 +436,7 @@ class TextRule:
                     out.add(unit, "medium", "extra_number", f"결과의 숫자 '{value}'가 원본 {unit.label}에 없습니다(OCR 오인·글자 붙음·다른 쪽 내용일 수 있음).",
                             line=line_no, result=self.view.text_at(line_no, value), result_hit=value)
         stats["numbers_extra"] = extra
-        lost = specials("".join(plain for _, plain, _ in lines)) - specials("".join(self.view.plain[n] for n in index.numbers))
+        lost = specials("".join(plain for at, (_, plain, _) in enumerate(lines) if at not in beyond)) - specials("".join(self.view.plain[n] for n in index.numbers))
         for ch, count in lost.items() if not collapsed else ():
             holders = [p for p, (_, plain, _) in enumerate(lines) if ch in fold(plain)]
             entries = [flagged[p] for p in holders if p in flagged and ch in fold(flagged[p]["source_hit"] or flagged[p]["source"])]

@@ -90,6 +90,8 @@ def source_dialect(fmt: str, evidence: dict | None) -> dict | None:
         dialect["policies"] = policies
     if fmt == "PDF" and evidence.get("model_tables"):
         dialect["model_tables"] = evidence["model_tables"]
+    if fmt == "PDF" and evidence.get("reading"):
+        dialect["reading"] = evidence["reading"]
     return dialect or None
 
 

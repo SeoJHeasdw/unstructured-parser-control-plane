@@ -45,6 +45,7 @@ class PageLayers:
     covered: list[tuple[float, float, float, float]] = field(default_factory=list)  # 뒤에 그린 불투명 도형·그림이 덮은 글자 상자
     covered_text: list[str] = field(default_factory=list)  # 그 글자 객체의 글(covered와 같은 순서)
     covered_objects: set[int] = field(default_factory=set)  # 그 글자 객체(pdfium 핸들 주소)
+    drawn: int = 0               # 글자가 아니라 작은 그림·도형으로 그려 넣은 글(인쇄 드라이버가 숫자·영문만 그림으로 바꾼 PDF)
     measured: bool = True
 
     @property
@@ -157,6 +158,7 @@ def observe(page, textpage) -> PageLayers:
             if best is not None and share >= OVER_IMAGE:
                 layers.invisible_over_image += count
                 grouped.setdefault(best, []).append(text)
+        layers.drawn = _drawn_words(page, textpage)
         _find_covered(page, textpage, layers)
         for index, texts in grouped.items():
             joined = " ".join(" ".join(texts).split())
@@ -165,6 +167,36 @@ def observe(page, textpage) -> PageLayers:
     except Exception:
         layers.measured = False
     return layers
+
+
+def _drawn_words(page, textpage) -> int:
+    """글줄 사이에 글자 높이로 그려 넣은 그림·도형의 수. 줄머리 기호나 아이콘으로 볼 수 있으면 0."""
+    import pypdfium2.raw as raw
+    pictures = [obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)]
+    shapes = [obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_PATH], max_depth=4) if raw.FPDFPath_CountSegments(obj.raw) >= 8]
+    if len(pictures) < 3 and len(shapes) < 3:
+        return 0
+    letters = [textpage.get_charbox(at, loose=True) for at in range(textpage.count_chars()) if raw.FPDFText_GetUnicode(textpage.raw, at) > 32]
+    if not letters:
+        return 0
+    size = sorted(top - bottom for _, bottom, _, top in letters)[len(letters) // 2]
+
+    def marks(boxes) -> list[tuple[float, float, float, float]]:
+        fit = sorted({tuple(round(value, 1) for value in box) for box in boxes if 0.3 * size < box[2] - box[0] <= 20 * size and 0.6 * size <= box[3] - box[1] <= 2.2 * size})
+        fit = fit[::max(1, len(fit) // 400)]
+        return [box for box in fit if not any(box[0] + 0.2 * size < (left + right) / 2 < box[2] - 0.2 * size and box[1] < (bottom + top) / 2 < box[3]
+                                              for left, bottom, right, top in letters)]
+
+    def widths(boxes) -> int:
+        return len({round(box[2] - box[0]) for box in boxes})
+
+    def between(boxes) -> list[tuple[float, float, float, float]]:
+        return [box for box in boxes if any(box[1] < (bottom + top) / 2 < box[3] and -0.6 * size <= box[0] - right <= 1.2 * size for _, bottom, right, top in letters)]
+
+    pictures = marks(pictures)
+    if len(pictures) >= 12 and widths(pictures) >= 4:
+        return len(pictures)
+    return next((len(found) for found in (between(pictures), between(marks(shapes))) if len(found) >= 3 and widths(found) >= 3), 0)
 
 
 def _opaque_fill(obj) -> bool:
@@ -184,6 +216,24 @@ def _handle(pointer) -> int | None:
     return ctypes.cast(pointer, ctypes.c_void_p).value
 
 
+def _drawn_box(obj) -> tuple[float, float, float, float]:
+    """객체 상자에서 클립 영역 안에 든 부분. 그라데이션 띠는 쪽보다 큰 도형을 띠 모양 클립으로 잘라 칠한다."""
+    import ctypes
+    import pypdfium2.raw as raw
+    box = tuple(obj.get_bounds())
+    clip = raw.FPDFPageObj_GetClipPath(obj.raw)
+    x, y = ctypes.c_float(), ctypes.c_float()
+    for path in range(max(0, raw.FPDFClipPath_CountPaths(clip)) if clip else 0):
+        points = []
+        for index in range(max(0, raw.FPDFClipPath_CountPathSegments(clip, path))):
+            if raw.FPDFPathSegment_GetPoint(raw.FPDFClipPath_GetPathSegment(clip, path, index), ctypes.byref(x), ctypes.byref(y)):
+                points.append((x.value, y.value))
+        if points:
+            xs, ys = zip(*points)
+            box = max(box[0], min(xs)), max(box[1], min(ys)), min(box[2], max(xs)), min(box[3], max(ys))
+    return box
+
+
 def _find_covered(page, textpage, layers: PageLayers) -> None:
     """보이는 글자 객체 뒤(그리는 순서상 나중)에 그린 불투명 도형·그림이 글자 상자를 덮는지. 덮개보다 나중에 그린 글자는 그 위에 보인다."""
     import pypdfium2.raw as raw
@@ -195,7 +245,7 @@ def _find_covered(page, textpage, layers: PageLayers) -> None:
                 continue
             texts.append((order, tuple(obj.get_bounds()), obj))
         elif kind == raw.FPDF_PAGEOBJ_IMAGE or (kind == raw.FPDF_PAGEOBJ_PATH and _opaque_fill(obj)):
-            covers.append((order, tuple(obj.get_bounds())))
+            covers.append((order, _drawn_box(obj)))
     if not covers:
         return
     for order, box, obj in texts:
@@ -278,30 +328,179 @@ def _name(getter, handle) -> str:
 def symbol_chars(page, textpage) -> dict[int, str]:
     """기호 글꼴(Symbol·Wingdings 1~3·Webdings)로 그린 글자 → 화면에 보이는 유니코드 {글자 번호: 글자}.
     글꼴에 유니코드 대응이 없거나 사설 영역(F0xx)으로 대응한 PDF는 글자 층에 'à'·U+F0E0이 남는다. Office와 같은 표로 바꾼다."""
-    import ctypes
     import pypdfium2.raw as raw
+    from app.pdf_equation import equation_font
+    from app.pdf_glyphs import font_name
     from app.textnorm import SYMBOL_PLACEHOLDER, pdf_font_key, symbol_font_char
 
-    if not any(pdf_font_key(_name(raw.FPDFFont_GetBaseFontName, raw.FPDFTextObj_GetFont(obj.raw)))
-               for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT], max_depth=4)):
+    private = _PRIVATE.search(textpage.get_text_range()) is not None
+    if not private and not any(pdf_font_key(_name(raw.FPDFFont_GetBaseFontName, raw.FPDFTextObj_GetFont(obj.raw)))
+                               for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT], max_depth=4)):
         return {}
-    flags = ctypes.c_int()
     fonts: dict[str, str | None] = {}
     out: dict[int, str] = {}
+    unnamed: list[int] = []
     for index in range(textpage.count_chars()):
         code = raw.FPDFText_GetUnicode(textpage.raw, index)
-        if code <= 0x20 or not (code <= 0xFF or 0xF000 <= code <= 0xF0FF):
+        code = _WINDOWS.get(code, code)
+        if code <= 0x20 or not (code <= 0xFF or 0xE000 <= code <= 0xF8FF):
             continue
-        size = raw.FPDFText_GetFontInfo(textpage.raw, index, None, 0, ctypes.byref(flags))
-        buffer = ctypes.create_string_buffer(max(size, 1))
-        raw.FPDFText_GetFontInfo(textpage.raw, index, buffer, size, ctypes.byref(flags))
-        name = buffer.value.decode("utf-8", "replace")
+        if 0xE000 <= code <= 0xF8FF and not 0xF000 <= code <= 0xF0FF:
+            if equation_font(font_name(textpage.raw, index)):
+                continue                        # 수식은 글자를 읽을 때 바꾼다(pdf_equation)
+            unnamed.append(index)
+            continue
+        name = font_name(textpage.raw, index)
         key = fonts[name] if name in fonts else fonts.setdefault(name, pdf_font_key(name))
         if key is None:
+            if code >= 0xF000:
+                unnamed.append(index)
             continue
         mapped = symbol_font_char(key, code)
         if mapped is None and 0xF000 <= code <= 0xF0FF:
             mapped = SYMBOL_PLACEHOLDER  # 표에 없는 기호: 빼면 'A → B'가 'A  B'가 된다
-        if mapped is not None and mapped != chr(code):
+        if mapped is not None and mapped != chr(raw.FPDFText_GetUnicode(textpage.raw, index)):
             out[index] = mapped
+    if unnamed:
+        shots = _shots(page, textpage, unnamed)
+        first: dict[str, dict[int, object]] = {}
+        for index, image in shots.items():
+            first.setdefault(font_name(textpage.raw, index), {}).setdefault(raw.FPDFText_GetUnicode(textpage.raw, index), image)
+        tables = {name: symbol_table(images) for name, images in first.items()}
+        for index, image in shots.items():
+            code, table = raw.FPDFText_GetUnicode(textpage.raw, index), tables[font_name(textpage.raw, index)]
+            if shape := table and symbol_font_char(table, code) or drawn_shape(image):
+                out[index] = shape
     return out
+
+
+_SIGNS = {"symbol": {0xF0B7: "●", 0xF03D: "=", 0xF0A8: "◆"},
+          "wingdings": {0xF06C: "●", 0xF06E: "■", 0xF06F: "□", 0xF075: "◆", 0xF077: "◆", 0xF0A7: "■", 0xF0A8: "□"}}
+
+
+def symbol_table(images: dict[int, object]) -> str | None:
+    """이름을 잃은 글꼴의 글자 그림 {U+F0xx: 그림} → 기호 글꼴 표 이름. 모양으로 알아볼 수 있는 글자가 한 표에만 맞을 때 정한다."""
+    seen = {code: "=" if _two_bars(image) else drawn_shape(image) for code, image in images.items() if any(code in signs for signs in _SIGNS.values())}
+    fits = [name for name, signs in _SIGNS.items() if any(shape and signs.get(code) == shape for code, shape in seen.items())
+            and not any(shape and signs.get(code, shape) != shape for code, shape in seen.items())]
+    return fits[0] if len(fits) == 1 else None
+
+
+def _two_bars(image) -> bool:
+    """가로 막대 둘만 있는 그림(=)인지."""
+    ink = [[image.getpixel((x, y)) < 128 for x in range(image.width)] for y in range(image.height)]
+    widths = [sum(row) for row in ink]
+    longest = max(widths, default=0)
+    if longest < 0.4 * image.width or longest < 8:
+        return False
+    runs = [value >= 0.85 * longest for value in widths if value >= 0.85 * longest or value <= 0.15 * longest]
+    return len(runs) >= 0.85 * len(widths) and sum(1 for a, b in zip([False, *runs], [*runs, False]) if b and not a) == 2
+
+
+# 기호 글꼴의 0x80~0x9F를 cp1252 글자로 적는 PDF가 있다(Wingdings의 •가 Ÿ).
+_WINDOWS = {ord(bytes([code]).decode("cp1252", "replace")): code for code in range(0x80, 0xA0) if bytes([code]).decode("cp1252", "replace") != "\ufffd"}
+_PRIVATE = re.compile("[\ue000-\uf8ff]")
+_SHOT = 8            # 글자 모양을 볼 때의 확대 비율(10pt 글자가 80화소)
+
+
+def _shots(page, textpage, indexes: list[int]) -> dict[int, object]:
+    """사설 영역으로만 적힌 글자의 그림 {글자 번호: 그림}. 한글 문서에서 만든 PDF는 유니코드 대응이 없는 글자를 모두 U+F000으로 적어(□·『·㊞이 같은 값)
+    값으로는 무슨 글자인지 알 수 없다."""
+    from app.pdf_glyphs import to_fraction
+    bitmap = page.render(scale=_SHOT, grayscale=True)
+    try:
+        image = bitmap.to_pil().convert("L")
+    finally:
+        bitmap.close()
+    out = {}
+    for index in indexes:
+        left, bottom, right, top = textpage.get_charbox(index)
+        (x0, y0), (x1, y1) = to_fraction(page, left, bottom), to_fraction(page, right, top)
+        xs, ys = sorted((x0 * image.width, x1 * image.width)), sorted((y0 * image.height, y1 * image.height))
+        out[index] = image.crop((max(0, int(xs[0]) - 2), max(0, int(ys[0]) - 2), min(image.width, int(xs[1]) + 3), min(image.height, int(ys[1]) + 3)))
+    return out
+
+
+def drawn_shape(image) -> str | None:
+    """글자 하나의 그림(L)이 이름을 정할 수 있는 단순한 모양이면 그 글자, 아니면 None."""
+    from PIL import Image, ImageChops, ImageDraw
+    if min(image.size) < 10:
+        return None
+    ground = Image.new("L", image.size, image.getpixel((0, 0)))
+    drawn = ImageChops.difference(image, ground)
+    strongest = drawn.getextrema()[1]
+    if strongest < 60:
+        return None
+    ink = drawn.point([255 if value > strongest / 2 else 0 for value in range(256)])
+    edges = [(x, y) for x in range(ink.width) for y in (0, ink.height - 1)] + [(x, y) for y in range(ink.height) for x in (0, ink.width - 1)]
+    for spot in edges:                          # 옆 글자의 끝
+        if ink.getpixel(spot):
+            ImageDraw.floodfill(ink, spot, 0)
+    if ink.getbbox() is None:
+        return None
+    ink = ink.crop(ink.getbbox())
+    width, height = ink.size
+    if min(width, height) < 8:
+        return None
+    area = lambda shape: sum(shape.histogram()[128:])  # noqa: E731
+    padded = Image.new("L", (width + 2, height + 2), 0)
+    padded.paste(ink, (1, 1))
+    ImageDraw.floodfill(padded, (0, 0), 128)
+    solid = padded.crop((1, 1, width + 1, height + 1)).point([0 if value == 128 else 255 for value in range(256)])    # 안쪽을 메운 모양
+    hollow = area(ink) < 0.75 * area(solid)
+    if not 0.75 <= width / height <= 1.33:
+        return _corner_bracket(ink, solid, area) if 0.4 <= width / height < 0.75 else None
+
+    def like(draw) -> float:
+        model = Image.new("L", ink.size, 0)
+        draw(ImageDraw.Draw(model))
+        return area(ImageChops.darker(solid, model)) / area(ImageChops.lighter(solid, model))
+    right, bottom, middle, half = width - 1, height - 1, (width - 1) / 2, (height - 1) / 2
+    models = {"■□": lambda pen: pen.rectangle((0, 0, right, bottom), fill=255), "●○": lambda pen: pen.ellipse((0, 0, right, bottom), fill=255),
+              "◆◇": lambda pen: pen.polygon([(middle, 0), (right, half), (middle, bottom), (0, half)], fill=255),
+              "▶▷": lambda pen: pen.polygon([(0, 0), (right, half), (0, bottom)], fill=255), "◀◁": lambda pen: pen.polygon([(right, 0), (0, half), (right, bottom)], fill=255),
+              "▲△": lambda pen: pen.polygon([(middle, 0), (right, bottom), (0, bottom)], fill=255), "▼▽": lambda pen: pen.polygon([(0, 0), (right, 0), (middle, bottom)], fill=255)}
+    score, names = max((like(draw), names) for names, draw in models.items())
+    if score < 0.9:
+        return None
+    if not hollow:
+        return names[0] if area(ink) >= 0.97 * area(solid) else None
+    edge = max(2, round(0.22 * min(width, height)))
+    core = Image.new("L", ink.size, 0)              # 테두리를 뺀 안쪽
+    core.paste(solid.resize((width - 2 * edge, height - 2 * edge)), (edge, edge))
+    inside = ImageChops.darker(ink, core)
+    if inside.getbbox() is None:
+        return names[1]
+    if names != "●○":
+        return None
+    ImageDraw.floodfill(ink, next((x, 0) for x in range(width) if ink.getpixel((x, 0))), 0)     # 원을 지우면 원 안의 글이 남는다
+    return "㊞" if ink.getbbox() is not None and _stamp(ink.crop(ink.getbbox())) else None
+
+
+def _corner_bracket(ink, solid, area) -> str | None:
+    """낫표 「」『』. 두 겹 낫표는 가운데가 빈 ㄱ자 띠라 안쪽을 메우면 넓어진다."""
+    from PIL import Image
+    width, height = ink.size
+    for turned, names in ((False, "「『"), (True, "」』")):
+        shape = solid.transpose(Image.Transpose.ROTATE_180) if turned else solid
+        top, side = shape.crop((0, 0, width, 1)), shape.crop((0, 0, 1, height))
+        rest = shape.crop((round(0.55 * width), round(0.4 * height), width, height))
+        if area(top) >= 0.85 * width and area(side) >= 0.9 * height and rest.getbbox() is None:
+            return names[1] if area(ink) < 0.85 * area(solid) else names[0] if area(solid) < 0.45 * width * height else None
+    return None
+
+
+def _stamp(core) -> bool:
+    """원 안의 글이 '인'인지: 왼쪽 위의 고리, 오른쪽의 세로획, 아래의 가로획."""
+    width, height = core.size
+    column = lambda x: sum(1 for y in range(height) if core.getpixel((x, y)) > 128) / height  # noqa: E731
+    row = lambda y, left, right: sum(1 for x in range(left, right) if core.getpixel((x, y)) > 128) / width  # noqa: E731
+    stem = max((column(x), x) for x in range(round(0.55 * width), width))
+    base = max(row(y, 0, width) for y in range(round(0.65 * height), height))
+    ring = core.crop((0, 0, round(0.6 * width), round(0.62 * height)))
+    box = ring.getbbox()
+    if stem[0] < 0.4 or base < 0.4 or box is None:
+        return False
+    middle = round((box[0] + box[2]) / 2), round((box[1] + box[3]) / 2)
+    crossings = [any(ring.getpixel((x, middle[1])) > 128 for x in span) for span in (range(box[0], middle[0]), range(middle[0] + 1, box[2]))]
+    return ring.getpixel(middle) <= 128 and all(crossings)

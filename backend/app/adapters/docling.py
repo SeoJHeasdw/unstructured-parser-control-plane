@@ -502,13 +502,12 @@ class DoclingAdapter:
             notes.append(notice("other", BOXES_NOTE.format(count=texts)))
         if pictures:
             notes.append(notice("other", PICTURES_NOTE.format(count=pictures)))
-        maps, dropped = {}, 0
         if excluded:
             loose = {sheet: {cell: value for cell, value in cells.items()
                              if sheet not in excluded or (cell[0] not in excluded[sheet][0] and cell[1] not in excluded[sheet][1])}
                      for sheet, cells in loose.items()}
             loose = {sheet: cells for sheet, cells in loose.items() if cells}
-            maps, dropped, _ = drop_hidden(document, excluded)
+        maps, dropped, _ = drop_hidden(document, excluded)
         hidden_summary = {}
         for sheet, layout in layouts.items():
             parts = []

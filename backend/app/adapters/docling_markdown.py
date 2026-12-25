@@ -18,6 +18,7 @@ _KIND = {**{mark: (style, True) for style, mark in _OPEN.items()}, **{mark: (sty
 _ANY = re.compile("[\ufdd0-\ufdd5]")
 _SAME_LINK = re.compile(r"\[([^\[\]\n]*)\](\([^()\s]+\))\[([^\[\]\n]*)\]\2")
 _TABLE = re.compile(r"^\|.*\|\n\|(?:[ :-]*-[ :-]*\|)+(?:\n\|.*\|)*$", re.M)
+_QUOTE = re.compile(r"^(\s*(?:(?:[-*+]|\d+[.)])\s+)*)>", re.M)
 _WHOLE = re.compile(r"^\*{2,3}([^*]+)\*{2,3}$")
 
 Range = tuple[int, int]
@@ -136,6 +137,18 @@ def _plain_path(target: str) -> str:
     return path.removeprefix("file:///").removeprefix("file:")
 
 
+def _literal(text: str, items: list) -> str:
+    """줄머리의 >와 #는 문서의 글자다(부등호, '# of samples'). 그대로 두면 인용·제목으로 그려져 '>= 100'이 '= 100'이 된다."""
+    if text.startswith("```"):
+        return text
+    text = _QUOTE.sub(r"\1\>", text)
+    for item in items:
+        own = getattr(item, "text", "") or ""
+        if re.match(r"#{1,6}\s", own) and item.label not in ("title", "section_header"):
+            text = re.sub("^" + re.escape(own[:12]), lambda match: "\\" + match[0], text, flags=re.M)
+    return text
+
+
 def markdown_pieces(document, layers=None) -> list:
     """직렬화 조각들. 조각의 글을 빈 줄로 이으면 저장할 Markdown이다."""
     from docling_core.transforms.serializer.markdown import MarkdownParams
@@ -144,7 +157,7 @@ def markdown_pieces(document, layers=None) -> list:
         labels=DOCUMENT_TOKENS_EXPORT_LABELS, layers=layers or DEFAULT_CONTENT_LAYERS, **MARKDOWN_TEXT))
     pieces = [piece for piece in serializer.get_parts() if piece.text]
     for piece in pieces:
-        piece.text = _TABLE.sub(lambda match: compact(match[0]), tidy(piece.text))
+        piece.text = _TABLE.sub(lambda match: compact(match[0]), _literal(tidy(piece.text), piece.get_unique_doc_items()))
     return pieces
 
 
