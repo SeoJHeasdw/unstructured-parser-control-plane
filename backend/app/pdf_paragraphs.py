@@ -22,12 +22,13 @@ _VERB_CUT = re.compile(r"[한된하였었있없이겠][.]?$")          # '기록
 _HANGUL_END = re.compile(r"[가-힣]$")
 # 낱말의 첫머리에 오지 않는 조사·어미만으로 된 어절: 앞줄의 낱말에서 끊겨 나온 것이다.
 _TAIL = re.compile(r"(?:을|를|은|는|의|에|에서|에서는|에서도|서도|서는|에게|에는|에도|로|로서|로써|으로|으로는|와|과|와는|도|만|까지|부터|보다|처럼|마다|이다|이며|이고|이나|이면|인|인지|임|"
-                   r"이|가|다|다는|며|고|면|서|지|지만|거나|도록|므로|여|여서|여야|였다|었다|았다|했다|됐다|된다|한다|된|한|할|될|함|됨|하고|하며|하여|하여야|하였다|하였으며|하는|하지|하기|"
+                   r"이|가|다|다는|며|고|면|서|지|지만|거나|도록|므로|여|여서|여야|야|였다|었다|았다|했다|됐다|된다|한다|된|한|할|될|함|됨|하고|하며|하여|하여야|하였다|하였으며|하는|하지|하기|"
                    r"되고|되며|되어|되었다|되는|되지|되면|하면|한지|는지|던|기|기로|게|요|습니다|합니다|됩니다|입니다|하십시오|십시오)[.,;:)」』”’]*$"
                    r"|(?:록$|으면|으며|으나|어졌|아졌|어야|아야|어서|아서|었|였|겠|습니|십시)")
 _STUB = re.compile(r"[가-힣](?:을|를|은|는|이|가|의|에|로|와|과|도|만)?[.,;:)]*$")       # 한 글자와 조사: 앞 낱말의 끝 글자일 때가 많다(일련번⏎호를)
 # 어절이 여기서 끝났다고 볼 끝 글자(두 글자 이상 어절).
 _WHOLE_END = re.compile(r"(?:[수것때전후중뒤시을를은는이가의에로와과도만며고면한된할될여서지게히인적던른운든들등뀐꾼진난린친긴킨쓴본준둔낸]|및|또는|거나|부터|까지|마다|하여|경우|때문)$")
+_NOUN_END = frozenset("수것때전후중뒤시등")      # 다른 낱말의 첫 글자일 때도 많은 끝 글자
 _ALONE = frozenset("및등각그")                 # 혼자 어절이 되는 글자
 _BOUND = frozenset("수것때전후중뒤시")           # 꾸미는 말(할·한) 뒤에서만 혼자 어절이 되는 글자
 _CLOSED = re.compile(r"[.!?…:;。]['\"’”)\]]?$")
@@ -113,8 +114,12 @@ def joined(lines: list[Line], writer: Writer) -> list[str]:
     def glued(a: CellLine, b: CellLine) -> bool:
         """한글과 한글 사이에서 바뀐 줄을 붙여 쓸지."""
         left_word, right_word = _last(a.text), b.text.split()[0]
-        if kept or _cut(left_word, right_word, words):
+        if _cut(left_word, right_word, words):
             return True
+        if kept:                            # 공백이 오른쪽 끝을 넘어 저장되지 않은 줄도 섞여 있다
+            head = left_word[-1] + right_word[:1 if _STUB.match(right_word) else 2]
+            noun = left_word[-1] in _NOUN_END and any(word.startswith(head) for word in words)      # '관리시⏎스템', '평가등⏎급을'
+            return len(left_word) < 3 or not _WHOLE_END.search(left_word) or noun
         return not whole_words and len(left_word) > 1 and bool(_STUB.match(right_word)) and not _WHOLE_END.search(left_word)
 
     out = []

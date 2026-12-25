@@ -187,9 +187,11 @@ class Chars:
 
 def offset(glyph: Glyph, near: Glyph) -> str | None:
     """near 옆에서 작게 올려 쓴 글자면 'sup', 내려 쓴 글자면 'sub'."""
-    if glyph.size > SMALLER * near.size or not glyph.upright or not near.upright:
+    if not glyph.upright or not near.upright:
         return None
     lift = (near.base - glyph.base) / near.size
+    if glyph.size > SMALLER * near.size:            # 크기는 그대로 두고 올려만 쓴 숫자(m³)
+        return "sup" if glyph.text in "0123456789" and near.text.isalpha() and near.text.isascii() and 0.2 <= lift <= 0.5 and -0.1 * near.size <= glyph.left - near.right <= 0.75 * near.size else None
     if RAISED[0] <= lift <= RAISED[1]:
         return "sup"
     if LOWERED[0] <= -lift <= LOWERED[1]:
@@ -380,6 +382,7 @@ class CellLine:
     tail: float      # 마지막 낱말 폭
     spaced: bool     # 줄 끝에 공백 글자가 저장되어 있음(낱말 사이에서 줄이 바뀜)
     size: float
+    base: float = 0.0
 
 
 def cell_lines(glyphs: list[Glyph], writer: Writer) -> list[CellLine]:
@@ -393,7 +396,7 @@ def cell_lines(glyphs: list[Glyph], writer: Writer) -> list[CellLine]:
                                if glyph.index in writer.spaced or glyph.index != previous.index + 1]
         head = max((glyph.right for glyph in solid if len(starts) == 1 or glyph.left < starts[1].left), default=solid[0].right)
         out.append(CellLine(text, solid[0].left, solid[-1].right, solid[0].right - solid[0].left, head - solid[0].left,
-                             solid[-1].right - starts[-1].left, line[-1].text.isspace() or solid[-1].index + 1 in writer.ending, max(glyph.size for glyph in solid)))
+                             solid[-1].right - starts[-1].left, line[-1].text.isspace() or solid[-1].index + 1 in writer.ending, max(glyph.size for glyph in solid), solid[0].base))
     return out
 
 
@@ -450,7 +453,8 @@ def join_lines(lines: list[CellLine], box: Box, writer: Writer, padding: float =
         elif a[-1].isdigit() and b[0].isdigit():
             glue = full and len(lines) == 2 and len(a) >= 5 and a.isdigit() and b.isdigit() and len(b) < len(a)  # 긴 번호 하나. 그 밖에는 줄마다 다른 값이다
         elif a[-1].isascii() and a[-1].isalpha() and b[0].isascii() and b[0].isalpha():
-            glue = full and " " not in a and previous.right - previous.left > 0.6 * inner
+            another = a[-1].islower() and re.match("[A-Z][a-z]", b) and line.base - previous.base > 1.5 * previous.size   # 줄을 띄워 적은 다른 이름
+            glue = full and " " not in a and not another and previous.right - previous.left > 0.6 * inner
         elif _HANGUL.match(b[0]) and (_HANGUL.match(a[-1]) or a[-1].isdigit()) or b[0] == "(" and _HANGUL.match(a[-1]):
             glue = full and (not writer.by_word or len(a) <= 3 and previous.tail + line.head > inner)
         else:

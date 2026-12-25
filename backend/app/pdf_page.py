@@ -7,9 +7,10 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+import re
 
-from app.pdf_aligned import Doubt, find_tables, loose_ends, packed_cells, split_row, text_lines
+from app.pdf_aligned import Doubt, _spread_label, find_tables, loose_ends, packed_cells, split_row, text_lines
 from app.pdf_equation import flatten
 from app.pdf_glyphs import Chars, Glyph, Writer, cell_lines, cell_padding, join_lines, same_line, scripts, stacked, visual_lines, wrapping
 from app.pdf_paragraphs import Line, joined, measured
@@ -104,7 +105,7 @@ def _parted(grid: Grid, region: Region, glyphs: list[Glyph], columns: list[int],
     if len(inside) < 2 or region.rows > 1:
         return {}
     lines = text_lines([glyph for glyph in glyphs if glyph.upright])
-    if len(lines) != 1 or len(lines[0].chunks()) < 2:
+    if len(lines) != 1 or len(lines[0].chunks()) < 2 or _spread_label(lines[0]) and not re.fullmatch(r"[-–—−\s]+", lines[0].text):
         return {}
     edges = [grid.xs[column] for column in inside] + [grid.xs[region.column + region.columns]]
     out: dict[tuple[int, int], str] = {}
@@ -304,9 +305,16 @@ def _by_sight(lines: list[list[tuple[int, str, Glyph | None]]], dropped: set[int
     boxes: list[tuple[float, float, float, float]] = []     # 저장 순서의 덩어리: 위, 아래, 왼쪽, 오른쪽
     members: list[list[int]] = []
     seen: dict[int, int] = {}
+    size = lambda box: (box[2] - box[0]) * (box[3] - box[1])  # noqa: E731
+    around = {at: max((k for k, other in enumerate(tables) if _inside(box, other)), key=lambda k: size(tables[k])) for at, box in enumerate(tables)}     # 안쪽 표는 바깥 표와 함께 옮긴다
+    outer: set[int] = set()                                 # 바깥 표의 글이 든 줄
     for number, line in enumerate(lines):
         solid = [glyph for index, _, glyph in line if glyph is not None and index not in dropped and not glyph.text.isspace()]
         table = next((owner[glyph.index] for glyph in solid if glyph.index in owner), None)
+        if table is not None:
+            if around[table] == table:
+                outer.add(number)
+            table = around[table]
         if table is None and not solid:
             if members:
                 members[-1].append(number)
@@ -339,7 +347,9 @@ def _by_sight(lines: list[list[tuple[int, str, Glyph | None]]], dropped: set[int
             rows.append([k])
     if beside > 1:
         return None
-    placed = [number for row in rows for k in sorted(row, key=lambda k: boxes[k][2]) for number in members[k]]
+    held = set(seen.values())
+    placed = [number for row in rows for k in sorted(row, key=lambda k: boxes[k][2])
+              for number in (sorted(members[k], key=lambda number: number not in outer) if k in held else members[k])]
     return [*(number for number in range(len(lines)) if number not in set(placed)), *placed]
 
 
@@ -369,7 +379,7 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
     found: list[tuple[Table, set[int]]] = []
     drawn, doubts, shown = None, [], []
     if tables:
-        shown = [glyph for glyph in chars.glyphs() if glyph.index not in dropped]
+        shown = [replace(glyph, text=symbols[glyph.index]) if len(symbols.get(glyph.index, "")) == 1 else glyph for glyph in chars.glyphs() if glyph.index not in dropped]
         if strikes:
             faces = {glyph.index: glyph.text for glyph in shown}
             symbols.update({index: before + symbols.get(index, faces[index]) + after for index, (before, after) in _struck(rulings.across, shown).items()})
@@ -474,6 +484,32 @@ def _set_apart(drafts: list, writer: Writer) -> dict[int, str]:
     return names
 
 
+_PAGE_NUMBER = re.compile(r"[-–—]?(\d{1,4})[-–—]?")
+
+
+def _sides(glyphs: list[Glyph]) -> list[list[Glyph]]:
+    """가로로 긴 한 장에 두 쪽을 나란히 놓은 것이면 왼쪽과 오른쪽 글자. 맨 아래에 이어지는 쪽 번호 둘이 따로 있고, 그 사이에 위에서 아래까지 빈 띠가 있을 때만 나눈다."""
+    solid = [glyph for glyph in glyphs if not glyph.text.isspace()]
+    bottom = max((glyph.base for glyph in solid), default=0.0)
+    last = text_lines([glyph for glyph in solid if glyph.base > bottom - 2 * glyph.size])
+    chunks = last[-1].chunks() if last else []
+    found = [_PAGE_NUMBER.fullmatch("".join(word.text for word in chunk)) for chunk in chunks]
+    if len(chunks) != 2 or not all(found) or int(found[1][1]) != int(found[0][1]) + 1:
+        return [glyphs]
+    left, right = ((chunk[0].left + chunk[-1].right) / 2 for chunk in chunks)
+    middle, reach = (left + right) / 2, 0.2 * (right - left)
+    edges = sorted((glyph.left, glyph.right) for glyph in solid if glyph.right > middle - reach and glyph.left < middle + reach)
+    at, lane = middle - reach, None
+    for a, b in [*edges, (middle + reach, middle + reach)]:
+        if a - at >= 1.5 * last[-1].size and (lane is None or a - at > lane[1] - lane[0]):
+            lane = at, a
+        at = max(at, b)
+    if lane is None:
+        return [glyphs]
+    cut = (lane[0] + lane[1]) / 2
+    return [[glyph for glyph in glyphs if glyph.right <= cut], [glyph for glyph in glyphs if glyph.right > cut]]
+
+
 def _tables(rulings: Rulings, glyphs: list[Glyph], writer: Writer, height: float, aligned: bool, given: list[Grid], nested: bool = False) -> tuple[list[tuple[Table, set[int]]], list[Doubt]]:
     every = [grid for grid in grids(rulings) if len(grid.xs) > 2]
     shaded = rulings.shaded
@@ -511,7 +547,10 @@ def _tables(rulings: Rulings, glyphs: list[Glyph], writer: Writer, height: float
                 read[0][0].label = names[at]
             found += read
     held = {index for _, indexes in found for index in indexes}
-    lined, doubts = find_tables([glyph for glyph in glyphs if glyph.index not in held], rulings, writer)
+    lined, doubts = [], []
+    for side in _sides(glyphs):             # 한 장에 두 쪽을 놓은 PDF: 표가 두 쪽에 걸치지 않는다
+        tables, unsure = find_tables([glyph for glyph in side if glyph.index not in held], rulings, writer)
+        lined, doubts = lined + tables, doubts + unsure
     if aligned:
         found += [(Table(item.rows, item.box, item.edges, [[False] * len(row) for row in item.rows]), item.used) for item in lined]
     for left, right, ys in bands(rulings):

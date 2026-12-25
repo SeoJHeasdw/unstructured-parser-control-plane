@@ -338,9 +338,14 @@ def _grid(across: list[Line], down: list[Line], shades: tuple[list[Line], list[L
         if not ends:
             continue
         low, high = min(line.start for line in ends), max(line.end for line in ends)
-        if not marks or low < marks[0] - tolerance:
+        walls_of, height = (down, sum(ys[-1:]) - sum(ys[:1])) if marks is xs else (across, 0.0)
+
+        def reach(edge: float) -> float:
+            """옆이 열린 표 안에 든 표의 옆선은 바깥 표의 가장자리가 아니다: 표 높이의 일부에만 있는 선이면 가로선의 끝을 더 가까이서도 가장자리로 본다."""
+            return TOUCH if height and sum(line.end - line.start for line in walls_of if abs(line.at - edge) <= 1) < 0.9 * height else tolerance
+        if not marks or low < marks[0] - reach(marks[0]):
             marks.insert(0, low)
-        if high > marks[-1] + tolerance:
+        if high > marks[-1] + reach(marks[-1]):
             marks.append(high)
     rows, columns = len(ys) - 1, len(xs) - 1
     if rows < 1 or columns < 1 or rows * columns > 20_000:
@@ -377,13 +382,17 @@ def _grid(across: list[Line], down: list[Line], shades: tuple[list[Line], list[L
         whole = Region(top, left, bottom - top + 1, right - left + 1)
         inside = {_find(parent, i * columns + j) for i in range(top, bottom + 1) for j in range(left, right + 1)}
         if whole.rows * whole.columns == len(cells) or whole.columns == columns or whole.rows == rows or _elbow(set(cells), whole, xs, ys) \
-                or sum(len(members[number]) for number in inside) != whole.rows * whole.columns or len(inside) < 5:
+                or sum(len(members[number]) for number in inside) != whole.rows * whole.columns:
+            continue
+        framed = all(top < i < bottom and left < j < right for number in inside if members[number] is not cells for i, j in members[number])   # 칸 안에 띄워 그린 글상자
+        if len(inside) < 5 and not framed:
             continue
         for number in inside:                   # 칸 안의 표: 테두리가 바깥 선에 붙어 그 칸이 ㄷ자로 남았다
             if members[number] is not cells:
                 cells += members.pop(number)
                 parent[number] = _find(parent, cells[0][0] * columns + cells[0][1])
-        holding.append((xs[left], ys[top], xs[right + 1], ys[bottom + 1]))
+        if len(inside) >= 5:
+            holding.append((xs[left], ys[top], xs[right + 1], ys[bottom + 1]))
     regions: list[Region] = []
     arms: dict[int, int] = {}
     owner = [[0] * columns for _ in range(rows)]

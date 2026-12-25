@@ -172,9 +172,10 @@ def observe(page, textpage) -> PageLayers:
 def _drawn_words(page, textpage) -> int:
     """글줄 사이에 글자 높이로 그려 넣은 그림·도형의 수. 줄머리 기호나 아이콘으로 볼 수 있으면 0."""
     import pypdfium2.raw as raw
-    pictures = [obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)]
+    images = [(obj, obj.get_bounds()) for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)]
+    pictures = [box for _, box in images]
     shapes = [obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_PATH], max_depth=4) if raw.FPDFPath_CountSegments(obj.raw) >= 8]
-    if len(pictures) < 3 and len(shapes) < 3:
+    if not pictures and len(shapes) < 3:
         return 0
     letters = [textpage.get_charbox(at, loose=True) for at in range(textpage.count_chars()) if raw.FPDFText_GetUnicode(textpage.raw, at) > 32]
     if not letters:
@@ -193,10 +194,37 @@ def _drawn_words(page, textpage) -> int:
     def between(boxes) -> list[tuple[float, float, float, float]]:
         return [box for box in boxes if any(box[1] < (bottom + top) / 2 < box[3] and -0.6 * size <= box[0] - right <= 1.2 * size for _, bottom, right, top in letters)]
 
+    lines = [(obj, box) for obj, box in images if box[2] - box[0] > 5 * size and 0.6 * size <= box[3] - box[1] <= 2.2 * size
+             and not any(box[0] < (left + right) / 2 < box[2] and box[1] < (bottom + top) / 2 < box[3] for left, bottom, right, top in letters)
+             and any(box[1] < (bottom + top) / 2 < box[3] and (-0.6 * size <= box[0] - right <= 1.5 * size or -0.6 * size <= left - box[2] <= 1.5 * size) for left, bottom, right, top in letters)]
+    if (count := len({tuple(map(round, box)) for obj, box in lines if _reads_like_text(page, box) and ((mask := _mask(obj)) is None or mask.getextrema()[1] >= 200)})):
+        return max(count, len(marks(pictures)))
     pictures = marks(pictures)
     if len(pictures) >= 12 and widths(pictures) >= 4:
         return len(pictures)
     return next((len(found) for found in (between(pictures), between(marks(shapes))) if len(found) >= 3 and widths(found) >= 3), 0)
+
+
+def _reads_like_text(page, box) -> bool:
+    """글줄에 붙은 긴 그림이 글을 그린 것인지: 세로로 훑으면 획과 빈틈이 글자 폭마다 되풀이된다. 밑줄·띠·로고 배경은 그렇지 않다."""
+    width, height = page.get_size()
+    if page.get_rotation():
+        return False
+    scale = 4
+    bitmap = page.render(scale=scale, grayscale=True, crop=(max(0, box[0]), max(0, box[1]), max(0, width - box[2]), max(0, height - box[3])))
+    try:
+        image = bitmap.to_pil().convert("L")
+    finally:
+        bitmap.close()
+    low, high = image.getextrema()
+    if high - low < 60:
+        return False
+    ground = max(range(256), key=image.histogram().__getitem__)
+    ink = image.point([255 if abs(value - ground) > 0.4 * (high - low) else 0 for value in range(256)])
+    columns = [ink.crop((x, 0, x + 1, ink.height)).getbbox() is not None for x in range(ink.width)]
+    strokes = sum(1 for a, b in zip([False, *columns], columns) if b and not a)
+    share = sum(ink.histogram()[128:]) / (ink.width * ink.height)
+    return strokes >= 0.4 * ink.width / ink.height and 0.03 <= share <= 0.6
 
 
 def _opaque_fill(obj) -> bool:
@@ -209,6 +237,32 @@ def _opaque_fill(obj) -> bool:
     if not raw.FPDFPageObj_GetFillColor(obj.raw, ctypes.byref(r), ctypes.byref(g), ctypes.byref(b), ctypes.byref(a)):
         return False
     return a.value == 255
+
+
+def _mask(image):
+    """그림의 투명도(L). 투명한 데가 없는 그림이나 풀지 못한 그림은 None."""
+    try:
+        bitmap = image.get_bitmap(render=True)
+        shown = bitmap.to_pil()
+        bitmap.close()
+        return shown.getchannel("A") if "A" in shown.getbands() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _solid(image, box, cover, masks: dict[int, object]) -> bool:
+    """글자 상자를 덮은 그림이 그 자리에서 불투명한지. 워터마크·로고는 그림의 투명도(SMask)로 비친다. masks: 그림마다 한 번 푼 투명도."""
+    key = _handle(image.raw)
+    if key not in masks:
+        masks[key] = _mask(image)
+    mask = masks[key]
+    if mask is None or _area(cover) <= 0:
+        return True
+    across, up = mask.width / (cover[2] - cover[0]), mask.height / (cover[3] - cover[1])
+    left, right = (max(0, min(mask.width - 1, int((x - cover[0]) * across))) for x in (box[0], box[2]))
+    top, bottom = (max(0, min(mask.height - 1, int((cover[3] - y) * up))) for y in (box[3], box[1]))
+    histogram = mask.crop((left, top, right + 1, bottom + 1)).histogram()
+    return sum(histogram[230:]) >= COVERED * sum(histogram)
 
 
 def _handle(pointer) -> int | None:
@@ -244,12 +298,13 @@ def _find_covered(page, textpage, layers: PageLayers) -> None:
             if raw.FPDFTextObj_GetTextRenderMode(obj.raw) == raw.FPDF_TEXTRENDERMODE_INVISIBLE:
                 continue
             texts.append((order, tuple(obj.get_bounds()), obj))
-        elif kind == raw.FPDF_PAGEOBJ_IMAGE or (kind == raw.FPDF_PAGEOBJ_PATH and _opaque_fill(obj)):
-            covers.append((order, _drawn_box(obj)))
+        elif (kind == raw.FPDF_PAGEOBJ_IMAGE or kind == raw.FPDF_PAGEOBJ_PATH and _opaque_fill(obj)) and not raw.FPDFPageObj_HasTransparency(obj.raw):
+            covers.append((order, _drawn_box(obj), obj if kind == raw.FPDF_PAGEOBJ_IMAGE else None))
     if not covers:
         return
+    masks: dict[int, object] = {}
     for order, box, obj in texts:
-        if any(after > order and _overlap(box, cover) >= COVERED * max(_area(box), 1e-6) for after, cover in covers):
+        if any(after > order and _overlap(box, cover) >= COVERED * max(_area(box), 1e-6) and (image is None or _solid(image, box, cover, masks)) for after, cover, image in covers):
             layers.covered.append(box)
             layers.covered_objects.add(_handle(obj.raw))
             try:
@@ -369,21 +424,38 @@ def symbol_chars(page, textpage) -> dict[int, str]:
         tables = {name: symbol_table(images) for name, images in first.items()}
         for index, image in shots.items():
             code, table = raw.FPDFText_GetUnicode(textpage.raw, index), tables[font_name(textpage.raw, index)]
-            if shape := table and symbol_font_char(table, code) or drawn_shape(image):
+            left, bottom, right, top = textpage.get_charbox(index, loose=True)
+            if shape := table and symbol_font_char(table, code) or drawn_shape(image) or small_dot(image, _SHOT * (top - bottom)):
                 out[index] = shape
     return out
 
 
-_SIGNS = {"symbol": {0xF0B7: "●", 0xF03D: "=", 0xF0A8: "◆"},
+_SIGNS = {"symbol": {0xF0B7: "●", 0xF03D: "=", 0xF0A8: "◆", 0xF0B1: "±"},
           "wingdings": {0xF06C: "●", 0xF06E: "■", 0xF06F: "□", 0xF075: "◆", 0xF077: "◆", 0xF0A7: "■", 0xF0A8: "□"}}
 
 
 def symbol_table(images: dict[int, object]) -> str | None:
     """이름을 잃은 글꼴의 글자 그림 {U+F0xx: 그림} → 기호 글꼴 표 이름. 모양으로 알아볼 수 있는 글자가 한 표에만 맞을 때 정한다."""
-    seen = {code: "=" if _two_bars(image) else drawn_shape(image) for code, image in images.items() if any(code in signs for signs in _SIGNS.values())}
+    seen = {code: "±" if _plus_minus(image) else "=" if _two_bars(image) else drawn_shape(image) for code, image in images.items() if any(code in signs for signs in _SIGNS.values())}
     fits = [name for name, signs in _SIGNS.items() if any(shape and signs.get(code) == shape for code, shape in seen.items())
             and not any(shape and signs.get(code, shape) != shape for code, shape in seen.items())]
     return fits[0] if len(fits) == 1 else None
+
+
+def _plus_minus(image) -> bool:
+    """가로 막대 둘 가운데 위의 것에만 가운데를 지나는 세로획이 있는 그림(±)인지."""
+    ink = [[image.getpixel((x, y)) < 128 for x in range(image.width)] for y in range(image.height)]
+    while ink and not any(ink[0]):
+        ink.pop(0)
+    while ink and not any(ink[-1]):
+        ink.pop()
+    longest = max(map(sum, ink), default=0)
+    if longest < 8:
+        return False
+    marks = "".join("-" if sum(row) >= 0.85 * longest else " " if not any(row) else "|" if sum(row) <= 0.35 * longest else "?" for row in ink)
+    left = min(row.index(True) for row in ink if any(row))
+    upright = [x - left for row, mark in zip(ink, marks) if mark == "|" for x, on in enumerate(row) if on]
+    return re.fullmatch(r"\|+\??-+\??\|+ *-+", marks) is not None and all(0.3 * longest <= x <= 0.7 * longest for x in upright)
 
 
 def _two_bars(image) -> bool:
@@ -419,6 +491,17 @@ def _shots(page, textpage, indexes: list[int]) -> dict[int, object]:
         xs, ys = sorted((x0 * image.width, x1 * image.width)), sorted((y0 * image.height, y1 * image.height))
         out[index] = image.crop((max(0, int(xs[0]) - 2), max(0, int(ys[0]) - 2), min(image.width, int(xs[1]) + 3), min(image.height, int(ys[1]) + 3)))
     return out
+
+
+def small_dot(image, size: float) -> str | None:
+    """글자 크기(size, 화소)에 견주어 아주 작고 속이 찬 점이면 가운뎃점."""
+    ground = image.getpixel((0, 0))
+    ink = image.point([255 if abs(value - ground) > 100 else 0 for value in range(256)])
+    box = ink.getbbox()
+    if box is None:
+        return None
+    width, height = box[2] - box[0], box[3] - box[1]
+    return "·" if max(width, height) <= 0.25 * size and 0.6 <= width / height <= 1.67 and sum(ink.histogram()[128:]) >= 0.6 * width * height else None
 
 
 def drawn_shape(image) -> str | None:

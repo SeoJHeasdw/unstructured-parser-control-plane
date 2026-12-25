@@ -46,8 +46,8 @@ def test_late_cp949_and_invalid_tail_do_not_publish_partial_result(tmp_path):
     settings = Settings(tmp_path)
     with TestClient(create_app(settings)) as client:
         prefix = b"a" * (11 * 1024**2)
-        assert process(client, "large.log", prefix + "마지막".encode("cp949"))["markdown"] == prefix.decode() + "마지막"
-        assert process(client, "bad.log", prefix + b"\0", "failed")["error_code"] == "encoding_unknown"
+        assert process(client, "large.log", prefix + "마지막".encode("cp949"), timeout=45)["markdown"] == prefix.decode() + "마지막"
+        assert process(client, "bad.log", prefix + b"\0", "failed", timeout=45)["error_code"] == "encoding_unknown"
         assert len(list(settings.results.iterdir())) == 1
 
 

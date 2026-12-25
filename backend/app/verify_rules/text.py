@@ -32,6 +32,7 @@ from app.verify_rules.result import ResultIndex
 from app.verify_rules.severity import critical as is_critical, flips, sensitive as is_sensitive, verdict as is_verdict, weighty_change
 
 _NUMBER_RUN = re.compile(r"[0-9]+")
+_RULE_LINE = re.compile(r"([-=_*·․─━])\1{4,}")
 _PLAIN_MARKUP = ("TXT", "MD", "LOG")
 _READING_ORDER = ("DOCX", "DOCM", "HTML", "HTM", "MHT", "MHTML", "EML", "MSG", *_PLAIN_MARKUP)  # 원본 글이 읽는 순서로 저장된 형식(PDF·슬라이드는 좌표뿐이다)
 _FOOTNOTE_MARK = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]+")
@@ -560,6 +561,8 @@ class TextRule:
         outcome = {"best": None, "missing": len(c), "spot": None, "equal": []}
         if not tokens:
             return outcome
+        if _RULE_LINE.fullmatch(c):         # 글자로 그은 가로줄(-----)은 결과에서 표 구분 줄과 같아 견줄 글이 아니다
+            return {**outcome, "missing": 0}
         anchor_at = index.position.get(anchor) if anchor is not None else None
         scores, following = self._candidates(index, tokens, anchor_at)
         source_norms = [t.norm for t in tokens]

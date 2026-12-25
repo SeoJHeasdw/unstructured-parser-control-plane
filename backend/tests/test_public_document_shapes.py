@@ -1061,3 +1061,305 @@ def test_a_bullet_apart_from_its_text_is_not_a_column(tmp_path):
     for k, text in enumerate(["Filling of products, when unusually at risk.", "Preparation of solutions, when at risk.", "Preparation of components for filling."]):
         page.box(60, 80 + 20 * k, 420, 100 + 20 * k).line(130, 80 + 20 * k, 130, 100 + 20 * k).text(70, 94 + 20 * k, f"Grade {'ACD'[k]}", 9).text(136, 94 + 20 * k, "-", 9).text(160, 94 + 20 * k, text, 9)
     assert read(tmp_path, page)[1] == []
+
+
+def _overlaid(alpha, blend=""):
+    """글 위에 나중에 겹쳐 그린 그림 한 장(투명도 alpha 0~255)이나 섞기 방식(blend)을 준 사각형."""
+    from tests.pdf_fixtures import _file
+    if blend:
+        content = f"BT /F1 12 Tf 40 150 Td (Certificate of tax payment) Tj ET /G1 gs 1 1 0 rg 30 140 220 30 re f"
+    else:
+        content = "BT /F1 12 Tf 40 150 Td (Certificate of tax payment) Tj ET q 220 0 0 60 30 120 cm /Im1 Do Q"
+    pixel = bytes([alpha]) * 16
+    return _file([b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                  b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources << /Font << /F1 4 0 R >> /XObject << /Im1 6 0 R >> /ExtGState << /G1 << /BM /%s >> >> >> /Contents 5 0 R >>" % (blend or "Normal").encode(),
+                  b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", b"<< /Length %d >>\nstream\n" % len(content) + content.encode() + b"\nendstream",
+                  b"<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 7 0 R /Length 16 >>\nstream\n" + b"\xc8" * 16 + b"\nendstream",
+                  b"<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 16 >>\nstream\n" + pixel + b"\nendstream"])
+
+
+@pytest.mark.parametrize("alpha, blend, seen", [(50, "", True), (255, "", False), (255, "Multiply", True), (255, "Normal", False)])
+def test_text_under_a_see_through_watermark_is_not_covered(tmp_path, alpha, blend, seen):
+    """반투명 워터마크와 형광펜(곱하기로 섞는 사각형)은 글 위에 그려도 글이 보인다."""
+    path = tmp_path / "쪽.pdf"
+    path.write_bytes(_overlaid(alpha, blend))
+    settings = Settings(runtime_dir=tmp_path / "rt")
+    try:
+        shown = parse_pdf_text(path, settings).markdown
+    except Exception as error:  # noqa: BLE001 — 글이 모두 가렸으면 읽을 글자가 없다는 오류
+        shown = str(error)
+    assert ("Certificate of tax payment" in shown) is seen
+
+
+def _picture_of_text(page, x, y, wide, tall=11, words=True):
+    """한 줄의 글을 통째로 그림으로 넣은 것. 글자 획이 세로로 되풀이된다."""
+    columns = int(wide)
+    row = "".join("00" if words and k % 5 in (1, 3) else "FF" if words else "80" for k in range(columns))
+    return page.raw(f"q {wide} 0 0 {tall} {x} {page.height - y - 2} cm BI /W {columns} /H 1 /BPC 8 /CS /G /F /AHx ID {row}> EI Q")
+
+
+@pytest.mark.parametrize("words", [True, False])
+def test_a_line_drawn_as_one_long_picture_is_missing_text(tmp_path, words):
+    """한글 문서의 안내 문구가 줄째 그림으로 바뀌고 기호와 쉼표만 글자로 남은 PDF. 그림이 한둘뿐이어도 알린다."""
+    page = Page().text(60, 100, "세부내용을 작성한다", 10).text(60, 124, "※※", 10)
+    _picture_of_text(page, 82, 124, 246, words=words)
+    page.text(332, 124, ", ", 10).text(60, 160, "기존 사항과 개선 사항", 10)
+    assert any("그림으로 그려진" in warning for warning in parsed(tmp_path, page).warnings) is words
+
+
+def test_justified_paragraphs_are_not_a_table(tmp_path):
+    """양쪽 맞춤으로 낱말 사이가 한 글자만큼 벌어진 영문 문단."""
+    page = Page()
+    lines = ["(see ICH Q6B). Process related impurities include cell", "(e.g. Host Cell Proteins and DNA) cell culture media", "components and other downstream derived leachables",
+             "CQAs for biological products should also include the", "contaminants as defined in the annex of the guide", "intended to be part of the process or adventitious"]
+    from PIL import ImageFont
+    for k, text in enumerate(lines):
+        words = text.split()
+        wide = [sum({"i": 2.2, "l": 2.2, "t": 2.8, "f": 2.8, "r": 3.3, "j": 2.2, ".": 2.8, "(": 3.3, ")": 3.3, "m": 8.3, "w": 7.2, "s": 5, "c": 5, "v": 5, "k": 5, "y": 5, "I": 2.8}.get(c, 7 if c.isupper() else 5.56) for c in word) for word in words]
+        gap, x = (380 - sum(wide)) / (len(words) - 1), 60.0
+        for word, width in zip(words, wide):
+            page.text(round(x, 2), 100 + 13 * k, word, 10)
+            x += width + gap
+    markdown, spots = read(tmp_path, page)
+    assert "|" not in markdown and spots == []
+
+
+def test_names_level_with_their_values_and_a_second_name_below_are_rows(tmp_path):
+    """선 없는 물질 목록: 이름과 등급은 늘 같은 높이에 있고, 다른 이름은 여러 줄, 구조식은 글자 몇 개만 조금 낮게 있다. 줄 간격이 행 간격의 반이라 간격으로는 나뉘지 않는다."""
+    page = Page()
+    table = [(["Solvent"], ["Other Names"], [("Structure", 0)], "Class"), (["1,2-Dichloroethane"], ["sym-Dichloroethane", "Ethylene dichloride", "Ethylene chloride"], [("CH2ClCH2Cl", 0)], "Class 1"),
+             (["1,1-Dichloroethene"], ["1,1-Dichloroethylene", "Vinylidene chloride"], [("H2C=CCl2", 0)], "Class 1"), (["1,2-Dichloroethene"], ["1,2-Dichloroethylene", "Acetylene dichloride"], [("ClHC=CHCl", 0)], "Class 2"),
+             (["N,N-", "Dimethylformamide"], ["DMF"], [("HCON(CH3)2", 0)], "Class 2"), (["1,4-Dioxane"], ["p-Dioxane", "[1,4]Dioxane"], [("OO", 6)], "Class 2"), (["Ethanol"], ["Ethyl alcohol"], [("CH3CH2OH", 0)], "Class 3"),
+             (["Pyridine"], [], [("NN", 7)], "Class 2"), (["Ethyleneglycol"], ["1,2-Dihydroxyethane", "1,2-Ethanediol"], [("HOCH2CH2OH", 0)], "Class 2")]
+    y = 100
+    for names, others, structure, kind in table:
+        page.text(430, y, kind, 10)
+        for k, text in enumerate(names):
+            page.text(60, y + 13 * k, text, 10)
+        for k, text in enumerate(others):
+            page.text(180, y + 19 * k, text, 10)
+        for text, low in structure:
+            page.text(310, y + low, text, 10)
+        y += max(34, 19 * len(others))
+    markdown, spots = read(tmp_path, page)
+    assert rows(markdown) == [[" ".join(a).replace("- ", "-"), " ".join(b), c[0][0], d] for a, b, c, d in table] and spots == []
+
+
+def test_a_small_raised_digit_of_the_same_size_is_a_superscript(tmp_path):
+    """글자 크기를 줄이지 않고 올려만 쓴 세제곱(m³)."""
+    page = Page().text(60, 100, "The unit is mg/m", 11).text(143.6, 97, "33", 11).text(156, 100, " is used", 11)
+    assert "mg/m³" in parsed(tmp_path, page).markdown.replace(" ", "")
+
+
+def test_tildes_typed_as_a_blank_are_not_a_strike_mark():
+    from app.verify_rules.normalize import source_line
+    from app.verify_rules import normalize
+    assert normalize._EMPHASIS.sub("", "- 0000년 ~~~ ~~지운 글~~") == "- 0000년 ~~~ 지운 글"
+
+
+@pytest.mark.parametrize("dot, expected", [((40, 40, 48, 48), "·"), ((10, 40, 70, 44), None)])
+def test_a_tiny_solid_dot_without_a_name_is_a_middle_dot(dot, expected):
+    from PIL import Image, ImageDraw
+    from app.pdf_layers import small_dot
+    image = Image.new("L", (dot[2] - dot[0] + 4, dot[3] - dot[1] + 4), 255)
+    ImageDraw.Draw(image).ellipse((2, 2, image.width - 3, image.height - 3), fill=0)
+    assert small_dot(image, 80) == expected
+
+
+def test_a_sentence_folded_beside_a_folded_name_is_one_row(tmp_path):
+    """이름과 설명이 우연히 같은 줄 수로 접힌 칸. 줄마다 행으로 나누면 문장이 토막 난다."""
+    page = _columns(Page(), [60, 142, 372], 80, 160, [
+        [(0, "동의를 거부할"), (1, "권리 및 동의를"), (2, "거부할 경우의"), (3, "불이익")],
+        [(0, "위 정보 중 필수적 정보의 수집에 관한 동의는 입찰과"), (1, "업체선정을 위하여 필수적이므로 동의하셔야만 참여가"), (2, "가능하며 선택적 정보의 이용에 관한 동의는 거부하실"), (3, "수 있습니다.")]])
+    markdown, spots = read(tmp_path, page)
+    assert len(rows(markdown)) == 1 and rows(markdown)[0][0] == "동의를 거부할 권리 및 동의를 거부할 경우의 불이익" and spots == []
+
+
+def test_an_english_sentence_is_not_cut_into_rows(tmp_path):
+    """영문 칸은 문단 사이를 띄워도 한 행이다. 'e.g.,'로 시작하는 줄은 목록 번호가 아니다."""
+    page = _columns(Page(), [60, 200, 260, 460], 80, 190, [
+        [(0, "Column: chiral phase for"), (1, "the separation of polar"), (2, "analytes on porous silica"), (3, "particles"), (5, "Method of detection: UV")],
+        [(0, "Low")],
+        [(0, "The column and the detection mode are the"), (1, "main parameters defining the separation,"), (2, "e.g., selectivity and retention. Changing them"), (3, "may result in the need to adapt the system"), (4, "suitability test")]])
+    markdown, spots = read(tmp_path, page)
+    assert len(rows(markdown)) == 1 and "defining the separation, e.g., selectivity" in markdown and spots == []
+
+
+def test_a_name_joined_by_a_word_or_a_bracket_is_one_name(tmp_path):
+    for name in ([(0, "과제목표"), (1, "및"), (2, "필요성")], [(0, "총사업비"), (1, "(지원금,"), (2, "자기부담금)")]):
+        page = _columns(Page(), [60, 160, 460], 80, 140, [name, [(0, "- 지원금을 합한 금액"), (1, "- 자기부담금: 기업이 내는 금액"), (2, "- 비율은 최소 10% 이상")]])
+        markdown, spots = read(tmp_path, page)
+        assert len(rows(markdown)) == 1 and spots == []
+
+
+def test_a_head_row_folded_in_every_cell_is_one_row(tmp_path):
+    xs = [60, 150, 225, 305, 380, 460]
+    names = [[(0, "Type of"), (1, "Control"), (2, "Drug"), (3, "Substance"), (4, "CQA (3.2.S.2.6) /"), (5, "Limit in Drug"), (6, "Substance")],
+             [(0, "In Process"), (1, "Controls"), (2, "(Including In-"), (3, "process Testing"), (4, "and Process"), (5, "Parameters)")],
+             [(0, "Controls on"), (1, "Material"), (2, "Attributes"), (3, "(Raw"), (4, "Materials/Starting"), (5, "Materials")],
+             [(0, "Impact of"), (1, "Manufacturing"), (2, "Process Design")],
+             [(0, "Is CQA Tested"), (1, "on Drug"), (2, "Substance/"), (3, "Included in"), (4, "Drug"), (5, "Substance"), (6, "Specification")]]
+    page = _columns(_columns(Page(), xs, 80, 190, names), xs, 190, 210, [[(0, text)] for text in ("Purity", "Yes", "No", "No", "Yes")])
+    markdown, _ = read(tmp_path, page)
+    assert [row[-1] for row in rows(markdown)] == ["Is CQA Tested on Drug Substance/Included in Drug Substance Specification", "Yes"]
+
+
+def test_items_scores_and_methods_in_step_are_rows(tmp_path):
+    """묶음 이름 하나에 항목·배점·평가 방법이 같은 수로 차례차례 놓인 행. 높이가 조금 어긋나고, 방법 칸에는 안쪽 표가 있다."""
+    xs, page = [60, 110, 230, 280, 480], Page()
+    items = [("(가) 사업의 이해도", None, "(8)", "- 목표에 대한 이해도"), ("(나) 사업수행", "일정 계획", "(8)", "- 준비 및 일정 달성 계획"), ("(다) 인력·조직", "편성 계획", "(7)", "- 인력·조직 편성")]
+    page = _columns(page, xs, 100, 400, [[(9, "사업"), (10, "수행"), (11, "계획")], [], [], []])
+    page = _columns(page, xs, 80, 100, [[(0, "평가")], [(0, "평가요소")], [(0, "배점")], [(0, "평가 방법")]])
+    for k, (name, more, score, how) in enumerate(items):
+        y = 125 + 90 * k
+        page.text(116, y + (8 if k == 0 else 0), name, 9).text(240, y + (14 if k == 0 else 0), score, 9).text(286, y, how, 9)
+        if more:
+            page.text(126, y + 14, more, 9)
+        for row, cells in enumerate([("구분", "A", "B"), ("점수", str(8 - k), "3")]):
+            page.box(290, y + 6 + 18 * row, 350, y + 24 + 18 * row).box(350, y + 6 + 18 * row, 400, y + 24 + 18 * row).box(400, y + 6 + 18 * row, 450, y + 24 + 18 * row)
+            for x, text in zip((300, 370, 420), cells):
+                page.text(x, y + 19 + 18 * row, text, 9)
+    markdown, spots = read(tmp_path, page)
+    assert rows(markdown)[1:4] == [["사업 수행 계획", " ".join(filter(None, (name, more))), score, f"{how} [안쪽 표 {k + 1}]"] for k, (name, more, score, how) in enumerate(items)] and spots == []
+
+
+def test_a_line_that_lost_its_trailing_space_is_still_two_words():
+    """줄 끝 공백을 저장하는 문서에도 공백이 오른쪽 끝을 넘어 빠진 줄이 섞여 있다. 어절이 끝난 줄은 띄우고, 낱말 가운데에서 끊긴 줄은 붙인다."""
+    from types import SimpleNamespace
+
+    from app.pdf_glyphs import CellLine
+    from app.pdf_paragraphs import Line, joined
+
+    texts = [("제안서에 기재된 내용과 시스템 구축에 필요한 관련 자료는 정해진 기한", True), ("안에 제출하여야 하며 이 기한이 지난 뒤에 제출한 자료는 업체와의", False), ("협상이 끝난 것으로 보고 받지 않는 것을 원칙으로 하고 업무 관리시", False),
+             ("스템 구축에 드는 비용은 별도로 산정하지 아니하는 것으로 시행하여", False), ("야 한다.", False)]
+    lines = [Line(text, CellLine(text, 60, 420 if k < 4 else 100, 10, 30, 30, spaced, 10), 100 + 16 * k, 108 + 16 * k) for k, (text, spaced) in enumerate(texts)]
+    text = " ".join(joined(lines, SimpleNamespace(space=0.3)))
+    assert "업체와의 협상이" in text and "관리시스템 구축에" in text and "시행하여야 한다" in text
+
+
+def test_two_pages_side_by_side_are_not_one_table(tmp_path):
+    """한 장에 두 쪽을 놓은 PDF: 왼쪽 문단과 오른쪽 서식이 같은 높이에 있어도 한 표가 아니다."""
+    page = Page(width=842, height=595)
+    for k in range(5):
+        page.text(60, 200 + 18 * k, f"{k}번 본사는 귀 기관에서 시행하는 사업에 제안서를 낸다", 10)
+        page.text(560, 200 + 18 * k, f"항목 {k + 1}", 10).text(660, 200 + 18 * k, "예", 10).text(740, 200 + 18 * k, "아니오", 10)
+    page.text(200, 560, "- 58 -", 9).text(630, 560, "- 59 -", 9)
+    markdown, spots = read(tmp_path, page)
+    assert not any("본사" in cell for row in rows(markdown) for cell in row) and markdown.count("본사는 귀 기관") == 5 and spots == []
+
+
+def test_a_table_of_marks_with_raised_notes_and_group_titles(tmp_path):
+    """가로선이 위아래뿐인 결과표: 머리행 첫 칸이 비었고, 주석 첨자가 줄보다 높고, 묶음 제목만 있는 줄과 두 줄로 접힌 값이 있다."""
+    page, xs = Page().line(60, 110, 500, 110).line(60, 400, 500, 400), [240, 310, 380, 450]
+    for x, text in zip(xs, "ABCD"):
+        page.text(x, 100, f"Case {text}", 10)
+    page.text(267.8, 95.4, "bb", 7)
+    body = [("STATUS", None), ("Presence of virus", "--++"), ("Virus-like particles", "-+-+"), ("Virus identified", "n+++"), ("Virus infectious", "n--+"), ("Production virus", "---+"),
+            ("ACTION", None), ("Process evaluation", "yyyy"), ("Test for virus", "nyyy")]
+    words, y = {"n": "not", "y": "yes", "+": "++", "-": "--"}, 140
+    for name, values in body:
+        page.text(66, y, name, 10)
+        for x, value in zip(xs, values or ""):
+            page.text(x + 8, y, words[value], 10)
+            if value == "n":
+                page.text(x, y + 11, "applicable", 10)
+        y += 28
+    found = rows(read(tmp_path, page)[0])
+    full = {"n": "not applicable", "y": "yes", "+": "++", "-": "--"}
+    assert found[0][0] == "" and found[0][2:] == ["Case B", "Case C", "Case D"] and found[0][1].startswith("Case A")
+    assert found[1:] == [[name, *([full[value] for value in values] if values else [""] * 4)] for name, values in body]
+
+
+def test_a_line_of_dashes_is_not_missing_text(tmp_path):
+    from app.verify_rules.text import _RULE_LINE
+    assert _RULE_LINE.fullmatch("-" * 40) and not _RULE_LINE.fullmatch("--") and not _RULE_LINE.fullmatch("-----1")
+    path = tmp_path / "쪽.pdf"
+    path.write_bytes(drawn_pdf(Page().text(60, 100, "수행실적을 적는다", 10).text(60, 130, "-" * 90, 8).text(60, 160, "평가결과를 적는다", 10)))
+    settings = Settings(runtime_dir=tmp_path / "rt")
+    result = convert(path, settings, verify=False)
+    report = verify(read_source(path, "PDF", settings, source_dialect("PDF", result["evidence"])), result["markdown"], result["locations"], result["parser"], "PDF", result["evidence"])
+    assert report["spots_total"] == 0
+
+
+def test_a_spread_head_over_merged_columns_stays_in_one_cell(tmp_path):
+    """세 열을 묶은 머리글을 '구      분'으로 벌려 쓴 표."""
+    page, xs = Page(), [60, 120, 190, 260, 420]
+    page.box(60, 80, 260, 100).box(260, 80, 420, 100).text(130, 94, f"구{' ' * 26}분", 10).text(320, 94, "평가요소", 10)
+    for k, cells in enumerate([("기술", "정량", "인력", "경력 평가"), ("기술", "정성", "전략", "이해도"), ("가격", "입찰", "금액", "산식 적용")]):
+        for left, right, text in zip(xs, xs[1:], cells):
+            page.box(left, 100 + 20 * k, right, 120 + 20 * k).text(left + 6, 114 + 20 * k, text, 10)
+    assert rows(read(tmp_path, page)[0])[0] == ["구 분", "", "", "평가요소"]
+
+
+def test_a_plus_minus_drawn_by_a_nameless_font_is_read():
+    from PIL import Image, ImageDraw
+    from app.pdf_layers import symbol_table
+
+    def shape(plus):
+        image = Image.new("L", (64, 77), 255)
+        pen = ImageDraw.Draw(image)
+        pen.rectangle((4, 28 if plus else 40, 58, 33 if plus else 45), fill=0)
+        pen.rectangle((4, 66, 58, 71), fill=0)
+        if plus:
+            pen.rectangle((28, 5, 33, 58), fill=0)
+        return image
+    assert symbol_table({0xF0B1: shape(True)}) == "symbol" and symbol_table({0xF0B1: shape(False)}) is None
+
+
+def test_a_table_touching_the_open_side_of_its_cell_is_read_and_kept_in_place(tmp_path):
+    """옆선이 없는 요구사항 표의 칸에 든 산출물 표: 안쪽 표의 오른쪽 선이 바깥 가로선의 끝과 거의 겹치고, 안쪽 칸에는 글상자도 있다. 아래 표가 먼저 저장된 쪽이다."""
+    page = Page()
+    for y in (500, 520, 540):
+        page.line(72, y, 521, y)
+    page.line(162, 500, 162, 540).text(80, 514, "요구사항번호", 9).text(170, 514, "PMR-006", 9).text(80, 534, "요구사항 명", 9).text(170, 534, "분쟁의 해결", 9)
+    for y in (82, 374, 420):
+        page.line(72, y, 521, y)
+    page.line(117, 82, 117, 374).line(162, 82, 162, 420)
+    for y in (137, 155, 187, 203, 371):
+        page.line(170, y, 517, y)
+    for x in (170, 211, 416, 516.8):
+        page.line(x, 137, x, 371)
+    page.box(221, 270, 406, 360)
+    page.text(170, 100, "산출물을 요구할 수 있다", 9).text(170, 120, "시스템에 등록해 관리한다", 9)
+    for y, cells in ((150, ("연번", "구분", "제출 시기")), (175, ("11", "착수계", "계약 뒤 14일")), (199, ("22", "점검 보고서", "매월 5일")), (220, ("33", "준공계", "종료 15일 전"))):
+        for x, text in zip((180, 230, 425), cells):
+            page.text(x, y, text, 9)
+    page.text(228, 290, "시스템 구성도", 9).text(228, 320, "테이블 목록", 9).text(80, 400, "산출정보", 9).text(170, 400, "계약 산출물", 9)
+    markdown, spots = read(tmp_path, page)
+    inner = [["연번", "구분", "제출 시기"], ["11", "착수계", "계약 뒤 14일"], ["22", "점검 보고서", "매월 5일"], ["33", "준공계 시스템 구성도 테이블 목록", "종료 15일 전"]]
+    assert rows(markdown) == [["", "", "산출물을 요구할 수 있다 시스템에 등록해 관리한다 [안쪽 표 1]"], ["산출정보", "", "계약 산출물"], *inner, ["요구사항번호", "PMR-006"], ["요구사항 명", "분쟁의 해결"]]
+    assert spots == []
+
+
+def test_ranges_written_in_two_lines_in_a_head_row_are_one_name(tmp_path):
+    page = _columns(Page(), [60, 130, 210, 300, 390], 80, 118, [[(1, "규모비율")], [(0, "100%"), (2, "이상")], [(0, "80% 이상"), (1, "또는"), (2, "100% 미만")], [(0, "40%"), (2, "미만")]], pitch=11)
+    page = _columns(page, [60, 130, 210, 300, 390], 118, 140, [[(0, "점수")], [(0, "100")], [(0, "90")], [(0, "60")]])
+    assert read(tmp_path, page)[1] == []
+
+
+def test_dashes_under_a_merged_line_stay_in_their_columns(tmp_path):
+    """병합된 한 칸처럼 보이는 자리에 열마다 '-'가 있는 합계 행은 벌려 쓴 이름이 아니다."""
+    page, xs = Page(), [60, 130, 200, 270, 340]
+    for k, cells in enumerate([("AA", "11", "22", "33"), ("BB", "44", "55", "66")]):
+        for left, right, text in zip(xs, xs[1:], cells):
+            page.box(left, 80 + 20 * k, right, 100 + 20 * k).text(left + 20, 94 + 20 * k, text, 10)
+    page.box(60, 120, 130, 140).box(130, 120, 340, 140).text(80, 134, "Total", 10)
+    for x in (150, 220, 290):
+        page.text(x, 134, "--", 10)
+    page.box(60, 140, 130, 160).box(130, 140, 340, 160).text(80, 154, "Name", 10).text(180, 154, "(" + " " * 30 + ")", 10)        # 채워 넣을 빈 괄호는 한 칸이다
+    assert rows(read(tmp_path, page)[0])[2:] == [["Total", "--", "--", "--"], ["Name", "( )", "", ""]]
+
+
+def test_a_list_marked_with_a_symbol_font_minus_is_not_a_table():
+    from app.pdf_aligned import _LISTED, _MARK
+    assert _MARK.fullmatch("\u2212") and _LISTED.match("\u2212 A review of all batches") and _MARK.fullmatch("\u2024")
+
+
+def test_names_spelled_one_letter_at_a_time_are_not_columns(tmp_path):
+    page = Page()
+    for k, (name, more) in enumerate([("회사명", "(대표자)"), ("소재지", ""), ("연락처", ""), ("담당자", "(전화번호)")]):
+        page.text(60, 100 + 14 * k, f"{name[0]}{' ' * 4}{name[1]}{' ' * 4}{name[2]}{' ' * 4}:", 9)
+        if more:
+            page.text(260, 100 + 14 * k, more, 9)
+    markdown, _ = read(tmp_path, page)
+    assert rows(markdown) == [] and "(전화번호)" in markdown
