@@ -12,8 +12,10 @@ from dataclasses import dataclass, field
 import math
 import re
 
+from app import pdf_lanes
 from app.pdf_glyphs import SMALLER, Glyph, Writer, cell_lines, cell_padding, join_lines, offset, wrapping
 from app.pdf_rulings import Box, Rulings
+from app.pdf_sketch import Sketches
 
 WORD = 0.15          # 글자 크기에 견준 틈: 이보다 벌어지면 다른 낱말
 TOUCHING = 0.03      # 따로 그린 글이 이만큼이라도 떨어져 있으면 다른 낱말(칸 여백이 거의 없는 표)
@@ -27,7 +29,7 @@ UNIT = re.compile(r"[%‰℃℉°µμΩA-Za-z][A-Za-z0-9/·%²³⁻¹°.]{0,6}|�
 COMPARE = frozenset("≤≥<>=±~∼+-")
 _LISTED = re.compile(r"[-–—−•·ㆍ․‣▪■□◆◇○●◦ㅇ※*▶▷►✓￮￭∘❍❏❑◈▫]\s?\S")
 _ORDERED = re.compile(r"(?!(?:e\.\s?g|i\.\s?e)\b)(?:\(?(?:\d{1,2}|[가-하]|[a-zA-Z]|[IVXⅠ-Ⅻ]+)[.)]|[①-⑳])\s*\S")
-_MARK = re.compile(r"[-–—−•·ㆍ․‣▪■□◆◇○●◦ㅇoO※*▶▷►✓￮￭∘❍❏❑◈▫\uf000-\uf0ff]|\(?(?:\d{1,2}|[가-하]|[a-zA-Z])[.)]|\d{1,2}(?:\.\d{1,2}){1,3}\.?|[①-⑳]")
+_MARK = re.compile(r"[-–—−•·ㆍ․‣▪■□◆◇○●◦ㅇoO※*▶▷►✓￮￭∘❍❏❑◈▫\uf000-\uf0ff]|\(?(?:\d{1,2}|[가-하]|[a-zA-Z]|[ivx]{2,5})[.)]|\d{1,2}(?:\.\d{1,2}){1,3}\.?|[①-⑳]")
 PROSE = 34           # 묶음 하나의 평균 글자 수가 이보다 길면 여러 단 본문
 
 
@@ -76,12 +78,14 @@ class Aligned:
     box: Box
     edges: list[float]
     used: set[int]
+    spaced: bool = False            # 행 사이가 줄 간격보다 눈에 띄게 벌어져 행이 분명한 표
 
 
 @dataclass
 class Doubt:
     """표로 보이지만 칸을 정하지 못한 자리. kind: lines(줄 글자로 남음) · rows(여러 행이 한 행에 있음) · columns(떨어진 값들이 한 칸에 있음) ·
-    edge(표 바로 위·아래에 같은 열에 맞는 줄이 표 밖으로 남음)."""
+    edge(표 바로 위·아래에 같은 열에 맞는 줄이 표 밖으로 남음) · drawing(도식·그래프 안의 글) ·
+    tinted(글 없이 색으로만 표시한 칸)."""
     kind: str
     box: Box
     text: str                       # 그 자리의 첫 글(결과에서 줄을 찾는 데 쓴다)
@@ -847,7 +851,7 @@ def _follows(above: list[TextLine], line: TextLine, spans: list[tuple[float, flo
         first = [word for word in above[-1].words if word.left < spans[0][1]]
         shape = _shape(line.text)
         return bool(first) and "9" in shape and shape == _shape(" ".join(word.text for word in first))
-    span = next((span for span in spans[1:] if span[0] - 1 <= line.left and line.right <= span[1] + 0.6 * line.size), None)
+    span = next((span for span in spans[1:] if span[0] - 1 <= line.left and line.right <= span[1] + (2.0 if span is spans[-1] and abs(line.left - span[0]) <= 1 else 0.6) * line.size), None)       # 마지막 열은 지금까지의 글보다 넓을 수 있다
     if span is None or fenced(above[-1], line):
         return False
     for before in reversed(above):
@@ -889,6 +893,7 @@ def find_tables(glyphs: list[Glyph], rulings: Rulings, writer: Writer) -> tuple[
     whole = _whole_cells(lines)
     tables: list[Aligned] = []
     doubts: list[Doubt] = []
+    sketches = Sketches(rulings)
 
     def fenced(above: TextLine, below: TextLine) -> bool:
         return any(above.base - 1 <= rule.at <= below.top + 1 and rule.end > below.left and rule.start < below.right for rule in rulings.across)
@@ -906,9 +911,42 @@ def find_tables(glyphs: list[Glyph], rulings: Rulings, writer: Writer) -> tuple[
         if found is None:
             at += 1 if end - at < 6 else 2
             continue
+        if sketches.hold(found.box, found.edges[1:-1] if isinstance(found, Aligned) else []):
+            found = Doubt("drawing", found.box, lines[at].text)
         (tables if isinstance(found, Aligned) else doubts).append(found)
         at = end
+    for doubt in [doubt for doubt in doubts if doubt.kind == "lines"]:
+        if doubt not in doubts or (found := _by_lanes(lines, doubt, writer)) is None or sketches.hold(found.box, found.edges[1:-1]) or any(table.used & found.used and not table.used <= found.used for table in tables):
+            continue
+        tables = [table for table in tables if not table.used & found.used] + [found]
+        doubts = [other for other in doubts if not other.used & found.used]
+    for table in list(tables):              # 크게 벌어진 행 앞에서 끊긴 표: 행 사이가 분명히 벌어졌거나 앞부분이 똑같이 읽힐 때만 다시 읽은 것을 쓴다
+        if table not in tables or len(table.edges) < 4 or (found := _by_lanes(lines, table, writer)) is None or not found.used >= table.used or found.box[1] < table.box[1] - 1:
+            continue
+        if (found.spaced or found.rows[:len(table.rows) - 1] == table.rows[:-1]) and not any(other.used & found.used and not other.used <= found.used for other in tables):
+            tables = [other for other in tables if not other.used & found.used] + [found]
+            doubts = [other for other in doubts if not other.used & found.used]
     return tables, doubts
+
+
+def _by_lanes(lines: list[TextLine], doubt: Doubt | Aligned, writer: Writer) -> Aligned | None:
+    """칸을 정하지 못한 자리를, 쪽 내내 열 자리가 같은 표의 한 토막으로 보고 위아래로 넓혀 다시 읽는다(app/pdf_lanes.py)."""
+    middle = min(range(len(lines)), key=lambda k: abs(lines[k].top - doubt.box[1]))
+    starts = pdf_lanes.lanes(lines, middle)
+    if len(starts) < 3 or not pdf_lanes.fits(lines[middle], starts):
+        return None
+    first, last = pdf_lanes.region(lines, middle, starts)
+    held = lines[first:last]
+    if len(held) < MIN_ROWS or (rows := pdf_lanes.rows(held, starts)) is None:
+        return None
+    if sum(len(word.glyphs) for line in held for word in line.words) > PROSE * sum(1 for row in rows for cell in row if cell) * 2:
+        return None
+    size = _size(held)
+    spans = [(start, max(words[-1].right for row in rows for _, words in row[column]) if any(row[column] for row in rows) else start) for column, start in enumerate(starts)]
+    edges = [starts[0] - size, *(start - 0.5 * size for start in starts[1:]), max(right for _, right in spans) + size]
+    pieces = [[[_Piece(number, column, words, held[number].top, held[number].base, held[number].size) for number, words in cell] for column, cell in enumerate(row)] for row in rows]
+    return Aligned(_texts(pieces, spans, writer), (starts[0], held[0].top, max(right for _, right in spans), held[-1].base), edges, {glyph.index for line in held for word in line.words for glyph in word.glyphs},
+                   pdf_lanes.spaced(held, rows))
 
 
 _BLANK = re.compile(r".*[:：]|\(?(?:인|서명|서명 또는 인|인감|날인)\)?|[.년월일\s]*")
@@ -917,7 +955,7 @@ _BLANK = re.compile(r".*[:：]|\(?(?:인|서명|서명 또는 인|인감|날인)
 def _to_fill_in(lines: list[TextLine]) -> bool:
     """이름표와 채워 넣을 빈자리뿐인 서명란·날짜란인지."""
     ends = [" ".join(word.text for word in line.chunks()[-1]) for line in lines]
-    signed = sum(1 for line, end in zip(lines, ends) if _BLANK.fullmatch(end) and re.search(r"[:：]|년|\.", line.text))
+    signed = sum(1 for line, end in zip(lines, ends) if _BLANK.fullmatch(end) and re.search(r"[:：]|년|\.|서명|날인", line.text) or re.search(r"(?:귀\s?하|귀\s?중)$", line.text))
     return signed >= 0.6 * len(lines)
 
 
@@ -936,6 +974,20 @@ def _spelled(lines: list[TextLine]) -> bool:
         end = next((k for k, text in enumerate(texts) if text[:1] in ":："), 0)
         found += end > 1 and sum(1 for text in texts[:end] if re.fullmatch("[가-힣]", text)) >= max(2, end - 1)
     return found >= 0.6 * len(lines)
+
+
+def _side_by_side(lines: list[TextLine]) -> bool:
+    """글머리 기호가 붙은 긴 글이 두 단으로 나란한지(발표 자료). 단마다 따로 읽는 글이다."""
+    lanes: list[float] = []
+    size, long = _size(lines), 0
+    for line in lines:
+        chunks = [" ".join(word.text for word in chunk) for chunk in line.chunks()]
+        starts = [chunk[0].left for chunk in line.chunks()]
+        lanes += [left for left, text in zip(starts, chunks) if (_MARK.fullmatch(text.split()[0]) or _LISTED.match(text)) and all(abs(left - other) > 0.5 * size for other in lanes)]
+        long += all(len(text) >= 12 for text in chunks if not _MARK.fullmatch(text))
+        if len(chunks) > 4:
+            return False
+    return len(lanes) == 2 and abs(lanes[0] - lanes[1]) > 10 * size and long >= 0.6 * len(lines)
 
 
 def _marks_ahead(line: TextLine) -> int:
@@ -1066,6 +1118,8 @@ def _table(lines: list[TextLine], rulings: Rulings, writer: Writer, whole: bool)
     filled = [sum(1 for cell in row if cell) for row in reading.rows]
     if sum(filled) < (0.25 if named else 0.45) * len(spans) * len(filled) or sum(1 for count in filled if count > 1) < 0.6 * len(filled):
         return None
+    if not sure and (_side_by_side(given) or all(len(_values(line)) <= 2 for line in given)):
+        return None                                        # 두 단으로 나란히 쓴 글, 이름과 값 하나씩인 목록
     if not sure:
         return Doubt("lines", box, lines[0].text, len(reading.rows), used=used)
     if over:
@@ -1101,6 +1155,31 @@ def _spread_label(line: TextLine) -> bool:
     return all(len(text) <= 1 and not text.isascii() or not text for text in texts)
 
 
+def _values(line: TextLine) -> list[str]:
+    """줄에서 떨어져 놓인 값들. 벌려 쓴 이름('과   장')과 비워 둔 괄호('(    )부문')는 하나로 센다."""
+    out: list[str] = []
+    for text in (" ".join(word.text for word in chunk) for chunk in line.chunks()):
+        spread = out and re.fullmatch("[가-힣]", text) and re.fullmatch("[가-힣]|(?:[가-힣] )+[가-힣]", out[-1])
+        if spread or out and (out[-1].count("(") > out[-1].count(")") or text.startswith(")")):
+            out[-1] += " " + text
+        else:
+            out.append(text)
+    return out
+
+
+def _still_paired(lines: list[TextLine]) -> bool:
+    """값이 떨어져 있어도 한 칸에 둔 글로 뜻이 남는지: 채워 넣을 서식이거나, 행마다 빠짐없이 이름 뒤에 같은 수의 값이 있다."""
+    held = [_values(line) for line in lines]
+    apart = [values for values in held if len(values) > 1]
+    if not apart:
+        return True
+    blanks = sum(1 for values in apart if sum(1 for text in values if re.search(r"[:：]\s*(?:\(\s*\))?$", text) or not re.search(r"\w", text) or _BLANK.fullmatch(text)) >= 0.5 * len(values))
+    if blanks == len(apart):
+        return True
+    body = held if len(held[0]) == len(held[-1]) else held[1:]        # 머리글은 두 값에 이름 하나일 때가 많다
+    return len({len(values) for values in body}) == 1 and not any(_VALUE.fullmatch(values[0]) for values in body)
+
+
 def packed_cells(cells: list[list[Glyph]], box: Box) -> Doubt | None:
     """한 열의 여러 행에서 같은 자리가 넓게 비어 있으면(사이 세로선이 없는 두 열) 알린다. cells: 그 열의 행마다 놓인 글자."""
     lines = [line for cell in cells for line in text_lines(cell)[:1]]
@@ -1110,8 +1189,8 @@ def packed_cells(cells: list[list[Glyph]], box: Box) -> Doubt | None:
     apart = [line for line in lines if len(line.chunks()) > 1 and not _spread_label(line)]
     if len(apart) < MIN_ROWS or len(apart) < 0.5 * len(lines) or len(_spans(apart, SHORT_LANE * _size(apart))) < 2:
         return None
-    if len(apart) == len(lines) == len(cells) and all(_shape(line.chunks()[-1][-1].text).startswith("(") and len(line.chunks()) == len(lines[0].chunks()) for line in lines):
-        return None                             # 행마다 빠짐없이 '직함 이름 (전화)'로 적은 칸: 한 칸에 두어도 짝이 흐트러지지 않는다
+    if _still_paired(lines):
+        return None
     return Doubt("columns", box, apart[0].text, len(apart))
 
 
@@ -1136,23 +1215,33 @@ def _beside_list(pieces: list[list[_Piece]]) -> bool:
 _VALUE = re.compile(r"[-–—−+△▲▽▼]?[\d.,]*\d[\d.,/:]*\s*[%A-Za-z℃°]{0,4}[)*]?|[-–—−.*×xX]|N/?A", re.I)
 
 
+def _start(text: str) -> str:
+    return "9" if text[:1].isdigit() else "가" if "가" <= text[:1] <= "힣" else "a" if text[:1].isalpha() else text[:1]
+
+
+def _counted(members: list[_Piece]) -> bool:
+    """줄마다 같은 모양으로 시작하고 숫자가 든 칸('12~13년 /팀장', '14~15년 /PD')."""
+    return len({_start(piece.text) for piece in members}) == 1 and all(any(char.isdigit() for char in piece.text) for piece in members) \
+        and (all(_VALUE.fullmatch(piece.text) for piece in members) or not _ORDERED.match(members[0].text))
+
+
 def _under_name(pieces: list[list[_Piece]], widths: list[float]) -> _Reading | None:
     """앞 열에는 묶음 이름이 한 번만 있고 나머지 열은 모두 같은 줄마다 값이 있는 칸: 줄마다 한 행으로 나누고 이름을 행마다 둔다."""
     named = next((column for column, members in enumerate(pieces) if len(members) != 1), len(pieces))
-    others = pieces[named:]
+    others = [members for members in pieces[named:] if members]
     if not named or len(others) < 2:
         return None
     at = [piece.line for piece in others[0]]
     if len(at) < 2 or any([piece.line for piece in members] != at for members in others):
         return None
-    wordy = [(members, width) for members, width in zip(others, widths[named:]) if not all(_VALUE.fullmatch(piece.text) for piece in members)]
+    wordy = [(members, width) for members, width in zip(pieces[named:], widths[named:]) if members and not all(_VALUE.fullmatch(piece.text) for piece in members) and not (len(members) > 2 and _counted(members))]
     if len(others) - len(wordy) < max(2, 0.6 * len(others)) or any(not _hard(a, b, width) for members, width in wordy for a, b in zip(members, members[1:])):
         return None
     first, last = others[0][0], others[0][-1]
     pitch = (last.base - first.base) / (len(at) - 1)
     if any(min(abs(name[0].base - first.base), abs(name[0].base - (first.base + last.base) / 2)) > 0.3 * pitch for name in pieces[:named]):
         return None
-    return _Reading([[*pieces[:named], *([members[k]] for members in others)] for k in range(len(at))], 0.0)
+    return _Reading([[*pieces[:named], *([members[k]] if members else [] for members in pieces[named:])] for k in range(len(at))], 0.0)
 
 
 def _same_value(pieces: list[list[_Piece]]) -> bool:
@@ -1207,9 +1296,10 @@ def _own_lists(pieces: list[list[_Piece]]) -> bool:
 
 
 def _apart_lists(pieces: list[list[_Piece]]) -> bool:
-    """머리글 아래에 이름을 끝까지 늘어놓은 단들인지(나라 목록): 셋 이상의 단이 모두 첫 줄부터 빈 줄 없이 이어지다 서로 다른 곳에서 끝난다."""
+    """머리글 아래에 이름을 끝까지 늘어놓은 단들인지(나라 목록): 셋 이상의 단이 모두 첫 줄부터 빈 줄 없이 이어지다 서로 다른 곳에서 끝난다
+    (스무 줄이 넘으면 두 단은 같은 곳에서 끝나도 된다)."""
     tall = [members for members in pieces if len(members) > 1]
-    return len(tall) >= 3 and len(tall) == len(pieces) and max(map(len, tall)) >= 10 and len({len(members) for members in tall}) == len(tall) \
+    return len(tall) >= 3 and len(tall) == len(pieces) and max(map(len, tall)) >= 10 and len({len(members) for members in tall}) >= len(tall) - (max(map(len, tall)) >= 20) \
         and max(members[0].base for members in tall) - min(members[0].base for members in tall) <= 0.5 * tall[0][0].size \
         and all(b.base - a.base <= 1.8 * a.size for members in tall for a, b in zip(members, members[1:])) \
         and not any(_VALUE.fullmatch(piece.text) for members in tall for piece in members)
@@ -1352,6 +1442,48 @@ def _one_name(members: list[_Piece]) -> bool:
     return len(members) > 1
 
 
+def _name_block(members: list[_Piece]) -> bool:
+    """이름 하나만 든 칸인지: 비었거나 한 줄이거나, 붙여 쓴 짧은 두세 줄('수집·이용/항목')이거나, 좁은 칸에서 서너 글자마다 접힌 이름."""
+    if len(members) < 2:
+        return True
+    pitches = [b.base - a.base for a, b in zip(members, members[1:])]
+    if any(_LISTED.match(piece.text) or _ORDERED.match(piece.text) or _VALUE.fullmatch(piece.text) for piece in members) or max(pitches) > 1.4 * min(pitches):
+        return False
+    return len(members) <= 3 and all(len(piece.text) <= 14 for piece in members) or all(len(piece.text) <= 4 for piece in members)
+
+
+def _one_record(pieces: list[list[_Piece]]) -> bool:
+    """이름이 하나뿐인 행이라, 칸마다 줄 수가 달라도 모두 그 이름의 내용인지. 다른 칸에 번호 붙은 이름이 여럿이거나 두 칸이 줄마다 짝을 이루면 아니다."""
+    if not _name_block(pieces[0]):
+        return False
+    several = [members for members in pieces[1:] if len(members) > 1]
+    counted = [members for members in several if _counted(members)]
+    if any(one is not other and [piece.line for piece in one] == [piece.line for piece in other] for one in counted for other in several):
+        return False                            # 줄마다 같은 모양의 값이 옆 칸의 줄과 나란하다
+    tall = [members for members in several if not _name_block(members)]
+    if len(tall) < 2:
+        return True
+    if any(sum(1 for piece in members if _ORDERED.match(piece.text)) > 1 for members in tall):
+        return False
+    for k, one in enumerate(tall):
+        for other in tall[k + 1:]:
+            if [piece.text for piece in one] == [piece.text for piece in other]:
+                continue
+            marks = [[piece.line for piece in members if _LISTED.match(piece.text)] for members in (one, other)]
+            if len(marks[0]) > 2 and marks[0] == marks[1]:
+                return False                    # 같은 높이에서 시작하는 같은 수의 항목
+    return True
+
+
+def _long_lists(pieces: list[list[_Piece]]) -> bool:
+    """여러 단으로 나눠 실은 긴 목록(직업 분류, 나라 이름)인지: 칸마다 열 줄이 넘고 첫 줄 높이가 같으며, 값만 있는 칸이 없고 줄 수나 놓인 높이가 어긋난다."""
+    if any(len(members) < 10 or sum(1 for piece in members if _VALUE.fullmatch(piece.text)) > 0.2 * len(members) for members in pieces if members):
+        return False
+    held = [[piece.line for piece in members] for members in pieces if members]
+    marked = all(sum(1 for piece in members if _LISTED.match(piece.text)) >= 0.4 * len(members) for members in pieces if members)
+    return len(held) > (1 if marked else 2) and len({lines[0] for lines in held}) == 1 and any(lines != held[0] for lines in held)
+
+
 _JOINING = re.compile(r"및|또는|and|or|&|[~∼～]")
 
 
@@ -1389,7 +1521,7 @@ def split_row(cells: list[list[Glyph]], edges: list[float], writer: Writer, head
         return None, False
     count = len(reading.rows)
     if _severed(reading, pieces, spans) >= max(1, 0.3 * (count - 1)):
-        return None, sum(1 for piece in pieces[0] if _ORDERED.match(piece.text) or _LISTED.match(piece.text)) > 1
+        return None, sum(1 for piece in pieces[0] if _ORDERED.match(piece.text) or _LISTED.match(piece.text)) > 1 and not _long_lists(pieces)
     whole = _group(pieces, lambda a, b: True, widths).faults - reading.faults   # 한 행으로 볼 때 더 어긋나는 정도
     paired = sum(1 for row in reading.rows if sum(1 for cell in row if cell) > 1)
     lone = any(members and sum(1 for row in reading.rows if row[column]) == 1 for column, members in enumerate(pieces))
@@ -1397,7 +1529,9 @@ def split_row(cells: list[list[Glyph]], edges: list[float], writer: Writer, head
         return None, False
     if count == 2 and (lone or not any(len(members) == 2 and "9" in _shape(members[0].text) and _shape(members[0].text) == _shape(members[1].text) for members in pieces)):
         return None, False              # 두 줄로 쓴 머리글('판독값 / 평균')과 가를 근거가 없다
+    if head and count <= 4 and not any(_VALUE.fullmatch(piece.text) for members in pieces for piece in members):
+        return None, False              # 여러 줄로 쓴 머리글
     if not sure or lone and count > 2 and not reading.rows[0][0] or any(not row[0] for row in reading.rows):
         titles = head and len(pieces[0]) == 1 and not any(_VALUE.fullmatch(members[0].text) and not re.search("이상|이하|미만|초과", members[-1].text) for members in pieces if members)   # 이름마다 줄 수가 다른 머리행
-        return None, count >= 3 and not titles and not _paragraphs(pieces, widths)
+        return None, count >= 3 and not titles and not _paragraphs(pieces, widths) and not _one_record(pieces) and not _long_lists(pieces)
     return _texts(reading.rows, spans, writer), False

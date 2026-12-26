@@ -1,5 +1,9 @@
 """자동 대조가 조용히 넘기던 오류와, 맞는 결과에 내던 경보. 합성 입력만 쓴다."""
 import io
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -349,3 +353,20 @@ def test_a_failed_picture_is_reported_although_another_one_was_read(tmp_path, mo
 def test_digit_gaps_survive_in_compared_text_only_between_digits():
     assert normalize.compact("1 2.5 mg | 3") == "1 2.5mg3" and normalize.compact("| 1 | 23 |") == "1 23"
     assert normalize.holds("99.2199.20", "99.2") is False and normalize.holds("온도99.2도", "99.2")
+
+
+_TRADED_ROWS = """
+from tests.test_verify_blind_spots import _check
+source = [["품목", "제조번호", "위치", "상태", "비고"], ["FBX-101", "2026A031", "랙 D-2", "보류", "동일 보관 구간"],
+          ["FBX-101", "2026A032", "랙 D-3", "보류", "동일 보관 구간"]]
+result = [list(row) for row in source]
+result[1][2], result[2][2] = result[2][2], result[1][2]
+print([(spot["kind"], spot["line"]) for spot in _check("PDF", source, result, "pdf-text")])
+"""
+
+
+def test_two_rows_that_traded_a_value_are_paired_with_their_own_rows_on_every_run():
+    seeds = ("0", "1", "2", "3")
+    runs = [subprocess.run([sys.executable, "-c", _TRADED_ROWS], cwd=Path(__file__).resolve().parents[1], check=True, capture_output=True, encoding="utf-8",
+                           env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONIOENCODING": "utf-8"}).stdout.strip() for seed in seeds]
+    assert runs == ["[('changed', 3), ('changed', 4)]"] * len(seeds)

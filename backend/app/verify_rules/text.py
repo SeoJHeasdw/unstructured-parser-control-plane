@@ -542,7 +542,7 @@ class TextRule:
                 full[n] = n in self.view.supplement or self.coverage.full(n)
             return full[n]
 
-        for norm in {token.norm for token in tokens}:
+        for norm in dict.fromkeys(token.norm for token in tokens):
             owners = index.tokens.get(norm)
             if owners and len(owners) <= 400:
                 for n in owners:
@@ -576,9 +576,9 @@ class TextRule:
             found, _, aligned = aligned_with[n]
             # 두 줄이 값이나 이름을 서로 바꿨으면 어느 쪽과도 비슷하다: 차례가 맞는 줄, 첫 낱말이 같은 줄을 먼저 본다.
             return (aligned / len(tokens) + (0.25 if following and n == following[0] else 0.1 if n in following else 0)
-                    + (0.1 if found and found[0][0].norm == source_norms[0] else 0), scores[n], -n)
+                    + (0.1 if found and found[0][0].norm == source_norms[0] else 0), round(scores[n], 9), -n)
 
-        nearby = [n for n, _ in sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))[:4]]
+        nearby = [n for n, _ in sorted(scores.items(), key=lambda pair: (-round(pair[1], 9), pair[0]))[:4]]
         aligned_with = {n: align([n]) for n in dict.fromkeys(nearby + [n for n in following if scores[n]])}
         aligned_with = {n: made for n, made in aligned_with.items() if made[2]}
         if not aligned_with:
@@ -764,7 +764,7 @@ class TextRule:
         if len(wanted) < 2:
             return None
         scores: Counter = Counter()
-        for norm in {token.norm for token in split_tokens(plain)}:
+        for norm in dict.fromkeys(token.norm for token in split_tokens(plain)):
             owners = index.tokens.get(norm)
             if owners and len(owners) <= 400:
                 for n in owners:
@@ -773,7 +773,7 @@ class TextRule:
         best, best_hits = None, 0.0
         need = Counter(wanted)
         lone_key = self._own_key(wanted[0])
-        ranked = [n for n, _ in sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))[:12]]
+        ranked = [n for n, _ in sorted(scores.items(), key=lambda pair: (-round(pair[1], 9), pair[0]))[:12]]
         if near is not None:
             ranked += [n for n in index.numbers[near + 1:near + 4] if n not in ranked]
         for n in ranked:
@@ -791,7 +791,7 @@ class TextRule:
                     return {"best": n, "spot": spot, "missing": 0, "equal": []}
             if not same_key and (hits < max(2, 0.5 * len(wanted)) or (not close and hits < len(wanted) - 2)):
                 continue  # 다른 행: 빠진 행을 닮은 다른 행에 붙이지 않는다
-            hits += (0.5 if close else 0) + (1 if same_key else 0)
+            hits += (0.5 if close else 0) + (1 if same_key else 0) + (0.25 if n not in self.coverage.changed else 0)  # 똑같이 닮았으면 아직 짝이 없는 행
             if hits > best_hits:
                 best, best_hits = n, hits
         if best is None:

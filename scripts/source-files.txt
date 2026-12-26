@@ -95,12 +95,14 @@ backend/app/pdf_equation.py
 backend/app/pdf_find.py
 backend/app/pdf_forms.py
 backend/app/pdf_glyphs.py
+backend/app/pdf_lanes.py
 backend/app/pdf_layers.py
 backend/app/pdf_links.py
 backend/app/pdf_model_grid.py
 backend/app/pdf_page.py
 backend/app/pdf_paragraphs.py
 backend/app/pdf_rulings.py
+backend/app/pdf_sketch.py
 backend/app/pptx_layers.py
 backend/app/qc.py
 backend/app/qc_sample.py

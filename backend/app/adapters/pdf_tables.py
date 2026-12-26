@@ -34,7 +34,7 @@ def unsure(page, shown: PageText) -> list[Unsure]:
     """쪽에서 칸을 정하지 못한 자리마다, 걸친 표까지 넓힌 상자와 그 안의 글자."""
     boxes: list[Box] = []
     for doubt in shown.doubts:
-        if doubt.ready or doubt.kind == "formula":
+        if doubt.ready or doubt.kind in ("formula", "drawing", "tinted"):
             continue
         box = doubt.box
         for table in shown.tables:

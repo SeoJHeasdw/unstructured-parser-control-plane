@@ -43,6 +43,7 @@ class Link:
     ends: tuple[Node | None, Node | None] = (None, None)  # 파일에 적힌 도형
     text: str = ""
     near: float = NEAR
+    label: float | None = None            # 선 위의 글로 볼 거리(인치). 없으면 connect의 label_near
 
 
 # ---------------------------------------------------------------- 잇기
@@ -126,7 +127,7 @@ def connect(nodes: list[Node], links: list[Link], inch: float, *, text_ends: boo
         if not node.plain or not node.box or id(node) in names or id(node) in ends_used or not 0 < len(node.text) <= LABEL_CHARS:
             continue
         gaps = sorted((_to_path(node.box, link.path), at) for at, (link, _, _) in enumerate(joined) if link.path)
-        if gaps and gaps[0][0] <= label_near * inch and (len(gaps) == 1 or gaps[1][0] - gaps[0][0] >= LABEL_GAP * inch):
+        if gaps and gaps[0][0] <= (joined[gaps[0][1]][0].label or label_near) * inch and (len(gaps) == 1 or gaps[1][0] - gaps[0][0] >= LABEL_GAP * inch):
             labels[gaps[0][1]] = " ".join(filter(None, (labels.get(gaps[0][1]), node.text)))
     rows = []
     for at, (link, start, end) in enumerate(joined):

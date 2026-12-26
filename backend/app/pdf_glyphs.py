@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 import math
 import re
@@ -162,6 +163,45 @@ class Chars:
                 else:
                     near = glyph
 
+    def drop_twins(self) -> None:
+        """그림을 통째로 두 번 그려 같은 자리에 똑같이 겹친 글자는 화면에 하나로 보인다. 나중 것을 뺀다."""
+        seen: set[tuple] = set()
+        kept = []
+        for line, number in zip(self.lines, self.numbers):
+            twins = set()
+            for index, char, glyph in line:
+                if glyph is None or char.isspace() or glyph.right - glyph.left <= 0.05 * glyph.size:
+                    continue
+                spot = char, round(glyph.left, 1), round(glyph.right, 1), round(glyph.base, 1)
+                if spot in seen:
+                    twins.add(index)
+                seen.add(spot)
+            if twins:
+                line = [entry for entry in line if entry[0] not in twins]
+                if all(char.isspace() for _, char, _ in line):
+                    continue
+            kept.append((line, number))
+        self.lines, self.numbers = [line for line, _ in kept], [number for _, number in kept]
+
+    def part_words(self) -> None:
+        """영문 낱말 사이를 좁게 조판해 PDFium이 공백을 넣지 않은 자리에 공백을 넣는다. 그 줄의 글자 사이보다 뚜렷이 벌어진 곳만이다."""
+        count = 0
+        for line in self.lines:
+            gaps = {}
+            for at, ((_, char, before), (_, following, glyph)) in enumerate(zip(line, line[1:]), start=1):
+                if before is not None and glyph is not None and before.upright and glyph.upright and char.isascii() and following.isascii() and following.isalnum() \
+                        and (char.isalnum() or char in ",;:)") and abs(before.base - glyph.base) < 0.1 and abs(before.size - glyph.size) < 0.1:
+                    gaps[at] = (glyph.left - before.right) / glyph.size
+            usual = sorted(gap for at, gap in gaps.items() if line[at][1].isalpha() and line[at - 1][1].isalpha())
+            if len(usual) < 10:
+                continue
+            limit = max(0.09, usual[int(0.85 * (len(usual) - 1))] + 0.07)
+            for at in sorted((at for at, gap in gaps.items() if gap >= limit), reverse=True):
+                if line[at - 1][1].isupper() and line[at][1].islower() and (at < 2 or not line[at - 2][1].isalnum()) and gaps[at] < 0.18:
+                    continue                    # 'Work'의 W처럼 넓게 띄워 놓인 첫 글자
+                count += 1
+                line.insert(at, (-50_000 - count, " ", None))
+
     def put_dots(self, dots: list[Box]) -> None:
         """그림으로 그린 가운뎃점을 글자 사이의 제자리에 넣는다. 점 앞뒤에 PDFium이 만든 빈칸은 뺀다."""
         for number, (left, top, right, bottom) in enumerate(dots):
@@ -230,6 +270,8 @@ def scripts(line: list[Glyph]) -> dict[int, str]:
                 end += 1
             body = "".join(glyph.text for glyph in line[start:end])
             shown = to_script(body, kinds[start])
+            if shown is None and body[-1:] == "," and (letters := to_script(body[:-1], kinds[start])):       # '-ᵍ, ʲ'처럼 빈칸을 두고 이어지는 첨자
+                shown = letters + ","
             if shown is None and kinds[start] == "sup" and body in ("o", "O") and end < len(line) and line[end].text in "CF":
                 shown = "°"
             if shown is not None and len(shown) == end - start:
@@ -345,6 +387,7 @@ class Writer:
         widths = sorted((glyph.right - glyph.left) / glyph.size for line in lines for _, char, glyph in line
                         if glyph is not None and char == " " and glyph.right - glyph.left > 0.05 * glyph.size)
         self.space = widths[len(widths) // 2] if widths else 0.35  # 공백 폭(글자 크기에 견준 비율)
+        self.words = Counter(word.strip(".,;:!?()[]{}<>「」『』“”‘’\"'·") for line in lines for word in "".join(char for _, char, _ in line).split()[1:-1])   # 줄 가운데에 온전히 놓인 낱말
         self.by_word = False  # 낱말 단위로 줄을 바꾸는 문서인지(wrapping)
 
     def _place(self, space: Glyph, solid: list[Glyph]) -> None:
@@ -433,6 +476,23 @@ def wrapping(cells: list[tuple[list[CellLine], Box, float]], space: float) -> bo
     return breaks < 4
 
 
+_UNIT = re.compile(r"(?:년|월|일|개|건|회|명|원|점|차|호|시|분|초|배|천|백|만|억|층|인|대|식|급|종|단|등|톤|매|부|쪽|권|주|세|위|조|항|학|학년|퍼센트|여)")
+
+
+def broken(a: str, b: str, words: Counter, usual: bool) -> bool:
+    """한글과 한글 사이에서 바뀐 칸 안의 줄이 낱말 가운데에서 끊긴 것인지. 분명한 근거가 없으면 usual(그 쪽의 줄바꿈 방식)을 따른다."""
+    from app.pdf_paragraphs import _cut, _last
+    if re.search(r"(?:^|(?:^|\s)[가-힣] )[가-힣] [가-힣]$", a):
+        return False                    # 벌려 쓴 이름 아래의 다른 이름
+    left, right = _last(a), b.split()[0]
+    if _cut(left, right, words):
+        return True
+    return usual and not (len(left) > 2 and re.search(r"(?:[을를의]|에서|으로|하고|하여|하는|또는)$", left) and not any((left + right[:1]) in word for word in words))
+
+
+_SPREAD = re.compile(r"(?!.*[및또더못]|.* 등$|.*할 수|.*수 있|그 외|[년월일금원 ]+$)\(?[가-힣](?: [가-힣]){1,8}(?:\s?\([^)]*\)|\d?\)|[⁰¹²³⁴-⁹]+\)?|[⁾)])*")       # 칸 너비에 맞춰 글자를 벌려 쓴 줄('졸 업', '참 가 율(%)')
+
+
 def join_lines(lines: list[CellLine], box: Box, writer: Writer, padding: float = 8.0) -> str:
     """칸 너비 때문에 나뉜 줄을 잇는다: 낱말 가운데에서 끊긴 줄은 붙이고 나머지는 한 칸 띄운다.
     줄 끝에 공백 글자가 저장되어 있으면 그 공백으로, 없으면 칸 너비와 낱말 폭으로 정한다."""
@@ -440,13 +500,15 @@ def join_lines(lines: list[CellLine], box: Box, writer: Writer, padding: float =
         return ""
     if len(lines) > 1 and all(len(line.text) == 1 for line in lines):
         return "".join(line.text for line in lines)  # 좁은 칸에 세로로 쓴 이름
-    out = lines[0].text
+    spread = [1 < len(lines) <= 5 and all(len(line.text) <= 18 for line in lines) and _SPREAD.fullmatch(line.text) is not None for line in lines]
+    texts = [re.sub(r"(?<=[가-힣]) (?=[가-힣])", "", line.text) if loose else line.text for line, loose in zip(lines, spread)]      # 여러 줄로 나눠 쓴 이름에서만 붙인다
+    out = texts[0]
     inner = _inner(lines, box, padding)
     loose = any(re.search(r"\d,\s", line.text) for line in lines)
-    for previous, line in zip(lines, lines[1:]):
-        a, b = previous.text, line.text
+    for at, (previous, line) in enumerate(zip(lines, lines[1:]), start=1):
+        a, b = previous.text, texts[at]
         full = inner - (previous.right - previous.left) < line.first + 0.15
-        if previous.spaced:
+        if previous.spaced or spread[at - 1] or spread[at]:
             glue = False
         elif re.search(r"[0-9A-Za-z가-힣)][-/~∼～(]$", a) or b[0] in "),.%℃" or (a[-1] == "," and b[0].isdigit() and a[-2:-1].isdigit() and not loose):
             glue = True
@@ -457,6 +519,10 @@ def join_lines(lines: list[CellLine], box: Box, writer: Writer, padding: float =
             glue = full and " " not in a and not another and previous.right - previous.left > 0.6 * inner
         elif _HANGUL.match(b[0]) and (_HANGUL.match(a[-1]) or a[-1].isdigit()) or b[0] == "(" and _HANGUL.match(a[-1]):
             glue = full and (not writer.by_word or len(a) <= 3 and previous.tail + line.head > inner)
+            if full and _HANGUL.match(a[-1]) and _HANGUL.match(b[0]):       # 글자 단위와 낱말 단위 줄바꿈이 섞인 쪽도 있다
+                glue = broken(a, b, writer.words, glue)
+            elif a[-1].isdigit() and not _UNIT.match(b):
+                glue = False
         else:
             glue = False
         out += b if glue else " " + b
@@ -501,6 +567,9 @@ def whole_lines(lines):
 
 def _continues(before: list[Glyph], after: list[Glyph]) -> bool:
     largest = max(before + after, key=lambda g: g.size)
+    if not any(glyph.upright for glyph in before + after):      # 여백에 세로로 눕혀 쓴 글
+        a, b = before[-1], after[0]
+        return abs(a.left - b.left) < 0.1 and abs(a.right - b.right) < 0.1 and abs(a.size - b.size) < 0.1 and abs(a.base - b.base) < 1.1 * a.size
     if not all(glyph.upright and same_line(largest, glyph) for glyph in before + after):
         return False
     left, right = (min(g.left for g in before), max(g.right for g in before)), (min(g.left for g in after), max(g.right for g in after))

@@ -97,6 +97,14 @@ def _visible(obj, getter) -> bool:
     return not getter(obj.raw, ctypes.byref(r), ctypes.byref(g), ctypes.byref(b), ctypes.byref(a)) or a.value > 0
 
 
+def _tinted(obj) -> bool:
+    """흰색으로 보이지 않는 색으로 칠했는지."""
+    import ctypes
+    import pypdfium2.raw as raw
+    r, g, b, a = (ctypes.c_uint(0) for _ in range(4))
+    return bool(raw.FPDFPageObj_GetFillColor(obj.raw, ctypes.byref(r), ctypes.byref(g), ctypes.byref(b), ctypes.byref(a))) and a.value > 40 and min(r.value, g.value, b.value) < 235
+
+
 def _subpaths(obj, place) -> tuple[list[list[tuple[float, float]]], list[list[tuple[float, float]]]]:
     """(곧은 선으로만 된 부분 경로, 곡선이 섞인 부분 경로)의 꼭짓점. 닫힌 경로는 첫 점을 다시 붙인다."""
     import ctypes
@@ -139,6 +147,8 @@ class Rulings:
     strokes: list[list[tuple[float, float]]] = field(default_factory=list)  # 끝이 열린 선(연결선 후보)의 꼭짓점
     heads: list[list[tuple[float, float]]] = field(default_factory=list)    # 작은 채운 다각형과 꺾쇠(화살촉 후보)
     dots: list[Box] = field(default_factory=list)                           # 짧은 가로획을 쌓아 그린 점(한글 프로그램의 가운뎃점)
+    fills: list[Box] = field(default_factory=list)                          # 흰색이 아닌 색으로 칠한 사각형
+    slants: list[Box] = field(default_factory=list)                         # 도형의 변과 선 가운데 비스듬한 것의 상자
 
     @property
     def shaded(self) -> set[Box]:
@@ -158,6 +168,8 @@ def collect(page, turn) -> Rulings:
     outlines: list[tuple[Box, bool]] = []
     strokes: list[list[tuple[float, float]]] = []
     heads: list[list[tuple[float, float]]] = []
+    slants: list[Box] = []
+    fills: list[Box] = []
     stacks: list[list[float]] = []       # 잇달아 그린 짧은 가로획 묶음: 왼쪽, 위, 오른쪽, 아래, 획 수
 
     def stack(points) -> None:
@@ -203,6 +215,7 @@ def collect(page, turn) -> Rulings:
         shapes, curves = _subpaths(obj, place)
         for points in shapes + curves:
             box = _bounds(points)
+            slants += [_bounds(pair) for pair in zip(points, points[1:]) if min(abs(pair[0][0] - pair[1][0]), abs(pair[0][1] - pair[1][1])) > 3]
             open_line = stroked and not filled and max(abs(points[0][0] - points[-1][0]), abs(points[0][1] - points[-1][1])) > 0.5
             if box[2] - box[0] > 25 and box[3] - box[1] > 12 and len(points) > 3:
                 boxes.append(box)
@@ -219,6 +232,8 @@ def collect(page, turn) -> Rulings:
                 edges(points)
         if filled:
             painted = [_bounds(points) for points in shapes]
+            if _tinted(obj):
+                fills += [box for box in painted if min(box[2] - box[0], box[3] - box[1]) > THIN]
             for box in painted:
                 if min(box[2] - box[0], box[3] - box[1]) <= THIN:
                     thin(box)
@@ -231,7 +246,9 @@ def collect(page, turn) -> Rulings:
                     left, top, right, bottom = outer
                     edges([(left, top), (right, top), (right, bottom), (left, bottom), (left, top)])
     dots = [(left, top, right, bottom) for left, top, right, bottom, count in stacks if count >= 6 and 0.5 <= bottom - top <= THIN]
-    return Rulings(_joined(across), _joined(down), boxes, shades, outlines, strokes, heads, dots)
+    paper = _bounds([turn(*point) for point in (page.get_mediabox()[:2], page.get_mediabox()[2:])])
+    slants = [box for box in slants if box[0] >= paper[0] - 1 and box[1] >= paper[1] - 1 and box[2] <= paper[2] + 1 and box[3] <= paper[3] + 1]      # 쪽 밖까지 그린 것은 배경 무늬다
+    return Rulings(_joined(across), _joined(down), boxes, shades, outlines, strokes, heads, dots, fills, slants)
 
 
 def _joined(lines: list[Line]) -> list[Line]:
@@ -292,6 +309,19 @@ def drawing(grid: Grid, boxes: list[Box], shaded: set[Box] = frozenset()) -> boo
                 inside.setdefault(number, set()).add(tuple(round(value) for value in box))
             reached = box
     return any(len(found) > 1 for found in inside.values())
+
+
+def plotted(grid: Grid, slants: list[Box]) -> bool:
+    """칸의 절반 이상에 비스듬한 선이 그려져 있으면 그래프를 붙여 놓은 그림이다. 칸 모서리를 잇는 빗금(빈칸 표시)은 세지 않는다."""
+    held = set()
+    for left, top, right, bottom in slants:
+        number = grid.region_at((left + right) / 2, (top + bottom) / 2)
+        if number is not None:
+            x0, y0, x1, y1 = grid.region_box(grid.regions[number])
+            inside = left > x0 - 1 and top > y0 - 1 and right < x1 + 1 and bottom < y1 + 1
+            if inside and min((right - left) / (x1 - x0), (bottom - top) / (y1 - y0)) < 0.85 and right - left > 0.2 * (x1 - x0):
+                held.add(number)
+    return len(held) > 1 and len(held) >= 0.5 * len(grid.regions)
 
 
 def _marks(values: list[float], tolerance: float) -> list[float]:
@@ -381,7 +411,7 @@ def _grid(across: list[Line], down: list[Line], shades: tuple[list[Line], list[L
         top, left, bottom, right = min(i for i, _ in cells), min(j for _, j in cells), max(i for i, _ in cells), max(j for _, j in cells)
         whole = Region(top, left, bottom - top + 1, right - left + 1)
         inside = {_find(parent, i * columns + j) for i in range(top, bottom + 1) for j in range(left, right + 1)}
-        if whole.rows * whole.columns == len(cells) or whole.columns == columns or whole.rows == rows or _elbow(set(cells), whole, xs, ys) \
+        if whole.rows * whole.columns == len(cells) or whole.columns == columns and whole.rows == rows or _elbow(set(cells), whole, xs, ys) \
                 or sum(len(members[number]) for number in inside) != whole.rows * whole.columns:
             continue
         framed = all(top < i < bottom and left < j < right for number in inside if members[number] is not cells for i, j in members[number])   # 칸 안에 띄워 그린 글상자
@@ -409,7 +439,7 @@ def _grid(across: list[Line], down: list[Line], shades: tuple[list[Line], list[L
             for i in range(part.row, part.row + part.rows):
                 owner[i][part.column:part.column + part.columns] = [len(regions)] * part.columns
             regions.append(part)
-    if arms and (rows < 4 or columns < 3 or len(arms) > 0.2 * len(members)):
+    if arms and (rows < 3 or columns < 3 or len(arms) > 0.2 * len(members)):
         return None
     leaking: set[int] = set()
     drawn = [any(abs(line.at - marks[end]) <= tolerance and line.end - line.start > SHORT for line in lines)
@@ -439,11 +469,13 @@ def grids(rulings: Rulings) -> list[Grid]:
     for j, line in enumerate(down, start=len(across)):
         groups.setdefault(_find(parent, j), ([], []))[1].append(line)
     found = [grid for h, v in groups.values() if h and v and len(h) + len(v) >= 3 and (grid := _grid(h, v, rulings.shades)) is not None]
-    for left, top, right, bottom in [box for grid in found for box in grid.holding]:
+    held = [box for grid in found for box in grid.holding]
+    for left, top, right, bottom in held:       # 표 안의 표가 또 표를 담고 있으면 이어서 본다
         h = [line for line in across if left - TOUCH <= line.start and line.end <= right + TOUCH and top + 1 < line.at < bottom - 1]
         v = [line for line in down if top - TOUCH <= line.start and line.end <= bottom + TOUCH and line.end - line.start < 0.98 * (bottom - top) and left + 1 < line.at < right + TOUCH]
         if len(h) > 1 and len(v) > 1 and (inner := _grid(h, v, rulings.shades)) is not None:
             found.append(inner)
+            held += [box for box in inner.holding if box[2] - box[0] < right - left - TOUCH or box[3] - box[1] < bottom - top - TOUCH]
     return sorted(found, key=lambda grid: -(grid.xs[-1] - grid.xs[0]) * (grid.ys[-1] - grid.ys[0]))
 
 

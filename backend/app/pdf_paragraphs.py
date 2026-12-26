@@ -23,7 +23,7 @@ _HANGUL_END = re.compile(r"[가-힣]$")
 # 낱말의 첫머리에 오지 않는 조사·어미만으로 된 어절: 앞줄의 낱말에서 끊겨 나온 것이다.
 _TAIL = re.compile(r"(?:을|를|은|는|의|에|에서|에서는|에서도|서도|서는|에게|에는|에도|로|로서|로써|으로|으로는|와|과|와는|도|만|까지|부터|보다|처럼|마다|이다|이며|이고|이나|이면|인|인지|임|"
                    r"이|가|다|다는|며|고|면|서|지|지만|거나|도록|므로|여|여서|여야|야|였다|었다|았다|했다|됐다|된다|한다|된|한|할|될|함|됨|하고|하며|하여|하여야|하였다|하였으며|하는|하지|하기|"
-                   r"되고|되며|되어|되었다|되는|되지|되면|하면|한지|는지|던|기|기로|게|요|습니다|합니다|됩니다|입니다|하십시오|십시오)[.,;:)」』”’]*$"
+                   r"되고|되며|되어|되었다|되는|되지|되면|하면|한지|하오며|하오니|는지|던|기|기로|게|요|습니다|합니다|됩니다|입니다|하십시오|십시오)[.,;:)」』”’]*$"
                    r"|(?:록$|으면|으며|으나|어졌|아졌|어야|아야|어서|아서|었|였|겠|습니|십시)")
 _STUB = re.compile(r"[가-힣](?:을|를|은|는|이|가|의|에|로|와|과|도|만)?[.,;:)]*$")       # 한 글자와 조사: 앞 낱말의 끝 글자일 때가 많다(일련번⏎호를)
 # 어절이 여기서 끝났다고 볼 끝 글자(두 글자 이상 어절).
@@ -73,9 +73,12 @@ def joined(lines: list[Line], writer: Writer) -> list[str]:
         right = max(mate.right for mate in mates)
         return min(mate.left for mate in mates), right, sum(1 for mate in mates if mate.right >= right - 1.3 * shape.size)
 
-    def follows(first: Line, last: Line, line: Line, left: float, right: float, support: int) -> bool:
+    def follows(group: list[Line], line: Line, left: float, right: float, support: int) -> bool:
+        first, last = group[0], group[-1]
         a, b = last.shape, line.shape
-        if not _alike(a, b) or not 0.9 * a.size <= line.base - last.base <= min(SPACING * a.size, 1.2 * pitch):
+        cut = last is first and not a.spaced and a.right >= right - 0.3 * a.size and b.left < first.shape.left - 0.5 * a.size and _hangul(a.text, b.text) and a.right - a.left >= 25 * a.size     # 다른 줄보다 벌려 쓴 두 줄 문단
+        torn = not a.spaced and a.right >= right - 0.3 * a.size and _hangul(a.text, b.text) and bool(_TAIL.match(b.text.split()[0])) and abs(a.size - b.size) <= 0.2 * a.size     # 굵은 글씨가 섞여 크기가 다르게 잡힌 줄
+        if not (_alike(a, b) or torn) or not 0.9 * a.size <= line.base - last.base <= min(SPACING * a.size, max((1.6 if cut else 1.2) * pitch, 1.05 * (last.base - group[-2].base) if len(group) > 1 else 0.0)):
             return False
         indent = b.left - first.shape.left if last is first else b.left - a.left
         item = bool(_ITEM.match(first.text))
@@ -96,7 +99,7 @@ def joined(lines: list[Line], writer: Writer) -> list[str]:
     spans: list[tuple[float, float]] = []
     for line in lines:
         if line.shape is not None and groups and groups[-1][-1].shape is not None \
-                and follows(groups[-1][0], groups[-1][-1], line, *(edges := column(groups[-1][-1]))):
+                and follows(groups[-1], line, *(edges := column(groups[-1][-1]))):
             groups[-1].append(line)
             spans[-1] = (min(spans[-1][0], edges[0]), max(spans[-1][1], edges[1]))
             continue
@@ -118,7 +121,7 @@ def joined(lines: list[Line], writer: Writer) -> list[str]:
             return True
         if kept:                            # 공백이 오른쪽 끝을 넘어 저장되지 않은 줄도 섞여 있다
             head = left_word[-1] + right_word[:1 if _STUB.match(right_word) else 2]
-            noun = left_word[-1] in _NOUN_END and any(word.startswith(head) for word in words)      # '관리시⏎스템', '평가등⏎급을'
+            noun = left_word[-1] in _NOUN_END and any(head in word for word in words)      # '관리시⏎스템', '평가등⏎급을'
             return len(left_word) < 3 or not _WHOLE_END.search(left_word) or noun
         return not whole_words and len(left_word) > 1 and bool(_STUB.match(right_word)) and not _WHOLE_END.search(left_word)
 
@@ -158,4 +161,4 @@ def _cut(left: str, right: str, words: Counter) -> bool:
     if right.startswith("한다") and re.search(r"(?:게|로|도록|고|지|도)$", left):
         return False                        # '있게 한다', '대상으로 한다'
     stem = left + right[:2]
-    return bool(_TAIL.match(right)) or len(left) == 1 and left not in _ALONE or len(right) > 1 and any(word.startswith(stem) for word in words)
+    return bool(_TAIL.match(right)) or len(left) == 1 and left not in _ALONE or len(right) > 1 and any(word.startswith(stem) or len(stem) > 3 and stem in word for word in words)

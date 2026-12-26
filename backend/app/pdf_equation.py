@@ -102,6 +102,13 @@ def _written(glyphs: list, symbols: dict[int, str]) -> str:
     return out
 
 
+def plus_minus(lines: list, across: list, strokes: list) -> dict[int, str]:
+    """'+'에만 밑줄을 그어 쓴 ±. 작은 글자의 밑줄은 괘선으로 치지 않을 만큼 짧아 획에서도 찾는다."""
+    rules = [(line.at, line.start, line.end) for line in across] + [(a[1], *sorted((a[0], b[0]))) for a, b in (points for points in strokes if len(points) == 2) if abs(a[1] - b[1]) <= 0.2]
+    return {index: "±" for line in lines for index, char, glyph in line if char == "+" and glyph is not None
+            and any(abs(start - glyph.left) <= 1.2 and abs(end - glyph.right) <= 1.2 and 0 <= at - glyph.base <= 0.3 * glyph.size for at, start, end in rules)}
+
+
 def _roots(across: list, strokes: list, size: float) -> list[tuple[float, float, float, float, float]]:
     """근호를 그린 선: 오른쪽 위로 올라간 짧은 획의 끝에서 가로선이 이어진다. (기호의 왼쪽, 가로선의 왼쪽, 오른쪽, 위, 아래)."""
     rises, tops = [], [(line.start, line.end, line.at) for line in across]
@@ -270,7 +277,8 @@ class _Formulas:
             self.roots.remove(mark)
             return False
         size = max(glyph.size for glyph in inside)
-        if max(g.base for g in inside) - min(g.base for g in inside) > 0.45 * size:
+        level = [glyph.base for glyph in inside if glyph.size > 0.75 * size]
+        if max(level) - min(level) > 0.45 * size or any(not -0.8 * size <= glyph.base - max(level) <= 0.45 * size for glyph in inside):       # 첨자는 높이가 달라도 된다
             return False
         sign = [self.signs[mark]] if mark in self.signs else []
         self.shrink([*inside, *sign], f"√({self.written(inside)})", left, end, inside[0].base, size)

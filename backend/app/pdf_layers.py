@@ -265,6 +265,33 @@ def _solid(image, box, cover, masks: dict[int, object]) -> bool:
     return sum(histogram[230:]) >= COVERED * sum(histogram)
 
 
+def _painted(shape, order: int, box, shapes: dict[int, tuple]) -> bool:
+    """도형이 글자 상자 자리를 실제로 칠하는지. 표의 테두리를 모두 한 경로로 칠한 도형은 상자만 크고 안은 비어 있다. shapes: 그리는 순서 → 한 번 편 경로."""
+    if order not in shapes:
+        import ctypes
+        import pypdfium2.raw as raw
+        from app.pdf_rulings import _chain, _subpaths
+        mode, stroke = ctypes.c_int(0), ctypes.c_int(0)
+        raw.FPDFPath_GetDrawMode(shape.raw, mode, stroke)
+        straight, curves = _subpaths(shape, _chain(shape))
+        shapes[order] = mode.value == raw.FPDF_FILLMODE_WINDING, [points if points[0] == points[-1] else [*points, points[0]] for points in straight + curves]
+    winding, parts = shapes[order]
+    if len(parts) == 1 and len(parts[0]) <= 5:
+        return True
+    hit = total = 0
+    for row in (0.25, 0.5, 0.75):
+        y = box[1] + row * (box[3] - box[1])
+        for step in range(8):
+            x, turns, crossed = box[0] + (step + 0.5) / 8 * (box[2] - box[0]), 0, 0
+            for points in parts:
+                for (ax, ay), (bx, by) in zip(points, points[1:]):
+                    if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
+                        turns, crossed = turns + (1 if by > ay else -1), crossed + 1
+            hit += bool(turns if winding else crossed % 2)
+            total += 1
+    return hit >= COVERED * total
+
+
 def _handle(pointer) -> int | None:
     import ctypes
     return ctypes.cast(pointer, ctypes.c_void_p).value
@@ -299,12 +326,14 @@ def _find_covered(page, textpage, layers: PageLayers) -> None:
                 continue
             texts.append((order, tuple(obj.get_bounds()), obj))
         elif (kind == raw.FPDF_PAGEOBJ_IMAGE or kind == raw.FPDF_PAGEOBJ_PATH and _opaque_fill(obj)) and not raw.FPDFPageObj_HasTransparency(obj.raw):
-            covers.append((order, _drawn_box(obj), obj if kind == raw.FPDF_PAGEOBJ_IMAGE else None))
+            covers.append((order, _drawn_box(obj), obj))
     if not covers:
         return
     masks: dict[int, object] = {}
+    shapes: dict[int, tuple] = {}
     for order, box, obj in texts:
-        if any(after > order and _overlap(box, cover) >= COVERED * max(_area(box), 1e-6) and (image is None or _solid(image, box, cover, masks)) for after, cover, image in covers):
+        if any(after > order and _overlap(box, cover) >= COVERED * max(_area(box), 1e-6)
+               and (_solid(thing, box, cover, masks) if thing.type == raw.FPDF_PAGEOBJ_IMAGE else _painted(thing, after, box, shapes)) for after, cover, thing in covers):
             layers.covered.append(box)
             layers.covered_objects.add(_handle(obj.raw))
             try:
