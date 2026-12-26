@@ -28,6 +28,7 @@ from app.legacy_office import modern_copy
 from app.models import ResultLocation
 from app.notices import notice
 from app.textnorm import unify_forms
+from app.unseen_office import EXAMPLES, unseen_copy, unseen_warning
 from app.vba import parse_notes as macro_notes
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,10 @@ class ParseEngine:
             raise ParserError(gate.message or "파일 형식을 확인할 수 없습니다.", code=gate.code)
         if fmt in MODERN:
             return self._legacy(path, fmt, options, policies, output)
+        if fmt in OOXML_FORMATS and parse_policy.chosen(options, "office_unseen") == "exclude":
+            done = self._without_unseen(path, fmt, options, policies, output)
+            if done is not None:
+                return done
         unify = parse_policy.chosen(options, "symbol_forms") == "unify"
         if fmt in TEXT_FORMATS and path.stat().st_size >= STREAM_BYTES:
             parsed = self.parsers.text.write_to(path, fmt, _FormsWriter(output) if unify else output, options)
@@ -136,8 +141,31 @@ class ParseEngine:
             output.write(markdown)
         if fmt == "PDF" and not ocr_enabled:
             warnings.insert(0, PDF_OCR_WARNING)
+        if (parsed.evidence or {}).get("unseen_kept"):
+            policies = {**policies, "pdf_unseen": "include"}
         evidence = {**(parsed.evidence or {}), "policies": policies} if policies else parsed.evidence
         return Conversion(parsed.parser, parsed.parser_version, locations, warnings, evidence, fidelity, ocr_enabled)
+
+    def _without_unseen(self, path: Path, fmt: str, options: dict, policies: dict, output: TextIO) -> Conversion | None:
+        """바탕과 같은 색이라 보이지 않는 글을 지운 사본을 파싱한다. 지울 글이 없으면 None(원본을 그대로 파싱)."""
+        with tempfile.TemporaryDirectory(prefix=WORK_PREFIX, dir=self.settings.work, ignore_cleanup_errors=True) as workdir:
+            copy = Path(workdir) / f"seen.{fmt.lower()}"
+            try:
+                found = unseen_copy(path, copy, fmt)
+            except Exception as exc:  # noqa: BLE001 — 서식을 읽지 못하면 원본 그대로 파싱한다
+                logger.warning("Unseen text check skipped (%s)", type(exc).__name__)
+                return None
+            if not found:
+                return None
+            try:
+                done = self.convert(copy, fmt, {**options, "office_unseen": "include"}, policies, output)
+            except ParserError as exc:
+                if exc.code != "no_text":
+                    raise
+                done = self.convert(path, fmt, {**options, "office_unseen": "include"}, {**policies, "office_unseen": "include"}, output)
+                return replace(done, warnings=[notice("hidden-layer", "화면에 보이는 글자가 하나도 없는 문서입니다. 저장된 글자는 모두 바탕과 같은 색이고, 다른 글이 없어 빼지 않고 넣었습니다. "
+                                                      "원본 화면에서 확인할 수 없는 글이니 쓰기 전에 문서의 출처를 확인하세요."), *done.warnings])
+        return replace(done, warnings=[unseen_warning(found), *done.warnings], evidence={**(done.evidence or {}), "unseen": found[:EXAMPLES], "unseen_total": len(found)})
 
     def _legacy(self, path: Path, fmt: str, options: dict, policies: dict, output: TextIO) -> Conversion:
         """구형 Office(DOC·XLS·PPT): 새 형식 사본을 만들어 그 형식의 경로로 읽는다."""

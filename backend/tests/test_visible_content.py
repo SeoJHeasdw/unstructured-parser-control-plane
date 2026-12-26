@@ -364,7 +364,7 @@ def test_pdf_keeps_text_written_over_a_cover_and_drops_only_what_it_hides(client
     결과·원본 글자·원본 찾기 모두 'NEW: 17' 하나여야 한다: 덮개보다 나중에 그린 글자는 가려지지 않았다."""
     from app.source_find import search
     from app.source_text import read_source
-    edited = _one_page("BT /F1 12 Tf 40 600 Td (OLD: 71) Tj ET\n1 1 1 rg 35 595 80 20 re f\n"
+    edited = _one_page("BT /F1 12 Tf 40 600 Td (OLD: 71) Tj ET\n1 1 1 rg 35 595 80 20 re f\n0 0 0 rg\n"
                        "BT /F1 12 Tf 40 600 Td (NEW: 17) Tj ET\nBT /F1 12 Tf 40 560 Td (Result: PASS) Tj ET\n")
     plain = _one_page("BT /F1 12 Tf 40 600 Td (NEW: 17) Tj ET\nBT /F1 12 Tf 40 560 Td (Result: PASS) Tj ET\n")
     texts = []

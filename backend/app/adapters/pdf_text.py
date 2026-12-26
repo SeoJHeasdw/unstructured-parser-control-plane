@@ -3,6 +3,7 @@
 PDF 글자 층을 글자 좌표로 읽는다(app/pdf_page.py). 괘선으로 그린 표와 글자가 놓인 자리로 열·행을 정할 수 있는 표(app/pdf_aligned.py)는 칸으로 읽는다.
 여러 단 문서는 읽는 순서가 섞일 수 있어 늘 경고를 남긴다. 글자 층이 없는 쪽은 OCR 모델이 연결되어 있으면 그 모델로 읽는다.
 """
+from dataclasses import replace
 import importlib.metadata
 from pathlib import Path
 import re
@@ -83,7 +84,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     aligned = chosen(options, "pdf_aligned_tables") == "cells"
     drawn: set[int] = set()  # 글의 일부가 글자가 아니라 그림으로 그려진 쪽
     asked: dict[int, list[Unsure]] = {}  # 쪽 → 글자가 놓인 자리로 칸을 정하지 못해 모델에 물을 표
-    removed: dict[int, dict] = {}  # 쪽 → 화면에 보이지 않아 뺀 글자(CropBox 밖·가린 글자)
+    removed: dict[int, dict] = {}  # 쪽 → 화면에 보이지 않아 뺀 글자(CropBox 밖·가린 글자·투명하거나 바탕과 같은 색)
     pictures: dict[int, list[tuple[float, float, float, float]]] = {}  # 쪽 → 큰 그림 상자(왼쪽 위 기준, PDF 포인트)
     hidden: dict[int, list[dict]] = {}  # 쪽 → 그림 위의 보이지 않는 글자 묶음(화면 값으로 확인되지 않은 글자)
     bounds: dict[int, list[tuple[float, float, float, float]]] = {}  # 쪽 → 큰 그림의 PDF 좌표(왼쪽, 아래, 오른쪽, 위)
@@ -92,7 +93,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
     def read_shown(page, textpage, layers, grids=None) -> tuple[PageText, bool]:
         columns = None if layers.regions else numbered_columns(page, textpage)
         shown = read_page(page, textpage, layers, keep_covered=chosen(options, "pdf_covered") == "include",
-                          keep_outside=chosen(options, "pdf_cropped") == "include", tables=read_tables,
+                          keep_outside=chosen(options, "pdf_cropped") == "include", keep_unseen=chosen(options, "pdf_unseen") == "include", tables=read_tables,
                           aligned=aligned, strikes=True, columns=columns, grids=grids, reading=READING)
         return shown, bool(columns and not shown.tables)
 
@@ -189,6 +190,10 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
             raise ParserError(THINKING_ONLY, code="parse_failed")
         if ocr.unread:
             raise ParserError(ocr.unread[-1][1], code="parse_failed")
+        if any("unseen" in cut for cut in removed.values()):        # 스캔 그림이 빠지고 글자 층만 남은 파일일 수 있다
+            kept = parse_pdf_text(path, settings, {**(options or {}), "pdf_unseen": "include"})
+            return replace(kept, warnings=[notice("hidden-layer", "화면에 보이는 글자가 하나도 없는 PDF입니다. 저장된 글자는 모두 투명하거나 바탕과 같은 색이고, 다른 글이 없어 빼지 않고 넣었습니다. "
+                                                  "원본 화면에서 확인할 수 없는 글이니 쓰기 전에 문서의 출처를 확인하세요."), *kept.warnings], evidence={**(kept.evidence or {}), "unseen_kept": True})
         raise ParserError("PDF에서 글자를 찾지 못했습니다(OCR 모델로도 읽지 못함)." if ocr.configured
                           else f"PDF 글자 층에서 글자를 찾지 못했습니다. {MODEL_HELP}", code="no_text")
     lines: list[str] = []

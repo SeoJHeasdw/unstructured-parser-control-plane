@@ -145,6 +145,7 @@ class ProcessOptions(BaseModel):
     pptx_covered: Literal["exclude", "include"] | None = None
     pdf_covered: Literal["exclude", "include"] | None = None
     pdf_cropped: Literal["exclude", "include"] | None = None
+    pdf_unseen: Literal["exclude", "include"] | None = None
     pdf_tables: Literal["cells", "lines"] | None = None
     pdf_aligned_tables: Literal["cells", "lines"] | None = None
     docx_hidden_text: Literal["exclude", "include"] | None = None
@@ -156,6 +157,7 @@ class ProcessOptions(BaseModel):
     html_details: Literal["keep", "drop"] | None = None
     mail_body: Literal["auto", "html", "plain"] | None = None
     image_description: Literal["diagram", "off", "on"] | None = None
+    office_unseen: Literal["exclude", "include"] | None = None
     symbol_forms: Literal["unify", "keep"] | None = None
 
 class HistoryEntry(BaseModel):

@@ -9,7 +9,8 @@ from typing import Callable
 
 from app.format_readers.ooxml import q
 from app.xlsx_charts import resolve
-from app.xlsx_view import Palette, _color, _float, _int, _shape_line, _text
+from app.office_colors import Palette, _color, _float, _int
+from app.xlsx_view import _shape_line, _text
 
 C = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
 MAX_POINTS = 4_000

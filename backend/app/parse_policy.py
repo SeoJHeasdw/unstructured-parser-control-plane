@@ -19,6 +19,7 @@ WORKBOOKS = frozenset({"XLSX", "XLSM", "XLS"})
 WORD_FORMATS = frozenset({"DOCX", "DOCM", "DOC", "RTF"})
 SLIDE_FORMATS = frozenset({"PPTX", "PPT"})
 PICTURE_FORMATS = frozenset({"PDF", *WORD_FORMATS, *SLIDE_FORMATS, *WORKBOOKS, *IMAGE_FORMATS})
+OFFICE_FORMATS = frozenset({"DOCX", "DOCM", "DOC", *SLIDE_FORMATS, *WORKBOOKS})
 HTML_FORMATS = frozenset({"HTM", "HTML", "MHT", "MHTML"})
 # 결과 글자를 내는 모든 형식
 TEXT_RESULT_FORMATS = frozenset({"PDF", *WORD_FORMATS, *SLIDE_FORMATS, *WORKBOOKS, "TXT", "CSV", "MD", "LOG", "EML", "MSG", "SVG", *HTML_FORMATS, *IMAGE_FORMATS})
@@ -71,6 +72,10 @@ POLICIES: tuple[Policy, ...] = (
     Policy("pdf_cropped", "PDF 잘라 낸 영역(CropBox) 밖 글자", "PDF", frozenset({"PDF"}), "PDF",
            (Choice("exclude", "빼기 — 쪽의 보이는 범위만"), Choice("include", "넣기 — 잘린 영역 밖 글도(글자 층 파서 경로)")),
            "exclude", "잘라 낸 영역 밖은 인쇄·화면에 나오지 않는다. Docling PDF 모델 경로는 Docling이 보이는 범위를 정한다.", legacy="exclude"),
+    Policy("pdf_unseen", "PDF 흰 글자·투명 글자", "PDF", frozenset({"PDF"}), "PDF",
+           (Choice("exclude", "빼기 — 화면에 보이는 글만(경고로 알림)"), Choice("include", "넣기 — 보이지 않는 글도")),
+           "exclude", "투명하거나 바탕과 같은 색의 글은 원본 화면에서 확인할 수 없는 값이다. 색 띠 위의 흰 제목처럼 보이는 글은 빼지 않고, "
+           "스캔 그림 위의 투명한 글자 층은 그 쪽의 유일한 글자라 남기고 따로 알린다. 뺀 글은 경고에 남는다.", legacy="include"),
     Policy("pdf_tables", "PDF 표", "PDF", frozenset({"PDF"}), "PDF",
            (Choice("cells", "칸으로 읽기 — 괘선으로 그린 표(글자 층 파서 경로)"), Choice("lines", "줄 글자로 두기 — 표도 쪽에 적힌 줄 순서대로")),
            "cells", "병합한 칸의 값이 어느 행의 값인지 줄 글자에서는 알 수 없다. 상자·화살표 그림을 표로 잘못 읽은 문서만 줄 글자로 다시 파싱한다. "
@@ -111,6 +116,10 @@ POLICIES: tuple[Policy, ...] = (
             Choice("on", "모두 넣기 — 그림마다 모델이 만든 설명을 결과·검색에(그림마다 한 번 더 호출)")),
            "diagram", "도식은 글자만 옮기면 무엇이 무엇으로 이어지는지 사라진다. 글자를 읽는 호출에서 그려진 연결도 함께 묻고, 양 끝 글자가 읽은 글자에 있는 연결만 "
            "'모델 생성' 표시를 붙여 넣는다. 사진 설명처럼 원본에 없는 글은 검색·근거에 섞이면 가르기 어려워 넣지 않는다.", legacy="off", source=False),
+    Policy("office_unseen", "Office 흰 글자(바탕과 같은 색)", "글자", OFFICE_FORMATS, "Office 문서(DOCX·DOCM·DOC·PPTX·PPT·XLSX·XLSM·XLS)",
+           (Choice("exclude", "빼기 — 화면에 보이는 글만(경고로 알림)"), Choice("include", "넣기 — 보이지 않는 글도")),
+           "exclude", "글자색이 바탕과 같은 글은 원본 화면에서 확인할 수 없는 값이다. 그림·도형 위나 표 스타일이 칠한 칸처럼 바탕을 정할 수 없는 글은 남긴다. "
+           "뺀 글은 경고에 남는다.", legacy="include"),
     Policy("symbol_forms", "모양만 다른 같은 뜻 글자(화살표·전각·단위 묶음 등)", "글자", TEXT_RESULT_FORMATS, "글자를 내는 형식",
            (Choice("unify", "통일 — ➔·➡·⇨는 →, ＡＢＣ１２３은 ABC123, ㎖는 mL, 보이지 않는 서식 글자는 빼기"),
             Choice("keep", "원문 글자 그대로")),

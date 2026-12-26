@@ -434,9 +434,9 @@ def _by_sight(lines: list[list[tuple[int, str, Glyph | None]]], dropped: set[int
     return [*(number for number in range(len(lines)) if number not in set(placed)), *placed]
 
 
-def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool = False, keep_outside: bool = False, tables: bool = True, aligned: bool = True, strikes: bool = False,
+def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool = False, keep_outside: bool = False, keep_unseen: bool = False, tables: bool = True, aligned: bool = True, strikes: bool = False,
               columns: tuple[int, int] | None = None, grids: list[Grid] | None = None, reading: int = 1) -> PageText:
-    """화면에 보이는 글자 층을 글과 표로 읽는다. CropBox 밖 글자와 가린 글자는 빼서 removed에 남긴다(파싱 설정 pdf_cropped·pdf_covered).
+    """화면에 보이는 글자 층을 글과 표로 읽는다. CropBox 밖 글자, 가린 글자, 그려도 보이지 않는 글자는 빼서 removed에 남긴다(파싱 설정 pdf_cropped·pdf_covered·pdf_unseen).
     tables=False면 표도 줄 글자로 둔다(파싱 설정 pdf_tables=lines, 표를 칸으로 읽기 전 실행의 대조).
     aligned=False면 괘선으로 다 나뉘지 않은 표는 칸으로 만들지 않고 doubts에만 남긴다(파싱 설정 pdf_aligned_tables=lines, 그 전 실행의 대조).
     strikes: 취소선을 그은 글을 '~~글~~'로 적는다(파서만. 원본 글자는 글자 그대로 읽는다).
@@ -444,8 +444,8 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
     grids: 모델이 줄과 칸을 나눈 표의 경계(pdf_model_grid). 그 자리의 글자는 이 경계로 먼저 나눈다.
     reading: 읽는 방식의 판(READING). 2부터 칸 안에 든 표를 따로 적고 그 칸에는 이름만 남기며, 획으로 그린 가운뎃점을 읽는다. 앞선 판으로 만든 결과는 그 판으로 대조한다."""
     chars = Chars(textpage)
-    cut = hidden_chars(page, textpage, layers, keep_covered=keep_covered, keep_outside=keep_outside)
-    dropped = {*cut["outside"], *cut["covered"]} if cut else set()
+    cut = hidden_chars(page, textpage, layers, keep_covered=keep_covered, keep_outside=keep_outside, keep_unseen=keep_unseen)
+    dropped = {index for indexes in cut.values() for index in indexes} if cut else set()
     rulings = collect(page, chars.turn) if tables else None
     if rulings is not None and reading > 1:
         chars.drop_twins()

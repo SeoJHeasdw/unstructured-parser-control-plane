@@ -296,7 +296,8 @@ def _chart_sheet(path: Path, title: str, book, hidden_sheets: dict, cell: str) -
     """차트 시트: 시트 전체가 차트 하나다."""
     import zipfile
     from app.xlsx_layout import SheetLayout, sheet_parts
-    from app.xlsx_view import read_drawings, read_palette
+    from app.office_colors import read_palette
+    from app.xlsx_view import read_drawings
     chart, size = None, None
     with zipfile.ZipFile(path) as archive:
         part = dict(sheet_parts(archive)).get(title)
@@ -475,7 +476,8 @@ class _Look:
     """보기 전용 겉모양(서식·도형·메모). 읽지 못하면 칸 값만 보이도록 조용히 비운다."""
 
     def __init__(self, path: Path, title: str, layout, indexed, book):
-        from app.xlsx_view import default_font, read_palette
+        from app.office_colors import read_palette
+        from app.xlsx_view import default_font
         from app.xlsx_view import SheetScan
         self.layout, self.font, self.gridlines, self.notes = layout, default_font(book), True, {}
         self.scan = SheetScan()

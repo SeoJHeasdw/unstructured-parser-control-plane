@@ -610,11 +610,15 @@ class DoclingAdapter:
                 if unseen:
                     warnings.append(notice("other", "선택 창에서 숨긴 도형의 글자를 결과에서 뺐습니다: " + "; ".join(
                         f"슬라이드 {number} '{text[:60]}'" for number, text in unseen[:5]) + (" 외" if len(unseen) > 5 else "") + "."))
-            if extension == "PDF" and (options or {}).get("pdf_covered") != "include":
-                dropped = _drop_pdf_covered(result.document, covered_runs(path))
-                warnings += [removed_warning(number, {"covered": "; ".join(texts)}) for number, texts in sorted(dropped.items())]
-                if dropped:
-                    evidence = {"kind": "pdf", "removed": {str(number): {"covered": "; ".join(texts)} for number, texts in dropped.items()}}
+            if extension == "PDF":
+                cut: dict[int, dict[str, str]] = {}
+                for reason in ("covered", "unseen"):
+                    if (options or {}).get(f"pdf_{reason}") != "include":
+                        for number, texts in _drop_pdf_covered(result.document, covered_runs(path, unseen=reason == "unseen")).items():
+                            cut.setdefault(number, {})[reason] = "; ".join(texts)
+                warnings += [removed_warning(number, found) for number, found in sorted(cut.items())]
+                if cut:
+                    evidence = {"kind": "pdf", "removed": {str(number): found for number, found in cut.items()}}
             markdown = to_markdown(result.document)
             # Image-only PDF exports may contain a placeholder comment but no text.
             visible_text = re.sub(r"<!--.*?-->|!\[[^\]]*\]\([^)]*\)", "", markdown, flags=re.DOTALL)

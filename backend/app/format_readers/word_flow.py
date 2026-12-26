@@ -108,14 +108,23 @@ def cell_merge(tc) -> str | None:
 
 # ---------------------------------------------------------------- 스타일
 
+def _painted(shade) -> str | None:
+    """음영(w:shd)의 색. 투명하면 None, 무늬처럼 한 색이 아니면 '?'."""
+    if shade.get(_VAL, "clear") not in ("clear", "nil"):
+        return "?"
+    fill = shade.get(w("fill")) or "auto"
+    return None if fill == "auto" else fill
+
+
 class RunStyles:
-    """문자·문단 스타일이 정한 첨자·숨김·글자 크기·번호 매기기. 문자 스타일 → 문단 스타일 순서로 먼저 정한 값을 쓴다."""
+    """문자·문단 스타일이 정한 첨자·숨김·글자 크기·글자색과 음영·번호 매기기. 문자 스타일 → 문단 스타일 순서로 먼저 정한 값을 쓴다."""
 
     def __init__(self, root=None):
         self._own: dict[str, tuple[str | None, dict]] = {}
         self._chains: dict[str | None, dict] = {}
         self._default: str | None = None
         self._size = 20
+        self.colored = False         # 글자색을 정한 스타일이 있는지
         if root is None:
             return
         defaults = root.find(f"{w('docDefaults')}/{w('rPrDefault')}/{w('rPr')}/{w('sz')}")
@@ -133,6 +142,14 @@ class RunStyles:
                     own["hidden"] = _on(vanish)
                 if size is not None:
                     own["size"] = _count(size, 0)
+                color, shade = props.find(w("color")), props.find(w("shd"))
+                if color is not None:
+                    own["color"], self.colored = color.get(_VAL), True
+                if shade is not None:
+                    own["shade"] = _painted(shade)
+            ground = style.find(f"{w('pPr')}/{w('shd')}")
+            if ground is not None:
+                own["ground"] = _painted(ground)
             number = style.find(f"{w('pPr')}/{w('numPr')}/{w('numId')}")
             if number is not None:
                 own["numbered"] = number.get(_VAL, "0") != "0"

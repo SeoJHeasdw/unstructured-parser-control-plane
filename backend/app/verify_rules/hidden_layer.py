@@ -1,4 +1,4 @@
-"""자동 대조 규칙: PDF 그림 위의 보이지 않는 글자 층(렌더 모드 3). 파서(pdf-text)와 원본 글자가 같은 숨은 층을 읽어 글자는 늘 '일치'하므로,
+"""자동 대조 규칙: PDF 그림 위의 보이지 않는 글자 층(렌더 모드 3)과 보이는 글자가 하나도 없는 쪽의 글자. 파서(pdf-text)와 원본 글자가 같은 숨은 층을 읽어 글자는 늘 '일치'하므로,
 화면에 보이는 값인지는 같은 그림의 OCR과 항목·값·단위를 한 벌로 맞춰 본다.
 
 - 읽는 증거: 원본 글자 쪽 단위의 숨은 층 묶음(`SourceUnit.regions`: 글·글자 수·상자), 그 쪽의 결과 줄과 그 안의 `[그림 속 글자]` 묶음,
@@ -71,7 +71,7 @@ def check_hidden_layer(unit, view, lines: list[int], evidence: dict) -> HiddenLa
                    "unaligned": "같은 그림의 OCR과 항목·값·단위의 대응을 정할 수 없어",
                    "no_values": "값을 찾지 못해"}.get(verdict, "")
             entry = finding(unit, "high" if hidden else "medium", "hidden_layer",
-                            f"{unit.label} 그림 위의 보이지 않는 글자 층에서 읽은 '{clip(text, 0, 60)}'"
+                            f"{unit.label}{'의 화면에 보이지 않는 글자(투명하거나 바탕과 같은 색)' if region.get('alone') else ' 그림 위의 보이지 않는 글자 층'}에서 읽은 '{clip(text, 0, 60)}'"
                             + (f"의 값 {', '.join(hidden[:6])}" if hidden else "")
                             + f"은(는) 화면에 보이는 값으로 확인되지 않았습니다({why} 파서와 대조가 같은 숨은 층만 읽음). 원본 그림과 대조하세요.",
                             ref=f"{unit.label} 그림", line=target, source=clip(text), source_hit=hit,

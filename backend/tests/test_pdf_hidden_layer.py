@@ -53,8 +53,8 @@ def test_rotated_page_and_controls(tmp_path):
     assert rotated_source.units[0].kind == "hidden_text" and rotated["spots"][0]["kind"] == "hidden_layer"  # 회전만으로 공유 원천 문제가 풀리지 않는다
     _, visible_source, visible = _check(tmp_path, raster_pdf(image=False, visible="PRESSURE 17 bar"), "v.pdf")
     assert visible_source.units[0].kind == "text" and visible["spots"] == []
-    _, loose_source, loose = _check(tmp_path, raster_pdf(image=False, hidden="NOTE 5 items"), "n.pdf")
-    assert loose_source.units[0].regions == [] and loose["spots"] == []  # 그림 위가 아닌 숨은 글자는 이 규칙의 대상이 아니다
+    loose_parsed, loose_source, loose = _check(tmp_path, raster_pdf(image=False, visible="PRESSURE 17 bar", hidden="NOTE 5 items"), "n.pdf")
+    assert loose_source.units[0].regions == [] and loose["spots"] == [] and "NOTE" not in loose_parsed.markdown  # 그림 위가 아닌 숨은 글자는 스캔의 글자 층이 아니다
 
 
 def test_picture_ocr_that_disagrees_with_the_hidden_layer_is_a_conflict(tmp_path, monkeypatch):

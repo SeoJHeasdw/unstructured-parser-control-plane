@@ -43,6 +43,7 @@ MAX_CHARS = 4_000_000      # 한 문서에서 읽는 원본 글자 상한(넘으
 MAX_PAGES = 5000
 MAX_ROWS = 200_000          # 통합문서 전체 행 상한
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f￾￿]")
+_CUT = {"covered": "가린 글자", "unseen": "투명하거나 바탕과 같은 색"}
 _GARBLED = re.compile("[-�]")
 
 
@@ -194,7 +195,7 @@ def _pdf(path, budget: _Budget, policies: dict | None = None, modeled: dict | No
                 try:
                     layers = observe(page, textpage)
                     shown = read_page(page, textpage, layers, keep_covered=policies.get("pdf_covered") == "include",
-                                      keep_outside=policies.get("pdf_cropped") == "include",
+                                      keep_outside=policies.get("pdf_cropped") == "include", keep_unseen=policies.get("pdf_unseen") == "include",
                                       tables=policies.get("pdf_tables", "cells") == "cells",
                                       aligned=policies.get("pdf_aligned_tables", "cells") == "cells",  # 파서와 같은 기준
                                       grids=[grid for item in modeled.get(str(index + 1)) or [] if (grid := from_dict(item))],
@@ -209,8 +210,10 @@ def _pdf(path, budget: _Budget, policies: dict | None = None, modeled: dict | No
                 unit = SourceUnit(key=f"p{number}", label=f"{number}쪽", page=number, pictures=big)
                 if cut:
                     unit.note = "화면에 보이지 않는 글자(" + ", ".join(
-                        f"{'가린 글자' if reason == 'covered' else 'CropBox 밖'} '{value[:40]}'" for reason, value in cut.items()) + ")는 대조에서 뺌"
+                        f"{_CUT.get(reason, 'CropBox 밖')} '{value[:40]}'" for reason, value in cut.items()) + ")는 대조에서 뺌"
                 unit.regions = [region.as_dict() for region in layers.regions]
+                if layers.all_unseen and not unit.regions and policies.get("pdf_unseen") == "include" and layers.unseen_objects:
+                    unit.regions = [layers.unseen_region().as_dict()]
                 unit.layout = [{"kind": doubt.kind, "text": _clean(doubt.text), "rows": doubt.rows, "ready": doubt.ready,
                                 "bbox": [round(value, 1) for value in doubt.box]} for doubt in shown.doubts]
                 visible = [ch for ch in text if not ch.isspace()]
@@ -222,6 +225,8 @@ def _pdf(path, budget: _Budget, policies: dict | None = None, modeled: dict | No
                     unit.kind, unit.note = "garbled", "글자 층이 깨져 있음(글꼴의 유니코드 대응 없음): 자동 대조를 믿을 수 없어 사람이 봐야 합니다."
                 elif layers.drawn:
                     unit.kind, unit.drawn, unit.note = "garbled", layers.drawn, "숫자·영문 등 일부 글이 글자가 아니라 그림으로 그려져 글자 층에 없음: 사람이 봐야 합니다."
+                elif layers.all_unseen and unit.regions and not layers.regions:
+                    unit.kind, unit.note = "hidden_text", "화면에 보이는 글자가 하나도 없는 쪽: 투명하거나 바탕과 같은 색으로 저장된 글자만 있어 화면으로 확인되지 않습니다."
                 elif layers.hidden_page:
                     unit.kind, unit.note = "hidden_text", ("그림 위의 보이지 않는 글자 층(스캔 + OCR 층으로 보임): 파서와 대조가 같은 숨은 층을 읽어 "
                                                            "화면에 보이는 값과 같은지 확인되지 않습니다.")
@@ -1285,6 +1290,25 @@ def _legacy(path, fmt: str, settings, dialect: dict | None) -> SourceText:
     return source
 
 
+def _without_unseen(path, fmt: str, settings, dialect: dict | None) -> SourceText | None:
+    """바탕과 같은 색의 글을 지운 사본(파서가 읽은 것과 같은 사본)의 글자. 지울 글이 없으면 None."""
+    import tempfile
+    from pathlib import Path
+    from app.unseen_office import unseen_copy
+    with tempfile.TemporaryDirectory(prefix="docops-prep-", ignore_cleanup_errors=True) as workdir:
+        copy = Path(workdir) / f"seen.{fmt.lower()}"
+        try:
+            found = unseen_copy(Path(path), copy, fmt)
+        except Exception:  # noqa: BLE001 — 서식을 읽지 못하면 파서처럼 원본 그대로 읽는다
+            return None
+        if not found:
+            return None
+        kept = {**(dialect or {}), "policies": {**((dialect or {}).get("policies") or {}), "office_unseen": "include"}}
+        source = _read_source(copy, fmt, settings, kept)
+    source.notes.append("글자색이 바탕과 같아 화면에 보이지 않는 글 " + str(len(found)) + "곳은 대조에서 뺌: " + ", ".join(f"'{item['text'][:40]}'" for item in found[:3]))
+    return source
+
+
 def _read_source(path, fmt: str, settings, dialect: dict | None = None) -> SourceText:
     fmt = (fmt or "").upper()
     budget = _Budget()
@@ -1294,6 +1318,10 @@ def _read_source(path, fmt: str, settings, dialect: dict | None = None) -> Sourc
     if fmt == "PDF":
         return _pdf(path, budget, policies, (dialect or {}).get("model_tables"), (dialect or {}).get("reading") or 1)
     if fmt in ("DOCX", "DOCM", "PPTX", "PPTM", "XLSX", "XLSM"):
+        if policies.get("office_unseen") != "include":
+            seen = _without_unseen(path, fmt, settings, dialect)
+            if seen is not None:
+                return seen
         try:
             if fmt in ("DOCX", "DOCM"):
                 return _docx(path, budget, policies)

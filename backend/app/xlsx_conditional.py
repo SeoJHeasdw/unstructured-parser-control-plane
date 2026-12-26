@@ -12,7 +12,8 @@ import xml.etree.ElementTree as ET
 
 from app.xlsx_formula import BLANK, Context, Unsupported, XlError, compare, compile_formula, date_of, evaluate
 from app.xlsx_layout import range_ref
-from app.xlsx_view import Palette, _local, dxf_look
+from app.office_colors import Palette
+from app.xlsx_view import _local, dxf_look
 
 X14 = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
 XM = "http://schemas.microsoft.com/office/excel/2006/main"

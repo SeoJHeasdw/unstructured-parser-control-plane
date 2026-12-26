@@ -132,7 +132,7 @@ def test_the_settings_screen_value_reaches_new_parses_and_their_comparison(clien
     deck = _deck_with_notes()
     stored, report = _parse(client, "회의.pptx", deck)
     assert "NOTE-QA-0301" in stored["markdown"] and stored["evidence"]["policies"] == {
-        "pptx_notes": "include", "pptx_comments": "include", "pptx_hidden_slides": "exclude", "pptx_covered": "exclude", "image_description": "diagram", "symbol_forms": "unify"}
+        "pptx_notes": "include", "pptx_comments": "include", "pptx_hidden_slides": "exclude", "pptx_covered": "exclude", "image_description": "diagram", "office_unseen": "exclude", "symbol_forms": "unify"}
     saved = client.put("/api/live/parse-settings", json={"values": {"pptx_notes": "exclude"}}).json()["policies"]
     assert next(item for item in saved if item["key"] == "pptx_notes")["origin"] == "saved"
     stored, report = _parse(client, "회의 메모 뺌.pptx", deck)
@@ -256,6 +256,93 @@ def test_pdf_covered_and_cropped_text_follow_the_option(client, options, covered
     if stored["parser"].startswith("pdf"):  # 잘린 영역은 글자 층 파서 경로의 설정(Docling PDF 모델은 보이는 범위를 스스로 정한다)
         assert ("GUTTER-9987" in text) is outside, text
     assert report["spots"] == [], report["spots"]
+
+
+_UNSEEN = """BT /F1 12 Tf 40 700 Td (Approved limit: 30.0 C) Tj ET
+BT /F1 12 Tf 3 Tr 40 660 Td (Invisible 71.5) Tj ET
+BT /F1 12 Tf 0 Tr 1 1 1 rg 40 620 Td (White 82.5) Tj ET
+0 0 0 rg 38 576 200 20 re f
+BT /F1 12 Tf 40 580 Td (Same black 93.5) Tj ET
+0 0 0.6 rg 38 536 200 20 re f
+BT /F1 12 Tf 1 1 1 rg 40 540 Td (White heading 64.5) Tj ET
+BT /F1 12 Tf 180 540 Td (|) Tj ET
+BT /F1 12 Tf 200 540 Td (-) Tj ET
+BT /F1 12 Tf 220 540 Td (.) Tj ET
+0.95 0.95 0.95 rg 38 496 200 20 re f
+BT /F1 12 Tf 0.6 0.6 0.6 rg 40 500 Td (Pale note 55.5) Tj ET
+"""
+
+
+@pytest.mark.parametrize("options, unseen", [(None, False), ({"pdf_unseen": "include"}, True)])
+def test_text_that_leaves_no_mark_on_the_page_follows_the_option(client, options, unseen):
+    stored, report = _parse(client, "흰 글자.pdf", _one_pdf_page(_UNSEEN), options)
+    text = stored["markdown"]
+    assert all(value in text for value in ("30.0", "64.5", "55.5")), text
+    assert all(mark in text.split("64.5")[1].split("Pale")[0] for mark in "|-."), text
+    assert [value in text for value in ("71.5", "82.5", "93.5")] == [unseen] * 3, text
+    assert report["spots"] == [], report["spots"]
+    told = [warning for warning in stored["warnings"] if "82.5" in str(warning)]
+    assert bool(told) is not unseen, stored["warnings"]
+    assert stored["evidence"]["policies"]["pdf_unseen"] == ("include" if unseen else "exclude")
+
+
+@pytest.mark.parametrize("content", ["1 1 1 rg 40 620 Td (White limit 82.5) Tj", "3 Tr 40 620 Td (Clear limit 82.5) Tj"])
+def test_a_document_of_unseen_text_only_is_kept_and_goes_to_a_person(client, content):
+    stored, report = _parse(client, "빈 화면.pdf", _one_pdf_page(f"BT /F1 12 Tf {content} ET"))
+    assert "82.5" in stored["markdown"] and any("보이는 글자가 하나도 없는" in str(warning) for warning in stored["warnings"])
+    assert [(spot["kind"], spot["severity"]) for spot in report["spots"]] == [("hidden_layer", "high")], report["spots"]
+    assert "그림" not in report["spots"][0]["message"].split("확인되지")[0]
+
+
+def test_a_run_made_before_the_option_is_compared_with_its_unseen_text(tmp_path):
+    from app.config import Settings
+    from app.service import source_dialect
+    from app.source_text import read_source
+    path = tmp_path / "a.pdf"
+    path.write_bytes(_one_pdf_page(_UNSEEN))
+    before, now = (read_source(path, "PDF", Settings(runtime_dir=tmp_path / "r"), source_dialect("PDF", {"policies": used})) for used in ({}, {"pdf_unseen": "exclude"}))
+    texts = ["\n".join(line.text for line in source.units[0].lines) for source in (before, now)]
+    assert "82.5" in texts[0] and "82.5" not in texts[1] and "71.5" in now.units[0].note
+
+
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_white_text_over_a_picture_is_unseen_only_when_the_picture_is_known(tmp_path, readable):
+    """흰 그림 위의 흰 글자는 보이지 않는다. 풀지 못한 그림 위의 흰 글자는 보이는지 알 수 없어 남긴다."""
+    from app.config import Settings
+    from app.source_text import read_source
+    from tests.test_visible_content import _pdf, _stream
+    kind = b"/ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\n\xff\nendstream" if readable \
+        else b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /JPXDecode /Length 4 >>\nstream\nxxxx\nendstream"
+    path = tmp_path / "p.pdf"
+    path.write_bytes(_pdf([b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                           b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> /XObject << /Im 6 0 R >> >> /Contents 5 0 R >>",
+                           b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+                           _stream("q 500 0 0 300 40 400 cm /Im Do Q\nBT /F1 12 Tf 40 760 Td (Approved 30.0) Tj ET\nBT /F1 12 Tf 1 1 1 rg 60 600 Td (Hidden 82.5) Tj ET"),
+                           b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 " + kind]))
+    text = "\n".join(line.text for line in read_source(path, "PDF", Settings(runtime_dir=tmp_path / "r")).units[0].lines)
+    assert "30.0" in text and ("82.5" in text) is not readable, text
+
+
+def test_the_invisible_layer_over_a_scan_is_kept(tmp_path):
+    """스캔 그림 위의 투명 글자는 그 쪽의 유일한 글자다. 그림의 빈 자리에 놓였어도 빼지 않는다."""
+    import pypdfium2 as pdfium
+    from app.pdf_layers import hidden_chars, observe
+    from tests.test_visible_content import _pdf, _stream
+    image = b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\n\xff\nendstream"
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(_pdf([b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                           b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> /XObject << /Im 6 0 R >> >> /Contents 5 0 R >>",
+                           b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+                           _stream("q 595 0 0 842 0 0 cm /Im Do Q\nBT /F1 12 Tf 3 Tr 40 700 Td (Scanned value 30.0) Tj ET"), image]))
+    with pdfium.PdfDocument(path) as pdf:
+        page = pdf[0]
+        textpage = page.get_textpage()
+        layers = observe(page, textpage)
+        assert layers.hidden_page and not (hidden_chars(page, textpage, layers) or {}).get("unseen")
+        textpage.close()
+        page.close()
 
 
 def _deck_with_hidden_slide() -> bytes:
