@@ -51,6 +51,7 @@ OCR_FORMATS = frozenset({"PDF", "SVG", *IMAGE_FORMATS, *OOXML_FORMATS, *MODERN})
 LIBRARIES = ("docling", "docling-core", "docling-parse", "docling-ibm-models", "openpyxl", "pypdfium2", "pillow", "lxml", "beautifulsoup4",
              "python-docx", "python-pptx", "xlrd", "marko", "torch", "transformers", "numpy")
 _RECIPE_ROOTS = ("parsing", "run_plan")   # 파싱 경로의 코드: 이 둘이 가져오는 모듈 전부와 이 모듈
+_CHECKS = ("witness", "verify_rules")       # 결과를 확인하는 코드. 확인하지 못한 표를 모델에 묻는 설정을 켰을 때만 결과에 영향을 준다
 _PACKAGE = __name__.rpartition(".")[0]     # 콘솔은 app. wheel은 같은 코드를 다른 패키지 이름으로 옮긴다
 _SAMPLE = 1024 * 1024                      # 모델 파일 지문: 크기 + 앞·뒤 1 MiB (같은 구조의 다른 가중치도 값이 다르다)
 _lock = threading.Lock()
@@ -118,8 +119,8 @@ def _verify(path: Path, fmt: str, settings: Settings, markdown: str, locations: 
 
 # ---------------------------------------------------------------- 파싱 조건 지문
 
-def _closure(root: Path) -> list[tuple[str, Path]]:
-    """_RECIPE_ROOTS가 가져오는 이 패키지의 모듈(함수 안 import 포함)과 이 모듈. (패키지 안 이름, 경로)."""
+def _closure(root: Path, checks: bool = False) -> list[tuple[str, Path]]:
+    """_RECIPE_ROOTS가 가져오는 이 패키지의 모듈(함수 안 import 포함)과 이 모듈. (패키지 안 이름, 경로). checks: _CHECKS와 그것이 가져오는 모듈까지."""
     found: dict[str, Path] = {}
     todo = [f"{_PACKAGE}.{name}" for name in _RECIPE_ROOTS]
     while todo:
@@ -127,6 +128,8 @@ def _closure(root: Path) -> list[tuple[str, Path]]:
         if module in found or not module.startswith(_PACKAGE + "."):
             continue
         relative = module[len(_PACKAGE) + 1:]
+        if not checks and relative.split(".")[0] in _CHECKS:
+            continue
         base = root.joinpath(*relative.split("."))
         path = base / "__init__.py" if base.is_dir() else base.with_suffix(".py")
         if not path.is_file():
@@ -143,18 +146,18 @@ def _closure(root: Path) -> list[tuple[str, Path]]:
     return sorted((module[len(_PACKAGE) + 1:], path) for module, path in found.items())
 
 
-def _code() -> str:
+def _code(checks: bool = False) -> str:
     """파싱 경로 코드의 실행 구조(AST) 지문. 주석·docstring만 바뀌면 같고, 패키지 이름을 옮긴 wheel에서도 같다."""
     with _lock:
-        if "code" not in _cache:
+        if ("code", checks) not in _cache:
             rename = None if _PACKAGE == "app" else re.compile(rf"\b{re.escape(_PACKAGE)}\b")
             digest = hashlib.sha256()
-            for name, path in _closure(Path(__file__).resolve().parent):
+            for name, path in _closure(Path(__file__).resolve().parent, checks):
                 text = path.read_text(encoding="utf-8")
                 text = rename.sub("app", text) if rename else text
                 digest.update(name.encode() + b"\0" + qc.code_fingerprint(text.encode("utf-8")) + b"\0")
-            _cache["code"] = digest.hexdigest()[:16]
-        return _cache["code"]
+            _cache["code", checks] = digest.hexdigest()[:16]
+        return _cache["code", checks]
 
 
 def _libraries() -> dict:
@@ -222,7 +225,7 @@ def parse_recipe(settings: Settings, fmt: str, plan: RunPlan, parsers: ParserReg
     ocr = _ocr(settings) if fmt in OCR_FORMATS else None
     inputs = {"contract": CONTRACT, "format": fmt, "parser": registry.parser_name(fmt), "options": plan.options, "settings": _settings(settings),
               "ocr": ocr, "models": _models(settings) if fmt == "PDF" or (ocr and ocr["mode"] == "region") else None,
-              "libraries": _libraries(), "code": _code(),
+              "libraries": _libraries(), "code": _code(fmt == "PDF" and ocr is not None and plan.policies.get("pdf_model_tables") == "ask"),
               "generation": os.environ.get("DOCOPS_RECIPE_GENERATION", "") if generation is None else generation}
     key = hashlib.sha256(json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
     return {"key": key, "inputs": inputs}

@@ -24,7 +24,7 @@ export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?
   xlsx_hidden?: 'exclude' | 'include'; xlsx_screened?: 'include' | 'exclude'; xlsx_hidden_sheets?: 'exclude' | 'include';
   pptx_hidden_slides?: 'exclude' | 'include'; pptx_covered?: 'exclude' | 'include'; pptx_notes?: 'include' | 'exclude'; pptx_comments?: 'include' | 'exclude';
   xlsx_comments?: 'include' | 'exclude';
-  pdf_covered?: 'exclude' | 'include'; pdf_cropped?: 'exclude' | 'include'; pdf_unseen?: 'exclude' | 'include'; pdf_tables?: 'cells' | 'lines'; pdf_aligned_tables?: 'cells' | 'lines';
+  pdf_covered?: 'exclude' | 'include'; pdf_cropped?: 'exclude' | 'include'; pdf_unseen?: 'exclude' | 'include'; pdf_tables?: 'cells' | 'lines'; pdf_aligned_tables?: 'cells' | 'lines'; pdf_model_tables?: 'leave' | 'ask';
   docx_hidden_text?: 'exclude' | 'include'; docx_changes?: 'final' | 'original'; docx_comments?: 'include' | 'exclude';
   html_details?: 'keep' | 'drop'; mail_body?: 'auto' | 'html' | 'plain'; image_description?: 'diagram' | 'off' | 'on'; office_unseen?: 'exclude' | 'include'; symbol_forms?: 'unify' | 'keep' };
 export type PolicyKey = Exclude<keyof ProcessOptions, 'csv_delimiter' | 'encoding'>;

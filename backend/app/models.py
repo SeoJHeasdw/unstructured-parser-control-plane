@@ -148,6 +148,7 @@ class ProcessOptions(BaseModel):
     pdf_unseen: Literal["exclude", "include"] | None = None
     pdf_tables: Literal["cells", "lines"] | None = None
     pdf_aligned_tables: Literal["cells", "lines"] | None = None
+    pdf_model_tables: Literal["leave", "ask"] | None = None
     docx_hidden_text: Literal["exclude", "include"] | None = None
     docx_changes: Literal["final", "original"] | None = None
     docx_comments: Literal["include", "exclude"] | None = None

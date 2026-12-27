@@ -13,7 +13,7 @@ from app.adapters.pdf_columns import numbered_columns
 from app.adapters.docling import PICTURE_LABEL, _pdf_pages, ocr_pages, ocr_pictures
 from app.adapters.ocr import (DESCRIPTION_UNAVAILABLE, MODEL_HELP, OCR_READ_WARNING, REPEAT_WARNING, TRUNCATED_WARNING, ModelOcr,
                               description_block, description_mode, wants_description)
-from app.adapters.pdf_tables import Unsure, ask, unsure
+from app.adapters.pdf_tables import Unsure, ask, look_again, unsure
 from app.adapters.text import escape_cell
 from app.config import Settings
 from app.format_readers.shape_links import LINKS_LABEL
@@ -147,6 +147,22 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                         page.close()
                     if used := [grid for grid in grids[number] if any(table.box == grid.box for table in shown.tables)]:
                         modeled[number], pages[number], tables[number] = used, written(shown), shown.tables
+        looked = {}  # 쪽 → 확인하지 못한 표를 모델에 다시 물은 결과
+        if ocr.configured and read_tables and aligned and chosen(options, "pdf_model_tables") == "ask":
+            sure = [number for number in sorted(tables) if number not in drawn and number not in hidden and not garbled(pages[number])]
+            again = look_again(ocr, path, sure, lambda page, textpage, grids: read_shown(page, textpage, observe(page, textpage), grids)[0], lambda table: _table(table.rows), modeled)
+            looked = again.checks
+            with pdfium.PdfDocument(path) as pdf:
+                for number, grids in sorted(again.grids.items()):
+                    page = pdf[number - 1]
+                    textpage = page.get_textpage()
+                    try:
+                        modeled[number] = [*modeled.get(number, []), *grids]
+                        shown, _ = read_shown(page, textpage, observe(page, textpage), modeled[number])
+                        pages[number], tables[number] = written(shown), shown.tables
+                    finally:
+                        textpage.close()
+                        page.close()
     except pdfium.PdfiumError as exc:
         raise ParserError("PDF의 글자 층을 읽을 수 없습니다.", code="format_unrecognized") from exc
     forms = form_lines(path)
@@ -221,7 +237,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                                    + ", ".join(f"'{name}'" if name else f"{at + 1}번째" for at, name in columns)
                                    + " 칸이 비어 있습니다. 앞 쪽에서 병합한 칸이 이어진 것일 수 있으니 원본에서 확인하세요."))
     if modeled:
-        warnings.append(notice("table-model", "글자가 놓인 자리로 칸을 정할 수 없어 OCR 모델이 줄과 칸을 나눈 표가 있는 PDF 쪽: " + ", ".join(map(str, sorted(modeled)))
+        warnings.append(notice("table-model", "글자가 놓인 자리로 칸을 정할 수 없거나 쪽 그림과 맞지 않아 OCR 모델이 줄과 칸을 나눈 표가 있는 PDF 쪽: " + ", ".join(map(str, sorted(modeled)))
                                + f" (표 {sum(map(len, modeled.values()))}개, {ocr.name}). 글자는 PDF에 저장된 것이고, 모델이 읽은 글과 칸마다 맞는 표만 따랐습니다."))
     if reordered:
         warnings.append(notice("other", "문단 번호와 글자 위치를 따라 왼쪽 단부터 읽은 PDF 쪽: " + ", ".join(map(str, reordered))))
@@ -268,6 +284,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                 "picture_ocr": {str(page): items for page, items in picture_ocr.items()}, "garbled_read": garbled_read,
                 **({"tables": {str(page): len(found) for page, found in tables.items()}} if read_tables else {}),
                 **({"model_tables": {str(page): [as_dict(grid) for grid in found] for page, found in modeled.items()}} if modeled else {}),
+                **({"model_checks": {str(page): found for page, found in sorted(looked.items())}} if looked else {}),
                 "image_description": description_mode(settings, options), **ocr.timing_evidence()}
     return ParsedDocument(markdown="\n".join(lines), parser=PARSER, parser_version=f"pypdfium2 {version}",
                           ocr_enabled=ocr.configured, locations=locations, warnings=warnings, evidence=evidence)

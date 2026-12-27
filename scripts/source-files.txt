@@ -100,6 +100,7 @@ backend/app/pdf_lanes.py
 backend/app/pdf_layers.py
 backend/app/pdf_links.py
 backend/app/pdf_model_grid.py
+backend/app/pdf_model_rows.py
 backend/app/pdf_page.py
 backend/app/pdf_paragraphs.py
 backend/app/pdf_rulings.py
@@ -202,6 +203,7 @@ backend/app/witness/pdf_flat.py
 backend/app/witness/pdf_order.py
 backend/app/witness/pdf_place.py
 backend/app/witness/pdf_sight.py
+backend/app/witness/pdf_tables.py
 backend/app/witness/rows.py
 backend/app/witness/scan_digits.py
 backend/app/witness/scan_volume.py
@@ -268,6 +270,7 @@ backend/tests/test_live_api.py
 backend/tests/test_mixed_workbook.py
 backend/tests/test_model_bundle.py
 backend/tests/test_model_probes.py
+backend/tests/test_model_second_look.py
 backend/tests/test_model_table_grid.py
 backend/tests/test_models_and_portability.py
 backend/tests/test_module_boundaries.py

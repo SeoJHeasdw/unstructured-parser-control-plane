@@ -19,7 +19,7 @@ from app.pdf_layers import PageLayers, hidden_chars, symbol_chars
 from app.pdf_rulings import THIN, TOUCH, Box, Grid, Region, Rulings, bands, collect, drawing, grids, plotted
 
 _CLOSING = ".,)」』]·:;"
-READING = 3               # 결과에 적는 글이 달라지는 변경마다 올린다
+READING = 4               # 결과에 적는 글이 달라지는 변경마다 올린다
 ENOUGH_CELLS = 12            # 글이 든 칸이 이만큼이면 상자 몇 개를 이은 그림이 아니다
 PAGE_FRAME = 0.35         # 쪽 높이의 이 비율을 넘는 전체 너비 칸은 표의 칸이 아니라 쪽 테두리 안 본문
 
@@ -40,7 +40,7 @@ class PageText:
     page_box: Box
     drawing: tuple[Rulings, list] | None = None  # 쪽에 그린 선과 보이는 글자의 줄(도식의 연결을 읽는 pdf_links가 쓴다)
     doubts: list[Doubt] = field(default_factory=list)  # 표로 보이지만 칸을 정하지 못했거나, 설정 때문에 칸으로 읽지 않은 자리
-    glyphs: list[Glyph] = field(default_factory=list)  # 의심 자리가 있는 쪽의 보이는 글자(모델이 나눈 경계와 맞춰 볼 때)
+    glyphs: list[Glyph] = field(default_factory=list)  # 보이는 글자(모델이 나눈 경계와 맞춰 볼 때)
     direction: int = 0          # 쪽의 글이 나아가는 방향(pdf_glyphs.TURNS)
 
     @property
@@ -377,6 +377,18 @@ def _struck(rulings: Rulings, glyphs: list[Glyph]) -> dict[int, tuple[str, str]]
     return marks
 
 
+def _underlines(line, down: list, glyphs: list[Glyph]) -> bool:
+    """글의 양 끝에 맞춰 기준선 바로 아래에 그은 선인지. 두 끝이 모두 세로선에 닿은 것은 글이 칸을 채운 표의 선이다."""
+    if all(any(abs(other.at - end) <= 1 and other.start - TOUCH <= line.at <= other.end + TOUCH for other in down) for end in (line.start, line.end)):
+        return False
+    above = [glyph for glyph in glyphs if glyph.upright and not glyph.text.isspace() and -0.05 * glyph.size <= line.at - glyph.base <= 0.35 * glyph.size
+             and line.start - 1 <= (glyph.left + glyph.right) / 2 <= line.end + 1]
+    if len(above) < 2:
+        return False
+    first, last = min(above, key=lambda glyph: glyph.left), max(above, key=lambda glyph: glyph.right)
+    return abs(first.left - line.start) <= 0.35 * first.size and abs(last.right - line.end) <= 0.35 * last.size
+
+
 def _by_sight(lines: list[list[tuple[int, str, Glyph | None]]], dropped: set[int], owner: dict[int, int], tables: list[Box]) -> list[int] | None:
     """저장 순서가 화면의 위아래와 어긋난 한 단짜리 쪽이면 화면 순서로 놓은 줄 번호. 나란히 놓인 글이 두 줄 이상이면(여러 단·글상자) 어느 쪽을 먼저 읽을지
     자리로 정할 수 없어 저장 순서를 둔다."""
@@ -443,7 +455,7 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
     strikes: 취소선을 그은 글을 '~~글~~'로 적는다(파서만. 원본 글자는 글자 그대로 읽는다).
     columns: 오른쪽 단이 먼저 저장된 쪽의 (오른쪽 단 첫 줄, 왼쪽 단 첫 줄). 왼쪽 단부터 적는다.
     grids: 모델이 줄과 칸을 나눈 표의 경계(pdf_model_grid). 그 자리의 글자는 이 경계로 먼저 나눈다.
-    reading: 읽는 방식의 판(READING). 2부터 칸 안에 든 표를 따로 적고 그 칸에는 이름만 남기며, 획으로 그린 가운뎃점을 읽는다. 3부터 칸 안에 든 한 줄짜리 표도 그렇게 적는다. 앞선 판으로 만든 결과는 그 판으로 대조한다."""
+    reading: 읽는 방식의 판(READING). 2부터 칸 안에 든 표를 따로 적고 그 칸에는 이름만 남기며, 획으로 그린 가운뎃점을 읽는다. 3부터 칸 안에 든 한 줄짜리 표도 그렇게 적는다. 4부터 칸 안 글의 밑줄을 표의 선으로 보지 않는다. 앞선 판으로 만든 결과는 그 판으로 대조한다."""
     chars = Chars(textpage)
     cut = hidden_chars(page, textpage, layers, keep_covered=keep_covered, keep_outside=keep_outside, keep_unseen=keep_unseen)
     dropped = {index for indexes in cut.values() for index in indexes} if cut else set()
@@ -515,7 +527,7 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
             text = " ".join("".join(everything.get(index, "") for index in indexes).split())
             if text:
                 removed[reason] = text
-    page_text = PageText(blocks, removed, (0.0, 0.0, width, height), drawn, doubts, shown if doubts else [], chars.direction)
+    page_text = PageText(blocks, removed, (0.0, 0.0, width, height), drawn, doubts, shown, chars.direction)
     if sketched := [doubt for doubt in doubts if doubt.kind == "drawing"]:      # 쪽마다 한 번만 알리고, 화살표를 모두 읽은 도식은 알리지 않는다
         boxes = [doubt.box for doubt in sketched]
         whole = Doubt("drawing", (min(box[0] for box in boxes), min(box[1] for box in boxes), max(box[2] for box in boxes), max(box[3] for box in boxes)), sketched[0].text)
@@ -627,7 +639,7 @@ def _closed(grid: Grid, cells: dict[int, list[Glyph]]) -> bool:
 
 
 def _tables(rulings: Rulings, glyphs: list[Glyph], writer: Writer, height: float, aligned: bool, given: list[Grid], reading: int = 1) -> tuple[list[tuple[Table, set[int]]], list[Doubt]]:
-    every = grids(rulings)
+    every = grids(replace(rulings, across=[line for line in rulings.across if not _underlines(line, rulings.down, glyphs)]) if reading > 3 else rulings)
     known = {tuple(round(value / 4) for value in box) for box, _ in rulings.outlines}
     rulings.outlines += [(grid.box, True) for grid in every if len(grid.regions) == 1 and tuple(round(value / 4) for value in grid.box) not in known]     # 네 변을 따로 그린 상자
     every = [grid for grid in every if len(grid.xs) > 2 and not plotted(grid, rulings.slants)]

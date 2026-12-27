@@ -224,7 +224,16 @@ def test_the_recipe_code_covers_the_parse_path_and_not_the_console_or_the_rules(
     assert {"parsing", "run_plan", "consumer", "parse_policy", "adapters.docling", "adapters.eml", "adapters.text", "fidelity.probe",
             "fidelity.reveal", "format_readers.ooxml", "xlsx_layout"} <= modules
     assert not modules & {"service", "repository", "chunking", "retrieval_jobs", "verify", "source_text", "qc", "lineage"}
-    assert not any(name.startswith(("routers", "agent")) for name in modules)
+    assert not any(name.startswith(("routers", "agent", "witness", "verify_rules")) for name in modules)
+
+
+def test_the_code_that_checks_tables_joins_the_recipe_only_when_it_can_change_the_result(tmp_path, monkeypatch):
+    monkeypatch.setenv("OCR_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("OCR_MODEL", "any")
+    settings = Settings(runtime_dir=tmp_path / "rt")
+    codes = [consumer.recipe(settings, name, {"pdf_model_tables": choice} if name.endswith("pdf") else None)["inputs"]["code"] for name, choice in (("a.pdf", "leave"), ("a.pdf", "ask"), ("a.docx", ""))]
+    assert codes[0] == codes[2] != codes[1]
+    assert "witness.pdf_tables" in {name for name, _ in consumer._closure(APP, True)}
 
 
 def test_the_consumer_does_not_need_the_console_store_or_web_layer():

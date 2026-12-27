@@ -664,10 +664,19 @@ def test_a_run_made_with_the_earlier_reading_is_compared_as_before(tmp_path):
     path.write_bytes(drawn_pdf(_requirement(400)))
     settings = Settings(runtime_dir=tmp_path / "rt")
     new = {**parse_pdf_text(path, settings).evidence, "policies": {"pdf_tables": "cells", "pdf_aligned_tables": "cells"}}
-    assert new["reading"] == 3
+    assert new["reading"] == 4
     texts = ["\n".join(line.text for line in read_source(path, "PDF", settings, source_dialect("PDF", evidence)).units[0].lines)
              for evidence in (new, {key: value for key, value in new.items() if key != "reading"})]
     assert ["안쪽 표" in text for text in texts] == [True, False]
+
+
+def _width(text: str) -> float:
+    """Helvetica 10pt로 쓴 글의 폭."""
+    import pypdfium2 as pdfium
+    with pdfium.PdfDocument(drawn_pdf(Page().text(50, 50, text))) as pdf:
+        textpage = pdf[0].get_textpage()
+        boxes = [textpage.get_charbox(at) for at in range(textpage.count_chars())]
+        return max(box[2] for box in boxes) - min(box[0] for box in boxes)
 
 
 def _columns(page, xs, top, bottom, columns, pitch=14, size=9):
@@ -679,6 +688,27 @@ def _columns(page, xs, top, bottom, columns, pitch=14, size=9):
         for at, text in lines:
             page.text(x + 5, top + 12 + pitch * at, text, size)
     return page
+
+
+@pytest.mark.parametrize("width", [106, 236], ids=["short", "nearly-full"])
+def test_underlined_subheadings_do_not_split_the_row(tmp_path, width):
+    """칸 왼쪽 선에 붙여 쓴 소제목의 밑줄은 세로선에 닿아도 표의 가로선이 아니다."""
+    title = "Validation of working range" if width == 106 else "Deliberate variation of the parameters and of the conditions"
+    page = Page().table([60, 160, 420], [80, 110, 240, 270], [(0, 0, "Item"), (0, 1, "Method"), (1, 0, "Range"), (1, 1, ""), (2, 0, "Accuracy"), (2, 1, "Spiking study")])
+    size = 10 * width / _width(title)
+    page.text(161.5, 126, title, size).line(161.5, 127.5, 161.5 + width, 127.5).text(162, 142, "Linearity: at least five points", 9)
+    page.text(161.5, 176, title, size).line(161.5, 177.5, 161.5 + width, 177.5).text(162, 192, "Limits through a selected method", 9)
+    markdown, spots = read(tmp_path, page)
+    assert rows(markdown) == [["Item", "Method"], ["Range", f"{title} Linearity: at least five points {title} Limits through a selected method"], ["Accuracy", "Spiking study"]] and spots == []
+
+
+def test_a_rule_right_under_a_value_still_parts_the_rows(tmp_path):
+    """글이 칸을 꽉 채워 가로선과 길이가 거의 같아도 두 세로선을 잇는 선은 표의 선이다."""
+    page = Page().table([60, 160, 160 + _width("Deliberate variation") + 2], [80, 100, 120, 140], [(k, c, "") for k in range(3) for c in range(2)])
+    for k, name in enumerate(("Range", "Limit", "Other")):
+        page.text(64, 98 + 20 * k, name, 10).text(161, 98 + 20 * k, "Deliberate variation", 10)
+    markdown, spots = read(tmp_path, page)
+    assert rows(markdown) == [[name, "Deliberate variation"] for name in ("Range", "Limit", "Other")] and spots == []
 
 
 def test_a_period_pushed_over_the_rule_stays_with_its_sentence(tmp_path):

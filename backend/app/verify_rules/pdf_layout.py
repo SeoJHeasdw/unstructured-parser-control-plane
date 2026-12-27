@@ -15,6 +15,20 @@ from app.verify_rules.normalize import clip, compact
 _AGAIN = " 다시 파싱하면 글자가 놓인 자리로 칸을 나눕니다."
 
 
+def check_model_tables(unit, view, lines: list[int], tables: list[dict]) -> list[dict]:
+    """파싱하면서 OCR 모델에 다시 물은 표 가운데 모델이 다르게 나눴고 어느 쪽이 맞는지 정하지 못한 것(실행의 evidence.model_checks)."""
+    out = []
+    for spot in tables:
+        key = compact("".join(spot["row"]))
+        line = next((n for n in lines if key and compact(view.plain[n]).replace("|", "") == key.replace("|", "")), None)
+        apart = f"결과의 '{clip(spot['cell'], 0, 40)}' 자리를 모델은 " + (f"'{clip(spot['seen'], 0, 40)}'(으)로 읽었습니다. " if spot["seen"] else "빈 칸으로 읽었습니다. ") if spot["cell"] else ""
+        entry = finding(unit, "medium", "table_layout", "쪽 그림으로 확인하지 못한 표를 OCR 모델에 다시 물었더니 행이나 열을 다르게 나눴습니다. " + apart + "결과는 바꾸지 않았으니 원본과 비교하세요.",
+                        ref=f"{unit.label} 표", line=line, source=clip(" | ".join(spot["row"])), source_hit=clip(spot["cell"], 0, 60), result=view.text_at(line) if line else "")
+        entry["bbox"] = spot["bbox"]
+        out.append(entry)
+    return out
+
+
 def check_layout(unit, view, lines: list[int]) -> list[dict]:
     """lines: 이 쪽의 결과 줄(위치가 없으면 결과 전체)."""
     out = []

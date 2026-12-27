@@ -14,7 +14,7 @@ from app.verify_rules.chart import check_chart
 from app.verify_rules.csv_grid import check_csv_grid
 from app.verify_rules.mail_alternative import check_alternative
 from app.verify_rules.normalize import clip, compact, result_plain, source_line
-from app.verify_rules.pdf_layout import check_layout
+from app.verify_rules.pdf_layout import check_layout, check_model_tables
 from app.verify_rules.result import Coverage, ResultIndex, ResultView
 from app.verify_rules.result_only import check_result_only
 from app.verify_rules.text import TextRule
@@ -261,6 +261,8 @@ class Verifier:
         self.spots.extend(checked.findings)
         if unit.layout and self.parser == "pdf-text":
             self.spots.extend(check_layout(unit, self.view, index.numbers))
+        if asked := (self.evidence.get("model_checks") or {}).get(str(unit.page), {}).get("tables"):
+            self.spots.extend(check_model_tables(unit, self.view, index.numbers, asked))
         if checked.hidden:
             self.hidden_missing.append(unit.label)
         if checked.unread is not None:

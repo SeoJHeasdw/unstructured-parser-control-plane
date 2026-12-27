@@ -84,6 +84,10 @@ POLICIES: tuple[Policy, ...] = (
            (Choice("cells", "칸으로 읽기 — 글자가 놓인 자리로 열과 행을 나눔(글자 층 파서 경로)"), Choice("lines", "나누지 않기 — 선이 있는 곳만 칸으로")),
            "cells", "선이 없거나 머리글 아래에만 선이 있는 표는 줄 글자로는 빈 칸의 자리가 사라지고, 세로선만 있는 표는 여러 행이 한 행으로 합쳐진다. "
            "자리로 정할 수 없는 표는 줄 글자로 두고 자동 대조가 사람에게 알린다. ‘PDF 표’를 줄 글자로 두면 이 설정은 쓰지 않는다.", legacy="lines"),
+    Policy("pdf_model_tables", "확인하지 못한 PDF 표", "PDF", frozenset({"PDF"}), "PDF",
+           (Choice("leave", "그대로 두기 — 규칙으로 나눈 칸을 쓰고 ‘확인 못 함’으로 셈"), Choice("ask", "OCR 모델에 줄과 칸을 묻기 — 글자는 PDF에 저장된 것을 씀(글자 층 파서 경로)")),
+           "leave", "쪽 그림으로 칸을 확인하지 못했거나 어긋난 표를 연결한 OCR 모델에 보인다. 모델대로 나눈 표가 화면과 더 잘 맞을 때만 바꾸고, 다르기만 하면 결과를 두고 의심점으로 알린다. "
+           "표마다 모델을 한 번 부르고, 모델이 표를 얼마나 잘 읽는지에 따라 헛경보가 늘 수 있어 `scripts/table-check.py`로 재 본 뒤에 켠다.", legacy="leave", source=False),
     Policy("docx_hidden_text", "Word 숨김 글자", "Word", WORD_FORMATS, "Word 문서(DOCX·DOCM·DOC·RTF)",
            (Choice("exclude", "빼기 — 화면·인쇄에 보이는 글만"), Choice("include", "넣기 — 숨김 서식 글자도")),
            "exclude", "숨김 서식 글자는 작성자 메모·이전 문구인 경우가 많고 인쇄본에 없다.", legacy="exclude"),

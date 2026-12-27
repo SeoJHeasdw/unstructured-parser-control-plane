@@ -145,7 +145,7 @@ def inspect(path, source, view, evidence: dict) -> Report:
                     close = Close(page, sheet)
                     digits.collect(sheet, close, unit)
                     letters.collect(sheet, close, unit)
-                    found = grids(bare) if (bare := _without_text(page)) is not None else []
+                    found = grids(bare, letters_on(bare, sheet)) if (bare := _without_text(page)) is not None else []
                     report.findings += check_tables(found, bare, sheet, unit, view, lines, grid, place, seen)
                 finally:
                     textpage.close()
@@ -245,6 +245,12 @@ class Close:
             self.image = drawn(self.page, SCALE)[0]
         left, top, right, bottom = (int(value * self.zoom) for value in box)
         return self.image.crop((max(0, left - 1), max(0, top - 1), right + 2, bottom + 2))
+
+
+def letters_on(bare, sheet: Sheet) -> list[tuple[float, ...]]:
+    """글자를 지운 그림의 화소로 옮긴 글자 상자."""
+    ratio = bare.width / sheet.image.width
+    return [tuple(value * ratio for value in mark.box) for mark in sheet.marks if mark.inked and not mark.text.isspace()]
 
 
 def _see(page, textpage, scale: float) -> Sheet:
@@ -562,11 +568,25 @@ def _levels(values: list[float], gap: float = 4.0) -> list[float]:
     return [sum(group) / len(group) for group in out]
 
 
-def grids(image) -> list[Grid]:
-    """그림에서 찾은 괘선 격자(배율 2로 줄인 그림의 화소)."""
+def _under_text(line: tuple[float, int, int], down: list, boxes: list) -> bool:
+    """글의 양 끝에 맞춰 바로 아래에 그은 밑줄인지. boxes: 같은 그림에서의 글자 상자. 두 끝이 모두 세로선에 닿으면 표의 선이다."""
+    y, start, end = line
+    if all(any(abs(x - edge) <= 3 and top - _RUN <= y <= bottom + _RUN for x, top, bottom in down) for edge in (start, end)):
+        return False
+    above = [box for box in boxes if start - _RUN <= (box[0] + box[2]) / 2 <= end + _RUN and box[1] < y and -0.2 * (box[3] - box[1]) <= y - box[3] + 0.2 * (box[3] - box[1]) <= 0.4 * (box[3] - box[1])]
+    if len(above) < 2:
+        return False
+    slack = _RUN + 0.3 * (above[0][3] - above[0][1])
+    return abs(min(box[0] for box in above) - start) <= slack and abs(max(box[2] for box in above) - end) <= slack
+
+
+def grids(image, boxes: list | None = None) -> list[Grid]:
+    """그림에서 찾은 괘선 격자(배율 2로 줄인 그림의 화소). boxes: 같은 그림에서의 글자 상자. 글자의 밑줄을 뺄 때 쓴다."""
     from PIL import Image
     across = _segments(_runs(image, 30))
     down = _segments(_runs(image.transpose(Image.Transpose.TRANSPOSE), 16))
+    if boxes and across and down:
+        across = [line for line in across if not _under_text(line, down, boxes)]
     slack = _RUN + 3
     # 표의 세로선은 두 끝이 가로선에 닿는다. 닿지 않는 것은 큰 글자의 획이다.
     down = [(x, top, bottom) for x, top, bottom in down
