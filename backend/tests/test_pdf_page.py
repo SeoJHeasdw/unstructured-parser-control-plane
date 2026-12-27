@@ -100,8 +100,9 @@ def test_rule_only_tables_and_two_column_prose(tmp_path):
         for x, text in zip((60, 200, 350), row):
             if text:
                 page.text(x, y, text)
-    for step in range(6):
-        page.text(60, 330 + 14 * step, f"left column prose number {step} keeps going on").text(290, 330 + 14 * step, f"right column prose number {step} keeps going on")
+    for x, side in ((60, "left"), (290, "right")):
+        for step in range(6):
+            page.text(x, 330 + 14 * step, f"{side} column prose number {step} keeps going on")
     parsed = read(tmp_path, page)
     assert rows(parsed.markdown) == [["Attribute", "Method", "Limit"], ["Assay", "SE-HPLC", "95.0 %"], ["Endotoxin", "LAL", "NMT 0.5 EU/mg (kinetic)"]]
 
@@ -148,3 +149,15 @@ def test_lines_option_and_earlier_runs_compare_against_line_text(tmp_path):
     parsed = read(tmp_path, page, options={"pdf_tables": "lines"})
     assert not rows(parsed.markdown) and "tables" not in parsed.evidence
     assert source_dialect("PDF", {"kind": "pdf", "policies": {"pdf_tables": "cells"}})["policies"]["pdf_tables"] == "lines"
+
+
+def test_two_small_lines_beside_a_big_title_are_not_mixed(tmp_path):
+    """큰 제목 옆에 적은 두 줄짜리 작은 글. PDFium은 셋을 한 줄로 넘긴다."""
+    from tests.pdf_fixtures import Page, drawn_pdf
+    from app.config import Settings
+    from app.consumer import convert
+    page = Page().text(60, 100, "PROPOSAL", 24).text(260, 90, "35p", 8).text(260, 99, "wide 95", 8).text(60, 150, "Body text of the proposal follows here.", 11)
+    path = tmp_path / "제목.pdf"
+    path.write_bytes(drawn_pdf(page))
+    text = convert(path, Settings(runtime_dir=tmp_path / "rt", ocr_enabled=False))["markdown"]
+    assert "35p" in text and "wide 95" in text and text.index("PROPOSAL") < text.index("35p") < text.index("wide 95")

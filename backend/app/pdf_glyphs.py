@@ -322,6 +322,37 @@ def same_line(a: Glyph, b: Glyph) -> bool:
     return _shared(a, b) >= 0.3
 
 
+def beside_big(line: list[Glyph]) -> list[list[Glyph]]:
+    """왼쪽부터 놓은 한 줄 → 이어 적을 조각들. 큰 글자 옆에 작은 글을 두 줄로 쌓아 놓은 자리는 윗줄과 아랫줄을 나눈다. 큰 글자에 붙은 위·아래첨자는 나누지 않는다."""
+    solid = [glyph for glyph in line if not glyph.text.isspace()]
+    most = max((glyph.size for glyph in solid), default=0.0)
+    small = [glyph for glyph in solid if glyph.upright and glyph.size < 0.6 * most]
+    if len(small) < 4:
+        return [line]
+    rows: list[list[Glyph]] = []                # 작은 글의 줄마다, 넓게 떨어진 자리에서 나눈 토막
+    for glyph in small:
+        row = next((row for row in rows if _shared(row[-1], glyph) >= 0.3 and glyph.left - row[-1].right < 2 * glyph.size), None)
+        if row is None:
+            rows.append([glyph])
+        else:
+            row.append(glyph)
+    rows = [row for row in rows if len(row) >= 2]
+    big = [glyph for glyph in solid if glyph.size >= 0.6 * most]
+    for above in rows:
+        for below in rows:
+            left, right = min(above[0].left, below[0].left), max(above[-1].right, below[-1].right)
+            over = min(above[-1].right, below[-1].right) - max(above[0].left, below[0].left)
+            if above[0].base >= below[0].base or _shared(above[0], below[0]) >= 0.3 or over < 0.5 * min(above[-1].right - above[0].left, below[-1].right - below[0].left):
+                continue
+            if any(glyph.right > left - 0.4 * most and glyph.left < right for glyph in big):      # 붙어 있으면 첨자이거나 글 속의 작은 글이다
+                continue
+            held = {glyph.index for glyph in (*above, *below)}
+            rest = [glyph for glyph in line if glyph.index not in held and not (glyph.text.isspace() and left <= glyph.left <= right)]
+            before, after = [glyph for glyph in rest if glyph.left < left], [glyph for glyph in rest if glyph.left >= left]
+            return [part for part in (before, above, below, *(beside_big(after) if after else [])) if any(not glyph.text.isspace() for glyph in part)]
+    return [line]
+
+
 def visual_lines(glyphs: list[Glyph]) -> list[list[Glyph]]:
     """글자를 화면의 줄로 묶어 위에서 아래로, 줄 안은 왼쪽부터 놓는다."""
     lines: list[list[Glyph]] = []
@@ -335,7 +366,7 @@ def visual_lines(glyphs: list[Glyph]) -> list[list[Glyph]]:
         else:
             best.append(glyph)
     lines.sort(key=lambda line: line[0].base)
-    return [stacked(sorted(line, key=lambda g: (g.left, g.index))) for line in lines]
+    return [stacked(part) for line in lines for part in beside_big(sorted(line, key=lambda g: (g.left, g.index)))]
 
 
 def _spacing(a: Glyph, b: Glyph, most: float = 0.32) -> bool:

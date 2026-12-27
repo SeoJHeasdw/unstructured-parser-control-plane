@@ -519,6 +519,7 @@ def test_a_drawn_fraction_becomes_a_quotient_on_one_line():
 
 def test_a_line_starting_with_a_comparison_is_not_a_quotation(tmp_path):
     """'>= 100 IU/mg'는 Markdown에서 인용으로 그려져 '= 100 IU/mg'로 뜻이 바뀐다."""
+    pytest.importorskip("docling")
     from docx import Document
     from pptx import Presentation
     lines = [">= 100 IU/mg (Ph.Eur)", "> 5 mg", "# of samples: 12", "a > b"]
@@ -584,6 +585,7 @@ def test_a_value_left_under_a_merged_cell_is_not_shown(tmp_path):
 
 
 def test_a_table_in_the_page_header_is_found_in_the_supplement(tmp_path):
+    pytest.importorskip("docling")
     from docx import Document
     document = Document()
     document.add_paragraph("이 절차서는 문서 관리 방법을 정한다. 모든 부서가 따른다.")
@@ -605,6 +607,7 @@ def test_a_two_digit_number_with_a_hyphen_is_a_list_number():
 
 def test_a_line_repeated_across_a_line_break_is_not_extra(tmp_path):
     """'level contributors'가 앞뒤 줄에 걸친 글에서도 이어져 보일 때, 그 글만 있는 줄과 먼저 짝짓는다."""
+    pytest.importorskip("docling")
     from pptx import Presentation
     deck = Presentation()
     slide = deck.slides.add_slide(deck.slide_layouts[6])
@@ -639,6 +642,14 @@ def _requirement(inner_right):
     return page
 
 
+def test_a_one_row_table_inside_a_cell_is_written_apart(tmp_path):
+    """다음 쪽으로 이어지는 안쪽 표의 머리글 한 줄만 칸 안에 남은 쪽."""
+    page = Page().table([60, 160, 420], [80, 110, 140, 200], [(0, 0, "Number"), (0, 1, "SFR-002"), (1, 0, "Name"), (1, 1, "Common"), (2, 0, "Detail"), (2, 1, "")])
+    page.box(172, 156, 408, 180).line(260, 156, 260, 180).text(180, 172, "Work", 9).text(270, 172, "Contents", 9)
+    markdown, spots = read(tmp_path, page)
+    assert rows(markdown) == [["Number", "SFR-002"], ["Name", "Common"], ["Detail", "[안쪽 표 1]"], ["Work", "Contents"]] and spots == []
+
+
 @pytest.mark.parametrize("inner_right", [400, 417])
 def test_a_table_inside_a_cell_is_written_after_the_table_it_belongs_to(tmp_path, inner_right):
     """안쪽 표의 머리글 배경이나 바깥 선에 바짝 붙은 테두리 때문에 바깥 표를 잃지 않는다."""
@@ -653,7 +664,7 @@ def test_a_run_made_with_the_earlier_reading_is_compared_as_before(tmp_path):
     path.write_bytes(drawn_pdf(_requirement(400)))
     settings = Settings(runtime_dir=tmp_path / "rt")
     new = {**parse_pdf_text(path, settings).evidence, "policies": {"pdf_tables": "cells", "pdf_aligned_tables": "cells"}}
-    assert new["reading"] == 2
+    assert new["reading"] == 3
     texts = ["\n".join(line.text for line in read_source(path, "PDF", settings, source_dialect("PDF", evidence)).units[0].lines)
              for evidence in (new, {key: value for key, value in new.items() if key != "reading"})]
     assert ["안쪽 표" in text for text in texts] == [True, False]
@@ -950,7 +961,7 @@ def test_a_matrix_is_left_to_a_person(tmp_path, draw):
         page.text(84, 132, "((", 38).text(150, 132, "))", 38)
     for y, row in ((112, ("a11", "a12")), (130, ("a21", "a22"))):
         page.text(112, y, row[0], 10).text(134, y, row[1], 10)
-    assert "formula_layout" in [spot["kind"] for spot in read(tmp_path, page)[1]]
+    assert "formula_layout" in [spot["kind"] for spot in read(tmp_path, page, also={"drawn_missing", "not_drawn"})[1]]        # 흩어진 조각은 화면의 글과도 다르다
 
 
 def test_underlines_and_table_rules_are_not_fractions(tmp_path):
