@@ -90,6 +90,7 @@ backend/app/office_colors.py
 backend/app/original_view.py
 backend/app/parse_policy.py
 backend/app/parse_worker.py
+backend/app/parser_flow.py
 backend/app/parsing.py
 backend/app/pdf_aligned.py
 backend/app/pdf_equation.py
@@ -282,6 +283,7 @@ backend/tests/test_ocr_general_model.py
 backend/tests/test_ocr_model.py
 backend/tests/test_ocr_parallel.py
 backend/tests/test_parse_policy.py
+backend/tests/test_parser_flow.py
 backend/tests/test_parser_resilience.py
 backend/tests/test_parser_structure.py
 backend/tests/test_pdf_aligned.py
@@ -368,7 +370,7 @@ frontend/src/MarkdownView.tsx
 frontend/src/ModelWorkspace.tsx
 frontend/src/OcrTimingDetails.tsx
 frontend/src/ParseSettings.tsx
-frontend/src/ParserWorkspace.tsx
+frontend/src/ParserFlow.tsx
 frontend/src/QcFunnel.tsx
 frontend/src/QcPatterns.tsx
 frontend/src/QcSampler.tsx
@@ -401,6 +403,7 @@ frontend/src/__tests__/markdown-view.test.tsx
 frontend/src/__tests__/model-workspace.test.tsx
 frontend/src/__tests__/office-source.test.tsx
 frontend/src/__tests__/parse-settings.test.tsx
+frontend/src/__tests__/parser-flow.test.tsx
 frontend/src/__tests__/qc-ledger.test.tsx
 frontend/src/__tests__/recommendation-board.test.tsx
 frontend/src/__tests__/registration-stream.test.tsx
@@ -440,6 +443,7 @@ frontend/src/api/vectordb.ts
 frontend/src/app.css
 frontend/src/assets/fonts/PretendardVariable-LICENSE.txt
 frontend/src/assets/fonts/PretendardVariable.woff2
+frontend/src/assets/parser-flow-page.png
 frontend/src/chunkWorkspace.css
 frontend/src/compare/LiveCompare.tsx
 frontend/src/compare/OfficeSource.tsx
@@ -494,7 +498,7 @@ frontend/src/markdownView.css
 frontend/src/modelWorkspace.css
 frontend/src/navigation.ts
 frontend/src/parseSettings.css
-frontend/src/parserWorkspace.css
+frontend/src/parserFlow.css
 frontend/src/retrieval.css
 frontend/src/retrieval/ChunkDesk.tsx
 frontend/src/retrieval/ChunkEditor.tsx

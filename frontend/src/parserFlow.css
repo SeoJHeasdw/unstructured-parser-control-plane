@@ -1,0 +1,165 @@
+.pf-root { display: grid; gap: var(--section-gap); grid-template-columns: minmax(0, 1fr); }
+.pf-root .panel { border-radius: var(--r-3); overflow: hidden; }
+:where(.pf-root) :where(h2, h3, p, ul, ol, dl, dd, figure) { margin: 0; padding: 0; }
+:where(.pf-root) :where(ul, ol) { list-style: none; }
+.pf-root h3 { font-size: var(--type-meta); font-weight: 600; color: var(--ink-3); }
+.pf-load { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 120px; }
+
+/* ---------- 문서 종류와 형식 ---------- */
+.pf-families { display: flex; gap: 24px; padding: 0 20px; border-bottom: 1px solid var(--rule); overflow-x: auto; scrollbar-width: none; }
+.pf-families a { position: relative; display: inline-flex; align-items: center; height: 46px; white-space: nowrap; text-decoration: none; font-size: var(--type-body); font-weight: 500; color: var(--ink-3); }
+.pf-families a:hover { color: var(--ink-1); }
+.pf-families a[aria-current] { color: var(--ink-1); font-weight: 600; }
+.pf-families a[aria-current]::after { content: ''; position: absolute; inset: auto 0 0; height: 2px; border-radius: 2px; background: var(--accent); }
+.pf-map > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; padding: 14px 20px 10px; }
+.pf-map > header p { font-size: var(--fs-lg); font-weight: 600; letter-spacing: -.015em; line-height: 1.5; color: var(--ink-1); word-break: keep-all; }
+.pf-map .ui-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.pf-local { padding: 10px 20px 14px; border-top: 1px solid var(--rule); font-size: var(--type-control); color: var(--ink-3); word-break: keep-all; }
+
+/* ---------- 흐름도: 가로는 단계, 세로는 맡는 쪽 ---------- */
+.pf-scroll { overflow-x: auto; }
+.pf-grid {
+  --row: 92px; --node: 62px; --space: 16px; --edge: calc((var(--row) - var(--node)) / 2);
+  display: grid; grid-template-columns: 88px repeat(var(--steps), minmax(82px, 1fr)); grid-template-rows: 34px repeat(3, var(--row)); column-gap: var(--space);
+  min-width: calc(108px + var(--steps) * (82px + var(--space))); padding-right: 20px;
+}
+.pf-phase { grid-row: 1; align-self: center; display: flex; align-items: baseline; gap: 8px; padding-bottom: 4px; border-bottom: 2px solid var(--rule-strong); font-size: var(--type-control); font-weight: 600; color: var(--ink-1); white-space: nowrap; }
+.pf-phase span { font-size: var(--type-meta); font-weight: 400; color: var(--ink-3); }
+.pf-phase.is-check { border-color: var(--evidence-line); }
+.pf-lane { grid-column: 1 / -1; margin-right: -20px; border-top: 1px solid var(--rule); background: var(--surface-2); }
+.pf-lane.is-model { background: var(--comparison-surface); }
+.pf-lane.is-person { background: var(--warn-soft); }
+.pf-lane-name { grid-column: 1; align-self: center; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 6px; padding-left: 20px; color: var(--ink-2); }
+.pf-lane-name strong { font-size: var(--type-body); font-weight: 600; }
+.pf-lane-name small { grid-column: 1 / -1; font-size: var(--type-meta); color: var(--ink-3); white-space: nowrap; }
+.pf-lane-name.is-model { color: var(--comparison-ink); }
+.pf-lane-name.is-person { color: var(--warn); }
+.pf-stages, .pf-stages li { display: contents; }
+.pf-node, .pf-branch { position: relative; align-self: center; width: 100%; height: var(--node); padding: 6px; border: 1px solid var(--rule-strong); border-radius: var(--r-2); background: var(--surface); color: var(--ink-1); text-align: center; word-break: keep-all; transition: border-color var(--dur-1), box-shadow var(--dur-1); }
+.pf-node { grid-row: 2; display: grid; place-content: center; gap: 2px; box-shadow: var(--shadow-1); }
+.pf-node b, .pf-branch b { font-size: var(--type-control); font-weight: 600; line-height: 1.35; letter-spacing: -.02em; }
+.pf-node > span { font-size: var(--type-meta); line-height: 1.2; color: var(--ink-4); font-variant-numeric: tabular-nums; }
+.pf-node small { font-size: var(--type-meta); line-height: 1.2; color: var(--ink-4); }
+.pf-node.is-check { border-color: var(--evidence-line); background: var(--evidence-surface); }
+.pf-node:hover, .pf-branch:hover { border-color: var(--accent); }
+.pf-node[aria-current] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); box-shadow: var(--ring); }
+.pf-node[aria-current] > span, .pf-node[aria-current] small { color: var(--on-accent); }
+.pf-node.is-off:not([aria-current]) { border-style: dashed; background: transparent; box-shadow: none; }
+.pf-node.is-off:not([aria-current]) b { color: var(--ink-3); font-weight: 500; }
+.pf-node.is-off > span { display: none; }
+.pf-node:not(.is-last)::before { content: ''; position: absolute; left: calc(100% + 1px); top: 50%; width: var(--space); height: 2px; margin-top: -1px; background: var(--ink-4); }
+.pf-node:not(.is-last)::after { content: ''; position: absolute; left: calc(100% + var(--space) - 7px); top: 50%; margin-top: -4px; border: 4px solid transparent; border-left: 7px solid var(--ink-4); border-right: 0; }
+.pf-branch { align-self: start; margin-top: var(--edge); display: grid; place-content: center; gap: 1px; }
+.pf-branch small { font-size: var(--type-meta); line-height: 1.25; letter-spacing: -.03em; color: var(--ink-3); }
+.pf-branch.is-model { grid-row: 3; height: auto; min-height: var(--node); border-color: var(--comparison-line); color: var(--comparison-ink); }
+.pf-branch.is-person { grid-row: 4; height: auto; min-height: var(--node); border-color: var(--warn-line); color: var(--warn); }
+.pf-branch.is-idle { border-style: dashed; }
+.pf-branch[aria-pressed=true] { border-color: var(--accent); box-shadow: var(--ring); }
+/* 큰 길에서 내려가는 선. 모델은 답을 받아 돌아오므로 양쪽에 화살촉을 둔다. */
+.pf-drop { position: relative; justify-self: center; align-self: start; width: 2px; background: var(--comparison-ink); }
+.pf-drop.is-model { grid-row: 3; height: calc(2 * var(--edge)); margin-top: calc(-1 * var(--edge)); }
+.pf-drop.is-person { grid-row: 4; height: calc(2 * var(--edge) + var(--row)); margin-top: calc(-1 * var(--edge) - var(--row)); background: var(--warn); }
+.pf-drop::after { content: ''; position: absolute; bottom: 0; left: -3px; border: 4px solid transparent; border-top: 7px solid var(--comparison-ink); border-bottom: 0; }
+.pf-drop.is-person::after { border-top-color: var(--warn); }
+.pf-drop.is-model::before { content: ''; position: absolute; top: 0; left: -3px; border: 4px solid transparent; border-bottom: 7px solid var(--comparison-ink); border-top: 0; }
+
+/* ---------- 고른 단계 ---------- */
+.pf-detail { display: grid; grid-template-columns: minmax(320px, 5fr) minmax(0, 8fr); }
+.pf-explain { display: flex; flex-direction: column; gap: 14px; padding: 20px; }
+.pf-explain.is-alone { grid-column: 1 / -1; max-width: 760px; }
+.pf-explain > header { display: flex; align-items: center; justify-content: space-between; }
+.pf-where { font-size: var(--type-control); font-weight: 600; color: var(--accent); }
+.pf-where span { margin-right: 8px; color: var(--ink-4); font-weight: 500; font-variant-numeric: tabular-nums; }
+.pf-steps { display: flex; gap: 2px; }
+.pf-explain h2 { font-size: var(--fs-2xl); font-weight: 700; line-height: 1.35; letter-spacing: -.03em; word-break: keep-all; text-wrap: balance; }
+.pf-does { font-size: var(--fs-lg); line-height: var(--leading-reading); color: var(--ink-2); word-break: keep-all; }
+.pf-callout { display: flex; gap: 10px; padding: 12px 14px; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--surface-2); font-size: var(--type-body); line-height: 1.6; color: var(--ink-2); word-break: keep-all; }
+.pf-callout > svg { flex: none; margin-top: 3px; }
+.pf-callout > span { min-width: 0; }
+.pf-callout:not(.is-off) b { display: block; color: var(--ink-1); font-weight: 600; }
+.pf-callout a { display: block; margin-top: 4px; color: var(--accent); font-weight: 600; }
+.pf-callout.is-model { border-color: var(--comparison-line); background: var(--comparison-surface); }
+.pf-callout.is-model > svg { color: var(--comparison-ink); }
+.pf-callout.is-person { border-color: var(--warn-line); background: var(--warn-soft); }
+.pf-callout.is-person > svg { color: var(--warn); }
+.pf-policies ul { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.pf-policies a { display: inline-flex; align-items: center; gap: 6px; min-height: var(--compact-height); padding: 4px 10px; border: 1px solid var(--rule); border-radius: var(--r-1); color: var(--ink-2); font-size: var(--type-control); text-decoration: none; }
+.pf-policies a:hover { border-color: var(--accent); }
+.pf-policies a b { font-weight: 600; color: var(--accent); }
+
+/* ---------- 처리 전후 ---------- */
+.pf-scene { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 16px; padding: 20px; border-left: 1px solid var(--rule); background: var(--surface-2); }
+.pf-scene.has-page { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
+.pf-scene h3 { margin-bottom: 8px; font-size: var(--type-control); }
+.pf-page { position: relative; border: 1px solid var(--rule-strong); border-radius: var(--r-1); overflow: hidden; background: var(--surface); box-shadow: var(--shadow-2); }
+.pf-page img { display: block; width: 100%; }
+.pf-page i { position: absolute; border: 2px solid var(--accent); border-radius: var(--r-1); box-shadow: 0 0 0 999px rgba(21, 30, 46, .16); transition: left var(--dur-3) var(--ease-out), top var(--dur-3) var(--ease-out), width var(--dur-3) var(--ease-out), height var(--dur-3) var(--ease-out); }
+.pf-paper { padding: 16px 18px; border: 1px solid var(--rule-strong); border-radius: var(--r-1); background: var(--surface); box-shadow: var(--shadow-2); }
+.pf-note { margin-bottom: 10px; font-size: var(--type-control); line-height: 1.6; color: var(--ink-3); word-break: keep-all; }
+.pf-outcomes { display: grid; align-content: start; gap: 14px; }
+.pf-scene:not(.has-page) .pf-outcomes { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.pf-outcome { padding: 14px 16px; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--surface); }
+.pf-outcome.is-naive { border-color: var(--bad-line); background: var(--bad-soft); }
+.pf-outcome.is-naive h3 { color: var(--bad); }
+.pf-outcome.is-result { border-color: var(--ok-line); background: var(--ok-soft); }
+.pf-outcome.is-result h3 { color: var(--ok); }
+.pf-lines { display: grid; gap: 4px; font-size: var(--fs-lg); line-height: 1.6; color: var(--ink-1); overflow-wrap: anywhere; word-break: keep-all; }
+.pf-lines blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--ok-line); }
+.pf-lines b { font-weight: 600; }
+.pf-lines del { color: var(--bad); }
+.pf-table { overflow-x: auto; }
+.pf-table table { border-collapse: collapse; font-size: var(--type-body); line-height: 1.5; }
+.pf-table td { min-width: 28px; padding: 5px 10px; border: 1px solid var(--rule-strong); background: var(--surface); white-space: nowrap; }
+
+/* ---------- 확인 범위 ---------- */
+.pf-assurance > header { padding: 18px 20px 14px; }
+.pf-assurance h2 { font-size: var(--type-title); font-weight: 700; letter-spacing: -.025em; }
+.pf-assurance > header p { margin-top: 4px; font-size: var(--type-body); color: var(--ink-3); word-break: keep-all; }
+.pf-matrix { overflow-x: auto; border-block: 1px solid var(--rule); }
+.pf-matrix table { width: 100%; min-width: 860px; border-collapse: collapse; }
+.pf-matrix th, .pf-matrix td { padding: 11px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
+.pf-matrix tbody tr:last-child > * { border-bottom: 0; }
+.pf-matrix th { font-size: var(--type-control); font-weight: 600; color: var(--ink-2); }
+.pf-matrix th[scope=row] { padding-left: 20px; font-size: var(--type-body); color: var(--ink-1); white-space: nowrap; }
+.pf-matrix thead th:first-child { padding-left: 20px; }
+.pf-matrix .is-current { background: var(--accent-soft); }
+.pf-matrix thead .is-current { color: var(--accent); }
+.pf-matrix td small { display: block; margin-top: 3px; font-size: var(--type-meta); line-height: 1.45; color: var(--ink-3); word-break: keep-all; }
+.pf-level { display: inline-flex; align-items: center; gap: 6px; font-size: var(--type-body); font-weight: 600; white-space: nowrap; }
+.pf-level.is-twice { color: var(--ok); }
+.pf-level.is-once { color: var(--ink-2); font-weight: 500; }
+.pf-level.is-person { color: var(--warn); }
+.pf-level.is-unread { color: var(--warn); font-weight: 500; }
+.pf-level.is-none { color: var(--ink-4); font-weight: 400; }
+.pf-legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 14px 20px 18px; }
+.pf-legend dt { font-size: var(--type-control); font-weight: 600; }
+.pf-legend dd { margin-top: 3px; font-size: var(--type-control); line-height: 1.6; color: var(--ink-3); word-break: keep-all; }
+
+/* ---------- 펼쳐야 보이는 개발자 정보 ---------- */
+.pf-dev { grid-column: 1 / -1; border-top: 1px solid var(--rule); }
+.pf-dev summary { padding: 11px 20px; font-size: var(--type-control); font-weight: 500; color: var(--ink-3); cursor: pointer; }
+.pf-dev summary:hover { color: var(--ink-1); }
+.pf-dev summary span { margin-left: 6px; color: var(--ink-4); font-weight: 400; }
+.pf-dev > div { display: flex; flex-wrap: wrap; gap: 20px 40px; padding: 4px 20px 20px; font-size: var(--type-control); line-height: 1.7; }
+.pf-dev section { flex: 1 1 340px; min-width: 0; }
+.pf-dev h3 { margin-bottom: 6px; }
+.pf-dev section > * + h3 { margin-top: 14px; }
+.pf-dev code { font-family: var(--font-mono); font-size: var(--fs-code); overflow-wrap: anywhere; }
+.pf-cases { columns: 2; column-gap: 24px; }
+.pf-cases a { color: var(--ink-2); }
+.pf-cases a:hover { color: var(--accent); }
+.pf-measures { border-collapse: collapse; margin-bottom: 8px; }
+.pf-measures th, .pf-measures td { padding: 5px 20px 5px 0; text-align: left; font-weight: 400; }
+.pf-measures td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+@media (max-width: 1180px) {
+  .pf-detail { grid-template-columns: minmax(0, 1fr); }
+  .pf-scene { border-left: 0; border-top: 1px solid var(--rule); }
+}
+@media (max-width: 720px) {
+  .pf-scene.has-page, .pf-legend { grid-template-columns: minmax(0, 1fr); }
+  .pf-explain h2 { font-size: var(--fs-xl); }
+  .pf-cases { columns: 1; }
+  .pf-matrix th[scope=row] { white-space: normal; min-width: 140px; }
+}
+@media (prefers-reduced-motion: reduce) { .pf-page i { transition: none; } }

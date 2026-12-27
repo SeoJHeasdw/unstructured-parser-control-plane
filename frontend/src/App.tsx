@@ -14,7 +14,7 @@ import type { Page, WorkspaceRoute } from './navigation';
 
 /** 상단 경로의 묶음 이름을 누르면 갈 화면(묶음을 대표하는 화면이 있는 것만) */
 const GROUP_HOME: Readonly<Record<string, Page>> = { '문서': 'live', '검색': 'search', '데이터 표준': 'dictionary', '설정': 'models' };
-const ParserWorkspace = lazy(() => import('./ParserWorkspace'));
+const ParserFlow = lazy(() => import('./ParserFlow'));
 const ChunkWorkspace = lazy(() => import('./ChunkWorkspace'));
 const ChunkBench = lazy(() => import('./ChunkBench'));
 const SearchWorkspace = lazy(() => import('./SearchWorkspace'));
@@ -48,7 +48,7 @@ function SidebarGlyph() {
 const pageDescriptions: Partial<Record<Page, string>> = {
   models: '모델별 게이트웨이를 설정하고 응답을 확인하세요.',
   parsing: '선택한 값은 자동으로 저장되며, 새로 파싱하는 문서부터 적용됩니다.',
-  parsers: '파일 형식별 처리 경로와 로컬 문서의 파싱 상태를 확인하세요.',
+  parsers: '원본이 결과가 되고 확인되기까지의 길입니다. 단계를 누르면 합성 문서로 처리 전후를 볼 수 있습니다.',
   agent: '에이전트가 검수를 요청한 곳을 원문과 대조하고, 문서별 작업과 호출 기록을 확인하세요.',
   sources: '원천 시스템마다 내려받은 덤프 폴더를 지난 장부와 비교합니다. 비교만으로는 아무것도 바뀌지 않고, 반영할 때 필요한 파일만 문서함에 복사합니다. OpenCode에서 폴더를 parse 하면 비교와 반영을 함께 합니다.',
   dictionary: destinations.dictionary.description,
@@ -240,7 +240,7 @@ export default function App() {
         {keep('live', <LiveWorkspace active={active === 'live'} route={route} onRoute={changeLive} onNavigate={openRoute} onUploadStateChange={setUploading}/>)}
         {keep('sources', <SourceLedger active={active === 'sources'} onNavigate={openRoute}/>)}
         {keep('agent', <AgentActivity active={active === 'agent'} onNavigate={openRoute}/>)}
-        {active === 'parsers' && <ParserWorkspace format={route.format} onNavigate={go}/>}
+        {active === 'parsers' && <ParserFlow format={route.format} onNavigate={go}/>}
         {keep('chunks', <ChunkWorkspace active={active === 'chunks'} requested={active === 'chunks' ? route.doc : undefined}
           onCompare={(doc,preset)=>{setCandidate(preset);openRoute({page:'chunking',doc});}} onDocument={setWorkDoc} onNavigate={openRoute} transfer={transfer} onConsumed={() => setTransfer(null)}/>)}
         {keep('chunking', <ChunkBench candidate={candidate} onRegistered={()=>setCandidate(undefined)} onUse={next => { setTransfer(next); openRoute({page:'chunks',doc:next.doc}); }} active={active === 'chunking'} requestedSource={chunkSource} onSourceChange={key => go(key.startsWith('doc:') ? {page:'chunking',doc:key.slice(4)} : {page:'chunking',sample:key.slice(7)})}/>)}

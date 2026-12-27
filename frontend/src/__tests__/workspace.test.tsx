@@ -110,23 +110,6 @@ describe('콘솔 셸',()=>{
     expect(within(screen.getByRole('dialog', {name:'화면 찾기'})).getByRole('option').textContent).toContain('청킹 비교');
   });
 
-  it('파서 플로우에서 형식을 고르고 뒤로 가면 고른 형식을 되살린다', async () => {
-    vi.mocked(fetch).mockImplementation(async url => new Response(JSON.stringify(String(url).endsWith('/parsers')
-      ? {routes:{PDF:'docling', XLSX:'docling'}, docling_installed:true, ocr_enabled:false} : {documents:[]})));
-    const user = userEvent.setup();
-    render(<App/>);
-    await user.click(within(screen.getByRole('navigation',{name:'업무 메뉴'})).getByRole('link',{name:'파서 플로우'}));
-    await user.click(await screen.findByRole('link',{name:'XLSX'}));
-    expect(screen.getByText('워크시트 추출')).toBeTruthy();
-    expect(screen.getByText('OCR 모델 미설정')).toBeTruthy();
-    await user.click(screen.getByRole('link',{name:'PDF'}));
-    expect(screen.getByText('페이지 분석')).toBeTruthy();
-    expect(screen.queryByRole('link',{name:/모의/})).toBeNull();
-    history.back();
-    expect(await screen.findByText('워크시트 추출')).toBeTruthy();
-    expect(screen.getByRole('link',{name:'XLSX'}).getAttribute('aria-current')).toBe('true');
-  });
-
   it('검색은 사이드바 한 항목에서 검색 시험·임베딩 평가·벡터 DB·검색 설계 참고를 탭으로 오간다', async () => {
     const user = userEvent.setup();
     render(<App/>);
@@ -156,32 +139,6 @@ describe('콘솔 셸',()=>{
     expect(screen.getByRole('button',{name:'키워드 검색 · 구현됨'})).toBeTruthy();
     expect(screen.getByRole('button',{name:'의미 검색 · 구현됨'})).toBeTruthy();
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
-  });
-
-  it('형식별 문서에서 파싱을 명시적으로 접수하고 실패 후 재시도한 결과로 청킹 링크를 연다', async () => {
-    const user = userEvent.setup();
-    const doc = {id:'csv-1',name:'점검.csv',format:'CSV',size_bytes:16,status:'uploaded',created_at:'2026-11-20',updated_at:'2026-11-20'};
-    let attempts = 0;
-    vi.mocked(fetch).mockImplementation(async (url, init) => {
-      if (String(url).endsWith('/parsers')) return new Response(JSON.stringify({routes:{CSV:'python-csv'}}));
-      if (String(url).endsWith('/process') && init?.method === 'POST') {
-        attempts++;
-        if (attempts === 1) return new Response(JSON.stringify({detail:'대기열이 가득 찼습니다.'}), {status:503});
-        doc.status = 'completed';
-        return new Response(JSON.stringify({...doc,status:'processing'}), {status:202});
-      }
-      return new Response(JSON.stringify({documents:[doc]}));
-    });
-    history.replaceState(null, '', '?view=parsers&format=CSV');
-    render(<App/>);
-    const run = await screen.findByRole('button',{name:'점검.csv 파싱 실행'});
-    expect(attempts).toBe(0);
-    await user.click(run);
-    expect((await screen.findByRole('alert')).textContent).toContain('대기열이 가득');
-    await user.click(await screen.findByRole('button',{name:'점검.csv 파싱 실행'}));
-    const link = await screen.findByRole('link',{name:'점검.csv 청킹 비교'});
-    expect(link.getAttribute('href')).toBe('/?view=chunking&doc=csv-1');
-    expect(attempts).toBe(2);
   });
 
   it.each(['overview', 'documents', 'compare', 'pipeline', 'analysis', 'relations'])('지운 화면의 예전 주소(view=%s)는 문서함을 연다', async view => {

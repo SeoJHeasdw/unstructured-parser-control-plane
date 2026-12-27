@@ -161,20 +161,6 @@ async function readResponse<T>(response:Response):Promise<T> {
  return await response.json() as T;
 }
 
-export type ParserCatalog = {
- routes: Record<string, string>; docling_installed: boolean; pdf_model_directory: boolean;
- pdf_models_ready?: boolean; pdf_missing_files?: string[];
- ocr_enabled: boolean; ocr_models_found: boolean;
- ocr_model?: { model_kind?: 'document' | 'general'; label: string; model_id: string; mode: 'region' | 'page'; configured: boolean } | null;
-};
-export async function getParserCatalog(signal: AbortSignal): Promise<ParserCatalog> {
- const catalog = await readResponse<ParserCatalog>(await fetch('/api/live/parsers', { signal }));
- if (!catalog?.routes || typeof catalog.routes !== 'object' || Array.isArray(catalog.routes)) {
-  throw new Error('파서 목록의 응답 형식을 확인할 수 없습니다.');
- }
- return catalog;
-}
-
 export async function listLiveDocuments(signal?: AbortSignal):Promise<LiveDoc[]> {
  const body = await readResponse<{documents:LiveDoc[]}>(await (signal ? fetch(DOCUMENTS_URL, {signal}) : fetch(DOCUMENTS_URL)));
  if(!Array.isArray(body.documents))throw new Error('문서 목록의 응답 형식을 확인할 수 없습니다.');
@@ -352,6 +338,22 @@ export type EdgeCaseCatalog = { cases: EdgeCase[]; groups: string[]; kinds: Reco
 
 export async function getEdgeCases(signal?: AbortSignal): Promise<EdgeCaseCatalog> {
   return readResponse<EdgeCaseCatalog>(await fetch('/api/live/edge-cases', { signal }));
+}
+
+export type FlowStage = { id: string; title: string; headline: string; does: string; limit: string; phase: 'read' | 'check'; formats: string[]; absent: string;
+  branch: { to: 'model' | 'person'; title: string; when: string; then: string } | null;
+  scene: { source: string[]; result: string[]; naive: string[]; note: string; box: [number, number, number, number] | null; sample: string | null; test: string | null } | null;
+  policies: { key: PolicyKey; label: string; value: string }[]; cases: { id: string; title: string; kind: EdgeCaseKind }[]; code: string[] };
+export type CheckLevel = 'twice' | 'once' | 'person' | 'unread' | 'none';
+export type FlowFamily = { id: string; label: string; formats: string[]; summary: string; stages: FlowStage[]; checks: { level: CheckLevel; note: string }[] };
+/** 형식마다 원본이 결과가 되고 확인되기까지의 단계(서버 app/parser_flow.py)와 이 PC의 모델 연결 상태. */
+export type ParserFlowListing = { flows: FlowFamily[]; questions: string[]; levels: Record<CheckLevel, string>; measures: { label: string; found: number; total: number }[];
+  model: { configured: boolean; kind?: 'document' | 'general' | null }; pdf_layout_model: boolean };
+
+export async function getParserFlow(signal?: AbortSignal): Promise<ParserFlowListing> {
+  const listing = await readResponse<ParserFlowListing>(await fetch('/api/live/parser-flow', { signal }));
+  if (!Array.isArray(listing?.flows) || !listing.flows.length) throw new Error('파서 플로우의 응답 형식을 확인할 수 없습니다.');
+  return listing;
 }
 
 /** 값이 null이면 저장값을 지워 .env·추천 기본값으로 돌린다. */

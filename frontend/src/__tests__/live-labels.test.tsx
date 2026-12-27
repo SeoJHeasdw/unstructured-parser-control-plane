@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import LiveWorkspace from '../LiveWorkspace';
-import ParserWorkspace from '../ParserWorkspace';
 import { StructurePanel } from '../StructurePanel';
 import { parseDocNumber } from '../LiveDocumentView';
 
@@ -129,59 +128,8 @@ describe('글자 없음', () => {
   });
 });
 
-describe('파서 플로우의 OCR 모델', () => {
-  const catalog = { routes: { PNG: 'ocr-model', PDF: 'docling' }, docling_installed: true, pdf_model_directory: true, ocr_enabled: true };
-  it('연결된 OCR 모델의 ID를 함께 보이고, 글자 없는 이미지는 실패 목록에서 뺀다', async () => {
-    serve([photo, { ...photo, id: 'g7', name: '손상.png', error_code: 'parse_failed', seq: 9 }], path => path === '/api/live/parsers'
-      ? json({ ...catalog, ocr_models_found: true, ocr_model: { label: 'OCR 모델', model_id: 'PaddleOCR-VL-1.5', mode: 'region', configured: true } }) : undefined);
-    render(<ParserWorkspace format="PNG" onNavigate={vi.fn()} />);
-    expect(await screen.findByText('문서 OCR 모델 설정됨')).toBeTruthy();
-    expect(screen.getByText('PaddleOCR-VL-1.5')).toBeTruthy();
-    const docs = await screen.findByRole('region', { name: /PNG 문서/ });
-    await waitFor(() => expect(within(docs).getByText('현장사진.png')).toBeTruthy());
-    expect(within(docs).getByText('D120')).toBeTruthy();
-    expect(within(docs).getByText('글자 없음')).toBeTruthy();
-    expect(within(docs).getByRole('button', { name: /실패 · 미지원 1/ })).toBeTruthy();
-  });
-
-  it('PDF 모델이 일부만 있으면 누락 파일과 설치 방법을 보여 준다', async () => {
-    const missing = 'tableformer/accurate/tm_config.json';
-    serve([], path => path === '/api/live/parsers' ? json({ ...catalog, ocr_models_found: false,
-      pdf_models_ready: false, pdf_missing_files: [missing] }) : undefined);
-    render(<ParserWorkspace format="PDF" onNavigate={vi.fn()} />);
-    const summary = await screen.findByText('PDF 모델 없음 · 누락 1개 · 글자 층만 읽는 중');
-    await userEvent.setup().click(summary);
-    expect(screen.getByText(missing)).toBeTruthy();
-    expect(screen.getByText('python scripts/prepare-offline.py --models-only')).toBeTruthy();
-    expect(screen.getByText('setup.cmd --models <ZIP 경로>')).toBeTruthy();
-    expect(screen.queryByText('PDF 모델 파일 확인')).toBeNull();
-  });
-
-  it('범용 비전 모델을 시험용으로 구분한다', async () => {
-    serve([], path => path === '/api/live/parsers' ? json({ ...catalog, ocr_models_found: true,
-      ocr_model: { model_kind: 'general', label: 'OCR 모델', model_id: 'vision', mode: 'page', configured: true } }) : undefined);
-    render(<ParserWorkspace format="PNG" onNavigate={vi.fn()} />);
-    expect(await screen.findByText('범용 비전 모델 설정됨 · 시험용')).toBeTruthy();
-    expect(screen.queryByText('문서 OCR 모델 설정됨')).toBeNull();
-  });
-
-  it('OCR 모델이 없으면 미설정만 보인다', async () => {
-    serve([], path => path === '/api/live/parsers' ? json({ ...catalog, ocr_models_found: false, ocr_model: { label: 'OCR 모델', model_id: '', mode: 'region', configured: false } }) : undefined);
-    render(<ParserWorkspace format="PNG" onNavigate={vi.fn()} />);
-    expect(await screen.findByText('OCR 모델 미설정')).toBeTruthy();
-    expect(document.querySelector('.pr-ocr-model')).toBeNull();
-  });
-});
-
 describe('XLSM(매크로 사용 통합문서)', () => {
   const book: Doc = { ...base, id: 'x9', name: '점검기록.xlsm', format: 'XLSM', status: 'completed', seq: 31 };
-  it('파서 플로우에서 Docling 워크시트 경로와 매크로 미실행을 보여 준다', async () => {
-    serve([book], path => path === '/api/live/parsers' ? json({ routes: { XLSM: 'docling' }, docling_installed: true, pdf_model_directory: true, ocr_enabled: true, ocr_models_found: false }) : undefined);
-    render(<ParserWorkspace format="XLSM" onNavigate={vi.fn()} />);
-    expect(await screen.findByText('워크시트 추출 · 매크로 미실행')).toBeTruthy();
-    expect(screen.getByText('Docling 설치됨')).toBeTruthy();
-  });
-
   it('구조 분석에서 매크로 모듈 수와 자동 실행을 표시하고 매크로 속 경로를 링크 후보로 보인다', async () => {
     const root = { name: book.name, ext: 'XLSM', size: 2048, kind: 'file', location: '', detected: 'xlsx', flags: ['macro', 'macro-autorun'],
       stats: { sheets: 1, macro: { modules: 2, code_modules: 1, code_lines: 5, auto_run: ['Auto_Open'], stripped_modules: 0, items: [] } },

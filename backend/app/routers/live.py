@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
-from app import edge_cases
+from app import edge_cases, parser_flow
 from app.adapters.ocr import layout_ready
 from app.chunking import ChunkingError
 from app.docling_models import missing_files
@@ -43,6 +43,16 @@ def edge_case_catalog(request: Request):
         if case["policy"]:
             case["policy"]["value"] = current.get(case["policy"]["key"])
     return listing
+
+
+@summary_router.get("/parser-flow")
+def parser_flow_listing(request: Request):
+    """형식마다 원본이 결과가 되고 확인되기까지의 단계(app/parser_flow.py)와 이 PC의 지금 상태. 모델은 설정만 보고 호출하지 않는다."""
+    state = request.app.state
+    ocr = load_ocr(state.connection_store.environ())
+    listing = parser_flow.listing({item["key"]: item["value"] for item in state.documents.policies.listing()})
+    return {**listing, "model": {"configured": ocr.configured, "kind": ocr.public().get("model_kind")},
+            "pdf_layout_model": state.documents.parsers.parser_name("PDF") == "docling"}
 
 
 @summary_router.put("/parse-settings")
