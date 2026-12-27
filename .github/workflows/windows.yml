@@ -57,7 +57,10 @@ jobs:
           if not exist "%DOCOPS_RUNTIME_DIR%\settings\connections.json" exit /b 1
       - name: Test frontend
         working-directory: frontend
-        run: npm test
+        run: |
+          npm run typecheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
       - name: Test backend on Windows
         working-directory: backend
         run: |

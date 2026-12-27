@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownWideNarrow, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, Columns2, FileText, ListFilter, LoaderCircle, TextAlignStart, Search, SearchX, X } from 'lucide-react';
+import { ArrowDownWideNarrow, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, Columns2, FileText, ListFilter, TextAlignStart, Search, SearchX, X } from 'lucide-react';
 import { getEdgeCases, type EdgeCase, type EdgeCaseCatalog } from './api/live';
 import { LoadBar, Modal, PageHeader } from './ui';
 import { exampleOf, examples, exampleText } from './edgeCases/examples';

@@ -107,7 +107,9 @@ backend/app/pdf_sketch.py
 backend/app/pptx_layers.py
 backend/app/qc.py
 backend/app/qc_sample.py
+backend/app/quantity.py
 backend/app/repository.py
+backend/app/reread.py
 backend/app/retrieval_jobs.py
 backend/app/routers/__init__.py
 backend/app/routers/agent.py
@@ -192,6 +194,10 @@ backend/app/verify_rules/result.py
 backend/app/verify_rules/result_only.py
 backend/app/verify_rules/severity.py
 backend/app/verify_rules/text.py
+backend/app/witness/__init__.py
+backend/app/witness/digits.py
+backend/app/witness/pdf_sight.py
+backend/app/witness/xlsx_cells.py
 backend/app/xlsx_chart_view.py
 backend/app/xlsx_charts.py
 backend/app/xlsx_conditional.py
@@ -232,6 +238,7 @@ backend/tests/test_connections_per_app.py
 backend/tests/test_console.py
 backend/tests/test_consumer_contract.py
 backend/tests/test_context_chunks.py
+backend/tests/test_counterexamples.py
 backend/tests/test_diagrams.py
 backend/tests/test_docling_excel_isolation.py
 backend/tests/test_document_page.py
@@ -268,6 +275,7 @@ backend/tests/test_parser_resilience.py
 backend/tests/test_parser_structure.py
 backend/tests/test_pdf_aligned.py
 backend/tests/test_pdf_hidden_layer.py
+backend/tests/test_pdf_layering.py
 backend/tests/test_pdf_page.py
 backend/tests/test_public_document_shapes.py
 backend/tests/test_public_repo.py
@@ -275,6 +283,7 @@ backend/tests/test_qc_gold.py
 backend/tests/test_qc_ledger.py
 backend/tests/test_qc_overview_scope.py
 backend/tests/test_qc_upgrade.py
+backend/tests/test_quantity.py
 backend/tests/test_recommendation_context.py
 backend/tests/test_recommendation_messages.py
 backend/tests/test_recommendation_review.py
@@ -285,6 +294,7 @@ backend/tests/test_registration_metrics.py
 backend/tests/test_registration_reasoning.py
 backend/tests/test_registration_resilience.py
 backend/tests/test_registration_stream.py
+backend/tests/test_reread.py
 backend/tests/test_rtf.py
 backend/tests/test_scale_regressions.py
 backend/tests/test_search.py
@@ -323,6 +333,7 @@ backend/tests/test_verify_two_way.py
 backend/tests/test_visible_content.py
 backend/tests/test_warning_codes.py
 backend/tests/test_web_and_mail_formats.py
+backend/tests/test_witness.py
 backend/tests/test_word_flow.py
 backend/tests/test_word_numbering.py
 backend/tests/test_workbook_remarks.py
@@ -402,6 +413,7 @@ frontend/src/__tests__/testEnv.ts
 frontend/src/__tests__/text-find.test.tsx
 frontend/src/__tests__/ui-kit.test.tsx
 frontend/src/__tests__/vectordb.test.tsx
+frontend/src/__tests__/verification-evidence.test.tsx
 frontend/src/__tests__/worksheet-source.test.tsx
 frontend/src/__tests__/workspace.test.tsx
 frontend/src/agent.css
@@ -425,6 +437,7 @@ frontend/src/compare/ReviewChecks.tsx
 frontend/src/compare/ReviewDesk.tsx
 frontend/src/compare/RunSummary.tsx
 frontend/src/compare/SourceViewer.tsx
+frontend/src/compare/SpotReread.tsx
 frontend/src/compare/TextFind.tsx
 frontend/src/compare/cellText.tsx
 frontend/src/compare/chartView.tsx
@@ -523,6 +536,7 @@ frontend/src/standards/RegistrationAgent.tsx
 frontend/src/standards/RegistrationCells.tsx
 frontend/src/standards/RelationDetails.tsx
 frontend/src/standards/RelationExplorer.tsx
+frontend/src/standards/RequestConflicts.tsx
 frontend/src/standards/ReviewDialog.tsx
 frontend/src/standards/SimilarWords.tsx
 frontend/src/standards/SourceAI.tsx
