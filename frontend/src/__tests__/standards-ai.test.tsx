@@ -84,6 +84,7 @@ it('미등록 개념은 정의를 옮기고 충돌하는 영문 약어도 보여
     if (url.endsWith('/9/analysis?offset=0')) return json({offset:0,end:1,total:1,topic:'온라인 판매',summary:'회원 구분',
       citation:right,concepts:[{kind:'words',name:'식별',known:false,definition:'서로 구별하기',citation:right}]});
     if (url.endsWith('/ai/word')) return json({options:[{english:'Identification',abbr:'ID',reason:'식별자',used:['아이디']}]});
+    if (url.endsWith('/words/check')) return json({conflict:''});
     if (init?.method === 'POST') writes.push(url);
     return json({});
   }));
