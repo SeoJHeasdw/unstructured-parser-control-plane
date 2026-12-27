@@ -17,6 +17,8 @@ from app.textnorm import to_script
 SMALLER = 0.82            # 옆 글자보다 이 비율 이하로 작아야 첨자
 RAISED = (0.15, 0.78)     # 옆 글자 크기에 견준 올림 폭(더 높으면 윗주·윗줄)
 LOWERED = (0.04, 0.45)
+WORD_GAP = 0.14           # 글자 폭(다음 글자까지 나아가는 거리)끼리의 틈이 글자 크기의 이만큼이면 낱말 사이. 흔한 글꼴의 공백은 0.2~0.3이다
+SHADOW = 0.3              # 그림자가 어긋난 거리(글자 크기에 견준 값)
 _HANGUL = re.compile(r"[가-힣一-鿿]")
 _LATIN = re.compile(r"[0-9A-Za-z)%]")
 
@@ -193,6 +195,55 @@ class Chars:
                     continue
             kept.append((line, number))
         self.lines, self.numbers = [line for line, _ in kept], [number for _, number in kept]
+
+    def shadows(self, dropped: set[int]) -> set[int]:
+        """같은 글을 조금 어긋나게 두 번 그린 그림자의 글자. PDFium은 두 글을 'LLiimmiitt'처럼 섞거나 두 줄로 준다.
+        한 줄의 글자가 거의 모두 같은 거리만큼 어긋나 겹쳤을 때만이라 'll'·'11'은 그대로 둔다."""
+        spots: dict[tuple[str, int, int], list[Glyph]] = {}
+        out: set[int] = set()
+
+        def near(glyph: Glyph):
+            column, row = int(glyph.left // 20), int(glyph.base // 20)
+            for x in (column - 1, column, column + 1):
+                for y in (row - 1, row, row + 1):
+                    for other in spots.get((glyph.text, x, y), ()):
+                        if other.run != glyph.run and abs(other.size - glyph.size) < 0.1 and max(abs(glyph.left - other.left), abs(glyph.base - other.base)) < SHADOW * glyph.size:
+                            yield other
+
+        for line in self.lines:
+            solid = [glyph for index, char, glyph in line if glyph is not None and glyph.upright and index not in dropped and not char.isspace()]
+            for glyph in solid:
+                spots.setdefault((glyph.text, int(glyph.left // 20), int(glyph.base // 20)), []).append(glyph)
+            shifts = Counter()
+            for glyph in (glyph for glyph in solid if glyph.text.isalnum()):      # 목차의 점선은 점끼리 겹쳐 그린다
+                shifts.update({(round(glyph.left - other.left), round(glyph.base - other.base)) for other in near(glyph)
+                               if other.index < glyph.index and min(other.right, glyph.right) - max(other.left, glyph.left) > 0.3 * (glyph.right - glyph.left)})
+            if not shifts or shifts.most_common(1)[0][1] < 3:
+                continue
+            x, y = shifts.most_common(1)[0][0]
+            twins = {glyph.index for glyph in solid if any(other.index < glyph.index and other.index not in out and abs(glyph.left - other.left - x) <= 1 and abs(glyph.base - other.base - y) <= 1 for other in near(glyph))}
+            rest = len(solid) - len(twins)
+            if len(twins) >= 0.8 * rest:
+                out |= twins
+        return out
+
+    def part_dropped(self, dropped: set[int]) -> None:
+        """뺀 글자와 섞여 있던 자리의 띄어쓰기를 남은 글자의 틈으로 다시 정한다. PDFium은 거의 같은 자리에 겹친 두 줄의 글자를 가로 자리대로 섞어 주어, 그 사이에는 공백이 없거나 가린 줄의 공백이 있다."""
+        count = 0
+        for line in self.lines:
+            if not any(index in dropped for index, _, _ in line):
+                continue
+            solid = [at for at, (index, char, glyph) in enumerate(line) if glyph is not None and index not in dropped and not char.isspace()]
+            for first, last in reversed(list(zip(solid, solid[1:]))):
+                before, after, between = line[first][2], line[last][2], line[first + 1:last]
+                if not any(index in dropped and not char.isspace() for index, char, _ in between) or not (before.upright and after.upright) \
+                        or not same_line(before, after) or after.left < before.left:
+                    continue
+                kept = [entry for entry in between if entry[2] is not None]      # PDFium이 만든 공백만 뺀다
+                if after.left - before.right >= WORD_GAP * max(before.size, after.size) and not any(char.isspace() and index not in dropped for index, char, _ in kept):
+                    count += 1
+                    kept.append((-70_000 - count, " ", None))
+                line[first + 1:last] = kept
 
     def part_words(self) -> None:
         """영문 낱말 사이를 좁게 조판해 PDFium이 공백을 넣지 않은 자리에 공백을 넣는다. 그 줄의 글자 사이보다 뚜렷이 벌어진 곳만이다."""

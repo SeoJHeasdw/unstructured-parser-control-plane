@@ -19,7 +19,7 @@ from app.pdf_layers import PageLayers, hidden_chars, symbol_chars
 from app.pdf_rulings import THIN, TOUCH, Box, Grid, Region, Rulings, bands, collect, drawing, grids, plotted
 
 _CLOSING = ".,)」』]·:;"
-READING = 4               # 결과에 적는 글이 달라지는 변경마다 올린다
+READING = 5               # 결과에 적는 글이 달라지는 변경마다 올린다
 ENOUGH_CELLS = 12            # 글이 든 칸이 이만큼이면 상자 몇 개를 이은 그림이 아니다
 PAGE_FRAME = 0.35         # 쪽 높이의 이 비율을 넘는 전체 너비 칸은 표의 칸이 아니라 쪽 테두리 안 본문
 
@@ -455,7 +455,7 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
     strikes: 취소선을 그은 글을 '~~글~~'로 적는다(파서만. 원본 글자는 글자 그대로 읽는다).
     columns: 오른쪽 단이 먼저 저장된 쪽의 (오른쪽 단 첫 줄, 왼쪽 단 첫 줄). 왼쪽 단부터 적는다.
     grids: 모델이 줄과 칸을 나눈 표의 경계(pdf_model_grid). 그 자리의 글자는 이 경계로 먼저 나눈다.
-    reading: 읽는 방식의 판(READING). 2부터 칸 안에 든 표를 따로 적고 그 칸에는 이름만 남기며, 획으로 그린 가운뎃점을 읽는다. 3부터 칸 안에 든 한 줄짜리 표도 그렇게 적는다. 4부터 칸 안 글의 밑줄을 표의 선으로 보지 않는다. 앞선 판으로 만든 결과는 그 판으로 대조한다."""
+    reading: 읽는 방식의 판(READING). 2부터 칸 안에 든 표를 따로 적고 그 칸에는 이름만 남기며, 획으로 그린 가운뎃점을 읽는다. 3부터 칸 안에 든 한 줄짜리 표도 그렇게 적는다. 4부터 칸 안 글의 밑줄을 표의 선으로 보지 않는다. 5부터 뺀 글자와 겹쳐 있던 글의 띄어쓰기를 다시 정하고, 그림자로 두 번 그린 글을 한 번 적는다. 앞선 판으로 만든 결과는 그 판으로 대조한다."""
     chars = Chars(textpage)
     cut = hidden_chars(page, textpage, layers, keep_covered=keep_covered, keep_outside=keep_outside, keep_unseen=keep_unseen)
     dropped = {index for indexes in cut.values() for index in indexes} if cut else set()
@@ -464,6 +464,10 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
         chars.drop_twins(dropped)
         chars.part_words()
         chars.put_dots(rulings.dots)
+    if reading > 4:
+        dropped |= chars.shadows(dropped)
+        if dropped:
+            chars.part_dropped(dropped)
     symbols = symbol_chars(page, textpage)
     formulas = []
     if rulings is not None and reading > 1:

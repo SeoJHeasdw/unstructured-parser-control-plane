@@ -58,6 +58,7 @@ class Sheet:
     marks: list[Mark]
     scale: float
     sideways: bool = False
+    blended: list[tuple[int, set[int], str]] = field(default_factory=list)      # 겹쳐 쓴 자리에서 뺀 낱말 수, 그 자리를 설명하는 결과 줄, 글자
 
     @cached_property
     def words(self) -> list[Word]:
@@ -135,7 +136,9 @@ def inspect(path, source, view, evidence: dict) -> Report:
                     sheet = _see(page, textpage, GLANCE)
                     if not all(mark.inked for mark in sheet.marks):        # 옅거나 가는 글자는 낮은 배율에서 비어 보일 수 있다
                         sheet = _see(page, textpage, SCALE)
-                    report.findings += check_ink(sheet, unit, view, lines, ink, policies, removed.get(str(number)) or removed.get(number) or {})
+                    gone = removed.get(str(number)) or removed.get(number) or {}
+                    set_aside(sheet, view, lines, gone)
+                    report.findings += check_ink(sheet, unit, view, lines, ink, policies, gone)
                     seen = Page(sheet)
                     if not sheet.sideways:
                         report.findings += check_order(seen, sheet, unit, view, lines, order)
@@ -333,8 +336,61 @@ def _words(marks: list[Mark]) -> list[Word]:
     return out
 
 
+def _blends(marks: list[Mark]) -> list[list[Mark]]:
+    """거의 같은 자리에 겹쳐 쓴 줄의 글자들. PDFium은 그런 줄의 글자를 가로 자리대로 섞어 주어 낱말로 나눌 수 없다."""
+    lines: list[list[Mark]] = []
+    top = bottom = 0.0                  # 지금 줄의 높이. 마침표처럼 낮은 글자끼리는 서로 겹치지 않는다
+    for mark in marks:
+        last, slack = lines[-1][-1] if lines else None, 0.3 * (bottom - top)
+        if last is not None and mark.index - last.index <= 3 and mark.box[3] > top - slack and mark.box[1] < bottom + slack and mark.box[0] >= last.box[0] - slack:
+            lines[-1].append(mark)
+            top, bottom = min(top, mark.box[1]), max(bottom, mark.box[3])
+        else:
+            lines.append([mark])
+            _, top, _, bottom = mark.box
+    out = []
+    for line in lines:
+        pairs = [at for at, (a, b) in enumerate(zip(line, line[1:])) if min(a.box[2], b.box[2]) - max(a.box[0], b.box[0]) > 0.5 * min(a.box[2] - a.box[0], b.box[2] - b.box[0])]
+        if not pairs:
+            continue
+        first, last = pairs[0], pairs[-1] + 1
+        height = max(mark.box[3] for mark in line) - min(mark.box[1] for mark in line)
+        while first and line[first].box[0] - line[first - 1].box[2] < 0.5 * height:
+            first -= 1
+        while last + 1 < len(line) and line[last + 1].box[0] - line[last].box[2] < 0.5 * height:
+            last += 1
+        out.append(line[first:last + 1])
+    return out
+
+
+def set_aside(sheet: Sheet, view, lines: list[int], removed: dict) -> None:
+    """겹쳐 쓴 자리의 글자가 결과의 한 줄과 뺀 글로 모두 설명되면 그 자리를 확인에서 뺀다. 자국이 어느 글의 것인지 알 수 없다. 설명되지 않는 글자가 남으면 두어 알린다."""
+    gone = Counter(key(" ".join(removed.values()))) if removed else Counter()
+    blends = _blends(sheet.marks)
+    for marks in blends:                # 그림자로 두 번 그린 글은 화면에서 한 번 읽힌다
+        if len(marks) >= 6 and all(a.text == b.text for a, b in zip(marks[::2], marks[1::2])):
+            twins = {mark.index for mark in marks[1::2]}
+            sheet.marks = [mark for mark in sheet.marks if mark.index not in twins]
+            for at, mark in enumerate(marks[::2]):
+                mark.index = marks[0].index + at
+    if not gone:
+        return
+    texts = {n: Counter(line_key(view, n)) for n in lines}
+    aside: set[int] = set()
+    for marks in blends:
+        name = key("".join(mark.text for mark in marks))
+        left = Counter(name) - gone
+        if name and (told := {n for n, text in texts.items() if text and not left - text}):
+            sheet.blended.append((len(_words(marks)), told, name))
+            aside.update(mark.index for mark in marks)
+    if aside:
+        sheet.marks = [mark for mark in sheet.marks if mark.index not in aside]
+
+
 def check_ink(sheet: Sheet, unit, view, lines: list[int], tally: Tally, policies: dict, removed: dict) -> list[dict]:
     from app.verify_rules import finding
+    if sheet.blended:
+        tally.skip("다른 글과 겹친 자리", sum(count for count, _, _ in sheet.blended))
     words, spots = [], set()
     for word in sheet.words:
         name = key(word.text)
@@ -374,12 +430,17 @@ def check_ink(sheet: Sheet, unit, view, lines: list[int], tally: Tally, policies
         entry["bbox"] = share_of(word.box, sheet)
         out.append(entry)
     gone = key(" ".join(removed.values())) if removed else ""
+    # 뺀 글과 같은 글이 쪽의 다른 곳에도 있으면, 겹친 자리의 자국은 세지 않고 다른 곳의 것이 결과에 있는지만 본다.
+    clear = "\n".join(name for word, name in words if word.inked == word.size and not (name in gone and any(word is not over and over.inked and _over(over.box, word.box) for over, _ in words))) if gone else ""
     short: set[str] = set()             # 빠진 긴 낱말에 든 짧은 글은 다시 세지 않는다
     for name, count in sorted(drawn.items(), key=lambda item: -len(item[0])):
         numeric = any(map(str.isdigit, name))
         held = whole.count(name)
         if held >= shown.count(name) or name in short:
             tally.agreed += count
+            continue
+        if name in gone and held >= clear.count(name):
+            tally.skip("다른 글과 겹친 자리", count)
             continue
         if name[0] == "-" and re.search(r"\d" + re.escape(name[1:]), whole):       # 10⁻⁵처럼 첨자로 쓴 부호
             tally.agreed += count
@@ -434,7 +495,9 @@ def check_values(sheet: Sheet, unit, view, lines: list[int], tally: Tally) -> li
             continue
         text = unicodedata.normalize("NFKC", view.plain[n])
         for value in _VALUE.findall(text):
-            if bare(value) not in drawn:
+            if bare(value) not in drawn and any(n in told and not Counter(bare(value)) - Counter(name) for _, told, name in sheet.blended):
+                tally.skip("다른 글과 겹친 자리")
+            elif bare(value) not in drawn:
                 wrong(n, f"결과의 수 '{value}'이(가) 원본 화면의 이 쪽 어디에도 그려져 있지 않습니다. 다르게 읽었는지", value)
             elif value in glued and value not in split:
                 wrong(n, f"결과의 수 '{value}'은(는) 원본 화면에서 '{glued[value]}'(으)로 떨어져 있습니다. 두 수를 붙였는지", value)

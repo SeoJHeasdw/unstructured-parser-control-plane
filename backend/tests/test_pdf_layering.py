@@ -81,6 +81,101 @@ def test_a_cover_takes_only_the_words_it_hides(tmp_path, box, kept, gone):
     assert all(text in parsed.markdown for text in [*kept, "Current limit: 8.50 mg"]) and not any(text in parsed.markdown for text in gone)
 
 
+WIDTHS = {".": .278, ",": .278, " ": .278, "r": .333, "-": .333, "(": .333, ")": .333, "l": .222, "i": .222, "t": .278, "m": .833, "f": .278, "A": .667, "w": .722}
+
+
+def typed(page: Page, x: float, y: float, text: str, size: float = 14) -> Page:
+    """글자마다 따로 그리고 공백은 저장하지 않는다(브라우저가 만든 PDF)."""
+    for char in text:
+        if char != " ":
+            page.text(x, y, char, size)
+        x += size * (WIDTHS.get(char, .556) if char.isascii() else 1)
+    return page
+
+
+@pytest.mark.parametrize("old, dx, dy", [("Limit 15.0 bar", 5, 0), ("Limit 15.0 bar", 3, 2), ("Range 7.25 mg max", -4, 1), ("ABCDEFGHJKLMNOP", 2, 0), ("x 1", 30, 0)])
+def test_words_written_over_a_covered_value_keep_their_spaces(tmp_path, old, dx, dy):
+    """PDFium은 거의 같은 자리에 겹친 두 줄의 글자를 가로 자리대로 섞어 주고 그 사이에는 공백을 만들지 않는다."""
+    page = typed(Page(), 60 + dx, 100 + dy, old).raw("1 1 1 rg").box(40, 80, 260, 108, "f").raw("0 0 0 rg")
+    parsed, result = parse(tmp_path, typed(typed(page, 60, 100, "Limit 10.5 bar max"), 60, 160, "End of page"))
+    assert parsed.markdown.split("\n")[0] == "Limit 10.5 bar max" and parsed.evidence["removed"]["1"]["covered"] and result["spots"] == []
+
+
+@pytest.mark.parametrize("below", ["Range 15.0 bar", "Range 18.0 bar", "15.0 Limit"])
+def test_a_covered_value_written_elsewhere_too_is_not_missing(tmp_path, below):
+    """가린 값과 같은 수가 쪽의 다른 곳에 보이면, 다른 곳의 것이 빠졌다고 하지 않는다."""
+    page = typed(Page(), 63, 101, "Limit 15.0 bar").raw("1 1 1 rg").box(40, 80, 260, 108, "f").raw("0 0 0 rg")
+    parsed, result = parse(tmp_path, typed(typed(page, 60, 100, "Limit 10.5 bar"), 60, 160, below))
+    assert parsed.markdown.split("\n") == ["Limit 10.5 bar", below] and result["spots"] == []
+
+
+def test_a_visible_value_lost_among_covered_letters_is_still_reported(tmp_path):
+    """섞인 글자가 결과와 뺀 글로 설명되지 않으면 겹친 자리라도 알린다."""
+    from app.config import Settings
+    from app.source_text import read_source
+    from app.verify import verify
+    page = typed(Page(), 63, 100, "Limit 15.0 bar").raw("1 1 1 rg").box(40, 80, 260, 108, "f").raw("0 0 0 rg")
+    parsed, _ = parse(tmp_path, typed(typed(page, 60, 100, "Limit 10.5 bar max"), 60, 160, "End of page"))
+    source = read_source(tmp_path / "쪽.pdf", "PDF", Settings(runtime_dir=tmp_path / "rt"), {"reading": 5})
+    source.units[0].lines[0].text = "Limit"
+    wrong = parsed.markdown.replace("Limit 10.5 bar max", "Limit")
+    result = verify(source, wrong, [loc.model_dump() for loc in parsed.locations], parsed.parser, "PDF", parsed.evidence)
+    assert any(spot["kind"] == "drawn_missing" for spot in result["spots"])
+
+
+@pytest.mark.parametrize("dx, dy", [(0.4, 0.4), (1, 1), (2, 0), (3, 1), (-1.5, 1)])
+@pytest.mark.parametrize("draw", [typed, Page.text])
+def test_text_with_its_own_shadow_is_read_once(tmp_path, draw, dx, dy):
+    """그림자 효과는 같은 글을 조금 어긋나게 두 번 그린다. 화면에서는 한 번 읽히는 글이다."""
+    page = draw(draw(Page(), 60 + dx, 100 + dy, "Limit 10.5 bar", 14), 60, 100, "Limit 10.5 bar", 14)
+    parsed, result = parse(tmp_path, typed(page, 60, 160, "All 11 will fill 100 ml"))
+    assert parsed.markdown == "Limit 10.5 bar\nAll 11 will fill 100 ml" and result["spots"] == []
+
+
+def test_a_dotted_leader_is_not_a_shadow(tmp_path):
+    page = typed(Page(), 60, 100, "Scope")
+    for at in range(40):
+        page.text(110 + 2.5 * at, 100, ".", 14)
+    parsed, _ = parse(tmp_path, page.text(230, 100, "7", 14))
+    assert parsed.markdown.count(".") >= 38
+
+
+def test_letters_written_twice_for_a_shadow_are_reported_in_an_earlier_result(tmp_path):
+    from app.config import Settings
+    from app.source_text import read_source
+    from app.verify import verify
+    parsed, _ = parse(tmp_path, typed(typed(Page(), 61, 101, "Limit 10.5 bar"), 60, 100, "Limit 10.5 bar"))
+    source = read_source(tmp_path / "쪽.pdf", "PDF", Settings(runtime_dir=tmp_path / "rt"), {"reading": 4})
+    old = source.units[0].lines[0].text
+    result = verify(source, old, [loc.model_dump() for loc in parsed.locations], parsed.parser, "PDF", {**parsed.evidence, "reading": 4})
+    assert "1100..55" in old and any(spot["severity"] == "high" for spot in result["spots"])
+
+
+def test_a_result_made_before_the_spaces_were_kept_is_compared_as_it_was_read(tmp_path):
+    from app.config import Settings
+    from app.source_text import read_source
+    page = typed(Page(), 63, 100, "Limit 15.0 bar").raw("1 1 1 rg").box(40, 80, 260, 108, "f").raw("0 0 0 rg")
+    path = tmp_path / "전.pdf"
+    path.write_bytes(drawn_pdf(typed(page, 60, 100, "Limit 10.5 bar")))
+    before, now = (read_source(path, "PDF", Settings(runtime_dir=tmp_path / "rt"), {"reading": reading}).units[0].lines[0].text for reading in (4, 5))
+    assert (before, now) == ("Limit10.5bar", "Limit 10.5 bar")
+
+
+def test_covered_words_do_not_split_the_words_written_over_them(tmp_path):
+    """가린 줄의 낱말 사이가 보이는 낱말의 가운데에 놓여도 그 낱말은 나누지 않는다."""
+    page = typed(Page(), 63, 100, "a b c d e f g h i j k").raw("1 1 1 rg").box(40, 80, 300, 108, "f").raw("0 0 0 rg")
+    parsed, _ = parse(tmp_path, typed(page, 60, 100, "Calibration 20270104 approved"))
+    assert parsed.markdown.strip() == "Calibration 20270104 approved"
+
+
+def test_cells_written_over_covered_values_keep_their_spaces(tmp_path):
+    page = typed(Page().table([50, 200, 350], [90, 120, 150], [(0, 0, ""), (0, 1, ""), (1, 0, ""), (1, 1, "")]), 58, 110, "Item").raw("")
+    typed(page, 208, 110, "Limit"), typed(page, 58, 140, "Temp")
+    typed(page, 211, 141, "18.5 mg max").raw("1 1 1 rg").box(202, 124, 348, 148, "f").raw("0 0 0 rg")
+    parsed, _ = parse(tmp_path, typed(page, 208, 140, "12.5 mg max"))
+    assert rows(parsed.markdown)[-1] == ["Temp", "12.5 mg max"]
+
+
 def test_a_table_frame_filled_as_one_path_covers_nothing(tmp_path):
     """테두리를 바깥·안쪽 두 사각형의 짝수-홀수 채우기로 그린 표는 상자만 크고 안은 비어 있다."""
     page = Page().text(60, 100, "Lot A-104 : 12.5").raw("40 700 300 70 re 42 702 296 66 re f*")
