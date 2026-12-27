@@ -1,0 +1,266 @@
+"""통합문서의 저장된 XML로 원본 글자와 결과를 확인한다. openpyxl과 '보이지 않는 글을 지운 사본'을 거치지 않는다.
+
+- 있는 칸: 값이 저장된 칸이 대조 기준에서 사라졌는지, 바탕과 같은 색이라 뺀 칸이 정말 보이지 않는 칸인지 본다.
+- 표시값: 결과에 적은 수가 저장된 수를 표시 형식대로 줄인 것인지(부호·소수점·백분율) 계산해 본다.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+import html
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+
+from app.format_readers.ooxml import q, read_part, transitional, typed_target
+from app.office_colors import read_palette
+from app.witness import Report, Tally
+from app.xlsx_layout import cell_ref, range_ref, sheet_parts
+
+MAX_CELLS = 600_000
+_COLORS = {"black": "000000", "blue": "0000FF", "cyan": "00FFFF", "green": "00FF00", "magenta": "FF00FF", "red": "FF0000", "white": "FFFFFF", "yellow": "FFFF00"}
+_TINT = re.compile(r"\[(" + "|".join(_COLORS) + r")\]", re.I)
+_BUILTIN_RED = {38: "#,##0;[Red]-#,##0", 40: "#,##0.00;[Red]-#,##0.00"}
+_QUOTED = re.compile(r'"[^"]*"|\\.|_.|\*.|\[[^\]]*\]')
+_SHOWN = re.compile(r"(?P<minus>[-−△▲▵]\s?)?(?P<open>\()?(?:[₩$€£¥]\s?)?(?P<number>\d[\d,]*(?:\.\d+)?|\.\d+)\s?(?P<percent>%)?\)?")
+
+
+class _Styles:
+    """칸 서식 번호 → (글자색, 바탕색, 표시 형식)."""
+
+    def __init__(self, archive):
+        root = read_part(archive, typed_target(archive, "xl/workbook.xml", "styles") or "xl/styles.xml")
+        self.forms: list[tuple[str | None, str | None, str]] = []
+        if root is None:
+            return
+        try:
+            from openpyxl.styles.colors import COLOR_INDEX as indexed
+        except ImportError:
+            indexed = ()
+        custom = [node.get("rgb", "") for node in root.iterfind(f".//{q('x', 'indexedColors')}/{q('x', 'rgbColor')}")]
+        palette = read_palette(archive, custom or list(indexed))
+
+        def block(name):
+            node = root.find(q("x", name))
+            return list(node) if node is not None else []
+
+        inks = [palette.attrs(font.find(q("x", "color"))) or "#000000" for font in block("fonts")]
+        grounds = []
+        for fill in block("fills"):
+            pattern = fill.find(q("x", "patternFill"))
+            kind = pattern.get("patternType") if pattern is not None else "gradient"
+            grounds.append("#FFFFFF" if kind in (None, "none") else palette.attrs(pattern.find(q("x", "fgColor"))) if kind == "solid" else None)
+        codes = _BUILTIN_RED | {int(node.get("numFmtId", "0")): node.get("formatCode") or "" for node in block("numFmts")}
+        for form in block("cellXfs"):
+            font, fill = int(form.get("fontId") or 0), int(form.get("fillId") or 0)
+            self.forms.append((inks[font] if font < len(inks) else "#000000", grounds[fill] if fill < len(grounds) else None, codes.get(int(form.get("numFmtId") or 0), "")))
+
+    def look(self, style: int, number: float | None) -> tuple[bool | None, str]:
+        """(바탕과 구별되는지, 표시 형식). 바탕을 모르면 None."""
+        if style >= len(self.forms):
+            return True, ""
+        ink, ground, code = self.forms[style]
+        sections = _sections(code)
+        if number is None and len(sections) == 4 and not sections[3].strip():
+            return False, code
+        if number is not None and (len(sections) > 1 or "[" in code):
+            if any(re.search(r"\[[<>=]", section) for section in sections):
+                return None, code
+            part = sections[0] if len(sections) == 1 or number > 0 else sections[1] if number < 0 else sections[2] if len(sections) > 2 else sections[0]
+            if len(sections) > 1 and not _TINT.sub("", part).strip():       # 비워 둔 구역의 값은 화면에 나오지 않는다
+                return False, code
+            if tint := _TINT.search(part):
+                ink = "#" + _COLORS[tint[1].lower()]
+            elif re.search(r"\[color\s*\d+\]", part, re.I):
+                return None, code
+        if ink is None or ground is None:
+            return None, code
+        return any(abs(int(ink[i:i + 2], 16) - int(ground[i:i + 2], 16)) > 8 for i in (1, 3, 5)), code
+
+
+def _sections(code: str) -> list[str]:
+    out, quoted, start = [], False, 0
+    for at, char in enumerate(code):
+        if char == '"':
+            quoted = not quoted
+        elif char == ";" and not quoted and code[at - 1:at] != "\\":
+            out.append(code[start:at])
+            start = at + 1
+    return [*out, code[start:]]
+
+
+def _shared(archive) -> list[str]:
+    root = read_part(archive, typed_target(archive, "xl/workbook.xml", "sharedStrings") or "xl/sharedStrings.xml")
+    if root is None:
+        return []
+    return ["".join(node.text or "" for node in item.iter(q("x", "t")) if node is not None) for item in root.findall(q("x", "si"))]
+
+
+def _cells(data: bytes):
+    """(행, 열, 서식 번호, 종류, 값, 숨김) — 저장된 차례대로. 병합·숨긴 열은 부르는 쪽이 본다."""
+    import io
+    name = lambda tag: tag.rsplit("}", 1)[-1]  # noqa: E731
+    row, hidden, column = 0, False, 0
+    for event, node in ET.iterparse(io.BytesIO(data), events=("start", "end")):
+        tag = name(node.tag)
+        if event == "start":
+            if tag == "row":
+                row = int(node.get("r") or row + 1)
+                hidden, column = node.get("hidden") in ("1", "true"), 0
+            continue
+        if tag == "c":
+            place = cell_ref(node.get("r") or "") or (row, column + 1)
+            column = place[1]
+            kind = node.get("t") or "n"
+            value = "".join(t.text or "" for t in node.iter() if name(t.tag) == ("t" if kind == "inlineStr" else "v"))
+            if value.strip():
+                yield (*place, int(node.get("s") or 0), kind, value, hidden)
+        elif tag == "row":
+            node.clear()
+
+
+def _areas(archive, name: str, data: bytes) -> tuple[list, list, set[int]]:
+    """(병합 범위, 다른 색이 덧입혀질 수 있는 범위, 숨긴 열)."""
+    from app.format_readers.ooxml import read_rels
+    text = data.decode("utf-8", "replace")
+    merges = [box for ref in re.findall(r'<(?:\w+:)?mergeCell\b[^>]*\bref="([^"]+)"', text) if (box := range_ref(ref))]
+    painted = [box for refs in re.findall(r'<(?:\w+:)?conditionalFormatting\b[^>]*\bsqref="([^"]*)"', text) + re.findall(r"<xm:sqref>([^<]*)</xm:sqref>", text)
+               for ref in refs.split() if (box := range_ref(ref))]
+    for target in read_rels(archive, name).values():
+        table = read_part(archive, target) if "/tables/" in target else None
+        if table is not None and (box := range_ref(table.get("ref", "") or "A1")):
+            painted.append(box)
+    hidden = set()
+    for attrs in re.findall(r"<(?:\w+:)?col\b([^>]*)>", text):
+        found = dict(re.findall(r'(\w+)="([^"]*)"', attrs))
+        if found.get("hidden") in ("1", "true"):
+            hidden.update(range(int(found.get("min", 0)), min(int(found.get("max", 0)), 16384) + 1))
+    return merges, painted, hidden
+
+
+def _inside(row: int, column: int, boxes) -> bool:
+    return any(top <= row <= bottom and left <= column <= right for top, left, bottom, right in boxes)
+
+
+def shown_number(text: str) -> tuple[float, float] | None:
+    """화면 표기 → (수, 반올림으로 달라질 수 있는 폭). 수로만 된 표기가 아니면 None."""
+    match = _SHOWN.fullmatch(text.strip())
+    if not match or bool(match["open"]) != text.strip().endswith(")"):
+        return None
+    digits = match["number"].replace(",", "")
+    places = len(digits.partition(".")[2])
+    scale = 0.01 if match["percent"] else 1.0
+    return float(digits) * scale * (-1 if match["minus"] or match["open"] else 1), 0.5000001 * 10 ** -places * scale
+
+
+def _number_fits(raw: float, text: str, code: str) -> str | None:
+    """'' 맞음, 'sign' 크기는 같고 음수 표시가 없음, 'value' 다른 수, None 수로만 된 표기가 아님."""
+    found = shown_number(text)
+    if found is None:
+        return None
+    shown, slack = found
+    if raw > 0 and shown < 0 and re.search(r"[(\-]", code.split(";")[0]):       # 양수에도 괄호나 줄표를 붙이는 표시 형식
+        shown = -shown
+    bare = _QUOTED.sub("", code.split(";")[0])
+    for scale in (1.0, 1e3, 1e6, 1e9) if re.search(r"[0#?],+(?:$|[^0-9#?,])", bare) else (1.0,):
+        room = slack * scale + abs(raw) * 1e-9
+        if abs(shown * scale - raw) <= room:
+            return ""
+        if raw < 0 <= shown and abs(shown * scale + raw) <= room:
+            return "sign" if shown else ""
+    return "value" if not re.search(r"[?E/@ymdhs]", _QUOTED.sub("", code), re.I) else None
+
+
+def inspect(path, source, view, evidence: dict) -> Report:
+    from app.verify_rules import finding
+    from app.verify_rules.normalize import compact
+    policies = (evidence or {}).get("policies") or {}
+    kept_unseen = policies.get("office_unseen") == "include" or "office_unseen" not in policies
+    present_tally = Tally("raw_cells", "저장된 칸의 값", "raw_xml", "", "칸")
+    number_tally = Tally("shown_numbers", "수의 표시값", "raw_xml", "", "칸")
+    report = Report(tallies=[present_tally, number_tally])
+    units = {unit.sheet: unit for unit in source.units if unit.sheet and unit.kind != "chart"}
+    seen_cells = 0
+    with zipfile.ZipFile(path) as archive:
+        styles, strings, names = _Styles(archive), _shared(archive), set(archive.namelist())
+        for title, name in sheet_parts(archive):
+            unit = units.get(title)
+            if unit is None or name not in names or unit.kind == "empty":
+                continue
+            data = transitional(archive.read(name))
+            merges, painted, hidden_columns = _areas(archive, name, data)
+            held: dict[tuple[int, int], dict] = {}
+            for line in unit.lines:
+                for cell in line.cells or []:
+                    if place := cell_ref(cell["cell"]):
+                        held[place] = cell
+            under = defaultdict(list)
+            for box in merges:
+                if box[2] - box[0] < 5000:
+                    for row in range(box[0], box[2] + 1):
+                        under[row].append(box)
+            pictures = set(unit.cell_pictures)
+            for row, column, style, kind, value, hidden_row in _cells(data):
+                seen_cells += 1
+                if seen_cells > MAX_CELLS:
+                    present_tally.skip("칸이 너무 많음")
+                    break
+                cell = held.get((row, column))
+                if kind == "s":
+                    value = strings[int(value)] if value.isdigit() and int(value) < len(strings) else ""
+                    if not value.strip():
+                        continue
+                if cell is None and (unit.kind == "hidden" or hidden_row or column in hidden_columns or column in unit.skipped_cols
+                                     or any(left <= column <= right and (row, column) != (top, left) for top, left, _, right in under.get(row, ()))):
+                    present_tally.excluded += 1
+                    continue
+                ref = f"{_letters(column)}{row}"
+                if ref in pictures or source.truncated and cell is None:
+                    present_tally.skip("그림이 든 칸" if ref in pictures else "앞부분만 읽은 원본")
+                    continue
+                number = None
+                if kind == "n":
+                    try:
+                        number = float(value)
+                    except ValueError:
+                        pass
+                visible, code = styles.look(style, number)
+                plain = html.unescape(value).strip()
+                line = next((n for n, _, _ in view.rows.get((title, row), [])), None)
+                if cell is None:
+                    if visible is False and not _inside(row, column, painted):
+                        present_tally.excluded += 1
+                        continue
+                    present_tally.conflict += 1
+                    report.findings.append(finding(unit, "high" if any(map(str.isdigit, plain)) else "medium", "cell_missing",
+                                                   f"{ref} 칸에 저장된 값 '{plain[:60]}'이(가) 결과와 대조 기준에 모두 없습니다. 화면에 보이는 칸이면 결과에서 빠진 값입니다.",
+                                                   ref=f"{row}행", line=line, source=plain[:300], source_hit=plain[:60], cell=ref))
+                    continue
+                if visible is False and not kept_unseen and not _inside(row, column, painted):
+                    present_tally.conflict += 1
+                    report.findings.append(finding(unit, "medium", "cell_unseen", f"{ref} 칸의 '{plain[:60]}'은(는) 바탕과 같은 색이라 화면에 보이지 않는데 결과에 있습니다.",
+                                                   ref=f"{row}행", line=line, source=plain[:300], source_hit=plain[:60], cell=ref))
+                    continue
+                present_tally.agreed += 1
+                if number is None:
+                    continue
+                fits = _number_fits(number, cell["value"], code)
+                if fits is None:
+                    number_tally.skip("날짜·글이 섞인 표시")
+                elif not fits:
+                    number_tally.agreed += 1
+                else:
+                    number_tally.conflict += 1
+                    report.findings.append(finding(unit, "high" if fits == "value" else "medium", "cell_value",
+                                                   f"{ref} 칸에 저장된 수는 {plain}인데 '{cell['value']}'(으)로 적었습니다." + (
+                                                       " 표시 형식이 음수를 색으로만 나타내 부호가 결과에 남지 않습니다." if fits == "sign" else " 표시 형식을 잘못 적용했는지 원본에서 확인하세요."),
+                                                   ref=f"{row}행", line=line, source=plain[:300], source_hit=compact(plain)[:60], result=view.text_at(line) if line else "",
+                                                   result_hit=cell["value"][:60], cell=ref))
+    return report
+
+
+def _letters(column: int) -> str:
+    out = ""
+    while column:
+        column, rest = divmod(column - 1, 26)
+        out = chr(65 + rest) + out
+    return out

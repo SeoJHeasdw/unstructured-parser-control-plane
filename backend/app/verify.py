@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+import logging
 
 from app.formats import MODERN
 from app.legacy_office import reading_format
@@ -17,6 +18,9 @@ from app.verify_rules.pdf_layout import check_layout
 from app.verify_rules.result import Coverage, ResultIndex, ResultView
 from app.verify_rules.result_only import check_result_only
 from app.verify_rules.text import TextRule
+from app.witness import look
+
+logger = logging.getLogger(__name__)
 
 SEVERITY = ("high", "medium", "low")
 MAX_SPOTS = 400
@@ -131,6 +135,7 @@ class Verifier:
                                                                if self.unread_result_lines else ""))
         self.notes.extend(self.source.notes)
         self._judge()
+        self._witness()
         unit_rank = {unit.key: index for index, unit in enumerate(self.source.units)}
         for spot in self.spots:
             spot.setdefault("source_layer", self._layer_of(spot))
@@ -151,6 +156,21 @@ class Verifier:
                 "source_layer": self.source.layer, "summary": summary, "units": self.units, "spots": spots,
                 "spots_total": len(spots) + dropped, "omitted": dropped, "top": [entry["key"] for entry in top[:20]], "notes": self.notes,
                 "reasons": self.reasons, "checks": self.checks, "contract": self.contract}
+
+    def _witness(self) -> None:
+        """파서와 다른 근거로 다시 본 결과. 원본 글자와의 대조와 따로 돌고, 실패해도 대조는 그대로 남는다."""
+        try:
+            report = look(self.source, self.view, self.original_fmt, self.evidence)
+        except Exception as exc:  # noqa: BLE001 — 추가 검증의 실패가 대조를 막지 않는다
+            logger.warning("Witness check failed (%s)", type(exc).__name__)
+            self.checks.append({"id": "witness", "label": "다른 근거로 다시 보기", "state": "unverified", "detail": f"확인하지 못했습니다({type(exc).__name__})."})
+            return
+        if report is None:
+            return
+        for spot in report.findings:
+            spot["source_layer"] = "rendered_pixels" if self.original_fmt == "PDF" else "raw_xml"
+        self.spots.extend(report.findings)
+        self.checks.extend(report.checks)
 
     def _layer_of(self, spot: dict) -> str:
         if spot["kind"] == "image_ocr" or spot["kind"] == "scan_ocr":
@@ -181,8 +201,8 @@ class Verifier:
         if self.text.supplement_hits:
             self.reasons.append(reason("supplement", f"결과 끝 '보충 추출'에서만 찾은 글 {self.text.supplement_hits}곳: 원래 위치가 아닙니다.", blocking=False))
         if self.fmt == "PDF" and self.parser == "pdf-text":
-            self.reasons.append(reason("shared_layer", "결과와 대조 기준이 같은 PDF 글자 층입니다. 글자 전달만 확인했고 표 구조·읽는 순서·화면에 보이는 값은 "
-                                       "확인하지 않았습니다."))
+            self.reasons.append(reason("shared_layer", "결과와 대조 기준이 같은 PDF 글자 층입니다. 이 대조는 글자가 전달됐는지만 봅니다. "
+                                       "표의 칸·화면의 글자·숫자 모양은 '다른 근거로 다시 본 것'에 센 만큼만 확인했고, 읽는 순서는 확인하지 않았습니다."))
         if self.fmt in ("XLSX", "XLSM"):
             self.reasons.append(reason("shared_layer", "파서와 대조 기준이 같은 저장 값입니다. 빠진 시트·행·칸은 찾지만 저장 값 자체가 맞는지는 확인하지 않습니다.",
                                        blocking=False))
@@ -231,8 +251,8 @@ class Verifier:
                 self.checks.append({"id": "hidden_layer", "label": "보이지 않는 글자 층", "state": "unverified", "source_layer": "pdf_hidden_layer",
                                     "derived_from": "same_layer", "detail": f"그림 위 숨은 층 {_names(hidden_layer)} · 같은 그림 OCR과 항목·값·단위 다름 {self.hidden_conflicts} · 같음 {self.hidden_agreed}"})
             self.checks.append({"id": "visible", "label": "화면에 보이는 값", "state": visible,
-                                "detail": "보이는 글자를 따로 읽은 근거(픽셀 판독)가 없습니다." if visible == "unverified" else
-                                          "레이아웃 모델의 결과를 글자 층과 대조했습니다(글꼴의 글자 대응이 맞다고 가정)."})
+                                "detail": ("" if visible == "unverified" else "레이아웃 모델의 결과를 글자 층과 대조했습니다. ")
+                                          + "한글·영문 글자를 그림에서 따로 읽은 근거는 없습니다. 표의 칸·글자의 자국·숫자의 모양을 본 결과는 각 항목에 있습니다."})
 
     def _check_text(self, unit: SourceUnit, furniture: set[str]) -> dict:
         index, located = self._index_for(unit)

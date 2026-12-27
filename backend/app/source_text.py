@@ -105,6 +105,8 @@ class SourceText:
     layer: str = ""
     # 원본에 있지만 대조 기준으로 읽지 못한 부분(예: 압축 RTF로만 저장된 메일 본문). 있으면 판정 불가.
     unread: list[str] = field(default_factory=list)
+    # 원본 파일. 다른 근거로 다시 보는 검증기(app/witness)가 연다.
+    origin: Path | None = None
 
     def unit(self, key: str) -> SourceUnit | None:
         return next((unit for unit in self.units if unit.key == key), None)
@@ -254,7 +256,7 @@ def _pdf(path, budget: _Budget, policies: dict | None = None, modeled: dict | No
                     break
     except pdfium.PdfiumError as exc:
         raise SourceUnavailable("PDF의 글자 층을 열 수 없습니다(암호·손상).") from exc
-    return SourceText("PDF", "PDF 글자 층(pypdfium2, 파서와 별개로 읽음)", units, notes, budget.truncated, layer="pdf_text_layer")
+    return SourceText("PDF", "PDF 글자 층(pypdfium2)", units, notes, budget.truncated, layer="pdf_text_layer")
 
 
 # ---------------------------------------------------------------- DOCX
@@ -690,6 +692,8 @@ def _xlsx(path, fmt: str, budget: _Budget, hidden: str = DEFAULT_HIDDEN_POLICY, 
                     mark = pending.pop((cell.row, cell.column), None)
                     if mark:
                         texts = [f"{text} {mark}" for text in texts]
+                    if not _clean(texts[0]):            # 표시 형식이 비워 둔 값(0;-0;;@의 0)은 화면에 빈 칸이다
+                        continue
                     cells.append({"cell": cell.coordinate, "value": _clean(texts[0]), "alts": [_clean(t) for t in texts[1:]], "_col": cell.column})
                 marks = sorted((column, mark) for (number, column), mark in pending.items() if number == here)
                 for column, mark in marks:
@@ -1254,6 +1258,7 @@ def read_source(path, fmt: str, settings, dialect: dict | None = None) -> Source
     """원본 글자. 읽을 수 없는 형식·손상 파일은 SourceUnavailable. dialect는 그 실행의 인코딩·구분자·숨긴 칸·파싱 설정(policies).
     파싱 설정 symbol_forms가 unify면 결과처럼 같은 뜻 다른 모양 글자를 통일해 읽는다."""
     source = _read_source(path, fmt, settings, dialect)
+    source.origin = Path(path)
     if ((dialect or {}).get("policies") or {}).get("symbol_forms") == "unify":
         _unify(source)
     return source

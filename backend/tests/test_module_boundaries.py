@@ -54,6 +54,17 @@ def test_verify_rules_do_not_reach_back_into_the_verifier(name):
     assert not upward and from_ledger <= {"reason"} and not plain_ledger, f"{name} → {upward} {from_ledger} {plain_ledger}"
 
 
+# 파서와 원본 글자가 표·칸·표시값을 만드는 데 함께 쓰는 모듈. 검증기가 이것을 부르면 같은 자리에서 함께 틀린다.
+SHARED_BY_PARSER_AND_SOURCE = ("app.source_text", "app.parsing", "app.adapters", "app.fidelity", "app.pdf_page", "app.pdf_rulings", "app.pdf_lanes", "app.pdf_aligned", "app.pdf_equation",
+                               "app.xlsx_view", "app.xlsx_format", "app.xlsx_numfmt", "app.xlsx_charts", "app.xlsx_tables", "openpyxl.reader", "docling")
+
+
+@pytest.mark.parametrize("name", sorted(path.name for path in (APP / "witness").glob("*.py")))
+def test_witnesses_do_not_use_what_the_parser_and_the_source_text_share(name):
+    shared = [module for module in _imports(APP / "witness" / name) if any(module == top or module.startswith(top + ".") for top in SHARED_BY_PARSER_AND_SOURCE)]
+    assert not shared, f"{name} → {shared}"
+
+
 def _package(entries: dict[str, bytes], compress: int = zipfile.ZIP_DEFLATED) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compress) as archive:
