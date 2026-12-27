@@ -10,7 +10,9 @@ export function syncResult({master}: SyncState) {
   const changed = master && ([['새로 연결', master.linked], ['연결 해제', master.unlinked], ['사전으로 채움', master.filled]] as const)
     .filter(([, count]) => count).map(([label, count]) => label + ' ' + count.toLocaleString() + '행').join(', ');
   return '단어 ID와 용어 연결을 맞췄습니다. ' + (!master?.changed ? '원천 마스터는 바뀐 행이 없습니다.' :
-    '원천 마스터 ' + master.changed.toLocaleString() + '행 갱신' + (changed ? '(' + changed + ')' : '') + '.');
+    '원천 마스터 ' + master.changed.toLocaleString() + '행 갱신' + (changed ? '(' + changed + ')' : '') + '.')
+    + (master?.schema_check ? ' ' + master.schema_check.toLocaleString() + '행은 스키마를 확인해야 해 연결하지 않았습니다.' : '')
+    + (master?.skipped ? ' 그 사이 바뀐 ' + master.skipped.toLocaleString() + '행은 다음 동기화에서 다시 맞춥니다.' : '');
 }
 
 /** 단어 ID·용어 연결·원천 마스터를 승인된 사전에 맞추는 단추와 마지막으로 맞춘 때. watch가 바뀌면 상태를 다시 읽는다. */

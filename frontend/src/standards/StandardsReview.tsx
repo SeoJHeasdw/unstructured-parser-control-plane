@@ -211,10 +211,10 @@ export default function StandardsReview({ history = false, initialQuery = '', in
         checked={selection.length === rows.length} onChange={e => setSelection(e.target.checked ? rows.map(i => i.id) : [])}/> : '선택'}</th>}
         {terms ? <>
           {history && <th aria-label="상세"/>}
-          <MappingHeaders filters={filters} review={<ColumnFilter column="action" label="변경" source={filters} show={value => actions[value as keyof typeof actions] ?? value}/>}/>
+          <MappingHeaders filters={filters} review={<ColumnFilter column="action" label="변경" source={filters} show={value => actions[value as keyof typeof actions] ?? value}/>}
+            changed={<th data-col="change">변경 내용<ColumnFilter column="content" label="변경 내용" source={filters} choices={false}/></th>}/>
           <th>영문명<ColumnFilter column="english" label="영문명" source={filters}/></th>
-          <th>비교</th>
-          <th>변경 내용<ColumnFilter column="content" label="변경 내용" source={filters} choices={false}/></th>
+          <th data-col="compare">비교</th>
         </> : <>
         <th>변경<ColumnFilter column="action" label="변경" source={filters} show={value => actions[value as keyof typeof actions] ?? value}/></th>
         <th>대상<ColumnFilter column="name" label="대상" source={filters}/></th>
@@ -242,11 +242,12 @@ export default function StandardsReview({ history = false, initialQuery = '', in
               more={sources.length-1} expanded={open} onClick={()=>toggle(i.id)}/></td>
             <td><span className={'design-state is-'+state}>{states[state]}</span>
               <small className={'review-action is-'+i.action}>{actions[i.action]} · #{i.batch}</small></td>
-            <td><button className="text-button gov-expand" aria-expanded={open} onClick={()=>toggle(i.id)}>
+            <td data-col="name"><button className="text-button gov-expand" aria-expanded={open} onClick={()=>toggle(i.id)}>
               <ChevronDown size={14}/>{i.name}</button>{entry?.id && <small className="review-id">{entry.id}</small>}
               {!history && <ReviewNote opinion={ai.items[i.id]}/>}</td>
-            <td><Description text={entry?.description}/></td>
-            <td title={entry?.abbr}>{entry?.abbr || '—'}</td>
+            <td data-col="change"><div className="review-summary" data-tip={summary(i)}>{summary(i)}</div></td>
+            <td data-col="definition"><Description text={entry?.description}/></td>
+            <td data-col="abbr" title={entry?.abbr}>{entry?.abbr || '—'}</td>
             <td>{entry?.domain || '—'}</td>
             <td>{source?.system || '—'}</td><td>{source?.table || '—'}</td>
             <td>{entry?.words || '—'}</td>
@@ -254,8 +255,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
               data-tip={basis.detail || undefined}>{i.mapping?.basis || basis.label}</span>; })()}</td>
             <td>{i.mapping?.datatype || '—'}</td><td>{i.mapping?.schema || '—'}</td><td>{i.mapping?.korean || '—'}</td>
             <td>{entry?.english || '—'}</td>
-            <td className="term-compare-cell"><CompareCell items={i.compare}/></td>
-            <td><div className="review-summary">{summary(i)}</div></td>
+            <td data-col="compare" className="term-compare-cell"><CompareCell items={i.compare}/></td>
             </> : <>
             <td><span className={'review-action is-' + i.action}>{actions[i.action]}</span><small>{kinds[i.kind]}</small></td>
             <td><button className="text-button gov-expand" aria-expanded={open} onClick={() => setExpanded(open ? undefined : i.id)}>

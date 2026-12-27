@@ -33,8 +33,9 @@ TERM_FIELDS = (
     Field("english", "영문명", ("용어영문명", "영문명", "영문풀네임")),
     Field("domain", "도메인", ("도메인명", "도메인", "표준도메인")),
     Field("description", "용어 설명", ("용어설명", "설명", "정의")),
-    Field("sources", "원천 매핑 현황", ("원천매핑", "원천매핑현황", "원천컬럼매핑", "원천칼럼매핑", "원천", "원천(시스템.테이블.컬럼)", "시스템.테이블.컬럼")),
+    Field("sources", "원천 매핑 현황", ("원천매핑", "원천매핑현황", "시스템.스키마.테이블.컬럼", "원천컬럼매핑", "원천칼럼매핑", "원천", "원천(시스템.테이블.컬럼)", "시스템.테이블.컬럼")),
     Field("system", "시스템", ("시스템", "원천시스템", "시스템명", "원천시스템명"), exact_with="sources"),
+    Field("schema", "원천 스키마", ("원천스키마", "스키마", "스키마명"), exact_with="sources"),
     Field("table", "원천 테이블", ("원천테이블", "테이블", "테이블명", "원천테이블명"), exact_with="sources"),
     Field("column", "원천 컬럼", ("원천컬럼", "원천칼럼", "컬럼", "칼럼", "원천컬럼명", "원천칼럼명", "칼럼명"), exact_with="sources"),
     Field("id", "용어 ID", ("용어ID", "용어번호", "ID")),
@@ -51,7 +52,7 @@ DOMAIN_FIELDS = (
 )
 
 ISSUES = {
-    "invalid_source": "원천은 시스템.테이블.컬럼 형식으로 입력하세요",
+    "invalid_source": "원천은 시스템.테이블.컬럼 또는 시스템.스키마.테이블.컬럼 형식으로 입력하세요",
     "missing_system": "원천 시스템 확인 필요",
     "system_only": "테이블·컬럼이 비어 시스템 칸은 원천으로 넣지 않음",
     "missing_domain": "표준도메인 누락",
@@ -245,8 +246,28 @@ def build_words(pasted: Pasted) -> tuple[list[Word], list[Issue]]:
     return words, sorted(issues, key=lambda issue: issue.line)
 
 
-def source_path(source):
+def short_path(source):
+    """스키마를 뺀 시스템.테이블.컬럼. 스키마를 적지 않던 때의 원천과 견주는 열쇠다."""
     return ".".join(source[k] for k in ("system", "table", "column") if source[k])
+
+
+def source_path(source):
+    """원천을 가리키는 글. 스키마가 있으면 네 칸이고, 시스템이 비면 앞의 점을 남겨 스키마와 구별한다."""
+    if source.get("schema"):
+        return ".".join((source["system"], source["schema"], source["table"], source["column"]))
+    return short_path(source)
+
+
+def make_source(system, table, column, schema=""):
+    """사전에 저장하는 원천. 스키마가 없으면 칸을 만들지 않아 전에 승인한 항목과 같은 모양이다."""
+    return {"system": system, **({"schema": schema} if schema else {}), "table": table, "column": column}
+
+
+def merge_sources(*groups):
+    """같은 원천은 한 번만. 스키마를 적은 원천이 있으면 같은 자리의 스키마 없는 원천은 뺀다."""
+    found = {name_key(source_path(s)): s for group in groups for s in group}
+    named = {name_key(short_path(s)) for s in found.values() if s.get("schema")}
+    return [s for s in found.values() if s.get("schema") or name_key(short_path(s)) not in named]
 
 
 def domain_label(entry):
@@ -367,7 +388,9 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
         if len(filled) == 1 and "." in parts[filled[0]]:
             paths += [(path, f"'{path}'({_where(pasted, filled[0], line)})") for path in _aliases(parts[filled[0]])]
         elif parts["table"] and parts["column"]:
-            paths.append((".".join(parts[key] for key in filled), _parts_note(pasted, parts, line)))
+            schema = _source_cell(pasted, row, "schema")
+            path = source_path({**parts, "schema": schema}) if "." not in schema else ".".join(parts[key] for key in filled)
+            paths.append((path, _parts_note(pasted, parts, line)))
         elif filled == ["system"]:
             system_only = parts["system"]
         elif filled:
@@ -379,6 +402,9 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
             if len(bits) == 3 and not bits[0] and all(bits[1:]):
                 bits = bits[1:]
                 path = ".".join(bits)
+            schema = bits.pop(1) if len(bits) == 4 and bits[1] else ""
+            if schema and not bits[0]:
+                bits = bits[1:]
             if len(bits) not in (2, 3) or not all(bits):
                 if len(bits) in (2, 3):
                     empty = "·".join(label for (_, label), value in zip(SOURCE_PARTS[-len(bits):], bits) if not value)
@@ -389,12 +415,12 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
                 continue
             if len(bits) == 2:
                 issues.append(Issue(line, "missing_system", name, path))
-            sources[name_key(path)] = {"system": bits[0] if len(bits) == 3 else "", "table": bits[-2], "column": bits[-1]}
+            sources[name_key(path)] = make_source(bits[0] if len(bits) == 3 else "", bits[-2], bits[-1], schema)
         if system_only and name_key(system_only) not in {name_key(s["system"]) for s in sources.values()}:
             issues.append(Issue(line, "system_only", name, _parts_note(pasted, parts, line)))
         item = Term(name=name, abbr=pasted.cell(row, "abbr").upper(), domain=pasted.cell(row, "domain"),
                     description=pasted.cell(row, "description"), line=line, words=pasted.cell(row, "words"),
-                    english=pasted.cell(row, "english"), id=pasted.cell(row, "id"), sources=tuple(sources.values()),
+                    english=pasted.cell(row, "english"), id=pasted.cell(row, "id"), sources=tuple(merge_sources(sources.values())),
                     note=pasted.cell(row, "note"), deleted=_flag(pasted.cell(row, "deleted")))
         if item.deleted not in ("", "Y", "N"):
             issues.append(Issue(line, "invalid_deleted", name, item.deleted))
@@ -410,8 +436,7 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
             elif replace(item, line=prior.line, sources=prior.sources) != prior:
                 issues.append(Issue(line, "duplicate_term", name))
             else:
-                merged = {name_key(source_path(s)): s for s in (*prior.sources, *item.sources)}
-                items[i] = replace(prior, sources=tuple(merged.values()))
+                items[i] = replace(prior, sources=tuple(merge_sources(prior.sources, item.sources)))
             continue
         seen[key] = len(items)
         if not is_deleted(item) and (not item.abbr or not TERM_ABBR.fullmatch(item.abbr)):

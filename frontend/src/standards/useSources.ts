@@ -12,6 +12,7 @@ export function useSources(active: boolean) {
   const [catalog, setCatalog] = useState<Catalog>({sources:[], folders:[], connected:false});
   const [loaded, setLoaded] = useState(false);
   const [sync, setSync] = useState<SyncProgress>();
+  const [last, setLast] = useState<SyncProgress>();
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState({retry:false, scan:true});
   const reload = useCallback(() => setRefresh({retry:false, scan:true}), []);
@@ -30,6 +31,7 @@ export function useSources(active: boolean) {
     }
     function follow(state?: SyncProgress) {
       setSync(state?.running ? state : undefined);
+      if (state) setLast(state.running ? undefined : state);
       if (state?.running) timer = window.setTimeout(poll, POLL_MS);
     }
     function poll() {
@@ -44,7 +46,7 @@ export function useSources(active: boolean) {
     return () => { live = false; window.clearTimeout(timer); };
   }, [active, refresh]);
   const domains = Array.from(new Set([...catalog.sources.map(i => i.domain), ...catalog.folders.map(f => f.domain)]));
-  return {...catalog, domains, loaded, sync, error, reload, retry: () => setRefresh({retry:true, scan:true})};
+  return {...catalog, domains, loaded, sync, last, error, reload, retry: () => setRefresh({retry:true, scan:true})};
 }
 
 /** 업무 자료 색인을 기다리는 동안의 진행. 돌고 있지 않으면 없다. */

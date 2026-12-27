@@ -43,8 +43,11 @@ def sync(store, author=""):
                        ((key, ", ".join(sorted(systems[key])), len(rows)) for key, rows in connected.items()))
         db.executemany("INSERT INTO word_terms VALUES(?,?,?)", (row for rows in connected.values() for row in rows))
         versions = {kind: (store.read(kind, db) or {}).get("fingerprint") for kind in BASIS}
-        db.execute("INSERT OR REPLACE INTO usage_sync VALUES(1,?,?,?)", (now(), author.strip(), json.dumps(versions)))
+        # 원천 마스터까지 맞춘 뒤에 완료로 적는다. 그 전에 끊기면 판이 비어 있어 다시 동기화하라고 알린다.
+        db.execute("INSERT INTO usage_sync VALUES(1,NULL,'','{}') ON CONFLICT(id) DO UPDATE SET versions='{}'")
     master = designs.refresh(store)
+    with store.session(write=True) as db:
+        db.execute("UPDATE usage_sync SET synced=?,author=?,versions=? WHERE id=1", (now(), author.strip(), json.dumps(versions)))
     with store.session() as db:
         return {**state(store, db), "master": master}
 

@@ -277,7 +277,7 @@ def test_bulk_submission_has_no_page_limit(harness, words):
     assert any("검증된 인용 없음" in w for w in pending["warnings"])
 
 
-def test_same_path_different_schemas_cannot_be_submitted(harness, words):
+def test_same_path_in_two_schemas_is_listed_and_submitted_as_two_sources(harness, words):
     client, _, _ = harness
     store, url, body, _ = prepare(client)
     with store.session(write=True) as db:
@@ -289,7 +289,11 @@ def test_same_path_different_schemas_cannot_be_submitted(harness, words):
     assert any("schema" in g["reasons"] for g in client.get(path+"/conflicts").json()["items"])
     for line in body["lines"]:
         apply(client, path, line)
-    assert client.post(path+"/submit", json=submission(86, 87, merge_groups=[[86, 87]])).status_code == 409
+    assert client.post(path+"/submit", json=submission(86, 87)).status_code == 409
+    assert client.post(path+"/submit", json=submission(86, 87, merge_groups=[[86, 87]])).is_success
+    with store.session() as db:
+        proposed = json.loads(db.execute("SELECT proposed FROM changes ORDER BY id DESC LIMIT 1").fetchone()[0])
+    assert {(s["schema"], s["table"]) for s in proposed["sources"]} == {("DATA", "ASSET_LOG"), ("SECOND", "ASSET_LOG")}
 
 
 def test_unconfirmed_ai_estimates_and_different_meaning(harness, publish_standard, monkeypatch):

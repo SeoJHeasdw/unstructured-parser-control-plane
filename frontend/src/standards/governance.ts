@@ -46,7 +46,8 @@ export type Source = { folder: string; format: string; pages: number; links: num
 export type Hit = { id: number; source: number; title: string; location: string; body: string };
 type Registration = { id: number; duplicate: boolean; size: number; empty: number; error?: string };
 export type FolderNote = { domain: string; path: string; note: string };
-export type SyncProgress = {running: boolean; stage: string; done: number; total: number};
+/** unread: 이번에 읽지 못한 폴더(앞 20개), full: 자료가 너무 많아 앞부분만 읽음 */
+export type SyncProgress = {running: boolean; stage: string; done: number; total: number; unread?: string[]; unread_count?: number; full?: boolean};
 export const sources = (retryErrors = false, scan = true) => send<{sources: Source[]; folders: FolderNote[]; root?: string; root_setting?: string; connected: boolean; sync?: SyncProgress}>(
   '/api/standards/sources' + (retryErrors ? '?retry_errors=true' : scan ? '' : '?scan=false'));
 export const sourcesProgress = () => send<SyncProgress>('/api/standards/sources/progress');

@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS sources(
     id INTEGER PRIMARY KEY, domain TEXT, title TEXT, created TEXT, digest TEXT, size INTEGER,
     UNIQUE(domain,title,digest)
 );
+CREATE TABLE IF NOT EXISTS source_ids(id INTEGER PRIMARY KEY CHECK(id=1), last INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS source_retired AFTER DELETE ON sources
+BEGIN UPDATE source_ids SET last=max(last,OLD.id); END;
 CREATE TABLE IF NOT EXISTS passages(
     id INTEGER PRIMARY KEY, source INTEGER REFERENCES sources, location TEXT, body TEXT
 );
@@ -167,6 +170,9 @@ CREATE TABLE IF NOT EXISTS source_files(
     source INTEGER PRIMARY KEY REFERENCES sources, path TEXT NOT NULL UNIQUE, bytes INTEGER NOT NULL,
     mtime REAL NOT NULL, error TEXT NOT NULL DEFAULT ''
 );
+INSERT OR IGNORE INTO source_ids SELECT 1, max(
+    (SELECT coalesce(max(id),0) FROM sources),
+    (SELECT coalesce(max(d.value),0) FROM registrations r, json_each(coalesce(r.documents,'[]')) d));
 """
 for _topic, _tables in {"sources": ("sources", "source_files", "source_links"),
                          "requests": ("batches", "changes"), "dictionary": ("published",)}.items():

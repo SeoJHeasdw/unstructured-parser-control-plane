@@ -9,7 +9,7 @@ import type { Column, SourceTarget } from './governance';
 import ColumnInspector from './ColumnInspector';
 import DocumentReader from './DocumentReader';
 import DesignGrid from './DesignGrid';
-import { mappingLabels } from './TermColumns';
+import { mappingLabels, mappingViews } from './TermColumns';
 import { FilterSummary } from './ColumnFilter';
 import { decodeRules, encodeRules, withRule } from './columnFilters';
 import type { FilterSource } from './columnFilters';
@@ -19,6 +19,7 @@ import type { Edit, Filter, Page, Row } from './designs';
 import SyncControl from './SyncControl';
 import { useSources } from './useSources';
 import TermReview from './TermReview';
+import RequestConflicts from './RequestConflicts';
 import { RecommendationDialog } from './RecommendationDialog';
 import type { Scope } from './recommendations';
 import { Transfer } from './Transfer';
@@ -27,6 +28,7 @@ import './designs.css';
 
 type Props = {ref?: React.Ref<{offerSelection: () => boolean}>; active:boolean; onNavigate:(route: WorkspaceRoute)=>void};
 const LIMIT = 100;
+const VIEW_KEY = 'docops.standards.mapping.view';
 type Ask = {kind:'request'|'delete'|'restore'; scope:'selected'|'filtered'};
 const TITLES: Record<Ask['kind'], string> = {request:'용어 일괄 신청', delete:'원천 행 삭제', restore:'삭제한 행 복원'};
 const VERBS: Record<Ask['kind'], string> = {request:'신청하기', delete:'삭제', restore:'복원'};
@@ -50,7 +52,11 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const [detail,setDetail] = useState<Row>();
   const [reading,setReading] = useState<SourceTarget>();
   const [by,setBy] = useState(rememberedName), [note,setNote] = useState(''), [key,setKey] = useState('');
+  const [view,setView] = useState(()=>{const saved=localStorage.getItem(VIEW_KEY) ?? '';return saved in mappingViews ? saved : 'all';});
   const [ask,setAsk] = useState<Ask>();
+  const [screen,setScreen] = useState<{result?:api.RequestCheck; error?:string}>({});
+  const [hold,setHold] = useState(false);
+  const [left,setLeft] = useState<number[]>();
   const [stale,setStale] = useState(false);
   const sheet=data?.design;
   const [loadFailed,setLoadFailed] = useState(false);
@@ -190,14 +196,25 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     } catch (e) { setError((e as Error).message); }
     finally { moving.current = false; setBusy(false); }
   }
+  const asking = ask?.kind==='request' ? ask.scope : undefined;
+  const wanted = asking==='selected' ? (left ?? ready.map(r=>r.line)).join() : '';
+  useEffect(()=>{
+    setScreen({});setHold(false);
+    if (!asking || !sheet || asking==='selected' && !wanted) return;
+    let live=true;
+    const timer=window.setTimeout(()=>api.checkRequest(sheet.id,sheet.revision,asking==='selected' ? {lines:wanted.split(',').map(Number)} : {filters:filter,count:data?.ready ?? 0})
+      .then(result=>{if(live)setScreen({result});},e=>{if(live)setScreen({error:(e as Error).message});}),left ? 250 : 0);
+    return ()=>{live=false;window.clearTimeout(timer);};
+  },[asking,wanted,sheet?.id,sheet?.revision]);
+  const conflicts = screen.result?.held ?? 0;
   async function confirm(reviewed:Row[] = []) {
     if (!sheet || !data || !ask || busy) return;
     setBusy(true);clear();
     try {
       const filtered={filters:filter,count:counts[ask.kind]};
       if (ask.kind==='request') {
-        const result=await api.apply(sheet.id,sheet.revision,by,note,ask.scope==='selected' ? {lines:reviewed.map(r=>r.line)} : filtered);
-        toast('용어 '+result.count.toLocaleString()+'건을 신청했습니다.',{action:linkTo({page:'candidates',batch:result.batch},'신청 #'+result.batch+' 보기')});
+        const result=await api.apply(sheet.id,sheet.revision,by,note,ask.scope==='selected' ? {lines:reviewed.map(r=>r.line)} : filtered,hold ? conflicts : undefined);
+        toast('용어 '+result.count.toLocaleString()+'건을 신청했습니다.'+(hold ? ' 값이 서로 다른 '+conflicts.toLocaleString()+'행은 보류했습니다.' : ''),{action:linkTo({page:'candidates',batch:result.batch},'신청 #'+result.batch+' 보기')});
       } else if (ask.kind==='delete') {
         const result=await api.remove(sheet.id,sheet.revision,by,{lines:removable.map(r=>r.line)});
         toast(result.count.toLocaleString()+'행을 삭제(DEL_YN=Y)했습니다. 상태 ‘삭제’로 거르면 볼 수 있습니다.');
@@ -247,6 +264,9 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
           <button className="text-button" disabled={cell || busy} onClick={()=>change(api.emptyFilter)}>전체 필터 해제</button>}
         <span className="std-spacer"/>
         <div className="design-tools">
+          <select className="ui-select" aria-label="보이는 열" data-tip="필요한 열만 봅니다. 값과 필터는 그대로입니다." disabled={cell || busy} value={view}
+            onChange={e=>{setView(e.target.value);localStorage.setItem(VIEW_KEY,e.target.value);}}>
+            {Object.entries(mappingViews).map(([key,item])=><option key={key} value={key}>{item.label}</option>)}</select>
           <button className="button-quiet" aria-label="목록 새로고침" data-tip="목록 새로고침" disabled={locked} onClick={()=>{clear();reload();}}><RefreshCw size={15}/></button>
           {id && <a className="button-quiet" href={api.excel(id)} aria-label="Excel 내려받기" data-tip="현재 원천 마스터 전체를 Excel로 내려받기"><FileSpreadsheet size={15}/></a>}
           <button className="button-quiet" disabled={locked || !!adding || !!bulk} onClick={()=>{clear();setAdding('remove');}}
@@ -281,7 +301,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
             <Trash2 size={15}/>선택 {removable.length}행 삭제</button>}
           {(selection.length ? ready.length>0 : data.ready>0) && <button className="button-secondary" disabled={locked || loadFailed || stale}
             data-tip="사전으로 채워 바로 신청할 수 있는 행을 검토하고 승인 관리로 보냅니다."
-            onClick={()=>{clear();setAsk({kind:'request',scope});}}>
+            onClick={()=>{clear();setLeft(undefined);setAsk({kind:'request',scope});}}>
             {selection.length?'선택 '+ready.length+'건':'신청 가능 '+data.ready.toLocaleString()+'건'} 용어 신청 검토</button>}
           <button className="button-secondary" disabled={locked || loadFailed || stale || !data.matched}
             data-tip="100행이 넘는 원천을 페이지를 넘나들며 골라 대량 추천 초안을 만듭니다."
@@ -297,7 +317,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
         '페이지와 필터를 바꿔도 선택을 유지합니다. 필터 전체 선택은 누적 선택을 대체합니다.'}</div>}
       <FilterSummary rules={rules} labels={mappingLabels} show={(column,value)=>column==='state'?api.states[value as Row['state']] ?? value:value}
         change={next=>filters?.change(next)}/>
-      <DesignGrid key={sheet.id} filters={filters} rows={data.rows} selected={checked} selecting={!!bulk}
+      <DesignGrid key={sheet.id} hide={mappingViews[view].hide} filters={filters} rows={data.rows} selected={checked} selecting={!!bulk}
         select={selectPage} disabled={loading || busy || loadFailed} editing={setCell} save={save} error={setError} detail={row=>{clear();setDetail(row);}}/>
       {!data.rows.length &&
         <p className="std-none">조건에 맞는 컬럼이 없습니다. <button className="text-button" onClick={()=>change(api.emptyFilter)}>필터 지우기</button></p>}
@@ -321,7 +341,10 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
       }}/>}
     {active && ask?.kind==='request' && sheet && <TermReview rows={ready}
       filtered={ask.scope==='filtered' ? {id:sheet.id,revision:sheet.revision,filter,count:counts.request} : undefined}
-      by={by} setBy={setBy} note={note} setNote={setNote} busy={busy} blocked={stale}
+      held={hold ? screen.result?.held_lines : undefined} selectionChanged={rows=>setLeft(rows.map(r=>r.line))}
+      notice={(screen.result || screen.error || asking==='filtered' || !!wanted) && <RequestConflicts {...screen} hold={hold} setHold={setHold} busy={busy}
+        find={name=>{setAsk(undefined);setSelection([]);setPage(0);setFilter({...api.emptyFilter,q:name});}}/>}
+      by={by} setBy={setBy} note={note} setNote={setNote} busy={busy} blocked={stale || !screen.result || !!conflicts && !hold}
       error={stale ? '목록이 변경됐습니다. 최신 값을 확인하세요.' : error}
       close={()=>setAsk(undefined)} confirm={confirm}/>}
     {active && ask && ask.kind!=='request' && sheet && <Modal open submitOnEnter title={TITLES[ask.kind]} onClose={()=>{if(!busy)setAsk(undefined);}}

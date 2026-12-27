@@ -6,8 +6,10 @@ export function standardsUrl(url: string) {
   return root + 'practice/' + url.slice(root.length);
 }
 export type Kind = 'words' | 'terms' | 'domains';
-export type Origin = {system: string; table: string; column: string};
-export const sourcePathText = (row: Origin) => [row.system,row.table,row.column].filter(Boolean).join('.');
+export type Origin = {system: string; schema?: string; table: string; column: string};
+/** 서버의 source_path와 같은 글. 스키마가 있으면 네 칸이고, 시스템이 비면 앞의 점을 남긴다. */
+export const sourcePathText = (row: Origin) => row.schema ? [row.system,row.schema,row.table,row.column].join('.') :
+  [row.system,row.table,row.column].filter(Boolean).join('.');
 export type Cleanup = {line: number; before: string; prefix: string; after: string};
 export type FieldDef = { key: string; label: string; required: boolean };
 export type Columns = Record<string, number | null>;
@@ -34,7 +36,7 @@ export type Preview = Shape & DictionarySummary & { blocking_error?: string | nu
 export type Removed = '' | 'include' | 'only';
 /** master는 방금 한 동기화가 원천 마스터에서 바꾼 행 수. */
 export type SyncState = { synced: string | null; by: string; stale: boolean;
-  master?: { linked: number; unlinked: number; filled: number; changed: number } };
+  master?: { linked: number; unlinked: number; filled: number; changed: number; schema_check?: number; skipped?: number } };
 export type Piece = { text: string; kind: 'word' | 'synonym' | 'forbidden' | 'digits' | 'unknown'; name: string; abbr: string };
 export type TermRef = { sources?: string[]; id?: string; name: string; abbr: string; domain: string };
 export type NameRow = {

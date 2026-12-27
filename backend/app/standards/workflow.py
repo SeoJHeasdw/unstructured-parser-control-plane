@@ -220,8 +220,8 @@ TERM_COLUMNS = {
     **CHANGE_COLUMNS,
     **{key: f"json_extract({TERM_ENTRY},'$.{key}')" for key in ("description", "abbr", "domain", "english", "words")},
     **{key: f"coalesce(json_extract(m.payload,'$.{key}'),json_extract({TERM_ENTRY},'$.sources[0].{key}'))"
-       for key in ("column", "system", "table")},
-    **{key: f"json_extract(m.payload,'$.{key}')" for key in ("datatype", "schema", "korean")},
+       for key in ("column", "system", "table", "schema")},
+    **{key: f"json_extract(m.payload,'$.{key}')" for key in ("datatype", "korean")},
 }
 
 

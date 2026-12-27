@@ -11,7 +11,7 @@ from itertools import accumulate, islice, product
 import re
 import unicodedata
 
-from app.standards.dictionary import Term, Word, name_key, source_path
+from app.standards.dictionary import Term, Word, name_key, short_path, source_path
 from app.standards.table import Field
 
 SEPARATOR = "_"
@@ -99,11 +99,26 @@ class Lexicon:
                 self.terms_by_english[name_key(re.sub(r"[_-]", "", term.english))].append(term)
             self.term_groups[name_key(term.name)].append(term)
             for source in term.sources:
-                self.by_source[name_key(source_path(source))].append(term)
+                self.by_source[name_key(short_path(source))].append((name_key(source.get("schema", "")), term))
             if term.abbr:
                 self.terms_by_abbr[term.abbr].append(term)
         self.terms_by_name = {k: group[0] for k, group in self.term_groups.items() if len(group) == 1}
         self._grams: dict[str, list[str]] | None = None
+
+    def at_source(self, source: dict, *, crowded: bool = False) -> list[Term]:
+        """원천에 연결된 승인 용어. 스키마가 어느 한쪽에만 적혀 있으면 그 자리에 스키마가 하나뿐일 때만(crowded가 아닐 때) 같은 원천으로 본다."""
+        rows = self.by_source.get(name_key(short_path(source)), ())
+        schema = name_key(source.get("schema", ""))
+        exact = [term for found, term in rows if found == schema]
+        if exact and (schema or not crowded):
+            return exact
+        if crowded or len({found for found, _ in rows if found}) > 1:
+            return []
+        return [term for found, term in rows if not found or not schema]
+
+    def unplaced(self, source: dict) -> list[Term]:
+        """같은 시스템·테이블·컬럼에 연결됐지만 스키마를 적지 않은 승인 용어."""
+        return [term for found, term in self.by_source.get(name_key(short_path(source)), ()) if not found]
 
     def related_terms(self, texts: list[str], limit: int) -> list[Term]:
         """이름의 두 글자 조각이 겹치는 승인 용어. 이름 전체에서 겹친 비율이 큰 것부터."""

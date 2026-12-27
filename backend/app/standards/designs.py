@@ -7,7 +7,8 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 
 from app.standards import column_filters, columns, links, naming, workflow
-from app.standards.dictionary import FORMATS, TERM_ABBR, Term, domain_code, domain_label, name_key, source_path, to_dict
+from app.standards.dictionary import (FORMATS, TERM_ABBR, Term, domain_code, domain_label, make_source, merge_sources, name_key,
+                                      short_path, source_path, to_dict)
 from app.standards.workflow import encode
 
 PAGE = 100
@@ -15,6 +16,7 @@ EDITABLE = {"name", "abbr", "definition", "domain", "system", "table"}
 LOCKED = {"approved", "pending", "deleted"}
 MASTER = "원천 마스터"
 LINKED = "원천 매핑 일치"
+SCHEMA_CHECK = "스키마 확인 필요"
 STATES = {"missing": "입력 필요", "ready": "사전으로 채움", "ai": "AI 초안", "reviewed": "검토 완료", "linked": "이미 매핑됨",
           "pending": "승인 대기", "rejected": "반려", "approved": "승인 완료", "deleted": "삭제"}
 TEMPLATE = {"add": ("원천 시스템", "원천 스키마", "원천 테이블", "원천 컬럼", "자료형", "기존 한글명", "기존 설명"),
@@ -34,7 +36,15 @@ def listing(store):
 
 
 def origin(row):
-    return {key: row.get(key, "") for key in ("system", "table", "column")}
+    return make_source(row.get("system", ""), row.get("table", ""), row.get("column", ""), row.get("schema") or "")
+
+
+def crowded(db, design):
+    """원천 마스터에 스키마만 다른 행이 있는 시스템·테이블·컬럼."""
+    return columns.crowded_paths({"system": system or "", "schema": schema, "table": table or "", "column": column or ""}
+                                 for system, schema, table, column in db.execute(
+        """SELECT DISTINCT system,json_extract(payload,'$.schema'),tbl,json_extract(payload,'$.column')
+           FROM design_rows WHERE design=? AND state!='deleted'""", (design,)))
 
 
 def state(row):
@@ -92,8 +102,7 @@ class Recommendations:
             self.domains[name_key(domain["name"])].append(domain)
 
     def complete(self, row):
-        path = name_key(source_path(origin(row)))
-        matches = self.lexicon.by_source.get(path, ())
+        matches = self.lexicon.at_source(origin(row))
         term = matches[0] if len(matches) == 1 and name_key(matches[0].name) == name_key(row["name"]) else None
         term = term or self.lexicon.terms_by_name.get(name_key(row["name"]))
         key = (row["name"], term.line if term else None, row.get("datatype", ""))
@@ -140,7 +149,7 @@ def prepare(store, body, rows):
             if row.get(key):
                 row["source_" + key] = row[key]
         if body.system or body.table:
-            row.update(columns.analyze(lexicon, row["column"], row["korean"], row["system"], row["table"]))
+            row.update(columns.analyze(lexicon, row["column"], row["korean"], row["system"], row["table"], row.get("schema") or ""))
         rules.complete(row)
     return samples
 
@@ -328,7 +337,9 @@ def suggest(store, design, body, chat):
     with store.session() as db:
         sheet = metadata(db, design)
         row = checked(db, design, body.line, body.version)
+        shared = name_key(short_path(origin(row))) in crowded(db, design)
     args = SimpleNamespace(column=row["column"], korean=row["name"], table=row["table"], system=row["system"],
+                           schema=row.get("schema") or "", crowded=shared,
                            sample=body.sample, datatype=row["datatype"], domain=sheet["area"], source=sheet["source"],
                            hint="", generate=True, allow_inference=body.allow_inference, allow_name=body.allow_name)
     result = columns.advise(store, args, chat)
@@ -363,30 +374,72 @@ def export_rows(store, design):
           r.get("draft", {}).get("citation") or r.get("draft", {}).get("basis", "")] for r in rows])]
 
 
+def _requested(store, db, design, body):
+    """신청할 행: 표에서 고른 줄이거나 필터에 걸린 행 전체."""
+    info = metadata(db, design)
+    if body.revision != info["revision"]:
+        raise HTTPException(409, "다른 사람이 작업표를 변경했습니다. 최신 값을 확인하고 다시 신청하세요.")
+    if body.lines:
+        sql = "design=? AND line IN (" + ",".join("?" for _ in body.lines) + ")"
+        params = [design, *body.lines]
+    else:
+        sql, params = where(design, **body.filters.model_dump())
+    sql += " AND state IN ('ready', 'reviewed')"
+    rows = [json.loads(item[0]) for item in db.execute("SELECT payload FROM design_rows r WHERE " + sql + " ORDER BY line", params)]
+    if not rows or len(rows) != (len(body.lines) or body.count):
+        raise HTTPException(409, "신청할 수 있는 행이 달라졌습니다. 원천 테이블·용어명·영문 약어를 확인하세요.")
+    return info, rows
+
+
+SHOWN_CONFLICTS = 200
+
+
+def check_request(store, design, body):
+    """신청하기 전에 함께 신청할 수 없는 행을 모두 찾는다. 아무것도 저장하지 않는다."""
+    if bool(body.lines) == (body.filters is not None):
+        raise HTTPException(422, "신청할 행 또는 필터를 확인하세요.")
+    with store.session() as db:
+        _, rows = _requested(store, db, design, body)
+        changes, _, held = screened(rows, store.read("terms", db) or {}, links.catalog(store, db), store.lexicon(db), crowded(db, design))
+    lines = {line for item in held for line in item["lines"]}
+    return {"rows": len(rows), "ready": len(rows) - len(lines), "terms": len(changes), "held": len(lines), "held_lines": sorted(lines), "conflicts_total": len(held),
+            "conflicts": [{**item, "lines": item["lines"][:50], "count": len(item["lines"])} for item in held[:SHOWN_CONFLICTS]]}
+
+
 def requests(store, design, body, address):
     if not body.author.strip() or bool(body.lines) == (body.filters is not None):
         raise HTTPException(422, "요청자와 신청할 행 또는 필터를 확인하세요.")
     with store.session(write=True) as db:
-        info = metadata(db, design)
-        if body.revision != info["revision"]:
-            raise HTTPException(409, "다른 사람이 작업표를 변경했습니다. 최신 값을 확인하고 다시 신청하세요.")
-        if body.lines:
-            sql = "design=? AND line IN (" + ",".join("?" for _ in body.lines) + ")"
-            params = [design, *body.lines]
-        else:
-            sql, params = where(design, **body.filters.model_dump())
-        sql += " AND state IN ('ready', 'reviewed')"
-        rows = [json.loads(item[0]) for item in db.execute("SELECT payload FROM design_rows r WHERE " + sql + " ORDER BY line", params)]
-        if not rows or len(rows) != (len(body.lines) or body.count):
-            raise HTTPException(409, "신청할 수 있는 행이 달라졌습니다. 원천 테이블·용어명·영문 약어를 확인하세요.")
+        info, rows = _requested(store, db, design, body)
         return enqueue_rows(store, db, info, rows, body, address)
+
+
+OUTDATED = "인용한 업무 자료가 바뀌거나 지워짐 · 설명의 근거 재확인 필요"
+
+
+def current_citations(db, rows):
+    """지금 자료에서 다시 찾은 인용만 승인자에게 보낸다. 찾지 못한 인용은 빼고 그 사실을 적는다."""
+    for row in rows:
+        target = row.get("target") or {}
+        if row.get("citation") and target.get("source") and target.get("quote") and not db.execute(
+                "SELECT 1 FROM passages p JOIN source_files f ON f.source=p.source WHERE p.source=? AND instr(p.body,?)>0",
+                (target["source"], target["quote"])).fetchone():
+            row = {**row, "citation": "", "target": None, "outdated": True}
+        yield row
 
 
 def enqueue_rows(store, db, info, rows, body, address, *, validate=None):
     design = info["id"]
+    rows = list(current_citations(db, rows))
     current = store.read("terms", db) or {}
     book = links.catalog(store, db)
-    changes, groups = grouped_changes(rows, current, book)
+    held = []
+    if getattr(body, "held", None) is None:
+        changes, groups = grouped_changes(rows, current, book, store.lexicon(db), crowded(db, design))
+    else:
+        changes, groups, held = screened(rows, current, book, store.lexicon(db), crowded(db, design))
+        if sum(len(item["lines"]) for item in held) != body.held or not changes:
+            raise HTTPException(409, "보류할 행이 달라졌습니다. 충돌을 다시 확인하고 신청하세요." if changes else "보류한 행을 빼면 신청할 행이 없습니다.")
     if validate:
         validate(changes, groups)
     proposal = SimpleNamespace(label=(info["label"] + " · " + body.note.strip())[:120].rstrip(" ·"),
@@ -396,74 +449,143 @@ def enqueue_rows(store, db, info, rows, body, address, *, validate=None):
     db.executemany("UPDATE design_rows SET version=version+1,state='pending',change_id=? WHERE design=? AND line=?",
                    ((cid, design, line) for cid, lines in zip(ids, groups, strict=True) for line in lines))
     bump(db, design)
-    return receipt
+    return {**receipt, "held": body.held} if held else receipt
 
 
-def grouped_changes(rows, current, book):
-    by_name, by_path = defaultdict(list), defaultdict(list)
+class Conflict(HTTPException):
+    """함께 신청할 수 없는 행. group은 한 용어로 묶이는 행 전체를, lines는 그 행만을 가리킨다."""
+
+    def __init__(self, status, detail, *, lines=(), group=None):
+        super().__init__(status, detail)
+        self.lines, self.group = list(lines), group
+
+
+FIELDS = {"abbr": "영문 약어", "domain": "도메인", "definition": "용어 설명", "english": "영문명"}
+
+
+def screened(rows, current, book, lexicon, shared=frozenset()):
+    """(신청할 변경, 변경마다의 줄, 보류한 충돌 [{lines, name, message, fields}]). 한 용어의 행끼리 어긋나면 그 용어의 행을 모두 보류한다."""
+    found = []
+    while True:
+        held = []
+        changes, groups = grouped_changes(rows, current, book, lexicon, shared, held)
+        if not held:
+            return changes, groups, found
+        found += held
+        gone = {line for item in held for line in item["lines"]}
+        rows = [row for row in rows if row["line"] not in gone]
+
+
+def _differences(rows):
+    """행끼리 다른 칸과 값마다의 행 수(많은 것부터)."""
+    out = []
+    for field, label in FIELDS.items():
+        values = defaultdict(list)
+        for row in rows:
+            if value := (row.get(field) or "").strip():
+                values[value].append(row["line"])
+        if len(values) > 1:
+            shown = sorted(values.items(), key=lambda item: -len(item[1]))
+            out.append({"label": label, "values": [{"value": value, "count": len(lines), "line": lines[0]} for value, lines in shown[:5]], "total": len(shown)})
+    return out
+
+
+def grouped_changes(rows, current, book, lexicon, shared=frozenset(), held=None):
+    """행을 용어별로 묶은 변경. 어긋난 행이 있으면 오류로 멈추고, held를 주면 멈추지 않고 거기에 모두 모은다."""
+    by_name, entries = defaultdict(list), {}
     for entry in current.get("entries", []):
         by_name[name_key(entry["name"])].append(entry)
-        for source in entry.get("sources", []):
-            by_path[name_key(source_path(source))].append(entry)
+        entries[entry["line"]] = entry
     approved = by_name.keys() & {name_key(row["name"]) for row in rows}
     grouped, owners, english_by_group = {}, {}, {}
-    for row in rows:
+    members, broken = defaultdict(list), {}
+
+    def place(row):
         source = origin(row)
         if any(re.search(r"[.,;、\r\n]", v) for v in source.values()):
-            raise HTTPException(422, f'{row["line"]}행의 시스템·테이블·컬럼을 한 칸씩 나누세요.')
+            raise Conflict(422, f'{row["line"]}행의 시스템·테이블·컬럼을 한 칸씩 나누세요.', lines=[row["line"]])
         path = name_key(source_path(source))
         key = name_key(row["name"]), row["abbr"], name_key(row["domain"])
-        matches = by_path.get(path) or [t for t in by_name[key[0]] if t["abbr"] == row["abbr"]
+        linked = lexicon.at_source(source, crowded=name_key(short_path(source)) in shared)
+        matches = [entries[term.line] for term in linked] or [t for t in by_name[key[0]] if t["abbr"] == row["abbr"]
                                        and (not key[2] or not t.get("domain") or name_key(t["domain"]) == key[2])]
         if len(matches) > 1 or (matches and name_key(matches[0]["name"]) != key[0]):
-            raise HTTPException(409, f'{row["line"]}행의 기존 용어를 구별할 수 없습니다. 사전에서 원천과 동명 용어를 확인하세요.')
+            raise Conflict(409, f'{row["line"]}행의 기존 용어를 구별할 수 없습니다. 사전에서 원천과 동명 용어를 확인하세요.', lines=[row["line"]])
         prior = matches[0] if matches else None
         if not prior and key[0] not in approved and (found := naming.nonstandard(row["name"], book.lexicon)):
-            raise HTTPException(409, f'{row["line"]}행 ‘{row["name"]}’에 표준 단어가 아닌 말이 있습니다 · '
-                                     + ", ".join(piece["text"] for piece in found) + ". 단어로 먼저 신청해 승인받거나 표준 단어로 바꾸세요.")
+            raise Conflict(409, f'{row["line"]}행 ‘{row["name"]}’에 표준 단어가 아닌 말이 있습니다 · '
+                           + ", ".join(piece["text"] for piece in found) + ". 단어로 먼저 신청해 승인받거나 표준 단어로 바꾸세요.", lines=[row["line"]])
         group = ("existing", prior["line"]) if prior else key
-        if owners.setdefault(path, (group, row.get("schema"))) != (group, row.get("schema")):
-            raise HTTPException(409, f'{row["line"]}행의 원천에 서로 다른 용어 또는 스키마가 있습니다. 시스템·테이블을 구분해 주세요.')
+        owner, first = owners.setdefault(path, (group, row["line"]))
+        if owner != group:
+            raise Conflict(409, f'{row["line"]}행과 같은 원천에 다른 용어가 있습니다. 시스템·스키마·테이블을 구분해 주세요.', lines=[first, row["line"]])
+        members[group].append(row)
         if group not in grouped:
             after = dict(prior) if prior else to_dict(Term(row["name"], line=row["line"]))
             after.update(abbr=row["abbr"], description=row["definition"] or after.get("description", ""),
                          domain=row["domain"] or after.get("domain", ""), words=row["words"] or after.get("words", ""))
             if not prior:
                 after["english"] = row.get("english") or links.computed(book.words, book.parts(after), "english")
-            grouped[group] = (prior, after, {name_key(source_path(s)): s for s in after.get("sources", [])}, [], set())
+            grouped[group] = (prior, after, list(after.get("sources", [])), [], set())
         _, after, sources, lines, notes = grouped[group]
         english = row.get("english")
         if english:
             first_line, first_value = english_by_group.setdefault(group, (row["line"], english))
             if first_value != english:
-                raise HTTPException(409, f'{row["line"]}행과 {first_line}행의 영문명이 다릅니다. 따로 신청하거나 값을 맞추세요.')
+                raise Conflict(409, f'{row["line"]}행과 {first_line}행의 영문명이 다릅니다. 따로 신청하거나 값을 맞추세요.', group=group)
             if not prior or row.get("origins", {}).get("english") == "manual":
                 if prior and english != prior.get("english"):
                     notes.add("직접 입력한 영문명으로 변경")
                 after["english"] = english
         if row["abbr"] != after["abbr"] or (key[2] and key[2] != name_key(after["domain"])) or (
                 row["definition"] and after["description"] and row["definition"] != after["description"]):
-            raise HTTPException(409, f'{row["line"]}행과 {lines[0]}행의 용어 설명·약어·도메인이 다릅니다. 따로 신청하거나 값을 맞추세요.')
+            raise Conflict(409, f'{row["line"]}행과 {lines[0]}행의 용어 설명·약어·도메인이 다릅니다. 따로 신청하거나 값을 맞추세요.', group=group)
         after["description"] = row["definition"] or after["description"]
-        sources[path] = source
+        sources.append(source)
         lines.append(row["line"])
+        if row.get("outdated"):
+            notes.add(OUTDATED)
         if row.get("citation"):
             notes.add(row["citation"])
         elif row["basis"].startswith("AI"):
             notes.add(row["basis"] + " · 검증된 인용 없음")
         elif row.get("origins", {}).get("definition") == "ai":
             notes.add("AI 용어 설명 · 검증된 인용 없음")
+    apart = []                  # 용어로 묶기 전에 걸린 행: (까닭, 줄)
+    for row in rows:
+        try:
+            place(row)
+        except Conflict as exc:
+            if held is None:
+                raise
+            if exc.group is None:
+                apart.append((exc.detail, exc.lines))
+            else:
+                broken.setdefault(exc.group, exc.detail)
     changes, groups = [], []
-    for prior, after, sources, lines, notes in grouped.values():
-        after["sources"] = list(sources.values())
+    for group, (prior, after, sources, lines, notes) in grouped.items():
+        if group in broken:
+            continue
+        after["sources"] = merge_sources(sources)
         if after == prior:
-            raise HTTPException(409, f"{lines[0]}행은 승인본과 같습니다. 신청 대상에서 제외하세요.")
+            message = f"{lines[0]}행은 승인본과 같습니다. 신청 대상에서 제외하세요."
+            if held is None:
+                raise HTTPException(409, message)
+            broken[group] = message
+            continue
         checks = book.describe(after)["checks"] + naming.cautions(book.parts(after), book.lexicon)
         expected = links.computed(book.words, book.parts(after), "abbr")
         if expected and expected != after["abbr"]:
             checks.append("단어 사전 약어와 다름 · " + expected)
         changes.append(("edit" if prior else "add", after["name"], prior, after, checks + sorted(notes)))
         groups.append(lines)
+    if held is not None:
+        names, taken = {row["line"]: row["name"] for row in rows}, set()
+        for message, lines, among in [*((message, [row["line"] for row in members[group]], members[group]) for group, message in broken.items()),
+                                      *((message, lines, []) for message, lines in apart)]:
+            if lines := [line for line in lines if line not in taken]:
+                held.append({"lines": lines, "name": names[lines[0]], "message": message, "fields": _differences(among)})
+                taken.update(lines)
     return changes, groups
 
 
@@ -495,9 +617,15 @@ def master(store):
         return design
 
 
-def relinked(row, current, lexicon, rules, analyzed):
+def relinked(row, current, lexicon, rules, analyzed, shared=False):
     """승인된 사전에 맞춘 행과 상태. 사람이 고친 행은 같은 이름의 용어에 연결됐거나, 비어 있던 약어가 풀릴 때만 바꾼다."""
-    matches = lexicon.by_source.get(name_key(source_path(origin(row))), ())
+    matches = lexicon.at_source(origin(row), crowded=shared)
+    held = []
+    if shared and not matches and (held := lexicon.unplaced(origin(row))):
+        if current == "approved":
+            return row, current
+        same = [term for term in held if name_key(term.name) == name_key(row.get("korean") or "")]
+        matches, held = (same, []) if len(same) == 1 else (matches, held)
     term = matches[0] if len(matches) == 1 else None
     if len(matches) > 1 and current in ("linked", "approved"):
         return row, current
@@ -524,6 +652,8 @@ def relinked(row, current, lexicon, rules, analyzed):
         analyzed[key] = columns.analyze(lexicon, *key)
     new.update(analyzed[key], domain=row.get("source_domain", ""), definition=row.get("source_definition", ""))
     rules.complete(new)
+    if held:
+        new["basis"] = SCHEMA_CHECK
     return new, state(new)
 
 
@@ -532,7 +662,7 @@ PERSONAL = {"reviewed", "described", "draft", "manual", "manual_column", "recomm
 
 def refresh(store):
     """원천 마스터의 매핑 상태와 사전으로 채운 값을 승인된 사전에 맞춘다. 승인 대기·삭제 행은 두고, 계산하는 동안 바뀐 행은 건너뛴다."""
-    counts = {"linked": 0, "unlinked": 0, "filled": 0, "changed": 0}
+    counts = {"linked": 0, "unlinked": 0, "filled": 0, "changed": 0, "schema_check": 0, "skipped": 0}
     with store.session() as db:
         item = db.execute("SELECT design FROM mapping_master WHERE id=1").fetchone()
         if not item:
@@ -540,10 +670,12 @@ def refresh(store):
         design = item[0]
         lexicon = store.lexicon(db)
         rules, analyzed, edits = Recommendations(links.catalog(store, db), lexicon), {}, []
+        shared = crowded(db, design)
         for line, version, current, payload in db.execute(
                 "SELECT line,version,state,payload FROM design_rows WHERE design=? AND state NOT IN ('pending','deleted')", (design,)):
             row = json.loads(payload)
-            new, after = relinked(row, current, lexicon, rules, analyzed)
+            new, after = relinked(row, current, lexicon, rules, analyzed, name_key(short_path(origin(row))) in shared)
+            counts["schema_check"] += new["basis"] == SCHEMA_CHECK
             if new != row or after != current:
                 edits.append((new, current, after, line, version))
     if not edits:
@@ -554,6 +686,7 @@ def refresh(store):
             if not db.execute("""UPDATE design_rows SET version=version+1,payload=?,search=?,system=?,tbl=?,state=?,
                                  change_id=CASE WHEN ?='approved' THEN change_id END WHERE design=? AND line=? AND version=?""",
                               (text, search, system, table, after, after, design, line, version)).rowcount:
+                counts["skipped"] += 1
                 continue
             counts["changed"] += 1
             counts["linked"] += after == "linked" != before

@@ -133,9 +133,15 @@ def linked_documents(db, rows):
     return [{"id": source, "tokens": sorted(names)[:6], "rows": len(lines)} for source, (names, lines) in ranked]
 
 
+def _present(db, documents):
+    """지금도 있는 자료만. 고른 뒤 지운 자료는 빼고 순서는 유지한다."""
+    alive = {r[0] for r in db.execute("SELECT source FROM source_files WHERE source IN (SELECT value FROM json_each(?))", (encode(documents),))}
+    return [source for source in documents if source in alive]
+
+
 def _selection(db, work, linked=None):
     if work["documents"] is not None:
-        return json.loads(work["documents"])
+        return _present(db, json.loads(work["documents"]))
     if linked is None:
         linked = linked_documents(db, [_row(db, work["design"], n) for n in json.loads(work["lines"])])
     return [d["id"] for d in linked]
@@ -177,7 +183,9 @@ def view(store, rid):
             for candidate in proposal.get(kind, []):
                 candidate["pieces"] = pieces_of(candidate["name"], lexicon)
     return {"id": rid, "words": words, "pending_words": waiting, "design": info, "author": work["author"], "created": work["created"], **mark,
-            "prompt": work["prompt"], "documents": chosen, "context": context, "linked": [{**d, **names.get(d["id"], {})} for d in linked],
+            "prompt": work["prompt"], "documents": chosen, "context": context,
+            "removed_documents": len(json.loads(work["documents"])) - len(chosen) if work["documents"] is not None else 0,
+            "linked": [{**d, **names.get(d["id"], {})} for d in linked],
             "names": {str(k): v.get("자료", "") for k, v in names.items()},
             "rows": [{**row, "proposal": stored.get(row["line"])} for row in rows]}
 
@@ -468,7 +476,7 @@ def glance(hit, row, queries=(), width=96):
 
 
 def dictionary_candidates(finish, row, standard):
-    result = columns.analyze(finish.lexicon, row["column"], row.get("korean", ""), row.get("system", ""), row.get("table", ""))
+    result = columns.analyze(finish.lexicon, row["column"], row.get("korean", ""), row.get("system", ""), row.get("table", ""), row.get("schema") or "")
     seen = {name_key(item["name"]) for item in standard}
     found = []
     for name in [result["name"], *result["candidates"]]:
@@ -651,9 +659,11 @@ def finalize(store, rid, line, chat, body):
     row["words"] = values["words"]
     notice = ""
     if term and term.description and origins.get("definition") != "manual":
+        if row["definition"] != term.description:
+            row.update(citation="", target=None)
         row["definition"], origins["definition"] = term.description, "term"
     elif shared:
-        row.update(definition=shared, described=mark)
+        row.update(shared, described=mark)
         origins["definition"] = "ai"
     elif wanted and picked:
         row["described"] = mark
@@ -671,10 +681,13 @@ def finalize(store, rid, line, chat, body):
 
 def _shared(db, work, row, mark):
     """이 신청에서 같은 확정 용어로 이미 만든 설명. 한 용어로 묶어 신청하므로 행마다 다르면 안 된다."""
-    found = db.execute("""SELECT json_extract(payload,'$.definition') FROM design_rows WHERE design=? AND line IN (SELECT value FROM json_each(?))
+    found = db.execute("""SELECT payload FROM design_rows WHERE design=? AND line IN (SELECT value FROM json_each(?))
                           AND line!=? AND json_extract(payload,'$.described')=? ORDER BY line LIMIT 1""",
                        (work["design"], work["lines"], row["line"], mark)).fetchone()
-    return found[0] if found else ""
+    if not found:
+        return None
+    other = json.loads(found[0])
+    return {"definition": other["definition"], "citation": other.get("citation", ""), "target": other.get("target")} if other["definition"] else None
 
 
 def _describe(store, chat, row, hits, finish, values, instruction, mark):
@@ -695,7 +708,7 @@ def _describe(store, chat, row, hits, finish, values, instruction, mark):
     text = assist.string(result.get("definition"), 2000)
     if not text:
         return "용어 설명을 쓸 단서를 찾지 못했습니다. 직접 입력하세요."
-    row.update(definition=text, described=mark)
+    row.update(definition=text, described=mark, citation="", target=None)
     row["origins"]["definition"] = "ai"
     if result.get("quote"):
         try:

@@ -7,7 +7,7 @@
 .gov-clean del { color: var(--bad); }
 .gov-clean > label:has(:checked) { color: var(--accent); }
 .gov-clean > label:not(:has(:checked)) del { text-decoration: none; }
-.gov-origin { display: grid; grid-template-columns: 1fr 1.4fr 1.4fr auto; gap: 10px; align-items: end; }
+.gov-origin { display: grid; grid-template-columns: 1fr 1fr 1.3fr 1.3fr auto; gap: 10px; align-items: end; }
 .gov-origin .button-quiet { min-height: 38px; }
 .gov-origins .gov-bar span, .gov-derive .gov-bar span { font-size: var(--fs-sm); color: var(--ink-3); }
 .gov-origins .gov-bar button, .gov-derive .gov-bar .text-button { margin-left: auto; }
@@ -178,7 +178,8 @@
 .review-scroll:has(.mapping-grid) { container-type:inline-size; }
 .review-table.mapping-grid > :is(thead,tbody) > tr > :is(th,td):not([colspan]) {
   &:is(td):nth-child(n+5) { white-space:normal; }
-  &:nth-child(17) { min-width:210px; }
+  &[data-col=compare] { min-width:210px; }
+  &[data-col=change] { width:280px; min-width:280px; max-width:280px; }
   &:last-child { position:sticky; right:0; z-index:1; min-width:90px; width:90px; box-shadow:var(--shadow-right); text-align:center; }
   &:is(th):last-child { z-index:3; }
   &:last-child:has(.col-filter), &:last-child:has(> b) { min-width:160px; width:160px; }

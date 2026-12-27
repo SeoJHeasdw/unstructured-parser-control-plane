@@ -4,7 +4,7 @@ import re
 from fastapi import HTTPException
 
 from app.standards import assist, evidence, naming
-from app.standards.dictionary import name_key
+from app.standards.dictionary import make_source, name_key, short_path
 from app.standards.table import Field
 
 FIELDS = (
@@ -42,9 +42,17 @@ def resolve(lexicon, name):
     return {"name": row["standard_name"], "abbr": row["abbr"], "basis": "단어 조합"}
 
 
-def analyze(lexicon, column, korean="", system="", table=""):
+def crowded_paths(rows):
+    """스키마만 다른 원천이 둘 이상인 시스템·테이블·컬럼."""
+    schemas = {}
+    for row in rows:
+        schemas.setdefault(name_key(short_path(row)), set()).add(name_key(row.get("schema") or ""))
+    return {path for path, found in schemas.items() if len(found) > 1}
+
+
+def analyze(lexicon, column, korean="", system="", table="", schema="", crowded=False):
     if system and table:
-        matches = lexicon.by_source.get(name_key(".".join((system, table, column))), [])
+        matches = lexicon.at_source(make_source(system, table, column, schema), crowded=crowded)
         if len(matches) == 1 and (not korean or name_key(matches[0].name) == name_key(korean)):
             term = matches[0]
             return {"name": term.name, "abbr": term.abbr, "basis": "원천 매핑 일치", "candidates": [term.name]}
@@ -72,16 +80,17 @@ def mapping(store, pasted):
     lexicon = store.lexicon()
     cache = {}
     rows = []
-    for line, row in pasted.rows:
-        data = {f.key: pasted.cell(row, f.key) for f in FIELDS}
+    entries = [(line, {f.key: pasted.cell(row, f.key) for f in FIELDS}) for line, row in pasted.rows]
+    crowded = crowded_paths(data for _, data in entries if data["column"])
+    for line, data in entries:
         if not data["column"]:
             continue
         if len(data["column"]) > 200 or len(data["korean"]) > 200 or len(data["sample"]) > 1000:
             raise HTTPException(422, f"{line}행의 컬럼·한글명은 200자, 표본은 1,000자까지입니다. 열을 확인해 주세요.")
-        path = name_key(".".join(data[key] for key in ("system", "table", "column")))
-        key = (data["column"], data["korean"], path if path in lexicon.by_source else "")
+        path = name_key(short_path(data))
+        key = (data["column"], data["korean"], *((path, data["schema"]) if path in lexicon.by_source else ("", "")))
         if key not in cache:
-            cache[key] = analyze(lexicon, data["column"], data["korean"], data["system"], data["table"])
+            cache[key] = analyze(lexicon, data["column"], data["korean"], data["system"], data["table"], data["schema"], path in crowded)
         rows.append({"line": line, **data, **cache[key]})
     return rows
 
@@ -107,7 +116,8 @@ INFER = """테이블·컬럼명, 자료형, 제공된 표본 패턴과 업무 �
 
 def advise(store, body, chat):
     lexicon = store.lexicon()
-    result = analyze(lexicon, body.column, body.korean, body.system, body.table)
+    place = body.system, body.table, getattr(body, "schema", ""), getattr(body, "crowded", False)
+    result = analyze(lexicon, body.column, body.korean, *place)
     query = " ".join([body.hint, body.column, body.system, body.table, body.korean, *result["candidates"],
                       *body.column.replace("_", " ").split()])
     hits = evidence.search(store, body.domain, query, related_to=getattr(body, "source", None))
@@ -137,7 +147,7 @@ def advise(store, body, chat):
     name = obj.get("name")
     if not isinstance(name, str) or not re.fullmatch(r"[가-힣A-Za-z0-9 _]{1,80}", name) or not re.search("[가-힣]", name):
         raise HTTPException(422, "한글명 후보를 확인할 수 없습니다.")
-    suggested = analyze(lexicon, body.column, name.strip(), body.system, body.table)
+    suggested = analyze(lexicon, body.column, name.strip(), *place)
     suggested.pop("candidates")
     response["suggestion"] = {**suggested, "quote": proof["quote"] if proof else "",
                               "inference": "" if proof else "AI 표본 추정" if body.sample.strip() else "AI 컬럼명 추정",

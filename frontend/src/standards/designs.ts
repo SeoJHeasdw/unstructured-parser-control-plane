@@ -40,8 +40,15 @@ export const load = (id:number,filter:Filter,page:number,readyOnly=false) =>
 export const choices = (id:number,filter:Filter,facet:string,valueQuery:string) =>
   send<Choices>(path(id)+'?'+new URLSearchParams([...query(filter),['facet',facet],['value_q',valueQuery]]));
 export const save = (id:number,edits:Edit[]) => send<Design>(path(id),json('PATCH',{edits}));
-export const apply = (id:number,revision:number,author:string,note:string,scope:{lines:number[]}|{filters:Filter;count:number}) =>
-  send<Receipt>(path(id)+'/requests',json('POST',{revision,author,note,...scope}));
+/** held: 신청 전 검사가 찾은 충돌 행 수. 주면 그 행을 보류하고 나머지를 신청한다. */
+export const apply = (id:number,revision:number,author:string,note:string,scope:{lines:number[]}|{filters:Filter;count:number},held?:number) =>
+  send<Receipt>(path(id)+'/requests',json('POST',{revision,author,note,...scope,...(held ? {held} : {})}));
+export type Conflict = {name:string; message:string; lines:number[]; count:number;
+  fields:{label:string; total:number; values:{value:string; count:number; line:number}[]}[]};
+export type RequestCheck = {rows:number; ready:number; terms:number; held:number; held_lines:number[]; conflicts_total:number; conflicts:Conflict[]};
+/** 함께 신청할 수 없는 행을 미리 모두 찾는다. 저장하지 않는다. */
+export const checkRequest = (id:number,revision:number,scope:{lines:number[]}|{filters:Filter;count:number}) =>
+  send<RequestCheck>(path(id)+'/requests/check',json('POST',{revision,...scope}));
 export const excel = (id:number) => standardsUrl(path(id)+'/xlsx');
 export const template = (mode:'add'|'remove') => standardsUrl(root+'/template?mode='+mode);
 export const master = () => send<{design:number}>(root+'/master');

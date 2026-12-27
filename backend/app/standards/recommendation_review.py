@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 from app.standards import assist, designs, register, recommendation_jobs as jobs, recommendations as drafts
 from app.standards import registration_metrics as metrics, registration_prompts as prompts
-from app.standards.dictionary import TERM_ABBR, name_key, source_path
+from app.standards.dictionary import TERM_ABBR, name_key, short_path, source_path
 from app.standards.workflow import encode, now
 
 FIELDS = ("name", "abbr", "domain", "definition", "english", "words")
@@ -99,7 +99,7 @@ def conflicts(job, entries):
     buckets = defaultdict(list)
     for member in entries:
         for kind, value in (("name", member["name"]), ("abbr", member["abbr"]),
-                            ("meaning", member["definition"]), ("source", source_path(designs.origin(member)))):
+                            ("meaning", member["definition"]), ("source", short_path(designs.origin(member)))):
             if key := name_key(value):
                 buckets[kind, key].append(member)
     for (kind, key), members in buckets.items():

@@ -60,15 +60,44 @@ def file_name(name: str) -> str:
     return name
 
 
-def scan(store) -> dict[str, tuple[int, float]]:
-    found: dict[str, tuple[int, float]] = {}
+class Listing(dict):
+    """폴더에서 본 파일(경로 → 크기·시각)과, 끝까지 읽은 폴더. 읽지 못한 곳의 파일은 사라졌다고 말할 수 없다."""
+
+    def __init__(self):
+        super().__init__()
+        self.folders: dict[str, set[str]] = {}
+        self.unread: list[str] = []
+        self.full = False
+
+    def gone(self, path: str) -> bool:
+        """이 파일이 지워졌다고 확인됐는지. 위 폴더부터 내려가며 목록에 없는 이름이 나올 때만 참이다."""
+        if path in self:
+            return False
+        at = ""
+        for name in path.split("/"):
+            if at not in self.folders:
+                return False
+            if name not in self.folders[at]:
+                return True
+            at += name + "/"
+        return False
+
+
+def scan(store) -> Listing:
+    found = Listing()
 
     def visit(folder: Path, rel: str, depth: int) -> bool:
-        names, files = _entries(folder)
+        listed = _entries(folder)
+        if listed is None:
+            found.unread.append(rel.rstrip("/"))
+            return True
+        names, files, held = listed
         for name, stat in files if rel else ():
-            found[rel + name] = (stat.st_size, stat.st_mtime)
             if len(found) >= MAX_FILES:
+                found.full = True
                 return False
+            found[rel + name] = (stat.st_size, stat.st_mtime)
+        found.folders[rel] = {*names, *held, *(name for name, _ in files)}
         return depth >= MAX_DEPTH or all(visit(folder / name, rel + name + "/", depth + 1) for name in names)
 
     visit(store.library, "", 0)
@@ -76,8 +105,9 @@ def scan(store) -> dict[str, tuple[int, float]]:
 
 
 def _entries(folder: Path):
-    """폴더의 (하위 폴더, 자료 파일과 크기·시각). Windows의 scandir은 목록과 함께 받은 값을 줘 파일을 하나씩 열지 않는다."""
-    names, files = [], []
+    """폴더의 (하위 폴더, 자료 파일과 크기·시각, 상태를 읽지 못한 이름). 폴더를 열지 못하면 None.
+    Windows의 scandir은 목록과 함께 받은 값을 줘 파일을 하나씩 열지 않는다."""
+    names, files, held = [], [], []
     try:
         with os.scandir(folder) as entries:
             for entry in entries:
@@ -90,10 +120,10 @@ def _entries(folder: Path):
                     elif os.path.splitext(entry.name)[1].lower() in SUFFIXES:
                         files.append((entry.name, entry.stat()))
                 except OSError:
-                    continue
+                    held.append(entry.name)
     except OSError:
-        return [], []
-    return sorted(names), sorted(files, key=lambda item: item[0])
+        return None
+    return sorted(names), sorted(files, key=lambda item: item[0]), held
 
 
 def _snippets(parts):
@@ -154,7 +184,9 @@ def _index(store, rel: str, data: bytes, mtime: float, parts, error: str, *, fil
             db.execute("UPDATE source_assets SET folder=?,format=?,pages=? WHERE source=?", (folder, kind, pages, source))
             db.execute("UPDATE source_files SET bytes=?,mtime=?,error=? WHERE source=?", (file_size, mtime, error, source))
         else:
-            source = db.execute("INSERT INTO sources(domain,title,created,digest,size) VALUES(?,?,?,?,?)",
+            # 지운 자료의 번호를 다시 쓰면 예전 선택과 연결이 새 자료를 가리킨다.
+            source = db.execute("""INSERT INTO sources(id,domain,title,created,digest,size)
+                                   VALUES((SELECT max(last,(SELECT coalesce(max(id),0) FROM sources))+1 FROM source_ids),?,?,?,?,?)""",
                                 (domain, title, changed, digest, size)).lastrowid
             db.execute("INSERT INTO source_assets VALUES(?,?,?,?,?)", (source, folder, kind, b"", pages))
             db.execute("INSERT INTO source_files(source,path,bytes,mtime,error) VALUES(?,?,?,?,?)",
@@ -228,7 +260,8 @@ def _sync(store, retry_errors, progress) -> None:
             known = {r["path"]: r for r in db.execute("SELECT * FROM source_files")}
             pending = {r[0] for r in db.execute("""SELECT source FROM source_files
                         WHERE source NOT IN (SELECT source FROM passage_indexes)""")}
-        gone = [row["source"] for path, row in known.items() if path not in found]
+        gone = [row["source"] for path, row in known.items() if found.gone(path)]
+        progress.unread, progress.full = (found.unread if known else []), found.full
         if gone:
             with store.session(write=True) as db:
                 _forget(db, gone)

@@ -207,7 +207,7 @@ it('검색 결과 신청 검토는 서버가 거른 대상만 페이지별로 �
   await user.click(dialog.getByRole('button',{name:'다음'}));
   expect(await dialog.findByText('TEST_3')).toBeTruthy();
   await user.click(dialog.getByRole('button',{name:'돌아가기'}));
-  expect(fetch.mock.calls.some(([url,init])=>url.includes('/suggest')||init?.method==='POST')).toBe(false);
+  expect(fetch.mock.calls.some(([url,init])=>url.includes('/suggest')||init?.method==='POST' && !url.endsWith('/requests/check'))).toBe(false);
 });
 
 it('상단 용어 등록 신청 탭도 선택한 행으로 팝업 없이 등록 작업만 연다', async()=>{
@@ -370,4 +370,51 @@ it('연결 문서 60개 초과 시 문서 범위를 명시해야 초안을 저�
   await user.click(screen.getByRole('button',{name:'대상 다시 계산'}));
   await user.click(await screen.findByRole('button',{name:'243행 초안 저장'}));
   expect(state.saved[0]).toMatchObject({documents:[1]});
+});
+
+it('신청 전에 어긋난 용어를 모두 보이고, 그 행으로 가거나 보류한 채 나머지만 신청한다',async()=>{
+  const user=userEvent.setup(), design={id:7,revision:3,total:400}, sent:Record<string,unknown>[]=[];
+  const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/designs/master'))return json({design:7});
+    if(url.endsWith('/requests/check'))return json({rows:101,ready:99,terms:40,held:2,held_lines:[2,3],conflicts_total:1,conflicts:[{name:'고객번호',message:'2행과 3행의 용어 설명·약어·도메인이 다릅니다.',
+      lines:[2,3],count:2,fields:[{label:'용어 설명',total:2,values:[{value:'거래 고객 번호',count:1,line:2},{value:'고객 등급 번호',count:1,line:3}]}]}]});
+    if(url.endsWith('/requests')){sent.push(JSON.parse(String(init?.body)));return json({batch:9,count:40});}
+    if(url.includes('/designs/7?'))return json({design,matched:new URL(url,'http://x').searchParams.has('ready_only')?101:400,ready:101,systems:{},counts:{},rows});
+    return json({sources:[]});
+  });
+  vi.stubGlobal('fetch',fetch);
+  rememberName('담당자');
+  render(<><StandardsMapping active onNavigate={vi.fn()}/><ToastLayer/></>);
+  const open=()=>user.click(screen.getByRole('button',{name:'신청 가능 101건 용어 신청 검토'}));
+  await screen.findByRole('button',{name:'신청 가능 101건 용어 신청 검토'});
+  await open();
+  let panel=within(await screen.findByRole('region',{name:'함께 신청할 수 없는 행'}));
+  expect(panel.getByText('고객 등급 번호')).toBeTruthy();
+  expect(screen.getByRole('button',{name:'101행 신청하기'})).toHaveProperty('disabled',true);
+  await user.click(panel.getByRole('button',{name:'이 용어 행 보기'}));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await waitFor(()=>expect(fetch.mock.calls.some(([url])=>url.includes('/designs/7?') && new URL(url,'http://x').searchParams.get('q')==='고객번호')).toBe(true));
+  await user.click(await screen.findByRole('button',{name:'전체 필터 해제'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'신청 가능 101건 용어 신청 검토'})).toHaveProperty('disabled',false));
+  await open();
+  panel=within(await screen.findByRole('region',{name:'함께 신청할 수 없는 행'}));
+  await user.click(panel.getByRole('checkbox',{name:/2행은 보류하고 나머지 99행만 신청/}));
+  const review=within(screen.getByRole('table',{name:'신청 가능 용어'}));
+  expect(review.getAllByText('보류').map(mark=>mark.closest('td')?.textContent?.slice(0,2))).toEqual(rows.filter(row=>[2,3].includes(row.line)).map(row=>row.line+'행'));
+  await user.click(screen.getByRole('button',{name:'99행 신청하기'}));
+  await waitFor(()=>expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({count:101,held:2});
+  expect(await screen.findByText(/값이 서로 다른 2행은 보류했습니다/)).toBeTruthy();
+});
+
+it('열 구성을 바꾸면 보이는 칸만 키보드로 오가고, 붙여넣기는 숨긴 열을 건너뛴다',async()=>{
+  const save=vi.fn(async()=>true), user=userEvent.setup();
+  render(<DesignGrid rows={rows} selected={[]} disabled={false} save={save} select={vi.fn()} detail={vi.fn()} editing={vi.fn()} error={vi.fn()} hide={['definition','words','basis','english']}/>);
+  expect(screen.queryByLabelText('2행 용어 설명')).toBeNull();
+  screen.getByLabelText('2행 용어').focus();
+  await user.keyboard('{ArrowRight}');
+  expect(document.activeElement).toBe(screen.getByLabelText('2행 영문 컬럼명 / 약어'));
+  fireEvent.paste(screen.getByLabelText('2행 용어'),{clipboardData:{getData:()=> '주문번호\tORD_NO'}});
+  await user.click(await screen.findByRole('button',{name:'1행에 붙여넣고 저장'}));
+  expect(save).toHaveBeenCalledWith([{line:2,version:1,values:{name:'주문번호',abbr:'ORD_NO'}}]);
 });

@@ -865,13 +865,18 @@ class DraftInput(RowVersion):
     sample: str = Body("", max_length=1000)
 
 
-class Application(BaseModel):
-    author: str = Body(..., max_length=40)
-    note: str = Body("", max_length=120)
+class Requested(BaseModel):
+    """신청할 행. lines로 고르거나 filters에 걸린 행 전체(count로 그 수를 확인한다)."""
     revision: int
     lines: list[int] = Body(default_factory=list, max_length=500)
     filters: Filters | None = None
     count: int | None = None
+
+
+class Application(Requested):
+    author: str = Body(..., max_length=40)
+    note: str = Body("", max_length=120)
+    held: int | None = Body(None, ge=0)         # 신청 전 검사가 찾은 충돌 행 수. 주면 그 행을 보류하고 나머지를 신청한다
 
 
 @router.get("/designs")
@@ -1349,6 +1354,11 @@ def design_targets(request: Request, design: int, filters: Filters = Depends()):
 @router.post("/designs/{design}/suggest")
 def design_suggest(request: Request, design: int, body: DraftInput):
     return designs.suggest(_store(request), design, body, request.app.state.standards_chat())
+
+
+@router.post("/designs/{design}/requests/check")
+def design_request_check(request: Request, design: int, body: Requested):
+    return designs.check_request(_store(request), design, body)
 
 
 @router.post("/designs/{design}/requests")

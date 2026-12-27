@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import type { ReactNode } from 'react';
 import { BookOpen } from 'lucide-react';
 import ColumnFilter from './ColumnFilter';
@@ -14,16 +15,25 @@ export const mappingLabels = {
   datatype:'자료형', schema:'스키마', korean:'기존 한글명',
 };
 
-export function MappingHeaders({filters, review}: {filters?:FilterSource; review?:ReactNode}) {
+export type MappingColumn = typeof fields[number] | typeof extraColumns[number] | 'english';
+/** 원천 마스터의 열 구성. 숨기는 열만 적는다. 행·원천 컬럼·상태는 늘 보인다. */
+export const mappingViews: Record<string, {label:string; hide:MappingColumn[]}> = {
+  all: {label:'모든 열', hide:[]},
+  mapping: {label:'매핑 점검', hide:['system','table','datatype','schema','english']},
+  spec: {label:'규격 비교', hide:['definition','words','basis','english']},
+};
+
+/** changed: 승인 관리에서 용어 바로 뒤에 두는 '변경 내용' 머리글. */
+export function MappingHeaders({filters, review, changed, hide=[]}: {filters?:FilterSource; review?:ReactNode; changed?:ReactNode; hide?:MappingColumn[]}) {
   return <>
     <th>행</th>
     <th>원천 컬럼<ColumnFilter column="column" label="원천 컬럼" source={filters}/></th>
     <th>상태{review ?? <ColumnFilter column="state" label="상태" source={filters} text={false} show={value=>states[value as keyof typeof states] ?? value}/>}</th>
-    {[...fields,...extraColumns].map(key=><th key={key}>{key==='name' && !review ?
+    {[...fields,...extraColumns].filter(key=>!hide.includes(key)).map(key=><Fragment key={key}><th data-col={key}>{key==='name' && !review ?
       <span data-tip="용어 등록 신청에서 정한 확정 용어가 여기에 저장됩니다. 승인 후에는 승인된 이름이 표시됩니다.">확정 용어</span> : mappingLabels[key]}
       {!(review && key==='basis') && <ColumnFilter column={review && key==='definition'?'description':key} label={mappingLabels[key]} source={filters}/>}
-    </th>)}
-    {!review && <th>영문명<ColumnFilter column="english" label="영문명" source={filters}/></th>}
+    </th>{key==='name' && changed}</Fragment>)}
+    {!review && !hide.includes('english') && <th>영문명<ColumnFilter column="english" label="영문명" source={filters}/></th>}
   </>;
 }
 

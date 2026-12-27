@@ -795,11 +795,11 @@ it('승인 대기를 용어·단어·도메인 탭으로 나눠 보고 탭마다
   expect(screen.getByRole('button',{name:/단어 신청/}).textContent).toContain('0');
   expect(screen.queryByText('번호')).toBeNull();
   const headers = screen.getAllByRole('columnheader').map(th => th.textContent?.replace(/필터.*$/, '').trim());
-  expect(headers.slice(1,15)).toEqual(['행','원천 컬럼','상태','용어','용어 설명','영문 컬럼명 / 약어','도메인','원천 시스템','원천 테이블','단어 조합','추천 근거','자료형','스키마','기존 한글명']);
-  expect(headers.slice(15)).toEqual(['영문명','비교','변경 내용','확인 사항','요청자','처리']);
-  expect(origin.closest('tr')?.cells[6].textContent).toBe('EQ_NO');
-  expect(origin.closest('tr')?.cells[8].textContent).toBe('SHOP');
-  expect(origin.closest('tr')?.cells[9].textContent).toBe('ASSETS');
+  expect(headers.slice(1,15)).toEqual(['행','원천 컬럼','상태','용어','변경 내용','용어 설명','영문 컬럼명 / 약어','도메인','원천 시스템','원천 테이블','단어 조합','추천 근거','자료형','스키마']);
+  expect(headers.slice(15)).toEqual(['기존 한글명','영문명','비교','확인 사항','요청자','처리']);
+  expect(origin.closest('tr')?.cells[7].textContent).toBe('EQ_NO');
+  expect(origin.closest('tr')?.cells[9].textContent).toBe('SHOP');
+  expect(origin.closest('tr')?.cells[10].textContent).toBe('ASSETS');
   expect(screen.getByText('장비에 부여한 일련번호').className).toBe('std-clamp');
   expect(screen.getByText('사전·직접 입력')).toBeTruthy();
   expect(screen.getByText('겹치는 승인 용어 없음')).toBeTruthy();

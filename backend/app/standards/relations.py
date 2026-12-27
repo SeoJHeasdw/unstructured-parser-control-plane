@@ -7,14 +7,14 @@ import re
 from fastapi import HTTPException
 
 from app.standards import library, links
-from app.standards.dictionary import domain_label, identity, name_key, source_path
+from app.standards.dictionary import domain_label, identity, name_key, short_path, source_path
 
 DOCS = """SELECT s.id,s.title,s.digest,f.path FROM sources s
           JOIN source_files f ON f.source=s.id"""
 PASSAGES = """SELECT p.id,p.source,p.location,p.body,s.digest FROM passages p
               JOIN sources s ON s.id=p.source JOIN source_files f ON f.source=s.id"""
 IDENT = r"[A-Za-z_][A-Za-z0-9_$]*"
-PATH = re.compile(rf"(?<![A-Za-z0-9_$]){IDENT}(?:\s*\.\s*{IDENT}){{1,2}}(?![A-Za-z0-9_$])")
+PATH = re.compile(rf"(?<![A-Za-z0-9_$]){IDENT}(?:\s*\.\s*{IDENT}){{1,3}}(?![A-Za-z0-9_$])")
 TOKEN = re.compile(IDENT)
 MATCH = ("직접 연결", "원천 경로 일치", "테이블·컬럼 일치", "컬럼명 후보", "약어 후보", "용어명 후보")
 
@@ -52,13 +52,15 @@ def _paths(term):
 
 
 def _matches(rows, path):
-    fields = [defaultdict(list) for _ in MATCH]
+    fields, open_paths = [defaultdict(list) for _ in MATCH], defaultdict(list)
     for row in rows:
         line = row["line"]
         for s in row.get("sources", []):
             if path and source_path(s) != path:
                 continue
-            for rank, token in ((1, source_path(s)), (2, s["table"] + "." + s["column"]), (3, s["column"])):
+            if s["system"]:
+                (fields[1] if s.get("schema") else open_paths)[(source_path(s) if s.get("schema") else short_path(s)).upper()].append(line)
+            for rank, token in ((1, short_path(s)), (2, s["table"] + "." + s["column"]), (3, s["column"])):
                 if token and (rank != 1 or s["system"]):
                     fields[rank][token.upper()].append(line)
         if not path:
@@ -77,8 +79,12 @@ def _matches(rows, path):
             qualified.append(".".join(cells[:3]))
         found = {}
         for value in qualified:
-            rank = 1 if value.count(".") == 2 else 2
-            for line in fields[rank].get(value, ()):
+            rank = 2 if value.count(".") == 1 else 1
+            lines = fields[rank].get(value, ())
+            if value.count(".") == 3:
+                system, _, table, col = value.split(".")
+                lines = lines or open_paths.get(f"{system}.{table}.{col}", ())
+            for line in lines:
                 found[line] = (rank, value.split(".")[-1])
         if qualified:
             return found

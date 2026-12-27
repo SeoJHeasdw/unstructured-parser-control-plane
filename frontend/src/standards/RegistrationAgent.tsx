@@ -95,6 +95,7 @@ export default function RegistrationAgent({agent,view,disabled,context,read,mode
         else if(n.scrollTop<top.current)follow.current=false;
         top.current=n.scrollTop;
       }}><div className="agent-feed-inner">
+      {!!view.removed_documents && <p className="std-note is-warn" role="status">골라 둔 업무 자료 {view.removed_documents}개가 지워져 빠졌습니다. 자료를 다시 고르세요.</p>}
       {!turns.length && <div className="agent-welcome">
         <h3>{!targets.length?'어떤 용어를 검토할까요?':again?targets.length+'행의 추천이 준비됐습니다':targets.length+'행이 추천을 기다립니다'}</h3>
         <p>{again?'작업표에서 추천을 누르면 확정 용어로 들어갑니다. 근거가 궁금한 행은 아래에서 물어보세요.':

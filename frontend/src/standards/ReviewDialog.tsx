@@ -138,6 +138,18 @@ export default function ReviewDialog({ batch, selection, walk, close, done, ai, 
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
+  const act = useRef<(event:KeyboardEvent)=>void>(() => {});
+  act.current = event => {
+    if (busy || trace || event.isComposing || !event.altKey || event.ctrlKey || event.metaKey) return;
+    const step = {ArrowLeft:-1, ArrowRight:1}[event.key];
+    if (walk && step && !(step < 0 ? walk.first : walk.last)) { event.preventDefault(); walk.go(step); }
+    else if (event.key === 'Enter' && !disabled && impact && !missing) { event.preventDefault(); void submit('approved'); }
+  };
+  useEffect(() => {
+    const press = (event:KeyboardEvent) => act.current(event);
+    document.addEventListener('keydown', press);
+    return () => document.removeEventListener('keydown', press);
+  }, []);
   if (trace) return <RelationExplorer start={trace} close={() => setTrace(undefined)}/>;
 
   const tools = (item: Change) => <>
@@ -159,9 +171,9 @@ export default function ReviewDialog({ batch, selection, walk, close, done, ai, 
     title={single ? single.name + ' · ' + actions[single.action] + ' 검토' : (selection ? '선택한 ' : '묶음 전체 ') + count.toLocaleString() + '건 처리'}
     subtitle={single ? undefined : '요청 #' + batch.id + ' · ' + kinds[batch.kind] + ' · ' + batch.author + ' 요청' + (batch.label ? ' · ' + batch.label : '')}
     extra={walk && walk.total > 1 && <div className="review-walk" role="group" aria-label="검토 항목 이동">
-      <button className="button-quiet" aria-label="이전 항목" disabled={busy || walk.first} onClick={() => walk.go(-1)}><ChevronLeft size={16}/></button>
+      <button className="button-quiet" aria-label="이전 항목" data-tip="이전 항목 (Alt+←)" disabled={busy || walk.first} onClick={() => walk.go(-1)}><ChevronLeft size={16}/></button>
       <span aria-live="polite">{walk.at.toLocaleString()} / {walk.total.toLocaleString()}</span>
-      <button className="button-quiet" aria-label="다음 항목" disabled={busy || walk.last} onClick={() => walk.go(1)}><ChevronRight size={16}/></button>
+      <button className="button-quiet" aria-label="다음 항목" data-tip="다음 항목 (Alt+→)" disabled={busy || walk.last} onClick={() => walk.go(1)}><ChevronRight size={16}/></button>
     </div>}
     onClose={() => !busy && close()} footer={<div className="std-dialog-foot">
       <span role="status" className="std-dialog-status">{busy ? '처리 중…' : missing ? '대체 규격 '+missing+'건을 선택하세요.' :
@@ -169,7 +181,7 @@ export default function ReviewDialog({ batch, selection, walk, close, done, ai, 
         !note.trim() ? '반려하려면 검토 의견을 입력하세요.' : walk && walk.total > 1 ? '처리하면 다음 항목으로 넘어갑니다.' : '검토 의견을 이력에 남깁니다.'}</span>
       <button className="button-quiet" disabled={busy} onClick={close}>{walk && walk.total > 1 ? '검토 마치기' : '취소'}</button>
       <button className="button-secondary" disabled={disabled || !!changed || !note.trim()} onClick={() => submit('rejected')}>반려</button>
-      <button className="button-primary" disabled={disabled || !impact || !!missing} onClick={() => submit('approved')}><Check size={16}/>{changed ? '수정 후 승인' : '승인하고 반영'}</button>
+      <button className="button-primary" data-tip={walk && walk.total > 1 ? '승인하고 다음 항목으로 (Alt+Enter)' : undefined} disabled={disabled || !impact || !!missing} onClick={() => submit('approved')}><Check size={16}/>{changed ? '수정 후 승인' : '승인하고 반영'}</button>
     </div>}>
     <div className="review-dialog">
       <div className="review-main" ref={mainRef} tabIndex={-1}>

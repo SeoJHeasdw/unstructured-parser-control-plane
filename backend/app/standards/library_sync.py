@@ -11,6 +11,7 @@ class Syncer:
         self.retry = self.asked = False
         self.stage, self.done, self.total = "", 0, 0
         self.error = None
+        self.unread, self.full = [], False
 
     def begin(self, work, retry_errors=False, *, fresh=False):
         """작업을 시작하거나 돌고 있는 작업에 합류한다. fresh면 지금 이후의 폴더를 반드시 다시 훑는다."""
@@ -43,4 +44,6 @@ class Syncer:
     def state(self):
         with self.guard:
             running = self.finished is not None and not self.finished.is_set()
-            return {"running": running, "stage": self.stage, "done": self.done, "total": self.total}
+            return {"running": running, "stage": self.stage, "done": self.done, "total": self.total,
+                    **({"unread": self.unread[:20], "unread_count": len(self.unread)} if self.unread else {}),
+                    **({"full": True} if self.full else {})}

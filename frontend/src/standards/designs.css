@@ -53,18 +53,18 @@
   &:nth-child(2) { left:40px; min-width:52px; max-width:52px; width:52px; color:var(--ink-3); font-size:var(--fs-xs); text-align:right; }
   &:nth-child(3) { left:92px; width:206px; min-width:206px; max-width:206px; box-shadow:var(--shadow-left); }
   &:nth-child(4) { width:124px; min-width:124px; }
-  &:nth-child(5) { width:170px; min-width:170px; }
-  &:is(td):nth-child(5) { color:var(--ink-1); font-weight:600; }
-  &:nth-child(6) { width:290px; min-width:290px; max-width:300px; }
-  &:nth-child(7) { width:186px; min-width:186px; }
-  &:is(td):nth-child(7) { font-family:var(--font-mono); font-size:var(--fs-code); }
+  &[data-col=name] { width:170px; min-width:170px; }
+  &:is(td)[data-col=name] { color:var(--ink-1); font-weight:600; }
+  &[data-col=definition] { width:290px; min-width:290px; max-width:300px; }
+  &[data-col=abbr] { width:186px; min-width:186px; }
+  &:is(td)[data-col=abbr] { font-family:var(--font-mono); font-size:var(--fs-code); }
   @media(max-width:760px) {
     &:nth-child(2),&:nth-child(3) { left:auto; }
     &:is(td):nth-child(2),&:is(td):nth-child(3) { position:static; }
   }
 }
 /* 원천 컬럼부터 도메인까지 화면 폭에 맞춘다. 902px은 용어 설명을 뺀 일곱 열의 합이다. */
-.design-grid.mapping-grid > :is(thead,tbody) > tr > :is(th,td):not([colspan]):nth-child(6) { --fit:clamp(290px,calc(100cqw - 902px),880px); width:var(--fit); min-width:var(--fit); max-width:var(--fit); }
+.design-grid.mapping-grid > :is(thead,tbody) > tr > :is(th,td)[data-col=definition] { --fit:clamp(290px,calc(100cqw - 902px),880px); width:var(--fit); min-width:var(--fit); max-width:var(--fit); }
 .mapping-grid > tbody > tr:hover > td:not([colspan]) { background:var(--surface-2); }
 .mapping-grid > tbody > tr:is(.marked,.is-selected,.is-expanded) > td:not([colspan]) { background:var(--accent-soft); }
 .mapping-grid > tbody > tr > td:has(> .cell-editor):not([colspan]) { z-index:6; padding:0; overflow:visible; }
@@ -286,3 +286,12 @@ button.term-request:hover:enabled { border-style:solid; }
 .bulk-counts dd { margin:4px 0 0; color:var(--ink-1); font-size:var(--fs-lg); font-weight:600; font-variant-numeric:tabular-nums; }
 .bulk-counts > div:last-child { background:var(--accent-soft); }
 .bulk-counts > div:last-child :is(dt,dd) { color:var(--accent); }
+
+.request-conflicts { display: grid; gap: 8px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--warn-line); border-radius: var(--r-2); }
+.request-conflicts > header > svg { color: var(--warn); }
+.request-conflicts > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.request-conflicts .std-table-wrap { max-height: 240px; overflow: auto; }
+.request-difference { display: grid; grid-template-columns: 72px 1fr; gap: 6px; }
+.request-difference ul { margin: 0; padding: 0; list-style: none; }
+.request-difference span { color: var(--ink-3); }
+.term-held { margin-left: 6px; color: var(--warn); font-size: var(--fs-xs); display: inline-block; }

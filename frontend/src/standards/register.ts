@@ -23,6 +23,8 @@ export type FinalRow = WorkRow & {domains?: string[]; notice?: string};
 export type Linked = {id: number; tokens: string[]; rows: number; 자료?: string};
 export type WorkView = {
   context?:string; id: number; name?: string; design: Design; author: string; created: string; closed?: boolean; prompt: string; documents: number[];
+  /** 고른 뒤 지워져 빠진 업무 자료 수 */
+  removed_documents?: number;
   linked: Linked[]; names: Record<string, string>; rows: WorkRow[];
   /** words: 단어 사전의 판, pending_words: 승인 대기 중인 새 단어 */
   words?: string | null; pending_words?: string[];

@@ -1,24 +1,26 @@
 import { useRef, useState } from 'react';
-import type { KeyboardEvent, ClipboardEvent } from 'react';
+import type { KeyboardEvent, ClipboardEvent, ReactNode } from 'react';
 import { Sparkles } from 'lucide-react';
 import { useConfirm } from '../ui';
 import { send } from './api';
 import CellEditor, { measure } from './CellEditor';
 import type { CellBox } from './CellEditor';
 import { previewRows } from './shared';
-import { fields, mappingLabels, MappingHeaders, MappingOrigin } from './TermColumns';
+import { fields as every, mappingLabels, MappingHeaders, MappingOrigin } from './TermColumns';
+import type { MappingColumn } from './TermColumns';
 import type { FilterSource } from './columnFilters';
 import { originLabels, locked, stateHelp, states } from './designs';
 import type { Row, Edit } from './designs';
 
-const labels = fields.map(key=>mappingLabels[key]);
 type Cell = {line:number; version:number; col:number; original:string; value:string; box?:CellBox};
 type Props = {
   rows:Row[]; selected:number[]; selecting?:boolean; disabled:boolean;
   select:(ids:number[])=>void; detail:(row:Row)=>void; editing:(active:boolean)=>void;
-  save:(items:Edit[])=>Promise<boolean>; error:(text:string)=>void; filters?:FilterSource;
+  save:(items:Edit[])=>Promise<boolean>; error:(text:string)=>void; filters?:FilterSource; hide?:MappingColumn[];
 };
-export default function DesignGrid({rows,selected,selecting,disabled,select,detail,editing,save,error,filters}:Props) {
+export default function DesignGrid({rows,selected,selecting,disabled,select,detail,editing,save,error,filters,hide=[]}:Props) {
+  const fields = every.filter(key=>!hide.includes(key));
+  const labels = fields.map(key=>mappingLabels[key]);
   const grid = useRef<HTMLTableElement>(null);
   const [cell,setCell] = useState<Cell>();
   const [confirmDialog,ask] = useConfirm();
@@ -81,7 +83,7 @@ export default function DesignGrid({rows,selected,selecting,disabled,select,deta
     {confirmDialog}
     <table className="design-grid mapping-grid" ref={grid}>
       <thead><tr><th><input type="checkbox" aria-label="현재 페이지 선택" checked={all} disabled={disabled || !onPage.length || !!cell}
-        onChange={()=>select(all ? [] : onPage)}/></th><MappingHeaders filters={filters}/></tr></thead>
+        onChange={()=>select(all ? [] : onPage)}/></th><MappingHeaders filters={filters} hide={hide}/></tr></thead>
       <tbody>{rows.map((row,i)=>{
         const chosen=selected.includes(row.line), draft=row.draft;
         function display(key:string, value?:string) {
@@ -102,9 +104,9 @@ export default function DesignGrid({rows,selected,selecting,disabled,select,deta
           {fields.map((key,j)=>{
             const active = cell?.line===row.line && cell.col===j;
             const value = draft && key!=='table' && key!=='system' ? draft[key] : row[key];
-            return <td key={key} data-cell={i+'-'+j} data-code={key==='abbr' || undefined} style={active?cell?.box:undefined} tabIndex={i===Math.min(focus[0],rows.length-1) && j===focus[1]?0:-1}
+            return <td key={key} data-col={key} data-cell={i+'-'+j} data-code={key==='abbr' || undefined} style={active?cell?.box:undefined} tabIndex={i===Math.min(focus[0],rows.length-1) && j===Math.min(focus[1],fields.length-1)?0:-1}
               aria-label={row.line+'행 '+labels[j]} title={value || labels[j]}
-              className={(selecting || locked(row) ? 'fixed' : 'writable')+(draft && j<4?' suggested':'')+(active?' editing':'')}
+              className={(selecting || locked(row) ? 'fixed' : 'writable')+(draft && key!=='system' && key!=='table'?' suggested':'')+(active?' editing':'')}
               onFocus={()=>setFocus([i,j])} onDoubleClick={()=>draft && !selecting ? detail(row) : begin(i,j)}
               onKeyDown={e=>{if (draft && !selecting && ['Enter','F2'].includes(e.key)) detail(row); else keyboard(e,i,j);}}
               onPaste={e=>paste(e,i,j)}>
@@ -117,10 +119,12 @@ export default function DesignGrid({rows,selected,selecting,disabled,select,deta
                   if (e.key==='Tab' || (e.key==='Enter' && !(key==='definition' && e.shiftKey))) {e.preventDefault();commit(i,j,e.key,e.shiftKey);}
                   if (e.key==='Escape') {e.preventDefault();close();move(i,j);}
                 }}/> :
-                display(key,value) || <span className={'design-blank'+(!locked(row) && !value && [0,2,5].includes(j) ? ' is-required' : '')}>—</span>}
+                display(key,value) || <span className={'design-blank'+(!locked(row) && !value && ['name','abbr','table'].includes(key) ? ' is-required' : '')}>—</span>}
             </td>;
           })}
-          <td>{display('words',draft?.words ?? row.words)}</td><td>{draft?.basis ?? row.basis}</td><td>{row.datatype}</td><td>{row.schema}</td><td>{row.korean}</td><td>{!draft && display('english',row.english)}</td>
+          {([['words',display('words',draft?.words ?? row.words)],['basis',draft?.basis ?? row.basis],['datatype',row.datatype],['schema',row.schema],
+            ['korean',row.korean],['english',!draft && display('english',row.english)]] as [MappingColumn, ReactNode][])
+            .filter(([key])=>!hide.includes(key)).map(([key,value])=><td key={key} data-col={key}>{value}</td>)}
         </tr>;
       })}</tbody>
     </table>
