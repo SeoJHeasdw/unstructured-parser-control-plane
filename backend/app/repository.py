@@ -866,7 +866,7 @@ class DocumentRepository:
                 (document_id, run_id, strategy_key))]
 
     _SEARCH_ROW = ("SELECT c.rowid AS rowid, c.document_id, c.run_id, c.idx, c.data, d.name, d.seq, d.format, d.status, d.source_sha256 "
-                   "FROM chunks c JOIN documents d ON d.id = c.document_id")
+                   f"FROM chunks c JOIN documents d ON d.id = c.document_id WHERE {_CURRENT}")
 
     @staticmethod
     def _search_row(row: sqlite3.Row) -> dict[str, Any]:
@@ -877,14 +877,25 @@ class DocumentRepository:
     def search_chunks(self, match: str, limit: int) -> list[tuple[dict[str, Any], float]]:
         """FTS5 후보(bm25 낮을수록 좋음)와 청크·문서 행."""
         with self.connect() as conn:
-            hits = conn.execute("SELECT rowid, bm25(chunk_fts) FROM chunk_fts WHERE chunk_fts MATCH ? ORDER BY bm25(chunk_fts) LIMIT ?",
-                                (match, limit)).fetchall()
+            hits = conn.execute(f"""SELECT chunk_fts.rowid, bm25(chunk_fts) FROM chunk_fts JOIN chunks c ON c.rowid=chunk_fts.rowid
+                                    JOIN documents d ON d.id=c.document_id WHERE chunk_fts MATCH ? AND {self._CURRENT}
+                                    ORDER BY bm25(chunk_fts) LIMIT ?""", (match, limit)).fetchall()
             if not hits:
                 return []
             rows = {row["rowid"]: self._search_row(row) for row in conn.execute(
-                f"{self._SEARCH_ROW} WHERE c.rowid IN ({','.join('?' * len(hits))})", [hit[0] for hit in hits])}
+                f"{self._SEARCH_ROW} AND c.rowid IN ({','.join('?' * len(hits))})", [hit[0] for hit in hits])}
         return [(rows[rowid], score) for rowid, score in hits if rowid in rows]
 
+    def chunk_rows_of(self, sets: Iterable[dict]) -> Iterator[tuple[dict, list[dict]]]:
+        """청크 묶음(id·run_id·strategy_key)마다 저장 청크. 묶음이 많아도 연결은 하나다."""
+        with self.connect() as conn:
+            for item in sets:
+                yield item, [json.loads(row[0]) for row in conn.execute(
+                    "SELECT data FROM chunks WHERE document_id=? AND run_id=? AND strategy_key=? ORDER BY idx",
+                    (item["id"], item["run_id"], item["strategy_key"]))]
+
+    # 새로 파싱한 문서의 이전 실행 청크는 다시 나누기 전까지 검색과 평가에서 뺀다(지운 값이 검색으로 돌아오지 않게).
+    _CURRENT = f"c.run_id = {LATEST_RUN}"
     def all_chunks(self) -> list[dict[str, Any]]:
         """FTS5가 없을 때 훑을 모든 저장 청크."""
         with self.connect() as conn:
@@ -892,12 +903,14 @@ class DocumentRepository:
 
     def chunk_texts(self, document_id: str) -> list[str]:
         with self.connect() as conn:
-            return [json.loads(row[0])["text"] for row in conn.execute("SELECT data FROM chunks WHERE document_id=? ORDER BY idx", (document_id,))]
+            return [json.loads(row[0])["text"] for row in conn.execute(
+                f"SELECT c.data FROM chunks c JOIN documents d ON d.id=c.document_id WHERE c.document_id=? AND {self._CURRENT} ORDER BY c.idx", (document_id,))]
 
     def search_stats(self) -> dict[str, int]:
         with self.connect() as conn:
-            row = conn.execute("SELECT (SELECT COUNT(*) FROM chunk_sets WHERE state='ready'), (SELECT COUNT(*) FROM chunk_sets WHERE state='failed'), "
-                               "(SELECT COUNT(*) FROM chunks)").fetchone()
+            row = conn.execute(f"""SELECT coalesce(sum(c.state='ready'),0), coalesce(sum(c.state='failed'),0),
+                                          coalesce(sum(CASE WHEN c.state='ready' THEN c.chunk_count END),0)
+                                   FROM chunk_sets c JOIN documents d ON d.id=c.document_id WHERE {self._CURRENT}""").fetchone()
         return {"documents": row[0], "failed": row[1], "chunks": row[2]}
 
     def set_source_sha256(self, document_id: str, digest: str) -> None:

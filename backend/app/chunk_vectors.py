@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import heapq
+import itertools
 import json
 import math
 import threading
@@ -12,6 +13,7 @@ from app.repository import ChunkChanged, now
 from app.vectordb import MilvusConfig, MilvusSource, Schema, VectorDbError
 
 _CREATE = threading.Lock()
+LOCAL_BATCH = 512           # 로컬 의미 검색이 한 번에 메모리에 올리는 청크 수
 _FIELDS = {"id": 64, "doc_id": 255, "batch_id": 64, "text": 65535}
 
 
@@ -154,23 +156,29 @@ def _match(doc, index, score, text):
     return {"doc_id": doc["id"], "name": doc["name"], "index": index, "score": score, "text": text}
 
 
+def _stored(repo, docs):
+    """문서들의 저장 청크 (문서, 번호, 글). 연결 하나로 읽는다."""
+    for doc, rows in repo.chunk_rows_of(docs):
+        if len(rows) != doc["chunk_count"]:
+            raise ChunkChanged
+        prefix = json.loads(doc["embedding"])["prefix"]
+        for index, row in enumerate(rows):
+            yield doc, index, prefix, row["text"]
+
+
 def _local(repo, docs, conn, cache, q):
     query = embedding.unit_vector(q)
     load = embedding.semantic_embedder(conn, cache, False)
-    for doc in docs:
-        info = json.loads(doc["embedding"])
-        rows = repo.chunk_rows(doc["id"], doc["run_id"], doc["strategy_key"])
-        if len(rows) != doc["chunk_count"]:
-            raise ChunkChanged
-        for start in range(0, len(rows), 128):
-            batch = rows[start:start + 128]
-            try:
-                vectors = load([info["prefix"] + c["text"] for c in batch])
-            except ChunkingError:
-                raise ChunkingError("저장 벡터가 없습니다. 다시 임베딩하세요.") from None
-            _validate(vectors, len(q))
-            for i, score in embedding.top_k(query, [embedding.unit_vector(v) for v in vectors], 5):
-                yield _match(doc, start + i, score, batch[i]["text"])
+    rows = _stored(repo, docs)
+    while batch := list(itertools.islice(rows, LOCAL_BATCH)):
+        try:
+            vectors = load([prefix + text for _, _, prefix, text in batch])
+        except ChunkingError:
+            raise ChunkingError("저장 벡터가 없습니다. 다시 임베딩하세요.") from None
+        _validate(vectors, len(q))
+        for at, score in embedding.top_k(query, [embedding.unit_vector(v) for v in vectors], 5):
+            doc, index, _, text = batch[at]
+            yield _match(doc, index, score, text)
 
 
 def _remote(config, group, docs, q):

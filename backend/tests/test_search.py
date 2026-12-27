@@ -41,10 +41,10 @@ def _search(client, query: str) -> dict:
 
 def test_numbers_codes_and_units_are_whole_terms():
     terms = dict(search.query_terms("SOP-QC-0040 세척 절차 0.19 bar -70 ℃ 40%"))
-    assert terms["c_sopqc0040"] and terms["c_0p19"] and terms["u_0p19bar"] and terms["u_70degc"] and terms["u_40pct"]
+    assert terms["c_sopqc0040"] and terms["s_0p19"] and terms["q_0p19bar"] and terms["q_n70deg_c"] and terms["q_40pct"]
     assert "세척" in terms and terms["세척"] is False
     other = {term for term, _ in search.terms("10.19 bar SOP-QC-00401")}
-    assert not other & {"c_0p19", "u_0p19bar", "c_sopqc0040"}
+    assert not other & {"s_0p19", "q_0p19bar", "u_0p19bar", "c_sopqc0040"}
     assert search.marks("세척 절차를") == ["세척", "절차를", "절차"]
 
 

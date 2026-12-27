@@ -9,8 +9,8 @@ from collections import Counter
 import hashlib
 import math
 import re
-import unicodedata
 
+from app import quantity
 from app.embedding import fold_text, mean_metrics, phrase_in, rank_metrics
 
 CANDIDATES = 300
@@ -18,15 +18,14 @@ MAX_RESULTS = 50
 MAX_QUERY_TERMS = 64
 _CJK = "\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
 _RUN = re.compile(rf"[{_CJK}]+|[0-9a-z]+(?:[.\-_/][0-9a-z]+)*")
+_AMOUNT = re.compile(r"\d+[a-zμ]*")
+_DECIMAL = re.compile(r"\d+(?:[.,]\d+)*")
 _SEP = re.compile(r"[.\-_/]")
-_NUMBER_UNIT = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)*)\s?(%|°[cf]|[a-zμ]+)(?![a-z])")
 _WORD = re.compile(rf"[{_CJK}0-9a-z]+(?:[.\-_/][{_CJK}0-9a-z]+)*")
-UNITS = frozenset(("% °c °f mg g kg ug μg ng ml l ul μl dl mm cm m km um μm nm bar mbar psi pa kpa mpa hpa atm rpm h hr "
-                   "min s sec ms ppm ppb v mv kv a ma w kw hz khz mhz j kj cal kcal mol mmol iu cfu lux").split())
 
 
 def _fold(text: str) -> str:
-    return unicodedata.normalize("NFKC", text or "").casefold()
+    return quantity.plain(text).casefold()
 
 
 def _canon(value: str) -> str:
@@ -34,7 +33,7 @@ def _canon(value: str) -> str:
 
 
 def terms(text: str, *, query: bool = False) -> list[tuple[str, bool]]:
-    """(조각, 그대로 맞혀야 하는지). 조각은 FTS5 unicode61(tokenchars '_')이 다시 나누지 않는 글자만 쓴다."""
+    """(조각, 그대로 맞혀야 하는지). 수량은 부호·단위 접두어·분모까지 든 이름으로 맞히고, 후보를 찾는 데는 느슨한 이름도 쓴다. 조각은 FTS5 unicode61(tokenchars '_')이 다시 나누지 않는 글자만 쓴다."""
     folded = _fold(text)
     out: list[tuple[str, bool]] = []
     for match in _RUN.finditer(folded):
@@ -49,14 +48,14 @@ def terms(text: str, *, query: bool = False) -> list[tuple[str, bool]]:
             continue
         parts = [part for part in _SEP.split(run) if part]
         if len(parts) == 1:
-            out.append((run, any(ch.isdigit() for ch in run)))
+            out.append((run, any(ch.isdigit() for ch in run) and not _AMOUNT.fullmatch(run)))
         else:
             out.extend((part, False) for part in parts)
-            out.append(("c_" + _canon(run), True))
-    for match in _NUMBER_UNIT.finditer(folded):
-        unit = match.group(2)
-        if unit in UNITS:
-            out.append(("u_" + _canon(match.group(1)) + unit.replace("μ", "u").replace("°", "deg").replace("%", "pct"), True))
+            out.append(("c_" + _canon(run), not _DECIMAL.fullmatch(run)))
+    for number, whole, loose in quantity.quantities(text):
+        out.append((number, True))
+        out.extend(((whole, True),) if whole else ())
+        out.extend(((loose, False),) if loose else ())
     return out
 
 
@@ -66,8 +65,8 @@ def index_text(chunk: dict) -> str:
 
 
 def text_key(text: str) -> str:
-    """같은 글을 알아보는 열쇠(NFKC·대소문자·연속 공백을 맞춘 글의 SHA-256 앞 16자)."""
-    return hashlib.sha256(re.sub(r"\s+", " ", _fold(text)).strip().encode("utf-8")).hexdigest()[:16]
+    """같은 글을 알아보는 열쇠(NFKC·대소문자·연속 공백을 맞춘 글과 수량 이름의 SHA-256 앞 16자)."""
+    return hashlib.sha256((re.sub(r"\s+", " ", _fold(text)).strip() + "\0" + quantity.identity(text)).encode("utf-8")).hexdigest()[:16]
 
 
 def query_terms(query: str) -> list[tuple[str, bool]]:
@@ -128,7 +127,7 @@ def rank(repo, query: str) -> list[dict]:
     ranked.sort(key=lambda item: (-item[0], item[1]))
     groups: dict[str, dict] = {}
     for hits, score, row, matched in ranked:
-        key = row["chunk"].get("text_key") or text_key(row["chunk"]["text"])
+        key = text_key(row["chunk"]["text"])
         if key in groups:
             groups[key]["members"].append(row)
         else:

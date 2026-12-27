@@ -349,7 +349,9 @@ class ModelOcr:
     def _reading(self, image, prompt: str, page: int | None, kind: str) -> ocr_model.Reading:
         png = _png(image, scan=page is not None and kind == "page")
         key = reading_key(self.conn, prompt, MAX_TOKENS[self.conn.kind], png) if self._readings else ""
-        reading = self._readings.get(key) if self._readings and not self._fresh else None
+        reading = None
+        if self._readings and not self._fresh:
+            reading = self._readings.get(key) or self._readings.earlier(self.conn, reading_key(self.conn, prompt, MAX_TOKENS[self.conn.kind], png, address=False))
         if reading is None:
             reading = self._ask(png, prompt, page, kind)
             if self._readings:

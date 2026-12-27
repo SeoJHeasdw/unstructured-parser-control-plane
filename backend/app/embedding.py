@@ -8,7 +8,6 @@ API 키는 응답·로그·오류 메시지에 내보내지 않는다(app.llm._s
 """
 from array import array
 import base64
-import functools
 from dataclasses import dataclass
 import hashlib
 import heapq
@@ -23,6 +22,7 @@ import time
 import unicodedata
 from urllib import error, request
 
+from app import quantity
 from app.llm import ModelConnection, _context, _scrub, _timeout, load_connections
 
 MAX_RESPONSE_BYTES = 256 * 1024 * 1024
@@ -156,12 +156,18 @@ def embed_batch(conn: ModelConnection, inputs: list[str]) -> EmbedResponse:
     try:
         payload = json.loads(raw.decode("utf-8"))
         items = payload["data"]
-        ordered = sorted(items, key=lambda item: item.get("index", 0)) if all(isinstance(i, dict) for i in items) else items
+        ordered = items
+        if any("index" in item for item in items):
+            if sorted(item["index"] for item in items) != list(range(len(inputs))):
+                raise EmbedError("응답 벡터의 번호가 입력과 맞지 않습니다. 어느 문장의 벡터인지 알 수 없어 저장하지 않았습니다.", fatal=True)
+            ordered = sorted(items, key=lambda item: item["index"])
         vectors = [_decode(item["embedding"]) for item in ordered]
     except (ValueError, KeyError, TypeError, AttributeError):
         raise EmbedError(_scrub(conn, "OpenAI 호환 임베딩 응답 형식이 아닙니다."), fatal=True) from None
     if len(vectors) != len(inputs):
         raise EmbedError("응답 벡터 수가 입력 수와 다릅니다.", fatal=True)
+    if len({len(vec) for vec in vectors}) > 1 or not all(map(usable, vectors)):
+        raise EmbedError("응답 벡터의 차원이나 값이 올바르지 않습니다. 저장하지 않았으니 다시 시도해 주세요.", fatal=True)
     usage = payload.get("usage") if isinstance(payload, dict) else None
     tokens = usage.get("prompt_tokens") if isinstance(usage, dict) else None
     return EmbedResponse(vectors, tokens if isinstance(tokens, int) and tokens >= 0 else None, seconds)
@@ -218,7 +224,8 @@ class VectorCache:
                 for sha, blob in conn.execute(f"SELECT sha, vec FROM vectors WHERE model=? AND prefix=? AND sha IN ({marks})", (model, prefix, *part)):
                     vec = array("f")
                     vec.frombytes(blob)
-                    found[sha] = vec
+                    if usable(vec):        # 값이 잘못된 채 저장된 벡터는 없는 것으로 보고 다시 받는다
+                        found[sha] = vec
         return found
 
     def put_many(self, model: str, prefix: str, items: list[tuple[str, array]]) -> None:
@@ -283,12 +290,22 @@ def semantic_embedder(conn: ModelConnection, cache: VectorCache | None, allow_ca
                 cache.put_many(mkey, "", done)
             batch, size = [], 0
 
-        for text in todo:
+        def fetch(text: str) -> None:
+            nonlocal size
             if batch and (len(batch) >= MAX_BATCH or size + len(text) > MAX_BATCH_CHARS):
                 flush()
             batch.append(text)
             size += len(text)
+
+        for text in todo:
+            fetch(text)
         flush()
+        if todo and len({len(vec) for vec in found.values()}) > 1:      # 같은 모델 이름 뒤의 모델이 바뀌면 전에 저장한 벡터와 차원이 다르다
+            fresh = len(found[text_hash(todo[-1])])
+            for text in dict.fromkeys(texts):
+                if len(found[text_hash(text)]) != fresh:
+                    fetch(text)
+            flush()
         return [found[sha] for sha in shas]
 
     return embed
@@ -297,6 +314,10 @@ def semantic_embedder(conn: ModelConnection, cache: VectorCache | None, allow_ca
 # ---------------------------------------------------------------- 점수·지표
 
 _dot = getattr(math, "sumprod", None) or (lambda a, b: sum(map(operator.mul, a, b)))
+
+
+def usable(vec) -> bool:
+    return any(vec) and all(map(math.isfinite, vec))
 
 
 def unit_vector(vec) -> list[float]:
@@ -319,26 +340,15 @@ def normalize_phrase(text: str) -> str:
 
 
 def fold_text(text: str) -> str:
-    """정답 문구를 찾을 청크 글: NFKC와 대소문자만 맞추고 띄어쓰기·표 구분자는 남긴다(숫자 경계를 보려고)."""
-    return unicodedata.normalize("NFKC", text or "").casefold()
-
-
-@functools.lru_cache(maxsize=1024)
-def _phrase_pattern(answer: str) -> re.Pattern | None:
-    phrase = normalize_phrase(answer)
-    if not phrase:
-        return None
-    body = r"[\s|*`]*".join(re.escape(ch) for ch in phrase)
-    before = r"(?<![\d.,])" if phrase[0].isdigit() or phrase[0] == "." else ""
-    after = r"(?!\d|[.,]\d)" if phrase[-1].isdigit() else ""
-    return re.compile(before + body + after)
+    """정답 문구를 찾을 청크 글. 띄어쓰기·표 구분자는 남긴다(숫자 경계를 보려고)."""
+    return quantity.folded(text)
 
 
 def phrase_in(answer: str, folded: str) -> bool:
     """정답 문구가 청크(fold_text)에 있는지. 띄어쓰기·표 구분자는 건너뛰고, 숫자로 시작·끝나는 문구는 앞뒤가 숫자로
-    이어지는 자리를 맞힌 것으로 보지 않는다('0.19 bar'는 '10.19 bar' 안에 있지 않다, 'AW-26-0017'은 'AW-26-00171' 안에 없다)."""
-    pattern = _phrase_pattern(answer or "")
-    return bool(pattern and pattern.search(folded))
+    이어지는 자리를 맞힌 것으로 보지 않는다('0.19 bar'는 '10.19 bar' 안에 있지 않다, 'AW-26-0017'은 'AW-26-00171' 안에 없다).
+    부호와 단위 접두어도 구별한다('70 ℃'는 '-70 ℃' 안에 있지 않다)."""
+    return quantity.contains(answer, folded)
 
 
 def rank_metrics(relevant: list[bool], n_relevant: int) -> dict:
