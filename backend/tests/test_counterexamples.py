@@ -239,6 +239,7 @@ def test_mixed_pdf_text_layers(client):
 
 
 def test_excel_number_format_color(client):
+    pytest.importorskip("docling.document_converter")
     import openpyxl
     book = openpyxl.Workbook()
     sheet = book.active

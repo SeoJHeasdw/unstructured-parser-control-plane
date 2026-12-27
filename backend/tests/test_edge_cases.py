@@ -318,6 +318,7 @@ def test_word_symbol_fields_show_the_symbol_the_field_draws(client, tmp_path):
     """SYMBOL 필드(옛 .doc에서 넘어온 문서·서식 파일의 글머리)는 필드 코드에 기호 글꼴을 적는다. 파서는 필드 코드를 버리고
     저장된 결과 글자(글꼴 서식 없는 U+F0xx)만 읽어 네모가 된다. 필드 코드의 글꼴로 바꾸고, 결과가 없는 단순 필드는 기호를 넣는다.
     닫히지 않은 필드가 다음 문단 글을 덮지 않고, 기호 삽입으로 얻은 '·'를 실행의 Symbol 글꼴로 다시 바꾸지 않는다."""
+    pytest.importorskip("docling.document_converter")
     body = (files.table([[files.cell(files.para(_symbol_field(' SYMBOL 224 \\f "Wingdings" \\s 10 ', "\uf0e0"), files.run(" 화살표 항목"))),
                           files.cell("값")],
                          [files.cell(files.para('<w:fldSimple w:instr=" SYMBOL 159 \\f Wingdings "><w:r><w:t>\uf09f</w:t></w:r></w:fldSimple>',

@@ -420,6 +420,7 @@ def moved_docx() -> bytes:
 
 def test_word_tracked_move_keeps_the_moved_text_at_its_new_place(client, tmp_path):
     """변경 추적 '이동'은 Word 화면(최종본)처럼 새 자리에만 보인다. 파서가 이동해 온 글을 빠뜨리면 최종 판정 문구가 사라진다."""
+    pytest.importorskip("docling.document_converter")
     from app.source_text import read_source
     result, _, report = _parse(client, "판정.docx", moved_docx())
     text = result["markdown"]
@@ -473,6 +474,7 @@ def test_mail_cid_pictures_attached_mail_and_depth_limit(client):
 # ---------------------------------------------------------------- 그림 설명(모델 생성)
 
 def test_picture_description_is_opt_in_and_labelled(client, monkeypatch):
+    pytest.importorskip("docling.document_converter")
     from app.adapters.ocr import DESCRIBE_PROMPT
     from tests.fake_ocr import FakeOcr
     fake = FakeOcr(lambda prompt, png: "냉장고 내부 사진. 선반 3단\n- 시료 상자 2개" if prompt == DESCRIBE_PROMPT else "")
