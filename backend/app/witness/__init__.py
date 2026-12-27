@@ -63,6 +63,8 @@ def look(source, view, fmt: str, evidence: dict) -> Report | None:
         from app.witness.pdf_sight import inspect
     elif fmt in ("XLSX", "XLSM") and source.format in ("XLSX", "XLSM"):
         from app.witness.xlsx_cells import inspect
+    elif fmt in ("DOCX", "DOCM", "PPTX", "PPTM") and source.format in ("DOCX", "DOCM", "PPTX", "PPTM"):
+        from app.witness.office_parts import inspect
     else:
         return None
     return inspect(path, source, view, evidence)

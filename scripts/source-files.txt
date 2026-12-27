@@ -196,7 +196,15 @@ backend/app/verify_rules/severity.py
 backend/app/verify_rules/text.py
 backend/app/witness/__init__.py
 backend/app/witness/digits.py
+backend/app/witness/letters.py
+backend/app/witness/office_parts.py
+backend/app/witness/pdf_flat.py
+backend/app/witness/pdf_order.py
+backend/app/witness/pdf_place.py
 backend/app/witness/pdf_sight.py
+backend/app/witness/rows.py
+backend/app/witness/scan_digits.py
+backend/app/witness/scan_volume.py
 backend/app/witness/xlsx_cells.py
 backend/app/xlsx_chart_view.py
 backend/app/xlsx_charts.py
@@ -334,6 +342,7 @@ backend/tests/test_visible_content.py
 backend/tests/test_warning_codes.py
 backend/tests/test_web_and_mail_formats.py
 backend/tests/test_witness.py
+backend/tests/test_witness_reach.py
 backend/tests/test_word_flow.py
 backend/tests/test_word_numbering.py
 backend/tests/test_workbook_remarks.py

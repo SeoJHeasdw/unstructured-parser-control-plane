@@ -26,7 +26,7 @@ _RULE_MODULES = ("qc.py", "verify.py", "verify_rules/__init__.py", "verify_rules
                  "format_readers/html_flow.py", "format_readers/signature.py", "format_readers/doc_binary.py", "format_readers/doc_to_docx.py",
                  "format_readers/docx_writer.py", "format_readers/rtf_to_docx.py", "format_readers/office_art.py", "format_readers/xls_to_xlsx.py",
                  "format_readers/ppt_to_pptx.py",
-                 "witness/__init__.py", "witness/pdf_sight.py", "witness/digits.py", "witness/xlsx_cells.py")
+                 "witness/__init__.py", "witness/pdf_sight.py", "witness/rows.py", "witness/letters.py", "witness/pdf_place.py", "witness/pdf_order.py", "witness/pdf_flat.py", "witness/scan_volume.py", "witness/scan_digits.py", "witness/office_parts.py", "witness/digits.py", "witness/xlsx_cells.py")
 _RULE_PACKAGES = ("pypdfium2", "openpyxl", "docling", "python-pptx", "xlrd")
 _rule_key: str | None = None
 

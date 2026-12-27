@@ -9,7 +9,7 @@ import re
 
 from app.quantity import contains, folded
 
-MARGIN = 6.0                 # 오린 그림 둘레의 여백(pt)
+MARGIN = 2.0                 # 오린 그림 둘레의 여백(pt). 옆 행이 반쯤 걸리면 모델이 그 행을 지어내 읽는다
 LONG_EDGE = 2000             # 오린 그림의 긴 변(화소)
 _TOKEN = re.compile(r"[<>≤≥±+\-−]?\s?\d[\d.,:]*(?:\s?(?:%|°[CF]|℃|[A-Za-zμµΩ]{1,4}(?:/[A-Za-z]{1,3})?)(?![A-Za-z]))?|[A-Za-z가-힣_][\w가-힣./-]*")
 

@@ -9,12 +9,16 @@
 2) 심은 오류: 성공한 결과의 한 줄에 실제로 생길 법한 오류를 하나씩 넣고 대조를 다시 돌려, 그 줄에 새 의심 지점이 생기는지 센다.
    글자는 그대로인데 자리가 바뀐 오류(STRUCTURE: 두 행의 값이 서로 바뀜, 빈 칸 밀림, 행 순서, 줄 중복 등)도 심는다.
 3) 뜻이 같은 변화: 공백·천 단위 쉼표·굵게 등. 여기서 새 의심 지점이 생기면 과민이다.
+--shared: 위의 세 가지 대신, 파서와 원본 글자가 함께 틀린 상황을 잰다. 같은 오류를 결과와 원본 글자에 함께 심은 것이라 둘의 대조는 짚을 수 없고,
+  다른 근거로 보는 검증기(app/witness)만 짚을 수 있다. 그 오류를 심은 쪽만 다시 본다.
 임시 저장소만 쓴다(runtime/를 건드리지 않음). OCR 모델은 붙이지 않는다(그림·스캔은 대조 대상이 아니라 '판정 불가').
 """
 from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+import copy
+import dataclasses
 import json
 from pathlib import Path
 import pickle
@@ -248,6 +252,89 @@ def signature(spot: dict) -> tuple:
     return (spot["kind"], spot.get("unit"), spot.get("ref"), spot.get("source_hit"), spot.get("result_hit"), spot.get("line"))
 
 
+def shared_errors(cases: list[dict], per_kind: int, rng: random.Random) -> list[dict]:
+    """파서와 원본 글자가 함께 틀린 것을 다른 근거로 보는 검증기가 짚는지. 뜻이 같은 변화에는 조용한지도 센다."""
+    from app.verify_rules.result import ResultView
+    from app.witness import look
+
+    out = []
+    for case in cases:
+        if "source" not in case:
+            continue
+        source, base = case["source"], case["markdown"]
+        source.origin = ROOT / case["file"]
+        lines, candidates = base.split("\n"), content_lines(base)
+        whole = ResultView(source, base, case["locations"], case["format"])
+        baseline: dict[str, Counter] = {}
+
+        def seen(markdown: str, unit, change: tuple[str, str] | None = None, locations: list[dict] | None = None):
+            one = dataclasses.replace(source, units=[both_wrong(unit, *change) if change else unit])
+            report = look(one, ResultView(one, markdown, case["locations"] if locations is None else locations, case["format"]), case["format"], case["evidence"])
+            return Counter((spot["kind"], spot["message"]) for spot in report.findings) if report else None
+
+        for kind in ERRORS + STRUCTURE + BENIGN:
+            order, done = candidates[:], 0
+            rng.shuffle(order)
+            for number in order:
+                if done >= per_kind:
+                    break
+                unit = whole.unit_of_line(number)
+                if unit is None or unit.kind in ("scan", "hidden_text", "garbled", "hidden", "empty"):
+                    continue
+                if kind in STRUCTURE:
+                    made = restructure(kind, lines, number, candidates, rng)
+                    if made is None:
+                        continue
+                    edited = made[0]
+                else:
+                    changed = mutate(kind, lines[number - 1], rng)
+                    if changed is None or changed == lines[number - 1]:
+                        continue
+                    edited = [*lines[:number - 1], changed, *lines[number:]]
+                if unit.key not in baseline:
+                    first = seen(base, unit)
+                    if first is None:
+                        break
+                    baseline[unit.key] = first
+                done += 1
+                after = seen("\n".join(edited), unit, (lines[number - 1], edited[number - 1]), moved_locations(case["locations"], number) if len(edited) != len(lines) else None)
+                new = after - baseline[unit.key]
+                out.append({"file": case["file"], "format": case["format"], "kind": kind, "line": number, "place": "table" if TABLE.match(lines[number - 1]) else "text",
+                            "before": lines[number - 1][:160], "after": edited[number - 1][:160], "caught": bool(new), "found": [f"{a}: {b[:110]}" for a, b in list(new)[:2]]})
+    return out
+
+
+def both_wrong(unit, before: str, after: str):
+    """원본 글자의 같은 줄에도 같은 오류를 넣은 단위. 검증기 가운데 원본 글자의 칸을 읽는 것(XLSX)이 정답을 미리 알지 못하게 한다."""
+    old, new = [" ".join(cell.split()) for cell in _cells(before)], [" ".join(cell.split()) for cell in _cells(after)]
+    changed = {a: b for a, b in zip(old, new) if a and a != b} if len(old) == len(new) else {}
+    if not changed:
+        return unit
+    unit = copy.deepcopy(unit)
+    for line in unit.lines:
+        shown = [str(cell.get("value") or "") for cell in line.cells or []]
+        if shown and all(value in shown for value in changed):
+            for cell in line.cells:
+                cell["value"] = changed.get(str(cell.get("value") or ""), cell.get("value"))
+            line.cells = [cell for cell in line.cells if cell["value"]]
+            break
+    return unit
+
+
+def shared_summary(rows: list[dict]) -> dict:
+    out: dict = {}
+    for name, kinds in (("errors", ERRORS + STRUCTURE), ("benign", BENIGN)):
+        table: dict[str, dict] = defaultdict(lambda: defaultdict(lambda: [0, 0]))
+        for row in rows:
+            if row["kind"] in kinds:
+                cell = table[f"{row['format']} {row['place']}"][row["kind"]]
+                cell[0] += row["caught"]
+                cell[1] += 1
+        out[name] = {group: {"all": f"{sum(a for a, _ in cells.values())}/{sum(b for _, b in cells.values())}", **{kind: f"{a}/{b}" for kind, (a, b) in cells.items()}}
+                     for group, cells in sorted(table.items())}
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("folders", nargs="+")
@@ -257,6 +344,7 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--cache", default="", help="파싱 결과 저장 파일(있으면 다시 파싱하지 않음)")
     parser.add_argument("--reread-source", action="store_true", help="캐시를 쓰되 원본 글자는 지금 코드로 다시 읽는다")
+    parser.add_argument("--shared", action="store_true", help="파서와 원본 글자가 함께 틀린 오류를 심고 다른 근거로 보는 검증기만 잰다")
     args = parser.parse_args()
 
     from app.verify import verify as verify_result
@@ -271,6 +359,13 @@ def main() -> int:
         cases = collect(args)
         if cache:
             cache.write_bytes(pickle.dumps(cases))
+    if args.shared:
+        rows = shared_errors(cases, args.per_kind, rng)
+        summary = shared_summary(rows)
+        if args.out:
+            Path(args.out).write_text(json.dumps({"summary": summary, "mutations": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(json.dumps(summary, ensure_ascii=False, indent=1))
+        return 0
     clean, mutations = [], []
     for case in cases:
         row = {k: case[k] for k in ("file", "format", "status", "error_code")}

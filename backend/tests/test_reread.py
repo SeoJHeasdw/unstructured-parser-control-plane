@@ -53,6 +53,9 @@ def test_a_spot_is_read_again_without_telling_the_model_what_was_read(parsed):
     import base64
     image = Image.open(io.BytesIO(base64.b64decode(sent[0]["body"]["messages"][0]["content"][1]["image_url"]["url"].split(",", 1)[1])))
     assert image.width > 5 * image.height                       # 쪽 전체가 아니라 그 행만 보낸다
+    dark = [sum(image.convert("L").crop((0, y, image.width, y + 1)).histogram()[:160]) / image.width for y in range(image.height)]
+    ruled = [y for y, share in enumerate(dark) if share > 0.8]
+    assert ruled and max([*dark[:ruled[0]], *dark[ruled[-1] + 1:]], default=0) < 0.05        # 위아래로는 세로선 끝만 보이고 옆 행의 글은 걸리지 않는다
     assert client.get(url + "/result").json()["markdown"] == before
     again = next(item for item in client.get(url + "/verify").json()["spots"] if item["id"] == spot["id"])
     assert again["reading"]["text"] == reading["text"] and client.get("/api/live/reviews").json()["reviews"] == []

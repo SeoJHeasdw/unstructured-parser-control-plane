@@ -1,6 +1,7 @@
 """통합문서의 저장된 XML로 원본 글자와 결과를 확인한다. openpyxl과 '보이지 않는 글을 지운 사본'을 거치지 않는다.
 
 - 있는 칸: 값이 저장된 칸이 대조 기준에서 사라졌는지, 바탕과 같은 색이라 뺀 칸이 정말 보이지 않는 칸인지 본다.
+- 글자 칸: 저장된 글과 결과의 글이 같은지 본다(띄어쓰기·기호의 모양 차이는 빼고 견준다).
 - 표시값: 결과에 적은 수가 저장된 수를 표시 형식대로 줄인 것인지(부호·소수점·백분율) 계산해 본다.
 """
 from __future__ import annotations
@@ -14,6 +15,7 @@ import zipfile
 from app.format_readers.ooxml import q, read_part, transitional, typed_target
 from app.office_colors import read_palette
 from app.witness import Report, Tally
+from app.witness.rows import key
 from app.xlsx_layout import cell_ref, range_ref, sheet_parts
 
 MAX_CELLS = 600_000
@@ -30,6 +32,7 @@ class _Styles:
     def __init__(self, archive):
         root = read_part(archive, typed_target(archive, "xl/workbook.xml", "styles") or "xl/styles.xml")
         self.forms: list[tuple[str | None, str | None, str]] = []
+        self.marks: list[bool] = []          # 기호 글꼴을 쓰는 서식인지
         if root is None:
             return
         try:
@@ -44,6 +47,7 @@ class _Styles:
             return list(node) if node is not None else []
 
         inks = [palette.attrs(font.find(q("x", "color"))) or "#000000" for font in block("fonts")]
+        signs = [any(re.search(r"wingdings|webdings|symbol|marlett", node.get("val", ""), re.I) for node in font.iter(q("x", "name"))) for font in block("fonts")]
         grounds = []
         for fill in block("fills"):
             pattern = fill.find(q("x", "patternFill"))
@@ -52,7 +56,11 @@ class _Styles:
         codes = _BUILTIN_RED | {int(node.get("numFmtId", "0")): node.get("formatCode") or "" for node in block("numFmts")}
         for form in block("cellXfs"):
             font, fill = int(form.get("fontId") or 0), int(form.get("fillId") or 0)
+            self.marks.append(font < len(signs) and signs[font])
             self.forms.append((inks[font] if font < len(inks) else "#000000", grounds[fill] if fill < len(grounds) else None, codes.get(int(form.get("numFmtId") or 0), "")))
+
+    def symbols(self, style: int) -> bool:
+        return style < len(self.marks) and self.marks[style]
 
     def look(self, style: int, number: float | None) -> tuple[bool | None, str]:
         """(바탕과 구별되는지, 표시 형식). 바탕을 모르면 None."""
@@ -88,6 +96,12 @@ def _sections(code: str) -> list[str]:
     return [*out, code[start:]]
 
 
+def _raised(archive) -> set[int]:
+    """첨자가 든 글의 번호. 결과에서 다른 글자(°·⁶)가 된다."""
+    root = read_part(archive, typed_target(archive, "xl/workbook.xml", "sharedStrings") or "xl/sharedStrings.xml")
+    return {at for at, item in enumerate(root.findall(q("x", "si"))) if next(item.iter(q("x", "vertAlign")), None) is not None} if root is not None else set()
+
+
 def _shared(archive) -> list[str]:
     root = read_part(archive, typed_target(archive, "xl/workbook.xml", "sharedStrings") or "xl/sharedStrings.xml")
     if root is None:
@@ -112,6 +126,8 @@ def _cells(data: bytes):
             column = place[1]
             kind = node.get("t") or "n"
             value = "".join(t.text or "" for t in node.iter() if name(t.tag) == ("t" if kind == "inlineStr" else "v"))
+            if kind == "inlineStr" and any(name(t.tag) == "vertAlign" for t in node.iter()):
+                kind = "script"                         # 첨자가 든 글은 결과에서 다른 글자(°·⁶)가 된다
             if value.strip():
                 yield (*place, int(node.get("s") or 0), kind, value, hidden)
         elif tag == "row":
@@ -177,11 +193,12 @@ def inspect(path, source, view, evidence: dict) -> Report:
     kept_unseen = policies.get("office_unseen") == "include" or "office_unseen" not in policies
     present_tally = Tally("raw_cells", "저장된 칸의 값", "raw_xml", "", "칸")
     number_tally = Tally("shown_numbers", "수의 표시값", "raw_xml", "", "칸")
-    report = Report(tallies=[present_tally, number_tally])
+    text_tally = Tally("cell_texts", "글자 칸의 글", "raw_xml", "", "칸")
+    report = Report(tallies=[present_tally, number_tally, text_tally])
     units = {unit.sheet: unit for unit in source.units if unit.sheet and unit.kind != "chart"}
     seen_cells = 0
     with zipfile.ZipFile(path) as archive:
-        styles, strings, names = _Styles(archive), _shared(archive), set(archive.namelist())
+        styles, strings, raised, names = _Styles(archive), _shared(archive), _raised(archive), set(archive.namelist())
         for title, name in sheet_parts(archive):
             unit = units.get(title)
             if unit is None or name not in names or unit.kind == "empty":
@@ -192,7 +209,7 @@ def inspect(path, source, view, evidence: dict) -> Report:
             for line in unit.lines:
                 for cell in line.cells or []:
                     if place := cell_ref(cell["cell"]):
-                        held[place] = cell
+                        held.setdefault(place, cell)            # 칸의 글이 먼저다. 그 칸에 놓인 글상자가 뒤에 온다
             under = defaultdict(list)
             for box in merges:
                 if box[2] - box[0] < 5000:
@@ -205,6 +222,7 @@ def inspect(path, source, view, evidence: dict) -> Report:
                     present_tally.skip("칸이 너무 많음")
                     break
                 cell = held.get((row, column))
+                script = kind == "s" and value.isdigit() and int(value) in raised
                 if kind == "s":
                     value = strings[int(value)] if value.isdigit() and int(value) < len(strings) else ""
                     if not value.strip():
@@ -242,8 +260,23 @@ def inspect(path, source, view, evidence: dict) -> Report:
                     continue
                 present_tally.agreed += 1
                 if number is None:
+                    if kind in ("s", "str", "inlineStr"):
+                        stored, shown = key(value), key(cell["value"])
+                        if stored == shown:
+                            text_tally.agreed += 1
+                        elif script or styles.symbols(style) or not stored or not shown:
+                            text_tally.skip("첨자·기호 글꼴의 글")
+                        elif stored in shown:                       # 칸 위에 놓인 그림·체크박스의 글을 함께 적은 칸
+                            text_tally.skip("다른 글을 함께 적은 칸")
+                        else:
+                            text_tally.conflict += 1
+                            report.findings.append(finding(unit, "high" if any(map(str.isdigit, stored + shown)) else "medium", "cell_value",
+                                                           f"{ref} 칸에 저장된 글은 '{plain[:60]}'인데 '{cell['value'][:60]}'(으)로 적었습니다.", ref=f"{row}행", line=line, source=plain[:300],
+                                                           source_hit=compact(plain)[:60], result=view.text_at(line) if line else "", result_hit=cell["value"][:60], cell=ref))
                     continue
                 fits = _number_fits(number, cell["value"], code)
+                if fits is None and code.strip().lower() in ("", "general") and not re.fullmatch(r"-?[\d.]+E[+-]?\d+", cell["value"].strip(), re.I) and not re.search(r"[~`\[☐☑\n]", cell["value"]):
+                    fits = "value"                      # 표시 형식이 없는 수는 수로만 보인다
                 if fits is None:
                     number_tally.skip("날짜·글이 섞인 표시")
                 elif not fits:

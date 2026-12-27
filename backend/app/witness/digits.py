@@ -12,6 +12,7 @@ from app.witness import Tally
 
 SIZE = (12, 18)
 SAMPLES = 24                 # 글꼴과 숫자마다 보는 글자 수. 문서 앞에서부터 쪽을 바꿔 가며 고른다
+ENOUGH = 8                   # 이만큼 모은 숫자를 더 보려고 쪽을 크게 다시 그리지는 않는다
 PER_PAGE = 4
 TALL = 16                    # 이보다 낮게 그려진 숫자는 모양으로 가리지 못한다(화소)
 ALIKE = 0.86                 # 이만큼 닮아야 그 숫자로 본다
@@ -43,14 +44,13 @@ def _feature(image) -> tuple[float, ...] | None:
     return tuple(value / norm for value in values) if norm else None
 
 
-@functools.lru_cache(maxsize=1)
-def _models() -> dict[str, list[tuple[float, ...]]]:
-    """PDF에 늘 있는 기본 글꼴로 그린 0~9."""
+def drawn_faces(chars: str):
+    """PDF에 늘 있는 기본 글꼴로 그린 글자들: (글자, 그림)."""
     import pypdfium2 as pdfium
     fonts = b" ".join(b"/F%d << /Type /Font /Subtype /Type1 /BaseFont /%s >>" % (n, name.encode()) for n, name in enumerate(_FACES))
-    text = "\n".join(f"BT /F{n} 30 Tf {20 + 40 * digit} {40 + 50 * n} Td ({digit}) Tj ET" for n in range(len(_FACES)) for digit in range(10)).encode()
+    text = "\n".join(f"BT /F{n} 30 Tf {20 + 40 * at} {40 + 50 * n} Td ({char}) Tj ET" for n in range(len(_FACES)) for at, char in enumerate(chars)).encode()
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 440 420] /Resources << /Font << " + fonts + b" >> >> /Contents 4 0 R >>",
+               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d 420] /Resources << /Font << " % (40 * len(chars) + 40) + fonts + b" >> >> /Contents 4 0 R >>",
                b"<< /Length %d >>\nstream\n" % len(text) + text + b"\nendstream"]
     data, places = bytearray(b"%PDF-1.4\n"), []
     for number, body in enumerate(objects, 1):
@@ -59,7 +59,6 @@ def _models() -> dict[str, list[tuple[float, ...]]]:
     start = len(data)
     data += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1) + b"".join(b"%010d 00000 n \n" % place for place in places)
     data += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, start)
-    out: dict[str, list] = defaultdict(list)
     with pdfium.PdfDocument(bytes(data)) as pdf:
         page = pdf[0]
         bitmap = page.render(scale=2, grayscale=True)
@@ -67,10 +66,18 @@ def _models() -> dict[str, list[tuple[float, ...]]]:
         bitmap.close()
         page.close()
     for n in range(len(_FACES)):
-        for digit in range(10):
-            left, base = (16 + 40 * digit) * 2, (420 - 40 - 50 * n) * 2
-            if (found := _feature(image.crop((left, base - 60, left + 60, base + 8)))) is not None:
-                out[str(digit)].append(found)
+        for at, char in enumerate(chars):
+            left, base = (16 + 40 * at) * 2, (420 - 40 - 50 * n) * 2
+            yield char, image.crop((left, base - 60, left + 72, base + 22))
+
+
+@functools.lru_cache(maxsize=1)
+def _models() -> dict[str, list[tuple[float, ...]]]:
+    """기본 글꼴로 그린 0~9."""
+    out: dict[str, list] = defaultdict(list)
+    for char, image in drawn_faces("0123456789"):
+        if (found := _feature(image)) is not None:
+            out[char].append(found)
     return dict(out)
 
 
@@ -91,27 +98,23 @@ class DigitShapes:
         self.samples: dict[tuple[str, str], list[_Sample]] = defaultdict(list)
         self.total: Counter = Counter()
 
-    def collect(self, textpage, sheet, unit) -> None:
-        from app.pdf_glyphs import font_name
+    def collect(self, sheet, close, unit) -> None:
+        """close: 크게 그린 그림을 주는 것. 모양은 큰 그림에서 본다."""
         from app.witness.pdf_sight import share_of
-        names: dict[int, str] = {}
         here: Counter = Counter()
-        import pypdfium2.raw as raw
-        import ctypes
         for at, mark in enumerate(sheet.marks):
             if not (mark.text and "0" <= mark.text <= "9") or not mark.inked:
                 continue
-            holder = ctypes.cast(raw.FPDFText_GetTextObject(textpage.raw, mark.index), ctypes.c_void_p).value or 0
-            if holder not in names:
-                names[holder] = font_name(textpage.raw, mark.index)
-            group = names[holder], mark.text
+            group = mark.named, mark.text
             self.total[group] += 1
-            if sheet.sideways or here[group] >= PER_PAGE or len(self.samples[group]) >= SAMPLES or mark.box[3] - mark.box[1] < TALL:
+            if sheet.sideways or here[group] >= PER_PAGE or len(self.samples[group]) >= SAMPLES or (mark.box[3] - mark.box[1]) * close.zoom < TALL:
+                continue
+            if not close.ready and len(self.samples[group]) >= ENOUGH:
                 continue
             here[group] += 1
-            box = (max(0, int(mark.box[0]) - 1), max(0, int(mark.box[1]) - 1), int(mark.box[2]) + 2, int(mark.box[3]) + 2)
-            found = _feature(sheet.image.crop(box))
-            word = "".join(other.text for other in sheet.marks[max(0, at - 12):at + 12] if abs(other.index - mark.index) < 12 and self._beside(other, mark, sheet.marks))
+            found = _feature(close.crop(mark.box))
+            first = max(0, at - 12)
+            word = "".join(other.text for near, other in enumerate(sheet.marks[first:at + 12], first) if abs(other.index - mark.index) < 12 and self._beside(other, mark, abs(near - at)))
             seen = None
             if found is not None:
                 like = _likeness(found)
@@ -123,12 +126,9 @@ class DigitShapes:
             self.samples[group].append(_Sample(unit, word or mark.text, share_of(mark.box, sheet), seen))
 
     @staticmethod
-    def _beside(other, mark, marks) -> bool:
-        """같은 낱말인지: 줄이 같고 사이에 빈 글자 번호가 없다."""
-        if abs(other.box[3] - mark.box[3]) > 0.8 * (mark.box[3] - mark.box[1]):
-            return False
-        low, high = sorted((other.index, mark.index))
-        return high - low < sum(1 for item in marks if low <= item.index <= high)
+    def _beside(other, mark, between: int) -> bool:
+        """같은 낱말인지: 줄이 같고 사이에 빈 글자 번호가 없다. between: 글자 목록에서 떨어진 칸 수."""
+        return abs(other.box[3] - mark.box[3]) <= 0.8 * (mark.box[3] - mark.box[1]) and abs(other.index - mark.index) == between
 
     def findings(self, view, tally: Tally) -> list[dict]:
         from app.verify_rules import finding

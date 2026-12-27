@@ -1,42 +1,32 @@
 """PDF 쪽을 그린 그림으로 결과를 확인한다. 글자의 자리(글자 상자)와 화소만 쓰고, 표·줄을 나누는 파서 함수(pdf_page·pdf_aligned)는 부르지 않는다.
 
 - 표: 그림에서 괘선 격자를 찾아 칸마다 든 글자를 모으고, 결과의 표 행과 견준다. 병합 칸은 선이 없는 이웃 칸을 이어 안다.
-- 자국: 글자 자리에 아무것도 그려져 있지 않은 낱말이 결과에 있는지, 그려져 있는데 '보이지 않는 글자'로 빠졌는지 본다.
-- 숫자 모양: 글자 층이 '9'라고 하는 자리의 그림이 다른 숫자를 닮았는지 본다(글꼴의 문자 대응이 틀린 PDF).
-글자가 무엇인지는 앞의 둘에서 PDF 글자 층을 따른다. 모양 비교만 글자 층에 기대지 않는다.
+- 자국: 글자 자리에 아무것도 그려져 있지 않은 낱말이 결과에 있는지, 그려져 있는 낱말이 결과에 없는지, 결과의 수가 화면에 있는지 본다.
+- 자리: 선이 없거나 선과 다르게 나눈 표는 칸의 글이 그려진 자리로 본다(pdf_place). 줄을 맞춘 표를 글줄로 적은 곳도 찾는다(pdf_flat).
+- 순서: 바로 아랫줄로 이어지는 두 줄이 결과에서도 그 차례인지, 사이에 옆 단의 글이 끼었는지, 단이나 문단 전체의 앞뒤가 바뀌었는지 본다(pdf_order).
+- 숫자·글자 모양: 글자 층이 '9'라고 하는 자리의 그림이 다른 숫자를 닮았는지, 한 글꼴의 한글·영문이 통째로 다른 글자를 닮았는지 본다(글꼴의 문자 대응이 틀린 PDF).
+- 스캔 쪽: 견줄 글자 층이 없어 글줄로 보이는 자리의 양을 읽은 글의 양과 견주고(scan_volume), 읽은 숫자들의 모양을 서로 견준다(scan_digits).
+글자가 무엇인지는 표·자국·순서에서 PDF 글자 층을 따른다. 모양과 스캔 쪽은 글자 층에 기대지 않는다.
 """
 from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 import re
 import unicodedata
 
 from app.witness import Report, Tally
 from app.witness.digits import DigitShapes
+from app.witness.letters import LetterShapes
+from app.witness.rows import APART, CONFLICTS, Row, judge_rows, key, line_key, resettle, result_rows, scrambled, tables, wrong_cells
 
-SCALE = 4.0                  # 10pt 숫자가 28화소쯤 된다
+SCALE = 4.0                  # 10pt 숫자가 28화소쯤 된다. 숫자의 모양과, 낮은 배율에서 비어 보인 자리를 볼 때만 쓴다
+GLANCE = 2.0                 # 자국과 괘선을 보는 배율
 MAX_PIXELS = 14_000_000      # 큰 도면은 배율을 낮춘다
 MAX_PAGES = 400              # 쪽을 그리는 시간의 상한. 넘은 쪽은 '확인 못 함'으로 센다
 FLAT = 12                    # 자리 안의 밝기 차이가 이 이하면 아무것도 그려지지 않은 것이다
-_KEEP = re.compile(r"[^0-9A-Za-z가-힣一-鿿_%<>]")
 _HANGUL = "\u1100"           # 여기부터의 글자(한글·한자·가나)는 기본 글꼴에 없다
-_DASH = re.compile("[\u2010-\u2015\u2212\ufe63\uff0d]")
-
-
-def key(text: str) -> str:
-    """칸의 글을 견줄 때의 열쇠: 표시 기호와 띄어쓰기를 빼고 글자·숫자·부호·소수점만 남긴다."""
-    text = "".join(_DASH.sub("-", unicodedata.normalize("NFKC", text)).replace("\\", "").split())
-    out = []
-    for at, char in enumerate(text):
-        if char in "-.,":
-            after = text[at + 1:at + 2]
-            before = text[at - 1:at]
-            if after.isdigit() and (char == "-" and not before.isdigit() or char != "-" and before.isdigit()):
-                out.append(char)
-        elif not _KEEP.match(char):
-            out.append(char)
-    return "".join(out)
 
 
 @dataclass
@@ -46,9 +36,11 @@ class Word:
     inked: int                                  # 자국이 있는 글자 수
     size: int
     fonts: set[int]
+    first: int = 0                              # 첫 글자와 끝 글자의 번호
+    last: int = 0
 
 
-@dataclass
+@dataclass(slots=True)
 class Mark:
     """글자 하나: 글, 그림에서의 상자, 자국이 있는지, 글꼴."""
     text: str
@@ -56,6 +48,7 @@ class Mark:
     inked: bool
     index: int
     font: int | None = None                     # 파일에 심지 않은 글꼴이면 그 번호. 이 PC에 글꼴이 없으면 글자가 그려지지 않는다
+    named: str = ""                             # 글꼴 이름
 
 
 @dataclass
@@ -66,29 +59,70 @@ class Sheet:
     scale: float
     sideways: bool = False
 
+    @cached_property
+    def words(self) -> list[Word]:
+        return _words(self.marks)
+
+    @cached_property
+    def inked_words(self) -> list[Word]:
+        return self.words if all(mark.inked for mark in self.marks) else _words([mark for mark in self.marks if mark.inked])
+
 
 def inspect(path, source, view, evidence: dict) -> Report:
     import pypdfium2 as pdfium
     from app.pdf_layers import PDFIUM
+    from app.witness.pdf_flat import check_flat
+    from app.witness.pdf_order import check_order
+    from app.witness.pdf_place import Page
+    from app.witness.scan_digits import ScanDigits
+    from app.witness.scan_volume import check_volume
     policies = (evidence or {}).get("policies") or {}
     removed = (evidence or {}).get("removed") or {}
+    read_pictures = {str(page) for page in (evidence or {}).get("picture_ocr") or {}}
+    read_garbled = set((evidence or {}).get("garbled_read") or ())
     grid = Tally("table_grid", "표의 행·열", "rendered_pixels", "pdf_text_layer", "칸")
+    place = Tally("table_place", "선으로 견주지 못한 표의 자리", "rendered_pixels", "pdf_text_layer", "칸")
     ink = Tally("drawn_text", "화면에 그려진 글자", "rendered_pixels", "pdf_text_layer", "낱말")
+    values = Tally("result_values", "결과에 적힌 수", "rendered_pixels", "pdf_text_layer", "개")
+    order = Tally("reading_order", "본문의 읽는 순서", "rendered_pixels", "pdf_text_layer", "줄")
     shape = Tally("digit_shape", "숫자의 모양", "rendered_pixels", "", "자")
-    report = Report(tallies=[grid, ink, shape])
-    digits = DigitShapes()
+    glyph = Tally("glyph_shape", "한글·영문의 모양", "rendered_pixels", "", "자")
+    volume = Tally("scan_volume", "스캔 쪽의 글 분량", "rendered_pixels", "", "쪽")
+    read = Tally("scan_digits", "스캔에서 모델이 읽은 수", "rendered_pixels", "", "개")
+    report = Report(tallies=[grid, place, ink, values, order, shape, glyph, volume, read])
+    digits, letters, written = DigitShapes(), LetterShapes(), ScanDigits()
     units = {unit.page: unit for unit in source.units if unit.page}
     with PDFIUM:
         pdf = pdfium.PdfDocument(str(path))
     try:
         for number, unit in sorted(units.items()):
-            if unit.kind in ("scan", "hidden_text", "garbled"):
-                continue
             lines = view.regions.get(unit.key) if view.located else None
+            cells = sum(len(row.cells) for row in result_rows(view, lines or []))
+            if unit.kind in ("scan", "hidden_text", "garbled"):
+                if cells:
+                    place.skip("글자 층으로 볼 수 없는 쪽", cells)
+                if words := sum(len(line.text.split()) for line in unit.lines):
+                    ink.skip("그림 위의 숨은 글자 층" if unit.kind == "hidden_text" else "글자 층이 깨진 쪽", words)
+                if number > MAX_PAGES or unit.kind == "garbled" and number not in read_garbled:
+                    volume.skip(f"{MAX_PAGES}쪽을 넘은 쪽" if number > MAX_PAGES else "모델로 읽지 않은 깨진 쪽")     # 깨진 쪽은 원본 글자가 이미 알린다
+                    continue
+                with PDFIUM:
+                    if number > len(pdf):
+                        break
+                    page = pdf[number - 1]
+                    try:
+                        glance = drawn(page, GLANCE)[0]
+                        report.findings += check_volume(glance, unit, view, lines or [], volume)
+                        written.collect(drawn(page, SCALE)[0], glance, unit, view, lines or [], read)
+                    finally:
+                        page.close()
+                continue
             if lines is None or number > MAX_PAGES:
                 words = sum(len(line.text.split()) for line in unit.lines)
                 if words:
                     ink.skip("결과의 쪽 위치 없음" if lines is None else f"{MAX_PAGES}쪽을 넘은 쪽", words)
+                if cells:
+                    place.skip(f"{MAX_PAGES}쪽을 넘은 쪽", cells)
                 continue
             with PDFIUM:                # 쪽마다 놓아 준다. 다른 문서의 파싱과 원본 보기가 끝까지 기다리지 않는다
                 if number > len(pdf):
@@ -98,14 +132,27 @@ def inspect(path, source, view, evidence: dict) -> Report:
                 try:
                     if not textpage.count_chars():
                         continue
-                    sheet = _see(page, textpage)
+                    sheet = _see(page, textpage, GLANCE)
+                    if not all(mark.inked for mark in sheet.marks):        # 옅거나 가는 글자는 낮은 배율에서 비어 보일 수 있다
+                        sheet = _see(page, textpage, SCALE)
                     report.findings += check_ink(sheet, unit, view, lines, ink, policies, removed.get(str(number)) or removed.get(number) or {})
-                    digits.collect(textpage, sheet, unit)
-                    report.findings += check_tables(_without_text(page), sheet, unit, view, lines, grid)
+                    seen = Page(sheet)
+                    if not sheet.sideways:
+                        report.findings += check_order(seen, sheet, unit, view, lines, order)
+                        report.findings += check_flat(seen, sheet, unit, view, lines, result_rows(view, lines), place)
+                    if str(number) not in read_pictures and not sheet.sideways:
+                        report.findings += check_values(sheet, unit, view, lines, values)
+                    close = Close(page, sheet)
+                    digits.collect(sheet, close, unit)
+                    letters.collect(sheet, close, unit)
+                    found = grids(bare) if (bare := _without_text(page)) is not None else []
+                    report.findings += check_tables(found, bare, sheet, unit, view, lines, grid, place, seen)
                 finally:
                     textpage.close()
                     page.close()
         report.findings += digits.findings(view, shape)
+        report.findings += letters.findings(glyph)
+        report.findings += written.findings(read)
         with PDFIUM:
             _on_page(pdf, report.findings)
     finally:
@@ -122,7 +169,8 @@ def _on_page(pdf, findings: list[dict]) -> None:
     grid = 100_000
     pages: dict[int, list[dict]] = defaultdict(list)
     for entry in findings:
-        pages[entry["page"]].append(entry)
+        if "bbox" in entry:
+            pages[entry["page"]].append(entry)
     for number, entries in pages.items():
         page = pdf[number - 1]
         textpage = page.get_textpage()
@@ -141,10 +189,12 @@ def _on_page(pdf, findings: list[dict]) -> None:
 
 
 def _without_text(page):
-    """글자를 투명하게 하고 다시 그린 쪽(배율 2까지). 글자의 획이 괘선으로 잡히지 않는다. 그 뒤로는 이 쪽을 글자 확인에 쓰지 않는다."""
+    """글자를 투명하게 하고 다시 그린 쪽(배율 2까지). 글자의 획이 괘선으로 잡히지 않는다. 그 뒤로는 이 쪽을 글자 확인에 쓰지 않는다. 글자 말고 그린 것이 없으면 None."""
     import pypdfium2.raw as raw
+    shapes = 0
 
     def hide(count, get, holder, depth: int) -> None:
+        nonlocal shapes
         for at in range(count(holder)):
             item = get(holder, at)
             kind = raw.FPDFPageObj_GetType(item)
@@ -152,29 +202,59 @@ def _without_text(page):
                 raw.FPDFTextObj_SetTextRenderMode(item, raw.FPDF_TEXTRENDERMODE_INVISIBLE)
             elif kind == raw.FPDF_PAGEOBJ_FORM and depth < 8:
                 hide(raw.FPDFFormObj_CountObjects, raw.FPDFFormObj_GetObject, item, depth + 1)
+            else:
+                shapes += 1
 
     hide(raw.FPDFPage_CountObjects, raw.FPDFPage_GetObject, page.raw, 0)
+    if not shapes:
+        return None
     width, height = page.get_size()
-    bitmap = page.render(scale=min(2.0, (MAX_PIXELS / 4 / max(1.0, width * height)) ** 0.5), grayscale=True)
+    bitmap = page.render(scale=min(GLANCE, (MAX_PIXELS / 4 / max(1.0, width * height)) ** 0.5), grayscale=True)
     try:
         return bitmap.to_pil().convert("L")
     finally:
         bitmap.close()
 
 
-def _see(page, textpage) -> Sheet:
+def drawn(page, scale: float):
+    """쪽을 그린 회색 그림과 실제 배율."""
+    width, height = page.get_size()
+    scale = min(scale, (MAX_PIXELS / max(1.0, width * height)) ** 0.5)
+    bitmap = page.render(scale=scale, grayscale=True)
+    try:
+        return bitmap.to_pil().convert("L"), scale
+    finally:
+        bitmap.close()
+
+
+class Close:
+    """크게 그린 쪽. 글자의 모양을 볼 때 처음 한 번만 그린다."""
+
+    def __init__(self, page, sheet: Sheet):
+        self.page, self.sheet = page, sheet
+        width, height = page.get_size()
+        self.zoom = min(SCALE, (MAX_PIXELS / max(1.0, width * height)) ** 0.5) / sheet.scale
+        self.image = sheet.image if self.zoom <= 1.01 else None
+
+    @property
+    def ready(self) -> bool:
+        return self.image is not None
+
+    def crop(self, box):
+        if self.image is None:
+            self.image = drawn(self.page, SCALE)[0]
+        left, top, right, bottom = (int(value * self.zoom) for value in box)
+        return self.image.crop((max(0, left - 1), max(0, top - 1), right + 2, bottom + 2))
+
+
+def _see(page, textpage, scale: float) -> Sheet:
     import ctypes
     import pypdfium2.raw as raw
     from app.pdf_glyphs import font_name
     from app.pdf_layers import _handle
     from app.textnorm import pdf_font_key
-    width, height = page.get_size()
-    scale = min(SCALE, (MAX_PIXELS / max(1.0, width * height)) ** 0.5)
-    bitmap = page.render(scale=scale, grayscale=True)
-    try:
-        image = bitmap.to_pil().convert("L")
-    finally:
-        bitmap.close()
+    image, scale = drawn(page, scale)
+    around = 1 if scale > GLANCE else 0             # 상자 밖의 이웃 글자가 들어오지 않을 만큼만 넓힌다
     reach = 100_000
 
     def device(x: float, y: float) -> tuple[float, float]:
@@ -186,35 +266,43 @@ def _see(page, textpage) -> Sheet:
     (ox, oy), (ax, ay), (bx, by) = device(0, 0), device(span, 0), device(0, span)
     ax, ay, bx, by = (ax - ox) / span, (ay - oy) / span, (bx - ox) / span, (by - oy) / span
     marks, moves = [], Counter()
+    named: dict[int, str] = {}          # 글자 객체 → 글꼴 이름
     signs: dict[int, bool] = {}         # 글자 객체 → 기호 글꼴인지. 기호 글꼴의 'm'은 글자가 아니라 ❍ 같은 모양이다
     loose: dict[int, int | None] = {}
     before = None
+    handle, pixels, wide, tall = textpage.raw, image.im, image.width, image.height
+    edges = [ctypes.c_double() for _ in range(4)]
+    refs = [ctypes.byref(edge) for edge in edges]
     for index in range(textpage.count_chars()):
-        code = raw.FPDFText_GetUnicode(textpage.raw, index)
+        code = raw.FPDFText_GetUnicode(handle, index)
         if code <= 32 or code in (0xA0, 0xFFFE, 0xFFFF, 0xAD) or 0xD800 <= code <= 0xDFFF:
             before = None
             continue
-        left, bottom, right, top = textpage.get_charbox(index)
+        if not raw.FPDFText_GetCharBox(handle, index, *refs):
+            continue
+        left, right, bottom, top = (edge.value for edge in edges)
         if right <= left or top <= bottom:
             continue
-        xs = sorted((ox + ax * left + bx * bottom, ox + ax * right + bx * top))
-        ys = sorted((oy + ay * left + by * bottom, oy + ay * right + by * top))
-        box = xs[0], ys[0], xs[1], ys[1]
+        x, across = ox + ax * left + bx * bottom, ox + ax * right + bx * top
+        y, down = oy + ay * left + by * bottom, oy + ay * right + by * top
+        box = (x, y, across, down) if x <= across and y <= down else (min(x, across), min(y, down), max(x, across), max(y, down))
         if before is not None:
             across, down = abs(box[0] + box[2] - before[0] - before[2]), abs(box[1] + box[3] - before[1] - before[3])
             moves["down" if across < down else "back" if box[0] < before[0] else "across"] += 1
         before = box
-        part = (max(0, int(box[0]) - 1), max(0, int(box[1]) - 1), min(image.width, int(box[2]) + 2), min(image.height, int(box[3]) + 2))
+        part = (max(0, int(box[0]) - around), max(0, int(box[1]) - around), min(wide, int(box[2]) + 1 + around), min(tall, int(box[3]) + 1 + around))
         inked = part[2] > part[0] and part[3] > part[1]     # 쪽의 보이는 범위 밖의 글자는 그려지지 않는다
         if inked:
-            low, high = image.crop(part).getextrema()
+            low, high = pixels.crop(part).getextrema()
             inked = high - low > FLAT
-        holder = _handle(raw.FPDFText_GetTextObject(textpage.raw, index))
+        item = raw.FPDFText_GetTextObject(handle, index)
+        holder = _handle(item)
         if holder not in signs:
-            font = raw.FPDFTextObj_GetFont(raw.FPDFText_GetTextObject(textpage.raw, index)) if holder else None
+            font = raw.FPDFTextObj_GetFont(item) if holder else None
             loose[holder] = _handle(font) if font and raw.FPDFFont_GetIsEmbedded(font) == 0 else None
-            signs[holder] = pdf_font_key(font_name(textpage.raw, index)) is not None
-        marks.append(Mark("" if signs[holder] else chr(code), box, inked, index, loose[holder]))
+            named[holder] = font_name(handle, index)
+            signs[holder] = pdf_font_key(named[holder]) is not None
+        marks.append(Mark("" if signs[holder] else chr(code), box, inked, index, loose[holder], named[holder]))
     return Sheet(image, marks, scale, moves["down"] + moves["back"] > moves["across"])
 
 
@@ -235,34 +323,37 @@ def _words(marks: list[Mark]) -> list[Word]:
     for word in words:
         lefts, tops, rights, bottoms = zip(*(mark.box for mark in word))
         out.append(Word("".join(mark.text for mark in word), (min(lefts), min(tops), max(rights), max(bottoms)), sum(mark.inked for mark in word), len(word),
-                        {mark.font for mark in word if mark.font and mark.text >= _HANGUL}))
+                        {mark.font for mark in word if mark.font and mark.text >= _HANGUL}, word[0].index, word[-1].index))
     return out
 
 
 def check_ink(sheet: Sheet, unit, view, lines: list[int], tally: Tally, policies: dict, removed: dict) -> list[dict]:
     from app.verify_rules import finding
     words, spots = [], set()
-    for word in _words(sheet.marks):
+    for word in sheet.words:
         name = key(word.text)
         spot = name, *(round(value / sheet.scale / 2) for value in word.box[:2])
-        if len(name) >= 2 and spot not in spots:            # 같은 자리에 겹쳐 그린 글은 화면에 한 번 보인다
+        if name and spot not in spots:                      # 같은 자리에 겹쳐 그린 글은 화면에 한 번 보인다
             spots.add(spot)
             words.append((word, name))
     able = {mark.font for mark in sheet.marks if mark.font and mark.inked and mark.text >= _HANGUL}
     if lost := [word for word, _ in words if not word.inked and word.fonts - able]:
         tally.skip("이 PC에 없는 글꼴", len(lost))
         words = [(word, name) for word, name in words if word.inked or not word.fonts - able]
+    if private := [word for word, _ in words if any("\ue000" <= char <= "\uf8ff" for char in word.text)]:
+        tally.skip("글꼴이 따로 정한 글자", len(private))
+        words = [(word, name) for word, name in words if word not in private]
     if sum(not word.inked for word, _ in words) > max(10, 0.3 * len(words)):    # 글꼴이 없거나 그리지 못한 쪽
         tally.skip("쪽의 글자를 그리지 못함", len(words))
         return []
     drawn, blank = Counter(name for word, name in words if word.inked == word.size), Counter(name for word, name in words if not word.inked)
-    result = {n: key(view.plain[n]) for n in lines}
-    whole = "\n".join(result.values())
+    result = {n: line_key(view, n) for n in lines}
+    whole, shown = "\n".join(result.values()), "\n".join("\n".join([name] * count) for name, count in drawn.items())
     out = []
     kept = any(policies.get(name) == "include" for name in ("pdf_unseen", "pdf_covered", "pdf_cropped"))
     for name, count in blank.items():
-        extra = whole.count(name) - sum(n * other.count(name) for other, n in drawn.items() if name in other)
-        if extra <= 0:
+        extra = whole.count(name) - shown.count(name)
+        if extra <= 0 or len(name) < 2:
             tally.agreed += count
             continue
         if kept:
@@ -277,22 +368,127 @@ def check_ink(sheet: Sheet, unit, view, lines: list[int], tally: Tally, policies
         entry["bbox"] = share_of(word.box, sheet)
         out.append(entry)
     gone = key(" ".join(removed.values())) if removed else ""
-    for name, count in drawn.items():
-        missing = len(name) >= 3 and name in gone and whole.count(name) < sum(n * other.count(name) for other, n in drawn.items() if name in other)
-        if not missing:
+    short: set[str] = set()             # 빠진 긴 낱말에 든 짧은 글은 다시 세지 않는다
+    for name, count in sorted(drawn.items(), key=lambda item: -len(item[0])):
+        numeric = any(map(str.isdigit, name))
+        held = whole.count(name)
+        if held >= shown.count(name) or name in short:
             tally.agreed += count
             continue
+        if name[0] == "-" and re.search(r"\d" + re.escape(name[1:]), whole):       # 10⁻⁵처럼 첨자로 쓴 부호
+            tally.agreed += count
+            continue
+        if not numeric and name not in gone:
+            if any(scrambled(name, text) for text in result.values()):
+                tally.skip("글자의 차례가 다름", count)
+                continue
         word = next((word for word, other in words if other == name and word.inked == word.size and not any(word is not over and over.inked and _over(over.box, word.box) for over, _ in words)), None)
         if word is None:
             tally.skip("다른 글과 겹친 자리", count)
             continue
-        tally.conflict += count
-        entry = finding(unit, "high" if any(map(str.isdigit, name)) else "medium", "drawn_missing",
-                        f"보이지 않는 글자로 보고 뺀 '{word.text}'의 자리에 무엇인가 그려져 있습니다. 보이는 글이 빠졌는지 원본에서 확인하세요.",
-                        ref=f"{unit.label} 화면", source=word.text, source_hit=word.text)
+        lost = min(count, shown.count(name) - held)
+        tally.conflict += lost
+        tally.agreed += count - lost
+        short.update(other for other in drawn if len(other) < len(name) and other in name and shown.count(other) - whole.count(other) <= (shown.count(name) - held) * name.count(other))
+        message = (f"보이지 않는 글자로 보고 뺀 '{word.text}'의 자리에 무엇인가 그려져 있습니다. 보이는 글이 빠졌는지 원본에서 확인하세요." if name in gone else
+                   f"원본 화면에 그려진 '{word.text}'이(가) 결과의 이 쪽에 없습니다. 빠졌거나 다르게 적었는지 원본에서 확인하세요." if not held else
+                   f"원본 화면에는 '{word.text}'이(가) {shown.count(name)}번 그려져 있는데 결과의 이 쪽에는 {held}번 있습니다.")
+        entry = finding(unit, "high" if numeric else "medium", "drawn_missing", message, ref=f"{unit.label} 화면", source=word.text, source_hit=word.text)
         entry["bbox"] = share_of(word.box, sheet)
         out.append(entry)
     return out
+
+
+_VALUE = re.compile(r"\d[\d.,]*\d")
+
+
+def check_values(sheet: Sheet, unit, view, lines: list[int], tally: Tally) -> list[dict]:
+    """결과에 적힌 두 자리 이상의 수가 화면 어딘가에 그려져 있는지. 그림을 OCR로 읽은 줄은 글자가 아니므로 뺀다."""
+    from app.verify_rules import finding
+    from app.verify_rules.normalize import PICTURE_LABEL, SUPPLEMENT_OCR
+    from app.pdf_forms import FORM_LABEL
+    from app.witness.pdf_place import bare
+    words = sheet.words
+    ink = "".join(key(word.text) for word in words)
+    drawn = bare(ink)
+    split, glued = _digit_groups(words)
+    minus, plain = _signs(words)
+    body = Counter()
+    out = []
+
+    def wrong(n: int, message: str, hit: str) -> None:
+        tally.conflict += 1
+        out.append(finding(unit, "high", "not_drawn", message + " 원본에서 확인하세요.", ref=f"{unit.label} 화면", line=n, result=view.text_at(n), result_hit=hit))
+
+    for n in lines:
+        raw = view.raw[n - 1]
+        if raw.strip() == FORM_LABEL:                     # 여기부터는 입력 칸에 저장된 값이다. 쪽의 글자가 아니다
+            break
+        if PICTURE_LABEL in raw or SUPPLEMENT_OCR in raw:
+            continue
+        text = unicodedata.normalize("NFKC", view.plain[n])
+        for value in _VALUE.findall(text):
+            if bare(value) not in drawn:
+                wrong(n, f"결과의 수 '{value}'이(가) 원본 화면의 이 쪽 어디에도 그려져 있지 않습니다. 다르게 읽었는지", value)
+            elif value in glued and value not in split:
+                wrong(n, f"결과의 수 '{value}'은(는) 원본 화면에서 '{glued[value]}'(으)로 떨어져 있습니다. 두 수를 붙였는지", value)
+            else:
+                tally.agreed += 1
+        for sign, value in _SIGNED.findall(text):
+            if not sign and value in minus and value not in plain:
+                wrong(n, f"원본 화면의 이 쪽에는 '-{value}'만 그려져 있는데 결과에는 부호 없이 '{value}'(으)로 적었습니다.", value)
+            elif sign and value in plain and value not in minus:
+                wrong(n, f"원본 화면의 이 쪽에는 부호 없는 '{value}'만 그려져 있는데 결과에는 '-{value}'(으)로 적었습니다.", value)
+        for apart in APART.findall(text):
+            whole = "".join(apart.split())
+            if whole in split and not all(part in split for part in apart.split()):
+                wrong(n, f"원본 화면에는 '{whole}'이(가) 한 수로 그려져 있는데 결과에는 '{apart}'(으)로 나뉘어 있습니다.", apart)
+        if not raw.lstrip().startswith("|") and len(name := key(text)) >= 8:
+            body[name] += 1
+            if body[name] > 1 and 0 < ink.count(name) < body[name]:
+                wrong(n, f"원본 화면에 {ink.count(name)}번 그려진 줄이 결과에는 {body[name]}번 있습니다.", view.text_at(n)[:60])
+    return out
+
+
+_SIGNED = re.compile(r"(?:(?<=^)|(?<=[\s|(]))(?<![-\u2212\u2013] )([-\u2212\u2013]?)(\d[\d.,]*\d|\d)(?=$|[\s|)%])")      # 앞뒤가 떨어진 수. '- 14'처럼 띄운 것은 목록 기호일 수 있다
+_MINUS = re.compile(r"\(?[-\u2212\u2013](\d[\d.,]*\d|\d)[)%]?")
+_NUMBER = re.compile(r"\(?(\d[\d.,]*\d|\d)[)%]?")
+
+
+def _signs(words: list[Word]) -> tuple[set[str], set[str]]:
+    """(음수로만 읽히는 낱말의 수, 부호 없이 그린 수). 바로 앞에 다른 글이나 그림 글자가 붙어 있으면 부호일 수 있어 어느 쪽에도 넣지 않고 둘 다에 넣는다."""
+    minus: set[str] = set()
+    plain: set[str] = set()
+    before = None
+    for word in words:
+        text = unicodedata.normalize("NFKC", word.text)
+        if found := _MINUS.fullmatch(text):
+            minus.add(found[1])
+        else:
+            plain.update(re.findall(r"\d[\d.,]*\d|\d", text))
+            near = before is not None and abs(before.box[3] - word.box[3]) < word.box[3] - word.box[1] and -1 < word.box[0] - before.box[2] < 0.8 * (word.box[3] - word.box[1])
+            if not _NUMBER.fullmatch(text) or near and not before.text[-1:].isalnum():
+                minus.update(re.findall(r"\d[\d.,]*\d|\d", text))
+        before = word
+    return minus, plain
+
+
+def _digit_groups(words: list[Word]) -> tuple[set[str], dict[str, str]]:
+    """(한 낱말 안에 이어 그린 숫자 묶음, 띄어 그린 이웃한 두 묶음을 붙인 글 → 떨어진 글). '1 019'처럼 천 단위를 띄운 것은 붙여도 같은 수다."""
+    whole: set[str] = set()
+    glued: dict[str, str] = {}
+    last, before = "", None
+    for word in words:
+        text = unicodedata.normalize("NFKC", word.text)
+        whole.update(re.findall(r"[0-9]+", text))
+        whole.update(_VALUE.findall(text))
+        first, end = re.match(r"[0-9][0-9.,]*(?<![.,])", text), re.search(r"[0-9][0-9.,]*$", text)
+        if last and first and not (len(first[0]) == 3 and first[0].isdigit() and last.isdigit()) and word.first > before.last + 1:           # 사이에 빈칸 글자가 있다. 자간을 넓힌 한 수에는 없다
+            height = min(word.box[3] - word.box[1], before.box[3] - before.box[1])
+            if abs(word.box[3] - before.box[3]) < 0.15 * height and word.box[0] - before.box[2] > (0.2 if "." in last and "." in first[0] else 0.8) * height:      # 폭이 좁은 '1'은 한 수 안에서도 떨어져 보인다. 첨자는 높이가 다르다. 소수점이 둘이면 한 수일 수 없다
+                glued[last + first[0]] = f"{last} {first[0]}"
+        last, before = end[0] if end else "", word
+    return whole, glued
 
 
 def _over(a, b) -> bool:
@@ -314,7 +510,6 @@ class Grid:
     cells: list[list[int]] = field(default_factory=list)        # 줄·칸 → 이어진 칸(병합)의 번호
 
 
-LONG = 40                    # 이보다 긴 칸은 글줄·안쪽 표를 다르게 이었을 수 있어 값이 다르다고 하지 않는다
 _RUN = 10                    # 이 화소만큼 이어 어두운 조각으로 선을 찾는다(배율 2에서 5pt)
 _DARK = bytes(1 if value < 205 else 0 for value in range(256))
 
@@ -329,12 +524,14 @@ def _runs(image, least: int) -> list[tuple[int, int, int]]:
     small = image.crop((0, 0, count * _RUN, height)).point([255 if value < 205 else 0 for value in range(256)]).resize((count, height), Image.Resampling.BOX)
     data = small.tobytes()
     need = max(2, least // _RUN)
-    pattern = re.compile(b"[\xf0-\xff]{%d,}" % need)
     out = []
-    for y in range(height):
-        row = data[y * count:(y + 1) * count]
-        if b"\xff" in row or max(row) >= 0xf0:
-            out += [(y, match.start() * _RUN, match.end() * _RUN) for match in pattern.finditer(row)]
+    for match in re.finditer(b"[\xf0-\xff]{%d,}" % need, data):
+        start, stop = match.span()
+        while start < stop:                         # 그림의 오른쪽 끝에서 다음 화소 줄로 이어진 조각은 줄마다 나눈다
+            y, end = start // count, min(stop, (start // count + 1) * count)
+            if end - start >= need:
+                out.append((y, (start - y * count) * _RUN, (end - y * count) * _RUN))
+            start = end
     return out
 
 
@@ -393,11 +590,27 @@ def grids(image) -> list[Grid]:
         groups[root(len(across) + j)][1].append(line)
     out = []
     for rows, columns in groups.values():
-        ys, xs = _levels([y for y, _, _ in rows]), _levels([x for x, _, _ in columns])
+        ys = _levels([y for y, _, _ in rows])
+        xs = _open_sides(ys, rows, _levels([x for x, _, _ in columns]))
         if len(ys) < 3 or len(xs) < 3 or len(ys) * len(xs) > 40_000:
             continue
         out.append(_joined(Grid(xs, ys), rows, columns, slack))
     return sorted(out, key=lambda grid: (grid.ys[0], grid.xs[0]))
+
+
+def _open_sides(ys: list[float], rows: list, xs: list[float]) -> list[float]:
+    """양옆 세로선을 긋지 않은 표: 가로선들이 바깥 세로선보다 멀리, 같은 자리까지 뻗어 있으면 그 끝을 표의 옆으로 본다."""
+    if not xs or len(ys) < 3:
+        return xs
+    ends = [([left for at, left, _ in rows if abs(at - y) <= 4], [right for at, _, right in rows if abs(at - y) <= 4]) for y in ys]
+    for side, pick, sign in ((0, min, 1), (1, max, -1)):
+        reach = [pick(end[side]) for end in ends if end[side]]
+        far = pick(reach)
+        edge = xs[0] if side == 0 else xs[-1]
+        even = [abs(value - far) <= 12 for value in reach]
+        if (edge - far) * sign > 24 and (sum(even) >= max(3, 0.6 * len(reach)) or len(reach) == len(ys) and even[0] and even[-1]):      # 옆 열을 세로로 병합하면 사이의 선은 그 열까지 오지 않는다
+            xs = [far, *xs] if side == 0 else [*xs, far]
+    return xs
 
 
 def _joined(grid: Grid, rows: list, columns: list, slack: int) -> Grid:
@@ -435,14 +648,6 @@ def _cell_texts(grid: Grid, marks: list[Mark], ratio: float) -> dict[int, str]:
     return {cell: name for cell, chars in held.items() if (name := key("".join(chars)))}
 
 
-@dataclass
-class Row:
-    cells: list[str]            # 이 줄에서 시작하고 끝나는 칸의 글(왼쪽부터)
-    spans: list[str]            # 위아래 줄과 병합한 칸의 글
-    top: float
-    bottom: float
-
-
 def _grid_rows(grid: Grid, texts: dict[int, str]) -> list[Row]:
     held: dict[int, set[int]] = defaultdict(set)
     for r, line in enumerate(grid.cells):
@@ -452,68 +657,28 @@ def _grid_rows(grid: Grid, texts: dict[int, str]) -> list[Row]:
     for r, line in enumerate(grid.cells):
         order = list(dict.fromkeys(line))
         rows.append(Row([texts[cell] for cell in order if cell in texts and len(held[cell]) == 1],
-                        [texts[cell] for cell in order if cell in texts and len(held[cell]) > 1], grid.ys[r], grid.ys[r + 1]))
+                        [texts[cell] for cell in order if cell in texts and len(held[cell]) > 1], grid.ys[r], grid.ys[r + 1],
+                        [(line.index(cell), texts[cell]) for cell in order if cell in texts], starts=[line.index(cell) for cell in order]))
     return rows
 
 
-@dataclass
-class Shown:
-    """결과의 표 행: 줄 번호와 칸마다의 글(빈 칸 포함)."""
-    line: int
-    columns: list[str]
-
-    @property
-    def cells(self) -> list[str]:
-        return [cell for cell in self.columns if cell]
-
-
-def _result_rows(view, lines: list[int]) -> list[Shown]:
-    from app.verify_rules.normalize import cell_texts
-    out = []
-    for n in lines:
-        raw = view.raw[n - 1]
-        if not raw.lstrip().startswith("|") or re.fullmatch(r"[\s|:-]+", raw):
-            continue
-        out.append(Shown(n, [key(text) for text in cell_texts(raw)]))
-    return out
-
-
-def _without(cells: list[str], spans: list[str]) -> list[str]:
-    left = Counter(spans)
-    out = []
-    for cell in cells:
-        if left[cell] > 0:
-            left[cell] -= 1
-        else:
-            out.append(cell)
-    return out
-
-
-def _straddles(cells: list[str], wanted: list[str]) -> bool:
-    """이어 붙인 글은 같은데, 결과의 한 칸이 원본의 칸 경계를 넘는지."""
-    edges, at = set(), 0
-    for cell in wanted:
-        at += len(cell)
-        edges.add(at)
-    at = 0
-    for cell in cells:
-        if any(at < edge < at + len(cell) for edge in edges):
-            return True
-        at += len(cell)
-    return False
-
-
-def check_tables(half, sheet: Sheet, unit, view, lines: list[int], tally: Tally) -> list[dict]:
+def check_tables(found: list[Grid], half, sheet: Sheet, unit, view, lines: list[int], tally: Tally, place: Tally, page) -> list[dict]:
+    """선으로 나눈 칸과 결과의 표를 견주고, 선으로 견주지 못한 결과의 칸은 글이 그려진 자리로 본다."""
     from app.verify_rules import finding
-    found = grids(half)
-    if not found:
+    from app.witness.pdf_place import confirms, place_rows, report_rows
+    result = result_rows(view, lines)
+    if not found and not result:
         return []
-    ratio = half.width / sheet.image.width
-    result = _result_rows(view, lines)
+    ratio = half.width / sheet.image.width if half is not None else 1.0
+    placed = {} if sheet.sideways or not result else place_rows(page, view, result, [tuple(value / ratio for value in (grid.xs[0], grid.ys[0], grid.xs[-1], grid.ys[-1])) for grid in found])
+    done: set[int] = set()                      # 선으로 견준 결과 줄
+    told: set[int] = set()                      # 그 가운데 어긋났다고 이미 알린 줄
     out: list[dict] = []
     used: set[int] = set()
+    shown_tables = tables(view.raw, result)
     for grid in found:
-        rows = [row for row in _grid_rows(grid, _cell_texts(grid, [mark for mark in sheet.marks if mark.inked], ratio)) if row.cells]
+        every = _grid_rows(grid, _cell_texts(grid, [mark for mark in sheet.marks if mark.inked], ratio))
+        rows = [row for row in every if row.cells]
         count = sum(len(row.cells) for row in rows)
         if len(rows) < 2 or max((len(row.cells) + len(row.spans) for row in rows), default=0) < 2:
             continue
@@ -523,148 +688,37 @@ def check_tables(half, sheet: Sheet, unit, view, lines: list[int], tally: Tally)
         if not result:
             tally.skip("결과에 표 없음", count)
             continue
-        last, judged = 0, []
-        for row in rows:
-            verdict, at, hit = _compare(row, result, used, last)
-            if verdict == "same":
-                used.add(at)
-                last = max(last, at)
-            judged.append([row, verdict, at, hit])
-        firm = [item for item in judged if item[1] == "same" and len(item[0].cells) >= 2 and sum(entry.cells == _shown(result, item[2]) for entry in result) == 1]
-        for item in _out_of_step(firm):
-            item[1] = "moved"
+        judged = judge_rows(rows, result, used)
+        for slip in resettle(every, judged, shown_tables):
+            tally.conflict += 1
+            told.add(slip.line)
+            row = [row for row in every if row.slots][slip.row]
+            entry = finding(unit, "high" if any(map(str.isdigit, "".join(slip.shown))) else "medium", "grid_conflict", CONFLICTS[slip.verdict].format(hit=slip.hit) + " 화면에 그려진 선으로 칸을 다시 나눠 견준 것입니다.",
+                            ref=f"{unit.label} 표", line=slip.line, source=" | ".join(slip.shown)[:300], source_hit=next(filter(None, slip.shown))[:60], result=view.text_at(slip.line))
+            entry["bbox"] = share_of([value / ratio for value in (grid.xs[0], row.top, grid.xs[-1], row.bottom)], sheet)
+            out.append(entry)
         for row, verdict, at, hit in judged:
             if verdict == "same":
                 tally.agreed += len(row.cells)
+                done.add(at)
             elif verdict == "unsure":
-                tally.skip(hit, len(row.cells))
+                if held := confirms(placed, row.cells, *(value / ratio for value in (grid.xs[0], row.top, grid.xs[-1], row.bottom))):
+                    tally.agreed += len(row.cells)
+                    done.update(held)
+                else:
+                    tally.skip(hit, len(row.cells))
             else:
-                held = Counter(_shown(result, at)) if verdict == "value" and at else Counter()
-                wrong = max(1, sum((Counter(row.cells) - held).values())) if held else len(row.cells)   # 값이 다른 행은 다른 칸만, 자리가 틀린 행은 행 전체를 센다
+                done.add(at)
+                told.add(at)
+                wrong = wrong_cells(row, verdict, at, result)
                 tally.conflict += wrong
                 tally.agreed += len(row.cells) - wrong
                 shown = " | ".join(row.cells)
-                message = {"moved": "표의 행 순서가 원본 화면과 다릅니다.",
-                           "joined": "원본에서 선으로 나뉜 두 칸이 결과의 한 칸에 합쳐져 있습니다.",
-                           "order": "같은 행의 값이 원본 화면과 다른 열 순서로 놓여 있습니다.",
-                           "value": f"원본 화면의 이 행에는 '{hit}'이(가) 있는데 결과의 같은 행에는 없습니다. 다른 행의 값과 바뀌었거나 다르게 읽었는지 확인하세요.",
-                           "missing": "원본 화면에서 찾은 표의 행이 결과의 표에 없습니다."}[verdict]
-                entry = finding(unit, "high" if any(map(str.isdigit, hit or shown)) else "medium", "grid_conflict", message + " 화면에 그려진 선으로 칸을 다시 나눠 견준 것입니다.",
+                entry = finding(unit, "high" if any(map(str.isdigit, hit or shown)) else "medium", "grid_conflict", CONFLICTS[verdict].format(hit=hit) + " 화면에 그려진 선으로 칸을 다시 나눠 견준 것입니다.",
                                 ref=f"{unit.label} 표", line=at, source=shown[:300], source_hit=(hit or row.cells[0])[:60], result=view.text_at(at) if at else "")
                 entry["bbox"] = share_of([value / ratio for value in (grid.xs[0], row.top, grid.xs[-1], row.bottom)], sheet)
                 out.append(entry)
-    return out
-
-
-def _shown(result: list[Shown], line: int) -> list[str]:
-    return next(item.cells for item in result if item.line == line)
-
-
-def _out_of_step(items: list) -> list:
-    """결과 줄 번호가 커지는 가장 긴 흐름에서 벗어난 행: 차례가 바뀐 것은 적은 쪽이다."""
-    best: list[tuple[int, int]] = []
-    for at, item in enumerate(items):
-        length, before = max(((best[k][0], k) for k in range(at) if items[k][2] < item[2]), default=(0, -1))
-        best.append((length + 1, before))
-    kept, at = set(), max(range(len(best)), key=lambda k: best[k][0], default=-1)
-    while at >= 0:
-        kept.add(at)
-        at = best[at][1]
-    return [item for at, item in enumerate(items) if at not in kept]
-
-
-def _regrouped(cell: str, result: list[Shown], line: int) -> bool:
-    """원본에서 한 칸으로 본 글을 결과가 여러 칸으로 나눠 적었는지: 결과 한 행의 칸 여럿이 그 안에 들어 있거나, 이웃 행까지의 글자를 모으면 그 칸이 된다."""
-    if any(sum(len(text) >= 2 and text in cell for text in item.cells) >= 2 for item in result):
-        return True
-    inside = {text for item in result for text in item.cells if len(text) >= 5 and text in cell}
-    if len(inside) >= 2 and sum(map(len, inside)) >= 0.6 * len(cell):
-        return True
-    at = next(at for at, item in enumerate(result) if item.line == line)
-    around = Counter("".join(text for item in result[at:at + 5] for text in item.cells))
-    return len(cell) > 12 and any("가" <= char <= "힣" for char in cell) and not Counter(cell) - around
-
-
-def _stacked(cell: str, result: list[Shown], line: int) -> bool:
-    """원본의 한 칸을 결과가 글줄마다 여러 행으로 나눠 적었는지: 같은 열을 아래로 이으면 그 칸의 글이 된다."""
-    start = next(at for at, item in enumerate(result) if item.line == line)
-    for column, text in enumerate(result[start].columns):
-        for item in result[start + 1:start + 41]:
-            if not text or not cell.startswith(text) or column >= len(item.columns):
-                break
-            text += item.columns[column]
-            if text == cell:
-                return True
-    return False
-
-
-def _shuffled(cell: str, other: str) -> bool:
-    """글자는 같고 차례만 다른 한글 글인지. 숫자·영문만 있는 칸은 차례가 다르면 다른 값이다."""
-    return sorted(cell) == sorted(other) and any("가" <= char <= "힣" for char in cell)
-
-
-def _part(cell: str, others: list[str]) -> bool:
-    """칸의 글 일부만 모였거나 글자 차례만 다른지."""
-    if any(map(str.isdigit, cell)):
-        return any(_shuffled(cell, other) for other in others)
-    return len(cell) >= 3 and any(not Counter(cell) - Counter(other) for other in others)
-
-
-def _two_cells(cell: str, others: list[str], result: list[Shown], line: int) -> bool:
-    """원본에서 선 없이 위아래로 놓인 두 글을 결과가 두 행의 칸으로 나눠 적었는지."""
-    at = next(at for at, item in enumerate(result) if item.line == line)
-    around = {text for item in result[max(0, at - 2):at + 3] if item.line != line for text in item.cells}
-    rest = {cell[len(other):] if cell.startswith(other) else cell[:-len(other)] for other in others if cell.startswith(other) or cell.endswith(other)}
-    return any(len(text) >= 2 and not any(map(str.isdigit, text)) and text in around for text in rest)
-
-
-def _compare(row: Row, result: list[Shown], used: set[int], last: int) -> tuple[str, int | None, str]:
-    """원본 화면의 한 행을 결과의 행과 견준다: (판정, 결과 줄, 어긋난 글)."""
-    wanted, joined = row.cells, "".join(row.cells)
-
-    def fits(cells: list[str]) -> bool:
-        return cells == wanted or _without(cells, row.spans) == wanted
-
-    same = [item.line for item in result if item.line not in used and fits(item.cells)]
-    if same:
-        return "same", next((n for n in same if n > last), same[0]), ""
-    if any(fits(item.cells) for item in result):
-        return "unsure", None, "같은 행이 여럿"
-    # 글자 층에 적힌 순서가 화면과 다르면 같은 칸의 글자 차례만 다르다
-    if turned := [item.line for item in result if item.line not in used and len(cells := _without(item.cells, row.spans)) == len(wanted)
-                  and all(cell == other or _shuffled(cell, other) for cell, other in zip(cells, wanted))]:
-        return "same", next((n for n in turned if n > last), turned[0]), ""
-    near = [(item.line, _without(item.cells, row.spans)) for item in result if item.line not in used]
-    for n, cells in near:
-        if "".join(cells) == joined:
-            return ("joined", n, "") if _straddles(cells, wanted) else ("same", n, "")
-    for start in range(len(result)):                # 원본의 한 행을 글줄마다 여러 행으로 나눠 적은 결과
-        columns = list(result[start].columns)
-        for item in result[start + 1:start + 12]:
-            if len(item.columns) != len(columns):
-                break
-            columns = [above + below for above, below in zip(columns, item.columns)]
-            if sum(map(len, columns)) > len(joined) + sum(map(len, row.spans)):
-                break
-            if fits([cell for cell in columns if cell]):
-                return "same", item.line, ""
-    if len(wanted) < 2:
-        return "unsure", None, "글이 한 칸뿐인 행"
-    best, shared = None, 0
-    for n, cells in near:
-        both = sum((Counter(cells) & Counter(wanted)).values())
-        if both > shared or both == shared and both and best is not None and abs(n - last - 1) < abs(best - last - 1):
-            best, shared = n, both
-    if best is None:
-        return "unsure", None, "맞는 결과 행 없음"
-    cells = next(cells for n, cells in near if n == best)
-    if Counter(cells) == Counter(wanted):
-        return "order", best, ""
-    whole = "".join(_shown(result, best))
-    odd = _without(cells, wanted)
-    lost = [cell for cell in wanted if cell not in whole and not _stacked(cell, result, best) and not _part(cell, odd) and not _two_cells(cell, odd, result, best) and not _regrouped(cell, result, best)]
-    if any(len(cell) > LONG for cell in lost):
-        return "unsure", None, "긴 글이 든 칸"
-    if shared * 2 >= len(wanted) and lost and len(cells) >= shared:
-        return "value", best, lost[0]
-    return "unsure", None, "칸을 다르게 나눔"
+    if sheet.sideways:
+        place.skip("옆으로 쓴 글", sum(len(row.cells) for row in result))
+        return out
+    return out + report_rows(placed, done, told, sheet, unit, view, place)

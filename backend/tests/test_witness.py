@@ -195,6 +195,7 @@ def test_a_failed_witness_leaves_the_comparison(tmp_path):
 # ---------------------------------------------------------------- Excel
 
 def book(edit) -> bytes:
+    pytest.importorskip("docling")
     import openpyxl
     made = openpyxl.Workbook()
     sheet_ = made.active

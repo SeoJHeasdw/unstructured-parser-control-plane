@@ -15,8 +15,8 @@ ROWS = [["1", "EQ-101", "12.5 bar", "PASS"], ["2", "EQ-102", "", "FAIL"], ["3", 
 XS = [60, 110, 220, 330]
 
 
-def read(tmp_path, *pages, options=None, earlier=False):
-    """(결과, 표 구조 의심점). earlier: 정렬로 표를 읽기 전 실행처럼 설정 기록 없이 대조한다."""
+def read(tmp_path, *pages, options=None, earlier=False, also=frozenset()):
+    """(결과, 표 구조 의심점). earlier: 정렬로 표를 읽기 전 실행처럼 설정 기록 없이 대조한다. also: 함께 날 수 있는 다른 의심점."""
     path = tmp_path / "쪽.pdf"
     path.write_bytes(drawn_pdf(*pages))
     settings = Settings(runtime_dir=tmp_path / "rt")
@@ -24,7 +24,7 @@ def read(tmp_path, *pages, options=None, earlier=False):
     policies = {"pdf_tables": "cells", **({} if earlier else {"pdf_aligned_tables": "cells", **(options or {})})}
     source = read_source(path, "PDF", settings, source_dialect("PDF", {**parsed.evidence, "policies": policies}))
     spots = verify(source, parsed.markdown, [loc.model_dump() for loc in parsed.locations], parsed.parser, "PDF", parsed.evidence)["spots"]
-    assert {spot["kind"] for spot in spots} <= {"table_layout", "formula_layout", "drawing_layout"}
+    assert {spot["kind"] for spot in spots} <= {"table_layout", "formula_layout", "drawing_layout"} | also
     return parsed.markdown, spots
 
 
