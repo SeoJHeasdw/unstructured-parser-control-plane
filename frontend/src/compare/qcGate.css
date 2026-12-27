@@ -30,6 +30,12 @@
 .qc-checks small { color: var(--ink-3); font-size: var(--fs-xs); line-height: 1.45; overflow-wrap: anywhere; }
 .qc-check { padding: 1px 7px; border-radius: var(--r-2); background: var(--surface-3); color: var(--ink-2); font-size: var(--type-meta); font-weight: 700; white-space: nowrap; }
 .qc-check.is-done { background: var(--evidence-surface); color: var(--evidence-ink); }
+.qc-check.is-conflict { background: var(--bad-soft); color: var(--bad); }
+.qc-witness { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+.qc-witness :is(th, td) { padding: 4px 6px; border-bottom: 1px solid var(--rule); text-align: left; font-weight: 400; color: var(--ink-2); }
+.qc-witness :is(td.ui-num, thead th:nth-child(n+3)) { text-align: right; white-space: nowrap; }
+.qc-witness tbody th { color: var(--ink-1); font-weight: 600; white-space: nowrap; }
+.qc-witness .is-conflict td:nth-child(5) { color: var(--bad); font-weight: 700; }
 .qc-check.is-partial { background: var(--warn-soft); color: var(--warn); }
 .qc-check.is-unverified { background: var(--bad-soft); color: var(--bad); }
 .qc-note { margin: 0 0 4px; padding: 6px 8px; border-radius: var(--r-1); background: var(--ok-soft); color: var(--ok); font-size: var(--fs-xs); line-height: 1.5; }

@@ -100,10 +100,10 @@ def numbers(texts: list[str]) -> list[str]:
     return sorted({found for text in texts for found in re.findall(r"\d+(?:[.,:]\d+)*", text)})
 
 
-def add(file: str, route: str, expect: list[str], note: str = "", *, body: list[str] = (), links: list[list[str]] = ()) -> None:
-    """body: 그림 밖에 글자로 적힌 글."""
+def add(file: str, route: str, expect: list[str], note: str = "", *, body: list[str] = (), links: list[list[str]] = (), exact: list[str] = ()) -> None:
+    """body: 그림 밖에 글자로 적힌 글. exact: 적힌 그대로 옮겨야 하는 글(모델이 흔히 고쳐 쓴다)."""
     ANSWERS.append({"file": file, "route": route, "expect": expect, **({"links": [[" ".join(end.split()) for end in pair] for pair in links]} if links else {}),
-                    "numbers": numbers([*WRITTEN, *body]), **({"note": note} if note else {})})
+                    "numbers": numbers([*WRITTEN, *body]), **({"exact": list(exact)} if exact else {}), **({"note": note} if note else {})})
     WRITTEN.clear()
 
 
@@ -173,6 +173,12 @@ def main() -> None:
     add("08_도식이_든_워드.docx", "DOCX 속 도식", ["6개 시스템", "시험 관리", "생산 기록", "품질 관리", "데이터 허브", "보고서 서버", "장기 보관소", "시험 결과", "규격 이탈", "배치 기록", "매일 06시", "월 1회"],
         "선 위의 글까지 읽어야 함", body=["6개"], links=links)
 
+    exact = ["설문폼 V1.2", "보관온돈", "시험성젹서", "SOP_QC-017", "-70 ℃", "2~8 ℃", "5 mPa·s", "0.50 MPa", "10⁻³", "1,234.50", "< 0.05", "0.0500"]
+    rows = [["항목", "적힌 값", "비고"], ["문서", exact[0], ""], ["오타(그대로)", exact[1], exact[2]], ["문서번호", exact[3], exact[11]], ["보관 조건", exact[4], exact[5]],
+            ["점도 / 압력", exact[6], exact[7]], ["균수 감소", exact[8], ""], ["함량 / 한도", exact[9], exact[10]]]
+    image = sheet("표기 그대로 옮기기 확인", ["오타와 단위를 고치지 않고 적힌 대로 읽어야 합니다."], rows, size=(1240, 760))
+    (OUT / "09_고쳐_쓰기_쉬운_표기.png").write_bytes(png(image))
+    add("09_고쳐_쓰기_쉬운_표기.png", "이미지 파일 · 표기 보존", ["오타(그대로)", "보관 조건", "균수 감소"], "일부러 넣은 오타·위첨자·부호·자릿수·대소문자로 갈리는 단위", exact=exact)
     (OUT / "answers.json").write_text(json.dumps(ANSWERS, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     lines = ["# OCR 모델 연결 확인용 합성 문서", "",
              "모두 지어낸 내용입니다. 콘솔에 OCR 모델을 연결한 뒤 이 문서들을 파싱해, 아래 글자가 결과에 있는지 봅니다. 자동으로 세려면 `scripts/ocr-check.py`를 실행합니다. 같은 게이트웨이의 두 모델을 견주려면 `--models`를 붙입니다.", "",

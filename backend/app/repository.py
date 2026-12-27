@@ -161,6 +161,13 @@ class DocumentRepository:
                 data TEXT NOT NULL,
                 PRIMARY KEY (document_id, run_id, rule_version, seq)
             );
+            -- 사람이 의심점 자리를 모델로 다시 읽은 기록. 결과와 판정은 바꾸지 않는다.
+            CREATE TABLE IF NOT EXISTS spot_readings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                document_id TEXT NOT NULL, run_id TEXT NOT NULL, finding_id TEXT NOT NULL,
+                created_at TEXT NOT NULL, data TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS spot_readings_finding ON spot_readings(document_id, run_id, finding_id, id);
             CREATE INDEX IF NOT EXISTS qc_findings_rank ON qc_findings(document_id, run_id, rule_version, rank);
             CREATE UNIQUE INDEX IF NOT EXISTS qc_findings_id ON qc_findings(document_id, run_id, rule_version, finding_id);
             -- 문서마다 저장하는 청크(app/chunk_index.py). 한 문서에 최신 성공 실행·지금 전략의 묶음 하나만 남긴다.
@@ -778,6 +785,19 @@ class DocumentRepository:
                                    (document_id, run_id, rule_version, ref)).fetchone()
             return json.loads(row[0]) if row else None
 
+    def save_spot_reading(self, document_id: str, run_id: str, finding_id: str, data: dict) -> dict:
+        created = now()
+        with self.connect() as conn:
+            conn.execute("INSERT INTO spot_readings (document_id, run_id, finding_id, created_at, data) VALUES (?, ?, ?, ?, ?)",
+                         (document_id, run_id, finding_id, created, json.dumps(data, ensure_ascii=False)))
+        return {**data, "created_at": created}
+
+    def spot_readings(self, document_id: str, run_id: str) -> dict[str, dict]:
+        """의심점마다 마지막으로 다시 읽은 기록."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT finding_id, created_at, data FROM spot_readings WHERE document_id=? AND run_id=? ORDER BY id", (document_id, run_id)).fetchall()
+        return {finding_id: {**json.loads(data), "created_at": created} for finding_id, created, data in rows}
+
     def qc_needed(self, rule_version: str) -> list[tuple[str, str, bool]]:
         """현재 규칙의 원장이 없는 '최신 성공 실행'(문서 번호 큰 것부터): [(문서 ID, 실행 ID, 다른 규칙의 원장이 있는지)].
         다른 규칙의 원장이 있으면 규칙이 바뀐 것(다시 대조), 없으면 아직 대조하지 않은 것(미평가)."""
@@ -865,6 +885,16 @@ class DocumentRepository:
                 "SELECT data FROM chunks WHERE document_id=? AND run_id=? AND strategy_key=? ORDER BY idx",
                 (document_id, run_id, strategy_key))]
 
+    def chunk_rows_of(self, sets: Iterable[dict]) -> Iterator[tuple[dict, list[dict]]]:
+        """청크 묶음(id·run_id·strategy_key)마다 저장 청크. 묶음이 많아도 연결은 하나다."""
+        with self.connect() as conn:
+            for item in sets:
+                yield item, [json.loads(row[0]) for row in conn.execute(
+                    "SELECT data FROM chunks WHERE document_id=? AND run_id=? AND strategy_key=? ORDER BY idx",
+                    (item["id"], item["run_id"], item["strategy_key"]))]
+
+    # 새로 파싱한 문서의 이전 실행 청크는 다시 나누기 전까지 검색과 평가에서 뺀다(지운 값이 검색으로 돌아오지 않게).
+    _CURRENT = f"c.run_id = {LATEST_RUN}"
     _SEARCH_ROW = ("SELECT c.rowid AS rowid, c.document_id, c.run_id, c.idx, c.data, d.name, d.seq, d.format, d.status, d.source_sha256 "
                    f"FROM chunks c JOIN documents d ON d.id = c.document_id WHERE {_CURRENT}")
 
@@ -886,16 +916,6 @@ class DocumentRepository:
                 f"{self._SEARCH_ROW} AND c.rowid IN ({','.join('?' * len(hits))})", [hit[0] for hit in hits])}
         return [(rows[rowid], score) for rowid, score in hits if rowid in rows]
 
-    def chunk_rows_of(self, sets: Iterable[dict]) -> Iterator[tuple[dict, list[dict]]]:
-        """청크 묶음(id·run_id·strategy_key)마다 저장 청크. 묶음이 많아도 연결은 하나다."""
-        with self.connect() as conn:
-            for item in sets:
-                yield item, [json.loads(row[0]) for row in conn.execute(
-                    "SELECT data FROM chunks WHERE document_id=? AND run_id=? AND strategy_key=? ORDER BY idx",
-                    (item["id"], item["run_id"], item["strategy_key"]))]
-
-    # 새로 파싱한 문서의 이전 실행 청크는 다시 나누기 전까지 검색과 평가에서 뺀다(지운 값이 검색으로 돌아오지 않게).
-    _CURRENT = f"c.run_id = {LATEST_RUN}"
     def all_chunks(self) -> list[dict[str, Any]]:
         """FTS5가 없을 때 훑을 모든 저장 청크."""
         with self.connect() as conn:

@@ -49,13 +49,48 @@ def drawn_links(markdown: str) -> list[tuple[str, str]]:
     return pairs
 
 
+_ALIKE = str.maketrans({"o": "0", "–": "-", "_": "-", "×": "x"})
+
+
+def as_written(text: str) -> str:
+    """띄어쓰기와 결과의 표시 기호만 빼고, 눈으로 같은 글자(℃와 °C)만 맞춘 글. 대소문자·위첨자·부호는 그대로 둔다."""
+    text = re.sub(r"[\s*`\\]", "", text)
+    for char, same in (("μ", "µ"), ("℃", "°C"), ("º", "°"), ("～", "~"), ("−", "-"), ("＜", "<"), ("&lt;", "<")):
+        text = text.replace(char, same)
+    return text
+
+
+def loose(text: str) -> str:
+    """고쳐 쓴 값을 찾는 느슨한 글: 단위 기호·위첨자·부호·닮은 글자의 차이를 접는다."""
+    import unicodedata
+    return re.sub(r"[^0-9a-z가-힣.,<]", "", unicodedata.normalize("NFKC", as_written(text)).casefold().translate(_ALIKE))
+
+
+def respelled(values: list[str], markdown: str) -> tuple[list[str], list[str]]:
+    """적힌 그대로 옮겨야 하는 글 가운데 (고쳐 쓴 것 '원문 → 결과', 아예 없는 것)."""
+    import difflib
+    flat, changed, gone = as_written(markdown), [], []
+    pieces = [piece.strip() for piece in re.split(r"[|\n]", markdown) if piece.strip()]
+    for value in values:
+        if as_written(value) in flat:
+            continue
+        near = max(pieces, key=lambda piece: difflib.SequenceMatcher(None, loose(piece), loose(value)).ratio(), default="")
+        if near and difflib.SequenceMatcher(None, loose(near), loose(value)).ratio() >= 0.6:
+            changed.append(f"{value} → {near[:40]}")
+        else:
+            gone.append(value)
+    return changed, gone
+
+
 def score(item: dict, markdown: str) -> dict:
     """글자·연결은 있어야 할 것 중 있는 수, 숫자는 원본에 없는데 결과에 있는 것."""
     flat = squash(markdown)
     links = [(squash(start), squash(end)) for start, end in item.get("links", [])]
     found = drawn_links(markdown)
     body = PLACE.sub("", re.sub(r"<!--.*?-->", "", LINKS_LINE.sub("", markdown), flags=re.S))
-    return {"missed": [value for value in item["expect"] if squash(value) not in flat], "expect": len(item["expect"]),
+    changed, gone = respelled(item.get("exact", []), markdown)
+    return {"missed": [*(value for value in item["expect"] if squash(value) not in flat), *gone], "expect": len(item["expect"]) + len(item.get("exact", [])) - len(changed),
+            "exact": len(item.get("exact", [])), "respelled": changed,
             "links": len(links), "links_missed": [f"{a} → {b}" for a, b in links if (a, b) not in found],
             "links_extra": [f"{a} → {b}" for a, b in found if links and (a, b) not in links],
             "invented": sorted(set(NUMBER.findall(body)) - set(item["numbers"])) if "numbers" in item else []}
@@ -79,7 +114,7 @@ def report(service, item: dict, show: bool) -> dict:
     got = score(item, text)
     linked = f" · 연결 {got['links'] - len(got['links_missed'])}/{got['links']}" if got["links"] else ""
     print(f"\n[{got['expect'] - len(got['missed'])}/{got['expect']}]{linked} {item['path'].name} · {item['route']} · {state} · {seconds:.1f}초", flush=True)
-    for label, values in (("결과에 없음", got["missed"]), ("빠진 연결", got["links_missed"]), ("원본에 없는 연결", got["links_extra"]), ("원본에 없는 숫자", got["invented"])):
+    for label, values in (("고쳐 쓴 값", got["respelled"]), ("결과에 없음", got["missed"]), ("빠진 연결", got["links_missed"]), ("원본에 없는 연결", got["links_extra"]), ("원본에 없는 숫자", got["invented"])):
         if values:
             print(f"  {label}: " + " · ".join(values))
     for warning in warnings:
@@ -117,6 +152,7 @@ def check_model(settings, conn, jobs: list[dict], show: bool) -> dict | None:
     return {"model": conn.model_id, "hit": sum(row["expect"] - len(row["missed"]) for row in rows), "expect": sum(row["expect"] for row in rows),
             "links": sum(row["links"] - len(row["links_missed"]) for row in rows), "links_expect": sum(row["links"] for row in rows),
             "links_extra": sum(len(row["links_extra"]) for row in rows), "invented": sum(len(row["invented"]) for row in rows),
+            "respelled": sum(len(row["respelled"]) for row in rows), "exact": sum(row["exact"] for row in rows),
             "failed": sum(row["failed"] for row in rows), "seconds": sum(row["seconds"] for row in rows),
             "median": statistics.median(medians) / 1000 if medians else 0.0}
 
@@ -218,14 +254,16 @@ def main() -> int:
             if args.load:
                 loads[name] = best_level(measure_load(chosen, args.load))
 
-    print("\n모델 | 글자 | 도식 연결(없는 연결) | 원본에 없는 숫자 | 실패 문서 | 문서 합계 | 요청 한 번 중앙값")
+    print("\n모델 | 글자 | 고쳐 쓴 값 | 도식 연결(없는 연결) | 원본에 없는 숫자 | 실패 문서 | 문서 합계 | 요청 한 번 중앙값")
     for row in rows:
-        print(f"{row['model']} | {row['hit']}/{row['expect']} | {row['links']}/{row['links_expect']}({row['links_extra']}) | {row['invented']}개 | "
+        print(f"{row['model']} | {row['hit']}/{row['expect']} | {row['respelled']}/{row['exact']} | {row['links']}/{row['links_expect']}({row['links_extra']}) | {row['invented']}개 | "
               f"{row['failed']}건 | {row['seconds']:.0f}초 | {row['median']:.1f}초")
         if best := loads.get(row["model"]):
             print(f"  동시 호출 수는 {best['level']}건을 권합니다(분당 {best['per_minute']:.0f}장). 이 크기의 그림 1만 장이면 약 {10000 / best['per_minute'] / 60:.1f}시간입니다.")
     print("\n합성 문서로 잰 값입니다. 실제 문서는 숫자와 단위를 원문 대조에서 다시 확인하세요. 읽은 글자 전체는 --show로 봅니다.")
-    good = len(rows) == len(models) and all(row["hit"] == row["expect"] and not row["invented"] for row in rows)
+    if any(row["respelled"] for row in rows):
+        print("고쳐 쓴 값이 있는 모델은 그림에서 읽은 숫자·단위·문서번호를 원본과 대조하기 전에 쓰지 마세요.")
+    good = len(rows) == len(models) and all(row["hit"] == row["expect"] and not row["invented"] and not row["respelled"] for row in rows)
     return 0 if good else 1
 
 

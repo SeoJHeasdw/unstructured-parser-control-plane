@@ -14,7 +14,8 @@ export const qcStateText: Record<QcState, { label: string; tip: string }> = {
   unavailable: { label: '대조 불가', tip: '원본 글자를 읽을 수 없어 자동 대조를 하지 못했습니다(손상·암호·이미지).' },
 };
 const stateIcon = { pending: CircleDashed, needs_review: CircleAlert, undetermined: ShieldQuestion, no_findings: SearchCheck, pass_candidate: CircleCheck, unavailable: CircleDashed };
-const checkState: Record<string, string> = { done: '검사함', partial: '일부', unverified: '확인 안 됨' };
+const checkState: Record<string, string> = { done: '검사함', partial: '일부', unverified: '확인 안 됨', conflict: '어긋남' };
+const basis: Record<string, string> = { rendered_pixels: '화면 그림', raw_xml: '저장된 XML' };
 const derived: Record<string, string> = { independent: '파서와 별개로 읽음', same_layer: '파서와 같은 원천', same_contract: '파서와 같은 계약으로 읽음', none: '근거 없음' };
 
 /** 목록·막대에 붙는 작은 상태 표시. */
@@ -40,11 +41,18 @@ function Why({ gate }: { gate: QcGate }) {
 /** 무엇을 어떻게 검사했나. 근거를 따질 때 펼친다. */
 function Checks({ gate, checks, ruleVersion }: { gate: QcGate; checks?: QcCheck[]; ruleVersion?: string }) {
   const notes = gate.reasons.filter(reason => !reason.blocking);
+  const counted = checks?.filter(check => check.target) ?? [], listed = checks?.filter(check => !check.target) ?? [];
   return <>
     {!!notes.length && <><h3>참고</h3><ul className="qc-reasons">{notes.map((reason, i) => <li key={i}>{reason.message}</li>)}</ul></>}
-    {!!checks?.length && <><h3>무엇을 검사했나</h3><ul className="qc-checks">{checks.map(check => <li key={check.id}>
+    {!!counted.length && <><h3>다른 근거로 다시 본 것</h3>
+      <table className="qc-witness"><thead><tr><th>항목</th><th>근거</th><th>대상</th><th>일치</th><th>어긋남</th><th>확인 못 함</th><th>제외</th></tr></thead>
+        <tbody>{counted.map(check => <tr key={check.id} className={check.conflict ? 'is-conflict' : ''} data-tip={check.detail}>
+          <th scope="row">{check.label}</th><td>{basis[check.source_layer ?? ''] ?? '—'}{check.shares === 'pdf_text_layer' && <small> · 글자는 PDF 글자 층</small>}</td>
+          {[check.target, check.agreed, check.conflict, check.unverified, check.excluded].map((value, i) => <td className="ui-num" key={i}>{(value ?? 0).toLocaleString('ko-KR')}</td>)}</tr>)}</tbody></table>
+      <p className="qc-rule">파서와 따로 읽어 견준 수입니다. '확인 못 함'은 맞다는 뜻이 아닙니다. 선이 없는 표와 스캔 쪽은 세지 않습니다.</p></>}
+    {!!listed.length && <><h3>무엇을 검사했나</h3><ul className="qc-checks">{listed.map(check => <li key={check.id}>
       <span className={`qc-check is-${check.state}`}>{checkState[check.state] ?? check.state}</span>
-      <span><b>{check.label}</b>{check.derived_from ? <small> · {derived[check.derived_from] ?? check.derived_from}</small> : null}
+      <span><b>{check.label}</b>{check.derived_from ? <small>{derived[check.derived_from] ?? check.derived_from}</small> : null}
         {check.detail ? <small>{check.detail}</small> : check.units ? <small>단위 {check.units} · 검사 {check.checked ?? 0} · 제외 {check.excluded ?? 0} · 미확인 {check.unverified ?? 0}</small> : null}
         {check.method ? <small>{check.method}</small> : null}</span></li>)}</ul></>}
     {ruleVersion && <p className="qc-rule">대조 규칙 {ruleVersion}</p>}
@@ -128,7 +136,7 @@ export function QcPanel({ doc, onCompare, onProcess, busy }: { doc: LiveDoc; onC
   const alternatives = (contractReasons.find(reason => reason.code === 'delimiter_ambiguous')?.alternatives as string[] | undefined) ?? [];
   const used = contractReasons.find(reason => reason.code === 'delimiter_ambiguous')?.delimiter as string | undefined;
   if (!current || (!data && !current.error)) return <section className="qc-panel" aria-label="자동 대조"><p className="qc-loading"><LoaderCircle size={14} className="ui-spin" aria-hidden="true" />자동 대조 판정을 불러오는 중입니다.</p></section>;
-  if (current.error || !gate) return <section className="qc-panel is-muted" aria-label="자동 대조"><p><ListChecks size={15} aria-hidden="true" />자동 대조 없음 · {current.error ?? '이 서버는 판정 상태를 보내지 않습니다.'}</p></section>;
+  if (current.error || !gate) return <section className="qc-panel is-muted" aria-label="자동 대조"><p><ListChecks size={15} aria-hidden="true" />자동 대조를 하지 못했습니다(의심점이 없다는 뜻이 아닙니다) · {current.error ?? '이 서버는 판정 상태를 보내지 않습니다.'}</p></section>;
   return <section className={`qc-panel is-${gate.state}`} aria-label="자동 대조 판정">
     <header>
       <QcStateBadge state={gate.state} unresolved={gate.unresolved} />

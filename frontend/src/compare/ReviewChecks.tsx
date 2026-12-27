@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleHelp, ClipboardCheck, Clock3, LoaderCircle, MessageSquare, RefreshCw, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleHelp, ClipboardCheck, Clock3, LoaderCircle, MessageSquare, RefreshCw, X, TriangleAlert } from 'lucide-react';
 import { getVerify, getVerifySpot } from '../api/live';
 import type { LiveDoc, ParseRun, VerifyResult, VerifySpot } from '../api/live';
 import { createReview, listReviews, reviewStatusLabels, reviewWhere, updateReview } from '../api/reviews';
 import type { Review, ReviewStatus } from '../api/reviews';
 import type { ReviewFocus } from '../navigation';
 import type { PageMark, ReviewLocation } from './ResultReview';
+import { SpotReread } from './SpotReread';
 import { QcGateChip } from './QcGate';
 
 /** 원문 대조에서 원본 칸을 그 위치로, 결과 칸을 그 줄로 옮긴다. */
@@ -232,13 +233,13 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
   const stale = !!data && (data.is_latest === false || (data.document_status !== undefined && data.document_status !== 'completed'));
   let status: ReactNode = null;
   if (!verifyState || (!verifyState.data && !verifyState.error)) status = <span className="rc-muted"><LoaderCircle size={14} className="ui-spin" aria-hidden="true" />자동 대조 중</span>;
-  else if (verifyState.error) status = <span className="rc-muted" data-tip={verifyState.error}>자동 대조 없음</span>;
-  else if (summary) status = <span className="rc-muted" data-tip={`${data!.method}${data!.notes.length ? ' · ' + data!.notes.join(' / ') : ''}`}>
-    원본 글자 {summary.coverage === null ? '—' : `${Math.round(summary.coverage * 1000) / 10}%`} 일치</span>;
+  else if (verifyState.error) status = <span className="rc-muted" role="alert" data-tip={verifyState.error}><TriangleAlert size={13} aria-hidden="true"/>자동 대조를 하지 못함 · 의심점이 없다는 뜻이 아닙니다</span>;
+  else if (summary) status = <span className="rc-muted" data-tip={`대조 기준으로 읽은 원본 글자 가운데 결과에도 있는 비율입니다. 파서와 대조 기준이 함께 잘못 읽은 값은 여기에 드러나지 않습니다. 다른 근거로 본 항목은 왼쪽 판정을 누르면 보입니다. ${data!.method}${data!.notes.length ? ' · ' + data!.notes.join(' / ') : ''}`}>
+    대조 기준 글자 {summary.coverage === null ? '—' : `${Math.floor(summary.coverage * 1000) / 10}%`} 포함</span>;
 
   return <section className="review-checks" aria-label="확인할 곳">
     <div className="rc-bar">
-      <span className="rc-title"><ClipboardCheck size={16} aria-hidden="true" />확인할 곳 <b className="ui-num">{todo.length + remaining}</b></span>
+      <span className="rc-title"><ClipboardCheck size={16} aria-hidden="true" />확인할 곳 <b className="ui-num">{data || !verifyState ? todo.length + remaining : todo.length || '—'}</b></span>
       <span className="rc-muted">검수 요청 {reviewCount} · 자동 대조 {spotCount}</span>
       {data?.gate && <QcGateChip gate={data.gate} checks={data.checks} ruleVersion={data.rule_version} />}
       {stale && <span className="rc-state is-medium" data-tip="이 결과는 이전 성공본입니다. 그 뒤 처리가 실패했거나 다시 처리하는 중입니다."><Clock3 size={12} aria-hidden="true" /> 이전 성공본</span>}
@@ -296,6 +297,7 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
           {(current.result || current.before) && <div><dt>{current.before ? '결과(있어야 할 자리 앞 줄)' : '결과'}</dt>
             <dd>{current.result ? <Marked text={current.result} hit={current.resultHit} /> : '없음'}</dd></div>}
         </dl>}
+        {current.spot?.bbox && current.spot.page && doc.format === 'PDF' && <SpotReread key={current.key} docId={doc.id} runId={current.runId ?? undefined} spot={current.spot} />}
         {otherRun && <p className="rc-note">이 검수 요청은 다른 실행의 결과 줄을 가리킵니다. <button type="button" className="button-quiet" onClick={() => onRun(otherRun.run_id)}>그 실행으로 보기</button></p>}
         {current.review?.comment && memo === null && <p className="rc-comment"><MessageSquare size={13} aria-hidden="true" />{current.review.comment}</p>}
       </div>

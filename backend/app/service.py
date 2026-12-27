@@ -927,6 +927,8 @@ class DocumentService:
         gate = qc.gate(stored, reasons, verdicts, counts.get("open", 0) + counts.get("unclear", 0), counts.get("wrong", 0),
                        stale=stale, omitted=omitted)
         following = offset + len(spots)
+        if readings := self.repo.spot_readings(doc_id, run["run_id"]):
+            spots = [{**spot, "reading": readings[spot["id"]]} if spot.get("id") in readings else spot for spot in spots]
         return {"id": doc_id, "run_id": run["run_id"], "completed_at": run["completed_at"], "parser_version": run["parser_version"],
                 **header, "qc_state": "done", "spots": spots, "spots_matched": matched,
                 "page": {"offset": offset, "limit": limit, "order": order, "next": following if following < matched else None},
@@ -972,6 +974,26 @@ class DocumentService:
         if spot is None:
             raise Conflict(f"{ref} 자동 대조 지점이 없습니다. 자동 대조를 다시 확인하세요.")
         return {**spot, "run_id": run["run_id"], "rule_version": qc.rule_key()}
+
+    def reread(self, doc_id: str, run_id: str | None, ref: str) -> dict:
+        """의심점의 자리를 원본에서 오려 OCR 모델로 다시 읽고 기록한다. 결과와 판정은 바꾸지 않는다."""
+        from app import reread
+        from app.adapters.ocr import ModelOcr
+        spot = self.finding(doc_id, run_id, ref)
+        path = self._pdf_original(doc_id)
+        if not spot.get("bbox") or not spot.get("page"):
+            raise Conflict("이 의심점은 원본의 자리가 기록되지 않아 다시 읽을 수 없습니다.")
+        ocr = ModelOcr(self.settings, options={FRESH_OCR: "on"})
+        if not ocr.configured:
+            raise Conflict("OCR 모델이 연결되지 않았습니다. '모델 연결 > OCR 모델'에서 연결한 뒤 다시 읽으세요.")
+        (box,), = original_view.locate(path, spot["page"], "", [], 0, tuple(spot["bbox"]))["hits"]
+        try:
+            text = ocr.read(reread.picture(path, spot["page"], box), kind="reread").text
+        except ParserError as exc:
+            raise Conflict(f"모델이 답하지 않았습니다. {exc}") from exc
+        return self.repo.save_spot_reading(doc_id, spot["run_id"], spot["id"], {
+            "text": text, "model": ocr.name, "same_model": spot.get("source_layer") == "ocr_model",
+            **reread.compare(text, spot.get("source") or "", spot.get("result") or "")})
 
     @staticmethod
     def _qc_state(row: dict) -> str | None:

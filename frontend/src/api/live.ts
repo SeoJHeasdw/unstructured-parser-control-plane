@@ -262,12 +262,21 @@ export type VerifySpot = {
  source: string; source_hit: string; result: string; result_hit: string; result_role?: 'same' | 'before'; source_layer?: string;
  /** 표 구조 의심점(PDF): 글이 놓인 방향의 쪽 좌표(왼쪽, 위, 오른쪽, 아래) */
  bbox?: number[];
+ /** 이 자리를 모델로 다시 읽은 마지막 기록 */
+ reading?: SpotReading;
 };
+/** 모델에 그림만 보내 받은 답. *_absent는 원본 글자·결과의 값 가운데 답에 없는 것 */
+export type SpotReading = { text: string; model: string; same_model: boolean; created_at: string; source_absent: string[]; result_absent: string[]; source_values: number; result_values: number };
+export async function rereadSpot(id: string, ref: string, run?: string): Promise<SpotReading> {
+ return readResponse(await fetch(`${documentUrl(id)}/verify/spots/${encodeURIComponent(ref)}/reading${run ? `?run=${encodeURIComponent(run)}` : ''}`, { method: 'POST' }));
+}
 export type VerifyUnit = { key: string; label: string; page: number | null; sheet: string | null; kind: string; note: string; source_chars: number;
  matched_chars: number; coverage: number | null; numbers_missing: number; numbers_extra: number; spots: number; state: string; result_lines: number[] };
 export type QcReason = { code: string; message: string; blocking: boolean; [key: string]: unknown };
 export type QcCheck = { id: string; label: string; state: 'done' | 'partial' | 'unverified' | string; detail?: string; method?: string;
- source_layer?: string; derived_from?: string; units?: number; checked?: number; excluded?: number; unverified?: number };
+ source_layer?: string; derived_from?: string; units?: number; checked?: number; excluded?: number; unverified?: number;
+ /** 다른 근거로 다시 본 항목(target이 있는 것)의 수. shares: 파서와 함께 쓰는 근거 */
+ target?: number; agreed?: number; conflict?: number; shares?: string };
 export type QcGate = { state: Exclude<QcState, 'pending' | 'unavailable'>; label: string; reasons: QcReason[]; unresolved: number; unresolved_high: number;
  open_reviews: number; wrong_reviews: number; note?: string };
 export type VerifyResult = {

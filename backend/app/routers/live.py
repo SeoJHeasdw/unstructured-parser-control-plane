@@ -392,6 +392,19 @@ def verify_document(doc_id: str, request: Request, run: str | None = Query(None,
         raise HTTPException(409, str(exc))
 
 
+@router.post("/{doc_id}/verify/spots/{ref}/reading", status_code=201)
+def reread_spot(doc_id: str, ref: str, request: Request, run: str | None = Query(None, max_length=32)):
+    """의심점의 자리를 OCR 모델로 다시 읽는다(사람이 누를 때만). 답과, 원본 글자·결과의 값 가운데 답에 없는 것을 기록한다."""
+    try:
+        return request.app.state.documents.reread(doc_id, run, ref)
+    except MissingDocument:
+        raise HTTPException(404, "문서를 찾을 수 없습니다.")
+    except MissingRun:
+        raise HTTPException(404, "파싱 실행 결과를 찾을 수 없습니다.")
+    except Conflict as exc:
+        raise HTTPException(404 if "지점이 없습니다" in str(exc) else 409, str(exc))
+
+
 @router.get("/{doc_id}/verify/spots/{ref}")
 def verify_spot(doc_id: str, ref: str, request: Request, run: str | None = Query(None, max_length=32)):
     """의심점 하나(S번호 또는 finding ID). 상세 목록 한 쪽에 들지 않은 지점도 바로 연다."""

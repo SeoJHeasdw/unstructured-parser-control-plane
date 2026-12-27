@@ -12,7 +12,7 @@ const spot = (over: Record<string, unknown>) => ({ key: 'S1', severity: 'medium'
   page: 1, sheet: null, cell: null, ref: '1쪽 3줄', line: 3, line_end: 3, source: '보관 온도 2~8℃', source_hit: '보관 온도 2~8℃', result: '줄 2', result_hit: '',
   result_role: 'before', ...over });
 const verify = {
-  id: doc.id, run_id: RUN, is_latest: true, method: 'PDF 글자 층(pypdfium2, 파서와 별개로 읽음)', format: 'PDF', parser: 'pdf-text',
+  id: doc.id, run_id: RUN, is_latest: true, method: 'PDF 글자 층(pypdfium2)', format: 'PDF', parser: 'pdf-text',
   summary: { units: 2, checked: 2, source_chars: 100, matched_chars: 97, coverage: 0.97, spots: 2, high: 1, medium: 1, low: 0, scan_units: 0 },
   units: [], top: ['S2', 'S1'], notes: [], spots_total: 2,
   spots: [spot({}), spot({ key: 'S2', severity: 'high', kind: 'changed', message: "원본 '0.5'이(가) 결과에서 '05'(으)로 다릅니다.", unit: 'p2', label: '2쪽', page: 2,

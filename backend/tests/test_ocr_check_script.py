@@ -46,3 +46,12 @@ def test_every_expected_word_and_number_belongs_to_a_sample(script):
     for item in json.loads((folder / "answers.json").read_text(encoding="utf-8")):
         assert (folder / item["file"]).is_file()
         assert set(script.NUMBER.findall(" ".join(item["expect"]))) <= set(item["numbers"]), item["file"]
+
+
+def test_a_value_the_model_respells_is_counted_apart_from_a_missing_one(script):
+    """오타를 고치거나 ℃를 C로, mPa를 MPa로 바꿔 적은 답은 맞은 것도 빠진 것도 아니다."""
+    item = {"expect": [], "exact": ["설문폼 V1.2", "-70 ℃", "5 mPa·s", "10⁻³", "SOP_QC-017", "1,234.50"]}
+    same = script.score(item, "| 문서 | 설문폼 V1.2 |\n| 온도 | -70 °C |\n| 점도 | 5 mPa·s |\n| 균수 | 10⁻³ |\n| 번호 | SOP\\_QC-017 |\n| 함량 | 1,234.50 |")
+    assert same["respelled"] == [] and same["missed"] == [] and same["expect"] == 6
+    got = script.score(item, "| 문서 | 설문품 V1.2 |\n| 온도 | 70 C |\n| 점도 | 5 MPa·s |\n| 균수 | 10-3 |\n| 번호 | SOP-QC-017 |")
+    assert [text.split(" → ")[1] for text in got["respelled"]] == ["설문품 V1.2", "70 C", "5 MPa·s", "10-3", "SOP-QC-017"] and got["missed"] == ["1,234.50"]
