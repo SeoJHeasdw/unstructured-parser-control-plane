@@ -11,14 +11,21 @@ const listing: ParserFlowListing = {
   flows: [
     { id: 'pdf', label: 'PDF', formats: ['PDF'], summary: 'PDF 요약', checks: [{ level: 'twice', note: '' }], stages: [
       stage('gate', '파일 확인', { branch: { to: 'person', title: '이유를 알림', when: '암호', then: '까닭을 적습니다.' } }),
-      stage('visible', '보이는 글만', { scene: { source: ['기준값 10.5 bar'], naive: ['기준값 10.5 bar 15.0 bar'], result: ['기준값 10.5 bar'], note: '옛 값이 덮여 있습니다.', box: [.1, .3, .6, .4], sample: 'samples/a.pdf', test: null },
+      stage('visible', '보이는 글만', { scene: { source: ['기준값 10.5 bar'], naive: ['기준값 10.5 bar 15.0 bar (개정 13)'], result: ['기준값 10.5 bar'], note: '옛 값이 덮여 있습니다.', box: [.1, .3, .6, .4], hidden: ['15.0 bar (개정 13)', [.3, .3, .6, .4]], sample: 'samples/a.pdf', test: null },
         policies: [{ key: 'pdf_covered', label: 'PDF 덮개로 가린 글자', value: '빼기 — 화면에 보이는 글만' }], cases: [{ id: 'pdf-covered', title: '덮개로 가린 글자', kind: 'setting' }] }),
-      stage('tables', '표 나누기', { limit: '색만 칠한 칸은 읽지 못합니다.', branch: { to: 'model', title: '줄과 칸만 묻기', when: '칸을 정할 수 없으면', then: '글자는 PDF의 것을 씁니다.' },
+      stage('tables', '표 나누기', { limit: '색만 칠한 칸은 읽지 못합니다.', branch: { to: 'model', title: '줄과 칸만 묻기', when: '칸을 정할 수 없으면', then: '글자는 PDF의 것을 씁니다.' }, jobs: ['grid'],
         scene: { source: ['가 | 나'], naive: ['가 나'], result: ['| 가 | 나 |', '| 1 | 2<br>3 |'], note: '', box: null, sample: 'samples/a.pdf', test: null } }),
+      stage('pictures', '그림 읽기', { jobs: ['links'] }),
+      stage('compare', '원본과 대조', { phase: 'check', basis: '글자 층을 다시 읽음', looks: ['빠진 글'] }),
       stage('verdict', '판정', { phase: 'check' })] },
     { id: 'excel', label: 'Excel', formats: excel, summary: 'Excel 요약', checks: [{ level: 'once', note: '칸 주소로 대조' }], stages: [
       stage('visible', '보이는 칸만', { formats: excel }),
-      stage('witness', '다시 확인', { phase: 'check', formats: ['XLSX'], absent: '구형에는 없습니다.', limit: '한계' })] },
+      stage('witness', '다시 확인', { phase: 'check', formats: ['XLSX'], absent: '구형에는 없습니다.', basis: '저장된 XML을 직접 셈', looks: ['저장된 칸'], limit: '한계' }),
+      stage('verdict', '판정', { phase: 'check', formats: excel })] },
+  ],
+  jobs: [
+    { id: 'grid', title: 'PDF 표의 줄과 칸 나누기', short: '표의 줄과 칸', when: '칸을 정할 수 없는 표', guard: '글자의 자리와 맞는 답만 따릅니다.', document: true, general: true, policy: null, on: true },
+    { id: 'links', title: '도식의 연결 읽기', short: '도식의 연결', when: '그림을 읽는 호출에서', guard: '양 끝의 글이 읽은 글자에 있을 때만', document: false, general: true, policy: 'image_description', on: true },
   ],
   questions: ['글이 빠지지 않았나'], levels: { twice: '두 번 확인', once: '한 번 확인', person: '사람이 확인', unread: '읽지 않음', none: '해당 없음' },
   measures: [{ label: 'PDF 본문', found: 381, total: 406 }], model: { configured: false }, pdf_layout_model: false,
@@ -37,9 +44,13 @@ it('흐름도의 단계를 누르면 처리 전후와 그 단계의 설정·한�
   open();
   const flow = within(await steps());
   expect(flow.getByRole('button', { name: /보이는 글만/ }).getAttribute('aria-current')).toBe('step');
-  expect(screen.getByText('기준값 10.5 bar 15.0 bar')).toBeTruthy();
+  const naive = screen.getByRole('heading', { name: '그대로 읽으면' }).parentElement!;
+  expect(naive.textContent).toContain('기준값 10.5 bar 15.0 bar (개정 13)');
+  expect([...naive.querySelectorAll('mark')].map(mark => mark.textContent)).toEqual(['15.0 bar (개정 13)']);
+  expect(screen.getByRole('heading', { name: '콘솔의 결과' }).parentElement!.querySelector('mark')).toBeNull();
+  expect(document.querySelector('.pf-page')?.textContent).toBe('15.0 bar (개정 13)');
   expect(screen.getByRole('link', { name: /PDF 덮개로 가린 글자\s*빼기/ }).getAttribute('href')).toContain('policy=pdf_covered');
-  await user.click(flow.getByRole('button', { name: /줄과 칸만 묻기/ }));
+  await user.click(flow.getByRole('button', { name: /표의 줄과 칸/ }));
   expect(screen.getByRole('heading', { name: '표 나누기 결론' })).toBeTruthy();
   expect(screen.getByText('색만 칠한 칸은 읽지 못합니다.')).toBeTruthy();
   expect(within(screen.getByRole('heading', { name: '콘솔의 결과' }).parentElement!).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['가', '나', '1', '23']);
@@ -52,7 +63,7 @@ it('화살표 키와 다음 단계 버튼으로 차례를 따라간다', async (
   within(await steps()).getByRole('button', { name: /보이는 글만/ }).focus();
   await user.keyboard('{ArrowRight}');
   expect(document.activeElement?.textContent).toContain('표 나누기');
-  await user.click(screen.getByRole('button', { name: '다음 단계' }));
+  for (let step = 0; step < 3; step++) await user.click(screen.getByRole('button', { name: '다음 단계' }));
   expect(screen.getByRole('heading', { name: '판정 결론' })).toBeTruthy();
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '다음 단계' }).disabled).toBe(true);
 });
@@ -64,12 +75,38 @@ it('형식을 바꾸면 거치지 않는 단계를 표시하고, 뒤로 가면 �
   await user.click(screen.getByRole('radio', { name: 'XLS' }));
   expect(window.location.search).toContain('format=XLS');
   await user.click(within(await steps()).getByRole('button', { name: /다시 확인.*거치지 않음/ }));
-  expect(screen.getByText('구형에는 없습니다.')).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: '다시 확인 결론' })).getByText('구형에는 없습니다.')).toBeTruthy();
   expect(screen.queryByText('한계')).toBeNull();
   await user.click(within(screen.getByRole('navigation', { name: '문서 종류' })).getByRole('link', { name: 'PDF' }));
   expect(screen.getByText('PDF 요약')).toBeTruthy();
   history.back();
   expect(await screen.findByText('Excel 요약')).toBeTruthy();
+});
+
+it('파싱·대조·독립 검증을 나란한 줄로 두고, 그 형식에 없는 줄은 까닭을 적는다', async () => {
+  const user = userEvent.setup();
+  open('&format=XLSX');
+  await steps();
+  expect(within(screen.getByRole('list', { name: '다시 확인에서 보는 것' })).getByText('저장된 칸')).toBeTruthy();
+  expect(screen.getByText('저장된 XML을 직접 셈')).toBeTruthy();
+  await user.click(screen.getByRole('radio', { name: 'XLS' }));
+  expect(screen.queryByRole('list', { name: '다시 확인에서 보는 것' })).toBeNull();
+  expect(screen.getByText('구형에는 없습니다.')).toBeTruthy();
+  expect(screen.getByText(/모델을 부르지 않습니다/)).toBeTruthy();
+});
+
+it('모델은 하나만 연결하고, 종류에 따라 맡는 일과 답을 확인하는 방법을 보인다', async () => {
+  answer = () => new Response(JSON.stringify({ ...listing, model: { configured: true, kind: 'document' } }));
+  open();
+  const flow = within(await steps());
+  expect(flow.getByRole('button', { name: /도식의 연결\s*VLM만/ }).querySelector('b')?.className).toBe('is-out');
+  expect(flow.getByRole('button', { name: /표의 줄과 칸/ }).querySelector('b')?.className).toBe('');
+  const roles = within(screen.getByRole('region', { name: '모델에는 무엇을 맡기나' }));
+  const cells = within(roles.getByRole('row', { name: /도식의 연결 읽기/ })).getAllByRole('cell').map(cell => cell.textContent);
+  expect(cells).toEqual(['그림을 읽는 호출에서', '맡기지 않음', '맡음', '양 끝의 글이 읽은 글자에 있을 때만']);
+  expect(roles.getByRole('columnheader', { name: /문서 OCR 모델/ }).textContent).toContain('지금 연결됨');
+  expect(roles.getByRole('columnheader', { name: /범용 비전 모델/ }).textContent).not.toContain('지금 연결됨');
+  expect(roles.getByRole('link', { name: '설정에서 켜짐' }).getAttribute('href')).toContain('policy=image_description');
 });
 
 it('개발자 정보와 시험한 값은 펼쳐야 보이고, 정확도 점수로 내세우지 않는다', async () => {

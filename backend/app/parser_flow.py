@@ -29,6 +29,39 @@ class Scene:
     sample: str | None = None       # 결과를 만든 표본
     test: str | None = None         # 표본 대신 이 장면을 고정한 시험
     box: tuple[float, float, float, float] | None = None    # 표본 쪽 그림에서 짚을 자리(왼쪽, 위, 오른쪽, 아래, 쪽 크기에 대한 비율)
+    hidden: tuple[str, tuple[float, float, float, float]] | None = None     # 화면에는 안 보이지만 파일에 남은 글과 그것을 덮은 자리
+
+
+@dataclass(frozen=True)
+class Job:
+    """모델이 맡는 일 하나. 모델 연결은 하나이고, document·general은 그 종류를 연결했을 때 이 일을 하는지다."""
+    id: str
+    title: str
+    short: str                      # 흐름도의 이름
+    when: str
+    guard: str                      # 답을 쓰기 전에 확인하거나 제한하는 것
+    code: str
+    document: bool = True
+    general: bool = True
+    policy: str | None = None       # 이 파싱 설정이 value일 때만 한다
+    value: str = ""
+
+
+JOBS = (
+    Job("read", "스캔과 그림 속 글자 옮겨 적기", "글자 읽기", "저장된 글자가 없거나 깨진 쪽과 그림",
+        "되풀이하거나 끊긴 답은 경고로 남기고, 읽은 글은 늘 사람 확인 대상으로 둡니다.", "adapters/ocr.py::ModelOcr"),
+    Job("links", "도식의 연결 읽기(A → B)", "도식의 연결", "그림의 글자를 읽는 같은 호출에서",
+        "양 끝의 글이 모두 읽은 글자에 있는 연결만 ‘모델 생성’ 표시를 붙여 넣습니다.", "adapters/ocr.py::split_links", document=False, policy="image_description", value="diagram"),
+    Job("grid", "PDF 표의 줄과 칸 나누기", "표의 줄과 칸", "글자의 자리만으로 칸을 정할 수 없는 표",
+        "글자는 PDF에 저장된 것을 쓰고, 글자의 자리와 맞는 답만 따릅니다.", "pdf_model_grid.py::fit"),
+    Job("again", "확인 못 한 PDF 표 다시 묻기", "표 다시 묻기", "독립 검증이 확인하지 못했거나 어긋난 표",
+        "모델대로 나눈 표를 독립 검증이 더 잘 확인할 때만 바꿉니다.", "witness/pdf_tables.py::PageTables", policy="pdf_model_tables", value="ask"),
+    Job("reread", "의심점 다시 읽기", "의심점 다시 읽기", "사람이 의심점에서 누를 때",
+        "파서의 값을 알려 주지 않고 묻습니다. 답은 참고로만 보이고 결과는 고치지 않습니다.", "reread.py::compare"),
+    Job("describe", "그림 설명 만들기", "그림 설명", "그림마다 한 번 더",
+        "원본에 없는 글이라 ‘모델 생성’ 표시를 붙이고, 고르지 않으면 만들지 않습니다.", "adapters/ocr.py::description_block", policy="image_description", value="on"),
+)
+PICTURE_JOBS = ("read", "links", "describe")
 
 
 @dataclass(frozen=True)
@@ -45,6 +78,9 @@ class Stage:
     formats: frozenset[str] | None = None       # 이 형식만 거친다(None이면 모두)
     absent: str = ""                # 거치지 않는 형식에 보일 이유
     phase: str = "read"             # read 읽기 · check 확인
+    basis: str = ""                 # 확인 단계가 무엇을 근거로 보는지 한 줄
+    looks: tuple[tuple[str, tuple[str, ...]], ...] = ()     # 확인 단계가 찾는 것: (화면 이름, 의심점 종류나 검증 항목의 id)
+    jobs: tuple[str, ...] = ()      # 이 단계에서 모델이 맡는 일(JOBS)
 
 
 @dataclass(frozen=True)
@@ -69,6 +105,7 @@ TEXT_CASES = ("text-same-forms",)
 COMPARE_CASES = ("qc-verdict-prefix", "qc-table-boundary", "qc-number-appended", "qc-swapped-cells", "qc-values-swapped", "qc-shifted-table", "qc-joined-numbers",
                  "qc-page-edge-lookalike", "qc-repeated-text", "qc-short-label", "qc-same-meaning")
 VERDICT_CASES = ("qc-unread-files",)
+TEXT_LOOKS = (("빠진 글", ("missing",)), ("덧붙은 글", ("added", "extra_number")), ("달라진 값", ("changed",)), ("뒤바뀐 칸", ("cell_moved", "cell_swapped")), ("바뀐 순서", ("moved", "row_moved")))
 
 
 def _gate(extra: tuple[str, ...] = ()) -> Stage:
@@ -90,10 +127,11 @@ def _save(cases: tuple[str, ...] = (), scene: Scene | None = None) -> Stage:
                              test="test_symbol_forms.py::test_same_forms_are_unified_but_symbols_with_different_meanings_stay_apart"))
 
 
-def _compare(does: str, formats: frozenset[str] | None = None, absent: str = "", cases: tuple[str, ...] = (), limit: str = "", code: tuple[str, ...] = ()) -> Stage:
+def _compare(does: str, formats: frozenset[str] | None = None, absent: str = "", cases: tuple[str, ...] = (), limit: str = "", code: tuple[str, ...] = (),
+             basis: str = "", looks: tuple = TEXT_LOOKS) -> Stage:
     return Stage(
         "compare", "원본과 대조", "원본의 글을 결과에서, 결과의 글을 원본에서 찾아봅니다",
-        does, COMPARE_CASES + cases, ("verify.py::verify", "source_text.py::read_source", *code), limit=limit, formats=formats, absent=absent, phase="check",
+        does, COMPARE_CASES + cases, ("verify.py::verify", "source_text.py::read_source", *code), limit=limit, formats=formats, absent=absent, phase="check", basis=basis, looks=looks,
         scene=Scene(("판정: 적합",), ("의심점 · 높음", "‘부적합’의 ‘부’는 원본에 없습니다."), ("원본의 ‘적합’이 결과 ‘부적합’ 안에 있으니 통과",),
                     "결과가 ‘부적합’으로 잘못 나왔을 때입니다. 한쪽 방향으로만 찾으면 놓칩니다.",
                     test="test_verify_two_way.py::test_a_verdict_prefixed_in_the_result_is_caught_although_the_source_line_is_inside_it"))
@@ -109,11 +147,11 @@ def _attached(formats: frozenset[str] | None, does: str, cases: tuple[str, ...],
                     "본문만 보고 넘기면 읽지 않은 첨부가 있다는 것을 아무도 모릅니다.", test="test_contained.py::test_a_mail_with_an_unread_attachment_is_not_reported_as_clean"))
 
 
-def _verdict(cases: tuple[str, ...] = ()) -> Stage:
+def _verdict(cases: tuple[str, ...] = (), jobs: tuple[str, ...] = ()) -> Stage:
     return Stage(
         "verdict", "판정", "확인하지 못한 것은 ‘통과’가 아니라 ‘확인 못 함’으로 남깁니다",
         "의심점을 중요한 순서로 세우고 문서를 검수 필요, 판정 불가, 의심점 없음, 통과 후보로 나눕니다. 점수 하나로 합치지 않습니다. 점수에 묻히면 확인하지 못한 곳이 보이지 않기 때문입니다.",
-        cases, ("qc.py::finalize", "qc.py::gate"), phase="check",
+        cases, ("qc.py::finalize", "qc.py::gate"), phase="check", jobs=jobs,
         limit="‘의심점 없음’은 맞다는 증명이 아닙니다. 그래서 의심점이 없던 문서도 일부를 뽑아 사람이 봅니다.",
         branch=Branch("person", "원문 대조", "의심점·확인 못 한 곳", "원본과 결과를 나란히 놓고 짚은 자리를 봅니다. 맞음·틀림 판정은 사람만 남깁니다."),
         scene=Scene(("의심점 0곳", "스캔 1쪽은 견줄 원본 글자가 없음"), ("판정 불가", "스캔 쪽은 원본 그림과 사람이 대조해야 합니다."), ("의심점 0곳 → 통과",),
@@ -124,9 +162,9 @@ NO_WITNESS = "이 형식에는 없습니다. 원본과 한 번 대조한 것이 
 
 
 def _witness(headline: str, does: str, code: str | None = None, cases: tuple[str, ...] = (), limit: str = "", formats: frozenset[str] | None = None, absent: str = NO_WITNESS,
-             scene: Scene | None = None) -> Stage:
-    return Stage("witness", "다시 확인", headline, does, ("qc-shared-mistake",) + cases, (*((code,) if code else ()), "witness/__init__.py::look"), limit=limit,
-                 formats=formats, absent=absent, phase="check", scene=scene)
+             scene: Scene | None = None, basis: str = "", looks: tuple = ()) -> Stage:
+    return Stage("witness", "독립 검증", headline, does, ("qc-shared-mistake",) + cases, (*((code,) if code else ()), "witness/__init__.py::look"), limit=limit,
+                 formats=formats, absent=absent, phase="check", scene=scene, basis=basis, looks=looks)
 
 
 NONE = frozenset()
@@ -147,7 +185,7 @@ PDF = Flow("pdf", "PDF", ("PDF",), "PDF에는 표도 문단도 저장되어 있�
           "글자 하나하나의 위치·크기·그려진 차례를 읽습니다. 스캔 위에 얹은 보이지 않는 글자 층, 글자가 그림으로 그려진 쪽도 여기서 알아봅니다.",
           ("pdf-hidden-layer", "pdf-no-model-fallback", "pdf-form-fields", "pdf-symbol-font", "pdf-unnamed-glyph", "pdf-lost-marks", "pdf-drawn-twice", "pdf-text-shadow", "pdf-scripts-and-hyphens"),
           ("pdf_layers.py::observe", "pdf_glyphs.py::Chars", "pdf_forms.py::form_lines"),
-          limit="글자 층이 화면과 다른 값을 담고 있으면 이 단계는 알 수 없습니다. 뒤의 ‘다시 확인’이 봅니다.",
+          limit="글자 층이 화면과 다른 값을 담고 있으면 이 단계는 알 수 없습니다. ‘독립 검증’이 봅니다.",
           scene=Scene(("성적서 번호 CAL-2026-0417",), ("성적서 번호 CAL-2026-0417",), note="글자마다 자리가 있어 뒤 단계가 줄과 표를 만들 수 있습니다.",
                       sample=FLOW_PDF, box=(.09, .13, .36, .17))),
     Stage("visible", "보이는 글만", "덮개 아래 남은 옛 값을 결과에 넣지 않습니다",
@@ -155,7 +193,8 @@ PDF = Flow("pdf", "PDF", ("PDF",), "PDF에는 표도 문단도 저장되어 있�
           ("pdf-covered", "pdf-redrawn-over-cover", "pdf-written-over-cover", "pdf-figure-coordinates", "pdf-unseen-text", "pdf-one-shape-borders", "pdf-see-through-watermark", "pdf-clipped-shape", "pdf-cropped"),
           ("pdf_layers.py::hidden_chars",),
           scene=Scene(("기준값 10.5 bar",), ("기준값 10.5 bar",), ("기준값 10.5 bar 15.0 bar (개정 13)",), "빈자리로 보이는 곳에 옛 값 ‘15.0 bar (개정 13)’이 흰 상자로 덮여 있습니다.",
-                      sample=FLOW_PDF, box=(.085, .315, .625, .372))),
+                      sample=FLOW_PDF, box=(.085, .305, .635, .375),
+                      hidden=("15.0 bar (개정 13)", (.336, .312, .621, .368)))),
     Stage("tables", "표 나누기", "선이 없어도 글자가 놓인 자리로 행과 열을 나눕니다",
           "선이 있으면 선으로, 없으면 글자의 세로줄과 줄 간격으로 칸을 정합니다. 칸 안에서 접힌 글과 병합한 칸도 자리로 가립니다.",
           ("pdf-ruled-table", "pdf-aligned-table", "pdf-spread-label", "pdf-sheet-alignment", "pdf-unconfirmed-table", "pdf-underlined-subheading", "pdf-model-grid", "pdf-inner-table",
@@ -163,7 +202,7 @@ PDF = Flow("pdf", "PDF", ("PDF",), "PDF에는 표도 문단도 저장되어 있�
            "pdf-head-ruled-columns", "pdf-head-ruled-table", "pdf-tinted-schedule", "pdf-note-over-table", "pdf-cut-words", "pdf-values-in-one-cell"),
           ("pdf_page.py::_tables", "pdf_rulings.py::collect", "pdf_aligned.py", "pdf_model_grid.py", "adapters/pdf_tables.py::ask"),
           limit="색으로만 표시한 일정표처럼 글이 없는 칸은 읽지 못합니다. 사람에게 알립니다.",
-          branch=Branch("model", "줄과 칸만 묻기", "칸을 정할 수 없으면", "모델은 줄과 칸의 경계만 정하고, 글자는 PDF에 저장된 것을 씁니다. 모델의 답이 글자의 자리와 맞는 표만 따릅니다."),
+          jobs=("grid", "again"), branch=Branch("model", "줄과 칸만 묻기", "칸을 정할 수 없으면", "모델은 줄과 칸의 경계만 정하고, 글자는 PDF에 저장된 것을 씁니다. 모델의 답이 글자의 자리와 맞는 표만 따릅니다."),
           scene=Scene(("점검 지점 | 기준 | 실측 | 판정", "3 | 15.0 bar | 15.4 bar | 부적합"), ("| 점검 지점 | 기준 | 실측 | 판정 |", "| 3 | 15.0 bar | 15.4 bar | 부적합 |"),
                       ("점검 지점 기준 실측 판정", "3 15.0 bar 15.4 bar 부적합"), "선이 하나도 없는 표입니다. 줄글이 되면 어느 값이 실측인지 알 수 없습니다.",
                       sample=FLOW_PDF, box=(.085, .415, .86, .685))),
@@ -182,20 +221,24 @@ PDF = Flow("pdf", "PDF", ("PDF",), "PDF에는 표도 문단도 저장되어 있�
            "image-description", "ocr-one-picture-fails", "ocr-wide-gap", "ocr-truncated"),
           ("adapters/docling.py::ocr_pictures", "adapters/docling.py::ocr_pages", "adapters/ocr.py::ModelOcr"),
           limit="모델은 그럴듯하게 고쳐 읽을 수 있습니다. 모델이 읽은 글은 늘 사람 확인 대상으로 남깁니다.",
-          branch=Branch("model", "그림 속 글자 읽기", "글자가 없거나 깨졌으면", "쪽이나 그림을 문서 OCR 모델에 보내 글자를 받습니다. 연결한 모델이 없으면 읽지 않은 곳으로 알립니다."),
+          jobs=PICTURE_JOBS, branch=Branch("model", "그림 속 글자 읽기", "글자가 없거나 깨졌으면", "쪽이나 그림을 연결한 모델에 보내 글자를 받습니다. 연결한 모델이 없으면 읽지 않은 곳으로 알립니다."),
           scene=Scene(("PRESSURE GAUGE", "PG-018", "RANGE 0-25 bar"), ("[그림 속 글자]", "PRESSURE GAUGE", "PG-018", "RANGE 0-25 bar"), ("(명판의 설비 번호가 결과에 없음)",),
                       "명판은 사진이라 저장된 글자가 없습니다.", sample=FLOW_PDF, box=(.09, .715, .67, .935))),
     _save(),
     _compare("원본의 글자 층을 다시 읽어 결과와 양쪽으로 맞춰 봅니다. 빠진 글, 덧붙은 글, 칸이 밀린 표, 뒤바뀐 숫자를 찾습니다.",
-             limit="PDF는 파서와 대조가 같은 글자 층을 봅니다. 함께 틀리면 일치로 나오므로 다음 단계가 따로 있습니다."),
+             limit="PDF는 파서와 대조가 같은 글자 층을 봅니다. 함께 틀리면 일치로 나오므로 ‘독립 검증’이 따로 있습니다.",
+             basis="글자 층을 다시 읽어 결과와 양쪽으로 맞춥니다"),
     _witness("글자가 아니라 화면에 그려진 모습으로 한 번 더 봅니다",
              "쪽을 그림으로 그려 표의 선, 글자의 자국, 숫자의 모양, 읽는 순서를 파서와 다른 방법으로 확인합니다. 결과는 고치지 않고 어긋난 자리만 알립니다.",
              "witness/pdf_sight.py::inspect", ("pdf-wrong-character-map", "pdf-scan-read-in-part", "pdf-scan-misread-digit", "pdf-table-written-as-lines"),
-             "스캔에서 잘못 읽은 한글, 되풀이된 행 일부, 글꼴 안에서 한두 글자만 틀린 경우는 아직 보지 못합니다.",
+             "글이 놓인 자리는 파서와 같은 글자 층에서 얻습니다. 스캔에서 잘못 읽은 한글, 되풀이된 행 일부, 글꼴 안에서 한두 글자만 틀린 경우는 아직 보지 못합니다.",
+             basis="쪽을 그림으로 그려, 파서의 읽기 함수 없이 화면의 모습을 봅니다",
+             looks=(("표의 칸", ("table_grid", "table_place")), ("그려진 글자", ("drawn_text",)), ("숫자", ("result_values", "digit_shape")), ("글자 모양", ("glyph_shape",)),
+                    ("읽는 순서", ("reading_order",)), ("스캔 쪽", ("scan_volume", "scan_digits"))),
              scene=Scene(("화면에 그려진 숫자: 7",), ("의심점 · 높음", "글자로는 9인데 화면의 모양은 7에 가깝습니다."), ("파서 9 = 대조 9 → 일치",),
                          "글꼴의 문자표가 틀리면 화면은 7인데 저장된 글자는 9입니다. 앞 단계는 둘 다 9를 봅니다.",
                          test="test_witness.py::test_digits_whose_drawn_shape_differs_from_the_text_layer")),
-    _verdict(),
+    _verdict(jobs=("reread",)),
 ), (("twice", ""), ("twice", "선이 없는 표는 글자의 자리로"), ("twice", ""), ("twice", "어느 단이 먼저인지는 보지 않음"), ("person", "글의 분량과 숫자 모양만 기계가 봄")))
 
 
@@ -230,14 +273,16 @@ EXCEL = Flow("excel", "Excel", EXCEL_FORMATS, "저장된 값과 화면에 보이
           ("xlsx-print-header", "xlsx-picture-address", "xlsx-picture-in-cell", "image-description", "image-metafile", "image-transparent-ink", "shape-links", "ocr-one-picture-fails"),
           ("fidelity/probe.py::probe", "fidelity/report.py::assess", "fidelity/pictures.py"),
           limit="보충한 글은 원래 자리가 아니라 결과 끝에 있습니다. 모델이 읽은 글은 늘 사람 확인 대상입니다.",
-          branch=Branch("model", "그림 속 글자 읽기", "시트에 그림이 있으면", "그림을 문서 OCR 모델에 보내 글자를 받고, 그림이 놓인 칸 자리에 넣습니다.")),
+          jobs=PICTURE_JOBS, branch=Branch("model", "그림 속 글자 읽기", "시트에 그림이 있으면", "그림을 연결한 모델에 보내 글자를 받고, 그림이 놓인 칸 자리에 넣습니다.")),
     _save(),
     _compare("칸 주소마다 원본의 값과 결과의 값을 맞춰 봅니다. 빠진 시트·행·칸, 뒤바뀐 값, 차트의 숫자와 원본 칸의 차이를 찾습니다.",
              cases=("xlsx-chart-cache",), code=("verify_rules/cells.py::CellRule", "verify_rules/chart.py::check_chart"),
-             limit="저장된 값 자체가 맞는지는 알 수 없습니다. 빠지거나 옮겨진 것만 찾습니다."),
+             limit="저장된 값 자체가 맞는지는 알 수 없습니다. 빠지거나 옮겨진 것만 찾습니다.", basis="저장된 값을 칸 주소마다 결과와 맞춥니다",
+             looks=(("빠진 값", ("cell_missing",)), ("덧붙은 값", ("cell_added",)), ("달라진 값", ("cell_changed",)), ("옮겨진 칸", ("cell_moved",)), ("차트의 수", ("chart_conflict",)))),
     _witness("파일에 저장된 칸을 다른 방법으로 다시 셉니다",
              "Excel 파일의 저장 내용을 파서가 쓰는 라이브러리를 거치지 않고 직접 읽어 칸의 값, 화면에 보이는 숫자, 숨김 여부를 확인합니다.",
              "witness/xlsx_cells.py::inspect", formats=frozenset({"XLSX", "XLSM"}), absent="구형 XLS에는 없습니다. 사본과 한 번 대조한 뒤 사람이 원본을 봅니다.",
+             basis="파일에 저장된 XML을, 파서의 읽기 함수 없이 직접 셉니다", looks=(("저장된 칸", ("raw_cells",)), ("보이는 숫자", ("shown_numbers",)), ("글자 칸", ("cell_texts",))),
              scene=Scene(("저장된 칸: 120",), ("의심점 · 높음", "저장된 칸의 값이 대조 기준에서 사라졌습니다."), ("파서 없음 = 대조 없음 → 일치",),
                          "파서와 대조가 함께 놓친 칸도 파일에는 남아 있습니다.", test="test_witness.py::test_a_value_dropped_before_the_comparison_is_reported")),
     _verdict(("xlsx-view-format", "xlsx-view-drawings")),
@@ -274,13 +319,15 @@ OFFICE = Flow("office", "Word·PowerPoint", OFFICE_FORMATS, "최종본에 없는
            "ocr-one-picture-fails"),
           ("fidelity/probe.py::probe", "fidelity/report.py::assess", "fidelity/pictures.py"),
           limit="보충한 글은 원래 자리가 아니라 결과 끝에 있습니다. 모델이 읽은 글은 늘 사람 확인 대상입니다.",
-          branch=Branch("model", "그림 속 글자 읽기", "문서에 그림이 있으면", "그림을 문서 OCR 모델에 보내 글자를 받습니다. 연결한 모델이 없으면 읽지 않은 그림 수를 알립니다."),
+          jobs=PICTURE_JOBS, branch=Branch("model", "그림 속 글자 읽기", "문서에 그림이 있으면", "그림을 연결한 모델에 보내 글자를 받습니다. 연결한 모델이 없으면 읽지 않은 그림 수를 알립니다."),
           scene=Scene(("(쪽 아래 꼬리말) Controlled copy CAL-WO-119",), ("- [꼬리말] Controlled copy CAL-WO-119",), ("(꼬리말의 관리 번호가 결과에 없음)",), "본문만 읽으면 관리본 번호가 사라집니다.", sample=TRACKED)),
     _save(),
-    _compare("원본의 문단과 표 행을 결과에서 찾고, 결과에만 있는 글도 거꾸로 찾습니다. 뒤바뀐 칸, 빠진 행, 달라진 순서를 알립니다."),
+    _compare("원본의 문단과 표 행을 결과에서 찾고, 결과에만 있는 글도 거꾸로 찾습니다. 뒤바뀐 칸, 빠진 행, 달라진 순서를 알립니다.",
+             basis="문단과 표의 행을 다시 읽어 결과와 양쪽으로 맞춥니다"),
     _witness("파일에 저장된 글과 표를 다른 방법으로 다시 셉니다",
              "Word·PowerPoint 파일의 저장 내용을 파서의 읽기 함수를 거치지 않고 직접 읽어 낱말 수, 표의 행·열, 결과에 적힌 숫자를 확인합니다.",
              "witness/office_parts.py::inspect", formats=frozenset({"DOCX", "DOCM", "PPTX"}), absent="구형 파일에는 없습니다. 사본과 한 번 대조한 뒤 사람이 원본을 봅니다.",
+             basis="파일에 저장된 XML을, 파서의 읽기 함수 없이 직접 셉니다", looks=(("저장된 글", ("raw_words",)), ("표의 행·열", ("raw_tables",)), ("결과의 숫자", ("result_values",))),
              limit="숨김이나 변경 추적처럼 보일지 정할 수 없는 글은 ‘확인 못 함’으로 셉니다."),
     _verdict(),
 ), (("twice", ""), ("twice", "병합 칸까지"), ("twice", ""), ("once", "슬라이드는 표의 행만"), ("person", "")))
@@ -314,7 +361,8 @@ WEB = Flow("web", "웹·메일", WEB_FORMATS, "한 파일에 본문이 여러 �
     _save(),
     _attached(MAILS, "메일에 붙은 PDF·Excel·Word·ZIP을 꺼내 문서함에 따로 등록하고 바로 파싱합니다. 메일과 첨부는 서로 이어져 있고, 같은 파일이 여러 메일에 붙어 있으면 한 번만 읽습니다.",
               ("mail-attached-files", "zip-layers"), "웹 문서에는 첨부가 없습니다."),
-    _compare("원본의 문단과 표 행을 결과에서 찾고, 결과에만 있는 글도 거꾸로 찾습니다. 메일은 쓰지 않은 본문에만 있던 글도 알립니다.", code=("verify_rules/mail_alternative.py::check_alternative",)),
+    _compare("원본의 문단과 표 행을 결과에서 찾고, 결과에만 있는 글도 거꾸로 찾습니다. 메일은 쓰지 않은 본문에만 있던 글도 알립니다.", code=("verify_rules/mail_alternative.py::check_alternative",),
+             basis="보이는 문단과 표를 다시 읽어 결과와 양쪽으로 맞춥니다"),
     _witness("화면을 그려 보는 확인은 아직 없습니다", "PDF와 Office 문서만 다른 방법으로 한 번 더 봅니다.", formats=NONE),
     _verdict(VERDICT_CASES),
 ), (("once", ""), ("once", ""), ("once", ""), ("once", ""), ("unread", "본문 그림")))
@@ -329,7 +377,8 @@ ARCHIVE = Flow("archive", "ZIP", ("ZIP",), "ZIP은 문서가 아니라 묶음입
                       test="test_contained.py::test_locked_broken_and_korean_named_entries")),
     _save(),
     _attached(None, "파일마다 꺼내 문서함에 따로 등록하고 바로 파싱합니다. 파일이 200개를 넘거나 풀어서 300MB가 넘으면 일부만 풀지 않고 통째로 남깁니다.", ("mail-attached-files", "zip-layers")),
-    _compare("결과의 이름과 크기를 ZIP 목차와 맞춰 봅니다. 파일의 내용은 꺼낸 문서마다 따로 대조합니다."),
+    _compare("결과의 이름과 크기를 ZIP 목차와 맞춰 봅니다. 파일의 내용은 꺼낸 문서마다 따로 대조합니다.", basis="ZIP 목차의 이름과 크기를 결과와 맞춥니다",
+             looks=(("빠진 파일", ("missing",)), ("덧붙은 파일", ("added",)), ("달라진 크기", ("changed",)))),
     _witness("다시 볼 화면이 없습니다", "PDF와 Office 문서만 다른 방법으로 한 번 더 봅니다.", formats=NONE),
     _verdict(VERDICT_CASES),
 ), (("once", "이름과 크기"), ("none", ""), ("none", ""), ("none", ""), ("none", "")))
@@ -349,7 +398,7 @@ TEXT = Flow("text", "텍스트·CSV", ("CSV", "TXT", "MD", "LOG"), "파일에 �
                       "0,08의 쉼표는 소수점이고, 칸 안에 세미콜론과 줄바꿈이 있습니다.", sample=CSV_SAMPLE)),
     _save(),
     _compare("CSV는 칸 하나하나를 주소로, 글은 줄마다 원본과 양쪽으로 맞춰 봅니다.", code=("verify_rules/csv_grid.py::check_csv_grid",),
-             limit="아주 큰 파일은 앞부분만 대조하고, 대조하지 않은 줄 수를 알립니다."),
+             limit="아주 큰 파일은 앞부분만 대조하고, 대조하지 않은 줄 수를 알립니다.", basis="줄과 칸을 다시 읽어 결과와 양쪽으로 맞춥니다"),
     _witness("원본이 곧 글자라 다시 볼 화면이 없습니다", "PDF와 Office 문서만 다른 방법으로 한 번 더 봅니다.", formats=NONE),
     _verdict(),
 ), (("once", ""), ("once", "CSV는 칸마다"), ("once", ""), ("once", ""), ("none", "")))
@@ -365,10 +414,10 @@ IMAGE = Flow("image", "그림", (*sorted(PICTURES), "SVG"), "저장된 글자가
           "SVG에는 글자가 글자로 들어 있습니다. 그대로 꺼내고, 안에 붙인 사진만 모델에 보냅니다.",
           ("svg-text",), ("adapters/svg.py::parse_svg",), formats=frozenset({"SVG"}), absent="사진·스캔에는 꺼낼 글자가 없습니다."),
     Stage("pictures", "글자 읽기", "글자는 모델이 읽고, 읽지 못한 곳은 지어내지 않습니다",
-          "문서 OCR 모델에 그림을 보내 글자를 받습니다. 같은 말을 되풀이하거나 중간에 끊긴 답은 경고로 남깁니다. 글자가 없는 사진은 ‘글자 없음’으로 둡니다.",
+          "연결한 모델에 그림을 보내 글자를 받습니다. 같은 말을 되풀이하거나 중간에 끊긴 답은 경고로 남깁니다. 글자가 없는 사진은 ‘글자 없음’으로 둡니다.",
           ("image-human", "image-description", "ocr-wide-gap", "ocr-truncated"), ("adapters/ocr.py::ModelOcr", "ocr_model.py"),
           limit="번진 글자를 그럴듯하게 채워 넣을 수 있습니다. 사람이 원본 그림과 대조하기 전에는 통과로 두지 않습니다.",
-          branch=Branch("model", "그림 속 글자 읽기", "그림마다", "그림을 문서 OCR 모델에 보냅니다. 연결한 모델이 없으면 처리하지 못한 것으로 알립니다.")),
+          jobs=PICTURE_JOBS, branch=Branch("model", "그림 속 글자 읽기", "그림마다", "그림을 연결한 모델에 보냅니다. 연결한 모델이 없으면 처리하지 못한 것으로 알립니다.")),
     _save(),
     _compare("견줄 원본 글자가 없습니다.", formats=NONE, absent="그림에는 저장된 글자가 없어 기계가 대조할 수 없습니다."),
     _witness("견줄 저장 내용이 없습니다", "PDF와 Office 문서만 다른 방법으로 한 번 더 봅니다.", formats=NONE, absent="이 형식에는 없습니다. 사람이 원본 그림과 대조합니다."),
@@ -383,8 +432,8 @@ OUTSIDE = {"lineage-draft": "문서의 판 비교"}
 
 # 검증기의 성적. 합성 오류와 공개 문서로 잰 값이고 고객 문서의 정확도가 아니다.
 MEASURES = (
-    {"label": "PDF 본문: 파서와 대조가 함께 틀리게 심은 오류를 다시 확인이 짚은 수", "found": 381, "total": 406},
-    {"label": "PDF 표: 파서와 대조가 함께 틀리게 심은 오류를 다시 확인이 짚은 수", "found": 410, "total": 478},
+    {"label": "PDF 본문: 파서와 대조가 함께 틀리게 심은 오류를 독립 검증이 짚은 수", "found": 381, "total": 406},
+    {"label": "PDF 표: 파서와 대조가 함께 틀리게 심은 오류를 독립 검증이 짚은 수", "found": 410, "total": 478},
     {"label": "스캔: 한 자리를 잘못 읽은 수를 숫자 모양으로 짚은 수(모의 스캔)", "found": 122, "total": 388},
 )
 
@@ -405,10 +454,11 @@ def _stage(stage: Stage, flow: Flow, values: dict[str, str]) -> dict:
     scene = stage.scene
     return {
         "id": stage.id, "title": stage.title, "headline": stage.headline, "does": stage.does, "limit": stage.limit, "phase": stage.phase,
+        "basis": stage.basis if formats else "", "looks": [name for name, _ in stage.looks] if formats else [], "jobs": list(stage.jobs),
         "formats": formats, "absent": stage.absent, "policies": policies, "cases": [_case(key) for key in stage.cases], "code": list(stage.code),
         "branch": {"to": stage.branch.to, "title": stage.branch.title, "when": stage.branch.when, "then": stage.branch.then} if stage.branch else None,
         "scene": {"source": list(scene.source), "result": list(scene.result), "naive": list(scene.naive), "note": scene.note, "box": list(scene.box) if scene.box else None,
-                  "sample": scene.sample, "test": scene.test} if scene else None,
+                  "hidden": [scene.hidden[0], list(scene.hidden[1])] if scene.hidden else None, "sample": scene.sample, "test": scene.test} if scene else None,
     }
 
 
@@ -418,5 +468,7 @@ def listing(values: dict[str, str]) -> dict:
         "flows": [{"id": flow.id, "label": flow.label, "formats": list(flow.formats), "summary": flow.summary,
                    "stages": [_stage(stage, flow, values) for stage in flow.stages],
                    "checks": [{"level": level, "note": note} for level, note in flow.checks]} for flow in FLOWS],
+        "jobs": [{"id": job.id, "title": job.title, "short": job.short, "when": job.when, "guard": job.guard, "document": job.document, "general": job.general, "policy": job.policy,
+                  "on": job.policy is None or values.get(job.policy, parse_policy.BY_KEY[job.policy].default) == job.value} for job in JOBS],
         "questions": list(QUESTIONS), "levels": LEVELS, "measures": list(MEASURES),
     }

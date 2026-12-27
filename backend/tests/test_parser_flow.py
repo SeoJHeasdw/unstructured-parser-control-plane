@@ -10,8 +10,10 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app import contained, edge_cases, parse_policy, parser_flow
+from app.adapters.ocr import ModelOcr
 from app.adapters.registry import PARSER_BY_EXTENSION
 from app.config import Settings
+from app.ocr_model import OcrConnection
 from app.parsing import ParseEngine
 from app.source_text import read_source
 from app.verify import verify
@@ -51,7 +53,7 @@ def test_every_stage_names_code_that_exists():
 
 
 def test_the_second_look_is_drawn_only_where_it_runs():
-    """app/witness/look가 고르는 형식과 화면의 '다시 확인'이 같다."""
+    """app/witness/look가 고르는 형식과 화면의 '독립 검증'이 같다."""
     source = (APP / "witness" / "__init__.py").read_text(encoding="utf-8")
     seen = {fmt for group in re.findall(r"(?:el)?if fmt (?:==|in) (.+?)(?: and |:)", source) for fmt in re.findall(r'"([A-Z]+)"', group)}
     for flow in parser_flow.FLOWS:
@@ -60,6 +62,38 @@ def test_the_second_look_is_drawn_only_where_it_runs():
         assert shown == seen & set(flow.formats), flow.id
         assert len(flow.checks) == len(parser_flow.QUESTIONS) and {level for level, _ in flow.checks} <= set(parser_flow.LEVELS)
         assert shown or "twice" not in {level for level, _ in flow.checks}, flow.id
+
+
+def test_the_lanes_name_what_the_checks_really_look_at():
+    """대조 줄은 대조 규칙이 내는 의심점 종류를, 독립 검증 줄은 검증기의 항목을 빠짐없이 적는다."""
+    rules = "\n".join(path.read_text(encoding="utf-8") for path in (APP / "verify_rules").glob("*.py"))
+    for flow in parser_flow.FLOWS:
+        compare, witness = (next(stage for stage in flow.stages if stage.id == name) for name in ("compare", "witness"))
+        for stage in (compare, witness):
+            if stage.formats is None or stage.formats:
+                assert stage.basis and stage.looks, (flow.id, stage.id)
+        for _, kinds in compare.looks:
+            assert all(f'"{kind}"' in rules for kind in kinds), (flow.id, kinds)
+        if witness.looks:
+            tallies = re.findall(r'Tally\("([a-z_]+)"', (APP / witness.code[0].partition("::")[0]).read_text(encoding="utf-8"))
+            assert sorted(item for _, items in witness.looks for item in items) == sorted(tallies), flow.id
+
+
+def test_the_model_jobs_match_what_each_kind_of_model_is_asked(tmp_path):
+    jobs = {job.id: job for job in parser_flow.JOBS}
+    assert {job for _, stage in STAGES for job in stage.jobs} == set(jobs)
+    assert all(bool(stage.jobs) or stage.branch is None or stage.branch.to != "model" for _, stage in STAGES)
+    for job in jobs.values():
+        file, _, name = job.code.partition("::")
+        assert f" {name}(" in (APP / file).read_text(encoding="utf-8") or f"class {name}" in (APP / file).read_text(encoding="utf-8"), job.id
+        assert job.policy is None or job.value in parse_policy.BY_KEY[job.policy].values
+    for kind in ("document", "general"):
+        ocr = ModelOcr(Settings(runtime_dir=tmp_path / "rt"), OcrConnection("", "http://127.0.0.1:9/v1", "", "m", kind=kind), {"image_description": "diagram"})
+        assert ocr.reads_links is getattr(jobs["links"], kind), kind
+    on = {value: {job["id"]: job["on"] for job in parser_flow.listing({"pdf_model_tables": value})["jobs"]} for value in ("leave", "ask")}
+    assert not on["leave"]["again"] and on["ask"]["again"] and on["leave"]["read"]
+    rereads = [flow.id for flow, stage in STAGES if "reread" in stage.jobs]
+    assert rereads == ["pdf"]       # 의심점의 자리를 오려 다시 읽는 것은 PDF뿐이다(service.reread)
 
 
 def test_every_setting_is_offered_in_the_flow_of_its_formats():
@@ -106,6 +140,11 @@ def test_scene_boxes_mark_the_text_they_talk_about():
                 for line in stage.scene.result:
                     for word in re.sub(r"[|\s]+", " ", line).split():
                         assert word in inside, (stage.id, word)
+                if stage.scene.hidden:
+                    hidden, (left, top, right, bottom) = stage.scene.hidden
+                    under = text.get_text_bounded(left * width, height * (1 - bottom), right * width, height * (1 - top))
+                    assert re.sub(r"\s", "", under) == re.sub(r"\s", "", hidden), stage.id
+                    assert any(hidden in line for line in stage.scene.naive) and not any(hidden in line for line in stage.scene.result)
         text.close()
         page.close()
 
