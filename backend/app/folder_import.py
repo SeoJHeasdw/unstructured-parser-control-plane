@@ -7,10 +7,11 @@ import hashlib
 import os
 from pathlib import Path, PurePosixPath
 
+from app.formats import hidden
+
 PROJECT = Path(__file__).resolve().parents[2]
 ROOTS_ENV = "DOCOPS_AGENT_ROOTS"
 DEFAULT_ROOT = PROJECT / "samples"
-LOCK_NAMES = {"thumbs.db", "desktop.ini", ".ds_store"}
 LIST_LIMIT = 5000
 
 
@@ -42,10 +43,6 @@ def resolve_roots(given: list[Path]) -> tuple[list[Path], list[str]]:
         else:
             notes.append(f"허용 폴더가 없음: {root}")
     return roots, notes
-
-
-def hidden(name: str) -> bool:
-    return name.startswith((".", "$", "~$")) or name == "__MACOSX" or name.lower() in LOCK_NAMES
 
 
 def relative(root: Path, path: Path) -> str:

@@ -73,7 +73,7 @@ def test_listing_shows_folders_and_file_states_without_hidden_files(client):
     assert body["path"] == "" and body["parent"] is None and not body["truncated"]
     assert [f["name"] for f in body["folders"]] == ["01_sop"]
     states = {f["name"]: f["state"] for f in body["files"]}
-    assert states == {"기록.csv": "ready", "묶음.zip": "no_parser", "빈 파일.txt": "empty"}
+    assert states == {"기록.csv": "ready", "묶음.zip": "ready", "빈 파일.txt": "empty"}
     inner = entries(client, "01_sop")
     assert inner["parent"] == "" and [f["path"] for f in inner["files"]] == ["01_sop/절차서 Rev.2.txt"]
     flat = entries(client, recursive=True)

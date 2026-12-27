@@ -242,7 +242,7 @@ flowchart LR
 | `cell-pic-url` | IMAGE 함수 그림이 파일에 저장되지 않고 웹 주소만 있어 읽지 못함 | Docling 어댑터(XLSX·XLSM) |
 | `img-skip` | OCR하지 않은 래스터 그림, 글자를 꺼낼 수 없는 EMF·WMF 도형 그림. 메일 본문 그림·HTML 그림(읽지 않음)도 같은 코드 | 충실도 `images_not_read`·`metafiles_not_read`, EML·MSG·HTML 어댑터 |
 | `macro` | 매크로(VBA) 포함·읽지 못함·소스 없는 모듈. 실행하지 않음 | `vba.parse_notes`(XLSX·XLSM·DOCX·DOCM) |
-| `attach-list` | 메일 첨부는 목록만, 첨부 본문은 읽지 않음 | EML·MSG 어댑터 |
+| `attach-list` | 이 결과에는 메일 첨부의 목록만. 첨부 내용은 첨부마다 별도 문서(D번호) | EML·MSG 어댑터 |
 | `mail-deep` | 첨부 메일이 3단계보다 깊어 아래는 펼치지 않음 | EML·MSG 어댑터 |
 | `rtf-skip` | 압축 RTF로만 저장된 메일 본문이 손상되어 읽지 못함 | `adapters/msg.RTF_WARNING` |
 | `no-body` | 본문 없이 첨부만 있는 메일(실패 아님) | EML·MSG 어댑터 |

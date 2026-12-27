@@ -41,7 +41,7 @@ def test_parser_catalog_reports_local_routing_without_running_a_job(client):
     assert catalog["routes"]["SVG"] == "python-svg"
     assert catalog["routes"]["CSV"] == "python-csv"
     assert catalog["routes"]["TXT"] == "python-text"
-    assert "ZIP" not in catalog["routes"]
+    assert catalog["routes"]["ZIP"] == "python-zip" and "HWP" not in catalog["routes"]
     assert isinstance(catalog["ocr_models_found"], bool)
     assert client.get('/api/live/documents').json() == {"documents": []}
 

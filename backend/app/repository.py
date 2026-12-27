@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from app.capacity import HEAVY_BYTES, HEAVY_WORKBOOK_BYTES
+from app.contained import MAX_LEVEL, NOTHING_TO_READ, listed
+from app.formats import IMAGE_FORMATS
 
 
 class ChunkChanged(Exception):
@@ -39,6 +41,16 @@ LATEST_RUN = f"COALESCE(d.latest_success_run_id, {_NAMED_RUN})"
 _RUN_KEY = "COALESCE(r.result_key, r.document_id || '-' || r.run_id || '.md')"
 # 메모리를 많이 쓰는 작업: 큰 파일이거나, 파서를 한 번 죽여 다시 하는 파일.
 _HEAVY_JOB = (f"(j.crashes > 0 OR d.size_bytes >= CASE WHEN d.format IN ('XLSX', 'XLSM', 'XLS') THEN {HEAVY_WORKBOOK_BYTES} ELSE {HEAVY_BYTES} END)")
+
+# 안에 든 파일(c)을 읽었는지. 글자 없는 그림(no_text)은 읽을 것이 없어 읽은 것으로 센다. d: 꺼내 등록한 문서.
+_UNREAD_FILE = ("(c.child_id IS NULL AND c.note NOT IN (" + ", ".join(f"'{note}'" for note in sorted(NOTHING_TO_READ)) + ") OR c.child_id IS NOT NULL AND NOT "
+                "(d.status='completed' OR (d.status='failed' AND d.error_code='no_text' AND d.format IN ("
+                + ", ".join(f"'{fmt}'" for fmt in sorted(IMAGE_FORMATS)) + "))))")
+# 문서(root)마다 그 안의 모든 단계의 파일. scope는 root를 거르는 조건.
+_INSIDE = f"""WITH RECURSIVE inside(root, parent_id, seq, child_id, level) AS (
+    SELECT parent_id, parent_id, seq, child_id, 1 FROM contained_files {{scope}}
+    UNION SELECT i.root, n.parent_id, n.seq, n.child_id, i.level + 1 FROM inside i JOIN contained_files n ON n.parent_id=i.child_id
+    WHERE i.level < {MAX_LEVEL})"""
 
 
 def _pdf_pages(evidence: dict | None) -> int | None:
@@ -91,6 +103,7 @@ class DocumentRepository:
     def initialize(self) -> None:
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")  # 여러 작업자가 기록하는 동안에도 화면이 읽는다
+            before_contained = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='contained_files'").fetchone() is None
             conn.executescript('''
             CREATE TABLE IF NOT EXISTS documents (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, format TEXT NOT NULL,
@@ -181,6 +194,14 @@ class DocumentRepository:
                 created_at TEXT NOT NULL,
                 PRIMARY KEY (document_id, run_id, strategy_key)
             );
+            -- 메일의 첨부와 ZIP 속 파일(app/contained.py). 꺼내 등록한 문서(child_id) 또는 꺼내지 않은 이유(note). 최신 성공 실행의 것만 둔다.
+            CREATE TABLE IF NOT EXISTS contained_files (
+                parent_id TEXT NOT NULL REFERENCES documents(id), seq INTEGER NOT NULL,
+                address TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL,
+                child_id TEXT REFERENCES documents(id), note TEXT,
+                PRIMARY KEY (parent_id, seq)
+            );
+            CREATE INDEX IF NOT EXISTS contained_files_child ON contained_files(child_id);
             CREATE TABLE IF NOT EXISTS chunks (
                 document_id TEXT NOT NULL, run_id TEXT NOT NULL, strategy_key TEXT NOT NULL, idx INTEGER NOT NULL,
                 data TEXT NOT NULL,               -- JSON: 글·결과 구간·쪽·시트·제목 경로·종류·표시
@@ -274,6 +295,15 @@ class DocumentRepository:
                         conn.execute("""UPDATE documents SET pdf_pages=COALESCE(pdf_pages, :pdf_pages),
                             ocr_calls=:ocr_calls, ocr_descriptions=:ocr_descriptions, ocr_retries=:ocr_retries WHERE id=:id""",
                                      {"id": row["id"], **values})
+            for column in ("level", "zip_level"):   # 올린 파일은 0, 메일·ZIP에서 꺼낸 문서는 든 문서보다 하나 깊다. zip_level은 지나온 ZIP 수
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE documents ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+            if before_contained:
+                rows = conn.execute(f"""SELECT d.id, r.evidence FROM documents d JOIN parse_runs r
+                    ON r.document_id=d.id AND r.run_id={LATEST_RUN} WHERE d.format IN ('EML', 'MSG') AND r.evidence IS NOT NULL""").fetchall()
+                counts = [(row["id"], listed(_saved_evidence(row["evidence"]))) for row in rows]
+                conn.executemany("INSERT INTO contained_files (parent_id, seq, address, name, size, note) VALUES (?, 1, '', ?, 0, 'older')",
+                                 ((doc_id, f"첨부 {count}개") for doc_id, count in counts if count))
 
     @staticmethod
     def _event(conn: sqlite3.Connection, document_id: str, status: str, message: str) -> None:
@@ -405,14 +435,18 @@ class DocumentRepository:
     def claim(self, doc_id: str, run_id: str, parser: str | None, plan: str | None = None, unattended: bool = False) -> bool:
         """문서를 처리 중으로 바꾼다. plan(JSON)을 주면 같은 트랜잭션에서 작업 대기열에 넣는다."""
         with self.connect() as conn:
-            changed = conn.execute("UPDATE documents SET status='processing', updated_at=?, parser=?, error=NULL, error_code=NULL, run_id=? WHERE id=? AND status != 'processing'", (now(), parser, run_id, doc_id)).rowcount
-            if changed:
-                self._event(conn, doc_id, "processing", "로컬 처리 요청을 접수했습니다.")
-                conn.execute("DELETE FROM parse_jobs WHERE document_id=?", (doc_id,))
-                if plan is not None:
-                    conn.execute("INSERT INTO parse_jobs (document_id, run_id, plan, unattended) VALUES (?, ?, ?, ?)",
-                                 (doc_id, run_id, plan, int(unattended)))
-            return bool(changed)
+            return self._claim(conn, doc_id, run_id, parser, plan, unattended, "status != 'processing'", "로컬 처리 요청을 접수했습니다.")
+
+    def _claim(self, conn: sqlite3.Connection, doc_id: str, run_id: str, parser: str | None, plan: str | None, unattended: bool,
+               when: str, message: str) -> bool:
+        changed = conn.execute(f"UPDATE documents SET status='processing', updated_at=?, parser=?, error=NULL, error_code=NULL, run_id=? WHERE id=? AND {when}",
+                               (now(), parser, run_id, doc_id)).rowcount
+        if changed:
+            self._event(conn, doc_id, "processing", message)
+            conn.execute("DELETE FROM parse_jobs WHERE document_id=?", (doc_id,))
+            if plan is not None:
+                conn.execute("INSERT INTO parse_jobs (document_id, run_id, plan, unattended) VALUES (?, ?, ?, ?)", (doc_id, run_id, plan, int(unattended)))
+        return bool(changed)
 
     # ------------------------------------------------------------ 작업 대기열
     def job(self, run_id: str) -> dict[str, Any] | None:
@@ -471,7 +505,10 @@ class DocumentRepository:
                          "AND d.status='processing' AND d.run_id=parse_jobs.run_id)")
             return [(row[0], row[1]) for row in conn.execute("SELECT document_id, run_id FROM parse_jobs WHERE crashes>=?", (max_crashes,))]
 
-    def finish(self, doc_id: str, run_id: str, *, status: str, parser: str | None, parser_version: str | None, result_file: str | None, error: str | None, warnings: list[str] | None = None, ocr_enabled: bool | None = None, locations: list[dict] | None = None, duration_ms: int | None = None, error_code: str | None = None, fidelity: dict | None = None, evidence: dict | None = None, options: dict | None = None, qc_version: str | None = None, warning_codes: list[str | None] | None = None) -> bool:
+    def finish(self, doc_id: str, run_id: str, *, status: str, parser: str | None, parser_version: str | None, result_file: str | None, error: str | None, warnings: list[str] | None = None, ocr_enabled: bool | None = None, locations: list[dict] | None = None, duration_ms: int | None = None, error_code: str | None = None, fidelity: dict | None = None, evidence: dict | None = None, options: dict | None = None, qc_version: str | None = None, warning_codes: list[str | None] | None = None,
+               contained: list[dict] | None = None, follow: Iterable[tuple[str, str, str | None, str]] = ()) -> bool:
+        """contained: 안에 든 파일의 행(address·name·size·child_id·note). follow: 이어서 파싱할 문서(문서, 실행, 파서, 실행 조건 JSON).
+        성공 실행과 같은 트랜잭션에서 남겨, 결과를 확정한 뒤 서버가 꺼져도 안에 든 파일의 파싱이 빠지지 않는다."""
         assert status in {"completed", "failed", "unsupported"}
         with self.connect() as conn:
             if status == "completed":
@@ -490,6 +527,13 @@ class DocumentRepository:
                         ocr_retries=:ocr_retries WHERE id=:id""",
                                  {"id": doc_id, "run_id": run_id, "duration": duration_ms, "pages": _pdf_pages(evidence),
                                   **ocr_counts(evidence)})
+                    if contained is not None:
+                        conn.execute("DELETE FROM contained_files WHERE parent_id=?", (doc_id,))
+                        conn.executemany("INSERT INTO contained_files (parent_id, seq, address, name, size, child_id, note) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                         ((doc_id, seq, row["address"], row["name"], row["size"], row["child_id"], row["note"])
+                                          for seq, row in enumerate(contained, start=1)))
+                        for child_id, child_run, child_parser, plan in follow:
+                            self._claim(conn, child_id, child_run, child_parser, plan, True, "status='uploaded'", "이 파일이 든 문서를 파싱해 함께 접수했습니다.")
                     if qc_version:
                         # 성공 실행과 같은 트랜잭션에서 자동 대조 대기를 등록한다: 결과를 확정한 뒤 작업자가 죽어도 '미평가'가 남는다.
                         conn.execute("INSERT OR IGNORE INTO qc_runs (document_id, run_id, rule_version, state, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)",
@@ -560,6 +604,56 @@ class DocumentRepository:
     def history(self, doc_id: str) -> list[dict[str, Any]]:
         with self.connect() as conn:
             return [dict(row) for row in conn.execute("SELECT created_at,status,message FROM document_events WHERE document_id=? ORDER BY id", (doc_id,))]
+
+    # ------------------------------------------------------------ 메일의 첨부와 ZIP 속 파일
+    def set_level(self, doc_id: str, level: int, zip_level: int, *, created: bool) -> None:
+        """꺼낸 문서의 깊이. 이미 있던 문서면 더 얕은 쪽을 남긴다."""
+        with self.connect() as conn:
+            if created:
+                conn.execute("UPDATE documents SET level=?, zip_level=? WHERE id=?", (level, zip_level, doc_id))
+            else:
+                conn.execute("UPDATE documents SET level=MIN(level, ?), zip_level=MIN(zip_level, ?) WHERE id=?", (level, zip_level, doc_id))
+
+    def contained(self, doc_id: str) -> list[dict[str, Any]]:
+        """안에 든 파일과 그것을 등록한 문서의 지금 상태. unread_inside: 그 문서 안에서 읽지 않은 파일 수."""
+        with self.connect() as conn:
+            rows = [dict(row) for row in conn.execute(f"""SELECT c.seq, c.address, c.name, c.size, c.note, c.child_id, {_UNREAD_FILE} AS unread,
+                    d.seq AS doc_seq, d.name AS doc_name, d.format, d.status, d.error, d.error_code
+                FROM contained_files c LEFT JOIN documents d ON d.id=c.child_id WHERE c.parent_id=? ORDER BY c.seq""", (doc_id,))]
+            inner = self._unread_files(conn, [row["child_id"] for row in rows if row["child_id"]])
+        return [{**row, "unread": bool(row["unread"]), "unread_inside": inner.get(row["child_id"], 0)} for row in rows]
+
+    def containers(self, ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
+        """문서마다 그것이 첨부·ZIP 항목으로 든 문서들(먼저 올린 것부터)."""
+        out: dict[str, list[dict[str, Any]]] = {}
+        wanted = list(dict.fromkeys(ids))
+        with self.connect() as conn:
+            for start in range(0, len(wanted), self._IDS_PER_QUERY):
+                part = wanted[start:start + self._IDS_PER_QUERY]
+                for row in conn.execute(f"""SELECT DISTINCT c.child_id, d.id, d.seq, d.name, d.format FROM contained_files c JOIN documents d ON d.id=c.parent_id
+                        WHERE c.child_id IN ({', '.join('?' * len(part))}) ORDER BY d.seq""", part):
+                    item = dict(row)
+                    out.setdefault(item.pop("child_id"), []).append(item)
+        return out
+
+    def _unread_files(self, conn: sqlite3.Connection, ids: list[str] | None) -> dict[str, int]:
+        """문서마다 안에 든 파일(안쪽 단계 포함) 가운데 읽지 않은 수. 0이면 없다. ids=None이면 전체 문서."""
+        out: dict[str, int] = {}
+        for start in range(0, len(ids) if ids is not None else 1, self._IDS_PER_QUERY):
+            part = ids[start:start + self._IDS_PER_QUERY] if ids is not None else []
+            scope = f"WHERE parent_id IN ({', '.join('?' * len(part))})" if ids is not None else ""
+            out.update({row[0]: row[1] for row in conn.execute(f"""{_INSIDE.format(scope=scope)}
+                SELECT i.root, COUNT(DISTINCT c.rowid) FROM inside i JOIN contained_files c ON c.parent_id=i.parent_id AND c.seq=i.seq
+                LEFT JOIN documents d ON d.id=c.child_id WHERE {_UNREAD_FILE} GROUP BY i.root""", part)})
+        return out
+
+    def unread_files(self, doc_id: str) -> list[dict[str, Any]]:
+        """읽지 않은 파일(얕은 것부터). 첨부 ZIP 속 파일처럼 안쪽 단계도 센다."""
+        with self.connect() as conn:
+            return [dict(row) for row in conn.execute(f"""{_INSIDE.format(scope='WHERE parent_id=?')}
+                SELECT MIN(i.level), c.name, c.note, d.status, d.error_code FROM inside i
+                JOIN contained_files c ON c.parent_id=i.parent_id AND c.seq=i.seq LEFT JOIN documents d ON d.id=c.child_id
+                WHERE {_UNREAD_FILE} GROUP BY c.parent_id, c.seq ORDER BY MIN(i.level), c.parent_id, c.seq""", (doc_id,))]
 
     # ------------------------------------------------------------ 검수 요청(V번호)
     # 사람이 원문 대조로 확인할 곳. 작업 에이전트(flag)나 화면(자동 대조 지점의 판정)이 만들고, 사람이 맞음·틀림·보류를 남긴다.
@@ -1006,6 +1100,9 @@ class DocumentRepository:
                     ORDER BY t.rank LIMIT 1)
                 WHERE d.status='completed' AND d.result_file IS NOT NULL AND q.state='done'
                 ORDER BY d.seq, d.id""", (rule_version,))
+            unread = self._unread_files(conn, None)
+            rows = [{**dict(row), "machine_state": "undetermined"} if row["id"] in unread and row["machine_state"] in ("no_findings", "pass_candidate") else row
+                    for row in rows]
             return draw(rows, limit=limit, mode=mode, seed=seed)
 
     def qc_overview_all(self, rule_version: str) -> list[dict[str, Any]]:
@@ -1022,18 +1119,17 @@ class DocumentRepository:
                 rows += self._qc_overview(conn, rule_version, wanted[start:start + self._IDS_PER_QUERY])
         return rows
 
-    @staticmethod
-    def _qc_overview(conn: sqlite3.Connection, rule_version: str, ids: list[str] | None) -> list[dict[str, Any]]:
+    def _qc_overview(self, conn: sqlite3.Connection, rule_version: str, ids: list[str] | None) -> list[dict[str, Any]]:
         """문서마다 최신 성공 실행의 원장 상태(없으면 None)와 그 실행의 검수 요청 상태별 수. ids=None이면 전체 문서."""
         marks = ", ".join("?" * len(ids)) if ids is not None else ""
         doc_scope = f" WHERE d.id IN ({marks})" if ids is not None else ""
         review_scope = f" AND r.document_id IN ({marks})" if ids is not None else ""
         docs = conn.execute(f"""
-            SELECT l.id, l.format, l.status, l.error_code, l.result_file,
+            SELECT l.id, l.format, l.status, l.error_code, l.result_file, l.level,
                 q.state AS qc_state, q.machine_state, q.settled, q.spots_total, q.blocking,
                 EXISTS (SELECT 1 FROM qc_runs o WHERE o.document_id=l.id AND o.run_id=l.latest
                         AND o.rule_version != ? AND o.state='done') AS stale
-            FROM (SELECT d.id, d.format, d.status, d.error_code, d.result_file, {LATEST_RUN} AS latest FROM documents d{doc_scope}) l
+            FROM (SELECT d.id, d.format, d.status, d.error_code, d.result_file, d.level, {LATEST_RUN} AS latest FROM documents d{doc_scope}) l
             LEFT JOIN qc_runs q ON q.document_id=l.id AND q.run_id=l.latest AND q.rule_version=?
         """, (rule_version, *(ids or ()), rule_version)).fetchall()
         reviews: dict[str, dict[str, int]] = {}
@@ -1050,7 +1146,9 @@ class DocumentRepository:
             reviews.setdefault(document_id, {})[status] = reviews.get(document_id, {}).get(status, 0) + count
             if linked and status in ("correct", "wrong"):
                 resolved[document_id] = resolved.get(document_id, 0) + count
-        return [{**dict(row), "reviews": reviews.get(row["id"], {}), "resolved": resolved.get(row["id"], 0)} for row in docs]
+        unread = self._unread_files(conn, ids)
+        return [{**dict(row), "reviews": reviews.get(row["id"], {}), "resolved": resolved.get(row["id"], 0),
+                 "unread_files": unread.get(row["id"], 0)} for row in docs]
 
 
 def _encode_cursor(values: list) -> str:

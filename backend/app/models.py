@@ -21,6 +21,7 @@ class LiveDocument(OcrCounts):
     error: str | None = None
     error_code: str | None = None
     seq: int | None = None
+    inside: dict | None = None     # 메일 첨부·ZIP 속 파일이면 그것이 든 문서(app/contained.py)
     qc: dict | None = None
     chunks: dict | None = None
 
@@ -157,6 +158,7 @@ class ProcessOptions(BaseModel):
     xlsx_comments: Literal["include", "exclude"] | None = None
     html_details: Literal["keep", "drop"] | None = None
     mail_body: Literal["auto", "html", "plain"] | None = None
+    attached_files: Literal["read", "list"] | None = None
     image_description: Literal["diagram", "off", "on"] | None = None
     office_unseen: Literal["exclude", "include"] | None = None
     symbol_forms: Literal["unify", "keep"] | None = None

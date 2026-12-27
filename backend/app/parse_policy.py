@@ -115,6 +115,10 @@ POLICIES: tuple[Policy, ...] = (
             Choice("plain", "텍스트 우선 — 표 꾸밈 없이")),
            "auto", "메일 프로그램은 HTML 본문을 보여 준다. 두 본문의 글이 같으면 표 꾸밈 없는 텍스트 본문이 깔끔하다. 내지 않은 본문의 글은 "
            "판정 근거(정책으로 뺀 곳)나 의심점으로 알린다.", legacy="plain"),
+    Policy("attached_files", "메일 첨부와 ZIP 속 파일", "메일", frozenset({"EML", "MSG", "ZIP"}), "메일(EML·MSG)과 ZIP",
+           (Choice("read", "읽기 — 파일마다 별도 문서로 등록해 파싱(ZIP은 한 겹만)"), Choice("list", "목록만 — 이름·크기만 남기기")),
+           "read", "내용이 첨부에만 있는 메일이 많다. 첨부는 별도 문서라 원본 보기·대조·검수를 그대로 쓰고, 같은 파일은 한 번만 파싱한다. "
+           "읽지 않은 첨부가 있는 메일은 '판정 불가'로 남는다.", legacy="list", source=False),
     Policy("image_description", "그림 설명(모델 생성)", "그림", PICTURE_FORMATS, "그림을 읽는 형식(PDF·Office·이미지)",
            (Choice("diagram", "도식의 연결만 — 흐름도·구성도의 상자 사이를 'A → B'로(범용 비전 모델, 추가 호출 없음)"), Choice("off", "넣지 않음 — 그림 속 글자만"),
             Choice("on", "모두 넣기 — 그림마다 모델이 만든 설명을 결과·검색에(그림마다 한 번 더 호출)")),

@@ -46,6 +46,8 @@ EQUATION = re.compile(r"\$\$?[^$\n]*\\[A-Za-z]+[^$\n]*\$\$?")  # 파서가 수�
 # 메일 결과에서 콘솔이 만든 줄(제목 없는 메일의 제목, 그림·첨부 목록 제목, 안내)과 헤더·첨부 표의 머리글
 MAIL_STRUCTURE = re.compile(r"^\s*(?:_\(|#+ (?:\(제목 없음\)$|본문 그림 \d+개|첨부 \d+개))")
 MAIL_TABLE = re.compile(r"^\| (?:항목 \| 값|이름 \| 형식 \| 크기 \| 위치|위치 \| 형식 \| 크기 \| 연결(?: \| 속한 본문)?) \|$")
+# ZIP 결과에서 콘솔이 만든 줄(app/adapters/zip_list.py): 제목, 줄인 목록 안내, 표 머리글.
+ZIP_LIST_LINE = re.compile(r"^(?:# 압축 파일 목록|_\(.*\)_|\| 이름 \| 크기 \|)$")
 CHART_KIND = re.compile(r"^(?:Line|Bar|Pie|Area|Scatter|Column|Doughnut|Radar|Bubble|Stock|Surface)(?: chart)?$", re.IGNORECASE)
 PICTURE_LABEL = "[그림 속 글자]"
 SUPPLEMENT_OCR = "[그림 OCR"

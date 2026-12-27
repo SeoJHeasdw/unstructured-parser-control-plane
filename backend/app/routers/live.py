@@ -200,6 +200,14 @@ def get_result(doc_id: str, request: Request):
     except Conflict as exc:
         raise HTTPException(409, str(exc))
 
+@router.get("/{doc_id}/contained")
+def get_contained(doc_id: str, request: Request):
+    """메일의 첨부·ZIP 속 파일과 그것을 등록한 문서(files), 이 문서가 든 메일·ZIP(inside). 파싱하지 않는다."""
+    try:
+        return request.app.state.documents.contained(doc_id)
+    except MissingDocument:
+        raise HTTPException(404, "문서를 찾을 수 없습니다.")
+
 @router.get("/{doc_id}/chunks")
 def get_chunks(doc_id: str, request: Request):
     """저장 청크와 상태: none(성공한 파싱 없음) · pending(나누는 중) · failed(나누지 못함, error) · ready."""

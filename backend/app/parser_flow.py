@@ -68,6 +68,7 @@ GATE_CASES = ("file-drm", "file-mismatch", "file-old-extension", "file-main-part
 TEXT_CASES = ("text-same-forms",)
 COMPARE_CASES = ("qc-verdict-prefix", "qc-table-boundary", "qc-number-appended", "qc-swapped-cells", "qc-values-swapped", "qc-shifted-table", "qc-joined-numbers",
                  "qc-page-edge-lookalike", "qc-repeated-text", "qc-short-label", "qc-same-meaning")
+VERDICT_CASES = ("qc-unread-files",)
 
 
 def _gate(extra: tuple[str, ...] = ()) -> Stage:
@@ -96,6 +97,16 @@ def _compare(does: str, formats: frozenset[str] | None = None, absent: str = "",
         scene=Scene(("판정: 적합",), ("의심점 · 높음", "‘부적합’의 ‘부’는 원본에 없습니다."), ("원본의 ‘적합’이 결과 ‘부적합’ 안에 있으니 통과",),
                     "결과가 ‘부적합’으로 잘못 나왔을 때입니다. 한쪽 방향으로만 찾으면 놓칩니다.",
                     test="test_verify_two_way.py::test_a_verdict_prefixed_in_the_result_is_caught_although_the_source_line_is_inside_it"))
+
+
+def _attached(formats: frozenset[str] | None, does: str, cases: tuple[str, ...], absent: str = "") -> Stage:
+    return Stage(
+        "attached", "안에 든 파일 꺼내기", "첨부와 압축 속 파일은 각각 따로 문서가 됩니다", does,
+        cases, ("contained.py::unpack", "service.py::DocumentService"), formats=formats, absent=absent,
+        limit="ZIP은 한 겹만 풉니다. ZIP 안의 ZIP, 암호가 걸린 압축, 한글(HWP)처럼 처리 경로가 없는 형식은 이름과 이유만 남깁니다.",
+        branch=Branch("person", "읽지 않은 파일", "열지 않았거나 읽지 못한 파일이 있으면", "메일이나 ZIP을 ‘판정 불가’로 두고 어떤 파일을 왜 읽지 않았는지 적습니다."),
+        scene=Scene(("첨부: 성적서.txt, 보고서.hwp",), ("성적서.txt → 별도 문서로 파싱", "보고서.hwp(처리 경로가 없는 형식)", "메일 판정: 판정 불가"), ("메일 판정: 의심점 없음",),
+                    "본문만 보고 넘기면 읽지 않은 첨부가 있다는 것을 아무도 모릅니다.", test="test_contained.py::test_a_mail_with_an_unread_attachment_is_not_reported_as_clean"))
 
 
 def _verdict(cases: tuple[str, ...] = ()) -> Stage:
@@ -291,7 +302,7 @@ WEB = Flow("web", "웹·메일", WEB_FORMATS, "한 파일에 본문이 여러 �
           "메일에는 텍스트와 HTML 본문이 함께 들어 있습니다. HTML에만 있는 글이 있으면 HTML을, 같으면 텍스트를 씁니다. 메일 안에 첨부한 메일은 3단계까지 차례대로 폅니다.",
           ("mail-alternative", "mail-quoted-lines", "mail-nested", "mail-attachment-only", "msg-outlook"), ("adapters/eml.py::parse_eml", "adapters/eml.py::choose_body", "adapters/msg.py::parse_msg"),
           formats=MAILS, absent="웹 문서는 본문이 하나입니다.",
-          limit="PDF·Excel·압축 같은 첨부 파일은 이름·형식·크기만 적고 내용은 읽지 않습니다. 필요하면 첨부를 따로 넣어 파싱합니다.",
+          limit="본문에 넣은 그림 속 글자는 읽지 않고 그림이 몇 개 있었는지 알립니다.",
           scene=Scene(("첨부 2개: 상장묶음.pdf, 협력사 실사표.xlsx",), ("## 첨부 2개", "| 협력사 실사표.xlsx | application/vnd.openxmlformats-officedocument.spreadsheetml.sheet | 6.5 KB | 1.3 |"), ("(첨부가 있었다는 사실이 결과에 없음)",),
                       "본문이 첨부를 가리키므로 무엇이 붙어 있었는지는 남깁니다.", sample=MAIL_SAMPLE)),
     Stage("body", "글·표 읽기", "병합한 칸의 값을 행마다 채워 뜻이 끊기지 않게 합니다",
@@ -301,10 +312,27 @@ WEB = Flow("web", "웹·메일", WEB_FORMATS, "한 파일에 본문이 여러 �
           scene=Scene(("제1공장 (두 행 병합) | EQ-COOL-02 | 2-8 °C", "  | EQ-COOL-07 | -25 °C"), ("| 제1공장 | EQ-COOL-02 | 2-8 °C | 적합 |", "| 제1공장 | EQ-COOL-07 | -25 °C | 부적합 |"), ("| 제1공장 | EQ-COOL-02 | 2-8 °C | 적합 |", "|  | EQ-COOL-07 | -25 °C | 부적합 |"),
                       "둘째 행만 떼어 보면 어느 공장인지 알 수 없습니다.", sample=HTML_SAMPLE)),
     _save(),
+    _attached(MAILS, "메일에 붙은 PDF·Excel·Word·ZIP을 꺼내 문서함에 따로 등록하고 바로 파싱합니다. 메일과 첨부는 서로 이어져 있고, 같은 파일이 여러 메일에 붙어 있으면 한 번만 읽습니다.",
+              ("mail-attached-files", "zip-layers"), "웹 문서에는 첨부가 없습니다."),
     _compare("원본의 문단과 표 행을 결과에서 찾고, 결과에만 있는 글도 거꾸로 찾습니다. 메일은 쓰지 않은 본문에만 있던 글도 알립니다.", code=("verify_rules/mail_alternative.py::check_alternative",)),
     _witness("화면을 그려 보는 확인은 아직 없습니다", "PDF와 Office 문서만 다른 방법으로 한 번 더 봅니다.", formats=NONE),
-    _verdict(),
-), (("once", ""), ("once", ""), ("once", ""), ("once", ""), ("unread", "본문 그림·첨부")))
+    _verdict(VERDICT_CASES),
+), (("once", ""), ("once", ""), ("once", ""), ("once", ""), ("unread", "본문 그림")))
+
+
+ARCHIVE = Flow("archive", "ZIP", ("ZIP",), "ZIP은 문서가 아니라 묶음입니다. 한 겹을 풀어 파일마다 따로 읽습니다.", (
+    _gate(),
+    Stage("list", "목록 읽기", "무엇이 들어 있었는지부터 남깁니다",
+          "ZIP을 풀지 않고 목차에서 파일 이름과 크기를 읽습니다. 표시 없이 저장된 한글 이름은 UTF-8, CP949 차례로 풀고, 운영체제가 넣은 숨김 파일은 뺍니다.",
+          ("zip-names",), ("adapters/zip_list.py::parse_zip", "format_readers/zip_list.py::entries"),
+          scene=Scene(("제조기록.txt (CP949로 저장한 이름)",), ("제조기록.txt",), ("Á¦Á¶±â·Ï.txt",), "압축 파일은 이름을 어떤 문자로 적었는지 알려 주지 않는 일이 많습니다.",
+                      test="test_contained.py::test_locked_broken_and_korean_named_entries")),
+    _save(),
+    _attached(None, "파일마다 꺼내 문서함에 따로 등록하고 바로 파싱합니다. 파일이 200개를 넘거나 풀어서 300MB가 넘으면 일부만 풀지 않고 통째로 남깁니다.", ("mail-attached-files", "zip-layers")),
+    _compare("결과의 이름과 크기를 ZIP 목차와 맞춰 봅니다. 파일의 내용은 꺼낸 문서마다 따로 대조합니다."),
+    _witness("다시 볼 화면이 없습니다", "PDF와 Office 문서만 다른 방법으로 한 번 더 봅니다.", formats=NONE),
+    _verdict(VERDICT_CASES),
+), (("once", "이름과 크기"), ("none", ""), ("none", ""), ("none", ""), ("none", "")))
 
 
 CSV_SAMPLE = B1 + "11_교대기록_로캘혼합.csv"
@@ -348,7 +376,7 @@ IMAGE = Flow("image", "그림", (*sorted(PICTURES), "SVG"), "저장된 글자가
 ), (("person", ""), ("person", ""), ("person", ""), ("person", ""), ("person", "")))
 
 
-FLOWS = (PDF, EXCEL, OFFICE, WEB, TEXT, IMAGE)
+FLOWS = (PDF, EXCEL, OFFICE, WEB, ARCHIVE, TEXT, IMAGE)
 FLOW_OF = {fmt: flow for flow in FLOWS for fmt in flow.formats}
 # 파서가 아니라 문서끼리의 관계에서 다루는 사례
 OUTSIDE = {"lineage-draft": "문서의 판 비교"}

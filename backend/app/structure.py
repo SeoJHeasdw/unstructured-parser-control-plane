@@ -19,6 +19,7 @@ import zlib
 from app.cfb import SIGNATURE as CFB_SIGNATURE, CompoundFile, CfbError
 
 from app.format_readers.signature import match_signature, printable_text, sniff
+from app.format_readers.zip_list import entry_name
 from app.vba import VbaError, from_package
 
 # ---------------------------------------------------------------- limits
@@ -226,15 +227,6 @@ def summarize(root: dict) -> dict:
 
 # ---------------------------------------------------------------- ZIP · OOXML · HWPX
 
-def _zip_name(info: zipfile.ZipInfo) -> str:
-    if info.flag_bits & 0x800:
-        return info.filename
-    try:  # 한국어 Windows 압축은 UTF-8 표시 없이 CP949로 저장되는 경우가 많다.
-        return info.filename.encode("cp437").decode("cp949")
-    except (UnicodeEncodeError, UnicodeDecodeError):
-        return info.filename
-
-
 def _zip(node: dict, data: bytes, depth: int, budget: Budget) -> None:
     archive = zipfile.ZipFile(io.BytesIO(data))
     infos = archive.infolist()
@@ -247,7 +239,7 @@ def _zip(node: dict, data: bytes, depth: int, budget: Budget) -> None:
     files = [info for info in infos if not info.is_dir()]
     node["stats"]["entries"] = len(files)
     for info in files[:500]:
-        name = _zip_name(info)
+        name = entry_name(info)
         base = posixpath.basename(name.replace("\\", "/")) or name
         if info.flag_bits & 0x1:
             child = _child(node, None, base, "archive-entry", name, depth, budget, size=info.file_size)

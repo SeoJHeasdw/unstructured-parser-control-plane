@@ -19,7 +19,7 @@ _RULE_MODULES = ("qc.py", "verify.py", "verify_rules/__init__.py", "verify_rules
                  "verify_rules/cells.py", "verify_rules/text.py", "source_text.py", "pdf_layers.py", "pdf_page.py", "pdf_glyphs.py", "pdf_equation.py", "pdf_aligned.py", "pdf_lanes.py", "pdf_sketch.py", "pdf_links.py", "pdf_paragraphs.py", "pdf_model_grid.py", "pdf_rulings.py", "pdf_forms.py",
                  "legacy_office.py", "unseen_office.py", "office_colors.py", "adapters/office_comments.py", "adapters/pptx_notes.py", "pptx_layers.py", "xlsx_charts.py", "xlsx_controls.py",
                  "xlsx_layout.py", "xlsx_format.py", "xlsx_numfmt.py", "textnorm.py", "text_encoding.py", "formats.py", "msg.py", "cfb.py", "parse_policy.py",
-                 "adapters/text.py", "adapters/eml.py", "adapters/html.py", "adapters/table_spans.py",
+                 "adapters/text.py", "adapters/eml.py", "adapters/zip_list.py", "format_readers/zip_list.py", "adapters/html.py", "adapters/table_spans.py",
                  "fidelity/probe.py", "fidelity/prepare.py", "fidelity/report.py", "format_gate.py",
                  "format_readers/__init__.py", "format_readers/ooxml.py", "format_readers/word_flow.py", "format_readers/slide_flow.py", "format_readers/shape_links.py",
                  "format_readers/drawing_text.py",
@@ -133,6 +133,13 @@ def finalize(candidates: list[dict], unit_order: dict[str, int], limit: int) -> 
 def reason(code: str, message: str, blocking: bool = True, **extra) -> dict:
     """판정 근거 한 줄."""
     return {"code": code, "message": message, "blocking": blocking, **extra}
+
+
+def unread_files_reason(count: int, examples: list[tuple[str, str]]) -> dict:
+    """메일의 첨부나 ZIP 속 파일 가운데 읽지 않은 것. examples: (이름, 이유)."""
+    shown = ", ".join(f"{name}({why})" for name, why in examples[:3])
+    return reason("files_unread", f"안에 든 파일 {count:,}개를 읽지 않았습니다" + (f": {shown}" + (f" 외 {count - len(examples[:3]):,}개" if count > len(examples[:3]) else "") if shown else "")
+                  + ". 이 문서의 글만 대조했습니다.")
 
 
 def settled_state(reasons: list[dict]) -> str:

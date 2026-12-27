@@ -48,8 +48,8 @@ def test_saved_settings_override_env_and_defaults_and_document_options_override_
     store.update({"pptx_notes": "include", "mail_body": "html"})
     assert store.current()["pptx_notes"] == ("include", "saved") and (tmp_path / "settings" / "parsing.json").is_file()
     options, applied = store.effective("EML", {"mail_body": "plain"})
-    assert options == {"mail_body": "plain", "symbol_forms": "unify"} and applied == {"mail_body": "plain", "symbol_forms": "unify"}
-    assert store.effective("EML", None)[1] == {"mail_body": "html", "symbol_forms": "unify"}
+    assert options == applied == {"mail_body": "plain", "attached_files": "read", "symbol_forms": "unify"}
+    assert store.effective("EML", None)[1] == {"mail_body": "html", "attached_files": "read", "symbol_forms": "unify"}
     assert store.effective("CSV", {"encoding": "cp949"}) == ({"encoding": "cp949", "symbol_forms": "unify"}, {"symbol_forms": "unify"})
     store.update({"mail_body": None})
     assert store.current()["mail_body"] == ("auto", "default")

@@ -2,16 +2,17 @@
 
 본문은 글(PR_BODY)과 HTML(PR_HTML) 중 하나를 EML과 같은 기준(파싱 설정 mail_body)으로 고른다. HTML이 없고 압축 RTF(PR_RTF_COMPRESSED)가
 있으면 그것을 HTML로 옮겨 쓴다.
-첨부는 목록만 남기고 본문은 읽지 않는다.
+첨부는 목록만 남긴다. 내용은 app/contained.py가 꺼내 별도 문서로 읽는다.
 """
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 import platform
 import re
 
 from app.adapters.base import ParsedDocument, ParserError
-from app.adapters.eml import ATTACHMENT_WARNING, _cell, _human, choose_body, html_text
+from app.adapters.eml import ATTACHMENT_WARNING, AttachedFile, _cell, _human, choose_body, html_text
 from app.adapters.pdf_text import clean
 from app.config import Settings
 from app.msg import ATT_EMBEDDED_MSG, MAX_DEPTH, MsgError, MsgMessage, MsgReader
@@ -80,6 +81,26 @@ class _Mail:
                 self.too_deep.append(item.address)
                 continue
             self.message(item.message, depth + 1)
+
+
+def attached_files(path: Path) -> list[AttachedFile]:
+    """결과의 첨부 목록에 적는 파일(펼친 첨부 메일의 첨부 포함)과, 깊이 한도로 펼치지 않은 첨부 메일."""
+    reader = MsgReader(path.read_bytes())
+    out: list[AttachedFile] = []
+
+    def walk(message: MsgMessage) -> None:
+        for item in message.attachments:
+            if item.method == ATT_EMBEDDED_MSG:
+                if item.message is None:
+                    out.append(AttachedFile(item.address, f"{item.name or '첨부 메일'}.msg", item.mime, item.size, note="too-deep"))
+                else:
+                    walk(item.message)
+            elif not item.inline_image:
+                out.append(AttachedFile(item.address, item.name or f"이름 없는 첨부 {item.address}", item.mime, item.size,
+                                        partial(reader.content, item) if item.stream else None, None if item.stream else "linked"))
+
+    walk(reader.message())
+    return out
 
 
 def parse_msg(path: Path, settings: Settings, options: dict | None = None) -> ParsedDocument:

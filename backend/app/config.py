@@ -51,6 +51,9 @@ class Settings:
     ocr_reuse: bool = True
     # 작업 도구가 만든 묶음을 콘솔 서버가 이어서 등록·접수할지.
     batch_runner: bool = False
+    # 한 ZIP에서 꺼낼 파일 수와 푼 크기의 한도. 넘으면 일부만 풀지 않고 통째로 남긴다(app/contained.py).
+    zip_max_files: int = 200
+    zip_max_mb: int = 300
     # 파싱 옵션의 기본값(문서마다 다시 파싱할 때 바꿀 수 있다). 숨긴 행·열: exclude·include, 그림 설명: 그림마다 모델이 만든 설명을 결과에 넣을지(False면 파싱 설정의 값).
     xlsx_hidden: str = "exclude"
     image_description: bool = False
@@ -73,6 +76,7 @@ class Settings:
         static = Path(os.environ.get("DOCOPS_STATIC_DIR", str(_PROJECT / "frontend" / "dist"))).expanduser().resolve()
         prepare = os.environ.get("DOCOPS_OOXML_PREPARE", "1").strip().lower() not in ("0", "false", "no", "off")
         stall = os.environ.get("DOCOPS_PARSE_STALL_MINUTES", "").strip()
+        zip_files, zip_mb = (os.environ.get(name, "").strip() for name in ("DOCOPS_ZIP_MAX_FILES", "DOCOPS_ZIP_MAX_MB"))
         workers = (os.environ.get("DOCOPS_PARSE_WORKERS"), bool(artifact_path) and not missing_files(artifact_path))
         return cls(runtime_dir=runtime, docling_artifacts=artifact_path, models=load_connections(), static_dir=static if (static / "index.html").is_file() else None,
                    ocr_enabled=os.getenv("DOCOPS_OCR", "1").strip().lower() not in {"0", "false", "no", "off"},
@@ -83,6 +87,7 @@ class Settings:
                    parse_stall_minutes=int(stall) if stall.isdecimal() else 60, parse_workers=capacity.parse_workers(workers[0], pdf_models=workers[1]),
                    waiting_workers=capacity.waiting_workers(workers[0], pdf_models=workers[1]),
                    ocr_reuse=os.environ.get("DOCOPS_OCR_REUSE", "1").strip().lower() not in ("0", "false", "no", "off"),
+                   zip_max_files=int(zip_files) if zip_files.isdecimal() else 200, zip_max_mb=int(zip_mb) if zip_mb.isdecimal() else 300,
                    batch_runner=os.environ.get("DOCOPS_BATCH_RUNNER", "1").strip().lower() not in ("0", "false", "no", "off"),
                    xlsx_hidden="include" if os.environ.get("DOCOPS_XLSX_HIDDEN", "").strip().lower() == "include" else "exclude",
                    image_description=os.environ.get("DOCOPS_IMAGE_DESCRIPTION", "0").strip().lower() in ("1", "true", "yes", "on"),

@@ -183,6 +183,17 @@ def check(path: Path, extension: str, signatures: tuple[DrmSignature, ...] = ())
         if detected == "unknown":
             return _opaque(extension, head, evidence)
         return _mismatch(extension, detected, evidence)
+    if extension == "ZIP":
+        if detected != "zip":
+            return _opaque(extension, head, evidence) if detected == "unknown" else _mismatch(extension, detected, evidence)
+        try:
+            with zipfile.ZipFile(path) as archive:
+                names = set(archive.namelist())
+                main = main_part(archive, names) if "[Content_Types].xml" in names else None
+        except (zipfile.BadZipFile, OSError, KeyError, NotImplementedError):
+            return GateResult("format_unrecognized", "zip", "ZIP 서명은 있지만 목차를 읽을 수 없습니다. 파일이 손상되었을 수 있습니다.", evidence=evidence)
+        actual = _FOLDER_KIND.get(main.split("/", 1)[0]) if main else None
+        return _mismatch(extension, actual, evidence) if actual else GateResult(None, "zip", evidence=evidence)
     if extension == "MSG":
         if detected != "cfb":
             return _opaque(extension, head, evidence) if detected == "unknown" else _mismatch(extension, detected, evidence)

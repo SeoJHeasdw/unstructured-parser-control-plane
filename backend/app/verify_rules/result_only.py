@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from app.textnorm import is_special
 from app.verify_rules import finding
-from app.verify_rules.normalize import (CONSOLE_LABEL, EQUATION, LIST_MARKER, MAIL_STRUCTURE, MAIL_TABLE, PICTURE_LABEL, SEPARATOR, clip,
-                                        compact_map, fold, tokens as split_tokens, unlayered)
+from app.verify_rules.normalize import (CONSOLE_LABEL, EQUATION, LIST_MARKER, MAIL_STRUCTURE, MAIL_TABLE, PICTURE_LABEL, SEPARATOR,
+                                        ZIP_LIST_LINE, clip, compact_map, fold, tokens as split_tokens, unlayered)
 from app.verify_rules.severity import MEANINGFUL, critical, numeric, verdict
 
 _BUSY = ("extra_number", "garbled", "changed", "cell_swapped")
@@ -53,6 +53,8 @@ def check_result_only(view, coverage, fmt: str, findings: list[dict]) -> list[di
     skipped = ocr_block_lines(view.raw)
     if fmt in ("EML", "MSG"):
         skipped |= mail_console_lines(view.raw, fmt)
+    if fmt == "ZIP":
+        skipped |= {n for n, raw in enumerate(view.raw, start=1) if ZIP_LIST_LINE.match(raw)}
     for n in sorted(coverage.checked):
         if n in view.supplement or n in coverage.changed or n in busy or n in skipped:
             continue

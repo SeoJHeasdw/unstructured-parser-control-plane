@@ -35,6 +35,7 @@ class MsgAttachment:
     hidden: bool = False
     method: int = ATT_BY_VALUE
     message: "MsgMessage | None" = None
+    stream: str = ""        # 첨부 내용이 든 스트림의 경로. 비면 파일이 들어 있지 않다(링크·OLE 개체)
 
     @property
     def inline_image(self) -> bool:
@@ -209,6 +210,10 @@ class MsgReader:
             message.attachments.append(self._attachment(entry.path, f"{address}.{index}", codec, depth))
         return message
 
+    def content(self, attachment: MsgAttachment) -> bytes:
+        entry = self.paths[attachment.stream.lower()]
+        return self.cf.read(entry, limit=entry.size)
+
     def _attachment(self, storage: str, address: str, codec: str | None, depth: int) -> MsgAttachment:
         props = self._props(storage, _HEADER["child"])
         name = self._text(storage, 0x3707, codec) or self._text(storage, 0x3704, codec) or self._text(storage, 0x3001, codec)
@@ -220,7 +225,7 @@ class MsgReader:
             mime = (mimetypes.guess_type(name)[0] if name else None) or "application/octet-stream"
         attachment = MsgAttachment(address=address, name=name, mime=mime, size=data.size if data is not None and data.kind == 2 else 0,
                                    content_id=self._text(storage, 0x3712, codec).strip("<> "), hidden=self._bool(props, 0x7FFE),
-                                   method=method)
+                                   method=method, stream=data.path if data is not None and data.kind == 2 else "")
         if inner is not None and inner.is_storage:
             attachment.size = sum(e.size for path, e in self.paths.items() if path.startswith(inner.path.lower() + "/") and e.kind == 2)
             if method == ATT_EMBEDDED_MSG or self._entry(inner.path, "__properties_version1.0") is not None:

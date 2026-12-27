@@ -8,6 +8,7 @@
 - XLSX·XLSM: 시트마다 저장된 셀 값(수식은 마지막 계산 값)과 셀 주소. 표기 후보(정수·백분율·날짜)를 함께 둔다.
 - TXT·MD·LOG: 같은 인코딩 판별로 읽은 원본 줄. CSV: 행마다 칸.
 - HTM·HTML·MHT: 표준 라이브러리 HTML 해석으로 화면에 보이는 글자(블록·표 행). 숨긴 요소(hidden·인라인 display:none)는 뺀다.
+- ZIP: 안에 든 파일의 이름과 크기.
 - EML·MSG: 주요 헤더, 글 본문, 첨부 이름. MSG는 파서와 같은 속성 스트림을 읽는다.
 - 이미지·SVG와 그 밖의 형식: 읽을 글자 층이 없다 → 사람이 원문 대조 화면에서 본다.
 한계: 화면 배치(여러 단·글상자 위치)와 그림 속 글자는 알 수 없다. 스타일에서 상속한 글자색은 보지 않는다.
@@ -1249,6 +1250,27 @@ def _msg(path, budget: _Budget, preference: str = "auto") -> SourceText:
                       unread=unread)
 
 
+def _zip(path, budget: _Budget) -> SourceText:
+    from app.adapters.eml import _human  # 결과의 목록과 같은 표기로 대조한다
+    from app.adapters.zip_list import LIST_ROWS
+    from app.format_readers.zip_list import entries
+    try:
+        with zipfile.ZipFile(path) as archive:
+            files, skipped = entries(archive)
+    except (zipfile.BadZipFile, OSError, NotImplementedError) as exc:
+        raise SourceUnavailable("ZIP 목차를 읽을 수 없습니다.") from exc
+    size = _human(sum(entry.info.file_size for entry in files))
+    unit = SourceUnit(key="files", label="파일 목록", lines=[SourceLine(text=f"파일 {len(files):,}개, 풀면 {size}", ref="전체")])
+    for number, entry in enumerate(files[:LIST_ROWS], start=1):
+        columns = [_clean(" ".join(entry.name.split())), _human(entry.info.file_size)]
+        text = " | ".join(columns)
+        if not budget.take(text):
+            break
+        unit.lines.append(SourceLine(text=text, ref=f"파일 {number}", columns=columns))
+    notes = [f"숨김·시스템 파일 {skipped}개는 목록에서 뺌"] if skipped else []
+    return SourceText("ZIP", "ZIP 목차 읽기(파서와 같은 목차)", [unit], notes, budget.truncated or len(files) > LIST_ROWS, layer="zip_directory")
+
+
 def _delimiter_name(delimiter: str) -> str:
     from app.adapters.text import DELIMITERS
     return DELIMITERS.get(delimiter, repr(delimiter))
@@ -1343,6 +1365,8 @@ def _read_source(path, fmt: str, settings, dialect: dict | None = None) -> Sourc
         return _html(path, fmt, budget, dialect)
     if fmt == "MSG":
         return _msg(path, budget, policies.get("mail_body") or "auto")
+    if fmt == "ZIP":
+        return _zip(path, budget)
     if fmt in IMAGE_FORMATS or fmt == "SVG":
         raise SourceUnavailable("이미지 원본에는 읽을 글자 층이 없습니다. 원문 대조 화면에서 사람이 원본 그림과 결과를 대조해야 합니다.")
     raise SourceUnavailable("이 형식은 원본 글자를 직접 읽는 방법이 없습니다. 원본 파일을 열어 확인해 주세요.")

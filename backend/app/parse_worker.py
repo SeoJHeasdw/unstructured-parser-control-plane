@@ -14,6 +14,7 @@ from pathlib import Path
 from app import capacity, ocr_model
 from app.adapters.base import ParserError, UnsupportedFormat
 from app.config import Settings
+from app.contained import unpack
 from app.fidelity import OOXML_FORMATS
 from app.format_readers.ooxml import check_archive
 from app.parsing import ParseEngine
@@ -76,6 +77,8 @@ def _serve(conn, settings: Settings) -> None:
                 fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "w", encoding="utf-8", newline="") as output:
                     value = engine.convert(path, fmt, options, policies, output)
+            elif task[0] == "unpack":
+                value = unpack(*task[1:])
             else:
                 value = assess(settings, *task[1:])
             send(("ok", value, ocr_model.failed_since(before)))

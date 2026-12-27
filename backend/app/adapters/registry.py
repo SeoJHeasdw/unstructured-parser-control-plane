@@ -23,8 +23,9 @@ PARSER_BY_EXTENSION = {
     **dict.fromkeys(sorted(IMAGE_FORMATS), "ocr-model"),
     "SVG": "python-svg",
     **dict.fromkeys(sorted(WEB_FORMATS), "docling"),
-    "EML": "python-eml",   # 메일 본문·헤더·첨부 목록(첨부 본문은 읽지 않음)
+    "EML": "python-eml",   # 메일 본문·헤더·첨부 목록(첨부 내용은 별도 문서로)
     "MSG": "python-msg",   # Outlook 메일. EML과 같은 결과 모양
+    "ZIP": "python-zip",   # 안에 든 파일의 목록. 내용은 파일마다 별도 문서로 읽는다(app/contained.py)
 }
 
 class ParserRegistry:
@@ -58,6 +59,9 @@ class ParserRegistry:
         if extension == "MSG":
             from app.adapters.msg import parse_msg
             return parse_msg(path, self.settings, options)
+        if extension == "ZIP":
+            from app.adapters.zip_list import parse_zip
+            return parse_zip(path)
         if extension in WEB_FORMATS:
             from app.adapters.html import parse_html
             return parse_html(path, extension, self.settings, options)

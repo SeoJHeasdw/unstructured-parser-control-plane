@@ -4,7 +4,7 @@
   text/plain을 낸다(메일 프로그램은 HTML을 보여 준다. 같은 본문을 두 번 넣지 않는다).
   HTML 표는 Markdown 표로 옮긴다. 스크립트·스타일은 버린다. 외부 그림·링크는 열지 않는다.
 - 주요 헤더(보낸 사람·받는 사람·참조·날짜·제목)는 본문 위 표로.
-- 첨부는 목록(이름·형식·크기·MIME 위치)만 남기고 본문은 읽지 않는다. '메일 본문 완료'와 '첨부 본문 완료'는 다르다(경고로 알림).
+- 첨부는 목록(이름·형식·크기·MIME 위치)만 남긴다. 내용은 app/contained.py가 꺼내 별도 문서로 읽는다.
 - 본문 안 CID 그림은 수와 위치만 남긴다. HTML 본문이 cid:로 참조한 그림은 파일명이 있어도 본문 그림이고, 참조하지 않은 그림은
   '본문에서 참조 안 함'으로 표시한다.
 - 첨부 메일(message/rfc822, 그리고 application/octet-stream 등으로 붙었지만 .eml이거나 메일 헤더로 시작하는 첨부)은
@@ -13,6 +13,8 @@
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 import email
 import email.policy
 from email.message import EmailMessage, Message
@@ -31,7 +33,7 @@ PARSER = "python-eml"
 VERSION = f"stdlib-email-{platform.python_version()}"
 MAX_DEPTH = 3
 _HEADERS = (("from", "보낸 사람"), ("to", "받는 사람"), ("cc", "참조"), ("date", "날짜"))
-ATTACHMENT_WARNING = "첨부 파일의 본문은 읽지 않았습니다(목록만). 첨부 내용이 필요하면 첨부를 따로 올려 파싱하세요."
+ATTACHMENT_WARNING = "이 결과에는 목록만 있고 첨부 내용은 넣지 않습니다. 콘솔은 첨부마다 별도 문서로 읽고, 읽지 않은 첨부는 판정에 남깁니다."
 
 
 _VOID = {"br", "img", "hr", "meta", "link", "input", "wbr", "area", "base", "col", "embed", "param", "source", "track"}
@@ -226,6 +228,16 @@ def _human(size: int) -> str:
     return f"{size:,} B" if size < 1024 else f"{size / 1024:,.1f} KB" if size < 1024 * 1024 else f"{size / 1024 / 1024:,.1f} MB"
 
 
+@dataclass(frozen=True)
+class AttachedFile:
+    address: str
+    name: str
+    mime: str
+    size: int
+    read: Callable[[], bytes] | None = None     # 없으면 메일에 파일이 들어 있지 않다
+    note: str | None = None                     # 꺼내지 않는 이유(app/contained.py NOTES)
+
+
 class _Mail:
     def __init__(self, preference: str = "auto"):
         self.preference = preference
@@ -237,6 +249,7 @@ class _Mail:
         self.nested = 0
         self.bodies = 0
         self.warnings: list[str] = []
+        self.files: list[AttachedFile] = []
 
     def message(self, message: Message, address: str, depth: int) -> None:
         level = "#" * min(1 + depth, 6)
@@ -282,6 +295,7 @@ class _Mail:
             if depth + 1 >= MAX_DEPTH:
                 self.warnings.append(notice("mail-deep", f"첨부 메일이 {MAX_DEPTH}단계보다 깊어 위치 {where} 아래는 펼치지 않았습니다."))
                 subject = " ".join(str(inner.get("subject") or "").split()) or "(제목 없음)"
+                self.files.append(AttachedFile(where, f"{subject}.eml", "message/rfc822", _size(inner), note="too-deep"))
                 self.lines += ["", f"{'#' * min(2 + depth, 6)} 첨부 메일 (위치 {where}): {subject}", "",
                                f"_(깊이 한도 {MAX_DEPTH}단계: 이 메일의 본문·첨부는 펼치지 않음. 원본 메일에서 확인하세요.)_", ""]
                 continue
@@ -318,7 +332,7 @@ class _Mail:
             # 본문 HTML이 cid:로 참조한 그림은 파일명·첨부 표시가 있어도 본문 그림이다.
             images.append((address, ctype, _size(part), cid, shown, filename))
         elif filename or disposition == "attachment":
-            attachments.append((filename or f"이름 없는 첨부 {address}", ctype, _size(part), address))
+            self._attach(attachments, filename or f"이름 없는 첨부 {address}", ctype, part, address)
         elif ctype == "text/plain":
             text = clean(_content(part), quoted=True) if shown else ""
             if text.strip():
@@ -330,7 +344,18 @@ class _Mail:
         elif ctype.startswith("image/"):
             images.append((address, ctype, _size(part), cid, shown, None))
         elif _size(part):
-            attachments.append((f"이름 없는 부분 {address}", ctype, _size(part), address))
+            self._attach(attachments, f"이름 없는 부분 {address}", ctype, part, address)
+
+    def _attach(self, attachments: list, name: str, ctype: str, part: Message, address: str) -> None:
+        attachments.append((name, ctype, _size(part), address))
+        self.files.append(AttachedFile(address, name, ctype, _size(part), lambda: part.get_payload(decode=True) or b""))
+
+
+def attached_files(path: Path) -> list[AttachedFile]:
+    """결과의 첨부 목록에 적는 파일(펼친 첨부 메일의 첨부 포함)과, 깊이 한도로 펼치지 않은 첨부 메일."""
+    mail = _Mail()
+    mail.message(email.message_from_bytes(path.read_bytes(), policy=email.policy.default), "1", 0)
+    return mail.files
 
 
 def parse_eml(path: Path, settings: Settings, options: dict | None = None) -> ParsedDocument:

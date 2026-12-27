@@ -283,7 +283,11 @@ def test_msg_through_the_api(client):
     doc = processed(client, "보고.msg", full_msg())
     assert doc["status"] == "completed" and doc["parser"] == "python-msg", doc
     report = client.get(f"/api/live/documents/{doc['id']}/verify").json()
-    assert report["summary"]["coverage"] == 1.0 and report["gate"]["state"] == "no_findings"
+    assert report["summary"]["coverage"] == 1.0 and report["spots"] == []
+    files = client.get(f"/api/live/documents/{doc['id']}/contained").json()["files"]
+    assert [(item["address"], item["name"], item["size_bytes"]) for item in files] == [("1.1", "COA.pdf", 13)]     # 본문 그림과 펼친 첨부 메일은 뺀다
+    original = client.get(f"/api/live/documents/{files[0]['document']['id']}/source")
+    assert original.content == b"%PDF-1.4 fake"
 
 
 def test_stacked_html_headers_keep_each_row_and_repeat_vertical_spans(tmp_path):

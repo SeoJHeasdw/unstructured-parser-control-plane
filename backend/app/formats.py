@@ -25,6 +25,14 @@ def raster_format(head: bytes) -> str | None:
     return None
 
 
+SYSTEM_NAMES = {"thumbs.db", "desktop.ini", ".ds_store"}
+
+
+def hidden(name: str) -> bool:
+    """숨김·잠금·운영체제가 만든 파일이나 폴더의 이름인지."""
+    return name.startswith((".", "$", "~$")) or name == "__MACOSX" or name.lower() in SYSTEM_NAMES
+
+
 _EXTENSION = re.compile(r"^[A-Za-z0-9]{1,20}$")
 
 

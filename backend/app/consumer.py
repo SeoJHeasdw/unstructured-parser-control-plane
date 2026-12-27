@@ -25,6 +25,7 @@ from app.adapters.ocr import layout_ready
 from app.adapters.registry import ParserRegistry
 from app.config import Settings
 from app.connection_store import stored_environ
+from app.contained import CONTAINERS, listed
 from app.docling_models import PDF_FILES
 from app.fidelity import OOXML_FORMATS
 from app.format_readers.ooxml import check_archive
@@ -109,6 +110,8 @@ def _verify(path: Path, fmt: str, settings: Settings, markdown: str, locations: 
             except OSError:
                 return qc_not_done("unavailable", "저장된 원본을 읽을 수 없습니다.")
             report = verify_result(source, markdown, locations, parser, fmt, evidence)
+        if fmt in CONTAINERS and (files := listed(evidence)):   # 소비자는 첨부를 꺼내지 않는다
+            report["reasons"].append(qc.unread_files_reason(files, []))
         return public_qc(report)
     except ContractError as exc:
         return qc_not_done("failed", f"자동 대조 결과가 계약과 다릅니다: {exc}")

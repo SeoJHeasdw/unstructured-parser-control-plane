@@ -20,6 +20,8 @@ from app.adapters.base import ParserError, UnsupportedFormat
 from app.adapters.docling import WORKBOOKS
 from app.adapters.ocr import FRESH_OCR
 from app.adapters.registry import TEXT_FORMATS
+from app import contained
+from app.capacity import DiskFull, disk_full, require_space
 from app.config import Settings
 from app.connection_store import stored_environ
 from app.fidelity import OOXML_FORMATS, prepare_copy, prepared_copy_path
@@ -34,7 +36,9 @@ from app.repository import DocumentRepository, now, ocr_counts, result_name
 from app import chunk_index, keepawake, ocr_model, original_view, qc, run_plan, search
 from app.chunk_qc import MAX_FINDINGS as MAX_CHUNK_FINDINGS, annotate as annotate_chunks
 from app.chunking import ChunkingError
+from app.parse_policy import chosen
 from app.run_plan import RunPlan, source_dialect
+from app.source_store import SourceStore
 from app.source_text import SourceText, SourceUnavailable, read_source
 from app.verify import MAX_SPOTS, image_only, verify as verify_result
 from app.structure import Budget, inspect_file
@@ -87,6 +91,7 @@ class DocumentService:
         self.lock_file = None
         self._lock_guard = threading.Lock()
         self._admission_lock = threading.Lock()
+        self._take_lock = threading.Lock()   # 같은 첨부가 든 두 메일을 함께 파싱해도 문서를 하나만 만든다
         self._stopping = threading.Event()
         self._wake = threading.Event()
         stall = settings.parse_stall_minutes * 60
@@ -476,9 +481,9 @@ class DocumentService:
             temp_path.unlink(missing_ok=True)
 
     def store_local(self, source: Path, origin: str, *, expected_sha256: str | None = None,
-                    progress: Callable[[int], None] | None = None) -> dict:
+                    progress: Callable[[int], None] | None = None, name: str | None = None, message: str | None = None) -> dict:
         """expected_sha256: 복사한 바이트의 해시가 다르면(비교한 뒤 파일이 바뀜) 저장하지 않고 Conflict."""
-        name, extension = clean_name(source.name)
+        name, extension = clean_name(name or source.name)
         doc_id = uuid4().hex
         suffix = f".{extension.lower()}" if extension else ""
         final_name = doc_id + suffix
@@ -501,7 +506,7 @@ class DocumentService:
             os.replace(temp_path, final_path)
             try:
                 return self.repo.create(doc_id, name, extension, total, final_name,
-                                        f"허용 폴더에서 가져와 로컬에 저장했습니다({origin}). 아직 처리하지 않았습니다.", source_sha256=digest)
+                                        message or f"허용 폴더에서 가져와 로컬에 저장했습니다({origin}). 아직 처리하지 않았습니다.", source_sha256=digest)
             except BaseException:
                 final_path.unlink(missing_ok=True)
                 raise
@@ -609,13 +614,16 @@ class DocumentService:
             if transient and self._retry_later(run_id, job, transient):
                 return
             duration_ms = round((time.perf_counter() - started) * 1000)
+            files, follow = self._take_out(doc, path, plan, parser) if extension in contained.CONTAINERS else (None, [])
             os.replace(temp_path, result_path)
             try:
                 committed = self.repo.finish(doc_id, run_id, status="completed", parser=done.parser,
                                              parser_version=done.parser_version, result_file=result_name, error=None,
                                              warnings=done.warnings, warning_codes=codes_of(done.warnings), ocr_enabled=done.ocr_enabled, duration_ms=duration_ms,
                                              locations=[location.model_dump() for location in done.locations], fidelity=done.fidelity,
-                                             evidence=done.evidence, options=explicit, qc_version=qc.rule_key())
+                                             evidence=done.evidence, options=explicit, qc_version=qc.rule_key(), contained=files, follow=follow)
+                if follow:
+                    self._wake.set()
             finally:
                 if not committed:
                     result_path.unlink(missing_ok=True)
@@ -648,6 +656,84 @@ class DocumentService:
                 pass  # 원장은 '미평가'로 남아 다음 시작 때 다시 대조한다
             except Exception as exc:  # noqa: BLE001 — 원장은 '미평가'로 남고 조회할 때 다시 계산한다
                 logger.info("QC after parse skipped (%s)", type(exc).__name__)
+
+    def _take_out(self, doc: dict, path: Path, plan: RunPlan, parser: ParseProcess | None) -> tuple[list[dict], list[tuple]]:
+        """메일의 첨부나 ZIP 속 파일을 꺼내 문서로 등록한다. (안에 든 파일의 행, 이어서 파싱할 문서). 꺼내지 못한 것은 이유를 남긴다."""
+        limits = contained.Limits(read=chosen(plan.policies, "attached_files") == "read", archives=doc["format"] != "ZIP" and not doc["zip_level"],
+                                  deep=doc["level"] >= contained.MAX_LEVEL, zip_files=self.settings.zip_max_files,
+                                  zip_bytes=self.settings.zip_max_mb * 1024 * 1024)
+        folder = Path(tempfile.mkdtemp(prefix=WORK_PREFIX, dir=self.settings.work))
+        try:
+            try:
+                require_space(shutil.disk_usage(self.settings.runtime_dir).free, max(limits.zip_bytes if doc["format"] == "ZIP" else 0, doc["size_bytes"]))
+                task = (path, doc["format"], folder, limits)
+                items = parser.call(("unpack", *task), self._stopping)[0] if parser else contained.unpack(*task)
+            except DiskFull:
+                items = [contained.Item("", "안에 든 파일", 0, "no-space")]
+            except Interrupted:
+                raise
+            except Exception as exc:  # noqa: BLE001 — 꺼내지 못해도 이 문서의 결과는 남기고, 읽지 않았다고 적는다
+                logger.warning("Taking out contained files failed (%s)", type(exc).__name__)
+                items = [contained.Item("", "안에 든 파일", 0, "failed")]
+            rows, follow = [], {}
+            for item in items:
+                child = self._register(doc, item, folder) if item.file else None
+                rows.append({"address": item.address, "name": item.name, "size": item.size, "note": item.note, "child_id": child["id"] if child else None})
+                if child and child["status"] == "uploaded" and child["id"] not in follow:
+                    fmt = child["format"]
+                    next_plan = self.plan(fmt)
+                    follow[child["id"]] = (child["id"], uuid4().hex, self.parsers.parser_name(fmt),
+                                           json.dumps({"explicit": next_plan.explicit, "options": next_plan.options, "policies": next_plan.policies}, ensure_ascii=False))
+            return rows, list(follow.values())
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _register(self, doc: dict, item: contained.Item, folder: Path) -> dict | None:
+        """꺼낸 파일의 문서. 같은 내용·형식의 문서가 이미 있으면 그것을 쓴다. 등록하지 못하면 item.note에 이유를 남긴다."""
+        source = folder / item.file
+        try:
+            with source.open("rb") as handle:
+                digest = hashlib.file_digest(handle, "sha256").hexdigest()
+            fmt = clean_name(item.name)[1]
+            with self._take_lock:
+                child = SourceStore(self.settings.database).documents_by_content([(digest, fmt)]).get((digest, fmt))
+                created = child is None
+                if created:
+                    require_space(shutil.disk_usage(self.settings.runtime_dir).free, item.size)
+                    where = f"‘{doc['name']}’(D{doc['seq']})"
+                    child = self.store_local(source, "", expected_sha256=digest, name=item.name,
+                                             message=f"{where}에서 꺼내 로컬에 저장했습니다. 위치: {item.address}")
+                self.repo.set_level(child["id"], doc["level"] + 1, doc["zip_level"] + (doc["format"] == "ZIP"), created=created)
+            return child
+        except (DiskFull, OSError) as exc:
+            item.note = "no-space" if isinstance(exc, DiskFull) or disk_full(exc) else "failed"
+        except (InvalidName, Conflict):
+            item.note = "failed"
+        finally:
+            source.unlink(missing_ok=True)
+        return None
+
+    def contained(self, doc_id: str) -> dict:
+        """이 문서 안에 든 파일(files)과, 이 문서가 첨부·ZIP 항목으로 든 문서(inside)."""
+        self.get(doc_id)
+        files = []
+        rows = self.repo.contained(doc_id)
+        checked = [{"id": row["child_id"], "status": row["status"]} for row in rows if row["child_id"]]
+        self._attach_qc(checked)
+        verdicts = {child["id"]: child["qc"] for child in checked}
+        for row in rows:
+            child = {"id": row["child_id"], "seq": row["doc_seq"], "name": row["doc_name"], "format": row["format"], "status": row["status"],
+                     "error_code": row["error_code"], "qc": verdicts[row["child_id"]]} if row["child_id"] else None
+            files.append({"address": row["address"], "name": row["name"], "size_bytes": row["size"], "note": row["note"], "document": child,
+                          "unread": row["unread"], "unread_inside": row["unread_inside"], "reason": contained.why(row) if row["unread"] or row["note"] else None})
+        unread = self.repo.unread_files(doc_id)
+        return {"files": files, "unread": len(unread), "working": sum(1 for row in unread if row["status"] == "processing"), "inside": self.repo.containers([doc_id]).get(doc_id, [])}
+
+    def _attach_inside(self, docs: list[dict]) -> None:
+        found = self.repo.containers(doc["id"] for doc in docs if doc["level"])
+        for doc in docs:
+            if parents := found.get(doc["id"]):
+                doc["inside"] = {**parents[0], "count": len(parents)}
 
     def _source_path(self, doc: dict) -> Path:
         source_name = doc["source_file"]
@@ -922,6 +1008,8 @@ class DocumentService:
             reasons.append(qc.reason("rules_changed", f"대조 규칙이 바뀌어 이 실행을 다시 대조했습니다(이전 규칙 {before['rule_version']}: 의심점 "
                                      f"{before['spots_total'] or 0}곳 → 지금 {header.get('spots_total', 0)}곳). 이전 검수 판정과 근거(V번호·메모)는 그대로입니다.",
                                      blocking=False, previous=before["rule_version"]))
+        if unread := self.repo.unread_files(doc_id):
+            reasons.append(qc.unread_files_reason(len(unread), [(row["name"], contained.why(row)) for row in unread[:3]]))
         stored = self.repo.qc_all(doc_id, run["run_id"], qc.rule_key())
         omitted = max(0, int(header.get("spots_total") or 0) - len(stored))  # 상세 없이 센 차이(전체 상한을 넘음)
         gate = qc.gate(stored, reasons, verdicts, counts.get("open", 0) + counts.get("unclear", 0), counts.get("wrong", 0),
@@ -1008,6 +1096,8 @@ class DocumentService:
         unresolved = max(0, (row["spots_total"] or 0) - row["resolved"])
         if unresolved or reviews.get("open") or reviews.get("unclear") or reviews.get("wrong"):
             return "needs_review"
+        if row["unread_files"]:
+            return "undetermined"
         return row["settled"] or ("undetermined" if row["blocking"] else "pass_candidate")
 
     def qc_patterns(self, seed: int) -> dict:
@@ -1021,7 +1111,7 @@ class DocumentService:
     def qc_summary(self) -> dict:
         """처리 깔때기: 반입 전체 → 파싱 완료 → 자동 대조 → 판정 상태. 마지막 단계만 보고 처리율을 말하지 않도록 분모를 함께 준다."""
         rows = self.repo.qc_overview_all(qc.rule_key())
-        out = {"rule_version": qc.rule_key(), "documents": len(rows), "parsed": 0, "qc_done": 0, "qc_pending": 0,
+        out = {"rule_version": qc.rule_key(), "documents": len(rows), "taken_out": sum(1 for row in rows if row["level"]), "parsed": 0, "qc_done": 0, "qc_pending": 0,
                "qc_unavailable": 0, "states": {state: 0 for state in ("needs_review", "undetermined", "no_findings", "pass_candidate")},
                "not_parsed": {}, "human_decided": 0, "processing": 0, "qc_stale": 0, "reverify": dict(self.reverify_state)}
         out["previous_results"] = {}
@@ -1063,12 +1153,14 @@ class DocumentService:
                                    qc_filter=(qc.rule_key(), matches) if qc_state else None)
         self._attach_qc(page["documents"])
         self._attach_chunks(page["documents"])
+        self._attach_inside(page["documents"])
         return {**page, "stamp": stamp}
 
     def documents_by_id(self, ids: list[str]) -> list[dict]:
         docs = self.repo.get_many([doc_id for doc_id in ids if _ID.fullmatch(doc_id)])
         self._attach_qc(docs)
         self._attach_chunks(docs)
+        self._attach_inside(docs)
         return docs
 
     def _attach_chunks(self, docs: list[dict]) -> None:

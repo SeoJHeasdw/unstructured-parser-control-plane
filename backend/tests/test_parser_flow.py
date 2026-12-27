@@ -4,11 +4,12 @@ import io
 from pathlib import Path
 import re
 import sys
+import zipfile
 
 from fastapi.testclient import TestClient
 import pytest
 
-from app import edge_cases, parse_policy, parser_flow
+from app import contained, edge_cases, parse_policy, parser_flow
 from app.adapters.registry import PARSER_BY_EXTENSION
 from app.config import Settings
 from app.parsing import ParseEngine
@@ -109,10 +110,14 @@ def test_scene_boxes_mark_the_text_they_talk_about():
         page.close()
 
 
-@pytest.mark.parametrize("sample", [parser_flow.FLOW_PDF, parser_flow.SHEET, parser_flow.TRACKED, parser_flow.HTML_SAMPLE, parser_flow.MAIL_SAMPLE, parser_flow.CSV_SAMPLE])
+@pytest.mark.parametrize("sample", [parser_flow.FLOW_PDF, parser_flow.SHEET, parser_flow.TRACKED, parser_flow.HTML_SAMPLE, parser_flow.MAIL_SAMPLE, parser_flow.CSV_SAMPLE, "보관.zip"])
 def test_stages_are_drawn_in_the_order_they_run(tmp_path, monkeypatch, sample):
     """단계마다 첫 함수가 처음 불린 차례가 화면의 차례와 같다."""
     path = ROOT / sample
+    if sample == "보관.zip":
+        path = tmp_path / sample
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("기록.txt", "시험 번호 TR-0091")
     flow = parser_flow.FLOW_OF[path.suffix[1:].upper()]
     drawn = [stage for stage in flow.stages if stage.formats is None or path.suffix[1:].upper() in stage.formats]
     wanted = {}
@@ -136,6 +141,9 @@ def test_stages_are_drawn_in_the_order_they_run(tmp_path, monkeypatch, sample):
     sys.setprofile(watch)
     try:
         fmt, settings, markdown, done = _parse(path, tmp_path)
+        if fmt in contained.CONTAINERS:
+            (tmp_path / "out").mkdir()
+            contained.unpack(path, fmt, tmp_path / "out", contained.Limits())
         source = read_source(path, fmt, settings)
         verify(source, markdown, [location.model_dump() for location in done.locations], done.parser, fmt, done.evidence)
     finally:
