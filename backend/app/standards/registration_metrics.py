@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
 import json
-from time import monotonic_ns
+from time import perf_counter_ns
 
 from fastapi import HTTPException
 
@@ -72,14 +72,14 @@ def ask(stage, chat, task, payload, *, sent=None, whole=False):
                                for key in _FIELDS if key in payload}
     except Exception:
         pass
-    started = monotonic_ns()
+    started = perf_counter_ns()
     try:
         return run()
     except HTTPException as exc:
         call["error"] = {409: "unconfigured", 422: "invalid_json", 502: "model"}.get(exc.status_code, "other")
         raise
     finally:
-        call["elapsed_ms"] = (monotonic_ns() - started) / 1_000_000
+        call["elapsed_ms"] = (perf_counter_ns() - started) / 1_000_000
 
 
 def citation(item, hits):

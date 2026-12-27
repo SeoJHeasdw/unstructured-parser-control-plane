@@ -124,7 +124,9 @@ def test_qc_is_registered_with_the_run_and_survives_restart(tmp_path):
         client.post(f"/api/live/documents/{doc_id}/process")
         _wait(client, doc_id)
         run_id = client.get(f"/api/live/documents/{doc_id}/runs").json()["runs"][0]["run_id"]
-        ledger = client.app.state.documents.repo.qc_run(doc_id, run_id, rule_key())
+        deadline = time.monotonic() + 20            # 파싱을 끝낸 뒤 같은 작업자가 이어서 대조한다
+        while (ledger := client.app.state.documents.repo.qc_run(doc_id, run_id, rule_key()))["state"] == "pending" and time.monotonic() < deadline:
+            time.sleep(0.05)
         assert ledger["state"] == "done" and ledger["machine_state"] == "pass_candidate"
     with TestClient(create_app(settings)) as client:
         checked = client.get(f"/api/live/documents/{doc_id}/verify").json()

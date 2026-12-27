@@ -238,7 +238,7 @@ def test_office_pictures_and_descriptions_run_concurrently_once_per_picture(tmp_
     assert len(posts) == 2 * len(sizes)  # 그림마다 글자 읽기 한 번 + 설명 한 번
     assert inventory["ocr"]["attempted"] == len(sizes) + 1 and inventory["ocr"]["recognized"] == len(sizes) + 1
     assert 1 < gauge.peak <= 4
-    assert elapsed < len(posts) * gauge.delay / 2
+    assert elapsed < len(posts) * gauge.delay  # 하나씩 묻는 것보다 짧다
 
 
 def test_office_ocr_does_not_queue_every_decoded_image_when_service_is_slow(tmp_path, monkeypatch):

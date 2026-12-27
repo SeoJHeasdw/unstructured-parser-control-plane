@@ -36,7 +36,8 @@ def test_both_spellings_of_the_variable_are_normalized_and_an_unset_one_stays_un
     normalize_no_proxy()
     assert not proxy_in_use(GATEWAY)
     assert os.environ["no_proxy"] == ".sbiologics.com"
-    assert "NO_PROXY" not in os.environ or os.environ["NO_PROXY"] == ""
+    if os.name != "nt":         # Windows의 환경 변수는 대소문자를 가리지 않아 두 이름이 같은 변수다
+        assert "NO_PROXY" not in os.environ or os.environ["NO_PROXY"] == ""
 
 
 def test_dotenv_values_are_normalized_too_and_a_missing_env_file_is_fine(proxied, tmp_path):

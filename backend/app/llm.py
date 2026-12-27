@@ -78,7 +78,7 @@ def _call(conn: ModelConnection, method: str, path: str, body: dict | None = Non
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = request.Request(url, data=data, headers=headers, method=method)
     timeout, context = _chat_timeout() if path == "/chat/completions" else _timeout(), _context()
-    started = time.monotonic_ns()
+    started = time.perf_counter_ns()
     if attempt is not None:
         attempt.update(request_bytes=len(data or b""), response_bytes=None, status=None, error=None)
     try:
@@ -101,11 +101,11 @@ def _call(conn: ModelConnection, method: str, path: str, body: dict | None = Non
                 attempt["error"] = "timeout"
             else:
                 attempt["error"] = "transport"
-        exc.sent = len(data or b""), (time.monotonic_ns() - started) / 1_000_000_000
+        exc.sent = len(data or b""), (time.perf_counter_ns() - started) / 1_000_000_000
         raise
     finally:
         if attempt is not None:
-            attempt["elapsed_ms"] = (time.monotonic_ns() - started) / 1_000_000
+            attempt["elapsed_ms"] = (time.perf_counter_ns() - started) / 1_000_000
 
 
 def _scrub(conn: ModelConnection, text: str) -> str:
