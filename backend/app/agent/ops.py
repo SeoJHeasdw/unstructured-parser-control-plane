@@ -27,6 +27,7 @@ from urllib.parse import urlencode
 
 from app.agent import codes
 from app.agent.client import Api, ApiError, ServerDown
+from app.capacity import DiskFull, require_space
 from app.filelock import try_lock, unlock
 from app.folder_import import hidden, resolve_roots, root_candidates
 from app.source_ledger import source_format
@@ -39,8 +40,8 @@ CALL_TEXT_LIMIT = 12000  # 호출 기록에 남기는 결과 글자 수(콘솔 '
 REF_LIMIT = 3
 WAIT_POLL_SECONDS = 2.0  # 처리만 기다릴 때 상태를 묻는 간격(등록할 파일이 있으면 0.2초)
 UPLOADS_PER_ROUND = 100  # 한 회차에 등록하는 파일 수(회차 끝에 진행 상황을 저장한다)
+LEDGER_RETRY_SECONDS = 60  # 공간 부족으로 멈춘 장부 반영을 다시 해 보는 간격
 MAX_LOST = 3             # 같은 요청의 응답이 이만큼 끊기면 오류로 남긴다
-MIN_FREE_BYTES = 2 * 1024 ** 3  # 데이터 폴더의 남은 공간이 이보다 적으면 등록을 멈춘다
 LARGE_BATCH = 200        # 이보다 큰 묶음은 문서별 실행을 묻지 않고 요약한다
 BACKGROUND_OVER = 50     # 이보다 큰 묶음은 끝날 때까지 붙잡지 않고 콘솔 서버에 맡긴다
 TOUCHED_LIMIT = 200      # 호출 기록에 남기는 문서 수
@@ -180,10 +181,6 @@ def as_text(value) -> str:
     return str(value).strip()
 
 
-class DiskFull(Exception):
-    pass
-
-
 class Store:
     """runtime/agent 아래 JSON 상태. 같은 PC에서 MCP 서버가 여럿 떠도 번호가 겹치지 않게 파일 잠금으로 묶는다."""
 
@@ -197,10 +194,18 @@ class Store:
         return self.dir / f"{name}.json"
 
     def load(self, name: str, default):
-        try:
-            return json.loads(self._path(name).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return default
+        """기록이 없으면 default. 잠깐 읽지 못한 것을 없다고 보면 다음 저장이 기록을 지우므로, 다시 읽어 보고 안 되면 오류로 올린다."""
+        for attempt in range(6):
+            try:
+                return json.loads(self._path(name).read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return default
+            except ValueError:
+                return default
+            except OSError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
 
     def save(self, name: str, value) -> None:
         path = self._path(name)
@@ -291,6 +296,7 @@ class Ops:
         self._known: dict | None = None   # 이번 회차의 원본 경로 → 문서(registry.json)
         self._learned: dict = {}          # 이번 회차에 새로 안 것
         self._by_name: dict | None = None  # 이번 회차의 (이름, 크기) → 문서들
+        self._batches_seen: tuple = (None, False)  # batches.json의 (시각·크기, 진행할 묶음이 있는지)
         self._pump_thread: threading.Thread | None = None
         self._pump_lock = threading.Lock()
         self._stop = threading.Event()
@@ -956,16 +962,22 @@ class Ops:
                 unlock(owner)
 
     def has_unfinished(self) -> bool:
-        return any(not batch.get("finished") for batch in self.store.load("batches", {"items": []})["items"])
+        """진행할 묶음이 있는지. 묶음 기록이 그대로면 다시 읽지 않는다(끝난 묶음의 항목까지 든 큰 파일이다)."""
+        try:
+            stat = (self.store.dir / "batches.json").stat()
+        except OSError:
+            return False
+        stamp = stat.st_mtime_ns, stat.st_size, stat.st_ino
+        if stamp != self._batches_seen[0]:
+            self._batches_seen = stamp, any(not batch.get("finished") for batch in self.store.load("batches", {"items": []})["items"])
+        return self._batches_seen[1]
 
     def _require_space(self, path: str) -> None:
         try:
             size = os.path.getsize(path)
         except OSError:
             return  # 등록할 때 '원본 파일이 없어짐'으로 남는다
-        free = shutil.disk_usage(self.store.dir).free
-        if free < size + MIN_FREE_BYTES:
-            raise DiskFull(f"데이터 폴더의 남은 공간이 {_size(free)}라 새 파일 등록을 멈췄습니다. 공간이 생기면 이어서 등록합니다.")
+        require_space(shutil.disk_usage(self.store.dir).free, size)
 
     def _pump_once(self) -> float:
         # 회차 도중 프로세스가 종료되면 POST 완료 여부가 불명확하다. 적어 둔 상태를 복구하고 다음 회차에 다시 판단한다.
@@ -979,8 +991,10 @@ class Ops:
                         if not row.endswith("\n"):
                             break
                         number, index, item = json.loads(row)
-                        if number in active:
-                            active[number]["items"][index] = item
+                        items = active[number]["items"] if number in active else []
+                        # 목록을 저장하기 전에 끊긴 기록은 버린다. 그 묶음은 장부에서 목록을 다시 받고, 이미 접수한 문서는 접수됨으로 읽힌다.
+                        if index < len(items) and items[index]["path"] == item["path"] and (item["path"] or items[index]["doc"] == item["doc"]):
+                            items[index] = item
                 self.store.save("batches", batches)
                 journal.unlink()
         if not active:
@@ -992,11 +1006,16 @@ class Ops:
 
         before = snapshot()
         self._known, self._learned, self._by_name = None, {}, None
-        comparing = False
+        comparing = listed = False
         for batch in active.values():
             if (batch.get("ledger") or {}).get("state") == "comparing":
                 self._ledger_step(batch)
-                comparing = comparing or batch["ledger"]["state"] == "comparing"
+                if batch["ledger"]["state"] == "comparing":
+                    comparing = True
+                elif batch["items"]:
+                    listed = True
+        if listed:  # 접수 기록(pump.jsonl)은 항목 번호로 적으므로 목록부터 저장한다
+            self._save_batches(active)
         items = [item for batch in active.values() for item in batch["items"]]
         if any(item["state"] == "file" for item in items):
             docs = {doc["id"]: doc for doc in self.documents()}  # 등록할 파일이 있으면 같은 이름·크기 문서를 찾아야 한다
@@ -1009,7 +1028,7 @@ class Ops:
                 handle.flush()
 
             for number, batch in active.items():
-                batch["error"] = ""
+                batch["error"] = (batch.get("ledger") or {}).get("blocked", "")
                 for index, item in enumerate(batch["items"]):
                     state = item["state"]
                     if state == "queued":
@@ -1042,17 +1061,23 @@ class Ops:
                     batch["finished"] = _iso()
         self._save_learned()
         changed = before != snapshot()
+        if changed:
+            self._save_batches(active)
         with self.store.locked():
-            if changed:
-                batches = self.store.load("batches", {"items": []})
-                batches["items"] = [active.get(b["n"], b) for b in batches["items"]]
-                self.store.save("batches", batches)
             journal.unlink()
         if waiting:
             return 60
         if comparing:
-            return 0.5
+            blocked = all((batch.get("ledger") or {}).get("blocked") for batch in active.values()
+                          if (batch.get("ledger") or {}).get("state") == "comparing")
+            return 5 if blocked else 0.5
         return 0.2 if uploads else min(10.0, max(WAIT_POLL_SECONDS, len(items) / 2000))
+
+    def _save_batches(self, active: dict[int, dict]) -> None:
+        with self.store.locked():
+            batches = self.store.load("batches", {"items": []})
+            batches["items"] = [active.get(b["n"], b) for b in batches["items"]]
+            self.store.save("batches", batches)
 
     def _save_learned(self) -> None:
         if not self._learned:
@@ -1193,7 +1218,12 @@ class Ops:
             ledger["progress"] = {key: progress.get(key, 0) for key in ("phase", "files", "files_done", "bytes", "bytes_done")}
             ledger["waiting"] = ""
             return
-        if state == "ready":  # 화면에서 시작한 비교를 이어받았거나, 서버가 반영 도중 다시 켜졌다
+        if state == "ready" and scan.get("error") and time.time() < ledger.get("retry_at", 0):
+            ledger["blocked"] = scan["error"]
+            return
+        ledger.pop("blocked", None)
+        if state == "ready":  # 화면에서 시작한 비교를 이어받았거나, 서버가 반영 도중 다시 켜졌거나, 공간이 모자라 멈췄다
+            ledger["retry_at"] = time.time() + LEDGER_RETRY_SECONDS
             alert = bool((scan.get("counts") or {}).get("missing_alert"))
             try:
                 self.api.post(f"{base}/scans/{ledger['scan']}/apply", {"record_missing": not alert, "parse": False, "via": "agent"})

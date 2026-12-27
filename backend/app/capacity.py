@@ -1,9 +1,11 @@
 """이 PC에서 문서를 몇 개까지 함께 파싱할지."""
 from __future__ import annotations
 
+import errno
 import os
 
 GIB = 1024 ** 3
+MIN_FREE_BYTES = 2 * GIB       # 데이터 폴더의 남은 공간이 이보다 적으면 원본을 더 복사하지 않는다
 MAX_WORKERS = 16
 AUTO_WORKERS = 4
 WAITING_WORKERS = 8           # OCR 답을 기다리는 문서까지 함께 둘 때
@@ -12,6 +14,23 @@ PER_WORKER = 1.5 * GIB         # 파서 프로세스 하나의 넉넉한 몫(합
 PER_MODEL_WORKER = 4 * GIB     # PDF 레이아웃·표 모델을 올린 프로세스
 HEAVY_BYTES = 30 * 1024 ** 2
 HEAVY_WORKBOOK_BYTES = 2 * 1024 ** 2  # 통합문서는 압축을 풀면 커진다: 합성 1.7MB 파일의 최고 메모리 0.9GB, 3.3MB 파일 1.5GB
+
+
+class DiskFull(Exception):
+    """데이터 폴더의 공간이 모자라 원본을 복사하지 않았다. 공간이 생기면 이어서 할 수 있다."""
+
+
+def size_text(value: float) -> str:
+    return f"{value / GIB:.1f}GB" if value >= GIB else f"{value / 1024 ** 2:.0f}MB"
+
+
+def require_space(free: int, size: int) -> None:
+    if free < size + MIN_FREE_BYTES:
+        raise DiskFull(f"데이터 폴더의 남은 공간이 {size_text(free)}라 새 파일 등록을 멈췄습니다. 공간이 생기면 이어서 등록합니다.")
+
+
+def disk_full(exc: OSError) -> bool:
+    return exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", None))
 
 
 def total_memory() -> int | None:

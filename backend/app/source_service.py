@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+import shutil
 import threading
 import time
 import unicodedata
 
 from app import source_ledger
+from app.capacity import DiskFull, disk_full, require_space
 from app.folder_import import ImportPathError, hidden, locate, relative, resolve_roots, root_candidates
 from app.service import Conflict, DocumentService, InvalidName, MissingDocument, QueueUnavailable
 from app.source_store import EMPTY_NOTE, UNSUPPORTED_NOTE, SourceStore, StaleScan, row_format
@@ -68,6 +70,13 @@ class SourceService:
     def start(self) -> None:
         self.store.initialize()
         self.store.recover()
+        if left := self.store.unqueued():
+            self._launch({"kind": "apply", "scan_id": left[0][0]["id"], "source_id": left[0][0]["source_id"], "phase": "queueing",
+                          "files": 0, "files_done": 0, "bytes": 0, "bytes_done": 0, "started": time.time()}, self._resume_queue, left)
+
+    def _resume_queue(self, left: list[tuple[dict, list[str]]]) -> None:
+        for scan, ids in left:
+            self._finish_queue(scan["id"], scan["outcome"], set(ids))
 
     def stop(self) -> None:
         self._stop.set()
@@ -359,6 +368,7 @@ class SourceService:
                     path = folder / row["path"]
                     try:
                         if doc is None:
+                            require_space(shutil.disk_usage(self.documents.settings.runtime_dir).free, row["size"])
                             doc = self.documents.store_local(path, f"{label}: {row['path']}", expected_sha256=row["sha256"], progress=advance)
                             imported += 1
                         elif not source_ledger.still_matches(path, row, self._stop.is_set):
@@ -371,19 +381,24 @@ class SourceService:
                     except InvalidName as exc:
                         skipped[row["key"]] = f"문서함에 넣을 수 없는 이름: {exc}"
                     except OSError as exc:
+                        if disk_full(exc):
+                            raise DiskFull("데이터 폴더의 공간이 모자라 새 파일 등록을 멈췄습니다. 공간이 생기면 이어서 등록합니다.") from None
                         skipped[row["key"]] = f"읽을 수 없음: {exc.strerror or exc}"
                 if copying:
                     job["files_done"] += 1
                     job["bytes_done"] = end
             job["phase"] = "recording"
-            outcome = {"imported": imported, "linked": len(links), "skipped": len(skipped), "left_out": len(left), "queued": 0, "not_queued": 0}
+            outcome = {"imported": imported, "linked": len(links), "skipped": len(skipped), "left_out": len(left), "queued": 0, "not_queued": 0,
+                       **({"queueing": True} if parse else {})}
             options = {"record_missing": record_missing, "parse": parse, "via": via}
             self.store.apply(scan, links, skipped, record_missing=record_missing, options=options, outcome=outcome, notes=left)
             if parse:
                 job["phase"] = "queueing"
-                queued, refused = self._queue(candidates)
-                outcome.update(queued=queued, not_queued=refused)
-                self.store.set_outcome(scan["id"], outcome)
+                self._finish_queue(scan["id"], outcome, candidates)
+        except DiskFull as exc:
+            # 여기까지 복사한 문서는 해시로 다시 찾으므로 반영을 다시 시작하면 남은 파일부터 이어진다.
+            self.store.set_error(scan["id"], str(exc))
+            self.store.set_state(scan["id"], "ready", ("applying",))
         except StaleScan:
             self.store.set_state(scan["id"], "ready", ("applying",))
             self.store.set_error(scan["id"], STALE)
@@ -392,6 +407,11 @@ class SourceService:
         except Exception:
             self.store.set_state(scan["id"], "ready", ("applying",))
             raise
+
+    def _finish_queue(self, scan_id: str, outcome: dict, ids: set[str]) -> None:
+        queued, refused = self._queue(ids)
+        self.store.set_outcome(scan_id, {**{key: value for key, value in outcome.items() if key != "queueing"},
+                                         "queued": outcome["queued"] + queued, "not_queued": refused})
 
     def _queue(self, ids: set[str]) -> tuple[int, int]:
         """파싱한 적 없는 문서만 묶음 작업으로 접수한다."""

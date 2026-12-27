@@ -243,6 +243,15 @@ class SourceStore:
         with self.connect() as conn:
             conn.execute("UPDATE source_scans SET outcome=? WHERE id=?", (json.dumps(outcome, ensure_ascii=False), scan_id))
 
+    def unqueued(self) -> list[tuple[dict, list[str]]]:
+        """장부에는 반영했지만 파싱 접수를 끝냈다고 적지 못한 비교와, 그 비교에서 아직 파싱을 맡기지 않은 문서."""
+        with self.connect() as conn:
+            scans = [_scan(row) for row in conn.execute(
+                "SELECT * FROM source_scans WHERE state='applied' AND json_extract(outcome,'$.queueing') ORDER BY applied_at")]
+            return [(scan, [row[0] for row in conn.execute("""SELECT DISTINCT i.document_id FROM source_scan_items i
+                        JOIN documents d ON d.id=i.document_id WHERE i.scan_id=? AND d.status='uploaded'""", (scan["id"],))])
+                    for scan in scans]
+
     def set_error(self, scan_id: str, error: str | None) -> None:
         with self.connect() as conn:
             conn.execute("UPDATE source_scans SET error=? WHERE id=?", (error, scan_id))
@@ -365,6 +374,6 @@ class SourceStore:
                              (scan_id, source_id, scan_id))
             else:
                 conn.execute("UPDATE source_scan_items SET note='삭제로 기록하지 않음' WHERE scan_id=? AND verdict='missing'", (scan_id,))
-            conn.execute("UPDATE source_scans SET state='applied', applied_at=?, options=?, outcome=? WHERE id=?",
+            conn.execute("UPDATE source_scans SET state='applied', applied_at=?, options=?, outcome=?, error=NULL WHERE id=?",
                          (stamp, json.dumps(options, ensure_ascii=False), json.dumps(outcome, ensure_ascii=False), scan_id))
             conn.execute("UPDATE sources SET last_scan_id=?, updated_at=? WHERE id=?", (scan_id, stamp, source_id))
