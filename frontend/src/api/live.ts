@@ -5,7 +5,15 @@ export type QcState = 'pending' | 'needs_review' | 'undetermined' | 'no_findings
 export type DocQc = { state: QcState; label: string; unresolved: number | null; previous?: boolean;
  wrong?: number };
 export type OcrCounts = { ocr_calls?: number | null; ocr_descriptions?: number | null; ocr_retries?: number | null };
-export type LiveDoc = OcrCounts & { id: string; name: string; format: string; size_bytes: number; pdf_pages?: number | null; last_duration_ms?: number | null; status: LiveStatus; created_at: string; updated_at: string; parser: string | null; error: string | null; error_code?: string | null; seq?: number | null; qc?: DocQc | null; chunks?: ChunkSummary | null };
+export type LiveDoc = OcrCounts & { id: string; name: string; format: string; size_bytes: number; pdf_pages?: number | null; last_duration_ms?: number | null; status: LiveStatus; created_at: string; updated_at: string; parser: string | null; error: string | null; error_code?: string | null; seq?: number | null; qc?: DocQc | null; chunks?: ChunkSummary | null;
+  /** 메일 첨부·ZIP 속 파일이면 그것이 든 문서(먼저 올린 것). count: 그런 문서 수 */
+  inside?: (ContainerDoc & { count: number }) | null };
+export type ContainerDoc = { id: string; seq: number; name: string; format: string };
+/** unread: 읽지 않아 이 문서의 판정을 막는 파일. unread_inside: 그 파일(ZIP·메일) 안에서 읽지 않은 수. reason: 읽지 않은 이유 */
+export type ContainedFile = { address: string; name: string; size_bytes: number; note: string | null; unread: boolean; unread_inside: number; reason: string | null;
+  document: (ContainerDoc & { status: LiveStatus; error_code: string | null; qc?: DocQc | null }) | null };
+/** working: 읽지 않은 것 가운데 지금 파싱하는 중이거나 기다리는 파일(안쪽 단계 포함) */
+export type Contained = { files: ContainedFile[]; unread: number; working: number; inside: ContainerDoc[] };
 /** 문서함 행의 저장 청크 상태. 성공한 파싱이 없으면 null */
 export type ChunkSummary = { state: 'ready' | 'failed' | 'pending'; count: number; error?: string | null };
 /** reused: 앞서 같은 그림을 읽은 답을 다시 쓴 수(모델을 부르지 않음) */
@@ -26,7 +34,7 @@ export type ProcessOptions = { csv_delimiter?: ',' | ';' | '\t' | '|'; encoding?
   xlsx_comments?: 'include' | 'exclude';
   pdf_covered?: 'exclude' | 'include'; pdf_cropped?: 'exclude' | 'include'; pdf_unseen?: 'exclude' | 'include'; pdf_tables?: 'cells' | 'lines'; pdf_aligned_tables?: 'cells' | 'lines'; pdf_model_tables?: 'leave' | 'ask';
   docx_hidden_text?: 'exclude' | 'include'; docx_changes?: 'final' | 'original'; docx_comments?: 'include' | 'exclude';
-  html_details?: 'keep' | 'drop'; mail_body?: 'auto' | 'html' | 'plain'; image_description?: 'diagram' | 'off' | 'on'; office_unseen?: 'exclude' | 'include'; symbol_forms?: 'unify' | 'keep' };
+  html_details?: 'keep' | 'drop'; mail_body?: 'auto' | 'html' | 'plain'; attached_files?: 'read' | 'list'; image_description?: 'diagram' | 'off' | 'on'; office_unseen?: 'exclude' | 'include'; symbol_forms?: 'unify' | 'keep' };
 export type PolicyKey = Exclude<keyof ProcessOptions, 'csv_delimiter' | 'encoding'>;
 /** 파싱 설정 항목: 고를 값, 추천 기본값과 이유, 지금 값과 출처(saved: 이 화면에서 저장 · env: .env · default: 추천 기본값). */
 export type ParsePolicy = { key: PolicyKey; label: string; group: string; formats: string[]; choices: { value: string; label: string }[];
@@ -292,7 +300,7 @@ export async function getVerifySpot(id: string, ref: string, run: string | undef
  return readResponse(await fetch(`${documentUrl(id)}/verify/spots/${encodeURIComponent(ref)}${query}`, signal ? {signal} : undefined));
 }
 
-export type QcSummary = { rule_version: string; documents: number; parsed: number; qc_done: number; qc_pending: number; qc_unavailable: number;
+export type QcSummary = { rule_version: string; documents: number; taken_out?: number; parsed: number; qc_done: number; qc_pending: number; qc_unavailable: number;
  states: Record<'needs_review' | 'undetermined' | 'no_findings' | 'pass_candidate', number>; not_parsed: Record<string, number>; human_decided: number; processing: number;
  previous_results?: Record<string, number>;
  qc_stale?: number; reverify?: { state: 'idle' | 'running' | 'done' | 'failed' | 'stopped'; total: number; stale: number; done: number; failed: number; rule_version: string } };
@@ -418,6 +426,12 @@ export async function getDocumentsByIds(ids: string[], signal?: AbortSignal): Pr
  if (!ids.length) return [];
  const body = await readResponse<{documents: LiveDoc[]}>(await fetch(`${DOCUMENTS_URL}?ids=${encodeURIComponent(ids.join(','))}`, signal ? {signal} : undefined));
  return Array.isArray(body.documents) ? body.documents : [];
+}
+
+export async function getContained(id: string, signal: AbortSignal): Promise<Contained> {
+ const body = await readResponse<Contained>(await fetch(`${documentUrl(id)}/contained`, {signal}));
+ if (!Array.isArray(body?.files) || !Array.isArray(body.inside)) throw new Error('안에 든 파일 목록을 확인할 수 없습니다.');
+ return body;
 }
 
 export async function getLiveResult(id:string, signal:AbortSignal):Promise<LiveResult|null> {

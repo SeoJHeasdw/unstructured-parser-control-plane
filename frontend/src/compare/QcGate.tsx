@@ -8,7 +8,7 @@ import './qcGate.css';
 export const qcStateText: Record<QcState, { label: string; tip: string }> = {
   pending: { label: '미평가', tip: '이 실행에 자동 대조가 아직 닿지 않았습니다. 원문 대조를 열면 계산합니다.' },
   needs_review: { label: '검수 필요', tip: '확인하지 않은 의심점이나 열린 검수 요청이 있습니다.' },
-  undetermined: { label: '판정 불가', tip: '의심점은 없지만 이 문서에 검사하지 못한 범위·근거가 있습니다(스캔 쪽, 깨진 글자 층, 같은 원천을 두 번 읽음, 앞부분만 대조 등).' },
+  undetermined: { label: '판정 불가', tip: '의심점은 없지만 이 문서에 검사하지 못한 범위·근거가 있습니다(스캔 쪽, 깨진 글자 층, 같은 원천을 두 번 읽음, 앞부분만 대조, 읽지 않은 첨부 등).' },
   no_findings: { label: '의심점 없음', tip: '이 문서를 다 대조했고 의심점이 없습니다. 이 형식은 통과 후보 기준(형식 계약)이 없어 통과 후보로 올리지 않고 사람이 확인해 마칩니다.' },
   pass_candidate: { label: '통과 후보', tip: '필수 조건을 모두 채웠습니다. 기록 모드라 운영 자동 통과는 하지 않고 사람 검수를 이어 갑니다.' },
   unavailable: { label: '대조 불가', tip: '원본 글자를 읽을 수 없어 자동 대조를 하지 못했습니다(손상·암호·이미지).' },
@@ -112,12 +112,12 @@ export function ParseOptionsForm({ format, busy, onProcess }: { format: string; 
 const ENCODINGS = ['utf-8', 'cp949', 'utf-8-sig', 'utf-16', 'utf-16-le', 'utf-16-be'] as const;
 
 /** 문서 상세의 '자동 대조' 칸: 판정 상태와 이유. 검사 항목과 파싱 옵션은 접어 둔다. 텍스트·CSV는 원천 형식(구분자·인코딩)을 지정해 다시 파싱할 수 있다. */
-export function QcPanel({ doc, onCompare, onProcess, busy }: { doc: LiveDoc; onCompare: () => void; onProcess: (options: ProcessOptions) => void; busy: boolean }) {
+export function QcPanel({ doc, onCompare, onProcess, busy, changed = 0 }: { doc: LiveDoc; changed?: number; onCompare: () => void; onProcess: (options: ProcessOptions) => void; busy: boolean }) {
   const [state, setState] = useState<{ key: string; data?: VerifyResult; error?: string }>();
   const [revision, setRevision] = useState(0);
   const [delimiter, setDelimiter] = useState('');
   const [encoding, setEncoding] = useState('');
-  const key = `${doc.id}:${doc.updated_at}:${revision}`;
+  const key = `${doc.id}:${doc.updated_at}:${revision}:${changed}`;
   useEffect(() => {
     if (doc.status === 'processing') return;
     const controller = new AbortController();

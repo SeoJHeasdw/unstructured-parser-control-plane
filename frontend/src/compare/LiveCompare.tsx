@@ -166,7 +166,7 @@ export function RunNotes({ notes }: { notes: string[] }) {
 // 브라우저가 그리지 못하는 그림(TIFF)은 서버가 프레임을 PNG로 그린다(EXIF 방향 적용, 여러 쪽 넘김).
 const SERVER_IMAGE = new Set(['TIF', 'TIFF']);
 // 서식을 그리지 못하는 형식은 서버가 파서와 별개로 읽은 원본 글자로 보인다.
-const TEXT_VIEW = new Set(['EML', 'MSG', 'HTM', 'HTML', 'MHT', 'MHTML']);
+const TEXT_VIEW = new Set(['EML', 'MSG', 'ZIP', 'HTM', 'HTML', 'MHT', 'MHTML']);
 const IMAGE_MIME: Readonly<Record<string, string>> = Object.freeze({
   PNG: 'image/png', JPEG: 'image/jpeg', JPG: 'image/jpeg', GIF: 'image/gif', WEBP: 'image/webp', BMP: 'image/bmp', AVIF: 'image/avif',
   // <img>로만 보이므로 SVG 안의 스크립트는 돌지 않는다.

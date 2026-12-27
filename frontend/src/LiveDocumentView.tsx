@@ -7,6 +7,7 @@ import { WorkspaceLink } from './WorkspaceLink';
 import type { DetailTab, WorkspaceRoute } from './navigation';
 import { LoadBar, Tabs } from './ui';
 import { StructurePanel } from './StructurePanel';
+import { ContainedFiles, InsideOf, useContained } from './ContainedFiles';
 import { DocumentChunks } from './DocumentChunks';
 import { documentMetrics } from './documentMetrics';
 import { OcrTimingDetails } from './OcrTimingDetails';
@@ -147,6 +148,8 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
     });
     return () => controller.abort();
   }, [doc.id, doc.updated_at, needsRuns, retry]);
+  const [changed, setChanged] = useState(0);
+  const contained = useContained(doc, () => setChanged(n => n + 1));
   const latestTime = runs?.find(run => run.is_latest)?.completed_at;
   return <article className="lw-detail">
     <button className="lw-back" onClick={onBack}><ArrowLeft size={16} />문서함으로</button>
@@ -154,7 +157,7 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
       <FileGlyph format={doc.format} />
       <div className="lw-detail-name"><h1 tabIndex={-1}>{doc.name}</h1><div className="lw-subline"><DocNumber seq={doc.seq} /><StatusBadge status={displayStatus(doc)} />{onNavigate
         ? <WorkspaceLink className="lw-flow-link" to={{page:'parsers',format:doc.format}} onNavigate={onNavigate}><Workflow size={14}/>{doc.format || '확장자 없음'} 파서 플로우</WorkspaceLink>
-        : <span>{doc.format || '확장자 없음'}</span>}<span>{documentMetrics(doc)}</span></div></div>
+        : <span>{doc.format || '확장자 없음'}</span>}<span>{documentMetrics(doc)}</span></div><InsideOf data={contained} onNavigate={onNavigate}/></div>
       <div className="lw-head-actions">
         {hasComparison && <button className="lw-btn is-compare" onClick={onCompare}><GitCompareArrows size={17} />원문과 대조</button>}
         {doc.status === 'unsupported' ? <a className="lw-btn" href="#detail-formats" onClick={() => { const node = document.querySelector<HTMLDetailsElement>('#detail-formats'); if (node) node.open = true; }}>지원 형식 보기</a> : replaceFile && failed ? <button className="lw-btn" onClick={onPickFile}>다른 파일 추가</button> : <button className={`lw-btn ${hasComparison ? '' : 'is-primary'}`} disabled={running || !!submittingId} onClick={() => onProcess()}>
@@ -167,6 +170,7 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
     {failed && <div className="lw-message is-error"><TriangleAlert size={18} /><div><strong>{failureReason(doc)}</strong>
       {doc.error && failureReason(doc) !== doc.error && <details><summary>오류 상세</summary><p>{doc.error}</p></details>}
     </div></div>}
+    <ContainedFiles doc={doc} data={contained} onNavigate={onNavigate}/>
     <div className="lw-sheet">
       <Tabs<DetailTab> items={[...tabs]} value={tab} onChange={onTab} label="문서 상세 보기">
         {view => view === 'history' ? <div className="lw-history">
@@ -192,7 +196,7 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
                 <div className="lw-result">
                   <div className="lw-result-text"><ResultBody markdown={result.markdown} /></div>
                   <aside className="lw-result-side" aria-label="판정과 파싱 조건">
-                    <QcPanel doc={doc} onCompare={onCompare} onProcess={onProcess} busy={running || !!submittingId} />
+                    <QcPanel doc={doc} onCompare={onCompare} onProcess={onProcess} busy={running || !!submittingId} changed={changed} />
                     <OcrTimingDetails timing={result.ocr_timing} total={result.duration_ms} />
                     {result.fidelity && <details className="lw-disclosure"><summary>원문 충실도 · 확인 항목 {result.fidelity.findings?.length ?? 0}개</summary>
                       {result.fidelity.findings?.length ? <ul>{result.fidelity.findings.map((f,i) => <li key={i}>{f.message}</li>)}</ul> : <p>기록된 확인 항목이 없습니다.</p>}</details>}
@@ -202,7 +206,7 @@ export default function LiveDocumentView({ doc, result, resultError, resultLoadi
           </section>}
       </Tabs>
     </div>
-    {doc.status === 'unsupported' && <details id="detail-formats" className="lw-disclosure"><summary>지원 형식</summary><p>TXT·CSV·MD·LOG·SVG 벡터 글자와 EML·MSG 메일(본문·첨부 목록)은 기본 환경에서 읽습니다. PDF·DOCX·DOCM·DOC·RTF·PPTX·PPT·XLSX·XLSM·XLS·HTM·MHT는 Docling을(PDF 모델이 없으면 PDF는 글자 층과 괘선으로, 매크로는 실행하지 않음), PNG·JPEG·TIFF·BMP·GIF·WebP와 스캔 글자는 모델 연결에서 연결한 OCR 모델로 읽습니다.</p></details>}
+    {doc.status === 'unsupported' && <details id="detail-formats" className="lw-disclosure"><summary>지원 형식</summary><p>TXT·CSV·MD·LOG·SVG 벡터 글자와 EML·MSG 메일, ZIP(안에 든 파일마다 별도 문서로, 한 겹만)은 기본 환경에서 읽습니다. PDF·DOCX·DOCM·DOC·RTF·PPTX·PPT·XLSX·XLSM·XLS·HTM·MHT는 Docling을(PDF 모델이 없으면 PDF는 글자 층과 괘선으로, 매크로는 실행하지 않음), PNG·JPEG·TIFF·BMP·GIF·WebP와 스캔 글자는 모델 연결에서 연결한 OCR 모델로 읽습니다.</p></details>}
     <details className="lw-disclosure"><summary>파일 정보</summary><dl className="lw-meta">
       <div><dt>문서 ID</dt><dd>{doc.id}</dd></div><div><dt>저장 시각</dt><dd>{displayDate(doc.created_at)}</dd></div>
       <div><dt>마지막 변경</dt><dd>{displayDate(doc.updated_at)}</dd></div><div><dt>적용 파서</dt><dd>{doc.parser || '미지정'}</dd></div>

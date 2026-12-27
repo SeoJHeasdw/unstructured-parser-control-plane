@@ -29,7 +29,8 @@ export function QcFunnel({ revision, active, selected, onSelect }: Props) {
   const notParsedTotal = notParsed.reduce((sum, [, count]) => sum + count, 0);
   const previousTotal = Object.values(summary.previous_results ?? {}).reduce((sum, count) => sum + count, 0);
   const steps = [
-    { label: '반입 전체', value: summary.documents },
+    { label: '반입 전체', value: summary.documents, note: summary.taken_out ? `첨부·ZIP에서 ${summary.taken_out.toLocaleString('ko-KR')}` : undefined,
+      tip: summary.taken_out ? '메일 첨부와 ZIP 속 파일은 꺼내서 별도 문서로 셉니다.' : undefined },
     { label: '파싱 완료', value: summary.parsed, note: [notParsedTotal ? `못 함 ${notParsedTotal}` : '', previousTotal ? `이전 성공본만 ${previousTotal}` : ''].filter(Boolean).join(' · ') || undefined,
       tip: [notParsed.map(([key, count]) => `${notParsedLabels[key] ?? key} ${count}`).join(' · '),
         previousTotal ? `이전 성공본만 있는 문서 ${previousTotal}개(지금 처리 중·실패)는 이전 판정을 보존하되 현재 수에 넣지 않습니다.` : ''].filter(Boolean).join(' / ') },

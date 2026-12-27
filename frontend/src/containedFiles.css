@@ -1,0 +1,20 @@
+/* 문서 상세: 메일의 첨부와 ZIP 속 파일 */
+.cf-root { margin-bottom: 16px; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--surface); }
+.cf-root > header { display: flex; align-items: center; gap: 8px; padding: 11px var(--panel-padding); border-bottom: 1px solid var(--rule); color: var(--ink-3); }
+.cf-root h2 { margin: 0; color: var(--ink-1); font-size: var(--type-body); font-weight: 600; }
+.cf-root small, .cf-inside { font-size: var(--type-control); color: var(--ink-3); }
+.cf-root > ul { max-height: 340px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.cf-root li + li { border-top: 1px solid var(--rule); }
+.cf-row { display: flex; align-items: center; gap: 12px; padding: 9px var(--panel-padding); color: var(--ink-1); text-decoration: none; }
+.cf-row > svg { flex: none; color: var(--ink-3); }
+.cf-name { flex: 1; min-width: 0; }
+.cf-name strong, .cf-name small { display: block; line-height: 1.5; overflow-wrap: anywhere; }
+.cf-name strong { font-size: var(--type-body); font-weight: 600; }
+.cf-unread { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 9px var(--panel-padding); border-bottom: 1px solid var(--rule); background: var(--warn-soft); color: var(--warn); font-size: var(--type-control); line-height: 1.5; }
+.cf-unread > svg, .cf-inside > svg { flex: none; margin-top: 2px; }
+.cf-inside { display: flex; align-items: flex-start; gap: 7px; margin: 7px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+.cf-inside a { color: var(--accent); font-weight: 600; }
+.cf-inside summary { width: fit-content; cursor: pointer; }
+.cf-inside ul { margin: 2px 0 0; padding-left: 17px; }
+@media (hover: hover) { a.cf-row:hover { background: var(--surface-2); } }
+@media (max-width: 640px) { .cf-root > header { flex-wrap: wrap; } .cf-row { flex-wrap: wrap; } .cf-name { flex-basis: 100%; } }

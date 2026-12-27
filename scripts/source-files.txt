@@ -364,6 +364,7 @@ frontend/src/AgentActivity.tsx
 frontend/src/App.tsx
 frontend/src/ChunkBench.tsx
 frontend/src/ChunkWorkspace.tsx
+frontend/src/ContainedFiles.tsx
 frontend/src/DocumentChunks.tsx
 frontend/src/EdgeCases.tsx
 frontend/src/EmbeddingEval.tsx
@@ -393,6 +394,7 @@ frontend/src/__tests__/chunk-typography.test.ts
 frontend/src/__tests__/chunk-workspace.test.tsx
 frontend/src/__tests__/compare-metrics.test.tsx
 frontend/src/__tests__/compare.test.tsx
+frontend/src/__tests__/contained-files.test.tsx
 frontend/src/__tests__/design-tokens.test.ts
 frontend/src/__tests__/document-chunks.test.tsx
 frontend/src/__tests__/drop-files.test.ts
@@ -478,6 +480,7 @@ frontend/src/compare/sourceBasis.ts
 frontend/src/compare/textSearch.ts
 frontend/src/compare/worksheet.ts
 frontend/src/console-mark.svg
+frontend/src/containedFiles.css
 frontend/src/documentChunks.css
 frontend/src/documentMetrics.ts
 frontend/src/edgeCases.css

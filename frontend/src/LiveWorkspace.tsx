@@ -495,7 +495,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
              e.preventDefault(); selectDocument(doc.id);
            }}>
              <span className="lw-file"><FileGlyph format={doc.format}/><span className="lw-file-copy"><FileName name={doc.name}/>
-               <small className={doc.status === 'completed' ? 'lw-file-metrics' : undefined}><DocNumber seq={doc.seq}/>{statusNote(doc) ?? `${doc.format || '확장자 없음'} · ${documentMetrics(doc)}`}</small>
+               <small className={doc.status === 'completed' ? 'lw-file-metrics' : undefined}><DocNumber seq={doc.seq}/>{statusNote(doc) ?? `${doc.format || '확장자 없음'} · ${documentMetrics(doc)}`}{doc.inside && ` · D${doc.inside.seq} ${doc.inside.format === 'ZIP' ? 'ZIP 속 파일' : '첨부'}${doc.inside.count > 1 ? ` 외 ${doc.inside.count - 1}곳` : ''}`}</small>
              </span></span>
              <span className="lw-status-cell"><StatusBadge status={displayStatus(doc)}/>{doc.qc?.state && <QcStateBadge state={doc.qc.state} unresolved={doc.qc.unresolved} label={doc.qc.label} previous={doc.qc.previous} wrong={doc.qc.wrong} />}
                {doc.chunks?.state === 'failed' && <span className="ui-pill is-bad" data-tip={doc.chunks.error ?? undefined}>청킹 실패</span>}</span>
@@ -506,7 +506,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
          </>}
       </div>
     </div>
-    <details className="lw-disclosure"><summary>지원 형식 안내</summary><p>TXT·CSV·MD·LOG는 기본 환경에서 처리합니다. PDF·DOCX·DOCM·DOC·RTF·PPTX·PPT·XLSX·XLSM·XLS와 HTM·MHT 웹 문서는 Docling이 필요합니다(매크로는 실행하지 않습니다). 설정의 모델 연결에서 OCR 모델을 연결하면 이미지와 스캔 PDF의 글자도 읽습니다. SVG 벡터 글자와 EML·MSG 메일(본문·헤더·첨부 목록, 첨부 본문은 읽지 않음)은 기본 환경에서 읽습니다.</p></details>
+    <details className="lw-disclosure"><summary>지원 형식 안내</summary><p>TXT·CSV·MD·LOG는 기본 환경에서 처리합니다. PDF·DOCX·DOCM·DOC·RTF·PPTX·PPT·XLSX·XLSM·XLS와 HTM·MHT 웹 문서는 Docling이 필요합니다(매크로는 실행하지 않습니다). 설정의 모델 연결에서 OCR 모델을 연결하면 이미지와 스캔 PDF의 글자도 읽습니다. SVG 벡터 글자와 EML·MSG 메일은 기본 환경에서 읽습니다. 메일 첨부와 ZIP 속 파일은 꺼내서 별도 문서로 파싱합니다(ZIP은 한 겹만).</p></details>
   </section>}
   {current && detail?.error && <div className="lw-message is-warning" role="alert">마지막 조회 결과입니다. {detail.error}<button onClick={() => setDetailRevision(n => n + 1)}>다시 시도</button></div>}
   {selectedId && !current && <section className="lw-empty">
