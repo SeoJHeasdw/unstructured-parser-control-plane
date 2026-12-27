@@ -76,6 +76,12 @@ def to_fraction(page, x: float, y: float) -> tuple[float, float]:
     return dx.value / _GRID, dy.value / _GRID
 
 
+def turned_box(turn, box: tuple[float, float, float, float]) -> list[float]:
+    """PDF 좌표의 상자를 글이 놓인 방향의 쪽 좌표(왼쪽, 위, 오른쪽, 아래)로. 의심점의 bbox는 이 좌표다."""
+    xs, ys = zip(turn(box[0], box[1]), turn(box[2], box[3]))
+    return [round(value, 1) for value in (min(xs), min(ys), max(xs), max(ys))]
+
+
 def box_fraction(page, turn, box: tuple[float, float, float, float]) -> list[float]:
     """글이 놓인 방향의 쪽 좌표 상자(왼쪽, 위, 오른쪽, 아래)를 쪽 그림에 대한 비율로."""
     (a, b), (c, d) = turn(1, 0), turn(0, 1)     # 직각으로만 돌리므로 전치가 역변환이다
@@ -163,8 +169,12 @@ class Chars:
                 else:
                     near = glyph
 
-    def drop_twins(self) -> None:
-        """그림을 통째로 두 번 그려 같은 자리에 똑같이 겹친 글자는 화면에 하나로 보인다. 나중 것을 뺀다."""
+    def drop_twins(self, hidden: set[int] = frozenset()) -> None:
+        """그림을 통째로 두 번 그려 같은 자리에 똑같이 겹친 글자는 화면에 하나로 보인다. 나중 것을 빼되, 앞의 것이 가려 보이지 않으면(hidden) 보이는 것을 남긴다."""
+        def place(char, glyph) -> tuple:
+            return char, round(glyph.left, 1), round(glyph.right, 1), round(glyph.base, 1)
+
+        shown = {place(char, glyph) for line in self.lines for index, char, glyph in line if glyph is not None and index not in hidden} if hidden else set()
         seen: set[tuple] = set()
         kept = []
         for line, number in zip(self.lines, self.numbers):
@@ -172,9 +182,10 @@ class Chars:
             for index, char, glyph in line:
                 if glyph is None or char.isspace() or glyph.right - glyph.left <= 0.05 * glyph.size:
                     continue
-                spot = char, round(glyph.left, 1), round(glyph.right, 1), round(glyph.base, 1)
-                if spot in seen:
+                spot = place(char, glyph)
+                if spot in seen or index in hidden and spot in shown:
                     twins.add(index)
+                    continue
                 seen.add(spot)
             if twins:
                 line = [entry for entry in line if entry[0] not in twins]

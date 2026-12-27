@@ -79,7 +79,7 @@ def check_hidden_layer(unit, view, lines: list[int], evidence: dict) -> HiddenLa
             if ocr_text:
                 entry["ocr_text"] = clip(ocr_text, 0, 200)
         entry["source_layer"] = "pdf_hidden_layer"
-        entry["bbox"] = region.get("bbox")
+        entry["bbox"] = region.get("place") or region.get("bbox")
         out.findings.append(entry)
     return out
 

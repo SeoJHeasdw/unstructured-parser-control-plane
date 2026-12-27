@@ -1111,6 +1111,14 @@ def test_a_line_drawn_as_one_long_picture_is_missing_text(tmp_path, words):
     assert any("그림으로 그려진" in warning for warning in parsed(tmp_path, page).warnings) is words
 
 
+def test_a_letter_standing_on_the_picture_of_a_line_does_not_hide_the_picture(tmp_path):
+    """그림으로 바뀐 줄의 괄호 하나만 글자로 남아 그림 끝에 겹친다."""
+    page = Page().text(60, 100, "증빙 자료를 붙인다", 10).text(60, 124, "※", 10)
+    _picture_of_text(page, 82, 124, 246)
+    page.text(318, 124, "( x)", 10).text(60, 160, "기존 사항과 개선 사항", 10)
+    assert any("그림으로 그려진" in warning for warning in parsed(tmp_path, page).warnings)
+
+
 def test_justified_paragraphs_are_not_a_table(tmp_path):
     """양쪽 맞춤으로 낱말 사이가 한 글자만큼 벌어진 영문 문단."""
     page = Page()

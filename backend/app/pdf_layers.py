@@ -29,10 +29,11 @@ class HiddenRegion:
     text: str
     numbers: list[str]
     chars: int
+    place: list[float] | None = None                # bbox를 글이 놓인 방향의 쪽 좌표로 바꾼 것(원본 보기가 칠하는 자리)
     alone: bool = False                             # 그림 위가 아니라, 보이는 글자가 하나도 없는 쪽의 글자
 
     def as_dict(self) -> dict:
-        return {"bbox": [round(v, 1) for v in self.bbox], "text": self.text[:400], "numbers": self.numbers[:40], "chars": self.chars, **({"alone": True} if self.alone else {})}
+        return {"bbox": [round(v, 1) for v in self.bbox], "text": self.text[:400], "numbers": self.numbers[:40], "chars": self.chars, **({"place": self.place} if self.place else {}), **({"alone": True} if self.alone else {})}
 
 
 @dataclass
@@ -47,6 +48,7 @@ class PageLayers:
     covered: list[tuple[float, float, float, float]] = field(default_factory=list)  # 뒤에 그린 불투명 도형·그림이 덮은 글자 상자
     covered_text: list[str] = field(default_factory=list)  # 그 글자 객체의 글(covered와 같은 순서)
     covered_objects: set[int] = field(default_factory=set)  # 그 글자 객체(pdfium 핸들 주소)
+    covered_chars: set[int] = field(default_factory=set)    # 한 객체 가운데 일부 낱말만 가린 글자 번호
     unseen: list[tuple[float, float, float, float]] = field(default_factory=list)  # 투명하거나 바탕과 같은 색이라 그려도 보이지 않는 글자 상자
     unseen_text: list[str] = field(default_factory=list)  # 그 글자 객체의 글(unseen과 같은 순서)
     unseen_objects: set[int] = field(default_factory=set)
@@ -71,6 +73,17 @@ class PageLayers:
 
 def _area(box) -> float:
     return max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
+
+
+def _bounds(obj) -> tuple[float, float, float, float]:
+    """객체의 상자(쪽 좌표). pdfium은 양식 개체(Form XObject) 안의 객체를 그 개체의 안쪽 좌표로 알려 준다."""
+    box = obj.get_bounds()
+    if obj.container is None:
+        return tuple(box)
+    from app.pdf_rulings import _chain
+    place = _chain(obj.container)
+    xs, ys = zip(*(place(x, y) for x in (box[0], box[2]) for y in (box[1], box[3])))
+    return min(xs), min(ys), max(xs), max(ys)
 
 
 def _overlap(a, b) -> float:
@@ -114,7 +127,7 @@ def _joined(boxes: list[tuple], across: int) -> list[tuple]:
 def picture_boxes(page) -> list[tuple[float, float, float, float]]:
     """쪽에 놓인 그림의 상자(PDF 좌표). 띠나 타일로 나눠 저장한 한 그림은 한 상자다. 넓이가 없는 것은 뺀다."""
     import pypdfium2.raw as raw
-    boxes = [tuple(obj.get_bounds()) for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)]
+    boxes = [_bounds(obj) for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)]
     boxes = [box for box in boxes if _area(box) > 0]
     while len(boxes) > 1:
         merged = _joined(_joined(boxes, 0), 1)
@@ -164,7 +177,7 @@ def observe(page, textpage) -> PageLayers:
             layers.chars += count
             if raw.FPDFTextObj_GetTextRenderMode(obj.raw) != raw.FPDF_TEXTRENDERMODE_INVISIBLE:
                 continue
-            box = tuple(obj.get_bounds())
+            box = _bounds(obj)
             best, share = None, 0.0
             for index, image in enumerate(images):
                 covered = _overlap(box, image) / max(_area(box), 1e-6)
@@ -180,6 +193,11 @@ def observe(page, textpage) -> PageLayers:
             joined = " ".join(" ".join(texts).split())
             layers.regions.append(HiddenRegion(bbox=images[index], text=joined, numbers=_NUMBER.findall(joined),
                                                chars=sum(1 for ch in joined if not ch.isspace())))
+        if layers.regions:
+            from app.pdf_glyphs import Chars, turned_box
+            turn = Chars(textpage).turn
+            for region in layers.regions:
+                region.place = turned_box(turn, region.bbox)
     except Exception:
         layers.measured = False
     return layers
@@ -188,9 +206,9 @@ def observe(page, textpage) -> PageLayers:
 def _drawn_words(page, textpage) -> int:
     """글줄 사이에 글자 높이로 그려 넣은 그림·도형의 수. 줄머리 기호나 아이콘으로 볼 수 있으면 0."""
     import pypdfium2.raw as raw
-    images = [(obj, obj.get_bounds()) for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)]
+    images = [(obj, _bounds(obj)) for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=4)]
     pictures = [box for _, box in images]
-    shapes = [obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_PATH], max_depth=4) if raw.FPDFPath_CountSegments(obj.raw) >= 8]
+    shapes = [_bounds(obj) for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_PATH], max_depth=4) if raw.FPDFPath_CountSegments(obj.raw) >= 8]
     if not pictures and len(shapes) < 3:
         return 0
     letters = [textpage.get_charbox(at, loose=True) for at in range(textpage.count_chars()) if raw.FPDFText_GetUnicode(textpage.raw, at) > 32]
@@ -211,7 +229,7 @@ def _drawn_words(page, textpage) -> int:
         return [box for box in boxes if any(box[1] < (bottom + top) / 2 < box[3] and -0.6 * size <= box[0] - right <= 1.2 * size for _, bottom, right, top in letters)]
 
     lines = [(obj, box) for obj, box in images if box[2] - box[0] > 5 * size and 0.6 * size <= box[3] - box[1] <= 2.2 * size
-             and not any(box[0] < (left + right) / 2 < box[2] and box[1] < (bottom + top) / 2 < box[3] for left, bottom, right, top in letters)
+             and sum(right - left for left, bottom, right, top in letters if box[0] < (left + right) / 2 < box[2] and box[1] < (bottom + top) / 2 < box[3]) < 0.1 * (box[2] - box[0])
              and any(box[1] < (bottom + top) / 2 < box[3] and (-0.6 * size <= box[0] - right <= 1.5 * size or -0.6 * size <= left - box[2] <= 1.5 * size) for left, bottom, right, top in letters)]
     if (count := len({tuple(map(round, box)) for obj, box in lines if _reads_like_text(page, box) and ((mask := _mask(obj)) is None or mask.getextrema()[1] >= 200)})):
         return max(count, len(marks(pictures)))
@@ -271,23 +289,23 @@ def _mask(image):
         return None
 
 
-def _solid(image, box, cover, masks: dict[int, object]) -> bool:
-    """글자 상자를 덮은 그림이 그 자리에서 불투명한지. 워터마크·로고는 그림의 투명도(SMask)로 비친다. masks: 그림마다 한 번 푼 투명도."""
+def _solid(image, box, cover, masks: dict[int, object]) -> float:
+    """글자 상자를 덮은 그림이 그 자리에서 불투명한 비율. 워터마크·로고는 그림의 투명도(SMask)로 비친다. masks: 그림마다 한 번 푼 투명도."""
     key = _handle(image.raw)
     if key not in masks:
         masks[key] = _mask(image)
     mask = masks[key]
     if mask is None or _area(cover) <= 0:
-        return True
+        return 1.0
     across, up = mask.width / (cover[2] - cover[0]), mask.height / (cover[3] - cover[1])
     left, right = (max(0, min(mask.width - 1, int((x - cover[0]) * across))) for x in (box[0], box[2]))
     top, bottom = (max(0, min(mask.height - 1, int((cover[3] - y) * up))) for y in (box[3], box[1]))
     histogram = mask.crop((left, top, right + 1, bottom + 1)).histogram()
-    return sum(histogram[230:]) >= COVERED * sum(histogram)
+    return sum(histogram[230:]) / max(1, sum(histogram))
 
 
-def _painted(shape, order: int, box, shapes: dict[int, tuple]) -> bool:
-    """도형이 글자 상자 자리를 실제로 칠하는지. 표의 테두리를 모두 한 경로로 칠한 도형은 상자만 크고 안은 비어 있다. shapes: 그리는 순서 → 한 번 편 경로."""
+def _painted(shape, order: int, box, shapes: dict[int, tuple]) -> float:
+    """도형이 글자 상자 자리를 실제로 칠하는 비율. 표의 테두리를 모두 한 경로로 칠한 도형은 상자만 크고 안은 비어 있다. shapes: 그리는 순서 → 한 번 편 경로."""
     if order not in shapes:
         import ctypes
         import pypdfium2.raw as raw
@@ -295,10 +313,15 @@ def _painted(shape, order: int, box, shapes: dict[int, tuple]) -> bool:
         mode, stroke = ctypes.c_int(0), ctypes.c_int(0)
         raw.FPDFPath_GetDrawMode(shape.raw, mode, stroke)
         straight, curves = _subpaths(shape, _chain(shape))
-        shapes[order] = mode.value == raw.FPDF_FILLMODE_WINDING, [points if points[0] == points[-1] else [*points, points[0]] for points in straight + curves]
+        closed = [points if points[0] == points[-1] else [*points, points[0]] for points in straight + curves]
+        shapes[order] = mode.value == raw.FPDF_FILLMODE_WINDING, [(points, (min(p[0] for p in points), min(p[1] for p in points), max(p[0] for p in points), max(p[1] for p in points)))
+                                                                 for points in closed]
     winding, parts = shapes[order]
-    if len(parts) == 1 and len(parts[0]) <= 5:
-        return True
+    if len(parts) == 1 and len(parts[0][0]) <= 5:
+        return 1.0
+    parts = [points for points, (left, bottom, right, top) in parts if left < box[2] and right > box[0] and bottom < box[3] and top > box[1]]
+    if not parts:
+        return 0.0
     hit = total = 0
     for row in (0.25, 0.5, 0.75):
         y = box[1] + row * (box[3] - box[1])
@@ -310,7 +333,7 @@ def _painted(shape, order: int, box, shapes: dict[int, tuple]) -> bool:
                         turns, crossed = turns + (1 if by > ay else -1), crossed + 1
             hit += bool(turns if winding else crossed % 2)
             total += 1
-    return hit >= COVERED * total
+    return hit / total
 
 
 def _handle(pointer) -> int | None:
@@ -322,14 +345,16 @@ def _drawn_box(obj) -> tuple[float, float, float, float]:
     """객체 상자에서 클립 영역 안에 든 부분. 그라데이션 띠는 쪽보다 큰 도형을 띠 모양 클립으로 잘라 칠한다."""
     import ctypes
     import pypdfium2.raw as raw
-    box = tuple(obj.get_bounds())
+    from app.pdf_rulings import _chain
+    box = _bounds(obj)
+    place = _chain(obj.container)
     clip = raw.FPDFPageObj_GetClipPath(obj.raw)
     x, y = ctypes.c_float(), ctypes.c_float()
     for path in range(max(0, raw.FPDFClipPath_CountPaths(clip)) if clip else 0):
         points = []
         for index in range(max(0, raw.FPDFClipPath_CountPathSegments(clip, path))):
             if raw.FPDFPathSegment_GetPoint(raw.FPDFClipPath_GetPathSegment(clip, path, index), ctypes.byref(x), ctypes.byref(y)):
-                points.append((x.value, y.value))
+                points.append(place(x.value, y.value))
         if points:
             xs, ys = zip(*points)
             box = max(box[0], min(xs)), max(box[1], min(ys)), min(box[2], max(xs)), min(box[3], max(ys))
@@ -345,42 +370,91 @@ def _find_covered(page, textpage, layers: PageLayers) -> None:
         if kind == raw.FPDF_PAGEOBJ_TEXT:
             if raw.FPDFTextObj_GetTextRenderMode(obj.raw) == raw.FPDF_TEXTRENDERMODE_INVISIBLE:
                 continue
-            texts.append((order, tuple(obj.get_bounds()), obj))
+            texts.append((order, _bounds(obj), obj))
         elif (kind == raw.FPDF_PAGEOBJ_IMAGE or kind == raw.FPDF_PAGEOBJ_PATH and _opaque_fill(obj)) and not raw.FPDFPageObj_HasTransparency(obj.raw):
             covers.append((order, _drawn_box(obj), obj))
     if not covers:
         return
     masks: dict[int, object] = {}
     shapes: dict[int, tuple] = {}
+
+    def share(box, after, cover, thing) -> float:
+        over = _overlap(box, cover) / max(_area(box), 1e-6)
+        if over <= 0.01:
+            return 0.0
+        return min(over, _solid(thing, box, cover, masks) if thing.type == raw.FPDF_PAGEOBJ_IMAGE else _painted(thing, after, box, shapes))
+
+    def redrawn(order, box) -> bool:
+        """덮은 뒤 같은 자리에 같은 글을 다시 그렸는지. PDFium은 나중 것을 글자 층에 넣지 않아 그 글이 비어 있다."""
+        return any(later > order and all(abs(a - b) < 0.5 for a, b in zip(box, place)) and not other.extract().strip()
+                   and not any(cover[0] > later and share(place, *cover) >= COVERED for cover in covers) for later, place, other in texts)
+
+    partly: dict[int, list[tuple]] = {}
     for order, box, obj in texts:
-        if any(after > order and _overlap(box, cover) >= COVERED * max(_area(box), 1e-6)
-               and (_solid(thing, box, cover, masks) if thing.type == raw.FPDF_PAGEOBJ_IMAGE else _painted(thing, after, box, shapes)) for after, cover, thing in covers):
+        found = [(share(box, *cover), cover) for cover in covers if cover[0] > order]
+        most = max((value for value, _ in found), default=0.0)
+        if most > 0 and redrawn(order, box):
+            continue
+        if 0 < most < COVERED:
+            partly[_handle(obj.raw)] = [cover for value, cover in found if value > 0]
+        if most >= COVERED:
             layers.covered.append(box)
             layers.covered_objects.add(_handle(obj.raw))
             try:
                 layers.covered_text.append(" ".join(obj.extract().split()))
             except Exception:  # noqa: BLE001 — 글을 못 읽어도 위치로 뺀다
                 layers.covered_text.append("")
+    if partly:
+        _find_covered_words(textpage, layers, partly, share)
+
+
+def _find_covered_words(textpage, layers: PageLayers, partly: dict[int, list[tuple]], share) -> None:
+    """한 글자 객체 가운데 일부만 덮은 자리를 낱말마다 본다. 다 가렸거나 숫자의 일부를 가린 낱말은 통째로 뺀다: 남은 자리를 이어 쓰면 다른 수가 된다."""
+    import pypdfium2.raw as raw
+    words: list[list[tuple[int, str, tuple]]] = []
+    holder = None
+    for index in range(textpage.count_chars()):
+        key, code = _handle(raw.FPDFText_GetTextObject(textpage.raw, index)), raw.FPDFText_GetUnicode(textpage.raw, index)
+        if key not in partly or code <= 32 or code == 0xA0:
+            holder = None
+            continue
+        if key != holder:
+            words.append([])
+            holder = key
+        words[-1].append((index, chr(code), (key, textpage.get_charbox(index))))
+    for word in words:
+        hidden = [any(share(box, *cover) >= COVERED for cover in partly[key]) for _, _, (key, box) in word]
+        if not any(hidden):
+            continue
+        text = "".join(char for _, char, _ in word)
+        lefts, bottoms, rights, tops = zip(*(box for _, _, (_, box) in word))
+        place = min(lefts), min(bottoms), max(rights), max(tops)
+        if all(hidden) or any(char.isdigit() for char in text) or sum(hidden) >= 0.5 * len(hidden):
+            layers.covered.append(place)
+            layers.covered_text.append(text)
+            layers.covered_chars.update(index for index, _, _ in word)
 
 
 def _find_unseen(page, textpage, layers: PageLayers, images: list[tuple]) -> None:
     """투명한 글자와 바탕과 같은 색의 글자. 색으로 후보를 고르고, 쪽을 그린 그림의 그 자리에 아무 자국도 없을 때만 보이지 않는 것으로 본다.
-    그림 위의 투명한 글자는 스캔의 글자 층이라 남기고, 풀지 못해 하얗게 나온 그림 위의 흰 글자도 남긴다."""
+    보이는 글자와 같은 자리에 겹친 투명한 글자도 보이지 않는다(그 자국은 보이는 글자의 것이다). 그림 위의 투명한 글자는 스캔의 글자 층이라 남기고, 풀지 못해 하얗게 나온 그림 위의 흰 글자도 남긴다."""
     import pypdfium2.raw as raw
-    clear, faint, fills = set(), set(), []
+    clear, faint, fills, seen = set(), set(), [], []
     for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT, raw.FPDF_PAGEOBJ_PATH], max_depth=4, textpage=textpage):
         if obj.type == raw.FPDF_PAGEOBJ_PATH:
             if _opaque_fill(obj):
-                fills.append((_fill_color(obj)[:3], tuple(obj.get_bounds())))
+                fills.append((_fill_color(obj)[:3], _bounds(obj)))
             continue
         mode = raw.FPDFTextObj_GetTextRenderMode(obj.raw)
         if mode in (raw.FPDF_TEXTRENDERMODE_INVISIBLE, raw.FPDF_TEXTRENDERMODE_CLIP):
             clear.add(_handle(obj.raw))
-        elif mode == raw.FPDF_TEXTRENDERMODE_FILL and (color := _fill_color(obj)):
+            continue
+        seen.append(obj)
+        if mode == raw.FPDF_TEXTRENDERMODE_FILL and (color := _fill_color(obj)):
             if color[3] <= FAINT or min(color[:3]) >= 230:
                 faint.add(_handle(obj.raw))
             elif fills:
-                box = tuple(obj.get_bounds())
+                box = _bounds(obj)
                 if any(max(abs(a - b) for a, b in zip(color, fill)) <= FAINT and _overlap(box, shape) >= COVERED * max(_area(box), 1e-6) for fill, shape in fills):
                     faint.add(_handle(obj.raw))
     if not clear and not faint:
@@ -407,12 +481,26 @@ def _find_unseen(page, textpage, layers: PageLayers, images: list[tuple]) -> Non
         bitmap.close()
     lost = _undecoded(page) if images else []
     blank = {key for key, box in boxes.items() if not _marked(page, shown, box, sum(map(str.isalnum, "".join(texts[key]))) < 3) and all(_overlap(box, image) < OVER_IMAGE * _area(box) for image in (images if key in clear else lost))}
-    if any(key in clear and key not in blank for key in boxes):       # 투명한 글자 아래에 무엇이 그려져 있으면 그림이 아닌 방법으로 그린 스캔의 글자 층이다
+    printed = [_bounds(obj) for obj in seen if _handle(obj.raw) not in blank and _readable(obj)] if clear else []
+    doubled = {key for key, box in boxes.items() if key in clear and key not in blank
+               and all(_overlap(box, image) < OVER_IMAGE * _area(box) for image in images)
+               and sum(_overlap(box, other) for other in printed) >= OVER_IMAGE * _area(box)}
+    if any(key in clear and key not in blank and key not in doubled for key in boxes):   # 투명한 글자 아래에 무엇이 그려져 있으면 그림이 아닌 방법으로 그린 스캔의 글자 층이다
         blank -= clear
+    blank |= doubled
     for key in blank:
         layers.unseen.append(tuple(boxes[key]))
         layers.unseen_text.append(" ".join("".join(texts[key]).split()))
         layers.unseen_objects.add(key)
+
+
+def _readable(obj) -> bool:
+    """글꼴의 유니코드 대응이 있어 글로 읽히는 글자 객체인지. 대응이 없는 글자를 그리고 그 위에 투명한 글을 얹는 PDF에서는 투명한 쪽만 읽을 수 있다."""
+    try:
+        text = "".join(obj.extract().split())
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(text) and sum(ch == "\ufffd" or "\ue000" <= ch <= "\uf8ff" or ord(ch) < 32 for ch in text) < 0.5 * len(text)
 
 
 def _undecoded(page) -> list[tuple]:
@@ -423,7 +511,7 @@ def _undecoded(page) -> list[tuple]:
         try:
             obj.get_bitmap(render=False)
         except Exception:  # noqa: BLE001 — 지원하지 않는 압축·손상
-            boxes.append(tuple(obj.get_bounds()))
+            boxes.append(_bounds(obj))
     return boxes
 
 
@@ -486,7 +574,8 @@ def hidden_chars(page, textpage, layers: PageLayers | None, *, keep_covered: boo
     cropped = not keep_outside and any(abs(a - b) > _CROP_SLACK for a, b in zip(crop, media))
     covered = set(layers.covered_objects) if layers and layers.measured and not keep_covered else set()
     unseen = set(layers.unseen_objects) if layers and layers.measured and not keep_unseen else set()
-    if not cropped and not covered and not unseen:
+    words = layers.covered_chars if layers and layers.measured and not keep_covered else set()
+    if not cropped and not covered and not unseen and not words:
         return None
     cut: dict[str, list[int]] = {"outside": [], "covered": [], "unseen": []}
     for index in range(textpage.count_chars()):
@@ -496,6 +585,8 @@ def hidden_chars(page, textpage, layers: PageLayers | None, *, keep_covered: boo
         x, y = (left + right) / 2, (bottom + top) / 2
         if cropped and not (crop[0] <= x <= crop[2] and crop[1] <= y <= crop[3]):
             cut["outside"].append(index)
+        elif index in words:
+            cut["covered"].append(index)
         elif covered or unseen:
             key = _handle(raw.FPDFText_GetTextObject(textpage.raw, index))
             if key in covered:

@@ -22,6 +22,7 @@ _DEFAULT_INDEXED = (
     "99CCFF", "FF99CC", "CC99FF", "FFCC99", "3366FF", "33CCCC", "99CC00", "FFCC00", "FF9900", "FF6600", "666699", "969696",
     "003366", "339966", "003300", "333300", "993300", "993366", "333399", "333333")
 _GENERAL = {"general", "@general"}
+BRACKET_COLOR = re.compile(r"\[\s*(?:black|blue|cyan|green|magenta|red|white|yellow|color\s*\d+)\s*\]", re.I)
 _COND = re.compile(r"^(<=|>=|<>|<|>|=)\s*(-?[0-9.]+(?:[eE][+-]?\d+)?)$")
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 _DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")

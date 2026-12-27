@@ -202,19 +202,37 @@ def _workbook(archive: zipfile.ZipFile, found: list[dict]) -> dict[str, bytes]:
 
     inks = [palette.attrs(font.find(q("x", "color"))) for font in part("fonts")]
     grounds = [ground(fill) for fill in part("fills")]
+    from app.xlsx_numfmt import BRACKET_COLOR, render
+    from openpyxl.styles.numbers import BUILTIN_FORMATS
+    codes = BUILTIN_FORMATS | {int(node.get("numFmtId", "0") or 0): node.get("formatCode") or "" for node in part("numFmts")}
     back, blank = {}, set()     # 칸 서식 번호 → 바탕색, 글자가 보이지 않는 칸 서식
+    tinted: dict[int, str] = {}  # 칸 서식 번호 → 글자색을 정하는 표시 형식([Red]0). 글꼴 색보다 이 색이 앞선다
     for number, form in enumerate(part("cellXfs")):
         font, fill = int(form.get("fontId", "0") or 0), int(form.get("fillId", "0") or 0)
         back[number] = grounds[fill] if fill < len(grounds) else "?"
         if font < len(inks) and _same(inks[font], back[number]):
             blank.add(number)
+        if BRACKET_COLOR.search(code := codes.get(int(form.get("numFmtId", "0") or 0), "")):
+            tinted[number] = code
+    indexed = [node.get("rgb", "") for node in root.iterfind(f".//{q('x', 'indexedColors')}/{q('x', 'rgbColor')}")] or None
+
+    def unseen(style: int, kind: str | None, value: str) -> bool:
+        """이 칸의 값이 바탕과 같은 색으로 그려지는지. 표시 형식이 값에 따라 색을 정하면 그 색으로 본다."""
+        code = tinted.get(style)
+        if code is None or kind in ("b", "e"):
+            return style in blank
+        try:
+            shown = render(value if kind in ("s", "str", "inlineStr") else float(value), code, indexed=indexed)
+        except ValueError:
+            return False
+        return _same(shown.color, back.get(style)) if shown and shown.color else style in blank
     strings, texts = _shared(archive, palette)
     changed = {}
     for title, name in sheet_parts(archive):
         if name not in archive.namelist():
             continue
         data = transitional(archive.read(name))
-        if not blank and not strings and b"<is><r>" not in data or re.search(rb"<(?:\w+:)?picture\b", data):        # 바꿀 칸이 없거나 시트 배경에 그림이 있다
+        if not blank and not tinted and not strings and b"<is><r>" not in data or re.search(rb"<(?:\w+:)?picture\b", data):        # 바꿀 칸이 없거나 시트 배경에 그림이 있다
             continue
         boxes = _repainted(archive, name, data)
 
@@ -224,15 +242,16 @@ def _workbook(archive: zipfile.ZipFile, found: list[dict]) -> dict[str, bytes]:
             value = re.search(rb"<(?:\w+:)?v\b[^>]*>(.*?)</(?:\w+:)?v>", match[3], re.S)
             shared = int(value[1]) if attrs.get("t") == "s" and value and value[1].strip().isdigit() else None
             pieces = strings.get(shared) if shared is not None else _runs(match[3], palette) if attrs.get("t") == "inlineStr" and not match[1] else None
-            if place is None or style not in blank and pieces is None or any(top <= place[0] <= bottom and left <= place[1] <= right for left, top, right, bottom in boxes):
+            raw = texts.get(shared, "") if shared is not None else html.unescape(re.sub(r"<[^>]+>", "", (value[1] if value else match[3]).decode("utf-8", "replace")))
+            lost = unseen(style, attrs.get("t"), raw) if raw.strip() else style in blank
+            if place is None or not lost and pieces is None or any(top <= place[0] <= bottom and left <= place[1] <= right for left, top, right, bottom in boxes):
                 return match[0]
             ground = back.get(style, "?")
             if pieces:
-                kept = [text for text, ink in pieces if not (_same(ink, ground) if ink else style in blank)]
-                gone = [text for text, ink in pieces if (_same(ink, ground) if ink else style in blank) and text.strip()]
-            elif style in blank:
+                kept = [text for text, ink in pieces if not (_same(ink, ground) if ink else lost)]
+                gone = [text for text, ink in pieces if (_same(ink, ground) if ink else lost) and text.strip()]
+            elif lost:
                 kept = []
-                raw = texts.get(shared, "") if shared is not None else html.unescape(re.sub(r"<[^>]+>", "", (value[1] if value else match[3]).decode("utf-8", "replace")))
                 gone = [raw] if raw.strip() else []
             else:
                 return match[0]

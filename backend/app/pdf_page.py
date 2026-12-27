@@ -20,6 +20,7 @@ from app.pdf_rulings import THIN, TOUCH, Box, Grid, Region, Rulings, bands, coll
 
 _CLOSING = ".,)」』]·:;"
 READING = 2               # 결과에 적는 글이 달라지는 변경마다 올린다
+ENOUGH_CELLS = 12            # 글이 든 칸이 이만큼이면 상자 몇 개를 이은 그림이 아니다
 PAGE_FRAME = 0.35         # 쪽 높이의 이 비율을 넘는 전체 너비 칸은 표의 칸이 아니라 쪽 테두리 안 본문
 
 
@@ -448,7 +449,7 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
     dropped = {index for indexes in cut.values() for index in indexes} if cut else set()
     rulings = collect(page, chars.turn) if tables else None
     if rulings is not None and reading > 1:
-        chars.drop_twins()
+        chars.drop_twins(dropped)
         chars.part_words()
         chars.put_dots(rulings.dots)
     symbols = symbol_chars(page, textpage)
@@ -474,6 +475,7 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
         doubts += [Doubt("formula", box, text) for box, text in formulas]
         drawn = rulings, [[(index, plain.get(index, char), glyph) for index, char, glyph in line if index not in dropped] for line in chars.lines]
     owner = {index: number for number, (_, used) in enumerate(found) for index in used}
+    beside = _in_label_order([table for table, _ in found])
     blocks: list[str | Table] = []
     lines: list[Line] = []
     placed: set[int] = set()
@@ -499,6 +501,7 @@ def read_page(page, textpage, layers: PageLayers | None, *, keep_covered: bool =
         for index, _, _ in line:
             number = owner.get(index)
             if number is not None and number not in placed:
+                number = next((other for other in beside.get(number, ()) if other not in placed), number)
                 placed.add(number)
                 flush()
                 if found[number][0].label:
@@ -576,6 +579,16 @@ def _set_apart(drafts: list, writer: Writer) -> dict[int, str]:
     return names
 
 
+def _in_label_order(tables: list[Table]) -> dict[int, list[int]]:
+    """이름을 붙인 안쪽 표 → 같은 바깥 표에 든 안쪽 표들(이름 차례). 저장 순서가 뒤섞여도 화면에 놓인 차례로 적는다."""
+    groups: dict[int | None, list[int]] = {}
+    for at, table in enumerate(tables):
+        if table.label:
+            holders = [k for k, other in enumerate(tables) if k != at and not other.label and _inside(table.box, other.box)]
+            groups.setdefault(min(holders, default=None), []).append(at)
+    return {at: sorted(group, key=lambda k: int(re.sub(r"\D", "", tables[k].label))) for group in groups.values() for at in group}
+
+
 _PAGE_NUMBER = re.compile(r"[-–—]?(\d{1,4})[-–—]?")
 
 
@@ -602,6 +615,17 @@ def _sides(glyphs: list[Glyph]) -> list[list[Glyph]]:
     return [[glyph for glyph in glyphs if glyph.right <= cut], [glyph for glyph in glyphs if glyph.right > cut]]
 
 
+def _closed(grid: Grid, cells: dict[int, list[Glyph]]) -> bool:
+    """테두리가 뚫린 칸에 글이 있는 격자는 상자·화살표 그림이라 표가 아니다. 칸이 많은 표의 가장자리에 한 칸만 뚫렸으면 표 옆에 적은 글이라, 그 글만 표에서 뺀다."""
+    open_ = [number for number in grid.leaking if any(not glyph.text.isspace() for glyph in cells.get(number, ()))]
+    if not open_:
+        return not any(number in cells for number in grid.leaking)
+    if len(open_) > 1 or len(cells) < ENOUGH_CELLS or grid.regions[open_[0]].rows > 1:
+        return False
+    del cells[open_[0]]
+    return True
+
+
 def _tables(rulings: Rulings, glyphs: list[Glyph], writer: Writer, height: float, aligned: bool, given: list[Grid], nested: bool = False) -> tuple[list[tuple[Table, set[int]]], list[Doubt]]:
     every = grids(rulings)
     known = {tuple(round(value / 4) for value in box) for box, _ in rulings.outlines}
@@ -611,8 +635,7 @@ def _tables(rulings: Rulings, glyphs: list[Glyph], writer: Writer, height: float
     every = [grid for grid in every if not drawing(grid, [box for box in rulings.boxes if not any(other is not grid and _inside(other.box, grid.box) and _inside(box, other.box) for other in every)], shaded)]
     laid = [_laid_over(grid, glyphs, [box for box, _ in rulings.outlines]) for grid in every]
     drafts = [draft for draft in ((grid, *_grid_cells(grid, [other for other in every if other is not grid], [glyph for glyph in glyphs if glyph.index not in over] if over else glyphs, height))
-                                  for grid, over in zip(every, laid))
-              if not any(number in draft[2] for number in draft[0].leaking)]  # 테두리가 뚫린 칸에 글이 있으면 상자·화살표 그림이다
+                                  for grid, over in zip(every, laid)) if _closed(draft[0], draft[2])]
     for grid, _, cells in drafts:
         _open_columns(grid, cells)
     tinted = [doubt for grid, _, cells in drafts if nested and (doubt := _tinted(grid, cells, rulings.fills)) is not None]

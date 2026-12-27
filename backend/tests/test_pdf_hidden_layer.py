@@ -187,3 +187,11 @@ def test_two_pictures_on_one_page_pair_by_box_not_by_order():
     unknown = verify(source, markdown, locations, "pdf-text", "PDF", {"kind": "pdf"})   # 그림 상자 근거 없음 + 그림 둘: 짝을 정하지 않는다
     spots = [s for s in unknown["spots"] if s["kind"].startswith("hidden")]
     assert [s["kind"] for s in spots] == ["hidden_layer", "hidden_layer"] and all("어느 그림 OCR과 짝인지" in s["message"] for s in spots)
+
+
+@pytest.mark.parametrize("rotate", [0, 90])
+def test_the_hidden_layer_spot_covers_its_picture_on_the_original_page(tmp_path, rotate):
+    from app.original_view import locate
+    _, _, result = _check(tmp_path, raster_pdf(hidden="PRESSURE 71 bar", rotate=rotate))
+    box = tuple(result["spots"][0]["bbox"])
+    assert locate(tmp_path / "p.pdf", 1, "", [], 0, box)["hits"] == [[[0.0, 0.0, 1.0, 1.0]]]
