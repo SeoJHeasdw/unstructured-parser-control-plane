@@ -132,7 +132,8 @@ function ScanResult({ source, scan, job, onNavigate, onStarted, onChanged }: {
   const running = job?.scan_id === scan.id;
   const appliedSkips = scan.state === 'applied' ? scan.outcome?.left_out ?? 0 : 0;
   const showSkipped = appliedSkips > 0 && need === 'left_out';
-  const stale = scan.state === 'ready' && scan.base_scan_id !== source.last_scan_id;
+  const moved = scan.root !== source.root || scan.folder !== source.folder;
+  const stale = scan.state === 'ready' && (moved || scan.base_scan_id !== source.last_scan_id);
   const verdictCount = (id: Verdict | 'duplicates') => id === 'duplicates' ? counts?.duplicates ?? 0 : counts?.[id] ?? 0;
   const candidates = counts ? counts.parse_candidates ?? counts.needs.new_contents + counts.needs.unparsed : 0;
   const willDelete = recordMissing ? counts?.missing ?? 0 : 0;
@@ -170,7 +171,7 @@ function ScanResult({ source, scan, job, onNavigate, onStarted, onChanged }: {
     {scan.state === 'failed' && <p className="sl-alert is-error" role="alert"><CircleAlert size={16}/>{scan.error ?? '비교를 끝내지 못했습니다.'}</p>}
     {error && <p className="sl-alert is-error" role="alert"><CircleAlert size={16}/>{error}</p>}
     {counts && <>
-      {stale && <p className="sl-alert is-warn" role="status"><TriangleAlert size={16}/>이 비교를 시작한 뒤 다른 비교를 장부에 반영했습니다. 다시 비교한 뒤 반영하세요.</p>}
+      {stale && <p className="sl-alert is-warn" role="status"><TriangleAlert size={16}/>{moved ? '원천 폴더가 바뀌었습니다.' : '이 비교를 시작한 뒤 다른 비교를 장부에 반영했습니다.'} 다시 비교한 뒤 반영하세요.</p>}
       {scan.state === 'ready' && scan.error && !stale && <p className="sl-alert is-warn" role="status"><TriangleAlert size={16}/>{scan.error}</p>}
       {counts.missing_alert && scan.state === 'ready' && <p className="sl-alert is-warn" role="status"><TriangleAlert size={16}/>
         지난 장부 {n(scan.previous_present)}건 중 {n(counts.missing)}건({Math.round(counts.missing / Math.max(1, scan.previous_present ?? 1) * 100)}%)이 이번 폴더에 없습니다. 덤프를 덜 받았는지 확인하세요. 삭제 기록은 기본으로 꺼 두었습니다.</p>}

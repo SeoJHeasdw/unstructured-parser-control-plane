@@ -125,7 +125,7 @@ def test_a_moved_file_keeps_its_id_links_and_pinned_evidence_and_a_deleted_one_l
     assert client.post(url, json={"domain": "../밖", "folder": ""}).status_code == 422
     assert client.post(f"{ROOT}/9999/move", json={"domain": "기타", "folder": ""}).status_code == 404
 
-    assert client.delete(f"{ROOT}/{note}").json() == {"removed": 1}
+    assert client.delete(f"{ROOT}/{note}", params={"digest": listed[note]["digest"]}).json() == {"removed": 1}
     assert note not in {s["id"] for s in client.get(ROOT).json()["sources"]}
     assert not (LIBRARY(tmp_path) / "설비관리" / "인터뷰" / "5_업무메모.txt").exists()
     assert client.get(f"{ROOT}/{sheet}/links").status_code == 200

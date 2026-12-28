@@ -5,7 +5,7 @@ import re
 
 from fastapi import HTTPException
 
-from app.standards import assist, designs, register, recommendation_jobs as jobs, recommendations as drafts
+from app.standards import assist, designs, naming, register, recommendation_jobs as jobs, recommendations as drafts
 from app.standards import registration_metrics as metrics, registration_prompts as prompts
 from app.standards.dictionary import TERM_ABBR, name_key, short_path, source_path
 from app.standards.workflow import encode, now
@@ -173,6 +173,14 @@ def remember(db, job, body, signature, response):
     return response
 
 
+def blocked(row, lexicon):
+    if naming.nonstandard(row["name"], lexicon) and name_key(row["name"]) not in lexicon.term_groups:
+        return "표준 단어 승인 필요"
+    if designs.state(row) != "reviewed":
+        return "용어·약어·테이블 확인 필요"
+    return ""
+
+
 def choose(store, job, line, body):
     signature = drafts.digest(["choose", line, body.model_dump()])
     with store.session() as db:
@@ -218,7 +226,7 @@ def choose(store, job, line, body):
                                                          body.origin, body.number, body.version+1, drafts.digest(live), now()))
         jobs.event(db, job, "applied", {"line": line, "group_id": current["group_id"]})
         return remember(db, job, body, signature, {"line": line, "applied_version": body.version+1,
-                                                 "candidate_revision": body.candidate_revision, **values})
+                                                 "candidate_revision": body.candidate_revision, "blocked": blocked(live, store.lexicon(db)), **values})
 
 
 def check_merges(rows, confirmed):

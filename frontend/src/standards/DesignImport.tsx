@@ -27,6 +27,7 @@ export default function DesignImport({design,mode='add',sources,domains,done,can
   const [by,setBy]=useState(rememberedName);
   const [busy,setBusy]=useState(false), [error,setError]=useState('');
   const ticket=useRef(0);
+  const [previewRevision, setPreviewRevision]=useState(0);
   const removing = mode==='remove';
   const samples = input==='samples' && !removing;
   const example=samples
@@ -52,19 +53,22 @@ export default function DesignImport({design,mode='add',sources,domains,done,can
         .then(result=>{if(mine===ticket.current){setCount(result);setError('');}},e=>{if(mine===ticket.current)setError((e as Error).message);});
     },300);
     return ()=>{ticket.current++;window.clearTimeout(timer);};
-  },[design,removing,text,choice,samples,system,table,area]);
+  },[design,removing,text,choice,samples,system,table,area,previewRevision]);
   async function start() {
     setBusy(true);setError('');
     try {
       if (removing) {
-        const result=await removeListed(design,request,true,by.trim());
+        const result=await removeListed(design,request,true,by.trim(),count?.listed?.preview);
         rememberName(by);
         done(result.found.toLocaleString()+'행을 삭제(DEL_YN=Y)했습니다. 관리자가 복원할 수 있습니다.');
       } else {
         const result=await addRows(design,request,true);
         done(result.added.toLocaleString()+'행을 더했습니다'+(result.same ? ' · 이미 있는 '+result.same.toLocaleString()+'행은 그대로 둠' : '')+'.',result.samples);
       }
-    } catch(e) {setError((e as Error).message);}
+    } catch(e) {
+      setError((e as Error).message);
+      if (removing) setCount(undefined);
+    }
     finally { setBusy(false); }
   }
   const ready = removing ? !!count?.listed?.found && !!by.trim() : !!count?.added?.added;
@@ -100,7 +104,9 @@ export default function DesignImport({design,mode='add',sources,domains,done,can
       {!!count.listed.pending && <> · 승인 대기 {count.listed.pending.toLocaleString()}행(지우지 않음)</>}
       {!!count.listed.missing && <> · 목록에 없음 {count.listed.missing.toLocaleString()}행</>}</p>}
     <Transfer title={removing ? '원천 행 삭제 중' : '원천 행 더하는 중'} value={busy ? {stage:removing ? 'DEL_YN 표시 중' : '사전 대조 및 저장 중'} : undefined}/>
-    {error && <p role="alert" className="std-error">{error}</p>}
+    {error && <p role="alert" className="std-error">{error}
+      {removing && !!text.trim() && <button className="text-button" disabled={busy}
+        onClick={()=>{setError('');setPreviewRevision(n=>n+1);}}>미리보기 다시 확인</button>}</p>}
     <div className="gov-bar design-create">
       <span>{removing ? '삭제한 행은 목록에서 빠지고 ‘삭제’ 상태로 따로 볼 수 있습니다.' : '원본 파일과 표본 값은 저장하지 않습니다.'}</span><span className="std-spacer"/>
       {cancel && <button className="button-quiet" disabled={busy} onClick={cancel}>취소</button>}

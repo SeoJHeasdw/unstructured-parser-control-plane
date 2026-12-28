@@ -571,15 +571,36 @@ def move_folder(store, domain: str, path: str, to_domain: str, to_path: str) -> 
     return {"domain": area(to_domain), "path": directory(to_path), "moved": True}
 
 
-def remove_file(store, source: int) -> dict:
-    """파일과 색인, 그 파일에 대한 문서 연결과 고정한 근거를 함께 지운다."""
+def remove_file(store, source: int, digest: str) -> dict:
     with _syncing:
         with store.session() as db:
             row = _row(db, source)
-        (store.library / row["path"]).unlink(missing_ok=True)
-        with store.session(write=True) as db:
-            db.execute("DELETE FROM term_evidence WHERE digest=?", (row["digest"],))
-            _forget(db, [source])
+        changed = HTTPException(409, "자료의 위치나 내용이 바뀌었습니다. 새로고침한 뒤 삭제할 파일을 다시 확인하세요.")
+        original = store.library / row["path"]
+        trash = store.library / ".휴지통"
+        if (digest != row["digest"] or original.resolve() != store.library.resolve() / row["path"]
+                or trash.resolve() != store.library.resolve() / trash.name or not original.is_file()):
+            raise changed
+        dest = trash / uuid4().hex / row["path"]
+        try:
+            dest.parent.mkdir(parents=True)
+            original.rename(dest)
+            try:
+                content = hashlib.sha256(row["path"].encode() + b"\0")
+                with dest.open("rb") as handle:
+                    while block := handle.read(1024 * 1024):
+                        content.update(block)
+                if content.hexdigest() != digest:
+                    raise changed
+                with store.session(write=True) as db:
+                    db.execute("DELETE FROM term_evidence WHERE digest=?", (digest,))
+                    _forget(db, [source])
+            except Exception:
+                if not original.exists():
+                    dest.rename(original)
+                raise
+        except OSError as exc:
+            raise HTTPException(409, "파일을 휴지통으로 옮기지 못했습니다. 파일과 폴더를 확인하세요.") from exc
     return {"removed": 1}
 
 

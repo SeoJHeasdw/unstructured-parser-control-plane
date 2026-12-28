@@ -35,6 +35,17 @@ export async function listReviews(options: { doc?: string; status?: ReviewStatus
   params.set('limit', String(options.limit ?? 500));
   const body = await read<ReviewList>(await fetch(`${URL_BASE}?${params}`, signal ? { signal } : undefined));
   if (!Array.isArray(body.reviews)) throw new Error('검수 요청 목록의 응답 형식을 확인할 수 없습니다.');
+  const total = Object.values(body.counts ?? {}).reduce((n, count) => n + (count ?? 0), 0);
+  if (options.doc && !options.limit && !options.status) {
+    while (body.reviews.length < total) {
+      const before = body.reviews.at(-1)?.id;
+      if (!before) break;
+      params.set('before', String(before));
+      const next = await read<ReviewList>(await fetch(`${URL_BASE}?${params}`, signal ? { signal } : undefined));
+      if (!next.reviews.length || next.reviews[0].id >= before) throw new Error('이전 검수 요청을 불러오지 못했습니다. 서버 버전을 확인하세요.');
+      body.reviews.push(...next.reviews);
+    }
+  }
   return { reviews: body.reviews, counts: body.counts ?? {} };
 }
 

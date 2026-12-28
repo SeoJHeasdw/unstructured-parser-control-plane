@@ -116,7 +116,7 @@ INFER = """테이블·컬럼명, 자료형, 제공된 표본 패턴과 업무 �
 
 def advise(store, body, chat):
     lexicon = store.lexicon()
-    place = body.system, body.table, getattr(body, "schema", ""), getattr(body, "crowded", False)
+    place = body.system, body.table, getattr(body, "schema_name", getattr(body, "schema", "")), getattr(body, "crowded", False)
     result = analyze(lexicon, body.column, body.korean, *place)
     query = " ".join([body.hint, body.column, body.system, body.table, body.korean, *result["candidates"],
                       *body.column.replace("_", " ").split()])

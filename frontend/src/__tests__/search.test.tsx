@@ -13,7 +13,7 @@ const place = (doc: string, seq: number, name: string) => ({ doc_id: doc.repeat(
 const hit: SearchHit = { ...place('b', 7, '배관 세척.pdf'), is_stale: true, score: 3.2, exact: 2, exact_total: 2, matched: ['u_0p19bar'],
   chunk: { index: 2, text: '배관 압력은 0.19 bar로 유지한다. 예비 배관은 10.19 bar다. bars 표기는 쓰지 않는다.', start: 0, end: 40, line: 14, line_end: 15, kind: 'text', chars: 40, est_tokens: 20,
     flags: ['confirmed-wrong'], heading_path: ['세척 절차'], regions: [{ page: 3 }], qc: [{ key: 'S2', message: '0.19가 0.1로 바뀜', review: { id: 1, status: 'wrong' } }], qc_total: 1 },
-  same: [{ ...place('c', 8, '배관 세척 사본.pdf'), same_file: true }, { ...place('e', 9, '배관 세척.docx'), same_file: false }] };
+  same: [{ ...place('c', 8, '배관 세척 사본.pdf'), same_file: true, is_stale:true, flags:['confirmed-wrong'] }, { ...place('e', 9, '배관 세척.docx'), same_file: false }] };
 const response: SearchResponse = { query: '압력 0.19 bar', marks: ['압력', '0.19', 'bar'], terms: [], engine: 'fts5', results: [hit] };
 const evaluation: SearchEval = { total: 3, skipped: { no_document: 1, not_indexed: 0 }, span_questions: 1, phrase_missing: 1,
   doc: metrics(1), span: metrics(0), by_kind: {},
@@ -59,7 +59,9 @@ describe('검색 시험', () => {
     await user.click(source);
     expect(navigate).toHaveBeenCalledWith({ page: 'live', doc: 'b'.repeat(32), review: 'source', focus: { line: 14, page: 3, sheet: undefined, run } });
     await user.click(within(item).getByText(/같은 글 2곳 더 · 같은 원본 파일 1/));
-    expect(within(item).getByText('같은 원본 파일')).toBeTruthy();
+    const copy = within(within(item).getByText('같은 원본 파일').closest('li')!);
+    expect(copy.getByText('이전 성공본')).toBeTruthy();
+    expect(copy.getByText('틀림 확인')).toBeTruthy();
     expect(within(item).getByText('다른 파일')).toBeTruthy();
     expect(fetchMock.mock.calls.every(([url, init]) => init?.method !== 'POST' && !String(url).includes('/process'))).toBe(true);
   });

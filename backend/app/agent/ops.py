@@ -1332,20 +1332,27 @@ class Ops:
         errors = Counter(item["note"] for item in batch["items"] if item["state"] == "error")
         self._touched = list(dict.fromkeys([*self._touched, *ids]))
         text = self._batch_summary(f"B{batch['n']}", ids, Counter(batch.get("skips", {})), errors,
-                                   reused=sum(1 for i in batch["items"] if i["note"] == "reuse"))
+                                   reused=sum(1 for i in batch["items"] if i["note"] == "reuse"), again=again)
         extra = self._ledger_lines(batch) + self._batch_skips(batch, preview=True)
         if extra:
             lines = text.split("\n")
             text = "\n".join([*lines[:2], *extra, *lines[2:]])
-        return ("참고: 이미 끝난 묶음입니다. 지금 문서 상태로 다시 요약했습니다.\n" if again else "") + text
+        return text
 
-    def _batch_summary(self, label: str, ids: list[str], skips: Counter, errors: Counter, reused: int = 0) -> str:
+    def _batch_summary(self, label: str, ids: list[str], skips: Counter, errors: Counter, reused: int = 0, *, again: bool = False) -> str:
         ids = list(dict.fromkeys(ids))
         if len(ids) > LARGE_BATCH:
             views = self._outcomes(ids)
         else:
             docs = {doc["id"]: doc for doc in self.documents()}
             views = [self.doc_view(docs[doc_id]) for doc_id in ids if doc_id in docs]
+        containers = [v["doc"] for v in views if v["doc"]["format"] in ("ZIP", "EML", "MSG")]
+        if containers and len(ids) <= LARGE_BATCH:
+            containers = self.api.post("/api/live/batch-outcomes", {"ids": [d["id"] for d in containers]})["documents"]
+        working = sum(d.get("working", 0) for d in containers)
+        unread = sum(d.get("unread", 0) for d in containers) - working
+        failed_inside = sum(d.get("failed_inside", 0) for d in containers)
+        labels = {**VERDICT_WORDS, "ok": "상위 문서 처리 완료"} if working or unread else VERDICT_WORDS
         verdicts = Counter(view["verdict"] for view in views)
         bad = verdicts["fail"] + verdicts["unsup"]
         parts = [f"{VERDICT_WORDS[key]} {verdicts[key]}" for key in codes.VERDICTS if verdicts[key]]
@@ -1354,13 +1361,24 @@ class Ops:
             head += f" (이미 처리해 다시 하지 않은 문서 {reused}건 포함)"
         if verdicts["run"] or verdicts["new"]:
             head = f"결과: {label} — 아직 끝나지 않은 문서 {verdicts['run'] + verdicts['new']}건 포함(전체 {len(views)}건)"
+        if working or unread:
+            head = f"결과: {label} 상위 문서 {len(views)}건 · 내부 파일 "
+            head += (f"처리 중 {working}건" if working else "처리 종료") + f" · 미열람 {unread}건"
+            if failed_inside:
+                head += f"(실패 {failed_inside}건 포함)"
+            if bad or verdicts["warn"]:
+                head += f" · 상위 실패·미지원 {bad}건 · 경고 {verdicts['warn']}건"
         if errors:
             head += f" / 등록·처리 요청 오류 {sum(errors.values())}건"
         lines = [head, "다음: 문서마다 verify(id=\"D번호\")로 원본과 대조하고, 의심 지점은 source·read로 같은 위치를 읽어 확인한 뒤 "
                        "사람이 눈으로 볼 곳을 flag로 올리세요. 경고·실패 문서부터 보세요."]
         if not views and skips and not errors:
             lines[1] = f'다음: files(batch="{label}")로 건너뛴 파일과 이유를 확인하세요.'
-        if not bad and not verdicts["warn"] and views:
+        if working:
+            lines[1] = f'다음: 내부 파일 처리가 끝나면 wait(batch="{label}")로 다시 확인하세요.'
+        elif unread:
+            lines[1] = "다음: 문서함에서 첨부·ZIP 내부 파일의 미열람 이유와 처리 실패를 확인하세요."
+        elif not bad and not verdicts["warn"] and views:
             lines.append("참고: 경고가 없어도 파싱 성공이 품질 보증은 아닙니다. verify로 원본과 대조해야 압니다.")
         by_format: dict[str, list[dict]] = {}
         for view in views:
@@ -1371,7 +1389,7 @@ class Ops:
                 counts = Counter(view["verdict"] for view in group)
                 timed = [view["latest"]["duration_ms"] for view in group if view["verdict"] in ("ok", "warn")
                          and view["latest"] and view["latest"].get("duration_ms") is not None]
-                detail = ", ".join(f"{VERDICT_WORDS[key]} {counts[key]}" for key in codes.VERDICTS if counts[key])
+                detail = ", ".join(f"{labels[key]} {counts[key]}" for key in codes.VERDICTS if counts[key])
                 if timed:
                     detail += f", 평균 {_seconds(round(sum(timed) / len(timed)))}초"
                 pieces.append(f"{fmt} {len(group)}건({detail})")
@@ -1405,10 +1423,12 @@ class Ops:
         for view in listed[:50]:
             doc = view["doc"]
             found = [codes.error_code(doc.get("error_code"))] if view["verdict"] in ("fail", "unsup") else list(dict.fromkeys(c for c, _ in view["warn"]))
-            lines.append(f"D{doc['n']} {doc['format'].lower()} {VERDICT_WORDS.get(view['verdict'], view['verdict'])}"
+            lines.append(f"D{doc['n']} {doc['format'].lower()} {labels.get(view['verdict'], view['verdict'])}"
                          + (f"({','.join(found)})" if found else "") + f" · {_clip(doc['name'], 50)}")
         if len(listed) > 50:
             lines.append(f"… 외 {len(listed) - 50}건은 docs 로 보세요.")
+        if again:
+            lines.insert(0, "참고: 지금 문서 상태로 다시 요약했습니다." if working else "참고: 이미 끝난 묶음입니다. 지금 문서 상태로 다시 요약했습니다.")
         return "\n".join(lines)
 
     def _outcomes(self, ids: list[str]) -> list[dict]:

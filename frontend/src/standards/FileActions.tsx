@@ -74,7 +74,7 @@ export function DeleteDialog({files, confirm, close}: {files: Source[]; confirm:
       <button className="button-quiet" disabled={busy} onClick={close}>취소</button>
       <button className="button-primary gov-danger" disabled={busy} onClick={run}><Trash2 size={15}/>{busy ? '지우는 중…' : '지우기'}</button></div>}>
     <div className="gov-form">
-      <p className="wide std-note is-warn" role="alert">기준 폴더의 원본 파일과 검색 색인이 지워지고 되돌릴 수 없습니다.
+      <p className="wide std-note is-warn" role="alert">원본은 업무자료/.휴지통으로 옮기고 검색 색인을 지웁니다.
         {!!links && ' 맺어 둔 문서 연결 ' + links + '건도 함께 지워집니다.'} 이 파일을 근거로 고정한 용어 표시도 사라집니다.</p>
       {error && <p className="std-error wide" role="alert">{error}</p>}
     </div>

@@ -135,7 +135,7 @@ def index_version(db, source):
     return digest.hexdigest(), count
 
 
-SOURCE = """SELECT s.id,s.domain,s.title,s.created,s.size,coalesce(a.folder,'') AS folder,
+SOURCE = """SELECT s.id,s.domain,s.title,s.created,s.size,s.digest,coalesce(a.folder,'') AS folder,
             coalesce(a.format,'excerpt') AS format,coalesce(a.pages,0) AS pages,
             (SELECT count(*) FROM source_links WHERE first=s.id OR second=s.id) AS links,
             coalesce(f.bytes,0) AS bytes,coalesce(f.error,'') AS error

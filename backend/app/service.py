@@ -319,17 +319,25 @@ class DocumentService:
     def search(self, query: str, limit: int = 10) -> dict:
         """저장 청크의 키워드 검색. 결과마다 걸린 검수 지점을 지금 원장과 사람 판정으로 붙인다."""
         results = search.present(search.rank(self.repo, query), limit)
-        by_doc: dict[str, list[dict]] = {}
-        for item in results:
-            by_doc.setdefault(item["doc_id"], []).append(item["chunk"])
-        for doc_id, chunks in by_doc.items():
+        by_doc: dict[tuple[str, str], list[dict]] = {}
+        folded = [place for item in results for place in item["same"]]
+        for item in [*results, *folded]:
+            by_doc.setdefault((item["doc_id"], item["run_id"]), []).append(item["chunk"])
+        primary = {item["doc_id"] for item in results}
+        clean = {r["id"] for r in self.repo.qc_overview_for(qc.rule_key(), list({p["doc_id"] for p in folded} - primary))
+                 if self._qc_state(r) in ("no_findings", "pass_candidate") and not r["reviews"] and not r["spots_total"]}
+        for (doc_id, run_id), chunks in by_doc.items():
+            if doc_id in clean:
+                continue
             try:
-                run_id = next(item["run_id"] for item in results if item["doc_id"] == doc_id)
                 markdown = self.parse_run(doc_id, run_id)["markdown"]
                 entries, _ = self.chunk_findings(doc_id, run_id, MAX_CHUNK_FINDINGS)
             except Exception:  # noqa: BLE001 — 원장을 못 읽어도 결과는 보인다
                 continue
             annotate_chunks([{"chunks": chunks}], markdown, entries, None)
+        for place in folded:
+            chunk = place.pop("chunk")
+            place.update(flags=chunk.get("flags", []), qc_counts=chunk.get("qc_counts", {}))
         return {"query": query, "marks": search.marks(query), "terms": [term for term, _ in search.query_terms(query)],
                 "engine": "fts5" if self.repo.fts else "scan", "results": results}
 
@@ -614,7 +622,7 @@ class DocumentService:
             if transient and self._retry_later(run_id, job, transient):
                 return
             duration_ms = round((time.perf_counter() - started) * 1000)
-            files, follow = self._take_out(doc, path, plan, parser) if extension in contained.CONTAINERS else (None, [])
+            files, follow = self._take_out(self.get(doc_id), path, plan, parser) if extension in contained.CONTAINERS else (None, [])
             os.replace(temp_path, result_path)
             try:
                 committed = self.repo.finish(doc_id, run_id, status="completed", parser=done.parser,
@@ -679,11 +687,14 @@ class DocumentService:
             for item in items:
                 child = self._register(doc, item, folder) if item.file else None
                 rows.append({"address": item.address, "name": item.name, "size": item.size, "note": item.note, "child_id": child["id"] if child else None})
-                if child and child["status"] == "uploaded" and child["id"] not in follow:
+                if child and (child["status"] == "uploaded" or child.get("retry")) and child["id"] not in follow:
                     fmt = child["format"]
-                    next_plan = self.plan(fmt)
+                    retry = child.get("retry") or {}
+                    options = json.loads(retry.get("options") or "{}")
+                    policies = (json.loads(retry.get("evidence") or "{}") or {}).get("policies") or {}
+                    next_plan = self.plan(fmt, {**policies, **options} if retry else None)
                     follow[child["id"]] = (child["id"], uuid4().hex, self.parsers.parser_name(fmt),
-                                           json.dumps({"explicit": next_plan.explicit, "options": next_plan.options, "policies": next_plan.policies}, ensure_ascii=False))
+                                           json.dumps({"explicit": next_plan.explicit, "options": next_plan.options, "policies": next_plan.policies}, ensure_ascii=False), retry.get("run_id"))
             return rows, list(follow.values())
         finally:
             shutil.rmtree(folder, ignore_errors=True)
@@ -703,7 +714,7 @@ class DocumentService:
                     where = f"‘{doc['name']}’(D{doc['seq']})"
                     child = self.store_local(source, "", expected_sha256=digest, name=item.name,
                                              message=f"{where}에서 꺼내 로컬에 저장했습니다. 위치: {item.address}")
-                self.repo.set_level(child["id"], doc["level"] + 1, doc["zip_level"] + (doc["format"] == "ZIP"), created=created)
+                child["retry"] = self.repo.set_level(child["id"], doc["level"] + 1, doc["zip_level"] + (doc["format"] == "ZIP"), created=created)
             return child
         except (DiskFull, OSError) as exc:
             item.note = "no-space" if isinstance(exc, DiskFull) or disk_full(exc) else "failed"
@@ -1000,7 +1011,7 @@ class DocumentService:
                                                order=order, offset=offset, limit=limit,
                                                exclude_statuses=("correct", "wrong", "unclear") if unreviewed else None)
         top_spots, _ = self.repo.qc_findings(doc_id, run["run_id"], qc.rule_key(), order="priority", limit=20)
-        stale = not run["is_latest"] or doc["status"] != "completed"
+        stale = run["is_latest"] and doc["status"] != "completed"
         history = self.repo.qc_history(doc_id, run["run_id"], qc.rule_key())
         reasons = list(header.get("reasons", []))
         if history:
@@ -1008,7 +1019,12 @@ class DocumentService:
             reasons.append(qc.reason("rules_changed", f"대조 규칙이 바뀌어 이 실행을 다시 대조했습니다(이전 규칙 {before['rule_version']}: 의심점 "
                                      f"{before['spots_total'] or 0}곳 → 지금 {header.get('spots_total', 0)}곳). 이전 검수 판정과 근거(V번호·메모)는 그대로입니다.",
                                      blocking=False, previous=before["rule_version"]))
-        if unread := self.repo.unread_files(doc_id):
+        if not run["is_latest"]:
+            reasons.append(qc.reason("newer_success", "이 실행 뒤에 더 최근의 성공 결과가 있습니다.", blocking=False))
+        unread = self.repo.unread_at_run(doc_id, run["run_id"]) if doc["format"] in contained.CONTAINERS else []
+        if unread is None:
+            reasons.append(qc.reason("files_unknown", "이 실행의 첨부·내부 파일 처리 기록이 없어 확인할 수 없습니다."))
+        elif unread:
             reasons.append(qc.unread_files_reason(len(unread), [(row["name"], contained.why(row)) for row in unread[:3]]))
         stored = self.repo.qc_all(doc_id, run["run_id"], qc.rule_key())
         omitted = max(0, int(header.get("spots_total") or 0) - len(stored))  # 상세 없이 센 차이(전체 상한을 넘음)

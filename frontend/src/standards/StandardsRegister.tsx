@@ -46,6 +46,7 @@ function chosenOf(row: WorkRow): Candidate | undefined {
 const reviewable = (row:WorkRow) => !nonstandard(row.pieces).length && (canSubmit(row) || row.state==='missing' && !!row.name && !!row.table);
 
 function eligibility(row:WorkRow, waiting:string[]) {
+  if(row.state==='linked')return '매핑됨 · 수정 후 신청';
   if(row.state==='rejected')return '반려 · 수정 필요';
   if(row.state==='ai')return '초안 확인';
   if(!row.name)return '확정 용어 필요';
@@ -63,7 +64,7 @@ export default function StandardsRegister({bulk,...props}: Props & {bulk?:number
 
 function Registration({active, work, onNavigate}: Props) {
   const [data, setView] = useState<WorkView>();
-  const view=useMemo(()=>data && {...data,rows:data.rows.filter(row=>!locked(row) && row.state!=='linked')},[data]);
+  const view=useMemo(()=>data && {...data,rows:data.rows.filter(row=>!locked(row) && (row.state!=='linked' || row.revisit))},[data]);
   const models=useModels(active);
   const configured=models.configured;
   const [context, setContext] = useState(false);
@@ -156,17 +157,19 @@ function Registration({active, work, onNavigate}: Props) {
     const saved=await editRegistrationCell(view.id,row,field,value);
     replace({...saved,proposal:row.proposal});
   }
-  function applyCandidate(row:WorkRow,item:Candidate) {
-    return save({line:row.line,version:row.version,name:item.name,english:item.english,abbr:item.abbr,
+  function applyCandidate(row:WorkRow,item:Candidate,replace:boolean) {
+    return save({...(replace ? {confirm_replace:true} : {}),line:row.line,version:row.version,name:item.name,english:item.english,abbr:item.abbr,
       definition:item.definition,domain:item.domain,origin:item.origin,...(item.target?{target:item.target}:{})});
   }
   async function pick(row: WorkRow, item: Candidate) {
     setError('');
-    if (row.name && row.name !== item.name && Object.values(row.origins ?? {}).includes('manual') && !await askPick({
-      title:'직접 적은 확정 용어 바꾸기', confirm:'‘' + item.name + '’로 바꾸기', body:'직접 적은 ‘' + row.name + '’과 함께 고친 영문명·약어·설명도 이 추천으로 바뀝니다.'})) return;
+    const replace = (['name','english','abbr','definition','domain'] as const).some(key =>
+      row.origins?.[key] === 'manual' && (row[key] ?? '') !== (item[key] ?? ''));
+    if (replace && !await askPick({
+      title:'직접 적은 확정 용어 바꾸기', confirm:'‘' + item.name + '’로 바꾸기', body:'이 행에서 직접 입력한 용어·영문명·약어·설명·도메인 중 추천과 다른 값이 바뀝니다.'})) return;
     setBusy(true);
     try {
-      await applyCandidate(row,item);
+      await applyCandidate(row,item,replace);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -290,7 +293,7 @@ function Registration({active, work, onNavigate}: Props) {
                   <small className="registration-line">{row.line}행 · <span className={processing?'is-busy':'is-'+row.state}>{processing?run.step:waiting?'대기 중':eligibility(row,view.pending_words ?? [])}</span></small>
                 </label>
               </div>
-              <div className="term-origin"><code>{row.column}</code><small>{[row.system,row.table].filter(Boolean).join('.')}</small>
+              <div className="term-origin"><code>{row.column}</code><small>{[row.system,row.schema,row.table].filter(Boolean).join('.')}</small>
                 {row.korean && <small>기존 한글명 · {row.korean}</small>}</div>
               {previousContext(row) && <small className="std-code is-warn">이전 맥락 · 다시 추천 필요</small>}
               {row.recommendation_context && row.recommendation_context!==view.context &&

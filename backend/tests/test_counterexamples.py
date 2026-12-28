@@ -108,10 +108,16 @@ def register(client):
     return f"{ROOT}/registrations/{rid}", first, last
 
 
+def remove_material(client, source):
+    rows = ok(client.get(ROOT + "/sources"))["sources"]
+    digest = next(s["digest"] for s in rows if s["id"] == source)
+    ok(client.delete(f"{ROOT}/sources/{source}", params={"digest": digest}))
+
+
 def test_selected_file_cannot_be_replaced_by_another(client):
     url, _, last = register(client)
     ok(client.put(url, json={"documents": [last]}))
-    ok(client.delete(f"{ROOT}/sources/{last}"))
+    remove_material(client, last)
     fresh = ok(client.post(ROOT + "/sources/note", json={
         "domain": "다른 영역", "title": "다른 파일", "text": "EQNO는 재고 기준일입니다."}))
     loaded = ok(client.get(url))
@@ -128,7 +134,7 @@ def test_definition_cannot_inherit_obsolete_quote(client):
     candidate = ok(client.post(row_url + "/suggest", json={"version": 1, "compact": True}))["nonstandard"][0]
     saved = ok(client.post(row_url + "/choose", json={**candidate, "line": 1, "version": 1, "context": work["context"]}))
     assert saved["citation"]
-    ok(client.delete(f"{ROOT}/sources/{old}"))
+    remove_material(client, old)
     refreshed = ok(client.get(url))
     reply = {"definition": "기존 설비를 임의로 분류하는 번호"}
     final = ok(client.post(row_url + "/finalize", json={"version": saved["version"], "context": refreshed["context"]}))
@@ -343,6 +349,6 @@ def test_every_conflict_is_listed_before_a_request_and_can_be_held(client):
         {"value": "설비 대장의 번호", "count": 2, "line": 4}, {"value": "설비 점검 번호", "count": 1, "line": 6}]}]
     assert client.post(url + "/requests", json={**base, "author": "실습"}).status_code == 409
     assert client.post(url + "/requests", json={**base, "author": "실습", "held": 4}).status_code == 409
-    receipt = ok(client.post(url + "/requests", json={**base, "author": "실습", "held": 5}))
+    receipt = ok(client.post(url + "/requests", json={**base, "author": "실습", "held": 5, "held_lines": found["held_lines"]}))
     assert receipt["held"] == 5
     assert [row["line"] for row in ok(client.get(url))["rows"] if row["state"] == "pending"] == [2]

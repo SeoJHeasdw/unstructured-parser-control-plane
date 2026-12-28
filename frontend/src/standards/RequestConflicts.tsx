@@ -10,11 +10,11 @@ export default function RequestConflicts({result, error, hold, setHold, find, bu
   if (!result) return <LoadBar compact label="함께 신청할 수 없는 행이 있는지 확인하는 중입니다."/>;
   if (!result.held) return null;
   return <section className="request-conflicts" aria-label="함께 신청할 수 없는 행">
-    <header><TriangleAlert size={15} aria-hidden="true"/><strong>용어 {result.conflicts_total.toLocaleString()}개의 {result.held.toLocaleString()}행은 값이 서로 달라 함께 신청할 수 없습니다</strong>
+    <header><TriangleAlert size={15} aria-hidden="true"/><strong>{result.held.toLocaleString()}행은 신청 전에 확인이 필요합니다</strong>
       <span className="std-spacer"/>
       <label className="std-check"><input type="checkbox" checked={hold} disabled={busy || !result.ready} onChange={e => setHold(e.target.checked)}/>
         {result.held.toLocaleString()}행은 보류하고 나머지 {result.ready.toLocaleString()}행만 신청</label></header>
-    <div className="std-table-wrap"><table className="std-table"><thead><tr><th>용어</th><th>행</th><th>서로 다른 값</th><th aria-label="이동"/></tr></thead>
+    <div className="std-table-wrap"><table className="std-table"><thead><tr><th>용어</th><th>행</th><th>확인할 내용</th><th aria-label="이동"/></tr></thead>
       <tbody>{result.conflicts.map(item => <tr key={item.name + item.lines[0]}>
         <td><b>{item.name}</b></td>
         <td>{item.lines.slice(0,3).join(', ')}{item.count > 3 && ' 외 ' + (item.count-3).toLocaleString()}</td>

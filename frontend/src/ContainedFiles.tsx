@@ -16,29 +16,32 @@ const working = (file: ContainedFile) => file.document?.status === 'processing';
  * onSettled: 안에 든 파일의 상태가 바뀌어 이 문서의 판정이 달라졌을 수 있을 때. */
 export function useContained(doc: LiveDoc, onSettled: () => void) {
   const [found, setFound] = useState<{ id: string; data: Contained }>();
-  const [round, setRound] = useState(0);
   const unread = useRef<number>(undefined);
   const settled = useRef(onSettled);
   settled.current = onSettled;
   useEffect(() => { unread.current = undefined; }, [doc.id, doc.updated_at]);
   useEffect(() => {
     const controller = new AbortController();
-    getContained(doc.id, controller.signal).then(data => {
-      if (controller.signal.aborted) return;
-      setFound({ id: doc.id, data });
-      if (unread.current !== undefined && unread.current !== data.unread) settled.current();
-      unread.current = data.unread;
-    }).catch(() => { });
-    return () => controller.abort();
-  }, [doc.id, doc.updated_at, round]);
-  const data = found?.id === doc.id ? found.data : undefined;
-  const busy = !!data?.working;
-  useEffect(() => {
-    if (!busy) return;
-    const timer = window.setTimeout(() => setRound(n => n + 1), CHECK_MS);
-    return () => window.clearTimeout(timer);
-  }, [busy, found]);
-  return data;
+    let timer = 0, delay = CHECK_MS;
+    async function check() {
+      try {
+        const data = await getContained(doc.id, controller.signal);
+        if (controller.signal.aborted) return;
+        setFound({ id: doc.id, data });
+        if (unread.current !== undefined && unread.current !== data.unread) settled.current();
+        unread.current = data.unread;
+        delay = CHECK_MS;
+        if (data.working) timer = window.setTimeout(check, delay);
+      } catch {
+        if (controller.signal.aborted) return;
+        timer = window.setTimeout(check, delay);
+        delay = Math.min(delay * 2, 30000);
+      }
+    }
+    void check();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [doc.id, doc.updated_at]);
+  return found?.id === doc.id ? found.data : undefined;
 }
 
 export function InsideOf({ data, onNavigate }: { data?: Contained; onNavigate?: (route: WorkspaceRoute) => void }) {

@@ -76,6 +76,10 @@ def start(store, design, body):
                           (design, json.dumps(lines))).fetchone()[0]
         rid = same or db.execute("INSERT INTO registrations(design,author,created,lines) VALUES(?,?,?,?)",
                                  (design, body.author.strip(), now(), json.dumps(lines))).lastrowid
+        if body.lines:
+            db.execute("""INSERT OR IGNORE INTO registration_linked
+                          SELECT ?,line FROM design_rows WHERE design=? AND state='linked'
+                          AND line IN (SELECT value FROM json_each(?))""", (rid, design, encode(lines)))
         return {"id": rid, "count": len(lines), "skipped": total - len(lines), "reused": bool(same)}
 
 
@@ -85,7 +89,9 @@ def recent(store, design, closed=False, limit=20):
                                 SELECT w.id, count(*) AS count, min(r.line) AS first
                                 FROM registrations w CROSS JOIN json_each(w.lines) l
                                 CROSS JOIN design_rows r ON r.design=w.design AND r.line=l.value
-                                WHERE w.design=? AND r.state IN (SELECT value FROM json_each(?))
+                                WHERE w.design=? AND (r.state IN (SELECT value FROM json_each(?))
+                                OR (r.state='linked' AND EXISTS (SELECT 1 FROM registration_linked x
+                                    WHERE x.registration=w.id AND x.line=r.line)))
                                 AND (w.id IN ({works.CLOSED}'registration'))=?
                                 GROUP BY w.id ORDER BY w.id DESC LIMIT ?
                             )
@@ -162,6 +168,7 @@ def view(store, rid):
         work = _work(db, rid)
         lines = json.loads(work["lines"])
         rows = [_row(db, work["design"], line) for line in lines]
+        revisit = {r[0] for r in db.execute("SELECT line FROM registration_linked WHERE registration=?", (rid,))}
         stored = {r["line"]: json.loads(r["payload"]) for r in
                   db.execute("SELECT line,payload FROM registration_rows WHERE registration=?", (rid,))}
         linked = linked_documents(db, rows)
@@ -187,7 +194,7 @@ def view(store, rid):
             "removed_documents": len(json.loads(work["documents"])) - len(chosen) if work["documents"] is not None else 0,
             "linked": [{**d, **names.get(d["id"], {})} for d in linked],
             "names": {str(k): v.get("자료", "") for k, v in names.items()},
-            "rows": [{**row, "proposal": stored.get(row["line"])} for row in rows]}
+            "rows": [{**row, "revisit": row["line"] in revisit, "proposal": stored.get(row["line"])} for row in rows]}
 
 
 def configure(store, rid, body):
@@ -644,19 +651,18 @@ def finalize(store, rid, line, chat, body):
         context = context_key(store, db, work, documents)
         origins = row["origins"] = designs.provenance(row)
         term = finish.lexicon.terms_by_name.get(name_key(row["name"]))
-        mark = hashlib.sha256(encode([row["name"], context]).encode()).hexdigest()
+        before = encode(row)
+        values = finish({"name": row["name"], "definition": row["definition"]}, "final")
+        for key in ("english", "abbr", "domain"):
+            if values[key] and not (origins.get(key) == "manual" and row.get(key)) and (key != "domain" or not row["domain"]):
+                row[key], origins[key] = values[key], values["origins"][key]
+        row["words"] = values["words"]
+        mark = hashlib.sha256(encode([row["name"], row["abbr"], row["domain"], context]).encode()).hexdigest()
         wanted = not (origins.get("definition") == "manual" and row["definition"] or term and term.description or row.get("described") == mark)
-        shared = _shared(db, work, row, mark) if wanted else None
-        # 고른 후보의 설명은 같은 맥락에서 추천할 때 받은 것이라 다시 묻지 않는다.
         picked = origins.get("definition") == "ai" and row["definition"] and row.get("recommendation_context") == context
+        shared = _shared(db, work, row, mark) if wanted and not documents and not picked and not row.get("definition") else None
         wanted = wanted and not shared
         hits = relevant(evidence.ranked(db, documents, row, context_tokens(row), search_words(finish, row, work["prompt"]))) if wanted and chat and not picked else []
-    before = encode(row)
-    values = finish({"name": row["name"], "definition": row["definition"]}, "final")
-    for key in ("english", "abbr", "domain"):
-        if values[key] and not (origins.get(key) == "manual" and row.get(key)) and (key != "domain" or not row["domain"]):
-            row[key], origins[key] = values[key], values["origins"][key]
-    row["words"] = values["words"]
     notice = ""
     if term and term.description and origins.get("definition") != "manual":
         if row["definition"] != term.description:
@@ -680,14 +686,17 @@ def finalize(store, rid, line, chat, body):
 
 
 def _shared(db, work, row, mark):
-    """이 신청에서 같은 확정 용어로 이미 만든 설명. 한 용어로 묶어 신청하므로 행마다 다르면 안 된다."""
+    """같은 규격에서 근거 인용 없이 생성한 설명만 공유한다."""
     found = db.execute("""SELECT payload FROM design_rows WHERE design=? AND line IN (SELECT value FROM json_each(?))
                           AND line!=? AND json_extract(payload,'$.described')=? ORDER BY line LIMIT 1""",
                        (work["design"], work["lines"], row["line"], mark)).fetchone()
     if not found:
         return None
     other = json.loads(found[0])
-    return {"definition": other["definition"], "citation": other.get("citation", ""), "target": other.get("target")} if other["definition"] else None
+    if (not other["definition"] or other.get("citation") or other.get("target") or other.get("recommendation_context")
+            or designs.provenance(other).get("definition") != "ai"):
+        return None
+    return {"definition": other["definition"], "citation": "", "target": None}
 
 
 def _describe(store, chat, row, hits, finish, values, instruction, mark):
@@ -739,8 +748,8 @@ def _save(db, design, row, lexicon):
 
 
 def edit_cell(store, rid, line, body):
-    lexicon = store.lexicon()
     with store.session(write=True) as db:
+        lexicon = store.lexicon(db)
         work, row = _editable(db, rid, line, body.version)
         key, value = body.field, body.value.strip()
         row["origins"] = designs.provenance(row)
@@ -781,6 +790,10 @@ def choose(store, rid, line, body):
         saved = db.execute("SELECT payload FROM registration_rows WHERE registration=? AND line=?", (rid, line)).fetchone()
         proposal = json.loads(saved[0]) if saved else {}
         candidate = next((i for i in proposal.get(body.origin, []) if i["name"] == name), {})
+        if body.origin != "manual" and not body.confirm_replace and any(
+                source == "manual" and key in {"name", "definition", "abbr", "english", "domain"}
+                and row.get(key, "") != getattr(body, key).strip() for key, source in designs.provenance(row).items()):
+            raise HTTPException(409, "직접 수정한 값이 있습니다. 추천으로 바꿀지 확인하세요.")
         if body.origin != "manual" and (body.context or proposal.get("context") or body.origin == "dictionary"):
             current = context_key(store, db, work, _selection(db, work))
             expected = candidate.get("target")
@@ -831,7 +844,9 @@ def choose(store, rid, line, body):
 
 def submit(store, rid, body, address):
     """이 신청에서 용어·약어를 갖춘 행만 거버넌스 승인으로 보낸다."""
-    with store.session() as db:
+    if not body.author.strip():
+        raise HTTPException(422, "요청자를 입력하세요.")
+    with store.session(write=True) as db:
         work = _work(db, rid)
         check_context(store, db, work, body.context)
         lines = json.loads(work["lines"])
@@ -841,10 +856,12 @@ def submit(store, rid, body, address):
         if body.versions is not None and (not body.lines or set(body.versions) != set(body.lines) or
                                           any(ready.get(line) != version for line, version in body.versions.items())):
             raise HTTPException(409, "검토한 행이 바뀌었습니다. 새로고침 후 다시 확인하세요.")
-        revision = designs.metadata(db, work["design"])["revision"]
-    wanted = [line for line in body.lines if line in ready] if body.lines else list(ready)
-    if not wanted:
-        raise HTTPException(422, "신청할 수 있는 행이 없습니다. 용어와 영문 약어를 채운 행만 신청합니다.")
-    request = type("Request", (), {"author": body.author, "note": body.note, "revision": revision,
-                                    "lines": wanted, "filters": None, "count": None})()
-    return designs.requests(store, work["design"], request, address)
+        wanted = [line for line in body.lines if line in ready] if body.lines else list(ready)
+        if not wanted:
+            raise HTTPException(422, "신청할 수 있는 행이 없습니다. 용어와 영문 약어를 채운 행만 신청합니다.")
+        if body.lines and (len(wanted) != len(body.lines) or len(set(wanted)) != len(wanted)):
+            raise HTTPException(409, "선택한 행이 바뀌었습니다. 작업표를 다시 확인하세요.")
+        info = designs.metadata(db, work["design"])
+        rows = [json.loads(r[0]) for r in db.execute("""SELECT payload FROM design_rows
+                WHERE design=? AND line IN (SELECT value FROM json_each(?)) ORDER BY line""", (work["design"], encode(wanted)))]
+        return designs.enqueue_rows(store, db, info, rows, body, address)

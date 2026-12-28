@@ -315,7 +315,7 @@ export default function StandardsEvidence({route, active, onNavigate}: Props) {
     let done = 0;
     const failed: string[] = [], retry: number[] = [];
     for (const file of items) {
-      try {await removeSource(file.id);done++;} catch (e) {retry.push(file.id);failed.push(file.title + ' · ' + (e as Error).message);}
+      try {await removeSource(file.id,file.digest);done++;} catch (e) {retry.push(file.id);failed.push(file.title + ' · ' + (e as Error).message);}
     }
     catalog.reload();selectFiles(retry);
     const report = (items.length === 1 && !failed.length ? items[0].title + ' 파일을 지웠습니다' : '파일 ' + done + '개를 지웠습니다')

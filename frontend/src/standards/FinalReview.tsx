@@ -52,7 +52,6 @@ export default function FinalReview({work: id, context, choice, rows, replace, c
     setStatus(prev => ({...prev, [line]: {...prev[line], ...(typeof change === 'function' ? change(prev[line] ?? {}) : change)}}));
   }
   function keep(row: WorkRow) { latest.current.set(row.line, row); store.current(row); }
-  /** 같은 확정 용어는 앞 행의 설명을 이어 쓰므로 한 묶음으로 차례로 만든다. */
   async function fill(lines: number[]) {
     const groups = new Map<string, number[]>();
     for (const line of lines) groups.set(nameOf(line), [...groups.get(nameOf(line)) ?? [], line]);
@@ -98,11 +97,6 @@ export default function FinalReview({work: id, context, choice, rows, replace, c
       } catch (e) { broken.current.add(key); patch(line, {failed:(e as Error).message}); }
     });
   }
-  /** 도메인은 원천마다 다를 수 있고, 나머지 값은 한 용어로 묶이므로 같은 확정 용어의 행에 함께 적는다. */
-  function edit(line: number, field: EditableField, value: string) {
-    if (value === (latest.current.get(line)?.[field] ?? '')) { save(line, field, value); return; }
-    for (const row of rows) if (row.line === line || field !== 'domain' && nameOf(row.line) === nameOf(line)) save(row.line, field, value);
-  }
   const problem = (row: WorkRow) => {
     const now = status[row.line] ?? {};
     return now.waiting ? '영문명·약어·설명을 만드는 중' : now.failed || (!canSubmit(row) ? row.abbr ? '원천 테이블을 확인하세요.' : '영문 약어를 입력하세요.' : '');
@@ -125,7 +119,7 @@ export default function FinalReview({work: id, context, choice, rows, replace, c
       if (now.waiting && field === 'definition' && now.step) return <div className="term-describing">
         {now.text ? <p>{now.text}</p> : <Shimmer>{now.step}</Shimmer>}{now.thought && <Thinking thought={now.thought}/>}</div>;
       if (now.waiting) return <i className="term-writing-cell" aria-hidden="true"/>;
-      return <><Field row={row} field={field} domains={now.domains} busy={busy || settling} save={value => edit(row.line, field, value)}/>
+      return <><Field row={row} field={field} domains={now.domains} busy={busy || settling} save={value => save(row.line, field, value)}/>
         {field === 'definition' && now.notice && <small className="term-problem">{now.notice}</small>}
         {field === 'definition' && now.thought && <Thinking thought={now.thought}/>}</>;
     }}/>;

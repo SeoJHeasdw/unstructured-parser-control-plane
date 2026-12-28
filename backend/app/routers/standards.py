@@ -279,7 +279,7 @@ def entries(request: Request, kind: str, q: str = Query("", max_length=200), off
         page = matched[offset:offset + limit]
         if kind == "terms" and page:
             book = links.catalog(store, db)
-            page = [{**entry, **book.describe(entry)} for entry in page]
+            page = [{**entry, **book.describe(entry, spelling=True)} for entry in page]
         if kind == "words" and page:
             waiting = similar.requested(db, "pending")
             page = [{**entry, "usage_terms": usage.word_terms(db, entry["name"]),
@@ -572,6 +572,7 @@ class Note(BaseModel):
 
 
 class Advice(BaseModel):
+    schema_name: str = Body("", alias="schema", max_length=200)
     source: int | None = None
     system: str = Body("", max_length=200)
     column: str = Body(..., min_length=1, max_length=200)
@@ -689,8 +690,8 @@ def copy_source(request: Request, source: int, body: SourceMove):
 
 
 @router.delete("/sources/{source}")
-def remove_source(request: Request, source: int):
-    return library.remove_file(_store(request), source)
+def remove_source(request: Request, source: int, digest: str = ""):
+    return library.remove_file(_store(request), source, digest)
 
 
 @router.get("/sources/{source}/reader")
@@ -876,7 +877,9 @@ class Requested(BaseModel):
 class Application(Requested):
     author: str = Body(..., max_length=40)
     note: str = Body("", max_length=120)
-    held: int | None = Body(None, ge=0)         # 신청 전 검사가 찾은 충돌 행 수. 주면 그 행을 보류하고 나머지를 신청한다
+    held: int | None = Body(None, ge=0)
+    held_lines: list[int] | None = None
+    dictionary_version: int | None = None
 
 
 @router.get("/designs")
@@ -928,11 +931,15 @@ def design_rows_add(request: Request, design: int, body: ColumnInput, apply: boo
 
 @router.post("/designs/{design}/rows/remove")
 def design_rows_remove_listed(request: Request, design: int, body: ColumnInput, apply: bool = False,
-                              author: str = Query("", max_length=40)):
+                              author: str = Query("", max_length=40), preview: str = ""):
     """Excel·붙여넣기로 받은 원천 목록의 행을 DEL_YN=Y로. apply가 거짓이면 찾은 행 수만 센다."""
     if apply and not author.strip():
         raise HTTPException(422, "요청자 이름을 입력해 주세요.")
-    return designs.remove_listed(_store(request), design, _column_rows(request, body), author, apply)
+    rows = _column_rows(request, body)
+    for row in rows:
+        row["system"] = row.get("system") or body.system.strip()
+        row["table"] = row.get("table") or body.table.strip()
+    return designs.remove_listed(_store(request), design, rows, author, apply, preview)
 
 
 @router.post("/designs/{design}/remove")
@@ -1286,6 +1293,7 @@ def registration_edit(request: Request, rid: int, line: int, body: RegistrationC
 
 
 class Choice(RowVersion):
+    confirm_replace: bool = False
     name: str = Body(..., max_length=80)
     english: str = Body("", max_length=200)
     abbr: str = Body("", max_length=128)

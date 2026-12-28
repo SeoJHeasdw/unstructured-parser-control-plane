@@ -4,7 +4,7 @@ import re
 
 from fastapi import HTTPException
 
-from app.standards import recommendation_jobs as jobs, recommendation_review as review, recommendations as drafts
+from app.standards import register, recommendation_jobs as jobs, recommendation_review as review, recommendations as drafts
 from app.standards.dictionary import name_key
 from app.standards.workflow import encode
 
@@ -33,6 +33,7 @@ def board(store, job, mode, offset, limit):
         item = jobs.get(db, job)
     changed = changed_groups(store, item)
     with store.session() as db:
+        lexicon = store.lexicon(db)
         duplicate = set()
         if mode == "duplicate":
             entries, _ = review.collect(db, job)
@@ -55,7 +56,15 @@ def board(store, job, mode, offset, limit):
                     or (not applied and rec["live_state"] != row["state"])):
                 state = "stale"
             proposal = json.loads(rec["result"]) if state == "completed" and rec["result"] else {}
-            ready = bool(applied and not rec["batch"] and state not in ("queued", "running", "unknown_delivery", "stale"))
+            reason = ""
+            if applied and rec["live_state"] in register.OPEN:
+                if rec["batch"] and rec["live_state"] == "rejected":
+                    reason = "반려"
+                elif state == "stale" or rec["batch"]:
+                    reason = "판 변경"
+                else:
+                    reason = review.blocked(live, lexicon)
+            ready = bool(applied and not reason and rec["live_state"] == "reviewed" and not rec["batch"] and state not in ("queued", "running", "unknown_delivery", "stale"))
             if mode != "all" and not {
                 "completed": state == "completed", "unsupported": proposal and not proposal["standard"] and not any("target" in c for c in proposal["nonstandard"]),
                 "duplicate": row["line"] in duplicate, "stale": state == "stale", "applied": ready,
@@ -70,7 +79,7 @@ def board(store, job, mode, offset, limit):
                     selected = {k: live.get(k, "") for k in (*review.FIELDS, "basis", "citation")}
                 rows.append({**{k: row[k] for k in ("line", "group_id", "system", "schema", "table", "column", "name")},
                              "execution_state": state, "applied_version": applied, "selected": selected,
-                             "batch": rec["batch"], "ready": ready,
+                             "batch": rec["batch"], "ready": ready, "blocked": reason, "design": item["design"],
                              **{k: [c["name"] for c in proposal.get(k, [])] for k in ("standard", "nonstandard")},
                              "dictionary": [c["name"] for c in proposal.get("dictionary", []) if c.get("basis") != "단어 조합"],
                              "composed": [c["name"] for c in proposal.get("dictionary", []) if c.get("basis") == "단어 조합"]})

@@ -128,7 +128,10 @@ class SourceService:
         if root_index is not None:
             root_path, rel = self.folder(root_index, folder or "")
             root = str(root_path)
-        return self.store.update_source(source_id, name=name, root=root, folder=rel)
+        with self._lock:
+            if root is not None and self.job and self.job["source_id"] == source_id:
+                raise Busy("원천 비교·반영이 끝난 뒤 폴더를 바꾸세요.")
+            return self.store.update_source(source_id, name=name, root=root, folder=rel)
 
     def remove(self, source_id: str) -> None:
         """원천과 그 장부·비교 기록을 지운다. 문서함의 문서는 그대로 둔다."""
@@ -323,6 +326,8 @@ class SourceService:
         source = self.get(source_id)
         if scan["state"] != "ready":
             raise SourceError("판정이 끝난 비교만 반영할 수 있습니다.")
+        if (source["root"], source["folder"]) != (scan["root"], scan["folder"]):
+            raise Conflict("원천 폴더가 바뀌었습니다. 현재 폴더로 다시 비교해 주세요.")
         if scan["base_scan_id"] != source["last_scan_id"]:
             raise Conflict(STALE)
         folder = self._located(scan["root"], scan["folder"])

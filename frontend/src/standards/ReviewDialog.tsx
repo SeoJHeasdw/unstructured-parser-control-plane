@@ -167,7 +167,7 @@ export default function ReviewDialog({ batch, selection, walk, close, done, ai, 
     {editing === item.id && <CorrectionFields item={item} patch={corrections[item.id] ?? {}} busy={busy} update={values=>revise(item.id,values)}/>}
   </>;
 
-  return <Modal open size="lg" initialFocus={nameRef} submitOnEnter={!changed && editing === undefined}
+  return <Modal open size="lg" initialFocus={nameRef} submitOnEnter={!changed && editing === undefined && !note.trim()}
     title={single ? single.name + ' · ' + actions[single.action] + ' 검토' : (selection ? '선택한 ' : '묶음 전체 ') + count.toLocaleString() + '건 처리'}
     subtitle={single ? undefined : '요청 #' + batch.id + ' · ' + kinds[batch.kind] + ' · ' + batch.author + ' 요청' + (batch.label ? ' · ' + batch.label : '')}
     extra={walk && walk.total > 1 && <div className="review-walk" role="group" aria-label="검토 항목 이동">
@@ -224,7 +224,8 @@ export default function ReviewDialog({ batch, selection, walk, close, done, ai, 
         <label><span>관리자 이름</span><input ref={nameRef} required placeholder="검토 이력에 남을 이름" value={reviewer} maxLength={40} onChange={e => setReviewer(e.target.value)}/></label>
         {practice ? <p>실습 사전에만 반영됩니다.</p> : <label><span>관리자 키</span><input required type="password" autoComplete="off"
           placeholder="사전 PC의 .admin-key" value={key} onChange={e => setKey(e.target.value)}/></label>}
-        <label><span>검토 의견 · 반려 시 필수</span><textarea placeholder="반려 시 수정할 항목과 판단 근거를 적어 주세요." rows={4} maxLength={500} value={note} onChange={e => setNotes({...notes,[slot]:e.target.value})}/></label>
+        <label><span>검토 의견 · 반려 시 필수</span><textarea onKeyDown={event => { if (event.key==='Enter' && (event.ctrlKey || event.metaKey)) event.stopPropagation(); }}
+          placeholder="반려 시 수정할 항목과 판단 근거를 적어 주세요." rows={4} maxLength={500} value={note} onChange={e => setNotes({...notes,[slot]:e.target.value})}/></label>
         {error && <p className="std-error" role="alert">{error}</p>}
       </aside>
     </div>

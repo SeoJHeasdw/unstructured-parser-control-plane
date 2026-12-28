@@ -245,10 +245,14 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
    // keptTail은 setDocuments 갱신 함수가 먼저 돌며 채운다(documents 훅이 listMeta 훅보다 앞). 받은 행 수로도 한 번 더 본다.
    setListMeta(meta => ({total: body.total, next: !q.qc && !reset && (keptTail || loadedCount.current > limit) ? meta.next : body.next_cursor,
      facets: body.facets, legacy: !!body.legacy}));
+   const changed = seenStamp.current !== null && body.stamp !== seenStamp.current;
+   if (changed && !manual) setSummaryRevision(n => n + 1);
    seenStamp.current = body.stamp ?? null;
    setListError('');
    // 쪽 밖에서 처리 중인 접수 문서는 따로 묻는다: 완료 알림을 놓치지 않게.
    const inWindow = new Set(body.documents.map(doc => doc.id));
+   const selected = latestView.current.selectedId;
+   if (changed && selected && !inWindow.has(selected)) setDetailRevision(n => n + 1);
    const missing = [...watchedJobs.current].filter(id => !inWindow.has(id));
    if (missing.length && !body.legacy) {
     try { const extra = await getDocumentsByIds(missing); if (isCurrent()) setOutside(extra); } catch { }
@@ -297,7 +301,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
    try {
     const stamp = await getDocumentStamp(controller.signal);
     if (stopped) return 'skipped';
-    if (seenStamp.current !== null && stamp !== seenStamp.current) { setSummaryRevision(n => n + 1); await refresh(); return 'changed'; }
+    if (seenStamp.current !== null && stamp !== seenStamp.current) { await refresh(); return 'changed'; }
     if (seenStamp.current === null) seenStamp.current = stamp;
     return 'same';
    } catch { return 'skipped'; /* 표식을 못 읽으면 다음 확인에서 다시 묻는다 */ }
@@ -339,6 +343,7 @@ export default function LiveWorkspace({ active = true, route, onRoute, onNavigat
    .then(detail => {
     if (controller.signal.aborted || !mounted.current) return;
     setDetailRead({id:selectedId, doc:detail});
+    setOutside(previous => previous.map(item => item.id === detail.id ? detail : item));
     setDocuments(previous => {
      return previous.map(item => item.id === detail.id && Date.parse(detail.updated_at) >= Date.parse(item.updated_at) ? {...detail, qc: item.qc} : item);
     });

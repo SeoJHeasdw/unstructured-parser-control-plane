@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS source_assets(
     source INTEGER PRIMARY KEY REFERENCES sources, folder TEXT NOT NULL, format TEXT NOT NULL,
     content BLOB NOT NULL, pages INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS removed_term_fields(term TEXT PRIMARY KEY, fields TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS term_evidence(
     term TEXT, digest TEXT, location TEXT, quote TEXT, PRIMARY KEY(term,digest,location,quote)
 );
@@ -94,6 +95,8 @@ CREATE TABLE IF NOT EXISTS registrations(
     id INTEGER PRIMARY KEY, design INTEGER REFERENCES designs, author TEXT, created TEXT,
     prompt TEXT NOT NULL DEFAULT '', documents TEXT, lines TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS registration_linked(
+    registration INTEGER NOT NULL, line INTEGER NOT NULL, PRIMARY KEY(registration,line));
 CREATE TABLE IF NOT EXISTS registration_rows(
     registration INTEGER REFERENCES registrations, line INTEGER, payload TEXT NOT NULL, PRIMARY KEY(registration,line)
 );
@@ -314,6 +317,8 @@ class StandardsStore:
             if legacy.exists():
                 # published 행이 없으면 read가 같은 이름의 JSON 파일을 다시 읽는다.
                 db.execute("INSERT INTO published VALUES(?, 'reset', 'null')", (kind,))
+            if kind == "terms":
+                db.execute("DELETE FROM removed_term_fields")
             if kind in ("words", "terms"):
                 db.execute("DELETE FROM word_usage")
                 db.execute("DELETE FROM word_terms")

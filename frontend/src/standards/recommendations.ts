@@ -49,9 +49,9 @@ export type Detail = Job & {
   group_scopes:{group_id:number;table:string;area:string;documents:number[]}[];
 };
 export type Values = Pick<Candidate,'name'|'english'|'abbr'|'domain'|'definition'>;
-export type Applied = Values & {basis:string;citation:string;words:string};
+export type Applied = Values & {blocked?:string; basis:string;citation:string;words:string};
 export type BoardRow = Omit<Frozen,'version'> & {
-  execution_state:string; applied_version:number|null; batch:number|null; selected:Applied|null;
+  design?:number; blocked?:string; execution_state:string; applied_version:number|null; batch:number|null; selected:Applied|null;
   dictionary?:string[];composed?:string[];standard:string[]; nonstandard:string[]; ready:boolean;
 };
 export type RowDetail = {

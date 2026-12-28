@@ -6,7 +6,7 @@ import re
 
 from fastapi import HTTPException
 
-from app.standards import library, links
+from app.standards import columns, library, links
 from app.standards.dictionary import domain_label, identity, name_key, short_path, source_path
 
 DOCS = """SELECT s.id,s.title,s.digest,f.path FROM sources s
@@ -32,6 +32,14 @@ def _key(term):
     return json.dumps(identity("terms", term), ensure_ascii=False)
 
 
+def follow_sources(db, before, after):
+    old = set(map(name_key, _paths(before)))
+    new = set(map(name_key, _paths(after)))
+    if old < new or (new and new < old):
+        db.execute("UPDATE OR IGNORE term_evidence SET term=? WHERE term=?", (_key(after), _key(before)))
+        db.execute("DELETE FROM term_evidence WHERE term=?", (_key(before),))
+
+
 def pin(store, body):
     library.sync(store)
     with store.session(write=True) as db:
@@ -51,7 +59,7 @@ def _paths(term):
     return [source_path(s) for s in term.get("sources", [])]
 
 
-def _matches(rows, path):
+def _matches(rows, path, ambiguous=()):
     fields, open_paths = [defaultdict(list) for _ in MATCH], defaultdict(list)
     for row in rows:
         line = row["line"]
@@ -61,7 +69,7 @@ def _matches(rows, path):
             if s["system"]:
                 (fields[1] if s.get("schema") else open_paths)[(source_path(s) if s.get("schema") else short_path(s)).upper()].append(line)
             for rank, token in ((1, short_path(s)), (2, s["table"] + "." + s["column"]), (3, s["column"])):
-                if token and (rank != 1 or s["system"]):
+                if token and (rank != 1 or s["system"] and name_key(short_path(s)) not in ambiguous):
                     fields[rank][token.upper()].append(line)
         if not path:
             if row.get("abbr"):
@@ -75,7 +83,9 @@ def _matches(rows, path):
         tokens = set(TOKEN.findall(quote.upper()))
         qualified = [re.sub(r"\s", "", v).upper() for v in PATH.findall(quote)]
         cells = [v.strip().upper() for v in quote.split("|")]
-        if len(cells) >= 3 and all(TOKEN.fullmatch(v) for v in cells[:3]):
+        if len(cells) >= 4 and all(TOKEN.fullmatch(v) for v in cells[:4]) and ".".join(cells[:4]) in fields[1]:
+            qualified.append(".".join(cells[:4]))
+        elif len(cells) >= 3 and all(TOKEN.fullmatch(v) for v in cells[:3]):
             qualified.append(".".join(cells[:3]))
         found = {}
         for value in qualified:
@@ -106,13 +116,13 @@ def _matches(rows, path):
     return match
 
 
-def _hits(db, rows, path="", source=0):
+def _hits(db, rows, path="", source=0, ambiguous=()):
     lookup = {_key(row): row["line"] for row in rows}
     saved = defaultdict(set)
     for r in db.execute("SELECT * FROM term_evidence"):
         if r["term"] in lookup:
             saved[r["digest"], r["location"], r["quote"]].add(lookup[r["term"]])
-    match = _matches(rows, path)
+    match = _matches(rows, path, ambiguous)
     seen = set()
     hits = []
     query, args = (" WHERE p.source=?", (source,)) if source else ("", ())
@@ -142,6 +152,7 @@ def explore(store, kind, line, path, version):
     with store.session() as db:
         data = {k: store.read(k, db) for k in ("terms", "words", "domains")}
         terms = (data["terms"] or {}).get("entries", [])
+        ambiguous = columns.crowded_paths(s for term in terms for s in term.get("sources", []))
         book = links.catalog(store, db)
         docs = {d["id"]: d for d in db.execute(DOCS)}
         nodes, hits = {}, []
@@ -183,7 +194,7 @@ def explore(store, kind, line, path, version):
                     add("terms", other, "동명 용어")
                 elif set(_paths(row)).intersection(_paths(other)):
                     add("terms", other, "원천 공유")
-            hits = _hits(db, [row])
+            hits = _hits(db, [row], ambiguous=ambiguous)
             focus["checks"] = book.describe(row)["checks"]
         elif kind in ("words", "domains"):
             if kind == "words":
@@ -207,7 +218,7 @@ def explore(store, kind, line, path, version):
             for term in terms:
                 if any(p.rpartition(".")[0] == path.rpartition(".")[0] for p in _paths(term)):
                     add("terms", term, "같은 테이블")
-            hits = _hits(db, owners, path=path)
+            hits = _hits(db, owners, path=path, ambiguous=ambiguous)
         else:
             if line not in docs or version and version != docs[line]["digest"]:
                 raise HTTPException(409, "자료가 변경되었거나 이동했습니다. 업무 자료에서 다시 선택하세요.")
@@ -216,7 +227,7 @@ def explore(store, kind, line, path, version):
                 other = b if a == line else a
                 if other in docs:
                     nodes["source", other] = document(docs[other], "연결 자료")
-            hits = _hits(db, terms, source=line)
+            hits = _hits(db, terms, source=line, ambiguous=ambiguous)
             by_line = {t["line"]: t for t in terms}
             for hit in hits:
                 add("terms", by_line[hit["term"]], "직접 연결" if hit["saved"] else hit["match"])

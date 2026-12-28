@@ -66,7 +66,9 @@ function SameList({ same, onNavigate }: { same: SamePlace[]; onNavigate: (route:
       <span className="sr-doc">{place.name}</span>
       <span>#{place.index + 1}</span>
       <span className={'ui-pill' + (place.same_file ? ' is-accent' : '')}>{place.same_file ? '같은 원본 파일' : '다른 파일'}</span>
-      <SearchSource place={place} onNavigate={onNavigate}/>
+      {place.flags?.filter(flag => SHOWN_FLAGS.includes(flag)).map(flag =>
+        <span key={flag} className={`ui-pill is-${flagMeta(flag).tone === 'bad' ? 'bad' : 'warn'}`} data-tip={flagMeta(flag).desc}>{flagMeta(flag).label}</span>)}
+      <SearchSource place={place} stale={place.is_stale} onNavigate={onNavigate}/>
     </li>)}</ul>
   </details>;
 }

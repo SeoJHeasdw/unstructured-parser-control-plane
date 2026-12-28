@@ -113,9 +113,11 @@ def test_a_listed_sheet_marks_its_rows_deleted_and_counts_what_it_could_not_find
                 json={"text": COLUMNS + "MES\tA\tORD\tA1\t\nMES\tA\tORD\tA2\t\nERP\tB\tSO\tB1\t"})
     body = {"text": COLUMNS + "MES\tA\tORD\tA2\t\nERP\tB\tSO\tNONE\t\n\t\t\tX\t"}
     url = f"{ROOT}/designs/{design}/rows/remove"
-    assert client.post(url, json=body).json() == {"found": 1, "pending": 0, "missing": 1, "invalid_count": 1}
+    result = client.post(url, json=body).json()
+    preview = result.pop("preview")
+    assert result == {"found": 1, "pending": 0, "missing": 1, "invalid_count": 1}
     assert client.post(url, params={"apply": True}, json=body).status_code == 422
-    assert client.post(url, params={"apply": True, "author": "모델링"}, json=body).json()["found"] == 1
+    assert client.post(url, params={"apply": True, "author": "모델링", "preview": preview}, json=body).json()["found"] == 1
     assert [r["column"] for r in page(client, design)["rows"]] == ["A1", "B1"]
     assert client.post(url, params={"apply": True, "author": "모델링"}, json=body).status_code == 422
 

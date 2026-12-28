@@ -6,6 +6,8 @@ import { WorkspaceLink } from '../WorkspaceLink';
 import { LoadBar, toast } from '../ui';
 import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
+import { handover } from './designs';
+import { useUpdates } from './sync';
 import { practice } from './api';
 import DocumentReader from './DocumentReader';
 import type { SourceTarget } from './governance';
@@ -38,6 +40,22 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
   const [asking,setAsking]=useState<AppliedRow[]>();
   const [busy,setBusy]=useState(false);
   const [metrics,setMetrics]=useState(false);
+  useUpdates(true, 'requests', refresh);
+  useUpdates(true, 'dictionary', () => {
+    if (asking || Object.keys(selected).length) toast('사전이 바뀌어 선택을 해제했습니다. 현재 원천에서 용어를 확인하세요.', {tone:'info'});
+    setSelected({});
+    setAsking(undefined);
+    refresh();
+  });
+  async function reopen(row:api.BoardRow) {
+    if (!row.design || busy) return;
+    setBusy(true);
+    try {
+      const work = await handover(row.design, {lines:[row.line]});
+      onNavigate({page:'register', work:work.id});
+    } catch(e) {setProblem((e as Error).message);}
+    finally {setBusy(false);}
+  }
   const lines=Object.keys(selected).map(Number);
   const ready=Object.values(selected).filter((r):r is AppliedRow=>!!r);
   useEffect(()=>{
@@ -51,7 +69,8 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
         const next={...previous};
         for(const row of data.rows) {
           const saved=next[row.line];
-          if(saved && (!row.ready || saved.applied_version!==row.applied_version)) next[row.line]=null;
+          if (row.batch || row.blocked) delete next[row.line];
+          else if(saved && (!row.ready || saved.applied_version!==row.applied_version)) next[row.line]=null;
         }
         return next;
       });
@@ -157,7 +176,9 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
                   {kind==='standard' && !!r.dictionary?.length && <button className="text-button term-dictionary" onClick={()=>setLine(r.line)}>이름 일치 · {r.dictionary.join(' · ')}</button>}
                   {kind==='nonstandard' && !!r.composed?.length && <button className="text-button term-dictionary" onClick={()=>setLine(r.line)}>단어 조합 · {r.composed.join(' · ')}</button>}</td>)}
                 <td className="term-final"><b>{r.selected?.name || '—'}</b>
-                  {r.selected && <small>{[r.selected.english,r.selected.abbr].filter(Boolean).join(' · ')}</small>}<small>{r.batch?'신청 #'+r.batch:r.applied_version?'판 '+r.applied_version:''}</small></td>
+                  {r.selected && <small>{[r.selected.english,r.selected.abbr].filter(Boolean).join(' · ')}</small>}<small>{r.batch?'신청 #'+r.batch:r.applied_version?'판 '+r.applied_version:''}</small>
+                  {r.blocked && <><small>{r.blocked}</small><button className="text-button" disabled={busy}
+                    onClick={()=>reopen(r)}>현재 원천으로 등록 계속</button></>}</td>
               </tr>)}</tbody></table>
               {!result?.rows.length && (result ? <p className="std-note">해당 행이 없습니다.</p> : <LoadBar label="작업표를 불러오는 중…"/>)}
             </div>
@@ -172,7 +193,12 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
     {metrics && <MetricsDialog id={id} close={()=>setMetrics(false)}/>}
     {command && <CommandDialog job={job} command={command} close={()=>setCommand(undefined)} refresh={refresh}/>}
     {line && <RowReview key={line} id={id} line={line} close={()=>setLine(undefined)} read={setReading} again={again}
-      applied={row=>{setSelected({...selected,[row.line]:row});setLine(undefined);
+      applied={row=>{
+        if (row.blocked) {
+          setSelected(prev=>{const next={...prev};delete next[row.line];return next;});setLine(undefined);
+          toast(row.line+'행 원천 적용 · '+row.blocked,{tone:'info'});refresh();return;
+        }
+        setSelected({...selected,[row.line]:row});setLine(undefined);
         toast(row.line+'행에 '+row.name+'을 적용하고 신청 대상으로 선택했습니다.');refresh();}}/>}
     {reading && <DocumentReader target={reading} close={()=>setReading(undefined)}/>}
     {asking && <SubmitReview rows={asking} id={id} unfinished={job.target-(job.counts.completed || 0)}

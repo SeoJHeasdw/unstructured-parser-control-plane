@@ -38,7 +38,7 @@ class Catalog:
         raw = name_key(term.get("domain", ""))
         return self.domains.get(raw) or (self.domains.get(name_key(parts[-1]) + raw) if parts and raw else None)
 
-    def describe(self, term):
+    def describe(self, term, *, spelling=False):
         parts = self.parts(term)
         words = [self.words.get(name_key(p)) for p in parts]
         domain = self.resolve(term, parts)
@@ -47,6 +47,11 @@ class Catalog:
             checks.append("구성 단어 확인 필요")
         if parts and name_key("".join(parts)) != name_key(term["name"]):
             checks.append("단어 조합과 용어명이 다릅니다")
+        if spelling:
+            for key, label in (("abbr", "약어와"), ("english", "영문명과")):
+                expected = computed(self.words, parts, key)
+                if expected and term.get(key) and expected != term[key]:
+                    checks.append(f"단어 사전 {label} 다름 · {expected}")
         if not term.get("sources"):
             checks.append("원천 미연결")
         if any(not s["system"] for s in term.get("sources", [])):

@@ -7,7 +7,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from app.standards import column_filters, columns, links, naming
+from app.standards import column_filters, columns, links, naming, relations
 from app.standards.dictionary import (KINDS, ISSUES, comparable, name_key, to_dict, identity, is_deleted, source_path, from_dict,
                                       number_words)
 from app.standards.import_sheet import prepare
@@ -85,6 +85,9 @@ def compare(kind, existing, pasted, body, book):
             after["deleted"] = ""
         if before and after == before:
             continue
+        if before and not is_deleted(before) and is_deleted(after):
+            changes.append(("delete", before["name"], before, None, warnings[item.line]))
+            continue
         notes = warnings[item.line]
         if kind == "terms":
             if not before:
@@ -99,7 +102,7 @@ def compare(kind, existing, pasted, body, book):
             notes.append("분류어로 승인된 단어인지 확인하세요")
         if item.line in body.prefixes:
             notes.append("제외한 검토 메모 · " + body.prefixes[item.line])
-        if not getattr(item, "abbr", "") and after.get("abbr"):
+        if after.get("abbr") and ISSUES["missing_abbr"] in notes:
             notes.remove(ISSUES["missing_abbr"])
         changes.append(("edit" if before else "add", item.name, before, after, notes))
     if mode in ("delete", "replace"):
@@ -301,6 +304,42 @@ def change_list(store, status, batch, q, offset, limit, action, kind="", column_
         return {"total": total, "items": items}
 
 
+def paired_words(db, batch, selected, corrections):
+    pending = db.execute("SELECT id,prior,proposed FROM changes WHERE batch=? AND status='pending'", (batch,))
+    added, removed, similar = {}, [], {}
+    for cid, prior, proposed in pending:
+        before, after = json.loads(prior), json.loads(proposed)
+        if not after or is_deleted(after):
+            continue
+        key = name_key(after["name"])
+        if not before or is_deleted(before):
+            added[key] = cid
+            continue
+        for alias in set(map(name_key, before.get("synonyms", []))) - set(map(name_key, after.get("synonyms", []))):
+            removed.append((cid, alias, before))
+        for other in set(map(name_key, after.get("similar", []))) - set(map(name_key, before.get("similar", []))):
+            similar[key, other] = cid
+
+    def together(a, b):
+        if (a in selected) != (b in selected):
+            raise HTTPException(409, "서로 연결된 단어 변경입니다. 같은 묶음에서 두 항목을 함께 선택해 처리하세요.")
+        return a in selected
+
+    for owner, alias, before in removed:
+        if alias not in added or not together(owner, added[alias]) or corrections is None:
+            continue
+        new = corrections[added[alias]]
+        meaning = name_key(new.get("description", ""))
+        if name_key(new["name"]) != alias or not meaning or meaning in (
+                name_key(before.get("description", "")), name_key(corrections[owner].get("description", ""))):
+            raise HTTPException(409, f"동의어에서 승격하는 단어의 이름을 유지하고 ‘{before['name']}’와 다른 정의를 입력하세요.")
+    for (key, other), a in similar.items():
+        if (other, key) in similar and together(a, similar[other, key]) and corrections is not None:
+            after = corrections[a]
+            if name_key(after["name"]) != key or other not in map(name_key, after.get("similar", [])):
+                raise HTTPException(409, "한 쌍의 유의어는 양쪽 이름과 연결을 유지하세요. 관계를 바꾸려면 함께 반려하세요.")
+
+
 def selection(db, body):
     if bool(body.ids) == bool(body.all_pending):
         raise HTTPException(422, "선택한 후보 또는 묶음 전체 중 하나를 지정해 주세요.")
@@ -313,6 +352,8 @@ def selection(db, body):
     rows = db.execute(sql + " ORDER BY c.id", (body.batch, *body.ids)).fetchall()
     if not batch or not rows or len(rows) != (body.all_pending or len(body.ids)):
         raise HTTPException(409, "다른 관리자가 먼저 처리했습니다. 대기 목록을 새로 읽어 주세요.")
+    if batch["kind"] == "words" and body.ids:
+        paired_words(db, batch["id"], {r["id"] for r in rows}, None)
     return batch, rows
 
 
@@ -379,6 +420,9 @@ def preview_changes(store, db, batch, rows, corrections):
     kind = batch["kind"]
     edits = [(json.loads(r["prior"]), json.loads(r["proposed"])) for r in rows]
     book = links.catalog(store, db) if kind != "words" else None
+    for before, after in edits:
+        if before and not is_deleted(before) and after and is_deleted(after):
+            raise HTTPException(409, "삭제 표시가 수정으로 신청됐습니다. 반려한 뒤 삭제로 다시 신청하세요.")
     if book:
         for row, (_, after) in zip(rows, edits):
             if not row["signature"] or row["signature"] == links.binding(book, kind, after):
@@ -404,6 +448,8 @@ def preview_changes(store, db, batch, rows, corrections):
             signatures[cid] = links.binding(book, kind, after)
     final = modified(store, db, kind, edits)
     if kind == "words":
+        proposed = {r["id"]: after for r, (_, after) in zip(rows, edits)}
+        paired_words(db, batch["id"], proposed.keys(), proposed)
         check_words(final.values(), {name_key(after["name"]) for _, after in edits if after})
     effects, choices, groups = links.plan(store, db, kind, edits, final)
     impact = links.impact(effects, choices, groups)
@@ -468,6 +514,23 @@ def save_correction(db, cid, result, kind):
                    (encode(row), columns.search_text(row), design, line))
 
 
+def term_changes(store, db, rows, final):
+    book = links.catalog(store, db)
+    for row in rows:
+        before = json.loads(row["prior"])
+        if not before:
+            continue
+        if row["action"] == "delete":
+            parts = book.parts(before)
+            derived = [key for key in ("abbr", "english")
+                       if before.get(key) and before[key] == links.computed(book.words, parts, key)]
+            db.execute("INSERT OR REPLACE INTO removed_term_fields VALUES(?,?)", (relations._key(before), encode(derived)))
+        elif not before.get("id"):
+            after = final.get(identity("terms", json.loads(row["proposed"])))
+            if after and not after.get("id") and name_key(before["name"]) == name_key(after["name"]):
+                relations.follow_sources(db, before, after)
+
+
 def approve(store, db, batch, rows, body, reviewer, address, decided):
     final, effects, impact = preview_changes(store, db, batch, rows, body.corrections)
     if (body.corrections or body.impact) and body.impact != impact["version"]:
@@ -482,6 +545,8 @@ def approve(store, db, batch, rows, body, reviewer, address, decided):
         save_correction(db, cid, result, batch["kind"])
     if batch["kind"] == "words":
         links.rebind(store, db)
+    if batch["kind"] == "terms":
+        term_changes(store, db, rows, final)
     version = publish(db, batch["kind"], final, batch["label"], reviewer, address, decided)
     for kind, edits in effects.items():
         updated = modified(store, db, kind, edits)
@@ -561,12 +626,24 @@ def restore(store, kind, lines, reviewer, note, address):
             if not row or not is_deleted(row):
                 raise HTTPException(409, f"{line}행은 삭제된 항목이 아닙니다. 사전을 새로 읽어 주세요.")
             after = {**row, "deleted": ""}
+            if kind == "terms":
+                book = links.catalog(store, db)
+                parts = book.parts(after)
+                archived = db.execute("SELECT fields FROM removed_term_fields WHERE term=?", (relations._key(row),)).fetchone()
+                if archived:
+                    for key in json.loads(archived[0]):
+                        value = links.computed(book.words, parts, key)
+                        if not value:
+                            raise HTTPException(409, "용어를 복원하기 전에 현재 구성 단어와 영문 표기를 확인하세요.")
+                        after[key] = value
             existing[by_line[line]] = after
             edits.append((row, after))
         if kind == "words":
             check_words(existing.values(), {name_key(after["name"]) for _, after in edits})
             links.rebind(store, db)
         decided, reviewer = now(), reviewer.strip()
+        if kind == "domains":
+            links.plan(store, db, kind, [(None, after) for _, after in edits], existing)
         version = publish(db, kind, existing, "삭제 복원", reviewer, address, decided)
         batch = db.execute("INSERT INTO batches(kind,label,author,submitted,address,base) VALUES(?,?,?,?,?,?)",
                            (kind, "삭제 복원", reviewer, decided, address, current.get("fingerprint"))).lastrowid

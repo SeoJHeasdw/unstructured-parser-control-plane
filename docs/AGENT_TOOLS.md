@@ -137,6 +137,8 @@ flowchart LR
 
 ## 5. 검수 흐름
 
+메일·ZIP이 있는 묶음은 `batch-outcomes`가 상위 문서별로 안쪽까지 센 미열람 수(`unread`)와 그중 처리 중인 수(`working`)와 실패 수(`failed_inside`)를 준다. `parse`·`wait`는 내부 파일이 처리 중이면 다시 `wait`하도록 안내한다. 처리 종료 뒤에도 읽지 못한 수를 따로 보인다. 여러 상위 문서가 같은 첨부를 가리키면 각 상위 문서에서 센다.
+
 1. `verify(id="D12")` → 판정 상태와 의심 지점(우선순위 순 20곳). 예: `S3 [높음] 3쪽 2줄 → 결과 줄 120: 원본 '0.5'이(가) 결과에서 '05'(으)로 다릅니다.` 아래에 원본 줄과 결과 줄을 함께 보인다. 더 있으면 마지막 줄의 `verify(id="D12", offset=20)`으로 이어 보고, `severity="high"`·`page=3`으로 좁힌다.
 2. 의심 지점의 같은 위치를 `source(id="D12", page=3)`와 `read(id="D12", page=3)`로 읽어 직접 비교한다. 원본에서 글자 찾기는 `source(..., find="0.5 mL")`.
 3. 사람이 볼 곳을 `flag(id="D12", spot="S3", note="소수점이 빠진 것으로 보임")`으로 올린다. 직접 찾은 곳이면 `flag(id="D12", page=3, line=120, note="…", source_text="…", result_text="…")`. 결과: `검수 요청을 올렸습니다 — V7 · D12 3쪽 결과 줄 120`과 원문 대조 링크(`?view=live&doc=<ID>&review=source&page=3&line=120&check=V7`).

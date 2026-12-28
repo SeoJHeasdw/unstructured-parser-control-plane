@@ -145,7 +145,7 @@ _STATUSES = ("all", "attention", "uploaded", "processing", "completed", "failed"
 @router.get("", response_model=DocumentPage | DocumentList)
 def list_documents(request: Request, q: str | None = Query(None, max_length=200), status: str | None = Query(None, max_length=20),
                    format: str | None = Query(None, max_length=400), sort: str | None = Query(None, pattern="^(recent|updated|name)$"),
-                   cursor: str | None = Query(None, max_length=600), limit: int | None = Query(None, ge=1, le=500),
+                   cursor: str | None = Query(None, max_length=4096), limit: int | None = Query(None, ge=1, le=500),
                    ids: str | None = Query(None, max_length=33 * 200),
                    qc: str | None = Query(None, pattern="^(needs_review|undetermined|no_findings|pass_candidate)$")):
     """문서 목록. 조건이 없으면 전체 목록, 조건이 있으면 한 쪽과 전체 수·확장자/상태별 수."""

@@ -318,3 +318,27 @@ def test_unconfirmed_ai_estimates_and_different_meaning(harness, publish_standar
     assert saved["abbr"] == "EQ_CD" and saved["domain"] == "코드 V8" and saved["origins"]["domain"] == "ai"
     apply(client, url, 87, values={"abbr": "EQ_CD"})
     assert any(g["kind"] == "abbr" for g in client.get(url+"/conflicts").json()["items"])
+
+
+def test_rejection_retains_history_and_exposes_the_live_row(harness, words):
+    from tests.test_shared_governance import review
+    client = harness[0]
+    url = run(client, lines=[86])
+    apply(client, url, 86)
+    receipt = client.post(url + "/submit", json=submission(86)).json()
+    review(client, receipt, decision="rejected", note="재확인").raise_for_status()
+    row, = client.get(url + "/board").json()["rows"]
+    assert row["blocked"] == "반려" and row["batch"] == receipt["batch"] and not row["ready"]
+    client.post(f"{ROOT}/designs/{row['design']}/registrations", json={"lines": [86]}).raise_for_status()
+
+
+def test_unapproved_word_never_makes_a_bulk_row_ready(harness, publish_standard):
+    client = harness[0]
+    publish_standard(client, "words", "단어\t약어\n번호\tNO")
+    url = run(client, lines=[86])
+    assert apply(client, url, 86)["blocked"] == "표준 단어 승인 필요"
+    assert client.get(url + "/board?filter=applied").json()["total"] == 0
+    from tests.test_standards_governance import decide, propose
+    decide(client, propose(client, "words", text="단어\t약어\n설비\tEQ").json())
+    row, = client.get(url + "/board").json()["rows"]
+    assert row["blocked"] == "판 변경" and not row["ready"]

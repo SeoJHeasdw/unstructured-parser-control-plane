@@ -389,7 +389,10 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
             paths += [(path, f"'{path}'({_where(pasted, filled[0], line)})") for path in _aliases(parts[filled[0]])]
         elif parts["table"] and parts["column"]:
             schema = _source_cell(pasted, row, "schema")
-            path = source_path({**parts, "schema": schema}) if "." not in schema else ".".join(parts[key] for key in filled)
+            if any(c in schema for c in ".,;、\r\n"):
+                issues.append(Issue(line, "invalid_source", name, f"스키마 '{schema}'({_where(pasted, 'schema', line)}) · 구분 기호 확인"))
+                continue
+            path = source_path({**parts, "schema": schema})
             paths.append((path, _parts_note(pasted, parts, line)))
         elif filled == ["system"]:
             system_only = parts["system"]

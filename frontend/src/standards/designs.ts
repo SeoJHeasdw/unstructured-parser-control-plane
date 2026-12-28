@@ -40,12 +40,11 @@ export const load = (id:number,filter:Filter,page:number,readyOnly=false) =>
 export const choices = (id:number,filter:Filter,facet:string,valueQuery:string) =>
   send<Choices>(path(id)+'?'+new URLSearchParams([...query(filter),['facet',facet],['value_q',valueQuery]]));
 export const save = (id:number,edits:Edit[]) => send<Design>(path(id),json('PATCH',{edits}));
-/** held: 신청 전 검사가 찾은 충돌 행 수. 주면 그 행을 보류하고 나머지를 신청한다. */
-export const apply = (id:number,revision:number,author:string,note:string,scope:{lines:number[]}|{filters:Filter;count:number},held?:number) =>
-  send<Receipt>(path(id)+'/requests',json('POST',{revision,author,note,...scope,...(held ? {held} : {})}));
+export const apply = (id:number,revision:number,author:string,note:string,scope:{lines:number[]}|{filters:Filter;count:number},check?:RequestCheck) =>
+  send<Receipt>(path(id)+'/requests',json('POST',{revision,author,note,...scope,dictionary_version:check?.dictionary_version,...(check?.held ? {held:check.held,held_lines:check.held_lines} : {})}));
 export type Conflict = {name:string; message:string; lines:number[]; count:number;
   fields:{label:string; total:number; values:{value:string; count:number; line:number}[]}[]};
-export type RequestCheck = {rows:number; ready:number; terms:number; held:number; held_lines:number[]; conflicts_total:number; conflicts:Conflict[]};
+export type RequestCheck = {dictionary_version?:number; rows:number; ready:number; terms:number; held:number; held_lines:number[]; conflicts_total:number; conflicts:Conflict[]};
 /** 함께 신청할 수 없는 행을 미리 모두 찾는다. 저장하지 않는다. */
 export const checkRequest = (id:number,revision:number,scope:{lines:number[]}|{filters:Filter;count:number}) =>
   send<RequestCheck>(path(id)+'/requests/check',json('POST',{revision,...scope}));
@@ -56,13 +55,13 @@ type Scope = {lines:number[]} | {filters:Filter; count:number};
 export type RowsInput = PasteRequest & {samples?:boolean; system?:string; table?:string; area?:string};
 export type Added = {added:number; same:number; deleted:number; invalid:number[]; invalid_count:number;
   sample:Partial<Row>[]; samples?:Record<number,string>};
-export type Listed = {found:number; pending:number; missing:number; invalid_count:number};
+export type Listed = {preview:string; found:number; pending:number; missing:number; invalid_count:number};
 /** 원천 컬럼 더하기. apply가 거짓이면 새 행·이미 있는 행·삭제된 행 수만 센다. */
 export const addRows = (id:number,input:RowsInput,apply:boolean) =>
   send<Added>(path(id)+'/rows'+(apply ? '?apply=true' : ''),json('POST',input));
 /** Excel로 받은 원천 목록의 행을 DEL_YN=Y로. apply가 거짓이면 찾은 행 수만 센다. */
-export const removeListed = (id:number,input:RowsInput,apply:boolean,author:string) =>
-  send<Listed>(path(id)+'/rows/remove'+(apply ? '?'+new URLSearchParams({apply:'true',author}) : ''),json('POST',input));
+export const removeListed = (id:number,input:RowsInput,apply:boolean,author:string,preview="") =>
+  send<Listed>(path(id)+'/rows/remove'+(apply ? '?'+new URLSearchParams({apply:'true',author,preview}) : ''),json('POST',input));
 export const remove = (id:number,revision:number,author:string,scope:Scope) =>
   send<{count:number}>(path(id)+'/remove',json('POST',{revision,author,...scope}));
 export function restore(id:number,key:string,lines:number[]) {

@@ -359,16 +359,16 @@ def test_recent_work_counts_only_remaining_rows_before_limit_and_reopens_rejecti
     assert len(rows) == 100 and rows[0]["state"] == "approved" and rows[-1]["state"] == "rejected"
 
 
-def test_already_mapped_rows_are_not_remaining_work(client, publish_standard):
+def test_explicitly_selected_mapped_rows_remain_visible(client, publish_standard):
     design, _, _ = setup(client, publish_standard, "LAB\tDEVICE\tEQ_ID\t\nMNT\tT\tLAST_COL\t설비 번호")
     recent = f"{ROOT}/designs/{design}/registrations"
     rid = client.post(recent, json={"lines": [1, 2]}).json()["id"]
     base = f"{ROOT}/registrations/{rid}"
     assert [r["state"] for r in client.get(base).json()["rows"]] == ["linked", "ready"]
     work, = client.get(recent).json()
-    assert (work["count"], work["total"], work["origin"]) == (1, 2, "MNT.T.LAST_COL")
+    assert (work["count"], work["total"], work["origin"]) == (2, 2, "LAB.DEVICE.EQ_ID")
     client.post(base+"/submit", json={"author": "신청자", "lines": [2]}).raise_for_status()
-    assert client.get(recent).json() == []
+    assert client.get(recent).json()[0]["count"] == 1
 
 
 def test_handover_by_filter_spends_its_hundred_rows_on_rows_that_need_a_term(client, publish_standard):

@@ -106,7 +106,20 @@ def _bm25(rows: list[dict], wanted: list[str]) -> list[tuple[dict, float]]:
         if score > 0:
             out.append((row, -score))
     out.sort(key=lambda item: item[1])
-    return out[:CANDIDATES]
+    return candidates(out, CANDIDATES)
+
+
+def candidates(scored, limit):
+    """상위 후보의 중복 위치를 유지하고 서로 다른 본문이 한도에 찰 때까지 더 찾는다."""
+    kept, seen = [], set()
+    for row, score in scored:
+        key = text_key(row["chunk"]["text"])
+        if len(kept) < limit or key not in seen:
+            kept.append((row, score))
+            seen.add(key)
+        if len(seen) >= limit:
+            break
+    return kept
 
 
 def rank(repo, query: str) -> list[dict]:
@@ -147,7 +160,8 @@ def present(groups: list[dict], limit: int) -> list[dict]:
     for group in groups[:limit]:
         row = group["row"]
         source = row.get("source_sha256")
-        same = [{**_place(member), "same_file": bool(source) and member.get("source_sha256") == source} for member in group["members"]]
+        same = [{**_place(member), "is_stale": member["status"] != "completed", "chunk": dict(member["chunk"]),
+                 "same_file": bool(source) and member.get("source_sha256") == source} for member in group["members"]]
         out.append({**_place(row), "is_stale": row["status"] != "completed", "chunk": dict(row["chunk"]), "score": group["score"],
                     "exact": group["exact"], "exact_total": group["exact_total"], "matched": group["matched"], "same": same})
     return out

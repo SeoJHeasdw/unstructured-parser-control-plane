@@ -344,8 +344,8 @@ class SourceStore:
         scan_id, source_id, stamp = scan["id"], scan["source_id"], now()
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            current = conn.execute("SELECT last_scan_id FROM sources WHERE id=?", (source_id,)).fetchone()[0]
-            if current != scan["base_scan_id"]:
+            current = conn.execute("SELECT last_scan_id,root,folder FROM sources WHERE id=?", (source_id,)).fetchone()
+            if not current or tuple(current) != (scan["base_scan_id"], scan["root"], scan["folder"]):
                 raise StaleScan
             conn.executemany("UPDATE source_scan_items SET document_id=? WHERE scan_id=? AND key=?",
                              ((doc_id, scan_id, key) for key, doc_id in links.items()))

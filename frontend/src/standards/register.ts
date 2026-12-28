@@ -18,7 +18,7 @@ export type Candidate = {
 export type Proposal = {context?:string;dictionary?:Candidate[];version?:number; prompt?:string; standard: Candidate[]; nonstandard: Candidate[]; /** model: 모델이 답하지 못해 사전 후보만 남은 까닭 */
   errors: {standard?: string; nonstandard?: string; review?:string; model?:string}; review?:string; hits?:number; matches?:number; queries?:string[]; instruction?:string; at: string; documents: number[]};
 export type RegistrationField = 'standard' | 'nonstandard' | 'name' | 'english' | 'abbr' | 'domain' | 'definition';
-export type WorkRow = Row & {recommendation_context?:string;manual_column?:'name'|'standard'|'nonstandard'; compare?: Similar[]; pieces?: TermPiece[]; proposal?: Proposal | null};
+export type WorkRow = Row & {revisit?:boolean; recommendation_context?:string;manual_column?:'name'|'standard'|'nonstandard'; compare?: Similar[]; pieces?: TermPiece[]; proposal?: Proposal | null};
 export type FinalRow = WorkRow & {domains?: string[]; notice?: string};
 export type Linked = {id: number; tokens: string[]; rows: number; 자료?: string};
 export type WorkView = {
@@ -29,7 +29,7 @@ export type WorkView = {
   /** words: 단어 사전의 판, pending_words: 승인 대기 중인 새 단어 */
   words?: string | null; pending_words?: string[];
 };
-export type Choice = {line: number; version: number; name: string; english: string; abbr: string; definition: string; domain: string;
+export type Choice = {confirm_replace?:boolean; line: number; version: number; name: string; english: string; abbr: string; definition: string; domain: string;
   origin: 'standard' | 'nonstandard' | 'dictionary' | 'manual'; context?:string; target?: Quote};
 
 const root = '/api/standards/registrations/';

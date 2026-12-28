@@ -125,3 +125,24 @@ it('사람 채택률은 검토자가 입력한 표본만으로 계산한다',asy
   await user.type(dialog.getByLabelText('그중 수정 없이 채택한 행 수'),'2');
   await dialog.findByText('50.0%');
 });
+
+it('반려된 대량 신청은 번호를 남기고 현재 원천으로 등록을 이어 간다',async()=>{
+  const navigate=vi.fn(), user=userEvent.setup(), requests:unknown[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.includes('/events?'))return json({after:23,events:[]});
+    if(url.includes('/board?'))return json({rows:[{...applied[0],design:8,standard:[],nonstandard:[],
+      execution_state:'completed',selected:applied[0],batch:12,ready:false,blocked:'반려'}],total:1});
+    if(url.endsWith('/designs/8/registrations')){
+      requests.push(JSON.parse(String(init?.body)));
+      return json({id:42,count:1,skipped:0});
+    }
+    return json(job);
+  }));
+  render(<Board id={9} onNavigate={navigate}/>);
+  await screen.findByText('반려');
+  expect(screen.getByText('신청 #12')).toBeTruthy();
+  expect(screen.getByRole('button',{name:'0행 신청 검토'})).toHaveProperty('disabled',true);
+  await user.click(screen.getByRole('button',{name:'현재 원천으로 등록 계속'}));
+  expect(requests).toEqual([{lines:[185]}]);
+  expect(navigate).toHaveBeenCalledWith({page:'register',work:42});
+});

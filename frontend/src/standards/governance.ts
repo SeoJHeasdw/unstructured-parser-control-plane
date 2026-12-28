@@ -40,9 +40,9 @@ export const copySource = (id: number, domain: string, folder: string) =>
   send<{id: number; path: string}>('/api/standards/sources/' + id + '/copy', json('POST', {domain, folder}));
 export const moveFolder = (domain: string, path: string, to_domain: string, to_path: string) =>
   send<{domain: string; path: string; moved: boolean}>('/api/standards/folders/move', json('POST', {domain, path, to_domain, to_path}));
-export const removeSource = (id: number) => send<{removed: number}>('/api/standards/sources/' + id, {method: 'DELETE'});
+export const removeSource = (id: number, digest?: string) => send<{removed: number}>('/api/standards/sources/' + id + (digest ? '?digest=' + encodeURIComponent(digest) : ''), {method: 'DELETE'});
 
-export type Source = { folder: string; format: string; pages: number; links: number; id: number; title: string; domain: string; created: string; size: number; bytes: number; error: string };
+export type Source = { digest?: string; folder: string; format: string; pages: number; links: number; id: number; title: string; domain: string; created: string; size: number; bytes: number; error: string };
 export type Hit = { id: number; source: number; title: string; location: string; body: string };
 type Registration = { id: number; duplicate: boolean; size: number; empty: number; error?: string };
 export type FolderNote = { domain: string; path: string; note: string };
@@ -69,7 +69,7 @@ type Name = {name: string; abbr: string; basis: string};
 export type Column = Name & {source?: number; line: number; system?: string; schema: string; table: string; column: string; korean: string; sample: string; datatype: string; candidates: string[]; citation?: string; target?: SourceTarget; reviewed?: boolean; definition?: string};
 export type Advice = Name & { candidates: string[]; hits: Hit[]; suggestion: (Name & {reason: string; quote: string; id: number | null; inferred: boolean; inference?:string; definition: string}) | null };
 export const advice = (row: Column, domain: string, hint: string, korean: string, generate: boolean, allowInference = false) =>
-  send<Advice>('/api/standards/advice', json('POST', {domain, source:row.source, column: row.column, system: row.system, table: [row.system ? "" : row.schema, row.table].filter(Boolean).join('.'),
+  send<Advice>('/api/standards/advice', json('POST', {domain, source:row.source, column: row.column, system: row.system, schema:row.schema, table:row.table,
     korean, hint, generate, allow_inference:generate && allowInference, allow_name:generate && allowInference && !row.sample, datatype: row.datatype, sample: generate ? row.sample : ''}));
 
 export type Draft = {source: number; definition: string; id: number; title: string; location: string; quote: string};

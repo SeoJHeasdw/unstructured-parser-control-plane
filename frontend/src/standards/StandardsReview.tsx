@@ -253,7 +253,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
             <td>{entry?.words || '—'}</td>
             <td>{(() => { const basis = basisOf(i); return <span className={'term-basis' + (basis.inferred ? ' is-inferred' : '')}
               data-tip={basis.detail || undefined}>{i.mapping?.basis || basis.label}</span>; })()}</td>
-            <td>{i.mapping?.datatype || '—'}</td><td>{i.mapping?.schema || '—'}</td><td>{i.mapping?.korean || '—'}</td>
+            <td>{i.mapping?.datatype || '—'}</td><td>{source?.schema || '—'}</td><td>{i.mapping?.korean || '—'}</td>
             <td>{entry?.english || '—'}</td>
             <td data-col="compare" className="term-compare-cell"><CompareCell items={i.compare}/></td>
             </> : <>

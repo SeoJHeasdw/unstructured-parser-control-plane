@@ -213,8 +213,8 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     try {
       const filtered={filters:filter,count:counts[ask.kind]};
       if (ask.kind==='request') {
-        const result=await api.apply(sheet.id,sheet.revision,by,note,ask.scope==='selected' ? {lines:reviewed.map(r=>r.line)} : filtered,hold ? conflicts : undefined);
-        toast('용어 '+result.count.toLocaleString()+'건을 신청했습니다.'+(hold ? ' 값이 서로 다른 '+conflicts.toLocaleString()+'행은 보류했습니다.' : ''),{action:linkTo({page:'candidates',batch:result.batch},'신청 #'+result.batch+' 보기')});
+        const result=await api.apply(sheet.id,sheet.revision,by,note,ask.scope==='selected' ? {lines:reviewed.map(r=>r.line)} : filtered,screen.result);
+        toast('용어 '+result.count.toLocaleString()+'건을 신청했습니다.'+(hold ? ' 확인이 필요한 '+conflicts.toLocaleString()+'행은 보류했습니다.' : ''),{action:linkTo({page:'candidates',batch:result.batch},'신청 #'+result.batch+' 보기')});
       } else if (ask.kind==='delete') {
         const result=await api.remove(sheet.id,sheet.revision,by,{lines:removable.map(r=>r.line)});
         toast(result.count.toLocaleString()+'행을 삭제(DEL_YN=Y)했습니다. 상태 ‘삭제’로 거르면 볼 수 있습니다.');

@@ -47,7 +47,7 @@ def sync(store, author=""):
         db.execute("INSERT INTO usage_sync VALUES(1,NULL,'','{}') ON CONFLICT(id) DO UPDATE SET versions='{}'")
     master = designs.refresh(store)
     with store.session(write=True) as db:
-        db.execute("UPDATE usage_sync SET synced=?,author=?,versions=? WHERE id=1", (now(), author.strip(), json.dumps(versions)))
+        db.execute("UPDATE usage_sync SET synced=?,author=?,versions=? WHERE id=1", (now(), author.strip(), json.dumps({} if master["skipped"] else versions)))
     with store.session() as db:
         return {**state(store, db), "master": master}
 

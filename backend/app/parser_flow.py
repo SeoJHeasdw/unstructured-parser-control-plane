@@ -104,7 +104,7 @@ GATE_CASES = ("file-drm", "file-mismatch", "file-old-extension", "file-main-part
 TEXT_CASES = ("text-same-forms",)
 COMPARE_CASES = ("qc-verdict-prefix", "qc-table-boundary", "qc-number-appended", "qc-swapped-cells", "qc-values-swapped", "qc-shifted-table", "qc-joined-numbers",
                  "qc-page-edge-lookalike", "qc-repeated-text", "qc-short-label", "qc-same-meaning")
-VERDICT_CASES = ("qc-unread-files",)
+VERDICT_CASES = ("qc-unread-files", "qc-nested-unread")
 TEXT_LOOKS = (("빠진 글", ("missing",)), ("덧붙은 글", ("added", "extra_number")), ("달라진 값", ("changed",)), ("뒤바뀐 칸", ("cell_moved", "cell_swapped")), ("바뀐 순서", ("moved", "row_moved")))
 
 

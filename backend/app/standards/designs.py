@@ -1,5 +1,6 @@
 """모델링팀의 원천 마스터(원천 컬럼 한 목록)와 용어별 신청. 행은 시스템·스키마·테이블·컬럼으로 알아본다."""
 from collections import defaultdict
+import hashlib
 import json
 import re
 from types import SimpleNamespace
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 
 from app.standards import column_filters, columns, links, naming, workflow
-from app.standards.dictionary import (FORMATS, TERM_ABBR, Term, domain_code, domain_label, make_source, merge_sources, name_key,
+from app.standards.dictionary import (FORMATS, TERM_ABBR, Term, identity, is_deleted, domain_code, domain_label, make_source, merge_sources, name_key,
                                       short_path, source_path, to_dict)
 from app.standards.workflow import encode
 
@@ -101,8 +102,8 @@ class Recommendations:
         for domain in book.domains.values():
             self.domains[name_key(domain["name"])].append(domain)
 
-    def complete(self, row):
-        matches = self.lexicon.at_source(origin(row))
+    def complete(self, row, shared=False):
+        matches = self.lexicon.at_source(origin(row), crowded=shared)
         term = matches[0] if len(matches) == 1 and name_key(matches[0].name) == name_key(row["name"]) else None
         term = term or self.lexicon.terms_by_name.get(name_key(row["name"]))
         key = (row["name"], term.line if term else None, row.get("datatype", ""))
@@ -131,34 +132,39 @@ class Recommendations:
             origins["definition"] = "term"
 
 
-def prepare(store, body, rows):
+def prepare(store, db, body, rows):
     """붙여 넣은 원천 컬럼을 사전으로 채운다(용어·약어·도메인). 표본 값은 돌려주기만 하고 저장하지 않는다."""
-    lexicon = store.lexicon()
-    with store.session() as db:
-        rules = Recommendations(links.catalog(store, db), lexicon)
-    samples = {}
+    lexicon = store.lexicon(db)
+    rules = Recommendations(links.catalog(store, db), lexicon)
+    for row in rows:
+        row["system"] = row.get("system") or body.system.strip()
+        row["table"] = row.get("table") or body.table.strip()
+    shared = columns.crowded_paths(rows)
+    results, samples = {}, {}
     for row in rows:
         sample = row.pop("sample", "")
         if sample:
             samples[row["line"]] = sample
-        row["system"] = row.get("system") or body.system.strip()
-        row["table"] = row.get("table") or body.table.strip()
         if body.area:
             row["area"] = body.area
         for key in ("definition", "domain"):
             if row.get(key):
                 row["source_" + key] = row[key]
-        if body.system or body.table:
-            row.update(columns.analyze(lexicon, row["column"], row["korean"], row["system"], row["table"], row.get("schema") or ""))
-        rules.complete(row)
+        path = name_key(short_path(origin(row)))
+        key = row["column"], row["korean"], origin_key(row) if path in lexicon.by_source else None
+        if key not in results:
+            results[key] = columns.analyze(lexicon, row["column"], row["korean"], row["system"], row["table"],
+                                           row.get("schema") or "", path in shared)
+        row.update(results[key])
+        rules.complete(row, path in shared)
     return samples
 
 
 def create(store, body, rows):
     if not rows:
         raise HTTPException(422, "원천 컬럼이 없습니다. 열과 머리글을 확인해 주세요.")
-    samples = prepare(store, body, rows)
     with store.session(write=True) as db:
+        samples = prepare(store, db, body, rows)
         if body.source and not db.execute("SELECT 1 FROM sources WHERE id=? AND domain=?", (body.source, body.area)).fetchone():
             raise HTTPException(409, "업무 자료의 영역이 변경됐습니다. 자료를 다시 선택하세요.")
         design = db.execute("INSERT INTO designs(label,area,source,created,total) VALUES(?,?,?,?,?)",
@@ -274,8 +280,10 @@ def rename(row, name, rules):
 
 
 def edit(store, design, edits):
-    lexicon = store.lexicon()
     with store.session(write=True) as db:
+        lexicon = store.lexicon(db)
+        info = metadata(db, design)
+        moved = set()
         rules = Recommendations(links.catalog(store, db), lexicon)
         for patch in edits:
             row = checked(db, design, patch.line, patch.version)
@@ -297,7 +305,16 @@ def edit(store, design, edits):
                 rename(row, values["name"], rules)
             if "abbr" in values:
                 values["abbr"] = values["abbr"].upper()
+            previous = origin_key(row)
             row.update(values)
+            if previous != origin_key(row):
+                if not row["table"] or any(re.search(r"[.,;、\r\n]", row[k]) for k in ("system", "table")):
+                    raise HTTPException(422, f"{patch.line}행의 원천 시스템·테이블을 확인하세요.")
+                moved.add(patch.line)
+                db.execute("""DELETE FROM registration_rows WHERE line=? AND registration IN
+                              (SELECT id FROM registrations WHERE design=?)""", (patch.line, design))
+                for key in ("citation", "target", "described", "recommendation_context"):
+                    row.pop(key, None)
             row["origins"].update({k: "ai" if patch.inference else "manual" for k in values})
             row["reviewed"] = True
             if not patch.accept:
@@ -311,8 +328,8 @@ def edit(store, design, edits):
                 if patch.target:
                     target = patch.target
                     hit = db.execute("""SELECT s.title,p.location,p.body FROM sources s JOIN passages p ON s.id=p.source
-                        WHERE p.id=? AND s.id=? AND s.domain=(SELECT area FROM designs WHERE id=?)""",
-                        (target.passage, target.source, design)).fetchone()
+                        WHERE p.id=? AND s.id=? AND s.domain=?""",
+                        (target.passage, target.source, row.get("area") or info["area"])).fetchone()
                     if not hit or (target.quote and target.quote not in hit["body"]):
                         raise HTTPException(409, "원문을 확인할 수 없습니다. 자료를 다시 선택하세요.")
                     row["target"] = {**target.model_dump(), "token": row["column"]}
@@ -321,6 +338,14 @@ def edit(store, design, edits):
                     row.update(basis=patch.inference, citation="", target=None)
             row.pop("draft", None)
             save(db, design, row)
+        if moved:
+            seen = {}
+            for line, payload in db.execute("SELECT line,payload FROM design_rows WHERE design=?", (design,)):
+                key = origin_key(json.loads(payload))
+                if key in seen and (line in moved or seen[key] in moved):
+                    raise HTTPException(409, f"{seen[key]}행과 {line}행의 원천이 같습니다. 삭제 행도 확인해 주세요.")
+                seen[key] = line
+            reconcile(store, db, design)
         return bump(db, design)
 
 
@@ -394,15 +419,36 @@ def _requested(store, db, design, body):
 SHOWN_CONFLICTS = 200
 
 
+def dictionary_version(db):
+    return db.execute("SELECT version FROM updates WHERE topic='dictionary'").fetchone()[0]
+
+
+def request_terms(store, db):
+    current = store.read("terms", db, deleted=True) or {}
+    active, removed, pending = [], set(), set()
+    for entry in current.get("entries", []):
+        if is_deleted(entry):
+            removed.add(identity("terms", entry))
+        else:
+            active.append(entry)
+    for (payload,) in db.execute("""SELECT proposed FROM changes c JOIN batches b ON b.id=c.batch
+                                    WHERE b.kind='terms' AND c.status='pending' AND c.proposed IS NOT NULL"""):
+        entry = json.loads(payload)
+        if entry and not is_deleted(entry):
+            pending.add((name_key(entry["name"]), entry.get("abbr", ""), name_key(entry.get("domain", ""))))
+    return {**current, "entries": active, "pending": pending, "removed": removed}
+
+
 def check_request(store, design, body):
     """신청하기 전에 함께 신청할 수 없는 행을 모두 찾는다. 아무것도 저장하지 않는다."""
     if bool(body.lines) == (body.filters is not None):
         raise HTTPException(422, "신청할 행 또는 필터를 확인하세요.")
     with store.session() as db:
         _, rows = _requested(store, db, design, body)
-        changes, _, held = screened(rows, store.read("terms", db) or {}, links.catalog(store, db), store.lexicon(db), crowded(db, design))
+        version = dictionary_version(db)
+        changes, _, held = screened(rows, request_terms(store, db), links.catalog(store, db), store.lexicon(db), crowded(db, design))
     lines = {line for item in held for line in item["lines"]}
-    return {"rows": len(rows), "ready": len(rows) - len(lines), "terms": len(changes), "held": len(lines), "held_lines": sorted(lines), "conflicts_total": len(held),
+    return {"dictionary_version": version, "rows": len(rows), "ready": len(rows) - len(lines), "terms": len(changes), "held": len(lines), "held_lines": sorted(lines), "conflicts_total": len(held),
             "conflicts": [{**item, "lines": item["lines"][:50], "count": len(item["lines"])} for item in held[:SHOWN_CONFLICTS]]}
 
 
@@ -431,14 +477,17 @@ def current_citations(db, rows):
 def enqueue_rows(store, db, info, rows, body, address, *, validate=None):
     design = info["id"]
     rows = list(current_citations(db, rows))
-    current = store.read("terms", db) or {}
+    if getattr(body, "dictionary_version", None) not in (None, dictionary_version(db)):
+        raise HTTPException(409, "사전이 변경됐습니다. 충돌 검사를 다시 진행하세요.")
+    current = request_terms(store, db)
     book = links.catalog(store, db)
     held = []
     if getattr(body, "held", None) is None:
         changes, groups = grouped_changes(rows, current, book, store.lexicon(db), crowded(db, design))
     else:
         changes, groups, held = screened(rows, current, book, store.lexicon(db), crowded(db, design))
-        if sum(len(item["lines"]) for item in held) != body.held or not changes:
+        lines = sorted({line for item in held for line in item["lines"]})
+        if len(lines) != body.held or lines != sorted(body.held_lines or []) or not changes:
             raise HTTPException(409, "보류할 행이 달라졌습니다. 충돌을 다시 확인하고 신청하세요." if changes else "보류한 행을 빼면 신청할 행이 없습니다.")
     if validate:
         validate(changes, groups)
@@ -512,6 +561,11 @@ def grouped_changes(rows, current, book, lexicon, shared=frozenset(), held=None)
         if len(matches) > 1 or (matches and name_key(matches[0]["name"]) != key[0]):
             raise Conflict(409, f'{row["line"]}행의 기존 용어를 구별할 수 없습니다. 사전에서 원천과 동명 용어를 확인하세요.', lines=[row["line"]])
         prior = matches[0] if matches else None
+        if key in current.get("pending", ()):
+            raise Conflict(409, f'{row["line"]}행과 같은 이름·약어·도메인의 용어가 승인 대기 중입니다. 처리 후 다시 신청하세요.', lines=[row["line"]])
+        if prior and any(provenance(row).get(field) == "term" and row.get(field) != prior.get(dest, "")
+                         for field, dest in (("definition", "description"), ("abbr", "abbr"), ("domain", "domain"), ("words", "words"))):
+            raise Conflict(409, f'{row["line"]}행의 승인 용어가 변경됐습니다. 사전을 동기화하고 다시 검토하세요.', lines=[row["line"]])
         if not prior and key[0] not in approved and (found := naming.nonstandard(row["name"], book.lexicon)):
             raise Conflict(409, f'{row["line"]}행 ‘{row["name"]}’에 표준 단어가 아닌 말이 있습니다 · '
                            + ", ".join(piece["text"] for piece in found) + ". 단어로 먼저 신청해 승인받거나 표준 단어로 바꾸세요.", lines=[row["line"]])
@@ -567,8 +621,10 @@ def grouped_changes(rows, current, book, lexicon, shared=frozenset(), held=None)
         if group in broken:
             continue
         after["sources"] = merge_sources(sources)
-        if after == prior:
-            message = f"{lines[0]}행은 승인본과 같습니다. 신청 대상에서 제외하세요."
+        removed = identity("terms", after) in current.get("removed", ())
+        if after == prior or removed:
+            message = (f"{lines[0]}행은 삭제된 용어입니다. 관리자가 사전에서 복원한 뒤 동기화하세요." if removed
+                       else f"{lines[0]}행은 승인본과 같습니다. 신청 대상에서 제외하세요.")
             if held is None:
                 raise HTTPException(409, message)
             broken[group] = message
@@ -612,6 +668,8 @@ def master(store):
             payload["line"] = line
             db.execute("""INSERT INTO design_rows(design,line,payload,search,system,tbl,state,change_id)
                           VALUES(?,?,?,?,?,?,?,?)""", (design, line, encode(payload), search, system, tbl, current, change))
+        if merged:
+            reconcile(store, db, design)
         db.execute("UPDATE designs SET total=? WHERE id=?", (len(merged), design))
         db.execute("INSERT INTO mapping_master VALUES(1,?)", (design,))
         return design
@@ -620,16 +678,11 @@ def master(store):
 def relinked(row, current, lexicon, rules, analyzed, shared=False):
     """승인된 사전에 맞춘 행과 상태. 사람이 고친 행은 같은 이름의 용어에 연결됐거나, 비어 있던 약어가 풀릴 때만 바꾼다."""
     matches = lexicon.at_source(origin(row), crowded=shared)
-    held = []
-    if shared and not matches and (held := lexicon.unplaced(origin(row))):
-        if current == "approved":
-            return row, current
-        same = [term for term in held if name_key(term.name) == name_key(row.get("korean") or "")]
-        matches, held = (same, []) if len(same) == 1 else (matches, held)
-    term = matches[0] if len(matches) == 1 else None
-    if len(matches) > 1 and current in ("linked", "approved"):
+    if current == "rejected":
         return row, current
-    touched = current in ("rejected", "ai") or (row.get("reviewed") and current != "approved")
+    held = shared and not matches and lexicon.unplaced(origin(row))
+    term = matches[0] if len(matches) == 1 else None
+    touched = current == "ai" or (row.get("reviewed") and current != "approved")
     if touched and (not term or name_key(term.name) != name_key(row["name"])):
         abbr = columns.resolve(lexicon, row["name"])["abbr"] if current == "missing" and row["name"] and not row["abbr"] else ""
         if not abbr:
@@ -644,20 +697,41 @@ def relinked(row, current, lexicon, rules, analyzed, shared=False):
         new.update(name=term.name, abbr=term.abbr, basis=LINKED, candidates=[term.name],
                    domain=term.domain or row.get("source_domain", ""), definition=term.description or row.get("source_definition", ""))
         rules.complete(new)
-        if current == "approved":
+        if current == "approved" and name_key(row["name"]) == name_key(term.name):
             return {**row, **{k: new[k] for k in ("name", "abbr", "domain", "definition", "words", "english")}}, current
         return new, state(new)
     key = row["column"], row.get("korean", "")
     if key not in analyzed:
         analyzed[key] = columns.analyze(lexicon, *key)
     new.update(analyzed[key], domain=row.get("source_domain", ""), definition=row.get("source_definition", ""))
-    rules.complete(new)
+    rules.complete(new, shared)
     if held:
         new["basis"] = SCHEMA_CHECK
     return new, state(new)
 
 
 PERSONAL = {"reviewed", "described", "draft", "manual", "manual_column", "recommendation_context", "citation", "target"}
+
+
+def reconcile(store, db, design, restored=()):
+    shared = crowded(db, design)
+    if not shared and not restored:
+        return
+    lexicon = store.lexicon(db)
+    rules = Recommendations(links.catalog(store, db), lexicon)
+    analyzed = {}
+    for line, current, payload in db.execute("""SELECT line,state,payload FROM design_rows WHERE design=?
+            AND state NOT IN ('pending','deleted','rejected')""", (design,)):
+        row = json.loads(payload)
+        ambiguous = name_key(short_path(origin(row))) in shared
+        if line not in restored and (not ambiguous or current not in ("approved", "linked")):
+            continue
+        new, after = relinked(row, current, lexicon, rules, analyzed, ambiguous)
+        if new != row or after != current:
+            text, search, system, table, _ = fields(new)
+            db.execute("""UPDATE design_rows SET version=version+1,payload=?,search=?,system=?,tbl=?,state=?,
+                          change_id=CASE WHEN ?='approved' THEN change_id END WHERE design=? AND line=?""",
+                       (text, search, system, table, after, after, design, line))
 
 
 def refresh(store):
@@ -668,6 +742,7 @@ def refresh(store):
         if not item:
             return counts
         design = item[0]
+        snapshot = dictionary_version(db), metadata(db, design)["revision"]
         lexicon = store.lexicon(db)
         rules, analyzed, edits = Recommendations(links.catalog(store, db), lexicon), {}, []
         shared = crowded(db, design)
@@ -681,6 +756,9 @@ def refresh(store):
     if not edits:
         return counts
     with store.session(write=True) as db:
+        if snapshot != (dictionary_version(db), metadata(db, design)["revision"]):
+            counts["skipped"] = len(edits)
+            return counts
         for new, before, after, line, version in edits:
             text, search, system, table, _ = fields(new)
             if not db.execute("""UPDATE design_rows SET version=version+1,payload=?,search=?,system=?,tbl=?,state=?,
@@ -698,12 +776,15 @@ def refresh(store):
 
 def add_rows(store, design, body, rows, apply):
     """원천 컬럼을 더한다. 이미 있는 원천은 그대로 두고, 삭제한 원천은 되살리지 않고 따로 센다(관리자 복원)."""
-    samples = prepare(store, body, rows)
-    with store.session(write=True) as db:
+    with store.session(write=apply) as db:
+        samples = prepare(store, db, body, rows)
         metadata(db, design)
-        existing = {}
+        existing, paths = {}, []
         for item in db.execute("SELECT line,payload,state FROM design_rows WHERE design=?", (design,)):
-            existing[origin_key(json.loads(item["payload"]))] = (item["line"], item["state"])
+            current = json.loads(item["payload"])
+            existing[origin_key(current)] = (item["line"], item["state"])
+            if item["state"] != "deleted":
+                paths.append(origin(current))
         added, same, deleted, invalid, seen = [], [], [], [], set()
         for row in rows:
             key = origin_key(row)
@@ -716,6 +797,14 @@ def add_rows(store, design, body, rows, apply):
             else:
                 added.append(row)
             seen.add(key)
+        shared = columns.crowded_paths(paths + added)
+        if shared:
+            lexicon = store.lexicon(db)
+            rules = Recommendations(links.catalog(store, db), lexicon)
+            analyzed = {}
+            for index, row in enumerate(added):
+                if name_key(short_path(origin(row))) in shared:
+                    added[index], _ = relinked(row, state(row), lexicon, rules, analyzed, True)
         result = {"added": len(added), "same": len(same), "deleted": len(deleted), "invalid": invalid[:50],
                   "invalid_count": len(invalid), "sample": [{k: r.get(k, "") for k in ("line", "system", "schema", "table", "column", "name", "abbr")}
                                                             for r in added[:20]]}
@@ -729,27 +818,36 @@ def add_rows(store, design, body, rows, apply):
             lines[row["line"]] = row["line"] = start + offset
         db.executemany("INSERT INTO design_rows(design,line,payload,search,system,tbl,state) VALUES(?,?,?,?,?,?,?)",
                        ((design, r["line"], *fields(r)) for r in added))
+        if shared:
+            reconcile(store, db, design)
         db.execute("UPDATE designs SET total=(SELECT count(*) FROM design_rows WHERE design=?) WHERE id=?", (design, design))
         bump(db, design)
         return {**result, "samples": {lines[k]: v for k, v in samples.items() if k in lines}}
 
 
-def remove_listed(store, design, rows, author, apply):
+def remove_listed(store, design, rows, author, apply, preview=""):
     """Excel·붙여넣기로 받은 원천 목록과 같은 행을 DEL_YN=Y로 남긴다. apply가 거짓이면 찾은 행 수만 센다."""
     wanted = {origin_key(row) for row in rows if row.get("table") and row.get("column")}
-    with store.session(write=True) as db:
-        metadata(db, design)
-        found, pending = [], []
+    with store.session(write=apply) as db:
+        revision = metadata(db, design)["revision"]
+        token = hashlib.sha256(encode([design, revision, sorted(wanted)]).encode()).hexdigest()
+        found, pending, seen = [], [], set()
         for item in db.execute("SELECT line,payload,state,change_id FROM design_rows WHERE design=? AND state!='deleted'", (design,)):
             payload = json.loads(item["payload"])
-            if origin_key(payload) in wanted:
+            key = origin_key(payload)
+            if key in wanted:
+                if key in seen:
+                    raise HTTPException(409, "같은 원천이 여러 행입니다. 행 번호를 확인해 개별 삭제하세요.")
+                seen.add(key)
                 (pending if item["state"] == "pending" else found).append((payload, item["state"], item["change_id"]))
-        result = {"found": len(found), "pending": len(pending), "missing": len(wanted) - len(found) - len(pending),
+        result = {"preview": token, "found": len(found), "pending": len(pending), "missing": len(wanted) - len(found) - len(pending),
                   "invalid_count": len(rows) - len(wanted)}
         if not apply:
             return result
         if not found:
             raise HTTPException(422, "지울 원천 컬럼을 찾지 못했습니다.")
+        if preview != token:
+            raise HTTPException(409, "삭제할 목록이 변경됐습니다. 미리보기를 다시 확인해 주세요.")
         for payload, current, change in found:
             payload.update(deleted="Y", deleted_by=author.strip(), deleted_at=workflow.now(), prior={"state": current, "change": change})
             save(db, design, payload)
@@ -805,5 +903,6 @@ def restore(store, design, lines):
             if prior.get("state") in ("approved", "rejected"):
                 db.execute("UPDATE design_rows SET state=?,change_id=? WHERE design=? AND line=?",
                            (prior["state"], prior["change"], design, payload["line"]))
+        reconcile(store, db, design, set(lines))
         bump(db, design)
         return {"count": len(rows)}

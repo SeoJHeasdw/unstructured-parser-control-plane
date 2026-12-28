@@ -61,7 +61,7 @@ export default function SimilarWords({ words, base, close, done }: { words: Entr
       setProgress({ done: ++done, total: chunks.length });
     }
     setProgress(undefined);
-    if (whole && found.length) await submit(found);
+    if (whole && !stop.current && found.length) await submit(found);
   }
   async function submit(found: SimilarPair[]) {
     setBusy(true); setError('');

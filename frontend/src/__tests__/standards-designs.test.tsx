@@ -376,7 +376,7 @@ it('신청 전에 어긋난 용어를 모두 보이고, 그 행으로 가거나 
   const user=userEvent.setup(), design={id:7,revision:3,total:400}, sent:Record<string,unknown>[]=[];
   const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
     if(url.endsWith('/designs/master'))return json({design:7});
-    if(url.endsWith('/requests/check'))return json({rows:101,ready:99,terms:40,held:2,held_lines:[2,3],conflicts_total:1,conflicts:[{name:'고객번호',message:'2행과 3행의 용어 설명·약어·도메인이 다릅니다.',
+    if(url.endsWith('/requests/check'))return json({dictionary_version:7,rows:101,ready:99,terms:40,held:2,held_lines:[2,3],conflicts_total:1,conflicts:[{name:'고객번호',message:'2행과 3행의 용어 설명·약어·도메인이 다릅니다.',
       lines:[2,3],count:2,fields:[{label:'용어 설명',total:2,values:[{value:'거래 고객 번호',count:1,line:2},{value:'고객 등급 번호',count:1,line:3}]}]}]});
     if(url.endsWith('/requests')){sent.push(JSON.parse(String(init?.body)));return json({batch:9,count:40});}
     if(url.includes('/designs/7?'))return json({design,matched:new URL(url,'http://x').searchParams.has('ready_only')?101:400,ready:101,systems:{},counts:{},rows});
@@ -403,8 +403,8 @@ it('신청 전에 어긋난 용어를 모두 보이고, 그 행으로 가거나 
   expect(review.getAllByText('보류').map(mark=>mark.closest('td')?.textContent?.slice(0,2))).toEqual(rows.filter(row=>[2,3].includes(row.line)).map(row=>row.line+'행'));
   await user.click(screen.getByRole('button',{name:'99행 신청하기'}));
   await waitFor(()=>expect(sent).toHaveLength(1));
-  expect(sent[0]).toMatchObject({count:101,held:2});
-  expect(await screen.findByText(/값이 서로 다른 2행은 보류했습니다/)).toBeTruthy();
+  expect(sent[0]).toMatchObject({count:101,held:2,held_lines:[2,3],dictionary_version:7});
+  expect(await screen.findByText(/확인이 필요한 2행은 보류했습니다/)).toBeTruthy();
 });
 
 it('열 구성을 바꾸면 보이는 칸만 키보드로 오가고, 붙여넣기는 숨긴 열을 건너뛴다',async()=>{

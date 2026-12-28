@@ -13,11 +13,11 @@ STATUSES = ("open", "correct", "wrong", "unclear")
 
 @router.get("", response_model=ReviewList)
 def list_reviews(request: Request, status: str | None = Query(None, max_length=10), doc: str | None = Query(None, max_length=32),
-                 limit: int = Query(500, ge=1, le=5000)):
+                 limit: int = Query(500, ge=1, le=5000), before: int | None = Query(None, ge=1)):
     if status not in (None, "", "all", *STATUSES):
         raise HTTPException(400, "status는 open, correct, wrong, unclear, all 중 하나입니다.")
     repo = request.app.state.documents.repo
-    return {"reviews": repo.reviews(doc or None, None if status in (None, "", "all") else status, limit),
+    return {"reviews": repo.reviews(doc or None, None if status in (None, "", "all") else status, limit, before),
             "counts": repo.review_counts(doc or None)}
 
 

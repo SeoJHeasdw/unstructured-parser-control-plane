@@ -42,6 +42,7 @@ function nextStep(states: States, left: number) {
   if (states.rejected) return {text:'반려 '+states.rejected+'행을 고쳐 다시 신청하세요', tone:'is-bad'};
   if (states.reviewed) return {text:'검토한 '+states.reviewed+'행을 신청할 수 있습니다', tone:'is-ready'};
   if (states.ready) return {text:'사전값 '+states.ready+'행을 확인하세요', tone:''};
+  if (states.linked && !states.missing && !states.ai) return {text:'직접 고른 매핑 '+left+'행을 확인하세요', tone:''};
   return {text:'용어 '+left+'행을 채우세요', tone:''};
 }
 

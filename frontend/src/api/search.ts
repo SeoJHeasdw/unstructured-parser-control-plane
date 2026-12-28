@@ -4,7 +4,7 @@ import type { Metrics, QuestionKind } from './retrieval';
 /** 검색 결과가 가리키는 자리: 문서와 청크 번호, 결과 줄, 원본 쪽·시트. */
 export type SearchPlace = { doc_id: string; name: string; seq: number | null; format: string; index: number; line: number; regions: { page?: number; sheet?: string }[]; run_id: string };
 /** 같은 글로 접힌 다른 자리. same_file: 바이트가 같은 원본 파일인지(SHA-256). */
-export type SamePlace = SearchPlace & { same_file: boolean };
+export type SamePlace = SearchPlace & { same_file: boolean; is_stale?: boolean; flags?: string[]; qc_counts?: StoredChunk['qc_counts'] };
 export type SearchHit = SearchPlace & { is_stale: boolean; chunk: StoredChunk & { line_end: number }; score: number; exact: number; exact_total: number; matched: string[]; same: SamePlace[] };
 export type SearchResponse = { query: string; marks: string[]; terms: string[]; engine: 'fts5' | 'scan'; results: SearchHit[] };
 export type SearchStatus = { documents: number; failed: number; chunks: number; pending: number; engine: 'fts5' | 'scan';

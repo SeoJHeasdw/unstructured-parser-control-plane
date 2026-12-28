@@ -71,7 +71,7 @@ function Marked({ text, hit }: { text: string; hit: string }) {
   return <>{text.slice(0, at)}<mark>{first}</mark>{text.slice(at + first.length)}</>;
 }
 
-type VerifyState = { run: string; severity: SeverityFilter; data?: VerifyResult; error?: string; more: VerifySpot[]; loadingMore?: boolean };
+type VerifyState = { run: string; severity: SeverityFilter; data?: VerifyResult; gate?: VerifyResult['gate']; error?: string; more: VerifySpot[]; focused?: VerifySpot; loadingMore?: boolean; exhausted?: boolean };
 
 export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, tools }: {
   doc: LiveDoc; runId: string; runs: ParseRun[]; onRun: (runId: string) => void; focus?: ReviewFocus; show: ShowAt; pageUnit: 'page' | 'slide';
@@ -115,17 +115,21 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
     setVerify({ run: runId, severity, more: [] });
     // 사람이 아직 판정하지 않은 의심점만(판정한 것은 검수 요청 V로 보인다), 우선순위 순으로 한 쪽.
     getVerify(doc.id, runId, controller.signal, { limit: PAGE, unreviewed: true, severity: severity === 'any' ? undefined : [severity] }).then(data => {
-      if (!controller.signal.aborted) setVerify({ run: runId, severity, data, more: [] });
+      if (!controller.signal.aborted) setVerify({ run: runId, severity, data, gate:data.gate, more: [] });
     }).catch(reason => { if (!controller.signal.aborted) setVerify({ run: runId, severity, more: [], error: reason instanceof Error ? reason.message : '자동 대조를 하지 못했습니다.' }); });
     return () => controller.abort();
   }, [doc.id, runId, revision, severity]);
 
   const verifyState = verify?.run !== runId ? undefined : verify;
-  const loadedSpots = useMemo(() => {
+  const pagedSpots = useMemo(() => {
     if (!verifyState?.data) return [] as VerifySpot[];
     const seen = new Set<string>();
     return [...verifyState.data.spots, ...verifyState.more].filter(spot => !seen.has(spot.key) && !!seen.add(spot.key));
   }, [verifyState]);
+  const loadedSpots = useMemo(() => {
+    const spot = verifyState?.focused;
+    return spot && !pagedSpots.some(other => other.key === spot.key) ? [...pagedSpots, spot] : pagedSpots;
+  }, [pagedSpots, verifyState?.focused]);
   const items = useMemo(() => {
     const fromReviews = [...(reviews ?? [])].sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || b.id - a.id).map(fromReview);
     const reviewedRun = (reviews ?? []).filter(review => review.run_id === runId);
@@ -143,7 +147,7 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
   const position = current ? shown.findIndex(item => item.key === current.key) : -1;
   const data = verifyState?.data;
   // 아직 받지 않은 자동 대조 지점(우선순위 다음 쪽). 판정한 것은 서버가 이미 뺐다.
-  const remaining = data ? Math.max(0, (data.spots_matched ?? data.spots.length) - loadedSpots.length) : 0;
+  const remaining = data && !verifyState?.exhausted ? Math.max(0, (data.spots_matched ?? data.spots.length) - loadedSpots.length) : 0;
 
   const reveal = useCallback((item: Item) => {
     const location = item.page || item.sheet ? { page: item.page, sheet: item.sheet, cell: item.cell ?? undefined,
@@ -166,7 +170,7 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
     if (target) { choose(target); return; }
     if (check && /^(S\d+|F[0-9a-f]{12})$/.test(check) && verifyState?.data) {
       getVerifySpot(doc.id, check, runId).then(spot => {
-        setVerify(previous => previous && previous.run === runId ? { ...previous, more: [...previous.more, spot] } : previous);
+        setVerify(previous => previous && previous.data === verifyState.data ? { ...previous, focused: spot } : previous);
         setSelected(spot.key);
         reveal(fromSpot(spot, runId));
       }).catch(() => { /* 없는 지점: 목록에서 고르게 둔다 */ });
@@ -180,12 +184,13 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
     // 받을 자리도 그만큼 당긴다. 받은 수를 그대로 쓰면 다음 쪽 앞의 지점을 건너뛰어 사람이 못 보는 지점이 생긴다.
     const decided = new Set((reviews ?? []).filter(review => review.run_id === runId && review.status !== 'open')
       .map(review => review.finding_id ?? review.spot ?? ''));
-    const offset = loadedSpots.filter(spot => !decided.has(spot.id ?? '') && !decided.has(spot.key)).length;
+    const offset = pagedSpots.filter(spot => !decided.has(spot.id ?? '') && !decided.has(spot.key)).length;
     setVerify({ ...base, loadingMore: true });
     try {
       const next = await getVerify(doc.id, runId, undefined, { limit: PAGE, unreviewed: true, offset,
         severity: base.severity === 'any' ? undefined : [base.severity] });
-      setVerify(previous => previous && previous.run === base.run ? { ...previous, more: [...previous.more, ...next.spots], loadingMore: false } : previous);
+      setVerify(previous => previous && previous.data === base.data ? { ...previous, more: [...previous.more, ...next.spots],
+        exhausted: offset + next.spots.length >= (next.spots_matched ?? Infinity) || !next.spots.length, loadingMore: false } : previous);
     } catch (reason) {
       setVerify(previous => previous ? { ...previous, loadingMore: false } : previous);
       setActionError(reason instanceof Error ? reason.message : '다음 자동 대조 지점을 받지 못했습니다.');
@@ -219,6 +224,11 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
         const next = rest[Math.min(Math.max(position, 0), rest.length - 1)];
         if (next) choose(next);
       }
+      if (comment === undefined && runId) {
+        const refreshed = await getVerify(doc.id, runId, undefined, { limit: 1 }).catch(() => null);
+        setVerify(previous => previous?.run === runId ? { ...previous, gate: refreshed?.gate } : previous);
+        if (!refreshed) setActionError('판정은 저장했습니다. 상단 판정은 새로고침해 확인하세요.');
+      }
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : '판정을 저장하지 못했습니다.');
     } finally {
@@ -230,7 +240,7 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
   const reviewCount = reviews?.length ?? 0;
   const spotCount = items.length - reviewCount + remaining;
   const otherRun = current?.runId && current.runId !== runId ? runs.find(run => run.run_id === current.runId) : undefined;
-  const stale = !!data && (data.is_latest === false || (data.document_status !== undefined && data.document_status !== 'completed'));
+  const stale = data?.is_latest !== false && data?.document_status !== undefined && data.document_status !== 'completed';
   let status: ReactNode = null;
   if (!verifyState || (!verifyState.data && !verifyState.error)) status = <span className="rc-muted"><LoaderCircle size={14} className="ui-spin" aria-hidden="true" />자동 대조 중</span>;
   else if (verifyState.error) status = <span className="rc-muted" role="alert" data-tip={verifyState.error}><TriangleAlert size={13} aria-hidden="true"/>자동 대조를 하지 못함 · 의심점이 없다는 뜻이 아닙니다</span>;
@@ -241,7 +251,8 @@ export function ReviewChecks({ doc, runId, runs, onRun, focus, show, pageUnit, t
     <div className="rc-bar">
       <span className="rc-title"><ClipboardCheck size={16} aria-hidden="true" />확인할 곳 <b className="ui-num">{data || !verifyState ? todo.length + remaining : todo.length || '—'}</b></span>
       <span className="rc-muted">검수 요청 {reviewCount} · 자동 대조 {spotCount}</span>
-      {data?.gate && <QcGateChip gate={data.gate} checks={data.checks} ruleVersion={data.rule_version} />}
+      {data && verifyState?.gate && <QcGateChip gate={verifyState.gate} checks={data.checks} ruleVersion={data.rule_version} />}
+      {data?.is_latest === false && <span className="rc-state is-medium">더 최근 성공본 있음</span>}
       {stale && <span className="rc-state is-medium" data-tip="이 결과는 이전 성공본입니다. 그 뒤 처리가 실패했거나 다시 처리하는 중입니다."><Clock3 size={12} aria-hidden="true" /> 이전 성공본</span>}
       {status}
       <div className="rc-filter" role="group" aria-label="보일 곳">
