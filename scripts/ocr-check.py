@@ -110,7 +110,17 @@ def read(service, path: Path) -> tuple[str, list[str], str, float, dict]:
     return result["markdown"], result.get("warnings") or [], "완료", seconds, result.get("ocr_timing") or {}
 
 
+def verdict(row: dict) -> str:
+    """비교표의 한 줄을 사람이 할 일로."""
+    found = [text for count, text in ((row["failed"], f"처리하지 못한 문서 {row['failed']}건"), (row["invented"], f"원본에 없는 숫자 {row['invented']}개"), (row["respelled"], f"고쳐 쓴 값 {row['respelled']}개"),
+                                      (row["expect"] - row["hit"], f"빠지거나 틀린 글자 {row['expect'] - row['hit']}개")) if count]
+    if found:
+        return "틀린 것이 있습니다: " + " · ".join(found) + ". 위에서 해당 문서의 줄을 보세요."
+    return "글자와 숫자를 모두 맞게 읽었습니다. 다음은 실제 스캔본 몇 건을 원본과 비교하세요."
+
+
 def report(service, item: dict, show: bool) -> dict:
+    from app.adapters.ocr import GENERAL_WARNING
     text, warnings, state, seconds, timing = read(service, item["path"])
     got = score(item, text)
     linked = f" · 연결 {got['links'] - len(got['links_missed'])}/{got['links']}" if got["links"] else ""
@@ -119,6 +129,8 @@ def report(service, item: dict, show: bool) -> dict:
         if values:
             print(f"  {label}: " + " · ".join(values))
     for warning in warnings:
+        if str(warning) == str(GENERAL_WARNING):      # 범용 모델이면 문서마다 붙는다. 모델 종류는 머리에 적었다
+            continue
         print("  경고: " + warning[:150])
     if show:
         print("  " + text.replace("\n", "\n  "))
@@ -132,6 +144,15 @@ def combinations(main, reader, models: list[str]) -> list[tuple]:
     if reader is main:
         return [(main, None)]
     return ([(main, None)] if main.key == "ocr" else []) + [(main, reader)]
+
+
+def use(main, reader) -> None:
+    """파싱은 환경변수의 연결을 읽는다: 이번 구성만 남긴다."""
+    if main.key == "ocr":
+        os.environ["OCR_MODEL"] = main.model_id
+        os.environ["DOC_OCR_BASE_URL"] = reader.base_url if reader else ""
+    else:  # 문서 OCR 모델만 연결
+        os.environ["DOC_OCR_MODEL"] = main.model_id
 
 
 def check_model(settings, main, reader, jobs: list[dict], show: bool) -> dict | None:
@@ -151,12 +172,7 @@ def check_model(settings, main, reader, jobs: list[dict], show: bool) -> dict | 
             print("  " + (check.get("note") or check["error"]))
         if not check["ok"]:
             return None
-    # 파싱은 환경변수의 연결을 읽는다: 이번 구성만 남긴다.
-    if main.key == "ocr":
-        os.environ["OCR_MODEL"] = main.model_id
-        os.environ["DOC_OCR_BASE_URL"] = reader.base_url if reader else ""
-    else:  # 문서 OCR 모델만 연결
-        os.environ["DOC_OCR_MODEL"] = main.model_id
+    use(main, reader)
     rows = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         service = DocumentService(dataclasses.replace(settings, runtime_dir=Path(temp), parse_workers=1))
@@ -281,6 +297,8 @@ def main() -> int:
               f"{row['failed']}건 | {row['seconds']:.0f}초 | {row['median']:.1f}초")
         if best := loads.get(row["model"]):
             print(f"  동시 호출 수는 {best['level']}건을 권합니다(분당 {best['per_minute']:.0f}장). 이 크기의 그림 1만 장이면 약 {10000 / best['per_minute'] / 60:.1f}시간입니다.")
+    for row in rows:
+        print(f"\n결론 · {row['model']}: {verdict(row)}")
     print("\n합성 문서로 잰 값입니다. 실제 문서는 숫자와 단위를 원문 대조에서 다시 확인하세요. 읽은 글자 전체는 --show로 봅니다.")
     if any(row["respelled"] for row in rows):
         print("고쳐 쓴 값이 있는 모델은 그림에서 읽은 숫자·단위·문서번호를 원본과 대조하기 전에 쓰지 마세요.")

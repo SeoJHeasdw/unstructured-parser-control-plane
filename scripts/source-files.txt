@@ -287,6 +287,7 @@ backend/tests/test_ocr_check_script.py
 backend/tests/test_ocr_general_model.py
 backend/tests/test_ocr_model.py
 backend/tests/test_ocr_parallel.py
+backend/tests/test_ocr_real_check_script.py
 backend/tests/test_operation_regressions.py
 backend/tests/test_parse_policy.py
 backend/tests/test_parser_flow.py

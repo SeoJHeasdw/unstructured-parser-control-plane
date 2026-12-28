@@ -63,3 +63,17 @@ def test_an_added_ocr_model_is_compared_with_the_vision_model_alone(script):
     assert script.combinations(main, reader, []) == [(main, None), (main, reader)]
     assert script.combinations(main, main, []) == [(main, None)] and script.combinations(reader, reader, []) == [(reader, None)]
     assert [(each.model_id, extra) for each, extra in script.combinations(main, reader, ["a", "b"])] == [("a", None), ("b", None)]
+
+
+def test_the_notice_on_every_general_model_result_does_not_bury_the_findings(script, monkeypatch, capsys):
+    from app.adapters.ocr import GENERAL_WARNING
+    monkeypatch.setattr(script, "read", lambda service, path: ("QA 통보 12.6 mg/mL", [str(GENERAL_WARNING), "답이 끊긴 쪽: 1"], "완료", 1.0, {}))
+    script.report(None, {**ITEM, "path": Path("표본.png"), "route": "그림"}, False)
+    shown = capsys.readouterr().out
+    assert "범용 비전 모델" not in shown and "답이 끊긴 쪽" in shown and "원본에 없는 숫자: 12.6" in shown
+
+
+def test_the_last_line_says_what_was_wrong(script):
+    row = {"failed": 0, "invented": 0, "respelled": 0, "expect": 10, "hit": 10}
+    assert "모두 맞게" in script.verdict(row)
+    assert "원본에 없는 숫자 2개" in script.verdict({**row, "invented": 2}) and "빠지거나 틀린 글자 3개" in script.verdict({**row, "hit": 7})
