@@ -127,6 +127,7 @@ export function useRegistrationAgent(view:WorkView|undefined, active:boolean, mo
         return;
       }
       if(plan.action==='filter') {
+        if(!plan.lines.length) {end({closing:plan.message});return;}
         setVisible(plan.lines); end({closing:plan.message+' 작업표에는 그 행만 표시했습니다.'}); return;
       }
       const targets=(latest.current?.rows ?? rows).filter(r=>plan.lines.includes(r.line) && !locked(r));

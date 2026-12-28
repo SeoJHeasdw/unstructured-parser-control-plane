@@ -233,6 +233,20 @@ it('추론에 한도를 다 쓴 행이 잇따르면 멈추고, 사전 후보는 
   expect(screen.getByRole('button',{name:/5개 행 일괄 추천/})).toBeTruthy();
 });
 
+it.each([[[24],'승인된 용어와 이름이나 약어가 같은 1개 행을 찾았습니다.'],[[],'승인된 용어와 이름이나 약어가 같은 행이 없습니다.']] as const)('겹치는 행을 물으면 그 행만 보이고, 없으면 작업표를 비우지 않는다 · %j',async(lines,message)=>{
+  const user=userEvent.setup();
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+    if(url.endsWith('/ai/status'))return json({configured:true});
+    if(url.endsWith('/agent'))return json({action:'filter',lines,queries:{},instruction:'',message});
+    return json({id:7,prompt:'',created:'',documents:[],rows:[23,24].map(line=>({line,column:'C'+line,state:'missing',name:'',table:'T'}))});
+  }));
+  const {container}=render(<Register active work={7} onNavigate={()=>{}}/>);
+  await user.type(await screen.findByLabelText('표준화 도우미에게 요청'),'승인된 용어와 겹치는 행만 보여 줘{Enter}');
+  await screen.findByText(text=>text.startsWith(message));
+  expect([...container.querySelectorAll('tr[data-line]')].map(row=>Number(row.getAttribute('data-line')))).toEqual(lines.length?[24]:[23,24]);
+  expect(!!screen.queryByText(/작업표에는 그 행만/)).toBe(!!lines.length);
+});
+
 it('위로 올려 읽는 동안에만 따라가기를 멈춘다',async()=>{
   const observers=new Set<()=>void>(), grow=()=>observers.forEach(call=>call());
   vi.stubGlobal('ResizeObserver',class {constructor(call:()=>void){observers.add(call);}observe(){}disconnect(){}});

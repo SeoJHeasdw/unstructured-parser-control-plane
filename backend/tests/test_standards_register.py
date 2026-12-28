@@ -198,7 +198,7 @@ def test_agent_scope_search_review_and_verified_question(client, publish_standar
     assert client.post(url + "/agent", json={**request, "lines": [999]}).status_code == 422
 
     client.app.state.standards_chat = lambda: lambda *_: '{"action":"duplicates"}'
-    assert client.post(url + "/agent", json=request).json()["lines"] == [2]
+    assert client.post(url + "/agent", json=request).json()["lines"] == []
     for quote, status in (("설비 번호", 200), ("없는 내용", 422)):
         def answer(prompt, data):
             if "최근 대화" in json.loads(data):
@@ -209,6 +209,36 @@ def test_agent_scope_search_review_and_verified_question(client, publish_standar
         assert response.status_code == status
         if status == 200:
             assert "AI 후보" in response.json()["citation"]
+
+
+@pytest.mark.parametrize("message", ["승인된 용어와 겹치는 행만 보여 줘", "승인 용어와 중복되는 행만 찾아주세요.", "용어 사전과 겹치는 행 보여줘"])
+def test_overlap_request_is_answered_without_the_model(client, publish_standard, message):
+    design, _, _ = setup(client, publish_standard, "S\tT\tC1\t설비 번호\nS\tT\tC2\t\nS\tT\tC3\t자산 번호")
+    rid = client.post(f"{ROOT}/designs/{design}/registrations", json={"lines": [1, 2, 3]}).json()["id"]
+    url = f"{ROOT}/registrations/{rid}"
+    client.app.state.standards_chat = lambda: lambda *_, **options: json.dumps({"standard": [{"name": "설비 번호", "definition": "설비의 번호"}]})
+    proposal = client.post(url + "/rows/2/suggest", json={"version": 1, "compact": True}).json()
+    assert proposal["standard"][0]["compare"]
+
+    def unused(*_, **options):
+        raise AssertionError("모델을 불렀다")
+    client.app.state.standards_chat = lambda: unused
+    body = {"message": message, "lines": [1, 2, 3], "compact": True}
+    plan = client.post(url + "/agent", json=body).json()
+    assert (plan["action"], plan["lines"]) == ("filter", [1])
+    assert "1개 행" in plan["message"]
+    empty = client.post(url + "/agent", json={**body, "lines": [2, 3]}).json()
+    assert empty["lines"] == [] and "없습니다" in empty["message"]
+
+
+@pytest.mark.parametrize("message", ["3행이 승인된 용어와 겹치는 이유는?", "승인된 용어와 겹치지 않는 행만 보여 줘", "승인된 용어와 겹치는 행만 다시 추천해 줘"])
+def test_other_overlap_questions_still_go_to_the_model(client, publish_standard, message):
+    design, _, _ = setup(client, publish_standard)
+    rid = client.post(f"{ROOT}/designs/{design}/registrations", json={"lines": [1, 2]}).json()["id"]
+    asked = []
+    client.app.state.standards_chat = lambda: lambda *_, **options: asked.append(1) or '{"action":"filter","lines":[2]}'
+    plan = client.post(f"{ROOT}/registrations/{rid}/agent", json={"message": message, "lines": [1, 2], "compact": True}).json()
+    assert asked and plan["lines"] == [2]
 
 
 def test_mapping_reports_origin_per_field_and_keeps_edits(client, publish_standard):

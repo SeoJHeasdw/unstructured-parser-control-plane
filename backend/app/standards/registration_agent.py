@@ -25,9 +25,24 @@ ANSWER = """담당자의 질문에 답한다. 추천 근거와 차이를 간결�
 {"answer":"설명","id":1,"quote":"원문"}"""
 
 
+OVERLAP = re.compile(r"(?:승인(?:된|한)?용어|(?:표준|기존)용어|(?:승인된|표준)?(?:용어)?사전(?:의용어)?)(?:와|과|이랑|랑|하고)"
+                     r"(?:겹치는|겹친|중복되는|중복된|중복인)(?:행|컬럼)(?:만|들만)?(?:보여|찾아|골라|표시해)(?:줘|주세요|줄래)?[.!?]?")
+
+
 def candidates(row):
     proposal = row.get("proposal") or {}
     return [*proposal.get("standard", []), *proposal.get("dictionary", []), *proposal.get("nonstandard", [])]
+
+
+def overlapping(rows):
+    """저장한 용어나 새로 제안한 이름이 승인 용어와 이름·약어가 같은 행. 추천된 승인 용어는 자신과 같을 뿐이라 세지 않는다."""
+    return [r["line"] for r in rows if r.get("compare") or any(
+        c.get("compare") for c in candidates(r) if c.get("origin") != "standard" and c.get("basis") != "용어 사전")]
+
+
+def overlap_plan(lines):
+    return {"action": "filter", "lines": lines, "queries": {}, "instruction": "",
+            "message": f"승인된 용어와 이름이나 약어가 같은 {len(lines)}개 행을 찾았습니다." if lines else "승인된 용어와 이름이나 약어가 같은 행이 없습니다."}
 
 
 def answer(store, documents, rows, queries, question, chat, instruction):
@@ -77,6 +92,9 @@ def plan(store, rid, body, chat):
             "".join(body.message.split()))):
         return {"action": "suggest", "lines": [r["line"] for r in rows], "queries": {},
                 "instruction": "", "message": f"{len(rows)}개 행을 찾았습니다."}
+    overlap = overlapping(rows)
+    if body.compact and OVERLAP.fullmatch("".join(body.message.split())):
+        return overlap_plan(overlap)
     for row in rows:
         if (row.get("proposal") or {}).get("context", work["context"]) != work["context"]:
             row["proposal"] = None
@@ -93,9 +111,8 @@ def plan(store, rid, body, chat):
     if action not in ("suggest", "answer", "duplicates", "filter"):
         raise HTTPException(422, "요청을 구분하지 못했습니다. 원천 행 번호와 함께 다시 말씀해 주세요.")
     if action == "duplicates":
-        rows = [r for r in rows if r.get("compare") or any(i.get("compare") for i in candidates(r))]
-        action = "filter"
-    elif not body.initial and result.get("all") is not True:
+        return overlap_plan(overlap)
+    if not body.initial and result.get("all") is not True:
         wanted = result.get("lines")
         if not isinstance(wanted, list) or not wanted or any(type(n) is not int or n not in scope for n in wanted):
             raise HTTPException(422, "대상 행을 찾지 못했습니다. 표시된 행 번호를 확인하세요.")
