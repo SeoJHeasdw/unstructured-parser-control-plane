@@ -122,6 +122,64 @@ it('여는 말, 찾은 근거, 맞은 사전 항목, 쓰는 중인 이름을 온
 const row=(line:number,extra={})=>({line,column:'COL'+line,state:'missing',name:'',table:'T',version:1,...extra});
 const connections=(reasoning:string)=>[{key:'primary',label:'기본',model_id:'m',reasoning}];
 
+it('단어 경계가 모호한 구간은 통째로 신청하지 않고 확정 용어에서 띄어 쓴다',async()=>{
+  const user=userEvent.setup();
+  const first=row(1,{name:'주문미처리',pieces:[{text:'주문미처리',kind:'unknown',name:'',uncertain:true}]});
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/ai/status'))return json({configured:false});
+    if(init?.method==='PATCH')return json({...first,name:JSON.parse(String(init.body)).value,version:2,
+      pieces:[{text:'주문',kind:'word',name:'주문'},{text:'미처리',kind:'unknown',name:''}]});
+    return json({id:7,prompt:'',created:'',documents:[],linked:[],rows:[first]});
+  }));
+  render(<Register active work={7} onNavigate={()=>{}}/>);
+  expect(await screen.findByText(/1행 ·/)).toHaveProperty('textContent',expect.stringContaining('단어 경계 확인'));
+  expect(screen.getByLabelText('1행 신청 선택')).toHaveProperty('disabled',true);
+  expect(screen.queryByRole('button',{name:'주문미처리 단어 신청'})).toBeNull();
+  const rule=screen.getByRole('link',{name:'분절 규칙 보기 (새 탭)'});
+  expect(rule.getAttribute('href')).toContain('view=rules&rule=single-syllable');
+  expect(rule.getAttribute('target')).toBe('_blank');
+  await user.click(screen.getByRole('button',{name:'1행 확정 용어 고치기'}));
+  const editor=screen.getByRole('textbox',{name:'1행 확정 용어 편집'});
+  await user.clear(editor);
+  await user.type(editor,'주문 미처리{Enter}');
+  expect(await screen.findByRole('button',{name:'미처리 단어 신청'})).toBeTruthy();
+});
+
+it.each([true,false])('형식 재시도를 마친 행은 다시 보내지 않고 직접 확인으로 안내한다 · 사전 후보 %s',async known=>{
+  const user=userEvent.setup();
+  const asked:number[]=[];
+  const dictionary=known?[{...candidate('자산 번호','dictionary'),basis:'단어 조합'}]:[];
+  const base={standard:[],nonstandard:[],context:'c',documents:[],hits:0,matches:dictionary.length};
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/ai/status'))return json({configured:true,connections:connections('low')});
+    if(url.endsWith('/agent'))return json({action:'suggest',lines:JSON.parse(String(init?.body)).lines,queries:{},instruction:''});
+    if(url.endsWith('/suggest')){
+      const line=Number(url.split('/rows/')[1].split('/')[0]);
+      asked.push(line);
+      if(line===2 && asked.filter(n=>n===2).length===1)return sse(packet(1,'early',{...base,dictionary})+
+        packet(2,'draft',{kind:'nonstandard',name:'폐기할 후보'})+packet(3,'stage','retry_format')+
+        packet(4,'failure',{status:422,code:'format',message:'간단한 형식으로도 답변을 읽지 못했습니다.'}));
+      return json({...base,errors:{},nonstandard:[candidate('새 이름 '+line,'nonstandard')]});
+    }
+    return json({id:7,prompt:'',created:'',context:'c',documents:[],linked:[],rows:[1,2,3].map(line=>row(line))});
+  }));
+  render(<Register active work={7} onNavigate={()=>{}}/>);
+  await user.click(await screen.findByRole('button',{name:'3개 행 일괄 추천'}));
+  const inspect=await screen.findByRole('button',{name:'직접 확인 1행 보기'});
+  expect(screen.queryByRole('button',{name:/실패한 .*다시 추천/})).toBeNull();
+  expect(screen.queryByRole('button',{name:'1개 행 일괄 추천'})).toBeNull();
+  await user.click(inspect);
+  const table=within(screen.getByRole('table'));
+  expect(asked).toEqual([1,2,3]);
+  expect(table.queryByText('COL1')).toBeNull();
+  expect(table.queryByText('폐기할 후보')).toBeNull();
+  if(known)expect(table.getByRole('button',{name:'자산 번호'})).toHaveProperty('disabled',false);
+  else expect(table.getByRole('button',{name:'2행 확정 용어 직접 입력'})).toHaveProperty('disabled',false);
+  await user.click(table.getByRole('button',{name:'COL2 다시 추천'}));
+  expect(await table.findByText('새 이름 2')).toBeTruthy();
+  expect(asked).toEqual([1,2,3,2]);
+});
+
 it('추론하는 동안 마지막 한 줄과 양을 보이고, 누르면 전체를 펼치며, 끝나면 시간 내역을 남긴다',async()=>{
   const user=userEvent.setup(), encoder=new TextEncoder();
   let live:ReadableStreamDefaultController<Uint8Array>|undefined, id=0;

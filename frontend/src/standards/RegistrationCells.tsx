@@ -71,7 +71,7 @@ function Cell({row,blocked,editing,save,field,value,style,hint,children}:Control
   }
   return <td ref={td} aria-label={label} style={input?.box} tabIndex={blocked && !input?undefined:0}
     className={style+' term-editable'+(input?' is-editing':'')} onKeyDown={keyboard}
-    onDoubleClick={e=>{if(!(e.target as Element).closest('button'))begin(value);}}>
+    onDoubleClick={e=>{if(!(e.target as Element).closest('button,a'))begin(value);}}>
     {input ? <CellEditor label={label+' 편집'} maxLength={80} busy={saving} hint={hint} error={error}
       value={input.value} change={next=>setInput({...input,value:next})} save={()=>commit()} cancel={()=>close()}
       onKeyDown={e=>{
@@ -135,7 +135,7 @@ export function RegistrationCells({chosen,stale,pick,read,run,waiting,request,..
         hint="고친 이름은 확정 용어에 저장합니다.">
         {begin=>run?.state==='active' ? <>
           {!!early[kind].length && <Candidates items={early[kind]} disabled edit={begin} pick={pick} read={read} waiting={waiting} request={request}/>}<Writing run={run} kind={kind}/></> : items.length ? <Candidates items={items} chosen={chosen} disabled={blocked || stale} edit={begin} pick={pick} read={read} waiting={waiting} request={request}/> :
-          <span className="std-blank">{!row.proposal?'추천 전':row.proposal.errors.model?'모델의 추천을 받지 못함':row.proposal.errors[kind] || (kind==='standard'?'맞는 표준 용어 없음':'추천 없음')}</span>}
+          <span className="std-blank">{!row.proposal?'추천 전':row.proposal.format_error?'답변 형식 오류 · 직접 확인':row.proposal.errors.model?'모델의 추천을 받지 못함':row.proposal.errors[kind] || (kind==='standard'?'맞는 표준 용어 없음':'추천 없음')}</span>}
       </Cell>;
     })}
     <Cell {...controls} field="name" style="term-final" value={row.name}

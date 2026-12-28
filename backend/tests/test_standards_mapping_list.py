@@ -40,7 +40,7 @@ def test_old_worksheets_merge_into_one_list_keyed_by_origin(client, publish_stan
     rows = page(client, design)["rows"]
     assert [(r["system"], r["table"], r["column"]) for r in rows] == [("MES", "ORD", "CUST_NO"), ("MES", "ORD", "MEMO"), ("ERP", "SO", "CUST_NO")]
     assert [r["line"] for r in rows] == [1, 2, 3]
-    assert (rows[0]["name"], rows[1]["name"], rows[2]["name"]) == ("고객번호", "", "고객번호")
+    assert (rows[0]["name"], rows[1]["name"], rows[2]["name"]) == ("고객 번호", "", "고객 번호")
     data = page(client, design, empty=True)
     assert data["matched"] == data["empty"] == 1 and data["rows"][0]["column"] == "MEMO"
     assert page(client, design, system="ERP")["matched"] == 1
@@ -58,9 +58,33 @@ def test_rows_are_added_by_origin_and_previewed_before_saving(client, publish_st
     assert saved["added"] == 2
     rows = page(client, design)["rows"]
     assert [(r["line"], r["column"], r["name"], r["abbr"], r["area"]) for r in rows] == [
-        (1, "CUST_NO", "고객번호", "CUST_NO", "물류"), (2, "QTY", "", "", "물류")]
+        (1, "CUST_NO", "고객 번호", "CUST_NO", "물류"), (2, "QTY", "", "", "물류")]
     again = client.post(f"{ROOT}/designs/{design}/rows", params={"apply": True}, json=body)
     assert again.status_code == 422
+
+
+def test_master_spaces_dictionary_words_without_changing_manual_or_linked_names(client, publish_standard):
+    publish_standard(client, "words", "단어\t약어\t영문명\n기록자\tAUTH\tAuthor\nID\tID\tIdentifier\n번호\tNO\tNumber")
+    publish_standard(client, "terms", "용어\t영문 약어\t원천 매핑 현황\n기록자번호\tAUTH_NO\tSYS.T.LINKED")
+    design = client.get(ROOT + "/designs/master").json()["design"]
+    url = f"{ROOT}/designs/{design}"
+    data = "\n".join("SYS\t\tT\t" + text for text in [
+        "AUTH_ID_NO\t", "AUTHOR_ID_NO\t", "LEGACY\t기록자ID번호", "AUTH1_ID_NO\t", "LINKED\t", "EDIT\t"])
+    client.post(url + "/rows?apply=true", json={"text": COLUMNS + data}).raise_for_status()
+    rows = page(client, design)["rows"]
+    for item in rows[:3]:
+        assert (item["name"], item["abbr"], item["words"]) == ("기록자 ID 번호", "AUTH_ID_NO", "기록자+ID+번호")
+        assert item["english"] == "Author Identifier Number" and item["origins"]["name"] == "words"
+    assert rows[0]["candidates"] == ["기록자 ID 번호"]
+    assert rows[2]["korean"] == "기록자ID번호"
+    assert (rows[3]["name"], rows[3]["abbr"]) == ("기록자1 ID 번호", "AUTH1_ID_NO")
+    assert page(client, design, q="기록자ID번호")["matched"] == 3
+    client.patch(url, json={"edits": [{"line": 6, "version": 1, "values": {"name": "기록자ID번호"}}]}).raise_for_status()
+    client.post(ROOT + "/dictionary/sync").raise_for_status()
+    after = page(client, design)["rows"]
+    assert [row["name"] for row in after[:4]] == [row["name"] for row in rows[:4]]
+    assert [row["name"] for row in after[4:]] == ["기록자번호", "기록자ID번호"]
+    assert client.post(ROOT + "/dictionary/sync").json()["master"]["changed"] == 0
 
 
 def test_rows_are_deleted_with_del_yn_and_only_the_admin_restores(client):

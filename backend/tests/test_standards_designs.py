@@ -87,7 +87,7 @@ def test_shared_table_to_grouped_application_and_approval(client, publish_standa
     assert client.get(url + "?state=pending").json()["matched"] == 2
     pending_url = ROOT + f"/batches/{result.json()['batch']}/pending"
     queued = client.get(pending_url).json()
-    assert len(queued) == 1 and queued[0]["name"] == "고객번호" and queued[0]["id"] > 0
+    assert len(queued) == 1 and queued[0]["name"] == "고객 번호" and queued[0]["id"] > 0
     assert review(client, result.json()).status_code == 200
     assert client.get(url + "?state=approved").json()["matched"] == 2
     assert client.get(pending_url).json() == []
@@ -116,7 +116,8 @@ def test_shared_paging_filter_full_submission_and_rollback(client, publish_stand
     assert items[0]["before"]["sources"][0]["table"] == "MAIN"
     assert client.get(ROOT + "/changes?kind=words").json()["total"] == 0
     bad = client.patch(url, json={"edits": [{"line": line, "version": 1, "values": {"name": "삭제"}} for line in (2, 3)]})
-    assert bad.status_code == 409 and client.get(url).json()["rows"][0]["name"] == "고객번호"
+    assert bad.status_code == 409 and client.get(url).json()["rows"][0]["name"] == "고객 번호"
+    assert client.get(ROOT + "/dictionary/terms/entries").json()["entries"][0]["name"] == "고객번호"
     assert review(client, batch, "rejected").is_success
     assert client.get(url + "?state=rejected").json()["matched"] == 125
     assert client.get(ROOT + "/designs").json()[0]["revision"] == 3

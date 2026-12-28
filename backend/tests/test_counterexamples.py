@@ -65,12 +65,12 @@ def test_schema_identity(client):
     text = COLUMNS + "SYS\tA\tITEM\tID\t고객번호\nSYS\tB\tITEM\tID\t주문번호"
     ok(client.post(url + "/rows?apply=true", json={"text": text}))
     page = ok(client.get(url))
-    assert page["rows"][1]["name"] == "주문번호"
+    assert (page["rows"][1]["korean"], page["rows"][1]["name"]) == ("주문번호", "주문 번호")
     batch = ok(client.post(url + "/requests", json={"author": "실습", "lines": [1], "revision": page["design"]["revision"]}))
     ok(review(client, batch))
     usage.sync(client.app.state.standards)
     other = ok(client.get(url))["rows"][1]
-    assert (other["name"], other["state"]) != ("고객번호", "linked")
+    assert (other["name"], other["state"]) == ("주문 번호", "ready")
 
 
 def test_sync_completion(client):
@@ -344,7 +344,7 @@ def test_every_conflict_is_listed_before_a_request_and_can_be_held(client):
     found = ok(client.post(url + "/requests/check", json=base))
     assert (found["rows"], found["ready"], found["terms"], found["held"]) == (6, 1, 1, 5)
     assert found["held_lines"] == [1, 3, 4, 5, 6]
-    assert [(item["name"], item["lines"]) for item in found["conflicts"]] == [("고객번호", [1, 3]), ("설비번호", [4, 5, 6])]
+    assert [(item["name"], item["lines"]) for item in found["conflicts"]] == [("고객 번호", [1, 3]), ("설비 번호", [4, 5, 6])]
     assert found["conflicts"][1]["fields"] == [{"label": "용어 설명", "total": 2, "values": [
         {"value": "설비 대장의 번호", "count": 2, "line": 4}, {"value": "설비 점검 번호", "count": 1, "line": 6}]}]
     assert client.post(url + "/requests", json={**base, "author": "실습"}).status_code == 409

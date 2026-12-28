@@ -54,11 +54,12 @@ export default function RegistrationAgent({agent,view,disabled,context,read,mode
     toEnd();
     void agent.run(view.rows,text.trim());setText('');
   }
-  const done=view.rows.find(r=>r.proposal);
+  const check=again?targets.filter(row=>row.proposal?.format_error):[];
+  const done=view.rows.find(r=>r.proposal && !r.proposal.format_error);
   const sample=done ?? targets[0];
   const asks=[sample && (sample.line+(sample.proposal?'행의 추천 근거를 알려 줘':'행의 용어를 추천해 줘')), done && '승인된 용어와 겹치는 행만 보여 줘']
     .filter((item):item is string=>!!item);
-  const scope=again?'표시된 행 중 편집 가능한 모든 행을 다시 추천합니다.':'표시된 행 중 후보가 없거나 문서·지시가 바뀐 행을 추천합니다.';
+  const scope=again?'표시된 행 중 편집 가능한 모든 행을 다시 추천합니다.':'아직 처리하지 못했거나 문서·지시·사전이 바뀐 행을 추천합니다.';
   const chosen=new Set(view.documents);
   const linked=view.linked?.filter(d=>chosen.has(d.id) && d.tokens?.length) ?? [];
   const batch=<button className={turns.length?'agent-batch-button':again?'button-secondary':'button-primary'} disabled={saving || disabled || !targets.length} data-tip={scope}
@@ -97,15 +98,17 @@ export default function RegistrationAgent({agent,view,disabled,context,read,mode
       }}><div className="agent-feed-inner">
       {!!view.removed_documents && <p className="std-note is-warn" role="status">골라 둔 업무 자료 {view.removed_documents}개가 지워져 빠졌습니다. 자료를 다시 고르세요.</p>}
       {!turns.length && <div className="agent-welcome">
-        <h3>{!targets.length?'어떤 용어를 검토할까요?':again?targets.length+'행의 추천이 준비됐습니다':targets.length+'행이 추천을 기다립니다'}</h3>
-        <p>{again?'작업표에서 추천을 누르면 확정 용어로 들어갑니다. 근거가 궁금한 행은 아래에서 물어보세요.':
+        <h3>{!targets.length?'어떤 용어를 검토할까요?':check.length?check.length+'행은 직접 확인해 주세요':again?targets.length+'행의 추천을 마쳤습니다':targets.length+'행이 추천을 기다립니다'}</h3>
+        <p>{check.length?'모델의 답변을 읽지 못한 행이 있습니다. 사전 후보를 고르거나 확정 용어를 직접 입력할 수 있습니다.':
+          again?'작업표에서 추천을 누르면 확정 용어로 들어갑니다. 근거가 궁금한 행은 아래에서 물어보세요.':
           linked.length?'고른 업무 자료에서 이 작업의 컬럼을 이미 찾았습니다. 용어 사전에서 맞는 표준 용어를 고르고, 없으면 새 용어를 제안합니다.':
           '컬럼의 뜻을 업무 자료에서 찾아 용어 사전에서 맞는 표준 용어를 고르고, 없으면 새 용어를 제안합니다.'}</p>
         {!!linked.length && <ul className="agent-linked" aria-label="이 작업과 이어진 업무 자료">{linked.slice(0,3).map(doc=><li key={doc.id}>
           <button onClick={()=>read({source:doc.id,token:doc.tokens[0]})} data-tip="원문 열기"><FileText size={14} aria-hidden="true"/>
             <span><b>{(doc.자료 || view.names?.[doc.id] || '업무 자료').split('/').at(-1)}</b><small>{doc.tokens.slice(0,3).join(', ')}{doc.tokens.length>3 && ' 외 '+(doc.tokens.length-3)+'개'}</small></span><em>{doc.rows}행</em></button></li>)}
           {linked.length>3 && <li><button className="is-more" onClick={context}>자료 {linked.length-3}개 더 보기</button></li>}</ul>}
-        <div className="agent-start">{batch}<small>{again?'편집 가능한 행 전체를 다시 추천합니다.':'후보가 없거나 자료·지시가 바뀐 행만 추천합니다.'}</small></div>
+        {!!check.length && <button className="text-button" onClick={()=>agent.show(check.map(row=>row.line))}>직접 확인 {check.length}행 보기</button>}
+        <div className="agent-start">{batch}<small>{scope}</small></div>
         {models.configured ? !!asks.length && <div className="agent-asks"><b>물어볼 수 있는 것</b>{asks.map(item=>
           <button key={item} disabled={disabled} onClick={()=>{setText(item);input.current?.focus();}}><MessageCircleQuestion size={15} aria-hidden="true"/>{item}</button>)}</div> :
           <div className="agent-setup"><Plug size={16} aria-hidden="true"/><p><b>생성 모델이 연결되지 않았습니다.</b> 사전값 확인과 직접 입력은 지금도 할 수 있습니다.

@@ -11,8 +11,11 @@ import { LoadBar } from '../ui';
 const LISTS = '도메인';
 
 function text(rule: Rule, catalog: RulesCatalog) {
-  return [rule.group, rule.title, rule.meaning, rule.how, ...rule.examples, ...rule.issues, ...rule.issues.map(code => catalog.issues[code] ?? ''),
-    ...rule.states.map(code => states[code as keyof typeof states] ?? '')].join(' ').toLowerCase();
+  return [rule.group, rule.title, rule.meaning, catalog.keeps[rule.keep], rule.how, ...(rule.steps ?? []), ...rule.examples,
+    ...rule.issues, ...rule.issues.map(code => catalog.issues[code] ?? ''),
+    ...(rule.checks ?? []).flatMap(item=>[item.scope, item.code, item.label]),
+    ...rule.states.map(code => states[code as keyof typeof states] ?? '')]
+    .map(value=>value.replace(/\s+/g,'')).join(' ').toLowerCase();
 }
 
 function Lists({ catalog }: { catalog: RulesCatalog }) {
@@ -47,11 +50,17 @@ function RuleCard({ rule, catalog, focused }: { rule: Rule; catalog: RulesCatalo
         <ChevronDown size={17} aria-hidden="true"/>
       </summary>
       <div className="rule-detail">
+        {!!rule.steps?.length && <ol className="rule-steps" aria-label="판단 순서">
+          {rule.steps.map(step=><li key={step}>{step}</li>)}
+        </ol>}
         {rule.examples.length > 0 && <ul className="rule-examples" aria-label="예">{rule.examples.map(example => <li key={example}>{example}</li>)}</ul>}
         <span className={'rule-keep is-' + rule.keep}>{catalog.keeps[rule.keep]}</span>
         <p className="rule-how">{rule.how}</p>
         {rule.issues.length > 0 && <ul className="rule-issues" aria-label="사전 점검에서 보이는 말">{rule.issues.map(code =>
           <li key={code}><code>{code}</code>{catalog.issues[code]}</li>)}</ul>}
+        {!!rule.checks?.length && <ul className="rule-issues" aria-label="화면별 점검 문구">
+          {rule.checks.map(check=><li key={check.scope+check.code}><small>{check.scope}</small><code>{check.code}</code>{check.label}</li>)}
+        </ul>}
         {rule.tests.length > 0 && <details className="rule-tests"><summary>근거 시험 {rule.tests.length}</summary>
           <ul>{rule.tests.map(test => <li key={test}><code>{test}</code></li>)}</ul></details>}
       </div>
@@ -59,7 +68,6 @@ function RuleCard({ rule, catalog, focused }: { rule: Rule; catalog: RulesCatalo
   </article>;
 }
 
-/** 거버넌스팀과 모델링팀이 합의한 규칙과 목록. 서버의 표준 규칙(rules.py)을 그대로 그린다. */
 export default function StandardsRules({ active, focus }: { active: boolean; focus?: string }) {
   const [catalog, setCatalog] = useState<RulesCatalog>();
   const [error, setError] = useState('');

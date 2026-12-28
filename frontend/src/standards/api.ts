@@ -255,6 +255,7 @@ export function savedAt(value: string | null) {
 }
 
 export type Rule = { id: string; group: string; title: string; meaning: string; keep: string; how: string;
+  steps?: string[]; checks?: { scope: string; code: string; label: string }[];
   examples: string[]; issues: string[]; states: string[]; tests: string[] };
 export type RulesCatalog = { groups: string[]; keeps: Record<string, string>; issues: Record<string, string>; states: Record<string, string>;
   rules: Rule[]; formats: { code: string; name: string; type: string; names: string[] }[];

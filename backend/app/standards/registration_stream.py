@@ -200,7 +200,7 @@ class Run:
         if name.startswith("retry_"):
             self.drafts = []
         elif name not in ("thinking", "waiting"):
-            if name in PREVIEWED and name != self.writing:
+            if name in PREVIEWED and (name != self.writing or self.meter is None):
                 self.meter = Meter()
             self.writing = name if name in PREVIEWED else ""
         if self.stage != name:

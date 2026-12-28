@@ -52,6 +52,7 @@ function eligibility(row:WorkRow, waiting:string[]) {
   if(!row.name)return '확정 용어 필요';
   if(!row.table)return '테이블 필요';
   const words=nonstandard(row.pieces);
+  if(words.some(word=>word.uncertain))return '단어 경계 확인';
   if(words.length)return words.every(word=>waiting.includes(word.text)) ? '단어 승인 대기' : '비표준 단어 신청 필요';
   return row.state==='ready' ? '사전값 확인' : '신청 가능';
 }
@@ -133,8 +134,7 @@ function Registration({active, work, onNavigate}: Props) {
     return (!!proposal.context && proposal.context!==view.context) || proposal.documents.length !== view.documents.length || proposal.documents.some(id=>!view.documents.includes(id)) ||
       (proposal.prompt !== undefined && proposal.prompt !== view.prompt);
   }
-  const pending = shownRows.filter(row => !row.proposal || previousContext(row) || !!row.proposal.errors.model ||
-    (!row.proposal.dictionary?.length && !row.proposal.standard.length && !row.proposal.nonstandard.length && !!row.proposal.at));
+  const pending = shownRows.filter(row => !row.proposal || previousContext(row) || (!!row.proposal.errors.model && !row.proposal.format_error));
   const ready = shownRows.filter(reviewable);
   const selected=ready.filter(row=>choices[row.line] ?? row.state==='reviewed');
   const checked=new Set(selected.map(r=>r.line));
@@ -302,7 +302,7 @@ function Registration({active, work, onNavigate}: Props) {
                 {row.proposal.instruction && <p>지시 · {row.proposal.instruction}</p>}
                 {!!row.proposal.queries?.length && <p>검색어 · {row.proposal.queries.join(', ')}</p>}
                 {row.proposal.review && <p>AI 검토 · {row.proposal.review}</p>}
-                {row.proposal.errors.model && <p className="std-error">사전 후보만 있습니다 · {row.proposal.errors.model}</p>}
+                {row.proposal.errors.model && <p className="std-error">{row.proposal.errors.model}</p>}
                 {row.proposal.errors.review && <p className="std-error">{row.proposal.errors.review}</p>}</details>}
             </td>
             <RegistrationCells row={row} run={run} chosen={chosen} stale={stale} blocked={blocked}

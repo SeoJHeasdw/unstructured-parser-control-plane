@@ -102,6 +102,15 @@ class Recommendations:
         for domain in book.domains.values():
             self.domains[name_key(domain["name"])].append(domain)
 
+    def analyze(self, column, korean, system="", table="", schema="", shared=False):
+        result = columns.analyze(self.lexicon, column, korean, system, table, schema, shared)
+        if result["basis"] in (LINKED, "원천 매핑 중복", "동명 용어 · 원천 확인 필요"):
+            return result
+        names = {name: naming.spaced_name(name, self.lexicon, column) for name in {result["name"], *result["candidates"]}}
+        result["name"] = names[result["name"]]
+        result["candidates"] = list(dict.fromkeys(names[name] for name in result["candidates"]))
+        return result
+
     def complete(self, row, shared=False):
         matches = self.lexicon.at_source(origin(row), crowded=shared)
         term = matches[0] if len(matches) == 1 and name_key(matches[0].name) == name_key(row["name"]) else None
@@ -153,8 +162,8 @@ def prepare(store, db, body, rows):
         path = name_key(short_path(origin(row)))
         key = row["column"], row["korean"], origin_key(row) if path in lexicon.by_source else None
         if key not in results:
-            results[key] = columns.analyze(lexicon, row["column"], row["korean"], row["system"], row["table"],
-                                           row.get("schema") or "", path in shared)
+            results[key] = rules.analyze(row["column"], row["korean"], row["system"], row["table"],
+                                         row.get("schema") or "", path in shared)
         row.update(results[key])
         rules.complete(row, path in shared)
     return samples
@@ -566,7 +575,9 @@ def grouped_changes(rows, current, book, lexicon, shared=frozenset(), held=None)
         if prior and any(provenance(row).get(field) == "term" and row.get(field) != prior.get(dest, "")
                          for field, dest in (("definition", "description"), ("abbr", "abbr"), ("domain", "domain"), ("words", "words"))):
             raise Conflict(409, f'{row["line"]}행의 승인 용어가 변경됐습니다. 사전을 동기화하고 다시 검토하세요.', lines=[row["line"]])
-        if not prior and key[0] not in approved and (found := naming.nonstandard(row["name"], book.lexicon)):
+        if not prior and key[0] not in approved and (found := naming.nonstandard(row["name"], lexicon)):
+            if any(piece.get("uncertain") for piece in found):
+                raise Conflict(409, f'{row["line"]}행 ‘{row["name"]}’의 단어 경계를 확인하고 단어 사이를 띄어 주세요.', lines=[row["line"]])
             raise Conflict(409, f'{row["line"]}행 ‘{row["name"]}’에 표준 단어가 아닌 말이 있습니다 · '
                            + ", ".join(piece["text"] for piece in found) + ". 단어로 먼저 신청해 승인받거나 표준 단어로 바꾸세요.", lines=[row["line"]])
         group = ("existing", prior["line"]) if prior else key
@@ -702,7 +713,7 @@ def relinked(row, current, lexicon, rules, analyzed, shared=False):
         return new, state(new)
     key = row["column"], row.get("korean", "")
     if key not in analyzed:
-        analyzed[key] = columns.analyze(lexicon, *key)
+        analyzed[key] = rules.analyze(*key)
     new.update(analyzed[key], domain=row.get("source_domain", ""), definition=row.get("source_definition", ""))
     rules.complete(new, shared)
     if held:

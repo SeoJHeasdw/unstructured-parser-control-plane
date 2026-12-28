@@ -37,7 +37,7 @@ function Evidence({found}:{found:Found}) {
   return <p className="agent-fact is-found"><Quote size={12} aria-hidden="true"/><Passage item={first} more={found.total>1 ? ' 외 '+(found.total-1)+'곳' : ''}/></p>;
 }
 
-const GLYPH = {waiting:Minus,active:Minus,done:Check,empty:Minus,failed:CircleAlert};
+const GLYPH = {waiting:Minus,active:Minus,done:Check,empty:Minus,failed:CircleAlert,review:Eye};
 
 function Row({row,reveal}:{row:RowRun;reveal:(line:number)=>void}) {
   const Icon=GLYPH[row.state], names=drafted(row);
@@ -45,7 +45,7 @@ function Row({row,reveal}:{row:RowRun;reveal:(line:number)=>void}) {
     <button onClick={()=>reveal(row.line)} aria-label={row.line+'행 '+row.column+' 작업표에서 보기'}>
       {row.state==='active' ? <LoaderCircle size={13} className="ui-spin" aria-hidden="true"/> : <Icon size={13} aria-hidden="true"/>}<code>{row.column}</code>
       {row.pick ? <span className="agent-pick" data-origin={row.pick.from}><b>{row.pick.name}</b><small>{BASIS[row.pick.from]}</small></span> :
-        row.state==='empty' ? <small>단서 부족</small> : row.state==='failed' ? <small>처리 실패</small> : null}
+        row.state==='empty' ? <small>단서 부족</small> : row.state==='failed' ? <small>처리 실패</small> : row.state==='review' ? <small>직접 확인</small> : null}
     </button>
     {row.state==='active' && <div className="agent-live">
       {row.evidence && <Evidence found={row.evidence}/>}

@@ -303,6 +303,100 @@ def test_recommendation_spacing_follows_registered_units_in_both_columns(client,
         {"name": "지점ID", "definition": "식별자"}, "nonstandard")["name"] == "지점ID"
 
 
+def test_unregistered_syllable_stays_with_its_word_through_selection_and_review(client, publish_standard):
+    from app.standards import register
+
+    publish_standard(client, "words", "단어\t약어\t분류어 여부\n연속\tCONT\tN\n여부\tYN\tY\n수\tCNT\tY\n처리\tPROC\tN\nID\tID\tN")
+    finish = register.Finisher(client.app.state.standards)
+    for raw in ("연속성여부", "연속 성 여부", "연속성 여부"):
+        item = finish({"name": raw, "definition": "설명"}, "nonstandard")
+        assert (item["name"], item["words"], item["unknown"], item["abbr"]) == ("연속성 여부", "연속성+여부", ["연속성"], "")
+        assert [(p["text"], p["kind"]) for p in item["pieces"]] == [("연속성", "unknown"), ("여부", "word")]
+    for raw, expected in [("처리수", "처리 수"), ("처리중", "처리중"), ("미처리여부", "미처리 여부"),
+                          ("처리1ID", "처리1 ID"), ("연속A", "연속 A")]:
+        assert finish({"name": raw, "definition": "설명"}, "nonstandard")["name"] == expected
+
+    design = client.get(ROOT + "/designs/master").json()["design"]
+    url = f"{ROOT}/designs/{design}"
+    client.post(url + "/rows?apply=true", json={"text": COLUMNS + "SYS\tT\tFLAG\t연속 성 여부"}).raise_for_status()
+    rid = client.post(url + "/registrations", json={"lines": [1]}).json()["id"]
+    base = f"{ROOT}/registrations/{rid}"
+    row, = client.get(base).json()["rows"]
+    assert (row["korean"], row["name"], row["state"]) == ("연속 성 여부", "연속성 여부", "missing")
+    client.app.state.standards_chat = lambda: lambda *args, **kw: '{"standard":[],"nonstandard":[{"name":"연속성여부","definition":"설명"}]}'
+    proposal = client.post(base + "/rows/1/suggest", json={"version": 1, "compact": True}).json()
+    candidate, = proposal["nonstandard"]
+    selected = client.post(base + "/rows/1/choose", json={**candidate, "line": 1, "version": 1, "context": proposal["context"]}).json()
+    assert selected["words"] == "연속성+여부" and selected["pieces"] == candidate["pieces"]
+    assert client.get(base).json()["rows"][0]["pieces"] == candidate["pieces"]
+    blocked = client.post(base + "/rows/1/finalize", json={"version": selected["version"]})
+    assert blocked.status_code == 409 and "연속성" in blocked.json()["detail"]
+
+
+def test_registered_single_syllables_and_complete_words_override_guessing(client, publish_standard):
+    from app.standards import register
+
+    publish_standard(client, "words", "단어\t약어\n연속\tCONT\n성\tSNG\n지속\tDUR\n지속성\tPERSIST\n여부\tYN")
+    finish = register.Finisher(client.app.state.standards)
+    for raw, expected, abbr in [("연속성여부", "연속 성 여부", "CONT_SNG_YN"), ("지속 성여부", "지속성 여부", "PERSIST_YN")]:
+        item = finish({"name": raw, "definition": "설명"}, "nonstandard")
+        assert (item["name"], item["abbr"], item["unknown"]) == (expected, abbr, [])
+
+
+def test_same_syllable_takes_its_boundary_from_source_tokens_or_dictionary():
+    from app.standards import naming
+    from app.standards.dictionary import Term, Word
+
+    words = [Word("주문", "ORD", "Order"), Word("처리", "PROC", "Process")]
+    lex = naming.Lexicon(words)
+    for syllable in ("미", "별", "가", "힣"):
+        text = "주문" + syllable + "처리"
+        assert naming.spaced_name(text, lex, "ORD_X") == "주문 " + syllable + "처리"
+        assert naming.spaced_name(text, lex, "X_PROCESS") == "주문" + syllable + " 처리"
+        assert naming.spaced_name(text, lex) == text
+        assert naming.nonstandard(text, lex)[0]["uncertain"]
+        assert naming.spaced_name("주문 " + syllable + "처리", lex) == "주문 " + syllable + "처리"
+        assert naming.spaced_name("주문" + syllable + " 처리", lex) == "주문" + syllable + " 처리"
+        term = naming.Lexicon(words, [Term(syllable + "처리")])
+        assert naming.spaced_name(text, term) == "주문 " + syllable + "처리"
+        approved = naming.Lexicon([*words, Word(syllable, "S")])
+        assert naming.spaced_name(text, approved, "ORD_X") == "주문 " + syllable + " 처리"
+        assert not naming.nonstandard(text, approved)
+
+
+def test_unregistered_names_keep_their_boundaries_when_read_back():
+    from app.standards import naming
+
+    lex = naming.Lexicon([])
+    for raw, expected in [("조 회", "조회"), ("상 태 코드", "상태 코드"), ("관 리 자 번호", "관리자 번호"),
+                          ("연속 성", "연속성"), ("문서 재 검토", "문서 재 검토")]:
+        name = naming.spaced_name(raw, lex)
+        assert name == expected and naming.spaced_name(name, lex) == expected
+        assert all(len(piece["text"]) > 1 for piece in naming.nonstandard(name, lex))
+    assert naming.nonstandard("문서 재 검토", lex)[0]["uncertain"]
+
+
+def test_master_and_suggestion_use_the_same_source_boundary(client, publish_standard):
+    publish_standard(client, "words", "단어\t약어\n주문\tORD\n처리\tPROC")
+    design = client.get(ROOT + "/designs/master").json()["design"]
+    url = f"{ROOT}/designs/{design}"
+    data = COLUMNS + "SYS\tT\tORD_X\t주문미처리\nSYS\tT\tX_PROC\t주문별처리"
+    client.post(url + "/rows?apply=true", json={"text": data}).raise_for_status()
+    rid = client.post(url + "/registrations", json={"lines": [1, 2]}).json()["id"]
+    base = f"{ROOT}/registrations/{rid}"
+
+    def chat(prompt, data, **options):
+        name = json.loads(data)["컬럼"]["기존 한글명"]
+        return json.dumps({"standard": [], "nonstandard": [{"name": name, "definition": "설명"}]})
+
+    client.app.state.standards_chat = lambda: chat
+    for row, expected, unknown in zip(client.get(base).json()["rows"], ["주문 미처리", "주문별 처리"], ["미처리", "주문별"]):
+        assert row["name"] == expected and not row["abbr"]
+        proposal = client.post(f"{base}/rows/{row['line']}/suggest", json={"compact": True, "version": 1}).json()
+        candidate, = proposal["nonstandard"]
+        assert candidate["name"] == expected and candidate["unknown"] == [unknown] and candidate["pieces"] == row["pieces"]
+
+
 def test_specific_business_names_precede_literal_options_without_forcing_suffixes(client, publish_standard):
     publish_standard(client, "words", "단어명\t약어\n배송\tDLV\n유형\tTYP\n코드\tCD\n번호\tNO\n구분\tCLS")
     design = client.get(ROOT + "/designs/master").json()["design"]

@@ -272,7 +272,7 @@ def test_policy_is_frozen_at_preview_and_start(harness, monkeypatch):
     assert not gateway.sent
 
 
-@pytest.mark.parametrize("agent", [None, 2, 3])
+@pytest.mark.parametrize("agent", [None, 2, 3, 5, 6])
 def test_drafts_made_before_the_term_rules_must_be_previewed_again(harness, agent):
     client, gateway, _ = harness
     store, url, body, _ = prepare(client)

@@ -8,14 +8,15 @@ import type { Receipt } from './governance';
 export type Similar = {relation: string; name: string; abbr: string; domain: string; id: string; sources: number; line: number};
 type Quote = {source: number; passage: number; quote: string; token?: string};
 /** 이름을 이루는 말. word·digits는 표준, 나머지는 비표준 단어다. name은 동의어·금칙어가 가리키는 표준 단어. */
-export type TermPiece = {text: string; kind: Piece['kind']; name: string};
+export type TermPiece = {text: string; kind: Piece['kind']; name: string; uncertain?: boolean};
 export type Candidate = {
   pieces?: TermPiece[]; cautions?: string[];
   basis?: string; origins?: Row['origins']; name: string; origin: 'standard' | 'nonstandard' | 'dictionary'; definition: string; reason: string; words: string; abbr: string; english: string;
   draft_fields?: Partial<Record<'english' | 'abbr' | 'domain', string>>; comparison?: string;
   unknown: string[]; domain: string; domains: string[]; compare: Similar[]; citation?: string; target?: Quote;
 };
-export type Proposal = {context?:string;dictionary?:Candidate[];version?:number; prompt?:string; standard: Candidate[]; nonstandard: Candidate[]; /** model: 모델이 답하지 못해 사전 후보만 남은 까닭 */
+export type Proposal = {context?:string;dictionary?:Candidate[];version?:number; prompt?:string; standard: Candidate[]; nonstandard: Candidate[];
+  format_error?:boolean;
   errors: {standard?: string; nonstandard?: string; review?:string; model?:string}; review?:string; hits?:number; matches?:number; queries?:string[]; instruction?:string; at: string; documents: number[]};
 export type RegistrationField = 'standard' | 'nonstandard' | 'name' | 'english' | 'abbr' | 'domain' | 'definition';
 export type WorkRow = Row & {revisit?:boolean; recommendation_context?:string;manual_column?:'name'|'standard'|'nonstandard'; compare?: Similar[]; pieces?: TermPiece[]; proposal?: Proposal | null};

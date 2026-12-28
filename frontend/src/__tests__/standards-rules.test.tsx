@@ -63,3 +63,24 @@ it('규칙 번호를 받아 열면 그 규칙을 짚는다', async () => {
   const card = await screen.findByRole('article', { name: '입력 필요' });
   expect(card.className).toContain('is-focus');
 });
+
+it('한 글자 분절의 판단 순서와 용어 점검 문구를 각각 검색해 확인한다', async () => {
+  const data = {...catalog, groups:['이름 규칙','용어 점검'], rules:[
+    rule('single-syllable','이름 규칙','미등록 한 글자의 분절', {
+      steps:['원래 붙여 쓴 쪽을 먼저 봅니다.', '승인 용어를 봅니다.'], examples:['연속 성 → 연속성']}),
+    rule('term-combo','용어 점검','단어 조합 대조', {
+      checks:[{scope:'용어 점검',code:'combo_mismatch',label:'단어 조합이 용어와 다름'}]}),
+  ]};
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(data))));
+  const user=userEvent.setup();
+  render(<StandardsRules active/>);
+  const search=await screen.findByRole('searchbox',{name:'규칙 찾기'});
+  await user.type(search,'한글자 승인용어');
+  const steps=screen.getByRole('list',{name:'판단 순서'});
+  expect(within(steps).getAllByRole('listitem').map(item=>item.textContent)).toEqual(['원래 붙여 쓴 쪽을 먼저 봅니다.', '승인 용어를 봅니다.']);
+  expect(screen.getByText('연속 성 → 연속성')).toBeTruthy();
+  await user.clear(search);
+  await user.type(search,'단어조합이 다름');
+  expect(screen.getByText('combo_mismatch')).toBeTruthy();
+  expect(screen.queryByText('연속 성 → 연속성')).toBeNull();
+});

@@ -24,6 +24,11 @@ RELATION_WINDOW = 5
 LIMIT = 32768  # 추론과 답을 함께 담는 출력 한도
 
 
+class InvalidReply(HTTPException):
+    def __init__(self):
+        super().__init__(422, "모델이 답변 형식을 지키지 못했습니다. 입력 범위를 좁혀 다시 시도하세요.")
+
+
 class IncompleteReply(HTTPException):
     def __init__(self):
         super().__init__(422, "모델 응답이 잘렸거나 요청하지 않은 도구 호출을 반환했습니다. 입력과 추론 설정을 확인하세요.")
@@ -67,7 +72,7 @@ def ask(chat, task, payload, *, policy=POLICY):
             return result
     except (ValueError, TypeError, RecursionError):
         pass
-    raise HTTPException(422, "모델이 답변 형식을 지키지 못했습니다. 입력 범위를 좁혀 다시 시도하세요.")
+    raise InvalidReply()
 
 
 def ask_fully(chat, task, payload, *, policy=POLICY, again=lambda: None):

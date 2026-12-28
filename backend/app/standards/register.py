@@ -243,28 +243,6 @@ NEW_TERMS = """비표준 용어는 기존 용어 사전에 없는 새 조합이�
 """
 
 
-def spaced_name(name, lexicon):
-    result = naming.spaced_pieces(name, lexicon)
-    if "ambiguous" in result["codes"]:
-        return name
-    positions = [i for i, char in enumerate(name) if char != " "]
-    start, parts = 0, []
-    for piece in result["pieces"]:
-        end = start + len(piece["text"])
-        value = name[positions[start]:positions[end-1]+1]
-        if piece["kind"] == "word":
-            value = piece["name"]
-        elif piece["kind"] != "unknown":
-            value = value.replace(" ", "")
-        if piece["kind"] == "digits" and parts:
-            parts[-1] += value
-        else:
-            parts.append(value)
-        start = end
-    spaced = " ".join(parts)
-    return spaced if NAME.fullmatch(spaced) else name
-
-
 def pieces_of(name, lexicon):
     """화면이 표준 단어와 비표준 단어를 나눠 그릴 조각. 승인된 용어는 나누지 않는다."""
     return [] if name_key(name) in lexicon.term_groups else naming.term_pieces(name, lexicon)
@@ -280,12 +258,12 @@ class Finisher:
         for domain in (store.read("domains", db) or {}).get("entries", []):
             self.groups[name_key(domain["name"])].append(domain_label(domain))
 
-    def __call__(self, item, origin):
+    def __call__(self, item, origin, *, column=""):
         name = re.sub(r"\s+", " ", item["name"]).strip()
-        if self.respace:
-            name = spaced_name(name, self.lexicon)
+        if self.respace and NAME.fullmatch(spaced := naming.spaced_name(name, self.lexicon, column)):
+            name = spaced
         result = naming.abbreviate_one(name, self.lexicon)
-        pieces = result["pieces"]
+        pieces = naming.term_pieces(name, self.lexicon) if "unknown_word" in result["codes"] else result["pieces"]
         unknown = [p["text"] for p in pieces if p["kind"] == "unknown"]
         parts = [p["name"] or p["text"] for p in pieces]
         last = name_key(parts[-1]) if parts else ""
@@ -326,7 +304,7 @@ def _terms(obj):
     return out
 
 
-def _sorted(groups, hits, finish, known=()):
+def _sorted(groups, hits, finish, known=(), *, column=""):
     """모델이 낸 후보를 용어 사전으로 가른다. 승인된 용어면 표준 용어 추천, 아니면 비표준 용어 추천이다.
     기존 용어라고 답했지만 사전에 없는 이름은 원문 인용이 맞을 때만 비표준 쪽에 남긴다."""
     found = {"standard": [], "nonstandard": []}
@@ -348,7 +326,7 @@ def _sorted(groups, hits, finish, known=()):
             if claimed == "standard" and kind == "nonstandard" and "target" not in cited:
                 continue
             seen.add(key)
-            found[kind].append(finish(cited, kind))
+            found[kind].append(finish(cited, kind, column=column))
     names = {name_key(c["name"]) for c in found["nonstandard"]}
 
     def has_more_specific(candidate):
@@ -415,20 +393,21 @@ NO_TERM = "기존 용어 사전에서 뜻이 맞는 용어를 찾지 못했습�
 
 def recommend(stage, chat, inputs, hits, proposal, errors, *, strict=False):
     finish, context, payload = inputs
+    column = context["컬럼"]["컬럼"]
     sent = set()
     if stage == "standard":
         if not hits:
             errors[stage] = "고른 업무 자료에서 이 컬럼과 맞는 구간을 찾지 못했습니다."
             return
         obj = metrics.ask(stage, chat, SPACING + STANDARD, payload, sent=sent)
-        found = _sorted([(stage, _terms(obj))], [h for h in hits if h["id"] in sent], finish)
+        found = _sorted([(stage, _terms(obj))], [h for h in hits if h["id"] in sent], finish, column=column)
         proposal.update(found)
         if not found["standard"] and not found["nonstandard"]:
             errors[stage] = NO_TERM
     elif stage == "nonstandard":
         obj = metrics.ask(stage, chat, SPACING + NEW_TERMS + NONSTANDARD, context)
         items = _terms(obj)
-        found = _sorted([(stage, items)], hits, finish, proposal["standard"] + proposal[stage])
+        found = _sorted([(stage, items)], hits, finish, proposal["standard"] + proposal[stage], column=column)
         proposal["standard"] = proposal["standard"] + found["standard"]
         proposal[stage] = proposal[stage] + found[stage]
         if not items and obj.get("terms") != []:
@@ -444,7 +423,7 @@ def recommend(stage, chat, inputs, hits, proposal, errors, *, strict=False):
             if not verdict.get(kind):
                 continue
             items = _terms({"terms": verdict[kind]})
-            revised = _sorted([(kind, items)], hits, finish)[kind]
+            revised = _sorted([(kind, items)], hits, finish, column=column)[kind]
             if revised and (not strict or len(revised) == len(verdict[kind])):
                 proposal[kind] = revised
                 errors.pop(kind, None)
@@ -496,7 +475,7 @@ def dictionary_candidates(finish, row, standard):
         if not term and (resolved["basis"] != "단어 조합" or key != name_key(resolved["name"])):
             continue
         origin = "term" if term else "words"
-        candidate = finish({"name": name, "definition": term.description if term else ""}, "dictionary")
+        candidate = finish({"name": name, "definition": term.description if term else ""}, "dictionary", column=row["column"])
         candidate["origins"].update(name=origin, definition=origin)
         candidate["basis"] = "용어 사전" if term else "단어 조합"
         found.append(candidate)
@@ -505,7 +484,25 @@ def dictionary_candidates(finish, row, standard):
     return found
 
 
-def combined(chat, prepared, hits, proposal, errors):
+class FormatFailure(HTTPException):
+    code = "format"
+
+
+def _combined_items(reply, *, check_format=False):
+    kinds = ("standard", "nonstandard")
+    lists = [reply[kind] for kind in kinds if kind in reply]
+    if not any(isinstance(value, list) for value in lists):
+        if not check_format:
+            raise HTTPException(422, "추천 목록을 받지 못했습니다. 이 행을 다시 추천해 주세요.")
+        raise assist.InvalidReply()
+    items = {kind: [{k: item[k] for k in ("name", "definition", "reason", "id", "quote") if k in item}
+                    for item in _terms({"terms": reply.get(kind)})] for kind in kinds}
+    if check_format and not any(items.values()) and any(value != [] for value in lists):
+        raise assist.InvalidReply()
+    return items
+
+
+def combined(chat, prepared, hits, proposal, errors, *, before_retry=None):
     finish, _, payload = prepared
     row = payload["컬럼"]
     dictionary = payload["사전"]
@@ -517,13 +514,24 @@ def combined(chat, prepared, hits, proposal, errors):
     for ref, hit in zip(payload["근거"], hits):
         ref.update(위치=hit["location"], 일치=hit["reason"])
     sent = set()
-    reply = metrics.ask("combined", chat, registration_prompts.COMBINED, payload, sent=sent, whole=True)
-    kinds = ("standard", "nonstandard")
-    if not any(isinstance(reply.get(kind), list) for kind in kinds):
-        raise HTTPException(422, "추천 목록을 받지 못했습니다. 이 행을 다시 추천해 주세요.")
-    items = {kind: [{k: item[k] for k in ("name", "definition", "reason", "id", "quote") if k in item}
-                    for item in _terms({"terms": reply.get(kind)})] for kind in kinds}
-    proposal.update(_sorted(items.items(), [h for h in hits if h["id"] in sent], finish))
+    simple = before_retry is not None and not hits
+    task = registration_prompts.DICTIONARY_ONLY if simple else registration_prompts.COMBINED
+    try:
+        reply = metrics.ask("combined", chat, task, payload, sent=sent, whole=True)
+        items = _combined_items(reply, check_format=simple)
+    except assist.InvalidReply:
+        if not simple:
+            raise
+        registration_stream.stage("retry_format")
+        before_retry()
+        try:
+            reply = metrics.ask("combined", chat, registration_prompts.RETRY_TERMS, payload)
+            if "terms" in reply and "standard" not in reply and "nonstandard" not in reply:
+                reply = {"standard": [], "nonstandard": reply["terms"]}
+            items = _combined_items(reply, check_format=True)
+        except assist.InvalidReply:
+            raise FormatFailure(422, "간단한 형식으로 한 번 더 요청했지만 모델 답변을 읽지 못했습니다. 사전 후보를 고르거나 확정 용어를 직접 입력하세요.")
+    proposal.update(_sorted(items.items(), [h for h in hits if h["id"] in sent], finish, column=row["컬럼"]))
     proposal["review"] = assist.string(reply.get("note"), 600)
     if not proposal["standard"]:
         errors["standard"] = NO_TERM
@@ -569,12 +577,21 @@ def suggest(store, rid, line, chat, options=None):
     if compact:
         known = {**proposal, **facts, "context": context, "dictionary": dictionary_candidates(finish, row, []), "matches": matches()}
         registration_stream.early(known)
+
+        def before_retry():
+            with store.session() as db:
+                latest, _ = _editable(db, rid, line, row["version"])
+                check_context(store, db, latest, context)
+
         try:
-            combined(chat, prepared, hits, proposal, errors)
+            combined(chat, prepared, hits, proposal, errors, before_retry=before_retry)
         except HTTPException as exc:
             if isinstance(exc, (assist.ThinkingOnly, assist.OutputLimit)):
                 reason = exc.detail if isinstance(exc, assist.ThinkingOnly) else "답이 출력 한도에서 잘렸습니다. 이 행을 다시 추천하거나 다른 모델을 고르세요."
                 exc = assist.LimitReached(422, reason)
+            if isinstance(exc, FormatFailure):
+                known["format_error"] = True
+            registration_stream.check()
             _keep_known(store, rid, line, row, {**known, "errors": {"model": exc.detail}, "at": now()})
             raise exc
         proposal.update(context=context, dictionary=dictionary_candidates(finish, row, proposal["standard"]))
@@ -605,14 +622,14 @@ def suggest(store, rid, line, chat, options=None):
 
 def _keep_known(store, rid, line, row, known):
     """모델이 실패한 행에도 사전 후보를 남긴다. 같은 맥락에서 이미 받은 추천은 덮지 않는다."""
-    if not known["dictionary"]:
+    if not known["dictionary"] and not known.get("format_error"):
         return
     with store.session(write=True) as db:
-        work = _work(db, rid)
+        work, _ = _editable(db, rid, line, row["version"])
+        check_context(store, db, work, known["context"])
         saved = db.execute("SELECT payload FROM registration_rows WHERE registration=? AND line=?", (rid, line)).fetchone()
         previous = json.loads(saved[0]) if saved else {}
-        if (previous.get("context") == known["context"] and "model" not in previous["errors"] or _row(db, work["design"], line)["version"] != row["version"]
-                or context_key(store, db, work, _selection(db, work)) != known["context"]):
+        if previous.get("context") == known["context"] and "model" not in previous.get("errors", {}):
             return
         db.execute("INSERT OR REPLACE INTO registration_rows VALUES(?,?,?)", (rid, line, encode(known)))
 
@@ -646,6 +663,8 @@ def finalize(store, rid, line, chat, body):
             raise HTTPException(422, f"{line}행의 확정 용어를 먼저 정하세요.")
         finish = Finisher(store, db=db, respace=False)
         if found := naming.nonstandard(row["name"], finish.lexicon):
+            if any(piece.get("uncertain") for piece in found):
+                raise HTTPException(409, f"{line}행 확정 용어의 단어 경계를 확인하고 단어 사이를 띄어 주세요.")
             raise HTTPException(409, f"{line}행에 표준 단어가 아닌 말이 있습니다 · " + ", ".join(p["text"] for p in found))
         documents = _selection(db, work)
         context = context_key(store, db, work, documents)

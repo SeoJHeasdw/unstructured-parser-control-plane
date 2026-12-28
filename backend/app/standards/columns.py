@@ -23,6 +23,8 @@ FIELDS = (
 def search_text(row):
     search = " ".join(row.get(key, "") for key in ("system", "schema", "table", "column", "korean", "name",
                                                   "abbr", "definition", "domain", "words", "datatype", "english")).casefold()
+    if " " in row.get("name", ""):
+        search += " " + name_key(row["name"]).casefold()
     if row.get("draft"):
         search += " " + " ".join(row["draft"].get(k, "") for k in ("name", "abbr", "definition", "domain")).casefold()
     return search

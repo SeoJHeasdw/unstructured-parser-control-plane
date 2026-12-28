@@ -293,17 +293,98 @@ def spaced_pieces(name: str, lexicon: Lexicon) -> dict:
     return result
 
 
-def term_pieces(name: str, lexicon: Lexicon) -> list[dict]:
-    """용어를 이루는 말. 사전에 없는 말은 띄어 쓴 단위로 나눈다. NONSTANDARD에 드는 kind는 표준 단어가 아니다."""
+def _term_units(name: str, result: dict, lexicon: Lexicon, column: str = "") -> list[dict]:
     parts = name.split()
     gaps = set(accumulate(map(len, parts[:-1])))
     out, start = [], 0
-    for piece in spaced_pieces(name, lexicon)["pieces"]:
+    for piece in result["pieces"]:
         end = start + len(piece["text"])
         cuts = [start, *sorted(gap for gap in gaps if piece["kind"] == "unknown" and start < gap < end), end]
         out.extend({"text": piece["text"][a - start:b - start], "kind": piece["kind"], "name": piece["name"]} for a, b in zip(cuts, cuts[1:]))
         start = end
+    if "ambiguous" in result["codes"] or "unknown_word" not in result["codes"]:
+        return out
+    return _join_syllables(out, gaps, lexicon, column)
+
+
+def _join_syllables(pieces: list[dict], gaps: set[int], lexicon: Lexicon, column: str) -> list[dict]:
+    """미등록 한 음절의 양쪽 경계를 비교한다. 동점인 구간은 한 단어로 신청하기 전에 사람이 나눈다."""
+    singles = {i for i, p in enumerate(pieces) if p["kind"] == "unknown" and re.fullmatch("[가-힣]", p["text"])
+               and p["text"] not in lexicon.term_groups}
+    if not singles:
+        return pieces
+    tokens = column_tokens(column)[1]
+    ends = list(accumulate(len(p["text"]) for p in pieces))
+    joins = {i for i in singles if i - 1 in singles}
+    uncertain = set()
+
+    def eligible(i):
+        if not 0 <= i < len(pieces):
+            return False
+        p = pieces[i]
+        return p["kind"] in ("word", "unknown") and re.fullmatch("[가-힣]{2,}", p["text"])
+
+    def keep(i, position):
+        if pieces[i]["kind"] != "word":
+            return False, False
+        word = lexicon.names[pieces[i]["text"]][0][0]
+        matches = len(tokens) == len(pieces) - 1 and tokens[position] in (word.abbr, name_key(word.english))
+        return matches, word.classifier == "Y"
+
+    for i in singles:
+        if i - 1 in singles or i + 1 in singles:
+            continue
+        text = pieces[i]["text"]
+        left, right = eligible(i - 1), eligible(i + 1)
+        if not (left or right):
+            continue
+        if not (left and right):
+            joins.add(i if left else i + 1)
+            continue
+        before = (ends[i - 1] not in gaps, pieces[i - 1]["text"] + text in lexicon.term_groups, *keep(i + 1, i))
+        after = (ends[i] not in gaps, text + pieces[i + 1]["text"] in lexicon.term_groups, *keep(i - 1, i - 1))
+        if before == after:
+            uncertain.add(i)
+            joins.update((i, i + 1))
+        else:
+            joins.add(i if before > after else i + 1)
+
+    out = []
+    for i, piece in enumerate(pieces):
+        if i in joins:
+            previous = out.pop()
+            piece = {"text": previous["text"] + piece["text"], "kind": "unknown", "name": ""}
+            if i in uncertain or previous.get("uncertain"):
+                piece["uncertain"] = True
+        out.append(piece)
     return out
+
+
+def term_pieces(name: str, lexicon: Lexicon) -> list[dict]:
+    """표시·단어 신청·승인 전 검사에서 함께 쓰는 용어의 구성 단위."""
+    return _term_units(name, spaced_pieces(name, lexicon), lexicon)
+
+
+def spaced_name(name: str, lexicon: Lexicon, column: str = "") -> str:
+    if not re.fullmatch(r"[가-힣A-Za-z0-9 ]+", name):
+        return name
+    result = spaced_pieces(name, lexicon)
+    if "ambiguous" in result["codes"]:
+        return name
+    compact = name.replace(" ", "")
+    positions = [i for i, char in enumerate(name) if char != " "]
+    start, parts = 0, []
+    for piece in _term_units(name, result, lexicon, column):
+        end = start + len(piece["text"])
+        value = piece["name"] if piece["kind"] == "word" else compact[start:end]
+        if piece.get("uncertain"):
+            value = name[positions[start]:positions[end - 1] + 1]
+        if piece["kind"] == "digits" and parts:
+            parts[-1] += value
+        else:
+            parts.append(value)
+        start = end
+    return " ".join(parts)
 
 
 def nonstandard(name: str, lexicon: Lexicon) -> list[dict]:

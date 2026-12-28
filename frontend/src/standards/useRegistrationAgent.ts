@@ -6,7 +6,7 @@ import { locked } from './designs';
 import type { SourceTarget } from './governance';
 import { planWork, suggestRow } from './register';
 import type { Candidate, Proposal, WorkRow, WorkView } from './register';
-import { outOfRoom, pause, RETRYING, settled, STOPPED, think } from './stream';
+import { outOfRoom, pause, RETRY_FORMAT, RETRYING, settled, STOPPED, think } from './stream';
 import type { Draft, Found, Thought } from './stream';
 
 /** 이만큼 잇따라 연결에 실패하면 나머지 행을 보내지 않고 멈춘다. */
@@ -16,7 +16,7 @@ const NO_ANSWER = 2;
 
 export type Basis = 'cited' | 'term' | 'words' | 'ai';
 export type RowRun = {
-  line:number; column:string; state:'waiting'|'active'|'done'|'empty'|'failed'; step:string;
+  line:number; column:string; state:'waiting'|'active'|'done'|'empty'|'failed'|'review'; step:string;
   evidence?:Found; dictionary?:Found; drafts:Draft[]; pick?:{name:string;from:Basis;overlap:boolean}; note?:string;
   thought?:Thought; early?:Proposal;
 };
@@ -55,6 +55,7 @@ const ONE:Record<Basis,string> = {
 export function wrapUp(rows:RowRun[], stopped:boolean) {
   const of = (...from:Basis[]) => rows.filter(r=>r.pick && from.includes(r.pick.from));
   const picked=rows.filter(r=>r.pick), missed=rows.filter(r=>r.state==='empty'), failed=rows.filter(r=>r.state==='failed'), left=rows.filter(r=>r.state==='waiting');
+  const review=rows.filter(r=>r.state==='review');
   const cited=of('cited'), dictionary=of('term','words'), guessed=of('ai');
   const text:string[]=[];
   if(stopped)text.push('멈췄습니다. '+(rows.length-left.length-failed.length)+'행을 마쳤고 '+left.length+'행이 남았습니다.');
@@ -66,6 +67,8 @@ export function wrapUp(rows:RowRun[], stopped:boolean) {
       dictionary.length ? '사전으로 확인한 이름입니다.' : '인용할 자료가 없어 추정한 표현이니 뜻을 확인해 주세요.'));
   }
   if(missed.length)text.push('단서가 부족한 행은 '+names(missed.map(r=>r.column))+'입니다. 원천 설명이나 업무 자료를 더하면 다시 찾을 수 있습니다.');
+  if(review.length)text.push(names(review.map(r=>r.column))+'의 모델 답변을 두 번 모두 읽지 못했습니다. '+
+    (review.some(r=>r.early?.dictionary?.length)?'사전 후보를 확인하거나 확정 용어를 직접 입력하세요.':'확정 용어를 직접 입력하거나 단서를 추가해 주세요.'));
   if(failed.length)text.push('처리하지 못한 행은 '+names(failed.map(r=>r.column))+'입니다. '+(failed[0].note ?? ''));
   const overlap=picked.filter(r=>r.pick!.overlap);
   if(rows.length>1 && overlap.length)text.push('승인된 용어와 겹치는 행이 '+overlap.length+'개 있어 비교해 보는 편이 좋습니다.');
@@ -74,6 +77,7 @@ export function wrapUp(rows:RowRun[], stopped:boolean) {
   const rest=[...left,...failed];
   if(left.length)offers.push({label:'남은 '+rest.length+'행 이어서 추천',lines:lines(rest),run:true});
   if(failed.length && !left.length)offers.push({label:'실패한 '+failed.length+'행 다시 추천',lines:lines(failed),run:true});
+  if(review.length)offers.push({label:'직접 확인 '+review.length+'행 보기',lines:lines(review)});
   if(rows.length>1)for(const [label,items] of [['문서 인용',cited],['추정',guessed],['단서 부족',missed]] as const)
     if(items.length && items.length<rows.length)offers.push({label:label+' '+items.length+'행 보기',lines:lines(items)});
   return {closing:text.join(' ').trim(),offers:offers.slice(0,3)};
@@ -143,7 +147,7 @@ export function useRegistrationAgent(view:WorkView|undefined, active:boolean, mo
           settle(row.line,{state:'active',step:'요청을 보내는 중'});
           try {
             const result=await suggestRow(view!.id,row,plan.queries[row.line] ?? [],instruction,{...options,
-              stage:step=>patchRow(row.line,()=>step===RETRYING?{step,drafts:[]}:{step}),
+              stage:step=>patchRow(row.line,()=>step===RETRYING || step===RETRY_FORMAT?{step,drafts:[]}:{step}),
               found:value=>patchRow(row.line,()=>({[value.kind]:value})),
               thinking:part=>patchRow(row.line,r=>({thought:think(r.thought,part)})),
               spent:value=>patchRow(row.line,r=>({thought:settled(r.thought,value)})),
@@ -170,9 +174,10 @@ export function useRegistrationAgent(view:WorkView|undefined, active:boolean, mo
               }
             } else if(status!==422 || outOfRoom(e) && ++silent>=NO_ANSWER) current.stop=true;
             const before=latest.current?.rows.find(r=>r.line===row.line)?.proposal;
-            if(early?.dictionary?.length && (before?.context!==early.context || before?.errors.model))
-              update(row.line,{...early,at:'',errors:{model:(e as Error).message}});
-            settle(row.line,{state:'failed',note:(e as Error).message});
+            const formatError=e instanceof RequestError && e.detail==='format';
+            if(status!==409 && early && (early.dictionary?.length || formatError) && (!before || before.context!==early.context || before.errors.model))
+              update(row.line,{...early,at:'',format_error:formatError,errors:{model:(e as Error).message}});
+            settle(row.line,{state:formatError?'review':'failed',drafts:[],early,note:(e as Error).message});
           }
         }
         running--;

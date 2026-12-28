@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.standards import designs, rules
+from app.standards import designs, naming, rules, term_check
 from app.standards.dictionary import FORMATS, ISSUES, KINDS, TERM_ABBR
 from app.standards.table import read_pasted
 from main import create_app
@@ -39,9 +39,46 @@ def test_catalog_entries_name_real_tests_and_known_codes():
         assert rule.tests or rule.keep == "agree", f"{rule.id}: 규칙을 지키는 시험이 없습니다"
         for ref in rule.tests:
             file, _, name = ref.partition("::")
-            names.setdefault(file, _test_names(file))
+            if file not in names:
+                names[file] = _test_names(file)
             assert name in names[file], f"{rule.id}: {ref} 시험이 없습니다"
     assert {group for group in rules.GROUPS} == {rule.group for rule in rules.RULES}
+
+
+def test_shared_business_scenarios_are_linked_to_the_catalog():
+    refs = {test for rule in rules.RULES for test in rule.tests}
+    for file in ("test_shared_governance.py", "test_shared_modeling.py"):
+        missing = {f"{file}::{name}" for name in _test_names(file)} - refs
+        assert not missing, f"표준 규칙에 연결되지 않은 공유 업무 시험: {sorted(missing)}"
+
+
+def test_rules_api_covers_every_name_and_term_check_in_its_own_scope(client):
+    items = client.get(URL + "/rules").json()["rules"]
+    checks = [check for rule in items for check in rule["checks"]]
+    assert {(c["scope"], c["code"], c["label"]) for c in checks} == {
+        (scope, code, label) for scope, codes in (("이름 변환", naming.CODES), ("용어 점검", term_check.CODES))
+        for code, label in codes.items()}
+    assert len(checks) == len(naming.CODES) + len(term_check.CODES)
+    single = next(rule for rule in items if rule["id"] == "single-syllable")
+    assert single["group"] == "이름 규칙" and "단어 경계 확인" in single["how"]
+    assert len(single["steps"]) == 4 and any("연속성" in example for example in single["examples"])
+
+
+def test_domain_match_requires_a_unique_compatible_type_and_length():
+    choices = [{"name": "명", "domain": "V10"}, {"name": "명", "domain": "V50"}]
+    assert designs.matching_domain(choices, "VARCHAR2(50)") == "명 V50"
+    assert not designs.matching_domain(choices, "CHAR(50)")
+    assert not designs.matching_domain(choices, "VARCHAR(20)")
+    numeric = [{"name": "수", "domain": code} for code in ("N10", "I10")]
+    assert not designs.matching_domain(numeric, "NUMBER(10)")
+
+
+def test_word_cannot_forbid_its_own_name():
+    from app.standards import workflow
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException, match="자기 이름"):
+        workflow.check_words([{"name": "표기", "forbidden": ["표 기"]}], {"표기"})
 
 
 def _issues(kind, text):

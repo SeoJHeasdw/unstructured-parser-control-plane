@@ -117,7 +117,9 @@ export function RowReview({id,line,close,read,applied,again}:ReviewProps) {
       </>}
       {candidate && <fieldset className="gov-form bulk-fields" disabled={busy}>
         <legend>{candidate.name} 적용값</legend>
-        {!changed && !!nonstandard(candidate.pieces).length && <p className="wide std-note is-warn">비표준 단어가 있어 적용해도 바로 신청할 수 없습니다. 위에서 비표준 단어를 눌러 먼저 신청하세요.</p>}
+        {!changed && !!nonstandard(candidate.pieces).length && <p className="wide std-note is-warn">
+          {candidate.pieces?.some(piece=>piece.uncertain)?'단어 경계가 모호합니다. 이름을 편집해 단어 사이를 띄어 주세요.':
+            '비표준 단어가 있어 적용해도 바로 신청할 수 없습니다. 위에서 비표준 단어를 눌러 먼저 신청하세요.'}</p>}
         {!!Object.keys(candidate.draft_fields ?? {}).length && !changed && <label className="wide std-check">
           <input type="checkbox" checked={estimates} onChange={e=>{reset();setEstimates(e.target.checked);}}/>
           AI 추정값 확인 후 포함 · {Object.entries(candidate.draft_fields!).map(([k,v])=>api.label(k)+' '+v).join(' · ')}</label>}

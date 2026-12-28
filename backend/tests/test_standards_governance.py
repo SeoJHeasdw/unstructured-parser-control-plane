@@ -269,7 +269,7 @@ def test_sync_refreshes_the_source_master(client, publish_standard):
     assert {k: result["master"][k] for k in ("linked", "unlinked", "filled")} == {"linked": 1, "unlinked": 1, "filled": 1}
     now = state()
     assert now["CHK_NO"] == ("linked", "점검 번호", "CHK_NO")
-    assert now["AST_NO"] == ("ready", "자산번호", "AST_NO")
+    assert now["AST_NO"] == ("ready", "자산 번호", "AST_NO")
     assert now["FLD_NO"] == ("reviewed", "현장 번호", "FLD_NO") and now["X"] == ("missing", "담당자 이름", "")
     assert next(r for r in client.get(url).json()["rows"] if r["column"] == "FLD_NO")["definition"] == "직접 쓴 설명"
     revision = client.get(url).json()["design"]["revision"]
