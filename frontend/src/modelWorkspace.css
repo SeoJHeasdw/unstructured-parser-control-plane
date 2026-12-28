@@ -75,6 +75,7 @@
 .mw-prompt small { font-size: var(--type-meta); color: var(--ink-3); }
 .mw-usage { margin: 0 var(--mw-pad) 20px; font-size: var(--type-control); color: var(--ink-3); line-height: 1.65; }
 .mw-ocr-info + .mw-usage { margin-top: 16px; }
+.mw-main .mw-usage { margin: -6px 0 0; }
 .mw-add {
   display: flex; align-items: center; gap: 9px; padding: 13px var(--mw-pad); width: 100%; text-align: left;
   background: var(--surface-2); color: var(--accent); border: 0; border-top: 1px solid var(--rule); border-radius: 0 0 var(--r-2) var(--r-2);

@@ -402,7 +402,7 @@ class DocumentService:
         """parse_workers를 넘는 작업자는 OCR 모델의 동시 호출 수가 그만큼 클 때만 일한다(설정에서 바꾸면 바로 따른다)."""
         if slot < max(1, self.settings.parse_workers):
             return True
-        conn = ocr_model.load_ocr(stored_environ(self.settings.runtime_dir))
+        conn = ocr_model.load_models(stored_environ(self.settings.runtime_dir))[1]
         return conn.configured and conn.concurrency > slot
 
     def _run_worker(self, slot: int = 0) -> None:
@@ -1089,14 +1089,14 @@ class DocumentService:
             raise Conflict("이 의심점은 원본의 자리가 기록되지 않아 다시 읽을 수 없습니다.")
         ocr = ModelOcr(self.settings, options={FRESH_OCR: "on"})
         if not ocr.configured:
-            raise Conflict("OCR 모델이 연결되지 않았습니다. '모델 연결 > OCR 모델'에서 연결한 뒤 다시 읽으세요.")
+            raise Conflict("OCR 모델이 연결되지 않았습니다. '모델 연결 > 비전·OCR 모델'에서 연결한 뒤 다시 읽으세요.")
         (box,), = original_view.locate(path, spot["page"], "", [], 0, tuple(spot["bbox"]))["hits"]
         try:
-            text = ocr.read(reread.picture(path, spot["page"], box), kind="reread").text
+            text = ocr.reread(reread.picture(path, spot["page"], box)).text
         except ParserError as exc:
             raise Conflict(f"모델이 답하지 않았습니다. {exc}") from exc
         return self.repo.save_spot_reading(doc_id, spot["run_id"], spot["id"], {
-            "text": text, "model": ocr.name, "same_model": spot.get("source_layer") == "ocr_model",
+            "text": text, "model": ocr.judge_name, "same_model": spot.get("source_layer") == "ocr_model" and not ocr.split,
             **reread.compare(text, spot.get("source") or "", spot.get("result") or "")})
 
     @staticmethod

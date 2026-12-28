@@ -359,7 +359,7 @@ export type FlowFamily = { id: string; label: string; formats: string[]; summary
 /** 모델이 맡는 일. 연결은 하나이고, document·general은 그 종류를 연결했을 때 이 일을 하는지, on은 지금 파싱 설정이 켰는지다. */
 export type ModelJob = { id: string; title: string; short: string; when: string; guard: string; document: boolean; general: boolean; policy: PolicyKey | null; on: boolean };
 export type ParserFlowListing = { flows: FlowFamily[]; jobs?: ModelJob[]; questions: string[]; levels: Record<CheckLevel, string>; measures: { label: string; found: number; total: number }[];
-  model: { configured: boolean; kind?: 'document' | 'general' | null }; pdf_layout_model: boolean };
+  model: { configured: boolean; kind?: 'document' | 'general' | null; reader?: boolean }; pdf_layout_model: boolean };
 
 export async function getParserFlow(signal?: AbortSignal): Promise<ParserFlowListing> {
   const listing = await readResponse<ParserFlowListing>(await fetch('/api/live/parser-flow', { signal }));

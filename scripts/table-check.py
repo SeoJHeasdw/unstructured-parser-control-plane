@@ -60,12 +60,12 @@ def main(argv: list[str] | None = None) -> int:
 
     from app.config import Settings
     from app.connection_store import ConnectionStore
-    from app.ocr_model import load_ocr
+    from app.ocr_model import load_models
     settings = Settings.from_env()
     for key, value in ConnectionStore(settings.runtime_dir).environ().items():
-        if key.startswith("OCR_"):
+        if key.startswith(("OCR_", "DOC_OCR_")):
             os.environ[key] = value
-    conn = load_ocr(os.environ)
+    conn = load_models(os.environ)[0]  # 표의 칸은 비전 모델에 묻는다
     if not conn.configured:
         print("OCR 모델이 연결되지 않았습니다. 콘솔 '모델 연결 > OCR 모델'에 저장한 뒤 다시 실행하세요.")
         return 2

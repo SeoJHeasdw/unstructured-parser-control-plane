@@ -55,3 +55,11 @@ def test_a_value_the_model_respells_is_counted_apart_from_a_missing_one(script):
     assert same["respelled"] == [] and same["missed"] == [] and same["expect"] == 6
     got = script.score(item, "| 문서 | 설문품 V1.2 |\n| 온도 | 70 C |\n| 점도 | 5 MPa·s |\n| 균수 | 10-3 |\n| 번호 | SOP-QC-017 |")
     assert [text.split(" → ")[1] for text in got["respelled"]] == ["설문품 V1.2", "70 C", "5 MPa·s", "10-3", "SOP-QC-017"] and got["missed"] == ["1,234.50"]
+
+
+def test_an_added_ocr_model_is_compared_with_the_vision_model_alone(script):
+    from app.ocr_model import OcrConnection
+    main, reader = OcrConnection("v", "http://v", "", "vlm", kind="general"), OcrConnection("r", "http://r", "", "doc", key="doc_ocr")
+    assert script.combinations(main, reader, []) == [(main, None), (main, reader)]
+    assert script.combinations(main, main, []) == [(main, None)] and script.combinations(reader, reader, []) == [(reader, None)]
+    assert [(each.model_id, extra) for each, extra in script.combinations(main, reader, ["a", "b"])] == [("a", None), ("b", None)]

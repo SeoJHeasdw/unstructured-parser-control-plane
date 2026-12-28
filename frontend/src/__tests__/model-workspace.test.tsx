@@ -247,7 +247,7 @@ describe('OCR 모델 연결', () => {
     });
     const { user, card } = await openOcrTab();
     await user.click(within(card).getByRole('button', { name: '설정 편집' }));
-    const dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
+    const dialog = screen.getByRole('dialog', { name: '비전 모델 연결 설정' });
     expect(within(dialog).getByRole('button', { name: '게이트웨이 모델 목록 불러오기' })).toBeTruthy();  // OCR 모델 ID도 목록에서 고를 수 있다
     expect(within(dialog).getByRole('combobox', { name: '읽는 방식' })).toHaveProperty('value', 'region');
     expect(within(dialog).getByRole('textbox', { name: '글자 지시문' }).getAttribute('placeholder')).toBe('OCR:');
@@ -279,7 +279,7 @@ describe('OCR 모델 연결', () => {
     const calls = serveOcr(() => json({ connections: [configured], ocr: { ...ocr, concurrency: 2 } }));
     const { user, card } = await openOcrTab();
     await user.click(within(card).getByRole('button', { name: '설정 편집' }));
-    const dialog = within(screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' }));
+    const dialog = within(screen.getByRole('dialog', { name: '비전 모델 연결 설정' }));
     const width = dialog.getByRole('spinbutton', { name: '동시 호출 수' });
     const less = dialog.getByRole('button', { name: '동시 호출 수 줄이기' });
     const more = dialog.getByRole('button', { name: '동시 호출 수 늘리기' });
@@ -318,7 +318,7 @@ describe('OCR 모델 연결', () => {
     expect(within(card).getByText('동시 호출')).toBeTruthy();
     expect(within(card).getByText(/함께 처리하는 문서 전체가 나눠 쓰는 요청 수/).parentElement?.textContent).toContain('4건');
     await user.click(within(card).getByRole('button', { name: '설정 편집' }));
-    let dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
+    let dialog = screen.getByRole('dialog', { name: '비전 모델 연결 설정' });
     const width = within(dialog).getByRole('spinbutton', { name: '동시 호출 수' }) as HTMLInputElement;
     expect(width.value).toBe('4');
     expect(width.getAttribute('aria-describedby') && document.getElementById(width.getAttribute('aria-describedby')!)?.textContent).toMatch(/429/);
@@ -328,7 +328,7 @@ describe('OCR 모델 연결', () => {
     const updated = await screen.findByRole('region', { name: 'OCR 모델' });
     expect(within(updated).getByText(/함께 처리하는 문서 전체가 나눠 쓰는 요청 수/).parentElement?.textContent).toContain('2건');
     await user.click(within(updated).getByRole('button', { name: '설정 편집' }));
-    dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
+    dialog = screen.getByRole('dialog', { name: '비전 모델 연결 설정' });
     await user.clear(within(dialog).getByRole('spinbutton', { name: '동시 호출 수' }));
     await user.click(within(dialog).getByRole('button', { name: '저장' }));
     expect(calls.filter(call => call.method === 'PUT').at(-1)!.body).toMatchObject({ concurrency: '' });
@@ -344,7 +344,7 @@ describe('OCR 모델 연결', () => {
     });
     const { user, card } = await openOcrTab();
     await user.click(within(card).getByRole('button', { name: '설정 편집' }));
-    let dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
+    let dialog = screen.getByRole('dialog', { name: '비전 모델 연결 설정' });
     expect(within(dialog).getByLabelText('API 키').getAttribute('placeholder')).toContain('저장된 키 유지');
     await user.type(within(dialog).getByLabelText('API 키'), 'sk-ocr-secret');
     await user.click(within(dialog).getByRole('button', { name: '저장' }));
@@ -352,7 +352,7 @@ describe('OCR 모델 연결', () => {
     const after = await screen.findByRole('region', { name: 'OCR 모델' });
     expect(within(after).queryByText(/sk-ocr-secret/)).toBeNull();
     await user.click(within(after).getByRole('button', { name: '설정 편집' }));
-    dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
+    dialog = screen.getByRole('dialog', { name: '비전 모델 연결 설정' });
     await user.click(within(dialog).getByRole('button', { name: '.env 값으로 되돌리기' }));
     expect(calls.some(call => call.url === '/api/models/ocr/saved' && call.method === 'DELETE')).toBe(true);
     expect(await screen.findByText('화면에서 저장한 값을 지우고 .env 값으로 되돌렸습니다.')).toBeTruthy();
@@ -365,7 +365,7 @@ describe('OCR 모델 연결', () => {
     serveOcr(() => undefined);
     const { user, card } = await openOcrTab();
     await user.click(within(card).getByRole('button', { name: '설정 편집' }));
-    const dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
+    const dialog = screen.getByRole('dialog', { name: '비전 모델 연결 설정' });
     const key = within(dialog).getByLabelText('API 키') as HTMLInputElement;
     await user.type(key, '"sk-copied"');
     expect(key.type).toBe('password');
@@ -408,7 +408,7 @@ describe('OCR 모델 연결', () => {
       ? json({ ok: true, status: 200, latency_ms: 40, models: ['PaddleOCR-VL-1.6', 'schift-ocr-1-beta'] }) : undefined);
     const { user, card } = await openOcrTab();
     await user.click(within(card).getByRole('button', { name: '설정 편집' }));
-    const dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
+    const dialog = screen.getByRole('dialog', { name: '비전 모델 연결 설정' });
     await user.click(within(dialog).getByRole('button', { name: '게이트웨이 모델 목록 불러오기' }));
     expect(calls.find(call => call.url === '/api/models/draft/models')!.body).toMatchObject({ kind: 'ocr', base_url: ocr.base_url });
     await user.click(await within(dialog).findByRole('button', { name: 'schift-ocr-1-beta' }));
@@ -431,7 +431,7 @@ describe('OCR 모델 연결', () => {
     expect(within(card).getByText('문서 OCR 모델')).toBeTruthy();
     expect(within(card).getByText('자동: 레이아웃으로 나눠 읽습니다')).toBeTruthy();
     await user.click(within(card).getByRole('button', { name: '설정 편집' }));
-    const dialog = screen.getByRole('dialog', { name: 'OCR 모델 연결 설정' });
+    const dialog = screen.getByRole('dialog', { name: '비전 모델 연결 설정' });
     await user.click(within(dialog).getByRole('radio', { name: /범용 비전 모델/ }));
     expect(within(dialog).queryByRole('radio', { name: /쪽 방식/ })).toBeNull();  // 방식은 고르지 않는다
     expect(within(dialog).getByText(/글자를 지어낼 수 있어/)).toBeTruthy();
@@ -445,6 +445,47 @@ describe('OCR 모델 연결', () => {
     expect(within(updated).getByText('범용 비전 모델')).toBeTruthy();
     expect(within(updated).getByText('자동: 쪽 전체를 한 번 읽습니다')).toBeTruthy();
     expect(within(updated).getByText('기본')).toBeTruthy();
+  });
+
+  const vlmDefaults = { mode: 'auto', text_prompt: '글자만', table_prompt: '표만', page_prompt: '그대로' };
+  const emptyVlm = { ...ocr, label: '비전 모델', base_url: '', model_id: '', api_key_set: false, configured: false, mode: 'auto', model_kind: 'document', general_defaults: vlmDefaults };
+  const emptyReader = { ...ocr, key: 'doc_ocr', label: '문서 OCR 모델', base_url: '', model_id: '', api_key_set: false, configured: false, mode: 'auto', model_kind: 'document' };
+
+  it('비전 모델 아래에 선택 연결인 문서 OCR 모델을 따로 두고, 저장하면 각 카드에 맡는 일이 나뉜다', async () => {
+    const vlm = { ...emptyVlm, base_url: 'http://vlm.test/v1', model_id: 'demo-vlm', configured: true, model_kind: 'general' };
+    const reader = { ...emptyReader, base_url: 'http://ocr.test/v1', model_id: 'demo-reader', configured: true, saved: true };
+    const calls = serveOcr(call => json({ connections: [configured], embedding: null, ocr: vlm, doc_ocr: call.method === 'PUT' ? reader : emptyReader }));
+    const user = userEvent.setup();
+    render(<ModelWorkspace requestedTab="ocr"/>);
+    await screen.findByRole('region', { name: '비전 모델' });
+    const main = screen.getByRole('region', { name: '비전 모델' });
+    expect(within(main).getByText(/글자 읽기와 도식의 연결.*모두 맡습니다/)).toBeTruthy();
+    const optional = screen.getByRole('region', { name: '문서 OCR 모델' });
+    expect(within(optional).getByText('선택')).toBeTruthy();
+    await user.click(within(optional).getByRole('button', { name: '연결 설정' }));
+    const dialog = within(screen.getByRole('dialog', { name: '문서 OCR 모델 연결 설정' }));
+    expect(dialog.queryByRole('radio')).toBeNull();
+    await user.type(dialog.getByRole('textbox', { name: 'Base URL' }), 'http://ocr.test/v1');
+    await user.type(dialog.getByRole('textbox', { name: '모델 ID' }), 'demo-reader');
+    await user.click(dialog.getByRole('button', { name: '저장' }));
+    const put = calls.find(call => call.method === 'PUT')!;
+    expect(put.url).toBe('/api/models/doc_ocr');
+    expect(put.body).not.toHaveProperty('model_kind');
+    expect(await within(screen.getByRole('region', { name: '문서 OCR 모델' })).findByText(/스캔과 그림 속 글자 읽기를 맡습니다/)).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: '비전 모델' })).getByText(/글자는 문서 OCR 모델이 읽습니다/)).toBeTruthy();
+  });
+
+  it('처음 연결하는 비전 모델은 종류를 묻지 않고 범용 비전 모델로 저장한다', async () => {
+    const calls = serveOcr(() => json({ connections: [configured], embedding: null, ocr: emptyVlm, doc_ocr: emptyReader }));
+    const user = userEvent.setup();
+    render(<ModelWorkspace requestedTab="ocr"/>);
+    await user.click(within(await screen.findByRole('region', { name: '비전 모델' })).getByRole('button', { name: '연결 설정' }));
+    const dialog = within(screen.getByRole('dialog', { name: '비전 모델 연결 설정' }));
+    expect(dialog.queryByRole('radio')).toBeNull();
+    await user.type(dialog.getByRole('textbox', { name: 'Base URL' }), 'http://vlm.test/v1');
+    await user.type(dialog.getByRole('textbox', { name: '모델 ID' }), 'demo-vlm');
+    await user.click(dialog.getByRole('button', { name: '저장' }));
+    expect(calls.find(call => call.method === 'PUT')!.body).toMatchObject({ model_kind: 'general', text_prompt: '', page_prompt: '' });
   });
 
   it('예전 서버처럼 OCR 정보가 없으면 탭에서 그 사실만 알린다', async () => {

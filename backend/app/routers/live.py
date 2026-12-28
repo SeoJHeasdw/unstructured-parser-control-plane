@@ -10,7 +10,7 @@ from app import edge_cases, parser_flow
 from app.adapters.ocr import layout_ready
 from app.chunking import ChunkingError
 from app.docling_models import missing_files
-from app.ocr_model import choose_method, load_ocr
+from app.ocr_model import choose_method, load_models
 from app.models import DocumentHistory, DocumentList, DocumentPage, LiveDocument, ParseResult, ParseRunList, ProcessOptions, StoredParseRun
 from app.service import Conflict, InvalidName, MissingDocument, MissingRun, QueueUnavailable
 from app.source_find import search as search_source
@@ -49,9 +49,9 @@ def edge_case_catalog(request: Request):
 def parser_flow_listing(request: Request):
     """형식마다 원본이 결과가 되고 확인되기까지의 단계(app/parser_flow.py)와 이 PC의 지금 상태. 모델은 설정만 보고 호출하지 않는다."""
     state = request.app.state
-    ocr = load_ocr(state.connection_store.environ())
+    ocr, reader = load_models(state.connection_store.environ())
     listing = parser_flow.listing({item["key"]: item["value"] for item in state.documents.policies.listing()})
-    return {**listing, "model": {"configured": ocr.configured, "kind": ocr.public().get("model_kind")},
+    return {**listing, "model": {"configured": ocr.configured, "kind": ocr.public().get("model_kind"), "reader": reader is not ocr},
             "pdf_layout_model": state.documents.parsers.parser_name("PDF") == "docling"}
 
 
@@ -91,7 +91,7 @@ def save_chunk_settings(request: Request, body: dict = Body(...)):
 @summary_router.get("/parsers")
 def parser_catalog(request: Request):
     settings = request.app.state.settings
-    ocr = load_ocr(request.app.state.connection_store.environ())
+    vision, ocr = load_models(request.app.state.connection_store.environ())
     missing = missing_files(settings.docling_artifacts)
     return {
         "routes": request.app.state.documents.parsers.routes(),
@@ -104,6 +104,7 @@ def parser_catalog(request: Request):
         "ocr_models_found": ocr.configured,
         "ocr_model": {key: value for key, value in ocr.public().items() if key in ("label", "model_id", "model_kind", "configured")}
         | {"mode": choose_method(ocr, layout_ready(settings)).mode},
+        "vision_model": None if vision is ocr else {key: value for key, value in vision.public().items() if key in ("label", "model_id", "model_kind", "configured")},
     }
 
 

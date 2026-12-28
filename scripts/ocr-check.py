@@ -3,9 +3,10 @@
   Windows:  backend\\.venv\\Scripts\\python scripts\\ocr-check.py [--scans] [--models A,B] [--load]
   Mac:      backend/.venv/bin/python scripts/ocr-check.py [--scans] [--models A,B] [--load]
 
-콘솔 '모델 연결 > OCR 모델'에 저장한 값(없으면 .env의 OCR_*)을 읽어 쓴다. 문서함에는 아무것도 남기지 않는다(임시 폴더에서 처리).
+콘솔 '모델 연결 > 비전·OCR 모델'에 저장한 값(없으면 .env의 OCR_*·DOC_OCR_*)을 읽어 쓴다.
+문서 OCR 모델을 함께 연결했으면 '비전 모델만'과 '문서 OCR + 비전 모델'을 차례로 돌려 견준다. 문서함에는 아무것도 남기지 않는다(임시 폴더에서 처리).
 --scans:  합성 스캔 5건(COA·교정성적서·현장일지·점검표·명판)의 숫자+단위까지 센다. OCR 모델 비교 보고서와 같은 정답이다.
---models: 같은 게이트웨이의 여러 모델을 차례로 돌려 표로 견준다. 저장한 연결은 바꾸지 않는다.
+--models: 비전 모델 자리에 같은 게이트웨이의 여러 모델을 차례로 넣어 문서 OCR 모델 없이 견준다. 저장한 연결은 바꾸지 않는다.
 --load:   같은 크기의 그림을 1·2·4·8건씩 동시에 보내 분당 처리 장수를 잰다. 다른 사람이 쓰는 시간에는 돌리지 않는다.
 --show:   읽은 글자 전체를 화면에 보인다.
 """
@@ -124,21 +125,38 @@ def report(service, item: dict, show: bool) -> dict:
     return {**got, "failed": state != "완료", "seconds": seconds, "median_ms": timing.get("median_ms")}
 
 
-def check_model(settings, conn, jobs: list[dict], show: bool) -> dict | None:
-    """모델 하나로 확인 문서를 모두 처리한다. 연결이 안 되면 None."""
+def combinations(main, reader, models: list[str]) -> list[tuple]:
+    """견줄 (비전 모델, 문서 OCR 모델 또는 None)."""
+    if models:
+        return [(dataclasses.replace(main, model_id=name), None) for name in models]
+    if reader is main:
+        return [(main, None)]
+    return ([(main, None)] if main.key == "ocr" else []) + [(main, reader)]
+
+
+def check_model(settings, main, reader, jobs: list[dict], show: bool) -> dict | None:
+    """한 구성으로 확인 문서를 모두 처리한다. 연결이 안 되면 None."""
     from app.adapters.ocr import layout_ready
     from app.ocr_model import check_ocr, choose_method
     from app.service import DocumentService
     ready = layout_ready(settings)
+    conn = reader or main  # 글자를 읽는 모델
+    name = f"{reader.model_id} + {main.model_id}" if reader and reader is not main else conn.model_id
     method = choose_method(conn, ready)
-    print(f"\n===== 모델 {conn.model_id} · 종류 {conn.kind} · 방식 {method.mode}({method.reason})")
-    check = check_ocr(conn, ready)
-    print(f"연결 확인: {'됨' if check['ok'] else '안 됨'} · {check['latency_ms']} ms · 답한 모델 {check['model']} · 읽은 글자: {check.get('reply', '')}")
-    if check.get("note") or check.get("error"):
-        print("  " + (check.get("note") or check["error"]))
-    if not check["ok"]:
-        return None
-    os.environ["OCR_MODEL"] = conn.model_id
+    print(f"\n===== 모델 {name} · 글자 읽기 종류 {conn.kind} · 방식 {method.mode}({method.reason})")
+    for each in dict.fromkeys((conn, main)):
+        check = check_ocr(each, ready)
+        print(f"연결 확인 {each.model_id}: {'됨' if check['ok'] else '안 됨'} · {check['latency_ms']} ms · 답한 모델 {check['model']} · 읽은 글자: {check.get('reply', '')}")
+        if check.get("note") or check.get("error"):
+            print("  " + (check.get("note") or check["error"]))
+        if not check["ok"]:
+            return None
+    # 파싱은 환경변수의 연결을 읽는다: 이번 구성만 남긴다.
+    if main.key == "ocr":
+        os.environ["OCR_MODEL"] = main.model_id
+        os.environ["DOC_OCR_BASE_URL"] = reader.base_url if reader else ""
+    else:  # 문서 OCR 모델만 연결
+        os.environ["DOC_OCR_MODEL"] = main.model_id
     rows = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         service = DocumentService(dataclasses.replace(settings, runtime_dir=Path(temp), parse_workers=1))
@@ -149,7 +167,7 @@ def check_model(settings, conn, jobs: list[dict], show: bool) -> dict | None:
         finally:
             service.stop()
     medians = [row["median_ms"] for row in rows if row["median_ms"]]
-    return {"model": conn.model_id, "hit": sum(row["expect"] - len(row["missed"]) for row in rows), "expect": sum(row["expect"] for row in rows),
+    return {"model": name, "hit": sum(row["expect"] - len(row["missed"]) for row in rows), "expect": sum(row["expect"] for row in rows),
             "links": sum(row["links"] - len(row["links_missed"]) for row in rows), "links_expect": sum(row["links"] for row in rows),
             "links_extra": sum(len(row["links_extra"]) for row in rows), "invented": sum(len(row["invented"]) for row in rows),
             "respelled": sum(len(row["respelled"]) for row in rows), "exact": sum(row["exact"] for row in rows),
@@ -225,15 +243,15 @@ def main() -> int:
 
     from app.config import Settings
     from app.connection_store import ConnectionStore
-    from app.ocr_model import load_ocr
+    from app.ocr_model import load_models
     settings = Settings.from_env()
     for key, value in ConnectionStore(settings.runtime_dir).environ().items():
-        if key.startswith("OCR_"):
+        if key.startswith(("OCR_", "DOC_OCR_")):
             os.environ[key] = value
-    conn = load_ocr(os.environ)
-    models = [name.strip() for name in args.models.split(",") if name.strip()] or [conn.model_id]
-    if not conn.base_url or not models[0]:
-        print("OCR 모델이 연결되지 않았습니다. 콘솔 '모델 연결 > OCR 모델'에 저장한 뒤 다시 실행하세요.")
+    main_conn, reader = load_models(os.environ)
+    models = [name.strip() for name in args.models.split(",") if name.strip()]
+    if not main_conn.base_url or not (models or main_conn.model_id):
+        print("OCR 모델이 연결되지 않았습니다. 콘솔 '모델 연결 > 비전·OCR 모델'에 저장한 뒤 다시 실행하세요.")
         return 2
 
     folder = ROOT / "samples" / "ocr-check"
@@ -247,12 +265,15 @@ def main() -> int:
                          "expect": gold.get("numbers_with_units", [])})
 
     rows, loads = [], {}
-    for name in models:
-        chosen = dataclasses.replace(conn, model_id=name)
-        if (row := check_model(settings, chosen, jobs, args.show)) is not None:
+    planned = combinations(main_conn, reader, models)
+    before = dict(os.environ)
+    for main, extra in planned:
+        os.environ.clear()
+        os.environ.update(before)
+        if (row := check_model(settings, main, extra, jobs, args.show)) is not None:
             rows.append(row)
             if args.load:
-                loads[name] = best_level(measure_load(chosen, args.load))
+                loads[row["model"]] = best_level(measure_load(extra or main, args.load))
 
     print("\n모델 | 글자 | 고쳐 쓴 값 | 도식 연결(없는 연결) | 원본에 없는 숫자 | 실패 문서 | 문서 합계 | 요청 한 번 중앙값")
     for row in rows:
@@ -263,7 +284,7 @@ def main() -> int:
     print("\n합성 문서로 잰 값입니다. 실제 문서는 숫자와 단위를 원문 대조에서 다시 확인하세요. 읽은 글자 전체는 --show로 봅니다.")
     if any(row["respelled"] for row in rows):
         print("고쳐 쓴 값이 있는 모델은 그림에서 읽은 숫자·단위·문서번호를 원본과 대조하기 전에 쓰지 마세요.")
-    good = len(rows) == len(models) and all(row["hit"] == row["expect"] and not row["invented"] and not row["respelled"] for row in rows)
+    good = len(rows) == len(planned) and all(row["hit"] == row["expect"] and not row["invented"] and not row["respelled"] for row in rows)
     return 0 if good else 1
 
 

@@ -453,6 +453,8 @@ class Ops:
         if parsers["ocr_models_found"]:
             general = (parsers.get("ocr_model") or {}).get("model_kind") == "general"
             label = "범용 비전 모델(시험용)" if general else "문서 OCR 모델"
+            if vision := parsers.get("vision_model"):
+                label += "(글자) + " + ("범용 비전 모델" if vision.get("model_kind") == "general" else "비전 모델") + "(도식·표)"
             lines.append(f"OCR 설정: {label} · 실제 응답은 콘솔의 OCR 확인에서 시험하세요.")
         lines += [f"주의: {problem}" for problem in problems]
         lines.append("허용 폴더: " + (" | ".join(str(root) for root in self.roots) or "없음"))

@@ -238,7 +238,7 @@ def parse_pdf_text(path: Path, settings: Settings, options: dict | None = None) 
                                    + " 칸이 비어 있습니다. 앞 쪽에서 병합한 칸이 이어진 것일 수 있으니 원본에서 확인하세요."))
     if modeled:
         warnings.append(notice("table-model", "글자가 놓인 자리로 칸을 정할 수 없거나 쪽 그림과 맞지 않아 OCR 모델이 줄과 칸을 나눈 표가 있는 PDF 쪽: " + ", ".join(map(str, sorted(modeled)))
-                               + f" (표 {sum(map(len, modeled.values()))}개, {ocr.name}). 글자는 PDF에 저장된 것이고, 모델이 읽은 글과 칸마다 맞는 표만 따랐습니다."))
+                               + f" (표 {sum(map(len, modeled.values()))}개, {ocr.judge_name}). 글자는 PDF에 저장된 것이고, 모델이 읽은 글과 칸마다 맞는 표만 따랐습니다."))
     if reordered:
         warnings.append(notice("other", "문단 번호와 글자 위치를 따라 왼쪽 단부터 읽은 PDF 쪽: " + ", ".join(map(str, reordered))))
     warnings += struck_notes("\n".join(text for number, text in pages.items() if number not in read))

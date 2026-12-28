@@ -31,7 +31,7 @@ from app.fidelity import OOXML_FORMATS
 from app.format_readers.ooxml import check_archive
 from app.formats import IMAGE_FORMATS, MODERN, extension_of
 from app.notices import codes_of
-from app.ocr_model import choose_method, load_ocr
+from app.ocr_model import choose_method, load_models
 from app.parsing import INTERNAL_ERROR, WORK_PREFIX, ParseEngine
 from app.run_plan import OptionError, RunPlan, source_dialect
 from app.source_text import SourceUnavailable, read_source
@@ -206,13 +206,17 @@ def _models(settings: Settings) -> dict | None:
 
 
 def _ocr(settings: Settings) -> dict | None:
-    """OCR 모델 연결의 식별값. 주소·API 키는 넣지 않는다(같은 모델을 다른 주소로 서빙해도 결과는 같다고 본다)."""
-    conn = load_ocr(stored_environ(settings.runtime_dir))
-    if not conn.configured:
+    """OCR 모델 연결의 식별값. 주소·API 키는 넣지 않는다(같은 모델을 다른 주소로 서빙해도 결과는 같다고 본다).
+    문서 OCR 모델을 따로 연결했으면 비전 모델을 vision에 더한다."""
+    main, reader = load_models(stored_environ(settings.runtime_dir))
+    if not reader.configured:
         return None
-    method = choose_method(conn, layout_ready(settings))
-    prompts = "\0".join((conn.text_prompt, conn.table_prompt, conn.page_prompt, method.prompt))
-    return {"model": conn.model_id, "kind": conn.kind, "mode": method.mode, "prompts": hashlib.sha256(prompts.encode("utf-8")).hexdigest()[:16]}
+
+    def identity(conn) -> dict:
+        method = choose_method(conn, layout_ready(settings))
+        prompts = "\0".join((conn.text_prompt, conn.table_prompt, conn.page_prompt, method.prompt))
+        return {"model": conn.model_id, "kind": conn.kind, "mode": method.mode, "prompts": hashlib.sha256(prompts.encode("utf-8")).hexdigest()[:16]}
+    return identity(reader) | ({} if main is reader else {"vision": identity(main)})
 
 
 def _settings(settings: Settings) -> dict:

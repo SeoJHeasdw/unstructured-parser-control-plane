@@ -30,6 +30,7 @@ GENERAL_DEFAULTS = {"mode": "auto",
                     "table_prompt": _TRANSCRIBE + "표는 HTML <table>로 적고 표만 출력하세요.",
                     "page_prompt": _TRANSCRIBE + "위에서 아래 순서로 적고 표는 HTML <table>로 적으세요. 읽은 글자만 출력하고, 글자가 없으면 아무것도 출력하지 마세요."}
 CONCURRENCY_DEFAULT, CONCURRENCY_MAX = 4, 16
+MAIN_LABEL, READER_LABEL = "비전 모델", "문서 OCR 모델"
 MAX_TOKENS = {"document": 4096, "general": 8192}
 CHECK_TOKENS = {"document": 256, "general": 2048}  # 추론을 못 끄는 모델은 생각에도 같은 한도를 쓴다
 # 연결 확인용 그림: '시험성적서 판정: 적합' / 'OCR TEST 12.5 mg/mL'(560x150 PNG)
@@ -88,13 +89,14 @@ class OcrConnection:
     page_prompt: str = DEFAULTS["page_prompt"]
     kind: str = "document"
     concurrency: int = CONCURRENCY_DEFAULT
+    key: str = "ocr"  # ocr: 비전 모델(메인) · doc_ocr: 글자 읽기를 맡는 문서 OCR 모델(선택)
 
     @property
     def configured(self) -> bool:
         return bool(self.base_url and self.model_id)
 
     def public(self) -> dict:
-        return {"key": "ocr", "label": self.label, "base_url": self.base_url, "model_id": self.model_id,
+        return {"key": self.key, "label": self.label, "base_url": self.base_url, "model_id": self.model_id,
                 "api_key_set": bool(self.api_key), "configured": self.configured, "mode": self.mode, "model_kind": self.kind,
                 "text_prompt": self.text_prompt, "table_prompt": self.table_prompt, "page_prompt": self.page_prompt,
                 "concurrency": self.concurrency}
@@ -127,30 +129,45 @@ def prompt_defaults(kind: str) -> dict:
     return GENERAL_DEFAULTS if kind == "general" else DEFAULTS
 
 
-def load_ocr(environ=None) -> OcrConnection:
+def load_ocr(environ=None, prefix: str = "OCR") -> OcrConnection:
     environ = os.environ if environ is None else environ
-    mode = environ.get("OCR_MODE", "").strip().lower()
-    kind = environ.get("OCR_KIND", "").strip().lower()
+    reader = prefix != "OCR"
+    mode = environ.get(f"{prefix}_MODE", "").strip().lower()
+    kind = "document" if reader else environ.get("OCR_KIND", "").strip().lower()
     kind = kind if kind in KINDS else "document"
     defaults = prompt_defaults(kind)
+    label = environ.get(f"{prefix}_LABEL", "").strip()
     return OcrConnection(
-        label=environ.get("OCR_LABEL", "").strip() or "OCR 모델",
-        base_url=environ.get("OCR_BASE_URL", "").strip().rstrip("/"),
-        api_key=environ.get("OCR_API_KEY", "").strip(),
-        model_id=environ.get("OCR_MODEL", "").strip(),
+        label=(READER_LABEL if reader else MAIN_LABEL) if label in ("", "OCR 모델") else label,
+        base_url=environ.get(f"{prefix}_BASE_URL", "").strip().rstrip("/"),
+        api_key=environ.get(f"{prefix}_API_KEY", "").strip(),
+        model_id=environ.get(f"{prefix}_MODEL", "").strip(),
         mode=mode if mode in MODES else defaults["mode"],
-        text_prompt=environ.get("OCR_TEXT_PROMPT", "").strip() or defaults["text_prompt"],
-        table_prompt=environ.get("OCR_TABLE_PROMPT", "").strip() or defaults["table_prompt"],
-        page_prompt=environ.get("OCR_PAGE_PROMPT", "").strip() or defaults["page_prompt"],
+        text_prompt=environ.get(f"{prefix}_TEXT_PROMPT", "").strip() or defaults["text_prompt"],
+        table_prompt=environ.get(f"{prefix}_TABLE_PROMPT", "").strip() or defaults["table_prompt"],
+        page_prompt=environ.get(f"{prefix}_PAGE_PROMPT", "").strip() or defaults["page_prompt"],
         kind=kind,
-        concurrency=concurrency(environ),
+        concurrency=concurrency(environ, prefix),
+        key="doc_ocr" if reader else "ocr",
     )
 
 
-def concurrency(environ=None) -> int:
+def load_reader(environ=None) -> OcrConnection:
+    return load_ocr(environ, "DOC_OCR")
+
+
+def load_models(environ=None) -> tuple[OcrConnection, OcrConnection]:
+    """(비전 모델, 글자를 읽는 모델). 하나만 연결돼 있으면 둘 다 그 연결이다."""
+    main, reader = load_ocr(environ), load_reader(environ)
+    if not reader.configured:
+        return main, main
+    return (main if main.configured else reader), reader
+
+
+def concurrency(environ=None, prefix: str = "OCR") -> int:
     environ = os.environ if environ is None else environ
     try:
-        return max(1, min(CONCURRENCY_MAX, int(str(environ.get("OCR_CONCURRENCY", "")).strip() or CONCURRENCY_DEFAULT)))
+        return max(1, min(CONCURRENCY_MAX, int(str(environ.get(f"{prefix}_CONCURRENCY", "")).strip() or CONCURRENCY_DEFAULT)))
     except ValueError:
         return CONCURRENCY_DEFAULT
 

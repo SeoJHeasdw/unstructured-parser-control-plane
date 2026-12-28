@@ -7,9 +7,10 @@ from app.connection_store import CHAT_KEYS, ConnectionStore, StoreError, clean_m
 from app.embedding import check_embedding, find_connection
 from app.llm import ModelConnection, check_chat, list_models
 from app.model_probes import ROLES, ProbeConnection, check_probe, load_probe
-from app.ocr_model import DEFAULTS as OCR_DEFAULTS, GENERAL_DEFAULTS, OcrConnection, check_ocr, choose_method, load_ocr, prompt_defaults
+from app.ocr_model import DEFAULTS as OCR_DEFAULTS, GENERAL_DEFAULTS, MAIN_LABEL, READER_LABEL, OcrConnection, check_ocr, choose_method, load_ocr, load_reader, prompt_defaults
 
 router = APIRouter(prefix="/api/models", tags=["model connections"])
+OCR_SLOTS = {"ocr": load_ocr, "doc_ocr": load_reader}
 
 
 def _store(request: Request) -> ConnectionStore:
@@ -58,11 +59,13 @@ def _listing(request: Request) -> dict:
     if embed:
         checks = {model: found for model in embed.models if (found := _checks(request).last("embed", embed.for_model(model)))}
         embedding.update({"checks": checks} if checks else {})
-    conn = load_ocr(environ)
-    method = choose_method(conn, layout_ready(request.app.state.settings))
-    ocr = {**conn.public(), "method": {"mode": method.mode, "reason": method.reason, "prompt_field": method.prompt_field}, "saved": store.saved("ocr") is not None, "defaults": OCR_DEFAULTS, "general_defaults": GENERAL_DEFAULTS, **_checked(request, "ocr", conn)}
+    def ocr_view(slot: str) -> dict:
+        conn = OCR_SLOTS[slot](environ)
+        method = choose_method(conn, layout_ready(request.app.state.settings))
+        return {**conn.public(), "method": {"mode": method.mode, "reason": method.reason, "prompt_field": method.prompt_field},
+                "saved": store.saved(slot) is not None, "defaults": OCR_DEFAULTS, **_checked(request, slot, conn)}
     probes = {key: {**(probe := load_probe(key, environ)).public(), "saved": store.saved(key) is not None, **_checked(request, key, probe)} for key in ROLES}
-    return {"connections": chat, "embedding": embedding, "ocr": ocr, **probes}
+    return {"connections": chat, "embedding": embedding, "ocr": {**ocr_view("ocr"), "general_defaults": GENERAL_DEFAULTS}, "doc_ocr": ocr_view("doc_ocr"), **probes}
 
 
 @router.get("")
@@ -108,25 +111,29 @@ def _draft(request: Request, body: dict) -> tuple[str, ModelConnection]:
     return kind, ModelConnection(str(body.get("key") or "embed"), "확인", url, key, model, reasoning=reasoning)
 
 
-def _ocr_draft(request: Request, body: dict) -> OcrConnection:
+def _ocr_patch(slot: str, body: dict) -> dict:
+    return clean_ocr_patch(body if slot == "ocr" or not isinstance(body, dict) else {**body, "model_kind": "document"})
+
+
+def _ocr_draft(request: Request, body: dict, slot: str) -> OcrConnection:
     try:
-        patch = clean_ocr_patch(body)
+        patch = _ocr_patch(slot, body)
     except StoreError as exc:
         raise HTTPException(400, str(exc)) from None
     if not patch["base_url"] or not patch["model_id"]:
         raise HTTPException(400, "Base URL과 모델 ID를 입력하세요.")
-    stored = load_ocr(_store(request).environ())
+    stored = OCR_SLOTS[slot](_store(request).environ())
     key = patch.get("api_key", stored.api_key)
     defaults = prompt_defaults(patch["kind"])
-    return OcrConnection(patch["label"] or "OCR 모델", patch["base_url"], key, patch["model_id"], patch["mode"],
-                         *(patch[name] or defaults[name] for name in ("text_prompt", "table_prompt", "page_prompt")), patch["kind"])
+    return OcrConnection(patch["label"] or (MAIN_LABEL if slot == "ocr" else READER_LABEL), patch["base_url"], key, patch["model_id"], patch["mode"],
+                         *(patch[name] or defaults[name] for name in ("text_prompt", "table_prompt", "page_prompt")), patch["kind"], key=slot)
 
 
 @router.post("/draft/test")
 def draft_test(request: Request, body: dict = Body(...)):
-    if isinstance(body, dict) and body.get("kind") == "ocr":
-        draft = _ocr_draft(request, body)
-        return _checks(request).record("ocr", draft, check_ocr(draft, layout_ready(request.app.state.settings)))
+    if isinstance(body, dict) and body.get("kind") in ("ocr", "doc_ocr"):
+        draft = _ocr_draft(request, body, body["kind"])
+        return _checks(request).record(body["kind"], draft, check_ocr(draft, layout_ready(request.app.state.settings)))
     kind, conn = _draft(request, body)
     if not conn.model_id:
         raise HTTPException(400, "확인할 모델 ID를 입력하세요.")
@@ -136,7 +143,7 @@ def draft_test(request: Request, body: dict = Body(...)):
 
 @router.post("/draft/models")
 def draft_models(request: Request, body: dict = Body(...)):
-    if isinstance(body, dict) and body.get("kind") == "ocr":
+    if isinstance(body, dict) and body.get("kind") in ("ocr", "doc_ocr"):
         try:
             url = clean_url(body.get("base_url"))
         except StoreError as exc:
@@ -148,8 +155,8 @@ def draft_models(request: Request, body: dict = Body(...)):
         elif isinstance(body.get("api_key"), str) and body["api_key"].strip():
             key = body["api_key"].strip()
         else:
-            key = load_ocr(_store(request).environ()).api_key
-        return list_models(ModelConnection("ocr", "확인", url, key, ""))
+            key = OCR_SLOTS[body["kind"]](_store(request).environ()).api_key
+        return list_models(ModelConnection(body["kind"], "확인", url, key, ""))
     return list_models(_draft(request, body)[1])
 
 
@@ -183,13 +190,24 @@ def embedding_models(request: Request):
 
 # ---------------------------------------------------------------- OCR 모델 연결
 
-@router.put("/ocr")
-def save_ocr(request: Request, body: dict = Body(...)):
+def _save_ocr(request: Request, slot: str, body: dict) -> dict:
     try:
-        _store(request).save("ocr", clean_ocr_patch(body))
+        _store(request).save(slot, _ocr_patch(slot, body))
     except StoreError as exc:
         raise HTTPException(400, str(exc)) from None
     return _listing(request)
+
+
+def _test_ocr(request: Request, slot: str) -> dict:
+    conn = OCR_SLOTS[slot](_store(request).environ())
+    if not conn.configured:
+        raise HTTPException(409, f"{conn.label} 주소와 모델 ID가 설정되지 않았습니다.")
+    return _checks(request).record(slot, conn, check_ocr(conn, layout_ready(request.app.state.settings)))
+
+
+@router.put("/ocr")
+def save_ocr(request: Request, body: dict = Body(...)):
+    return _save_ocr(request, "ocr", body)
 
 
 @router.delete("/ocr/saved")
@@ -200,10 +218,23 @@ def forget_ocr(request: Request):
 
 @router.post("/ocr/test")
 def test_ocr(request: Request):
-    conn = load_ocr(_store(request).environ())
-    if not conn.configured:
-        raise HTTPException(409, "OCR 모델 주소와 모델 ID가 설정되지 않았습니다.")
-    return _checks(request).record("ocr", conn, check_ocr(conn, layout_ready(request.app.state.settings)))
+    return _test_ocr(request, "ocr")
+
+
+@router.put("/doc_ocr")
+def save_doc_ocr(request: Request, body: dict = Body(...)):
+    return _save_ocr(request, "doc_ocr", body)
+
+
+@router.delete("/doc_ocr/saved")
+def forget_doc_ocr(request: Request):
+    _store(request).forget("doc_ocr")
+    return _listing(request)
+
+
+@router.post("/doc_ocr/test")
+def test_doc_ocr(request: Request):
+    return _test_ocr(request, "doc_ocr")
 
 
 def _model_slot(key: str) -> str:

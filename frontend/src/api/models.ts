@@ -3,6 +3,9 @@ export type Reasoning = 'auto' | 'low' | 'template';
 export type SavedCheck = Check & { checked_at: string };
 export type ChatConnection = { check?: SavedCheck; reasoning?: Reasoning; key: 'primary' | 'secondary'; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; saved?: boolean };
 export type EmbeddingConnection = { checks?: Record<string, SavedCheck>; key: string; label: string; base_url: string; models: string[]; api_key_set: boolean; configured: boolean; saved?: boolean };
+/** ocr: 비전 모델(메인) · doc_ocr: 글자 읽기를 맡는 문서 OCR 모델(선택) */
+export type OcrSlot = 'ocr' | 'doc_ocr';
+export const isOcrSlot = (slot: string): slot is OcrSlot => slot === 'ocr' || slot === 'doc_ocr';
 /** auto: 서버가 고름, region: 레이아웃 영역마다 호출, page: 쪽 전체를 한 번 호출 */
 export type OcrMode = 'auto' | 'region' | 'page';
 /** document: 문서 OCR 모델, general: 범용 비전 모델 */
@@ -10,7 +13,7 @@ export type OcrKind = 'document' | 'general';
 export type OcrPrompts = { text_prompt: string; table_prompt: string; page_prompt: string };
 export type OcrConnection = OcrPrompts & {
   check?: SavedCheck;
-  key: 'ocr'; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; mode: OcrMode; model_kind?: OcrKind; saved?: boolean;
+  key: OcrSlot; label: string; base_url: string; model_id: string; api_key_set: boolean; configured: boolean; mode: OcrMode; model_kind?: OcrKind; saved?: boolean;
   /** 게이트웨이로 동시에 보내는 OCR 요청 수(1~16). 함께 처리하는 문서 전체의 합계 */
   concurrency?: number;
   /** 지금 이 PC에서 실제로 쓰는 방식과 그 이유 */
@@ -22,8 +25,8 @@ export type ProbeSlot = 'reranker' | 'decision';
 export type Protocol = 'rerank' | 'ranking' | 'chat' | 'classify';
 export type ProbeConnection = Omit<ChatConnection, 'key'> & {key: ProbeSlot; protocol: Protocol};
 export type ModelTabId = 'chat' | 'embed' | 'ocr' | ProbeSlot;
-export type Listing = Partial<Record<ProbeSlot, ProbeConnection>> & { connections: ChatConnection[]; embedding: EmbeddingConnection | null; ocr?: OcrConnection | null };
-export type Slot = ProbeSlot | 'primary' | 'secondary' | 'embedding' | 'ocr';
+export type Listing = Partial<Record<ProbeSlot, ProbeConnection>> & { connections: ChatConnection[]; embedding: EmbeddingConnection | null; ocr?: OcrConnection | null; doc_ocr?: OcrConnection | null };
+export type Slot = ProbeSlot | 'primary' | 'secondary' | 'embedding' | OcrSlot;
 export type Check = { ok: boolean; status: number | null; latency_ms: number; reply?: string; model?: string; models?: string[]; dims?: number; tokens?: number | null; error?: string; note?: string };
 export type Draft = { reasoning?: Reasoning; protocol?: Protocol; label: string; base_url: string; model_id: string; models: string[]; api_key: string; clear_api_key: boolean } & Partial<OcrPrompts & { mode: OcrMode; model_kind: OcrKind; concurrency: string }>;
 
@@ -56,11 +59,11 @@ const ocrFields = (draft: Draft) => ({
   ...(draft.concurrency !== undefined ? { concurrency: /^\d+$/.test(draft.concurrency.trim()) ? Number(draft.concurrency.trim()) : draft.concurrency.trim() } : {}),
 });
 
-export const saveConnection = (slot: Slot, draft: Draft) => send<Listing>(`/api/models/${slot}`, jsonInit('PUT', slot === 'ocr' ? ocrFields(draft) : {
+export const saveConnection = (slot: Slot, draft: Draft) => send<Listing>(`/api/models/${slot}`, jsonInit('PUT', isOcrSlot(slot) ? ocrFields(draft) : {
   label: draft.label, base_url: draft.base_url, protocol: draft.protocol, reasoning: draft.reasoning, ...(slot === 'embedding' ? { models: draft.models } : { model_id: draft.model_id }), ...keyPatch(draft),
 }));
 export const forgetConnection = (slot: Slot) => send<Listing>(`/api/models/${slot}/saved`, { method: 'DELETE' });
-export const draftBody = (slot: Slot, draft: Draft, model?: string) => slot === 'ocr' ? { kind: 'ocr', ...ocrFields(draft) } : {
+export const draftBody = (slot: Slot, draft: Draft, model?: string) => isOcrSlot(slot) ? { kind: slot, ...ocrFields(draft) } : {
   kind: slot === 'embedding' ? 'embed' : slot === 'reranker' || slot === 'decision' ? slot : 'chat', protocol: draft.protocol, reasoning: draft.reasoning, key: slot === 'embedding' ? undefined : slot, base_url: draft.base_url,
   model_id: draft.model_id, models: draft.models, model, ...keyPatch(draft),
 };

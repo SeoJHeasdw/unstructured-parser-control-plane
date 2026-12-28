@@ -19,6 +19,7 @@ EMBED_PREFIX = "EMBED"
 OCR_FIELDS = (("label", "LABEL"), ("base_url", "BASE_URL"), ("model_id", "MODEL"), ("api_key", "API_KEY"), ("mode", "MODE"), ("kind", "KIND"),
               ("text_prompt", "TEXT_PROMPT"), ("table_prompt", "TABLE_PROMPT"), ("page_prompt", "PAGE_PROMPT"),
               ("concurrency", "CONCURRENCY"))
+OCR_PREFIXES = {"ocr": "OCR", "doc_ocr": "DOC_OCR"}
 MAX_EMBED_MODELS = 8
 MODEL_PREFIXES = {**CHAT_KEYS, **{key: spec[0] for key, spec in ROLES.items()}}
 
@@ -189,11 +190,13 @@ class ConnectionStore:
                     env[f"{EMBED_PREFIX}_{suffix}"] = entry[field]
             if "models" in entry and isinstance(entry["models"], list):
                 env[f"{EMBED_PREFIX}_MODELS"] = ",".join(entry["models"])
-        entry = data.get("ocr")
-        if isinstance(entry, dict):
+        for slot, prefix in OCR_PREFIXES.items():
+            entry = data.get(slot)
+            if not isinstance(entry, dict):
+                continue
             for field, suffix in OCR_FIELDS:
                 if field in entry and (field != "concurrency" or entry[field]):
-                    env[f"OCR_{suffix}"] = entry[field]
+                    env[f"{prefix}_{suffix}"] = entry[field]
         return env
 
     def chat_connections(self, startup: tuple[ModelConnection, ...]) -> list[ModelConnection]:

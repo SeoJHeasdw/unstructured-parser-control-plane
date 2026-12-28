@@ -95,7 +95,17 @@ it('파싱·대조·독립 검증을 나란한 줄로 두고, 그 형식에 없�
   expect(screen.getByText(/모델을 부르지 않습니다/)).toBeTruthy();
 });
 
-it('모델은 하나만 연결하고, 종류에 따라 맡는 일과 답을 확인하는 방법을 보인다', async () => {
+it('문서 OCR 모델을 함께 연결하면 두 종류를 모두 연결됨으로 보인다', async () => {
+  answer = () => new Response(JSON.stringify({ ...listing, model: { configured: true, kind: 'general', reader: true } }));
+  open();
+  await steps();
+  const roles = within(screen.getByRole('region', { name: '모델에는 무엇을 맡기나' }));
+  expect(roles.getByRole('columnheader', { name: /문서 OCR 모델/ }).textContent).toContain('지금 연결됨');
+  expect(roles.getByRole('columnheader', { name: /범용 비전 모델/ }).textContent).toContain('지금 연결됨');
+  expect(screen.getByText('둘 다 연결')).toBeTruthy();
+});
+
+it('모델 하나만 연결하면 종류에 따라 맡는 일과 답을 확인하는 방법을 보인다', async () => {
   answer = () => new Response(JSON.stringify({ ...listing, model: { configured: true, kind: 'document' } }));
   open();
   const flow = within(await steps());

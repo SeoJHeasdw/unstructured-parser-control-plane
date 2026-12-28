@@ -25,7 +25,7 @@ from app.docling_models import LAYOUT_FILES, missing_files
 from app.formats import IMAGE_FORMATS
 from app.models import ResultLocation
 from app.notices import notice
-from app.ocr_model import MAX_TOKENS, TEST_PNG, THINKING_ONLY, OcrConnection, OcrError, choose_method, cut_repetition, load_ocr, normalize, recognize
+from app.ocr_model import MAX_TOKENS, TEST_PNG, THINKING_ONLY, OcrConnection, OcrError, choose_method, cut_repetition, load_models, normalize, recognize
 from app.ocr_reuse import Readings, reading_key
 from app.ocr_slots import slot
 from app.ocr_timing import OcrCall, timing_summary
@@ -264,15 +264,18 @@ class ModelOcr:
 
     def __init__(self, settings: Settings, conn: OcrConnection | None = None, options: dict | None = None):
         self.settings = settings
-        self.conn = conn or load_ocr(stored_environ(settings.runtime_dir))
-        self.method = choose_method(self.conn, layout_ready(settings))
+        # conn: 비전 모델(도식 연결·표·설명·다시 읽기). reader: 글자를 읽는 모델(문서 OCR 모델을 따로 연결하지 않았으면 conn).
+        self.conn, self.reader = (conn, conn) if conn else load_models(stored_environ(settings.runtime_dir))
+        self.split = self.reader is not self.conn
+        self.method = choose_method(self.reader, layout_ready(settings))
         self.calls = 0
         self._timings: list[OcrCall] = []
-        self.served: set[str] = set()  # 게이트웨이가 응답에 적은 모델 이름
+        self.served: dict[str, set[str]] = {}  # 설정한 모델 ID → 게이트웨이가 응답에 적은 모델 이름
         self.described = 0             # 만든 그림 설명 수
         self.describe_failed = 0
+        self.links_failed = 0
         # 쪽·그림·영역을 여러 스레드에서 읽어도 게이트웨이로 동시에 나가는 요청은 연결의 동시 호출 수까지다.
-        self.width = self.conn.concurrency
+        self.width = self.reader.concurrency
         self._slots = threading.BoundedSemaphore(self.width)
         self._count = threading.Lock()
         self._readings = Readings(settings.runtime_dir) if settings.ocr_reuse else None
@@ -281,12 +284,12 @@ class ModelOcr:
         self.reused = 0                # 남겨 둔 답을 쓴 그림 수
         self.unread: list[tuple[int | None, str]] = []  # 이 그림만 읽지 못한 쪽과 이유
         self._probe = threading.Lock()
-        self._answered = float("-inf")  # 게이트웨이가 마지막으로 답한 시각
+        self._answered: dict[OcrConnection, float] = {}  # 모델마다 마지막으로 답한 시각
         self._down: OcrError | None = None
 
     @property
     def configured(self) -> bool:
-        return self.conn.configured
+        return self.reader.configured
 
     @property
     def version(self) -> str:
@@ -294,18 +297,28 @@ class ModelOcr:
 
     @property
     def name(self) -> str:
-        """설정한 모델 ID. 게이트웨이가 다른 이름으로 답했으면 '설정 ID → 응답 모델'."""
-        asked = self.conn.model_id.rsplit("/", 1)[-1]
-        others = sorted(name.rsplit("/", 1)[-1] for name in self.served if name.rsplit("/", 1)[-1] != asked)
+        """글자를 읽는 모델의 ID. 게이트웨이가 다른 이름으로 답했으면 '설정 ID → 응답 모델'."""
+        return self._label(self.reader)
+
+    @property
+    def judge_name(self) -> str:
+        """표·도식·설명·다시 읽기를 맡는 모델의 ID."""
+        return self._label(self.conn)
+
+    def _label(self, conn: OcrConnection) -> str:
+        asked = conn.model_id.rsplit("/", 1)[-1]
+        others = sorted({name.rsplit("/", 1)[-1] for name in self.served.get(conn.model_id, ())} - {asked})
         return f"{asked} → {', '.join(others)}" if others else asked
 
     def notes(self) -> list[str]:
         """이 세션으로 실제로 읽은 결과에 붙일 모델 관련 경고."""
-        notes = [GENERAL_WARNING] if self.conn.kind == "general" and self.calls else []
+        notes = [GENERAL_WARNING] if self.reader.kind == "general" and self.calls else []
         if self.described:
             notes.append(notice("other", DESCRIPTION_NOTE.format(count=self.described)))
         if self.describe_failed:
             notes.append(notice("other", f"그림 설명 {self.describe_failed}개는 모델 호출이 실패해 만들지 못했습니다."))
+        if self.links_failed:
+            notes.append(notice("other", f"도식 연결 {self.links_failed}개 그림은 모델 호출이 실패해 만들지 못했습니다."))
         return notes
 
     def timing_evidence(self) -> dict:
@@ -322,21 +335,21 @@ class ModelOcr:
         return [notice("ocr-fail", f"OCR 모델이 읽지 못한 {what}: {places} ({len(self.unread)}건). 게이트웨이는 답하는데 그 그림에서만 실패했습니다: "
                        f"{self.unread[-1][1]} 그 그림의 글자는 결과에 없으니 원본에서 확인해 주세요.")]
 
-    def _alive(self, since: float) -> bool:
+    def _alive(self, since: float, conn: OcrConnection) -> bool:
         """since 뒤에 다른 요청이 답을 받았거나 작은 확인 그림에 답하면 게이트웨이는 살아 있다."""
         with self._probe:
-            if self._answered < since:
+            if self._answered.get(conn, float("-inf")) < since:
                 try:
-                    recognize(self.conn, base64.b64decode(TEST_PNG), self.method.prompt, max_tokens=16, attempts=1, timeout=PROBE_SECONDS)
+                    recognize(conn, base64.b64decode(TEST_PNG), choose_method(conn, False).prompt, max_tokens=16, attempts=1, timeout=PROBE_SECONDS)
                 except OcrError:
                     return False
-                self._answered = time.monotonic()
+                self._answered[conn] = time.monotonic()
             return True
 
-    def _failure(self, exc: OcrError, since: float, page: int | None, quiet: bool = False) -> ParserError:
+    def _failure(self, exc: OcrError, since: float, page: int | None, quiet: bool = False, conn: OcrConnection | None = None) -> ParserError:
         """게이트웨이 장애면 남은 그림도 묻지 않고 문서를 멈춘다. 이 그림만의 실패면 PictureUnread로 적고 문서를 이어 간다.
         quiet: 답이 없어도 빠지는 글이 없는 물음이라 읽지 못한 쪽으로 적지 않는다."""
-        if self._down is None and self._alive(since):
+        if self._down is None and self._alive(since, conn or self.reader):
             if ocr_model.is_transient(exc.status):
                 ocr_model.blame_picture()
             if not quiet:
@@ -346,14 +359,15 @@ class ModelOcr:
         self._down = self._down or exc
         return ParserError(str(exc), code="parse_failed")
 
-    def _reading(self, image, prompt: str, page: int | None, kind: str) -> ocr_model.Reading:
+    def _reading(self, image, prompt: str, page: int | None, kind: str, conn: OcrConnection | None = None) -> ocr_model.Reading:
+        conn = conn or self.reader
         png = _png(image, scan=page is not None and kind == "page")
-        key = reading_key(self.conn, prompt, MAX_TOKENS[self.conn.kind], png) if self._readings else ""
+        key = reading_key(conn, prompt, MAX_TOKENS[conn.kind], png) if self._readings else ""
         reading = None
         if self._readings and not self._fresh:
-            reading = self._readings.get(key) or self._readings.earlier(self.conn, reading_key(self.conn, prompt, MAX_TOKENS[self.conn.kind], png, address=False))
+            reading = self._readings.get(key) or self._readings.earlier(conn, reading_key(conn, prompt, MAX_TOKENS[conn.kind], png, address=False))
         if reading is None:
-            reading = self._ask(png, prompt, page, kind)
+            reading = self._ask(png, prompt, page, kind, conn)
             if self._readings:
                 self._readings.put(key, reading)
         else:
@@ -361,34 +375,34 @@ class ModelOcr:
                 self.reused += 1
         if reading.model:
             with self._count:
-                self.served.add(reading.model)
+                self.served.setdefault(conn.model_id, set()).add(reading.model)
         return reading
 
-    def _call(self, image, prompt: str, page: int | None = None, kind: str = "page") -> OcrText:
-        reading = self._reading(image, prompt, page, kind)
+    def _call(self, image, prompt: str, page: int | None = None, kind: str = "page", conn: OcrConnection | None = None) -> OcrText:
+        reading = self._reading(image, prompt, page, kind, conn or self.reader)
         with self._count:
             self.calls += 1
         text, repeated = cut_repetition(normalize(reading.text))
         return OcrText("" if _UNREADABLE.fullmatch(text) else text, 1, repeated, reading.truncated)
 
-    def _ask(self, png: bytes, prompt: str, page: int | None, kind: str) -> ocr_model.Reading:
+    def _ask(self, png: bytes, prompt: str, page: int | None, kind: str, conn: OcrConnection) -> ocr_model.Reading:
         trace = OcrCall(page, kind) if page is not None else None
         with self._slots, slot(self.settings.work, self.width, ocr_model.on_attempt):
             if self._down:
                 raise self._down
             try:
-                reading = recognize(self.conn, png, prompt, trace=trace)
+                reading = recognize(conn, png, prompt, trace=trace)
             finally:
                 if trace and trace.attempts:
                     with self._count:
                         self._timings.append(trace)
-        self._answered = time.monotonic()
+        self._answered[conn] = time.monotonic()
         return reading
 
     def describe(self, image, *, page: int | None = None) -> str:
         """그림 설명(모델 생성). 장식뿐이거나 호출이 실패하면 빈 글(설명은 보조라 문서 처리를 멈추지 않고 notes에 센다)."""
         try:
-            text = self._call(_rgb(image), DESCRIBE_PROMPT, page, "description").text.strip()
+            text = self._call(_rgb(image), DESCRIBE_PROMPT, page, "description", self.conn).text.strip()
         except OcrError:
             with self._count:
                 self.describe_failed += 1
@@ -404,40 +418,72 @@ class ModelOcr:
         whole = any(name in self.conn.model_id.lower() for name in ocr_model.PAGE_MODELS)
         started = time.monotonic()
         try:
-            reading = self._reading(_rgb(image), self.conn.page_prompt if whole else self.conn.table_prompt, page, "table")
+            reading = self._reading(_rgb(image), self.conn.page_prompt if whole else self.conn.table_prompt, page, "table", self.conn)
         except OcrError as exc:
-            self._failure(exc, started, None, quiet=True)
+            self._failure(exc, started, None, quiet=True, conn=self.conn)
             return ""
         return "" if reading.truncated else reading.text
+
+    def _links(self, image, text: str, page: int | None) -> str:
+        """비전 모델이 본 도식의 연결. 양 끝 글자가 문서 OCR 모델이 읽은 글자에 있는 것만 남긴다."""
+        try:
+            answer = self._call(image, choose_method(self.conn, False).prompt + LINKS_PROMPT, page, "description", self.conn).text
+        except OcrError:
+            with self._count:
+                self.links_failed += 1
+            return ""
+        mark = _LINKS_LINE.search(answer)
+        links = split_links(text + "\n" + answer[mark.start():])[1] if mark else []
+        if links:
+            with self._count:
+                self.described += 1
+        return "도식 연결: " + "\n".join(links) if links else ""
+
+    def reread(self, image) -> OcrText:
+        """의심점의 자리를 다시 읽는다. 문서 OCR 모델을 따로 연결했으면 글을 읽지 않은 비전 모델에 묻는다."""
+        if not self.split:
+            return self.read(image, kind="reread")
+        started = time.monotonic()
+        try:
+            return self._call(_rgb(image), choose_method(self.conn, False).prompt, None, "reread", self.conn)
+        except OcrError as exc:
+            raise self._failure(exc, started, None, conn=self.conn) from exc
 
     def read(self, image, *, page: int | None = None, kind: str = "page") -> OcrText:
         """그림 한 장(쪽 하나)을 읽는다. 호출 실패는 ParserError, 이 그림만의 실패는 PictureUnread."""
         started = time.monotonic()
         image = _rgb(image)
+        links_apart = self.split and self.reads_links and kind == "picture"
         try:
-            if self.method.mode == "page" and self.reads_links and kind == "picture":
+            if not self.split and self.method.mode == "page" and self.reads_links and kind == "picture":
                 found = self._call(image, self.method.prompt + LINKS_PROMPT, page, kind)
                 text, links = split_links(found.text)
                 if links:
                     with self._count:
                         self.described += 1
                 return replace(found, text=text, links="도식 연결: " + "\n".join(links) if links else "")
-            if self.method.mode == "page":
-                return self._call(image, self.method.prompt, page, kind)
-            layout = Layout.get(self.settings)
-            regions = layout.regions(image) if layout else []
-            if not regions:
-                return self._call(image, self.method.prompt, page, kind)
-            crops = []
-            for label, (left, top, right, bottom) in regions:
-                crop = image.crop((max(0, left - PAD), max(0, top - PAD), min(image.width, right + PAD), min(image.height, bottom + PAD)))
-                crops.append((crop, self.conn.table_prompt if label == "table" else self.conn.text_prompt))
-            with ThreadPoolExecutor(min(self.width, len(crops))) as pool:
-                results = list(pool.map(lambda job: self._call(*job, page=page, kind=kind), crops))
-            parts = [result.text for result in results if result.text.strip()]
-            return OcrText("\n\n".join(parts), len(crops), any(result.repeated for result in results), any(result.truncated for result in results))
+            found = self._read(image, page, kind)
         except OcrError as exc:
             raise self._failure(exc, started, page) from exc
+        if links_apart and found.text.strip():
+            return replace(found, links=self._links(image, found.text, page))
+        return found
+
+    def _read(self, image, page: int | None, kind: str) -> OcrText:
+        if self.method.mode == "page":
+            return self._call(image, self.method.prompt, page, kind)
+        layout = Layout.get(self.settings)
+        regions = layout.regions(image) if layout else []
+        if not regions:
+            return self._call(image, self.method.prompt, page, kind)
+        crops = []
+        for label, (left, top, right, bottom) in regions:
+            crop = image.crop((max(0, left - PAD), max(0, top - PAD), min(image.width, right + PAD), min(image.height, bottom + PAD)))
+            crops.append((crop, self.reader.table_prompt if label == "table" else self.reader.text_prompt))
+        with ThreadPoolExecutor(min(self.width, len(crops))) as pool:
+            results = list(pool.map(lambda job: self._call(*job, page=page, kind=kind), crops))
+        parts = [result.text for result in results if result.text.strip()]
+        return OcrText("\n\n".join(parts), len(crops), any(result.repeated for result in results), any(result.truncated for result in results))
 
     def read_or_skip(self, image, *, page: int | None = None, kind: str = "page") -> OcrText:
         """read와 같지만 이 그림만의 실패는 빈 글로 두고 unread에 남긴다."""

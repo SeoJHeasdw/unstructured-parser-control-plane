@@ -125,6 +125,8 @@ function Sheet({ column, name, tag, box, picture, made = true, source }: { colum
 }
 
 const KINDS = [['document', '문서 OCR 모델', '글자와 표를 옮겨 적는 전용 모델'], ['general', '범용 비전 모델(VLM)', '글자에 더해 도식도 읽는 모델']] as const;
+/** kind는 비전 모델의 종류다. reader면 문서 OCR 모델을 따로 연결해 글자 읽기를 맡긴 것이다. */
+const connected = (kind: string, model: ParserFlowListing['model']) => model.configured && ((model.kind ?? 'document') === kind || (!!model.reader && kind === 'document'));
 const usable = (job: ModelJob, model: ParserFlowListing['model']) => job.on && (!model.configured || job[model.kind ?? 'document']);
 
 function FlowMap({ flow, format, current, pick, listing }: { flow: FlowFamily; format: string; current: string; pick: (id: string) => void; listing: ParserFlowListing }) {
@@ -161,8 +163,8 @@ function FlowMap({ flow, format, current, pick, listing }: { flow: FlowFamily; f
   const calls = flow.stages.some(stage => stage.jobs?.length && passes(stage, format));
   return <div className="pf-scroll" ref={area}><div className="pf-grid" style={{ '--reading': parsing.length } as CSSProperties}>
     <div className="pf-model-band" aria-hidden="true"/>
-    <div className="pf-model"><h3><Cpu size={16} aria-hidden="true"/>모델<span>{!calls ? '부르지 않음' : model.configured ? '하나만 연결' : '연결 안 됨'}</span></h3>
-      <ul>{KINDS.map(([kind, name]) => <li key={kind} className={calls && model.configured && (model.kind ?? 'document') === kind ? 'is-connected' : undefined}>{name}</li>)}</ul></div>
+    <div className="pf-model"><h3><Cpu size={16} aria-hidden="true"/>모델<span>{!calls ? '부르지 않음' : !model.configured ? '연결 안 됨' : model.reader ? '둘 다 연결' : '하나만 연결'}</span></h3>
+      <ul>{KINDS.map(([kind, name]) => <li key={kind} className={calls && connected(kind, model) ? 'is-connected' : undefined}>{name}</li>)}</ul></div>
     {!calls && <p className="pf-model-idle">저장된 글자를 규칙으로 읽는 형식이라 모델을 부르지 않습니다.</p>}
 
     <p className="pf-lane-name"><b>파싱</b>결과를 만듭니다</p>
@@ -207,17 +209,16 @@ function FlowMap({ flow, format, current, pick, listing }: { flow: FlowFamily; f
 function ModelRoles({ listing, onNavigate }: { listing: ParserFlowListing; onNavigate: Navigate }) {
   const { model, jobs = [] } = listing;
   if (!jobs.length) return null;
-  const connected = (kind: string) => model.configured && (model.kind ?? 'document') === kind;
   return <section className="pf-roles panel" aria-labelledby="pf-roles-title">
     <header><h2 id="pf-roles-title">모델에는 무엇을 맡기나</h2>
-      <p>규칙으로 읽을 수 없는 곳만 맡기고, 답은 확인을 거쳐 씁니다. 모델은 한 번에 하나를 연결하며, 종류에 따라 맡는 일이 다릅니다.
+      <p>규칙으로 읽을 수 없는 곳만 맡기고, 답은 확인을 거쳐 씁니다. 비전 모델 하나로 모두 맡기거나, 문서 OCR 모델을 함께 연결해 글자 읽기만 따로 맡깁니다.
         {!model.configured && <> <WorkspaceLink to={{ page: 'models', modelTab: 'ocr' }} onNavigate={onNavigate}>모델 연결 열기</WorkspaceLink></>}</p></header>
     <div className="pf-matrix"><table>
-      <thead><tr><th scope="col">맡기는 일</th><th scope="col">부르는 때</th>{KINDS.map(([kind, name, note]) => <th scope="col" key={kind} className={connected(kind) ? 'is-current' : undefined}>{name}<small>{connected(kind) ? '지금 연결됨' : note}</small></th>)}
+      <thead><tr><th scope="col">맡기는 일</th><th scope="col">부르는 때</th>{KINDS.map(([kind, name, note]) => <th scope="col" key={kind} className={connected(kind, model) ? 'is-current' : undefined}>{name}<small>{connected(kind, model) ? '지금 연결됨' : note}</small></th>)}
         <th scope="col">답을 그대로 쓰지 않는 방법</th></tr></thead>
       <tbody>{jobs.map(job => <tr key={job.id}><th scope="row">{job.title}{job.policy && <small><WorkspaceLink to={{ page: 'parsing', policy: job.policy }} onNavigate={onNavigate}>{job.on ? '설정에서 켜짐' : '설정에서 꺼짐'}</WorkspaceLink></small>}</th>
         <td>{job.when}</td>
-        {KINDS.map(([kind]) => <td key={kind} className={connected(kind) ? 'is-current' : undefined}><span className={'pf-can' + (job[kind] ? '' : ' is-none')}>{job[kind] ? <Check size={16} aria-hidden="true"/> : <Minus size={16} aria-hidden="true"/>}{job[kind] ? '맡음' : '맡기지 않음'}</span></td>)}
+        {KINDS.map(([kind]) => <td key={kind} className={connected(kind, model) ? 'is-current' : undefined}><span className={'pf-can' + (job[kind] ? '' : ' is-none')}>{job[kind] ? <Check size={16} aria-hidden="true"/> : <Minus size={16} aria-hidden="true"/>}{job[kind] ? '맡음' : '맡기지 않음'}</span></td>)}
         <td>{job.guard}</td></tr>)}</tbody></table></div>
     <p className="pf-roles-note"><CircleAlert size={15} aria-hidden="true"/>범용 비전 모델로 읽은 결과에는 그럴듯한 값을 지어낼 수 있다는 경고를 늘 붙입니다.</p>
   </section>;
