@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { ArrowRight, Check, ChevronRight, ClipboardList, Columns3, GitCompareArrows, Layers, Pencil, Plug, Search, Send, Trash2, Undo2 } from 'lucide-react';
 import { WorkspaceLink } from '../WorkspaceLink';
@@ -139,16 +139,18 @@ export default function RegisterHome({active, configured, onNavigate}: Props) {
     : <button type="button" className="button-quiet work-action is-icon is-remove" data-work-action aria-label={workName(target, id)+' 지우기'} disabled={busy}
       data-tip={busy ? '진행 중인 작업은 일시 정지한 뒤 지웁니다.' : '신청하지 않고 목록에서 지웁니다. 저장한 용어는 남습니다.'} onClick={event => act(event, target, id)}><Trash2 size={15}/></button>;
 
+  const entries = useMemo<Entry[]>(() => [
+    ...(works ?? []).map(work => ({kind:'work' as const, key:'w'+work.id, created:work.created, work,
+      text:['#'+work.id, work.name, ...(work.tables ?? []), work.origin, work.author].join(' ').toLowerCase()})),
+    ...bulk.map(job => ({kind:'bulk' as const, key:'b'+job.id, created:job.created, job,
+      text:['#'+job.id, job.name, '대량 추천', job.author, jobs.label(job.status)].join(' ').toLowerCase()})),
+  ].sort((a, b) => b.created.localeCompare(a.created)), [works, bulk]);
   if (!works) return <div className="std-page term-register register-home"><LoadBar label="신청 작업을 불러오는 중…"/></div>;
-  const entries: Entry[] = [
-    ...works.map(work => ({kind:'work' as const, key:'w'+work.id, created:work.created, work, text:['#'+work.id, work.name, ...(work.tables ?? []), work.origin, work.author].join(' ')})),
-    ...bulk.map(job => ({kind:'bulk' as const, key:'b'+job.id, created:job.created, job, text:['#'+job.id, job.name, '대량 추천', job.author, jobs.label(job.status)].join(' ')})),
-  ].sort((a, b) => b.created.localeCompare(a.created));
   const latest = removed ? undefined : works[0];
   const states = latest?.states ?? {};
   const words = query.trim().toLowerCase();
   const others = entries.filter(entry => entry.kind === 'bulk' || entry.work !== latest);
-  const shown = others.filter(entry => (!kind || entry.kind === kind) && entry.text.toLowerCase().includes(words));
+  const shown = others.filter(entry => (!kind || entry.kind === kind) && entry.text.includes(words));
   const start = <WorkspaceLink className={latest ? 'button-secondary' : 'button-primary'} to={{page:'mapping'}} onNavigate={onNavigate}><Columns3 size={15}/>원천 마스터에서 행 고르기</WorkspaceLink>;
 
   return <div className="std-page term-register register-home" ref={page} tabIndex={-1}>

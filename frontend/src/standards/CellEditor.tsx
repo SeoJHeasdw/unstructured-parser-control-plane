@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Check, CornerDownLeft, LoaderCircle } from 'lucide-react';
 import './cell.css';
 
@@ -12,7 +12,7 @@ type Props = {
   label: string;
   value: string;
   change: (value: string) => void;
-  onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLTextAreaElement>) => void;
   save: () => void;
   cancel: () => void;
   blur?: () => void;
@@ -31,6 +31,24 @@ type Props = {
 export default function CellEditor({label, value, change, onKeyDown, save, cancel, blur, multiline, busy, maxLength, hint, error, choices, saveText = '저장'}: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({x: 0, up: false});
+  useLayoutEffect(() => {
+    const box = host.current!;
+    function escape(event: KeyboardEvent) {
+      if (event.defaultPrevented || (event.key !== 'Escape' && event.code !== 'Escape')) return;
+      if (box.closest('[hidden], [inert]') || !box.isConnected) return;
+      const inside = box.contains(event.target as Node);
+      if (!inside && (event.type === 'keyup' || document.querySelector('[role="dialog"]'))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!busy && !event.repeat) cancel();
+    }
+    document.addEventListener('keydown', escape, true);
+    document.addEventListener('keyup', escape, true);
+    return () => {
+      document.removeEventListener('keydown', escape, true);
+      document.removeEventListener('keyup', escape, true);
+    };
+  }, [busy, cancel]);
   useLayoutEffect(() => {
     const box = host.current!;
     let frame = box.parentElement;

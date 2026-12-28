@@ -1,6 +1,6 @@
 import { Transfer } from './Transfer';
 import type { Progress } from './api';
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, startTransition, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { DragEvent as ReactDragEvent, ReactNode } from 'react';
 import { BookA, ClipboardCopy, FileSpreadsheet, FolderOpen, LoaderCircle, RefreshCw } from 'lucide-react';
 import EntryEditor from './EntryEditor';
@@ -11,6 +11,19 @@ import { readSource } from './governance';
 import type { Source } from './governance';
 import { toTsv, getDictionary, getFolderFiles, readFolderFile, readSheetFile, savedAt } from './api';
 import type { Columns, DictionaryState, FolderListing, Kind, NewWord, Piece, Shape, SheetFile } from './api';
+
+// 1080p 한 화면을 채울 행부터 그리고, 입력이 이어지는 동안 화면 아래쪽의 셀 생성을 미룬다.
+const FIRST_ROWS = 28;
+export function useSearchRows<T>(rows:T[], query:string) {
+  const [settled,setSettled] = useState(query);
+  const partial = rows.length > FIRST_ROWS && query !== settled;
+  useEffect(() => {
+    if (!partial) return;
+    const timer = window.setTimeout(() => startTransition(() => setSettled(query)), 160);
+    return () => window.clearTimeout(timer);
+  }, [query,partial]);
+  return partial ? rows.slice(0,FIRST_ROWS) : rows;
+}
 
 export type ShapeChoice = { has_header: boolean | null; columns: Columns | null };
 

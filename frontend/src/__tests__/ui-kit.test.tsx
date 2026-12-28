@@ -31,6 +31,17 @@ describe('공통 화면 부품', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '열기' }));
   });
 
+  it('팝업에서 초점이 빠져도 Esc는 맨 위 창 하나만 닫는다',async()=>{
+    const user=userEvent.setup(),outer=vi.fn(),inner=vi.fn();
+    render(<><Modal open title="바깥" onClose={outer}><input/></Modal>
+      <Modal open title="안쪽" onClose={inner}><input aria-label="조건"/></Modal></>);
+    screen.getByLabelText('조건').blur();
+    expect(document.activeElement).toBe(document.body);
+    await user.keyboard('{Escape}');
+    expect(inner).toHaveBeenCalledTimes(1);
+    expect(outer).not.toHaveBeenCalled();
+  });
+
   it('팝업의 입력칸에서 Enter를 누르면 주 버튼이 눌리고, 글상자는 Ctrl+Enter로만 눌린다', async () => {
     const user = userEvent.setup(); const save = vi.fn(); const discard = vi.fn();
     render(<Modal open submitOnEnter onClose={() => {}} title="저장" footer={<><button className="button-primary gov-danger" onClick={discard}>버리기</button>

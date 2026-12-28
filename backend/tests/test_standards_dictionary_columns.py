@@ -79,6 +79,10 @@ def test_delete_marks_del_yn_and_only_the_admin_restores(client):
     assert [t["name"] for t in listing(client, "terms")["entries"]] == ["접수 일자"]
     gone = listing(client, "terms", deleted="only")
     assert gone["deleted"] == 1 and gone["entries"][0]["deleted"] == "Y" and gone["entries"][0]["sources"] == term["sources"]
+    assert gone["systems"] == {"MES": 1}
+    assert listing(client, "terms", q="mes.item 등록")["matched"] == 0
+    combined = listing(client, "terms", q="mes.item 등록", deleted="include")
+    assert combined["systems"] == {"ERP": 1, "MES": 2} and combined["matched"] == 1
     assert client.get(ROOT + "/dictionary").json()["terms"]["count"] == 1
     assert client.post(ROOT + "/columns", json={"text": "시스템\t테이블\t컬럼\nMES\tITEM\tREG_NO"}).json()["rows"][0]["name"] != "등록 번호"
     edit = client.post(ROOT + "/dictionary/terms/proposals", json={
@@ -121,9 +125,12 @@ def test_sync_counts_terms_and_systems_per_word_and_reports_when_stale(client):
     assert terms == {"접수 일자": "ERP, MES", "등록 번호": "MES"}
     assert approve(client, request(client, "terms", "용어\t단어 조합\t도메인\t원천 매핑 현황\n접수 번호\t접수+번호\t번호 V10\tWMS.IN.RCPT_NO")).is_success
     assert listing(client, "words")["sync"]["stale"] is True
+    assert listing(client, "terms", q="wms.in 접수")["matched"] == 1
+    assert listing(client, "words", q="WMS")["matched"] == 0
     client.post(ROOT + "/dictionary/sync")
     usage = {w["name"]: w["usage"] for w in listing(client, "words", column_filter='{"usage":{"mode":"values","values":["2"]}}')["entries"]}
     assert usage == {"접수": 2, "번호": 2}
+    assert listing(client, "words", q="WMS")["matched"] == 2
 
 
 def test_exported_dictionaries_read_back_without_taking_computed_columns_as_sources(client):

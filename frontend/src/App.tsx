@@ -14,6 +14,7 @@ import type { Page, WorkspaceRoute } from './navigation';
 
 /** 상단 경로의 묶음 이름을 누르면 갈 화면(묶음을 대표하는 화면이 있는 것만) */
 const GROUP_HOME: Readonly<Record<string, Page>> = { '문서': 'live', '검색': 'search', '데이터 표준': 'dictionary', '설정': 'models' };
+const DictionaryDownload = lazy(() => import('./standards/DictionaryDownload'));
 const ParserFlow = lazy(() => import('./ParserFlow'));
 const ChunkWorkspace = lazy(() => import('./ChunkWorkspace'));
 const ChunkBench = lazy(() => import('./ChunkBench'));
@@ -229,7 +230,7 @@ export default function App() {
         {active !== 'live' && active !== 'edgecases' && <PageHeader
           title={chunking ? '청킹' : section && info.group === '데이터 표준' ? standardTitle(active) : section ? info.group : info.label}
           description={route.work || route.bulk ? undefined : info.group === '데이터 표준' ? info.description : pageDescriptions[active]}
-          actions={active === 'models' && route.modelTab && route.doc &&
+          actions={active === 'dictionary' ? <Suspense fallback={null}><DictionaryDownload/></Suspense> : active === 'models' && route.modelTab && route.doc &&
             <WorkspaceLink className="text-button" to={{page:'chunks',doc:route.doc}} onNavigate={openRoute}>← 청크 작업으로 돌아가기</WorkspaceLink>}
           navigation={section && <nav className="section-nav" aria-label={(chunking ? '청킹' : info.group) + ' 화면'}>
             {section.map(page => <WorkspaceLink key={page} to={chunking ? {page, doc:route.doc ?? workDoc} : {page}}

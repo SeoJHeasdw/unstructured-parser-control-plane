@@ -46,7 +46,16 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', extra, tabs
     const body = dialogRef.current?.querySelector('.ui-dialog-body');
     const target = initialFocus?.current ?? body?.querySelector<HTMLElement>(FOCUSABLE) ?? dialogRef.current;
     target?.focus({ preventScroll: true });
+    function escapeAfterBlur(event: globalThis.KeyboardEvent) {
+      if (event.target !== document.body && event.target !== document) return;
+      if (event.defaultPrevented || event.repeat || (event.key !== 'Escape' && event.code !== 'Escape')) return;
+      if ([...document.querySelectorAll('[role="dialog"]')].at(-1) !== dialogRef.current) return;
+      event.preventDefault();
+      closeRef.current();
+    }
+    document.addEventListener('keydown', escapeAfterBlur);
     return () => {
+      document.removeEventListener('keydown', escapeAfterBlur);
       openCount -= 1;
       if (openCount === 0) document.body.style.overflow = bodyOverflow;
       if (opener && opener.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true });
@@ -57,10 +66,10 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', extra, tabs
   if (!open || typeof document === 'undefined') return null;
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' || event.code === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      closeRef.current();
+      if (!event.repeat) closeRef.current();
       return;
     }
     if (submitOnEnter && event.key === 'Enter' && !event.defaultPrevented && !event.nativeEvent.isComposing && !event.shiftKey && !event.altKey) {

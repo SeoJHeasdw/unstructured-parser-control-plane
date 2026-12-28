@@ -76,8 +76,7 @@ function Cell({row,blocked,editing,save,field,value,style,hint,children}:Control
       value={input.value} change={next=>setInput({...input,value:next})} save={()=>commit()} cancel={()=>close()}
       onKeyDown={e=>{
         e.stopPropagation();
-        if(e.nativeEvent.isComposing || saving)return;
-        if(e.key==='Escape'){e.preventDefault();close();}
+        if(e.nativeEvent.isComposing || e.keyCode===229 || saving)return;
         if(e.key==='Tab' || e.key==='Enter') {
           e.preventDefault();void commit(e.key==='Tab'?(e.shiftKey?-1:1):0);
         }

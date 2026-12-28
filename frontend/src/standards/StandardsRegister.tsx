@@ -105,8 +105,12 @@ function Registration({active, work, onNavigate}: Props) {
     return () => { live = false; };
   }, [active, work]);
   const rows = useMemo(() => view?.rows ?? [], [view]);
-  const scopedRows=agent.visible ? rows.filter(row=>agent.visible!.includes(row.line)) : rows;
-  const duplicateRows=scopedRows.filter(row=>dictionaryMatches(row).length);
+  const scopedRows=useMemo(()=>{
+    if (!agent.visible) return rows;
+    const visible=new Set(agent.visible);
+    return rows.filter(row=>visible.has(row.line));
+  },[rows,agent.visible]);
+  const duplicateRows=useMemo(()=>scopedRows.filter(row=>dictionaryMatches(row).length),[scopedRows]);
   const filtered=duplicatesOnly && duplicateRows.length>0;
   const shownRows=filtered?duplicateRows:scopedRows;
   useEffect(()=>{
@@ -275,7 +279,7 @@ function Registration({active, work, onNavigate}: Props) {
           onChange={e=>select(ready,e.target.checked?ready:[])}/>원천 컬럼</label></th>
           <th className="term-col is-standard">표준 용어 추천<small>기존 용어 사전에서 고름</small></th>
           <th className="term-col is-nonstandard">비표준 용어 추천<small><span className="term-word is-standard">표준 단어</span>와 <span className="term-word is-nonstandard">비표준 단어</span>를 조합</small></th>
-          <th className="term-col term-final">확정 용어<small>추천을 참고해 최종 작성</small></th><th>도메인</th><th>비교</th><th>상태</th></tr></thead>
+          <th className="term-col term-final">확정 용어<small>두 번 클릭 또는 F2로 편집 · Esc 취소</small></th><th>도메인</th><th>비교</th><th>상태</th></tr></thead>
         <tbody>{shownRows.map(row => {
           const run=runs.get(row.line);
           const processing=run?.state==='active', waiting=run?.state==='waiting';

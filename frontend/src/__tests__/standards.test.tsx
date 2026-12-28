@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import StandardsNaming from '../standards/StandardsNaming';
@@ -983,6 +983,41 @@ it('업무 영역이 다른 원본은 나란히 읽되 연결 저장을 제안�
   expect(screen.queryByRole('button',{name:'두 문서 연결'})).toBeNull();
 });
 
+it('사전 검색은 입력 즉시 요청하고 기존 표를 유지하면서 최신 응답만 표시한다',async()=>{
+  const terms={...words,kind:'terms' as const,issues:[],issue_counts:{}};
+  const page=(name:string)=>json({total:4300,matched:1,entries:[{line:2,name,abbr:'AB'}]});
+  let resolve!:(value:Response)=>void;
+  let signal:AbortSignal|undefined;
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.includes('/entries?')) {
+      const value=new URL(url,'http://localhost').searchParams.get('q');
+      if(value==='구') {
+        signal=init?.signal ?? undefined;
+        return new Promise<Response>(done=>{resolve=done;});
+      }
+      return page(value || '이전 결과');
+    }
+    if(url.endsWith('/batches')) return json([]);
+    return json(state({terms}));
+  }));
+  window.history.replaceState(null,'','/?view=dictionary');
+  render(<StandardsShell/>);
+  expect(await screen.findByText('이전 결과')).toBeTruthy();
+  expect(screen.getByRole('link',{name:'통합사전 Excel 내려받기'}).getAttribute('href')).toBe('/api/standards/dictionary/xlsx');
+  expect(screen.queryByText(new RegExp(terms.fingerprint))).toBeNull();
+  expect(screen.getByText(/합성 판 · 2026-12-14$/)).toBeTruthy();
+  const search=screen.getByLabelText('표준 용어 사전 검색');
+  fireEvent.change(search,{target:{value:'구'}});
+  expect(signal?.aborted).toBe(false);
+  expect(screen.getByText('이전 결과').closest('[inert]')).toBeTruthy();
+  fireEvent.change(search,{target:{value:'구매'}});
+  expect(signal?.aborted).toBe(true);
+  expect(await screen.findByText('구매')).toBeTruthy();
+  await act(async()=>resolve(page('늦은 결과')));
+  expect(screen.queryByText('늦은 결과')).toBeNull();
+  expect(screen.getByText('구매').closest('[inert]')).toBeNull();
+});
+
 it('사전에서 셀을 편집한 뒤 사전을 전환해도 수정분이 남고, 명시적으로 신청한 변경분만 보낸다',async()=>{
   const u=userEvent.setup();
   const terms={...words,kind:'terms' as const,count:2,issues:[],issue_counts:{}};
@@ -997,7 +1032,9 @@ it('사전에서 셀을 편집한 뒤 사전을 전환해도 수정분이 남고
   render(<><StandardsDictionary active onNavigate={vi.fn()}/><ToastLayer/></>);
   await u.dblClick(await screen.findByLabelText('2행 용어 설명'));
   expect(screen.queryByRole('dialog')).toBeNull();
-  await u.keyboard('입력 취소{Escape}');
+  await u.keyboard('입력 취소');
+  fireEvent.keyDown(screen.getByLabelText('2행 용어 설명 편집'),{key:'Escape',isComposing:true});
+  expect(document.activeElement).toBe(screen.getByLabelText('2행 용어 설명'));
   expect(screen.queryByText('수정 신청 올리기')).toBeNull();
   await u.dblClick(screen.getByLabelText('2행 용어 설명'));
   await u.keyboard('구매자 이름{Enter}');

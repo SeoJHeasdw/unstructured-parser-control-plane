@@ -74,7 +74,8 @@
 | `GET /api/standards/ai/status`, `POST /api/standards/ai/question`, `POST /api/standards/sources/{id}/analysis?offset=`, `POST /api/standards/sources/{id}/relations?offset=`, `POST /api/standards/ai/word`, `POST /api/standards/ai/review` (2026-12-15) | 모델 설정 여부, 업무 자료 질문, 문서 요약·사전 후보, 문서 연결 추천, 영문명·약어 후보, 변경 후보 검토(아래 'AI 보조') | `200` | `409` 모델 미연결·후보 묶음 불일치, `422` 인용 확인 실패·형식 오류, `502` 모델 호출 오류·추론만 하다 끊김 |
 | `POST /api/standards/abbreviate` (2026-12-14) | `{text, has_header?, columns?, max_length?(1~128, 기본 30), source?: paste\|terms}`. 한글명마다 단어 분해와 영문 약어. `terms`면 저장한 용어 사전 전체 | `200` `{headers, has_header, columns, fields, rows, counts, new_words, max_length, code_labels, needs_person, warnings, dictionary}` | `409` 단어 사전 없음(또는 `terms`인데 용어 사전 없음), `422` 표 오류 |
 | `POST /api/standards/xlsx` (2026-12-14) | `{filename?, sheets:[{name, headers, rows}]}`(시트 1~10개, 행 합계 20만까지). 화면이 만든 표를 xlsx로 돌려준다. 저장하지 않는다 | `200` xlsx(`Content-Disposition`의 `filename*`) | `422` 시트 없음·행 초과 |
-| `GET /api/standards/dictionary/{kind}/xlsx` (2026-12-14) | 저장한 사전 전체(줄·이름·약어 등)와 사전 자체 점검 시트 | `200` xlsx | `404` 모르는 사전·저장한 사전 없음 |
+| `GET /api/standards/dictionary/xlsx` | 한 읽기 트랜잭션에서 승인본 전체를 용어사전·단어사전·도메인사전 순으로 담는다. 삭제 행은 DEL_YN=Y로 포함한다. 빈 사전도 머리글을 넣는다. | `200` 통합사전(용어,단어,도메인)_YYYYMMDD.xlsx | 날짜는 호스트의 내려받은 날이다. |
+| `GET /api/standards/dictionary/{kind}/xlsx` | 통합 파일과 같은 사전별 본문에 용어 연결(단어)과 사전 자체 점검이 있으면 별도 시트를 더한다. | `200` xlsx. 파일명 끝은 호스트의 내려받은 날(YYYYMMDD) | `404` 모르는 사전·저장한 사전 없음 |
 | `POST /api/standards/file?filename=<파일 이름>` (2026-12-14) | 본문은 파일 바이트 그대로이고 `Content-Type: application/octet-stream`이다(xlsx·xlsm·csv·tsv·txt). multipart·JSON이 아니다. 시트마다 붙여넣기와 같은 글로 바꿔 돌려준다. 저장하지 않는다(§15 '올린 파일') | `200` `{filename, sheets:[{name, hidden, lines, text}], selected}` | `415` `application/octet-stream`이 아님(multipart·JSON), `422` `filename` 없음·읽을 수 없는 형식(xls·xlsb 등)·ZIP이 아닌 xlsx(암호·DRM 안내와 앞 8바이트)·손상·크기 초과·DTD가 든 XML |
 | `GET /api/standards/folder` (2026-12-14) | 가져올 폴더와 그 안의 표 파일 목록(§15 '가져올 폴더'). 기본 폴더(기준 폴더, `runtime/standards/inbox`)는 없으면 만든다 | `200` `{folders:[{index, path, exists}], files:[{folder, path, name, size, modified}], truncated}` | 없음 |
 | `POST /api/standards/folder/read` (2026-12-14) | `{folder, path}`(폴더 번호와 그 안의 상대 경로). 그 파일을 `file`과 같은 모양으로 읽는다. 저장하지 않는다 | `200` `file`과 같음 | `404` 폴더 밖·없는 파일·표 파일이 아님, `409` 다른 프로그램이 파일을 잡고 있음(Excel에서 열린 채), `422` 읽을 수 없는 형식·크기 초과 |
@@ -789,6 +790,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 ### 삭제와 복원 (DEL_YN, 2026-12-18)
 
+- 목록 검색은 사전 종류별로 승인본에 계산 열을 붙인 행·검색 문자열·원천 시스템 집계를 메모리에 한 벌씩 둔다. 승인본이 바뀌거나 단어 동기화 결과가 달라지면 다시 만든다. 검색어와 열 필터는 전체에 적용한 뒤 페이지를 나눈다. 승인 대기 중인 유의어와 현재 구성 단어·도메인 대조는 페이지를 내줄 때 읽는다.
 - 사전 항목의 삭제는 승인해도 줄을 지우지 않고 `deleted: "Y"`로 남긴다. 승인본(`published`)에는 삭제 항목도 들어 있고, `store.read(kind)`는 기본으로 삭제 항목을 뺀 목록을 준다(이름 변환·용어 점검·사전 추천·관계 탐색·AI 근거가 이것을 쓴다). 승인·복원·내려받기·`entries?deleted=`만 전체를 본다. `count`는 쓰는 항목 수, `deleted`는 삭제 항목 수다.
 - 삭제 항목은 셀 수정·행 수정·삭제를 받지 않는다(409). 같은 이름을 `add`로 다시 신청하면 그 삭제 항목을 되살리는 수정(`edit`)이 된다. 단어의 중복 검사(약어·영문명·동의어)는 삭제 항목을 빼고 한다.
 - `restore`는 관리자 키로 바로 되살린다(승인 대기 없음). 변경 이력에는 `action: restore`, `before.deleted: "Y"`, `after.deleted: ""`로 남는다.
@@ -1001,7 +1003,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 ### Excel 내려받기
 
-- 서버가 만드는 xlsx(`xlsx`, `terms/check/xlsx`, `dictionary/{kind}/xlsx`)는 브라우저로 돌려주면서 기준 폴더의 `결과/<파일 이름>`에도 쓴다. 같은 이름에 같은 내용이면 다시 쓰지 않고, 내용이 다르면 `이름 (2).xlsx`다. 저장한 상대 경로는 `X-Standards-Saved` 헤더(URL 인코딩)에 있다. 쓰지 못해도 내려받기는 된다.
+- 서버가 만드는 xlsx(`xlsx`, `terms/check/xlsx`, `dictionary/xlsx`, `dictionary/{kind}/xlsx`)는 브라우저로 돌려주면서 기준 폴더의 `결과/<파일 이름>`에도 쓴다. 같은 이름에 같은 내용이면 다시 쓰지 않고, 내용이 다르면 `이름 (2).xlsx`다. 저장한 상대 경로는 `X-Standards-Saved` 헤더(URL 인코딩)에 있다. 쓰지 못해도 내려받기는 된다.
 - `app/standards/xlsx.py`가 표준 라이브러리로 쓴다. 칸은 inline 글 또는 정수다(수식 없음). 첫 행은 굵은 머리글이고 틀 고정과 필터를 건다. 열 너비는 글자 폭(한글 2)으로 잡고 60에서 자른다. 한 칸은 32,767자까지, XML에 쓸 수 없는 제어 글자는 뺀다. 시트 이름은 금지 글자를 빼고 31자로 자르며 겹치면 ` (2)`를 붙인다.
 - 화면의 결과 시트는 빈 줄을 '빈 줄'로 남겨 붙여 넣은 줄과 1:1이다. 열: 약어 결과 `줄·한글명·표준 한글명·영문 약어·길이·기존 약어·기존 약어 출처·단어 분해·상태`, 신규 단어 후보 `사전에 없는 말·나온 줄 수·예시 한글명·나온 줄`, 한글 후보 `줄·컬럼명·한글 후보·표준 용어·용어 영문약어명·도메인·상태·근거`.
 

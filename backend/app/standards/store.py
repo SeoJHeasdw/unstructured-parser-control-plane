@@ -225,6 +225,7 @@ class StandardsStore:
         self._cache = {}
         self._lexicon = None
         self.catalog = None
+        self.entry_indexes = {}
         self._lock = threading.Lock()
         self._initialized = False
         self._listeners = set()

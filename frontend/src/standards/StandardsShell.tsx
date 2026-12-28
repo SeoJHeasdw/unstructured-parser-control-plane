@@ -6,6 +6,7 @@ import { destinations, useWorkspaceRoute, workspaceHref, sectionOf, standardGrou
 import type { WorkspaceRoute } from '../navigation';
 import { practice } from './api';
 import StandardsNaming from './StandardsNaming';
+import DictionaryDownload from './DictionaryDownload';
 import StandardsDictionary from './StandardsDictionary';
 import StandardsTerms from './StandardsTerms';
 import './standards.css';
@@ -66,6 +67,7 @@ export default function StandardsShell() {
       </div></header>
       <div id="workspace-content" className="shell-content" tabIndex={-1}>
         <PageHeader title={section ? standardTitle(view) : destinations[view].label} description={route.work || route.bulk ? undefined : destinations[view].description}
+          actions={view === 'dictionary' && <DictionaryDownload/>}
           navigation={section && <nav className="section-nav" aria-label="데이터 표준 화면">{VIEWS.filter(page => section.includes(page)).map(page =>
             <a key={page} href={workspaceHref({ page })} onClick={event => link(event, page)} aria-current={view === page ? 'page' : undefined}>
               {page === 'candidates' ? '승인 대기' : destinations[page].label}</a>)}</nav>} />

@@ -24,6 +24,13 @@ function Field({row, field, domains = [], busy, save}: {
   const [text, setText] = useState(saved);
   useEffect(() => { setText(saved); }, [saved]);
   const props = {'aria-label': row.line + '행 ' + labels[field], disabled: busy, value: text, maxLength: limits[field],
+    onKeyDown: (event: React.KeyboardEvent) => {
+      if ((event.key === 'Escape' || event.code === 'Escape') && text !== saved) {
+        event.preventDefault();
+        event.stopPropagation();
+        setText(saved);
+      }
+    },
     onBlur: () => save(text.trim())};
   if (field === 'definition') return <textarea {...props} rows={3} onChange={e => setText(e.target.value)}/>;
   if (field === 'domain' && domains.length > 1) return <select className="ui-select" aria-label={props['aria-label']} disabled={busy} value={saved}

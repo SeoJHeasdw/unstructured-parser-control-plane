@@ -1,27 +1,46 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ClipboardEvent, ReactNode } from 'react';
 import { Sparkles } from 'lucide-react';
 import { useConfirm } from '../ui';
 import { send } from './api';
 import CellEditor, { measure } from './CellEditor';
 import type { CellBox } from './CellEditor';
-import { previewRows } from './shared';
+import { previewRows, useSearchRows } from './shared';
 import { fields as every, mappingLabels, MappingHeaders, MappingOrigin } from './TermColumns';
 import type { MappingColumn } from './TermColumns';
 import type { FilterSource } from './columnFilters';
 import { originLabels, locked, stateHelp, states } from './designs';
 import type { Row, Edit } from './designs';
 
-type Cell = {line:number; version:number; col:number; original:string; value:string; box?:CellBox};
+type Cell = {line:number; version:number; col:number; original:string; box?:CellBox};
 type Props = {
-  rows:Row[]; selected:number[]; selecting?:boolean; disabled:boolean;
+  rows:Row[]; query?:string; selected:number[]; selecting?:boolean; disabled:boolean;
   select:(ids:number[])=>void; detail:(row:Row)=>void; editing:(active:boolean)=>void;
   save:(items:Edit[])=>Promise<boolean>; error:(text:string)=>void; filters?:FilterSource; hide?:MappingColumn[];
 };
-export default function DesignGrid({rows,selected,selecting,disabled,select,detail,editing,save,error,filters,hide=[]}:Props) {
+function MappingEditor({initial,label,busy,multiline,choices,commit,cancel}:{
+  initial:string; label:string; busy:boolean; multiline:boolean; choices?:string[];
+  commit:(value:string,dir?:string,shift?:boolean)=>void; cancel:()=>void;
+}) {
+  const [value,setValue]=useState(initial);
+  return <CellEditor label={label} value={value} busy={busy} multiline={multiline} choices={choices} change={setValue}
+    save={()=>commit(value)} cancel={cancel} onKeyDown={e=>{
+      e.stopPropagation();
+      if (e.nativeEvent.isComposing || e.keyCode===229) return;
+      if (e.key==='Tab' || (e.key==='Enter' && !(multiline && e.shiftKey))) {
+        e.preventDefault();commit(value,e.key,e.shiftKey);
+      }
+    }}/>;
+}
+
+export default function DesignGrid({rows,query='',selected,selecting,disabled,select,detail,editing,save,error,filters,hide=[]}:Props) {
+  const visible = useSearchRows(rows,query);
   const fields = every.filter(key=>!hide.includes(key));
   const labels = fields.map(key=>mappingLabels[key]);
   const grid = useRef<HTMLTableElement>(null);
+  useLayoutEffect(()=>{
+    if (grid.current?.parentElement) grid.current.parentElement.scrollTop=0;
+  },[query]);
   const [cell,setCell] = useState<Cell>();
   const [confirmDialog,ask] = useConfirm();
   const [focus,setFocus] = useState([0,0]);
@@ -41,13 +60,13 @@ export default function DesignGrid({rows,selected,selecting,disabled,select,deta
         .then(result=>setDomains(result.domains ?? []),()=>setDomains([]));
     }
     const value=r[fields[j]] ?? '';
-    setCell({line:r.line,version:r.version,col:j,original:value,value,box:measure(grid.current?.querySelector<HTMLElement>('[data-cell="'+i+'-'+j+'"]'))});
+    setCell({line:r.line,version:r.version,col:j,original:value,box:measure(grid.current?.querySelector<HTMLElement>('[data-cell="'+i+'-'+j+'"]'))});
     editing(true);
   }
   function close() { setCell(undefined); editing(false); }
-  async function commit(i:number,j:number,dir?:string,shift=false) {
+  async function commit(i:number,j:number,value:string,dir?:string,shift=false) {
     if (!cell || disabled) return;
-    if (cell.value !== cell.original && !await save([{line:cell.line,version:cell.version,values:{[fields[j]]:cell.value}}])) return;
+    if (value !== cell.original && !await save([{line:cell.line,version:cell.version,values:{[fields[j]]:value}}])) return;
     close();
     if (dir) {
       const step = shift ? -1 : 1;
@@ -84,7 +103,7 @@ export default function DesignGrid({rows,selected,selecting,disabled,select,deta
     <table className="design-grid mapping-grid" ref={grid}>
       <thead><tr><th><input type="checkbox" aria-label="현재 페이지 선택" checked={all} disabled={disabled || !onPage.length || !!cell}
         onChange={()=>select(all ? [] : onPage)}/></th><MappingHeaders filters={filters} hide={hide}/></tr></thead>
-      <tbody>{rows.map((row,i)=>{
+      <tbody>{visible.map((row,i)=>{
         const chosen=selected.includes(row.line), draft=row.draft;
         function display(key:string, value?:string) {
           const source = draft && !['system','table'].includes(key) ? 'ai' : row.origins?.[key];
@@ -104,21 +123,15 @@ export default function DesignGrid({rows,selected,selecting,disabled,select,deta
           {fields.map((key,j)=>{
             const active = cell?.line===row.line && cell.col===j;
             const value = draft && key!=='table' && key!=='system' ? draft[key] : row[key];
-            return <td key={key} data-col={key} data-cell={i+'-'+j} data-code={key==='abbr' || undefined} style={active?cell?.box:undefined} tabIndex={i===Math.min(focus[0],rows.length-1) && j===Math.min(focus[1],fields.length-1)?0:-1}
+            return <td key={key} data-col={key} data-cell={i+'-'+j} data-code={key==='abbr' || undefined} style={active?cell?.box:undefined} tabIndex={i===Math.min(focus[0],visible.length-1) && j===Math.min(focus[1],fields.length-1)?0:-1}
               aria-label={row.line+'행 '+labels[j]} title={value || labels[j]}
               className={(selecting || locked(row) ? 'fixed' : 'writable')+(draft && key!=='system' && key!=='table'?' suggested':'')+(active?' editing':'')}
-              onFocus={()=>setFocus([i,j])} onDoubleClick={()=>draft && !selecting ? detail(row) : begin(i,j)}
+              onFocus={()=>{if (focus[0]!==i || focus[1]!==j) setFocus([i,j]);}} onDoubleClick={()=>draft && !selecting ? detail(row) : begin(i,j)}
               onKeyDown={e=>{if (draft && !selecting && ['Enter','F2'].includes(e.key)) detail(row); else keyboard(e,i,j);}}
               onPaste={e=>paste(e,i,j)}>
-              {active && cell ? <CellEditor label={labels[j]+' 편집'} value={cell.value} busy={disabled} multiline={key==='definition'}
-                choices={key==='domain'?domains:undefined} change={value=>setCell({...cell,value})}
-                save={()=>commit(i,j)} cancel={()=>{close();move(i,j);}}
-                onKeyDown={e=>{
-                  e.stopPropagation();
-                  if (e.nativeEvent.isComposing) return;
-                  if (e.key==='Tab' || (e.key==='Enter' && !(key==='definition' && e.shiftKey))) {e.preventDefault();commit(i,j,e.key,e.shiftKey);}
-                  if (e.key==='Escape') {e.preventDefault();close();move(i,j);}
-                }}/> :
+              {active && cell ? <MappingEditor label={labels[j]+' 편집'} initial={cell.original} busy={disabled} multiline={key==='definition'}
+                choices={key==='domain'?domains:undefined} commit={(value,dir,shift)=>commit(i,j,value,dir,shift)}
+                cancel={()=>{close();move(i,j);}}/> :
                 display(key,value) || <span className={'design-blank'+(!locked(row) && !value && ['name','abbr','table'].includes(key) ? ' is-required' : '')}>—</span>}
             </td>;
           })}

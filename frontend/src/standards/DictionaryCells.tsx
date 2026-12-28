@@ -91,11 +91,11 @@ export function DictionaryCell({entry,column,children,edits}:{entry:Entry; colum
       hint={current===undefined ? undefined : '승인본 · '+(cell(entry,key)||'빈칸')} change={value=>setInput({...input,value})}
       blur={()=>finish()} save={()=>{finish();ref.current?.focus();}} cancel={()=>{finish(true);ref.current?.focus();}} onKeyDown={event=>{
         event.stopPropagation();
-        if (event.nativeEvent.isComposing) return;
+        if (event.nativeEvent.isComposing || event.keyCode===229) return;
         const tab=event.key==='Tab';
-        if (!tab && event.key!=='Escape' && !(event.key==='Enter'&&!event.shiftKey)) return;
+        if (!tab && !(event.key==='Enter'&&!event.shiftKey)) return;
         event.preventDefault();
-        finish(event.key==='Escape');
+        finish();
         const td=ref.current;
         if (tab && td) {
           const cells=Array.from(td.closest('table')?.querySelectorAll<HTMLElement>('.dict-writable') ?? []);

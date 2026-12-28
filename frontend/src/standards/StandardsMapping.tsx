@@ -37,7 +37,7 @@ const VERBS: Record<Ask['kind'], string> = {request:'신청하기', delete:'삭�
 export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const catalog = useSources(active);
   const [id,setId] = useState<number>();
-  const [data,setData] = useState<Page>();
+  const [data,setData] = useState<Page & {query:string}>();
   const [samples,setSamples] = useState<Record<number,string>>({});
   const [adding,setAdding] = useState<'add'|'remove'>();
   const [filter,setFilter] = useState<Filter>(api.emptyFilter);
@@ -102,30 +102,26 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     document.addEventListener('visibilitychange',poll);
     return ()=>{live=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',poll);};
   },[active,id]);
-  const previousQuery = useRef('');
-  const serial = useRef(0);
   useEffect(()=>{
     if (!id || !active) return;
-    const mine=++serial.current;
-    const typing = previousQuery.current !== filter.q;
-    previousQuery.current = filter.q;
+    const request=new AbortController();
     setLoading(true);
-    const timer=window.setTimeout(()=>{
-      api.load(id,filter,page).then(result=>{
-        if (mine!==serial.current) return;
-        if (page && !result.rows.length) {setPage(0);return;}
-        if(current.current.bulk && current.current.bulk.revision!==result.design.revision) {
-          setBulk(undefined); toast('목록 판이 바뀌어 대량 선택을 해제했습니다. 최신 목록에서 다시 선택하세요.',{tone:'warn'});
-        }
-        setData(result);setStale(false);setLoadFailed(false);setError('');setSelection([]);
-      },e=>{if(mine===serial.current){setError(e.message);setLoadFailed(true);}}).finally(()=>{if(mine===serial.current)setLoading(false);});
-    },typing ? 180 : 0);
-    return ()=>{serial.current++;window.clearTimeout(timer);};
+    api.load(id,filter,page,false,request.signal).then(result=>{
+      if (request.signal.aborted) return;
+      if (page && !result.rows.length) {setPage(0);return;}
+      if(current.current.bulk && current.current.bulk.revision!==result.design.revision) {
+        setBulk(undefined); toast('목록 판이 바뀌어 대량 선택을 해제했습니다. 최신 목록에서 다시 선택하세요.',{tone:'warn'});
+      }
+      setData({...result,query:filter.q});setStale(false);setLoadFailed(false);setError('');setSelection([]);
+    },e=>{
+      if (!request.signal.aborted) {setError(e.message);setLoadFailed(true);}
+    }).finally(()=>{if(!request.signal.aborted)setLoading(false);});
+    return ()=>request.abort();
   },[active,id,filter,page,refresh]);
   function clear() { setError(''); }
   function linkTo(route: WorkspaceRoute, label: string) { return {label, href:workspaceHref(route), run:() => onNavigate(route)}; }
   function reload() {setRefresh(n=>n+1);}
-  function change(patch:Partial<Filter>) {setPage(0);setSelection([]);setFilter({...filter,...patch});}
+  function change(patch:Partial<Filter>) {setLoading(true);setPage(0);setSelection([]);setFilter({...filter,...patch});}
   useEffect(()=>{
     setBulk(current=>current?.all ? {...current,all:false,ids:[]} : current);
   },[filter]);
@@ -317,14 +313,14 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
         '페이지와 필터를 바꿔도 선택을 유지합니다. 필터 전체 선택은 누적 선택을 대체합니다.'}</div>}
       <FilterSummary rules={rules} labels={mappingLabels} show={(column,value)=>column==='state'?api.states[value as Row['state']] ?? value:value}
         change={next=>filters?.change(next)}/>
-      <DesignGrid key={sheet.id} hide={mappingViews[view].hide} filters={filters} rows={data.rows} selected={checked} selecting={!!bulk}
+      <DesignGrid key={sheet.id} query={data.query} hide={mappingViews[view].hide} filters={filters} rows={data.rows} selected={checked} selecting={!!bulk}
         select={selectPage} disabled={loading || busy || loadFailed} editing={setCell} save={save} error={setError} detail={row=>{clear();setDetail(row);}}/>
       {!data.rows.length &&
         <p className="std-none">조건에 맞는 컬럼이 없습니다. <button className="text-button" onClick={()=>change(api.emptyFilter)}>필터 지우기</button></p>}
       <div className="design-footer">
         <span className="mapping-legend" role="group" aria-label="값의 출처">{(['term','words','domain','manual','ai'] as const).map(key=>
           <span className="mapping-value" key={key} data-origin={key}>{api.originLabels[key]}</span>)}</span>
-        <HelpTip icon={<Keyboard size={15} aria-hidden="true"/>} text="셀 위에 마우스를 올리면 값의 출처가 보입니다. 두 번 클릭하거나 F2로 편집하고, Excel에서 여러 칸을 복사해 붙여 넣을 수 있습니다.">셀 편집</HelpTip>
+        <HelpTip icon={<Keyboard size={15} aria-hidden="true"/>} text="셀 위에 마우스를 올리면 값의 출처가 보입니다. 두 번 클릭하거나 F2로 편집하고 Esc로 취소합니다. Excel에서 여러 칸을 복사해 붙여 넣을 수 있습니다.">셀 편집</HelpTip>
         <WorkspaceLink className="text-button" to={{page:'rules',rule:'state-missing'}} onNavigate={onNavigate}>상태 뜻</WorkspaceLink>
         <span className="std-spacer"/>
         <span>페이지당 {api.pageSize}행</span>

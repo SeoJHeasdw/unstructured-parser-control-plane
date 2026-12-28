@@ -1,5 +1,6 @@
 """데이터 표준: 표준 사전 넣기·조회, 용어 사전 점검, 한글명 → 영문 약어, 컬럼명 → 한글 후보. 업무 근거 검색과 컬럼 제안."""
 from collections import Counter
+from datetime import date
 import re
 import secrets
 from typing import Annotated, Literal
@@ -221,9 +222,8 @@ def _entry_value(field, entry):
     return ", ".join(values) if isinstance(values, list) else "" if values is None else str(values)
 
 
-def _with_values(kind, entries, db):
+def _with_values(kind, entries, words):
     """화면·내려받기에 보일 줄: 도메인은 빈 형식을 채우고, 계산 열(관련 시스템·용어 연결 현황)을 붙인다."""
-    words = usage.word_values(db) if kind == "words" else None
     rows = []
     for entry in entries:
         row = dict(entry)
@@ -236,6 +236,33 @@ def _with_values(kind, entries, db):
             row["systems"], row["usage"] = words.get(name_key(entry["name"]), ("", 0))
         rows.append(row)
     return rows
+
+
+def _entry_index(store, db, kind, data):
+    words = usage.word_values(db) if kind == "words" else None
+    cached = store.entry_indexes.get(kind)
+    if cached and cached[0] is data and cached[1] == words:
+        return cached[2]
+    rows = []
+    systems = {False: Counter(), True: Counter()}
+    missing = Counter()
+    removed = 0
+    for entry in _with_values(kind, data["entries"], words):
+        gone = is_deleted(entry)
+        removed += gone
+        names = None
+        pending = False
+        if kind == "terms":
+            names = {name_key(row["system"]) for row in entry.get("sources", [])}
+            pending = not names or "" in names
+            systems[gone].update(names - {""})
+            missing[gone] += pending
+        text = " ".join(" ".join(map(source_path, v)) if k == "sources" else str(v)
+                        for k, v in entry.items() if k != "line").lower()
+        rows.append((entry, gone, names, pending, text))
+    result = rows, removed, systems, missing
+    store.entry_indexes[kind] = (data, words, result)
+    return result
 
 
 @router.get("/dictionary/{kind}/entries")
@@ -252,27 +279,19 @@ def entries(request: Request, kind: str, q: str = Query("", max_length=200), off
         data = store.read(kind, db, deleted=True)
         if not data:
             return {"values": [], "partial": False} if facet else {"total": 0, "matched": 0, "entries": [], "deleted": 0}
-        removed = sum(map(is_deleted, data["entries"]))
-        pool = [e for e in data["entries"] if (is_deleted(e) == (deleted == "only")) or deleted == "include"]
+        rows, removed, counts, missing = _entry_index(store, db, kind, data)
         terms = q.lower().split()
         wanted = name_key(system)
-        systems = Counter()
-        missing = 0
+        only = deleted == "only"
         matched = []
-        for entry in _with_values(kind, pool, db):
-            if kind == "terms":
-                names = {name_key(row["system"]) for row in entry.get("sources", [])}
-                pending = not names or "" in names
-                systems.update(names - {""})
-                missing += int(pending)
-                if (wanted and wanted not in names) or (incomplete and not pending):
-                    continue
-            if terms:
-                text = " ".join(" ".join(map(source_path, v)) if k == "sources" else str(v)
-                                for k, v in entry.items() if k != "line").lower()
-                if not all(term in text for term in terms):
-                    continue
-            if column_filters.matches(entry, fields, criteria):
+        for entry, gone, names, pending, text in rows:
+            if deleted != "include" and gone != only:
+                continue
+            if names is not None and ((wanted and wanted not in names) or (incomplete and not pending)):
+                continue
+            if terms and not all(term in text for term in terms):
+                continue
+            if not criteria or column_filters.matches(entry, fields, criteria):
                 matched.append(entry)
         if facet:
             return column_filters.options((fields[facet](row) for row in matched), value_q)
@@ -286,7 +305,8 @@ def entries(request: Request, kind: str, q: str = Query("", max_length=200), off
                      "similar_pending": waiting.get(name_key(entry["name"]), [])} for entry in page]
         result = {"total": len(data["entries"]) - removed, "matched": len(matched), "entries": page, "deleted": removed}
         if kind == "terms":
-            result.update(systems=systems, incomplete=missing)
+            result.update(systems=counts[False] + counts[True] if deleted == "include" else counts[only],
+                          incomplete=sum(missing.values()) if deleted == "include" else missing[only])
         if kind == "words":
             result["sync"] = usage.state(store, db)
         return result
@@ -535,6 +555,28 @@ def to_xlsx(request: Request, body: Workbook):
     return _download(request, workbook([(sheet.name, sheet.headers, sheet.rows) for sheet in body.sheets]), body.filename)
 
 
+def _dictionary_sheet(store, db, kind, data, title):
+    words = usage.word_values(db) if kind == "words" else None
+    rows = _with_values(kind, data["entries"] if data else [], words)
+    columns = [(key, label) for key, label in ENTRY_COLUMNS[kind] if key != "line"]
+    if kind == "terms":
+        book = links.catalog(store, db)
+        columns.insert(-2, ("word_ids", "구성 단어 ID"))
+        for row in rows:
+            row["word_ids"] = usage.word_ids(book, row)
+    return (title, [label for _, label in columns],
+            [[_entry_value(key, row) or ("N" if key == "deleted" else "") for key, _ in columns] for row in rows])
+
+
+@router.get("/dictionary/xlsx")
+def combined_dictionary_xlsx(request: Request):
+    store = _store(request)
+    with store.session() as db:
+        sheets = [_dictionary_sheet(store, db, kind, store.read(kind, db, deleted=True), title)
+                  for kind, title in (("terms", "용어사전"), ("words", "단어사전"), ("domains", "도메인사전"))]
+    return _download(request, workbook(sheets), f"통합사전(용어,단어,도메인)_{date.today():%Y%m%d}.xlsx")
+
+
 @router.get("/dictionary/{kind}/xlsx")
 def dictionary_xlsx(request: Request, kind: str):
     """저장한 사전 전체(삭제한 항목은 DEL_YN=Y)와 사전 자체 점검을 Excel로. 계산 열은 마지막 동기화 값이다."""
@@ -543,25 +585,17 @@ def dictionary_xlsx(request: Request, kind: str):
         data = store.read(_kind(kind), db, deleted=True)
         if not data:
             raise HTTPException(404, "저장한 사전이 없습니다.")
-        rows = _with_values(kind, data["entries"], db)
-        book = links.catalog(store, db) if kind == "terms" else None
+        sheets = [_dictionary_sheet(store, db, kind, data, KIND_LABELS[kind])]
         connected = db.execute("SELECT word,name FROM word_terms ORDER BY word,term").fetchall() if kind == "words" else []
-    columns = [(key, label) for key, label in ENTRY_COLUMNS[kind] if key != "line"]
-    if book:
-        columns.insert(-2, ("word_ids", "구성 단어 ID"))
-        for row in rows:
-            row["word_ids"] = usage.word_ids(book, row)
-    sheets = [(KIND_LABELS[kind], [label for _, label in columns],
-               [[_entry_value(key, row) or ("N" if key == "deleted" else "") for key, _ in columns] for row in rows])]
     if connected:
-        words = {name_key(row["name"]): row for row in rows if not is_deleted(row)}
+        words = {name_key(row["name"]): row for row in data["entries"] if not is_deleted(row)}
         sheets.append(("용어 연결", ["단어 ID", "단어명", "용어"],
                        [[words[row["word"]].get("id", ""), words[row["word"]]["name"], row["name"]] for row in connected if row["word"] in words]))
     if data["issues"]:
         sheets.append(("사전 자체 점검", ["줄", "이름", "문제", "내용"],
                        [[issue["line"], issue["name"], ISSUES.get(issue["code"], issue["code"]), issue["detail"]] for issue in data["issues"]]))
     suffix = f"_{data['label']}" if data.get("label") else ""
-    return _download(request, workbook(sheets), f"{KIND_LABELS[kind].replace(' ', '')}{suffix}_{data['fingerprint']}.xlsx")
+    return _download(request, workbook(sheets), f"{KIND_LABELS[kind].replace(' ', '')}{suffix}_{date.today():%Y%m%d}.xlsx")
 
 
 class Note(BaseModel):

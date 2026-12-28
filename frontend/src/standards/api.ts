@@ -92,8 +92,8 @@ const entryParams = (q: string, system: string, columnFilter: string, deleted: R
   new URLSearchParams({ q, ...(system === '?' ? {incomplete:'true'} : system ? {system} : {}), ...(columnFilter ? {column_filter:columnFilter} : {}),
     ...(deleted ? {deleted} : {}) });
 export type EntryPage = { total: number; matched: number; deleted?: number; entries: Entry[]; systems?: Record<string,number>; incomplete?: number; sync?: SyncState };
-export const getEntries = (kind: Kind, q: string, offset = 0, limit = 200, system = '', columnFilter = '', deleted: Removed = '') =>
-  send<EntryPage>(`/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ ...Object.fromEntries(entryParams(q, system, columnFilter, deleted)), offset: String(offset), limit: String(limit) })}`);
+export const getEntries = (kind: Kind, q: string, offset = 0, limit = 200, system = '', columnFilter = '', deleted: Removed = '', signal?: AbortSignal) =>
+  send<EntryPage>(`/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ ...Object.fromEntries(entryParams(q, system, columnFilter, deleted)), offset: String(offset), limit: String(limit) })}`, {signal});
 export const getEntryChoices = (kind: Kind, q: string, system: string, columnFilter: string, facet: string, valueQuery: string, deleted: Removed = '') =>
   send<Choices>(`/api/standards/dictionary/${kind}/entries?${new URLSearchParams({ ...Object.fromEntries(entryParams(q, system, columnFilter, deleted)), facet, value_q: valueQuery })}`);
 export const getSync = () => send<SyncState>('/api/standards/dictionary/sync');

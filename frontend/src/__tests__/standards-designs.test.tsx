@@ -14,6 +14,41 @@ const rows:Row[] = [2,3].map(line=>({
 const json = (value:unknown)=>new Response(JSON.stringify(value));
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();});
 
+it('원천 마스터 검색은 대기 없이 시작하고 이전 조회를 취소한다',async()=>{
+  const pending:AbortSignal[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/designs/master')) return json({design:1});
+    if(!url.includes('/designs/1?')) return json({});
+    const q=new URL(url,'http://localhost').searchParams.get('q');
+    if(q==='T') {
+      pending.push(init!.signal!);
+      return new Promise<Response>(()=>{});
+    }
+    return json({design:{id:1,total:4300,revision:1},matched:1,ready:1,systems:{},counts:{},rows:[q ? rows[1] : rows[0]]});
+  }));
+  render(<StandardsMapping active onNavigate={vi.fn()}/>);
+  const search=await screen.findByLabelText('컬럼 검색');
+  fireEvent.change(search,{target:{value:'T'}});
+  expect(pending[0]?.aborted).toBe(false);
+  expect(screen.getByLabelText('2행 선택')).toHaveProperty('disabled',true);
+  fireEvent.change(search,{target:{value:'TEST_3'}});
+  expect(pending[0].aborted).toBe(true);
+  expect(await screen.findByLabelText('3행 선택')).toHaveProperty('disabled',false);
+});
+
+it('검색 결과를 나누어 그릴 때도 현재 페이지 전체를 선택하고 뒤쪽 행까지 보여 준다',async()=>{
+  const select=vi.fn();
+  const page=Array.from({length:100},(_,i)=>({...rows[0],line:i+1}));
+  const props={selected:[],disabled:false,save:vi.fn(),select,detail:vi.fn(),editing:vi.fn(),error:vi.fn()};
+  const view=render(<DesignGrid rows={rows} {...props}/>);
+  view.rerender(<DesignGrid rows={page} query="test" {...props}/>);
+  expect(screen.getByLabelText('1행 선택')).toBeTruthy();
+  expect(screen.queryByLabelText('100행 선택')).toBeNull();
+  fireEvent.click(screen.getByLabelText('현재 페이지 선택'));
+  expect(select).toHaveBeenCalledWith(page.map(row=>row.line));
+  expect(await screen.findByLabelText('100행 선택')).toBeTruthy();
+});
+
 it('셀을 두 번 눌러 편집하고 Esc로 취소하거나 Enter로 행 버전과 함께 저장한다',async()=>{
   const user=userEvent.setup(), save=vi.fn(async()=>true);
   render(<DesignGrid rows={rows} selected={[]} disabled={false} save={save} select={vi.fn()} detail={vi.fn()} editing={vi.fn()} error={vi.fn()}/>);
@@ -25,6 +60,26 @@ it('셀을 두 번 눌러 편집하고 Esc로 취소하거나 Enter로 행 버�
   await user.keyboard('{F2}');
   await user.type(screen.getByLabelText('용어 설명 편집'),'구매자 식별 번호{Enter}');
   expect(save).toHaveBeenCalledWith([{line:2,version:1,values:{definition:'구매자 식별 번호'}}]);
+});
+
+it('한글 조합 중 Esc, 키를 뗄 때만 온 Esc, 표로 초점을 옮긴 뒤 Esc 모두 원래 셀로 돌아간다',async()=>{
+  const user=userEvent.setup(),save=vi.fn(async()=>true);
+  render(<DesignGrid rows={rows} selected={[]} disabled={false} save={save} select={vi.fn()} detail={vi.fn()} editing={vi.fn()} error={vi.fn()}/>);
+  const cell=screen.getByLabelText('2행 용어 설명');
+  for(const mode of ['composition','keyup','away']) {
+    await user.dblClick(cell);
+    const editor=screen.getByLabelText('용어 설명 편집');
+    fireEvent.change(editor,{target:{value:'변경'}});
+    if(mode==='composition') fireEvent.keyDown(editor,{key:'Process',code:'Escape',isComposing:true,keyCode:229});
+    if(mode==='keyup') fireEvent.keyUp(editor,{key:'Escape'});
+    if(mode==='away') {
+      await user.click(screen.getByLabelText('3행 용어 설명'));
+      await user.keyboard('{Escape}');
+    }
+    expect(screen.queryByLabelText('용어 설명 편집')).toBeNull();
+    expect(document.activeElement).toBe(cell);
+    expect(save).not.toHaveBeenCalled();
+  }
 });
 
 it('편집 중 다른 사람이 같은 행을 저장해도 편집을 시작할 때의 버전으로 충돌을 검사한다',async()=>{

@@ -35,8 +35,8 @@ const root = '/api/standards/designs';
 const path = (id:number) => root+'/'+id;
 export const list = () => send<Design[]>(root);
 export const shape = (request:PasteRequest) => send<Shape>('/api/standards/columns/shape',json('POST',request));
-export const load = (id:number,filter:Filter,page:number,readyOnly=false) =>
-  send<Page>(path(id)+'?'+new URLSearchParams([...query(filter),['offset',String(page*pageSize)]]) + (readyOnly ? '&ready_only=true' : ''));
+export const load = (id:number,filter:Filter,page:number,readyOnly=false,signal?:AbortSignal) =>
+  send<Page>(path(id)+'?'+new URLSearchParams([...query(filter),['offset',String(page*pageSize)]]) + (readyOnly ? '&ready_only=true' : ''), {signal});
 export const choices = (id:number,filter:Filter,facet:string,valueQuery:string) =>
   send<Choices>(path(id)+'?'+new URLSearchParams([...query(filter),['facet',facet],['value_q',valueQuery]]));
 export const save = (id:number,edits:Edit[]) => send<Design>(path(id),json('PATCH',{edits}));

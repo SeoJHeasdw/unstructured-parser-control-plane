@@ -48,6 +48,10 @@ it('a name shared across different domains preserves unchecked rows on blur', as
   }
   render(<Editor/>);
   const field=await screen.findByLabelText('1행 용어 설명');
+  fireEvent.change(field,{target:{value:'취소할 설명'}});
+  fireEvent.keyDown(field,{key:'Escape',isComposing:true});
+  expect(field).toHaveProperty('value','기준 설명');
+  expect(sent).toEqual([]);
   await user.click(screen.getByLabelText('2행 신청 포함'));
   await user.clear(field); await user.type(field,'다른 설명');await user.tab();
   await waitFor(()=>expect(sent).toEqual([[1,'definition','다른 설명']]));

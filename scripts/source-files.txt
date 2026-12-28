@@ -548,6 +548,7 @@ frontend/src/standards/DefinitionCleanup.tsx
 frontend/src/standards/DesignGrid.tsx
 frontend/src/standards/DesignImport.tsx
 frontend/src/standards/DictionaryCells.tsx
+frontend/src/standards/DictionaryDownload.tsx
 frontend/src/standards/DocumentReader.tsx
 frontend/src/standards/EntryEditor.tsx
 frontend/src/standards/FileActions.tsx

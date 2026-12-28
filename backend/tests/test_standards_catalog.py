@@ -1,4 +1,6 @@
 import json
+from datetime import date
+from urllib.parse import unquote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -42,6 +44,31 @@ def approve(c, request, **extra):
 def load(c, publish):
     for kind, text in (("words", WORDS), ("domains", DOMAINS), ("terms", TERMS)):
         publish(c, kind, text)
+
+
+def test_combined_dictionary_download(client, publish_standard):
+    today = date.today().strftime("%Y%m%d")
+    load(client, publish_standard)
+    assert client.post(ROOT + "/dictionary/sync").is_success
+    result = client.get(ROOT + "/dictionary/xlsx")
+    assert result.is_success
+    assert unquote(result.headers["content-disposition"]).endswith(f"통합사전(용어,단어,도메인)_{today}.xlsx")
+    sheets = read_file("all.xlsx", result.content)
+    assert [s[0] for s in sheets] == ["용어사전", "단어사전", "도메인사전"]
+    for kind, (_, _, text) in zip(("terms", "words", "domains"), sheets):
+        single = client.get(f"{ROOT}/dictionary/{kind}/xlsx")
+        assert unquote(single.headers["content-disposition"]).endswith(f"_{today}.xlsx")
+        assert text == read_file("single.xlsx", single.content)[0][2]
+        assert len(text.strip().splitlines()) == 3
+    assert "구성 단어 ID" in sheets[0][2] and "SHOP.ORD.BUYER" in sheets[0][2]
+
+
+def test_combined_dictionary_missing_sheets_keep_headers(client, publish_standard):
+    publish_standard(client, "words", WORDS)
+    result = client.get(ROOT + "/dictionary/xlsx")
+    assert result.is_success
+    sheets = read_file("all.xlsx", result.content)
+    assert [len(text.strip().splitlines()) for _, _, text in sheets] == [1, 3, 1]
 
 
 def test_excel_deleted_rows_are_kept_as_deleted_and_memos_cleaned(client, publish_standard):

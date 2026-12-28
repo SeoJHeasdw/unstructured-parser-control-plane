@@ -31,11 +31,11 @@ export function QuickName({forward, ready, bulk, base}: Props) {
   const codes = name?.codes ?? column?.codes ?? [];
   useEffect(() => {
     if (!ready) return;
-    let live = true;
-    const timer = window.setTimeout(() => getEntries('words',query,0,12).then(
-      data => {if (live) setWords(data.entries?.filter(w => w.abbr) ?? []);},
-      e => {if (live) setError(e.message);}),query ? 180 : 0);
-    return () => {live=false;window.clearTimeout(timer);};
+    const request = new AbortController();
+    getEntries('words',query,0,12,'','','',request.signal).then(
+      data => {if (!request.signal.aborted) setWords(data.entries?.filter(w => w.abbr) ?? []);},
+      e => {if (!request.signal.aborted) setError(e.message);});
+    return () => request.abort();
   },[ready, query]);
   function change(text: string) {
     ++ticket.current;

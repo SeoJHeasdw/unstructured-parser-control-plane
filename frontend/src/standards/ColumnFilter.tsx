@@ -48,10 +48,8 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
   useEffect(() => {
     if (!choices) return;
     let live = true;
-    const timer = window.setTimeout(() => {
-      source.choices(column, query).then(result => {if (live) {setFound(result); setError('');}}, e => {if (live) setError((e as Error).message);});
-    }, query ? 150 : 0);
-    return () => {live = false; window.clearTimeout(timer);};
+    source.choices(column, query).then(result => {if (live) {setFound(result); setError('');}}, e => {if (live) setError((e as Error).message);});
+    return () => {live = false;};
     // 선택지는 열고 검색어를 바꿀 때만 읽는다.
   }, [column, query]);
   useEffect(() => {
@@ -90,7 +88,7 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
   }
   function key(event:KeyboardEvent) {
     event.stopPropagation();
-    if (event.key === 'Escape') {event.preventDefault(); close();}
+    if (event.key === 'Escape' || event.code === 'Escape') {event.preventDefault(); close();}
     if (event.key === 'Enter' && !event.nativeEvent.isComposing && (event.target as HTMLElement).tagName === 'INPUT'
       && (event.target as HTMLInputElement).type !== 'checkbox') {event.preventDefault(); apply();}
   }

@@ -752,7 +752,7 @@ it('확정 용어를 칸에서 바로 적는다. 한글 조합·취소·잠긴 �
   await user.keyboard('뺏긴 이름{Enter}');
   await screen.findByRole('alert');
   expect(screen.getByLabelText('3행 확정 용어 편집')).toHaveProperty('value','뺏긴 이름');
-  await user.keyboard('{Escape}');
+  fireEvent.keyDown(screen.getByLabelText('3행 확정 용어 편집'),{key:'Escape',isComposing:true});
   expect(cell.textContent).toContain('자산 코드');
   expect(screen.queryByLabelText('4행 확정 용어')).toBeNull();
   expect(writes).toHaveLength(2);
