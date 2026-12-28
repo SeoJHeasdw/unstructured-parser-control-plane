@@ -407,8 +407,8 @@ def _marks(values: list[float], tolerance: float) -> list[float]:
     return [group[-1] for group in out]
 
 
-def read_rows(pieces: list[list[_Piece]], widths: list[float], fences: list[float], header: bool) -> tuple[_Reading, bool]:
-    """(가장 어긋남이 적은 행 읽기, 믿을 수 있는지). fences: 가로선·배경 가장자리의 높이. header: 첫 띠가 머리행인지."""
+def read_rows(pieces: list[list[_Piece]], widths: list[float], fences: list[float], header: bool, lone: bool = False) -> tuple[_Reading, bool]:
+    """(가장 어긋남이 적은 행 읽기, 믿을 수 있는지). fences: 가로선·배경 가장자리의 높이. header: 첫 띠가 머리행인지. lone: 띠 안에서 행 간격으로 떨어져 홀로 놓인 줄을 제 행으로 둘지."""
     band = lambda piece: bisect_right(fences, (piece.top + piece.base) / 2)  # noqa: E731
     pairs = [(a, b) for members in pieces for a, b in zip(members, members[1:]) if band(a) == band(b)]
     lines = {piece.line for members in pieces for piece in members}
@@ -419,7 +419,8 @@ def read_rows(pieces: list[list[_Piece]], widths: list[float], fences: list[floa
     if len(fences) >= 2 and len(everything) >= MIN_ROWS and sum(1 for number in everything if busy[number] <= 1) >= 0.8 * len(everything):
         # 가로선이 행마다 있다
         reading = _group(pieces, lambda a, b: band(a) == band(b), widths)
-        return _merged_bands(reading, band), True
+        merged = _merged_bands(reading, band)
+        return _lone_lines(merged, widths) if lone else merged, True
     first = min(everything)
 
     def fenced(test):
@@ -569,6 +570,24 @@ def _merged_bands(reading: _Reading, band) -> _Reading:
         for column, cell in enumerate(row):
             into[column].extend(cell)
     return _Reading([[sorted(cell, key=lambda piece: piece.base) for cell in rows[number]] for number in sorted(rows)], reading.faults)
+
+
+def _lone_lines(reading: _Reading, widths: list[float]) -> _Reading:
+    """이름과 같은 높이의 값 위에, 이름 없이 행 간격만큼 떨어져 홀로 놓인 줄('and')을 제 행으로 뗀다. 칸을 채워 접힌 글은 떼지 않는다."""
+    names = [piece.base for row in reading.rows for piece in row[0]]
+    pitch = min((below - above for above, below in zip(names, names[1:])), default=0.0)
+    rows: list[list[list[_Piece]]] = []
+    for row in reading.rows:
+        lines = sorted({piece.line: piece.base for cell in row for piece in cell}.items(), key=lambda entry: entry[1])
+        top = [piece for cell in row for piece in cell if piece.line == lines[0][0]]
+        if rows and len(lines) > 1 and len(top) == 1 and row[0] and row[0][0].line == lines[1][0]:
+            piece, before = top[0], max(other.base for cell in rows[-1] for other in cell)
+            under = next((other for other in row[piece.column] if other.line == lines[1][0]), None)
+            if under is not None and min(piece.base - before, under.base - piece.base) >= 0.9 * pitch and _hard(piece, under, widths[piece.column]):
+                rows.append([[piece] if column == piece.column else [] for column in range(len(row))])
+                row = [[other for other in cell if other is not piece] for cell in row]
+        rows.append(row)
+    return _Reading(rows, reading.faults)
 
 
 # ---------------------------------------------------------------- 표
@@ -887,7 +906,7 @@ def _boxed(lines: list[TextLine], rulings: Rulings) -> bool:
     return len(apart) >= 3 and sum(held[box] for box in apart) >= 0.5 * total
 
 
-def find_tables(glyphs: list[Glyph], rulings: Rulings, writer: Writer) -> tuple[list[Aligned], list[Doubt]]:
+def find_tables(glyphs: list[Glyph], rulings: Rulings, writer: Writer, lone: bool = False) -> tuple[list[Aligned], list[Doubt]]:
     """괘선으로 칸이 나뉘지 않은 글자에서 정렬로 찾은 표와, 표로 보이지만 칸을 정하지 못한 자리."""
     lines = text_lines(glyphs)
     whole = _whole_cells(lines)
@@ -907,7 +926,7 @@ def find_tables(glyphs: list[Glyph], rulings: Rulings, writer: Writer) -> tuple[
         if end - at < MIN_ROWS:
             at += 1
             continue
-        found = _table(lines[at:end], rulings, writer, whole)
+        found = _table(lines[at:end], rulings, writer, whole, lone)
         if found is None:
             at += 1 if end - at < 6 else 2
             continue
@@ -1052,7 +1071,7 @@ def _justified(lines: list[TextLine]) -> bool:
     return even >= max(2, 0.5 * len(lines))
 
 
-def _table(lines: list[TextLine], rulings: Rulings, writer: Writer, whole: bool) -> Aligned | Doubt | None:
+def _table(lines: list[TextLine], rulings: Rulings, writer: Writer, whole: bool, lone: bool = False) -> Aligned | Doubt | None:
     if _to_fill_in(lines) or _labelled(lines) or _spelled(lines) or _justified(lines):
         return None
     size, given = _size(lines), lines
@@ -1077,7 +1096,7 @@ def _table(lines: list[TextLine], rulings: Rulings, writer: Writer, whole: bool)
     if len(spans) < 2:
         return None
     if (inside := _ruled_part(lines, spans, rulings)) is not None:
-        return _table(inside, rulings, writer, whole) if len(inside) >= MIN_ROWS else None
+        return _table(inside, rulings, writer, whole, lone) if len(inside) >= MIN_ROWS else None
     several = [line for line in lines if len(line.chunks()) > 1]
     chunks = [chunk for line in several for chunk in line.chunks()]
     if not chunks or sum(len(word.glyphs) for chunk in chunks for word in chunk) / len(chunks) > PROSE:
@@ -1105,7 +1124,7 @@ def _table(lines: list[TextLine], rulings: Rulings, writer: Writer, whole: bool)
     widths = [max((piece.width for piece in members), default=0.0) for members in pieces]
     if _prose(pieces, widths):
         return None
-    reading, sure = read_rows(pieces, widths, inner, header=True)
+    reading, sure = read_rows(pieces, widths, inner, header=True, lone=lone)
     if len(reading.rows) < MIN_ROWS:
         return None
     if (spread := _spread(pieces, widths, inner)) is not None:

@@ -96,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     total = {state: sum(row[state] for row in good) for state, _ in STATES}
     print(f"\n합계: 문서 {len(good)}건 · 표 {sum(row['tables'] for row in good)} · 물은 표 {sum(total.values()) - total["large"]} · " + " · ".join(f"{label} {total[state]}" for state, label in STATES))
     print("'모델대로 바꿈'과 '다름'이 나온 쪽을 원본과 비교해, 바꾼 것이 맞는지와 알린 것이 정말 틀린 표였는지 세어 보세요.")
-    print("바꾼 표가 하나라도 틀렸으면 켜지 마세요. 모두 맞으면 설정 > 파싱 설정의 '확인하지 못한 PDF 표'를 켭니다.")
+    print("바꾼 표가 틀렸으면 설정 > 파싱 설정의 '확인하지 못한 PDF 표'를 '그대로 두기'로 바꾸고, 표의 모양을 적어 오세요.")
     return 0
 
 

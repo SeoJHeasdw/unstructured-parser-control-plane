@@ -82,12 +82,22 @@ def test_a_confirmed_table_is_not_sent_to_the_model(tmp_path, model):
     assert cells(parsed.markdown) == RIGHT and spots == [] and fake.requests == [] and "model_checks" not in parsed.evidence
 
 
-def test_the_setting_is_off_by_default(tmp_path, model, split_rows):
+def test_a_connected_model_is_asked_by_default_and_not_when_turned_off(tmp_path, model, split_rows):
     fake = model(html(RIGHT))
     path = tmp_path / "표.pdf"
     path.write_bytes(document())
-    parse_pdf_text(path, Settings(runtime_dir=tmp_path / "rt"))
+    parse_pdf_text(path, Settings(runtime_dir=tmp_path / "rt"), {"pdf_model_tables": "leave"})
     assert fake.requests == []
+    assert cells(parse_pdf_text(path, Settings(runtime_dir=tmp_path / "rt")).markdown) == RIGHT and len(fake.requests) == 1
+
+
+def test_without_a_model_the_table_is_left_as_it_was(tmp_path, monkeypatch, split_rows):
+    for name in ("OCR_BASE_URL", "OCR_MODEL_ID", "DOC_OCR_BASE_URL", "DOC_OCR_MODEL_ID"):
+        monkeypatch.delenv(name, raising=False)
+    path = tmp_path / "표.pdf"
+    path.write_bytes(document())
+    parsed = parse_pdf_text(path, Settings(runtime_dir=tmp_path / "rt"))
+    assert len(cells(parsed.markdown)) == 5 and "model_checks" not in parsed.evidence
 
 
 def test_a_table_the_parser_got_wrong_follows_the_model_with_the_stored_text(tmp_path, model, split_rows):
@@ -127,6 +137,28 @@ def test_a_header_table_repeated_on_every_page_is_asked_once_and_a_huge_one_neve
     monkeypatch.setattr("app.adapters.pdf_tables.MOST_CELLS", 10)
     parsed, _ = read(tmp_path, drawn_pdf(pages[0]))
     assert len(fake.requests) == 1 and parsed.evidence["model_checks"] == {"1": {"large": 1}}
+
+
+PARTIES = [["Supplier Name :", "Hanbit Biologics Co., Ltd"], ["Sponsor Name :", "and Northwind Ireland Pharmaceuticals"]]
+
+
+def parties(shade: float, width: float, tint: bool) -> bytes:
+    """'and'가 아래 칸에 든 두 행짜리 표. shade: 선의 밝기. tint: 첫 행을 칠하고 이름 쪽 선은 긋지 않는다."""
+    page = Page()
+    if tint:
+        page.raw("0.9 g").box(60, 84, 470, 104, "f").raw("0 g")
+    page.raw(f"{shade} G {width} w")
+    for x0, y0, x1, y1 in ((60, 84, 470, 84), (200 if tint else 60, 104, 470, 104), (60, 146, 470, 146), *((x, 84, x, 146) for x in (60, 200, 470))):
+        page.raw(f"{x0} {page.height - y0} m {x1} {page.height - y1} l S")
+    return drawn_pdf(page.raw("0 G").text(66, 98, "Supplier Name :").text(206, 98, "Hanbit Biologics Co., Ltd").text(206, 118, "and")
+                     .text(66, 138, "Sponsor Name :").text(206, 138, "Northwind Ireland Pharmaceuticals"))
+
+
+@pytest.mark.parametrize("shade, width, tint", [(0, 0.5, False), (0.7, 0.5, False), (0.85, 0.25, False), (0.9, 0.5, False), (0.85, 1, False), (0.8, 2, False), (0, 0.5, True), (0.8, 0.5, True)])
+def test_a_table_divided_by_faint_rules_is_confirmed_and_kept(tmp_path, model, shade, width, tint):
+    fake = model(html([PARTIES[0], ["", "and"], ["Sponsor Name :", "Northwind Ireland Pharmaceuticals"]]))
+    parsed, spots = read(tmp_path, parties(shade, width, tint))
+    assert cells(parsed.markdown) == PARTIES and spots == [] and fake.requests == []
 
 
 # ---------------------------------------------------------------- 칸 대 칸 비교

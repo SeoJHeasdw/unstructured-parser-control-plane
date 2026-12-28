@@ -580,17 +580,33 @@ class Grid:
 
 
 _RUN = 10                    # 이 화소만큼 이어 어두운 조각으로 선을 찾는다(배율 2에서 5pt)
-_DARK = bytes(1 if value < 205 else 0 for value in range(256))
+_FAINT = 8                   # 옅은 회색 선과 배경은 양옆의 종이보다 이만큼만 어둡다(0~255)
+
+
+def _marked(image):
+    """가로선이 지나는 화소(255)와 나머지(0): 어두운 화소, 위아래보다 어두운 옅은 선, 옅게 칠한 배경의 가장자리."""
+    from PIL import Image, ImageChops
+    width, height = image.size
+
+    def moved(by: int):
+        out = Image.new("L", (width, height), 255)
+        out.paste(image, (0, by))
+        return out
+
+    ridge = ImageChops.subtract(ImageChops.darker(moved(5), moved(-5)), image)
+    step = ImageChops.difference(moved(1), image)
+    faint = ImageChops.lighter(ridge, step).point([255 if value >= _FAINT else 0 for value in range(256)])
+    return ImageChops.lighter(faint, image.point([255 if value < 205 else 0 for value in range(256)]))
 
 
 def _runs(image, least: int) -> list[tuple[int, int, int]]:
-    """가로로 이어진 어두운 선분 (y, 왼쪽, 오른쪽). 세로선은 그림을 돌려 부른다."""
+    """가로로 이어진 선분 (y, 왼쪽, 오른쪽). 세로선은 그림을 돌려 부른다."""
     from PIL import Image
     width, height = image.size
     count = width // _RUN
     if not count:
         return []
-    small = image.crop((0, 0, count * _RUN, height)).point([255 if value < 205 else 0 for value in range(256)]).resize((count, height), Image.Resampling.BOX)
+    small = _marked(image).crop((0, 0, count * _RUN, height)).resize((count, height), Image.Resampling.BOX)
     data = small.tobytes()
     need = max(2, least // _RUN)
     out = []

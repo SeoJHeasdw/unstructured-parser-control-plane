@@ -197,7 +197,7 @@ PDF = Flow("pdf", "PDF", ("PDF",), "PDF에는 표도 문단도 저장되어 있�
                       hidden=("15.0 bar (개정 13)", (.336, .312, .621, .368)))),
     Stage("tables", "표 나누기", "선이 없어도 글자가 놓인 자리로 행과 열을 나눕니다",
           "선이 있으면 선으로, 없으면 글자의 세로줄과 줄 간격으로 칸을 정합니다. 칸 안에서 접힌 글과 병합한 칸도 자리로 가립니다.",
-          ("pdf-ruled-table", "pdf-aligned-table", "pdf-spread-label", "pdf-sheet-alignment", "pdf-unconfirmed-table", "pdf-underlined-subheading", "pdf-model-grid", "pdf-inner-table",
+          ("pdf-ruled-table", "pdf-aligned-table", "pdf-spread-label", "pdf-sheet-alignment", "pdf-unconfirmed-table", "pdf-underlined-subheading", "pdf-lone-line", "pdf-faint-rules", "pdf-model-grid", "pdf-inner-table",
            "pdf-open-corner-cell", "pdf-group-ruled", "pdf-shaded-paragraphs", "pdf-listing", "pdf-level-rows", "pdf-folded-cells", "pdf-items-in-step", "pdf-tall-cells",
            "pdf-head-ruled-columns", "pdf-head-ruled-table", "pdf-tinted-schedule", "pdf-note-over-table", "pdf-cut-words", "pdf-values-in-one-cell"),
           ("pdf_page.py::_tables", "pdf_rulings.py::collect", "pdf_aligned.py", "pdf_model_grid.py", "adapters/pdf_tables.py::ask"),

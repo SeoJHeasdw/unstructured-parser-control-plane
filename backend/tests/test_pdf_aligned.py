@@ -276,3 +276,44 @@ def test_struck_text_is_marked_but_rules_and_underlines_are_not(tmp_path):
     markdown, spots = read(tmp_path, page)
     assert "Limit ~~0.50 bar~~ now 0.75 bar" in markdown and "\nUnderlined words" in markdown
     assert rows(markdown) == [["Team", "~~QC 1~~"], ["Role", "Lead"]] and spots == []
+
+
+UNDERLINED = [["Document No. :", "RFP-2031"], ["Supplier Name :", "Hanbit Biologics Co., Ltd"], ["", "and"], ["Sponsor Name :", "Northwind Ireland Pharmaceuticals"]]
+
+
+def underlined(table, pitch, size, start=206, bare=("and",)):
+    """값마다 아래에 줄을 그은 표지. bare: 줄을 긋지 않은 글."""
+    page = placed(Page(), table, [66, 206], pitch=pitch, size=size)
+    for number, (_, value) in enumerate(table):
+        if value not in bare:
+            page.line(start, 103 + pitch * number, 500, 103 + pitch * number)
+    return page
+
+
+@pytest.mark.parametrize("extra", [[], [["Issue Date :", "09 Sep 2031"]], [["Issue Date :", "09 Sep 2031"], ["Due Date :", "30 Sep 2031"]]], ids=["last", "one-after", "two-after"])
+@pytest.mark.parametrize("pitch, size, start", [(18, 14, 206), (24, 14, 206), (18, 10, 66), (24, 12, 66), (40, 10, 66)])
+def test_a_line_without_a_rule_between_ruled_values_is_its_own_row(tmp_path, extra, pitch, size, start):
+    table = [*UNDERLINED, *extra]
+    markdown, spots = read(tmp_path, underlined(table, pitch, size, start))
+    assert rows(markdown) == table and spots == []
+
+
+@pytest.mark.parametrize("above, below", [("Northwind Ireland Pharmaceuticals and its", "affiliates"), ("Hanbit", "Biologics")], ids=["filled", "close"])
+def test_a_value_folded_above_its_rule_stays_in_one_cell(tmp_path, above, below):
+    """칸을 채워 접힌 글과, 행 간격보다 가까운 두 줄은 한 칸이다."""
+    page = underlined([["Document No. :", "RFP-2031"], ["Project Name :", "K7 mAb"], ["Issue Date :", "09 Sep 2031"]], 28, 10, 66)
+    folded = 28 if above.startswith("Northwind") else 12
+    base = 156 + 28 + folded
+    page.text(206, base - folded, above).text(66, base, "Sponsor Name :").text(206, base, below).line(66, base + 3, 500, base + 3)
+    markdown, _ = read(tmp_path, page)
+    assert rows(markdown)[-1] == ["Sponsor Name :", f"{above} {below}"]
+
+
+def test_a_run_made_before_the_lone_line_rule_is_compared_by_its_own_rule(tmp_path):
+    from app.pdf_page import READING
+    path = tmp_path / "쪽.pdf"
+    path.write_bytes(drawn_pdf(underlined(UNDERLINED, 24, 14)))
+    settings = Settings(runtime_dir=tmp_path / "rt")
+    evidence = {**parse_pdf_text(path, settings).evidence, "policies": {"pdf_tables": "cells", "pdf_aligned_tables": "cells"}}
+    said = lambda reading: str(read_source(path, "PDF", settings, source_dialect("PDF", {**evidence, "reading": reading})).units)  # noqa: E731
+    assert said(5) != said(READING)

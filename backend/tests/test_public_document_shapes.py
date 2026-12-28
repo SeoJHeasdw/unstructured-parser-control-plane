@@ -664,7 +664,7 @@ def test_a_run_made_with_the_earlier_reading_is_compared_as_before(tmp_path):
     path.write_bytes(drawn_pdf(_requirement(400)))
     settings = Settings(runtime_dir=tmp_path / "rt")
     new = {**parse_pdf_text(path, settings).evidence, "policies": {"pdf_tables": "cells", "pdf_aligned_tables": "cells"}}
-    assert new["reading"] == 5
+    assert new["reading"] == 6
     texts = ["\n".join(line.text for line in read_source(path, "PDF", settings, source_dialect("PDF", evidence)).units[0].lines)
              for evidence in (new, {key: value for key, value in new.items() if key != "reading"})]
     assert ["안쪽 표" in text for text in texts] == [True, False]
