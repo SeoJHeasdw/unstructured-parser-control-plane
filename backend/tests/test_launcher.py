@@ -111,3 +111,78 @@ def test_only_matching_code_reopens_the_browser(monkeypatch, capsys):
         else:
             assert result == 1 and not opened
             assert ("이전 코드" if code else "확인할 수 없") in message
+
+
+def test_windows_listener_survives_a_client_that_leaves_during_accept():
+    """접속하던 PC가 Wi-Fi 끊김 등으로 사라지면 Windows의 accept가 WinError 64로 실패한다. 그 뒤의 접속도 받아야 한다."""
+    import asyncio
+    import uvicorn
+    import launch_local
+
+    class Listener(socket.socket):
+        failures = 1
+
+        def accept(self):
+            if self.failures:
+                self.failures -= 1
+                gone = super().accept()[0]
+                gone.close()
+                raise OSError(64, "지정된 네트워크 이름을 더 이상 사용할 수 없습니다")
+            return super().accept()
+
+    async def check(listener):
+        loop = asyncio.get_running_loop()
+        reported = []
+        loop.set_exception_handler(lambda _, context: reported.append(context))
+
+        async def answer(reader, writer):
+            writer.write(b"ok")
+            await writer.drain()
+            writer.close()
+
+        async def ask():
+            reader, writer = await asyncio.open_connection(*listener.getsockname())
+            try:
+                return await reader.read()
+            except ConnectionError:
+                return b""
+            finally:
+                writer.close()
+
+        async with await asyncio.start_server(answer, sock=listener):
+            answers = [await asyncio.wait_for(ask(), 5) for _ in range(3)]
+        return answers, reported
+
+    factory = uvicorn.Config("main:app", loop=launch_local.loop_name("win32")).get_loop_factory()
+    assert issubclass(factory, asyncio.SelectorEventLoop)  # Windows의 기본 루프(Proactor)는 이 오류에 듣는 소켓을 닫는다
+    listener = Listener()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    listener.setblocking(False)
+    with listener, asyncio.Runner(loop_factory=factory) as runner:
+        answers, reported = runner.run(check(listener))
+    assert answers == [b"", b"ok", b"ok"] and len(reported) == 1
+
+
+def test_launch_hands_the_platform_loop_to_the_server(monkeypatch, tmp_path):
+    import launch_local
+
+    seen = {}
+
+    class Server:
+        started = True
+
+        def __init__(self, config):
+            seen["loop"] = config.loop
+
+        def run(self, sockets):
+            pass
+
+    monkeypatch.setenv("DOCOPS_RUNTIME_DIR", str(tmp_path / "rt"))
+    monkeypatch.setattr(launch_local, "running_port", lambda *_: None)
+    monkeypatch.setattr(launch_local, "reserve_listener", lambda ports: (socket.socket(), ports.start))
+    monkeypatch.setattr(launch_local, "loop_name", lambda: "asyncio:SelectorEventLoop")
+    monkeypatch.setattr(launch_local, "quiet_access_log", lambda: None)
+    monkeypatch.setattr(launch_local.uvicorn, "Server", Server)
+    assert launch_local.launch(8000, False) == 0
+    assert seen["loop"] == "asyncio:SelectorEventLoop"

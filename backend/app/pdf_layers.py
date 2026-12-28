@@ -282,9 +282,12 @@ def _mask(image):
     """그림의 투명도(L). 투명한 데가 없는 그림이나 풀지 못한 그림은 None."""
     try:
         bitmap = image.get_bitmap(render=True)
-        shown = bitmap.to_pil()
-        bitmap.close()
-        return shown.getchannel("A") if "A" in shown.getbands() else None
+        bitmap.warn_on_close = False  # 닫으면 pdfium의 그림 메모리가 풀린다. 투명도는 그 전에 복사해 둔다.
+        try:
+            shown = bitmap.to_pil()
+            return shown.getchannel("A") if "A" in shown.getbands() else None
+        finally:
+            bitmap.close()
     except Exception:  # noqa: BLE001
         return None
 

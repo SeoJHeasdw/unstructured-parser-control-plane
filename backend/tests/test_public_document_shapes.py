@@ -1136,6 +1136,13 @@ def test_text_under_a_see_through_watermark_is_not_covered(tmp_path, alpha, blen
     assert ("Certificate of tax payment" in shown) is seen
 
 
+def test_reading_a_watermark_does_not_print_an_unsafe_close_warning(tmp_path, caplog):
+    path = tmp_path / "쪽.pdf"
+    path.write_bytes(_overlaid(50, ""))
+    parse_pdf_text(path, Settings(runtime_dir=tmp_path / "rt"))
+    assert "Explicitly closing" not in caplog.text
+
+
 def _picture_of_text(page, x, y, wide, tall=11, words=True):
     """한 줄의 글을 통째로 그림으로 넣은 것. 글자 획이 세로로 되풀이된다."""
     columns = int(wide)

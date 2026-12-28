@@ -123,6 +123,11 @@ def reserve_listener(ports, host=LISTEN):
     raise OSError(f"{ports.start}~{ports[-1]}번 포트가 사용 중입니다. 다른 시작 포트를 지정해 주세요.")
 
 
+def loop_name(platform=sys.platform) -> str:
+    # Windows의 기본 루프(Proactor)는 접속하던 쪽이 accept 전에 끊기면(WinError 64) 듣는 소켓을 닫아, 그 뒤로 아무도 접속하지 못한다.
+    return "asyncio:SelectorEventLoop" if platform == "win32" else "auto"
+
+
 def lan_addresses(candidates) -> list[str]:
     """다른 PC가 칠 주소 후보: IPv4만, 루프백·자동 사설(169.254)은 빼고 처음 나온 순서."""
     out: list[str] = []
@@ -197,7 +202,7 @@ def launch(requested_port, browser):
         print(share_banner(port, discover_addresses(), configured(runtime_dir, files=settings.standards_files)), flush=True)
         print("Stop: Ctrl+C\n", flush=True)
         # 저장소 표식(x-docops-runtime)은 앱이 모든 응답에 붙인다(app.middleware.RuntimeHeader).
-        config = uvicorn.Config("main:app", host=LISTEN, port=port, timeout_graceful_shutdown=GRACEFUL_SECONDS,
+        config = uvicorn.Config("main:app", host=LISTEN, port=port, loop=loop_name(), timeout_graceful_shutdown=GRACEFUL_SECONDS,
                                 timeout_keep_alive=KEEP_ALIVE_SECONDS)  # sets up Uvicorn's loggers, so filter after it
         quiet_access_log()
         server = uvicorn.Server(config)
