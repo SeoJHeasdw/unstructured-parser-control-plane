@@ -2,13 +2,15 @@
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from http.client import RemoteDisconnected
+from http.client import HTTPException, RemoteDisconnected
 import json
 import os
 import re
 import ssl
 import time
 from urllib import error, request
+
+from app.netenv import proxy_hint
 
 PREFIXES = (("primary", "MODEL"), ("secondary", "MODEL2"))
 
@@ -130,8 +132,19 @@ def _detail(exc: error.HTTPError) -> str:
 _DROPPED = (RemoteDisconnected, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
 
 
+def _with_proxy_hint(conn: ModelConnection, exc: Exception, text: str) -> str:
+    if not isinstance(exc, (OSError, HTTPException)):  # 응답은 받았으나 형식이 다른 것
+        return text
+    hint = proxy_hint(conn.base_url, exc.code if isinstance(exc, error.HTTPError) else None)
+    return f"{text.rstrip('.')}. {hint}" if hint else text
+
+
 def chat_failure(conn: ModelConnection, exc: Exception) -> str:
-    """채팅 생성 호출이 실패한 까닭 한 줄. API 키는 가린다."""
+    """채팅 생성 호출이 실패한 까닭. API 키는 가린다."""
+    return _with_proxy_hint(conn, exc, _chat_failure(conn, exc))
+
+
+def _chat_failure(conn: ModelConnection, exc: Exception) -> str:
     if isinstance(exc, error.HTTPError):
         return _http_error(conn, exc)
     if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
@@ -149,10 +162,10 @@ def chat_failure(conn: ModelConnection, exc: Exception) -> str:
 def _failure(conn: ModelConnection, exc: Exception, started: float) -> dict:
     latency = round((time.monotonic() - started) * 1000)
     if isinstance(exc, error.HTTPError):
-        return {"ok": False, "status": exc.code, "latency_ms": latency, "error": _http_error(conn, exc)}
+        return {"ok": False, "status": exc.code, "latency_ms": latency, "error": _with_proxy_hint(conn, exc, _http_error(conn, exc))}
     if isinstance(exc, error.URLError):
-        return {"ok": False, "status": None, "latency_ms": latency, "error": _scrub(conn, f"연결 실패: {exc.reason}")}
-    return {"ok": False, "status": None, "latency_ms": latency, "error": _scrub(conn, f"{type(exc).__name__}: {exc}")}
+        return {"ok": False, "status": None, "latency_ms": latency, "error": _with_proxy_hint(conn, exc, _scrub(conn, f"연결 실패: {exc.reason}"))}
+    return {"ok": False, "status": None, "latency_ms": latency, "error": _with_proxy_hint(conn, exc, _scrub(conn, f"{type(exc).__name__}: {exc}"))}
 
 
 # 서버마다 받는 추론 끄기 항목이 달라(vLLM chat_template_kwargs, OpenRouter reasoning, Ollama reasoning_effort) 함께 보내고, 거절하면 줄인다.

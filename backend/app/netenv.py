@@ -39,5 +39,10 @@ def proxy_in_use(url: str) -> bool:
         return False
 
 
-PROXY_HINT = ("이 PC의 프록시를 거쳐 호출했습니다. 사내 게이트웨이는 프록시를 건너뛰어야 하니 "
-              "환경변수 NO_PROXY에 게이트웨이 주소(예: auto-router.example.com 또는 .example.com)를 넣고 서버를 다시 시작하세요.")
+PROXY_HINT = ("콘솔 PC의 프록시를 거쳐 호출했습니다. 사내 게이트웨이는 프록시를 건너뛰어야 하니 .env(환경변수에 이미 있으면 그쪽)의 "
+              "NO_PROXY에 게이트웨이 주소(예: auto-router.example.com 또는 .example.com)를 넣고 콘솔을 다시 시작하세요.")
+
+
+def proxy_hint(url: str, status: int | None) -> str:
+    """프록시 때문일 수 있는 실패(응답 없음, 403·407, 5xx)이고 그 호출이 프록시를 거쳤으면 안내, 아니면 빈 글."""
+    return PROXY_HINT if (status is None or status >= 500 or status in (403, 407)) and proxy_in_use(url) else ""

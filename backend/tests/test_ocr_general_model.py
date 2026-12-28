@@ -101,7 +101,7 @@ def test_gateway_that_fails_5xx_even_without_the_options_still_reports_the_statu
 
 @pytest.mark.parametrize("through_proxy, status", [(True, 502), (True, None), (False, 502)])
 def test_failure_through_a_proxy_tells_to_put_the_gateway_in_no_proxy(serve, monkeypatch, through_proxy, status):
-    monkeypatch.setattr("app.ocr_model.proxy_in_use", lambda url: through_proxy)
+    monkeypatch.setattr("app.netenv.proxy_in_use", lambda url: through_proxy)
     fake = serve(lambda prompt, png: (502, {"error": {"message": "bad gateway"}}))
     conn = _conn(fake)
     if status is None:
@@ -112,7 +112,7 @@ def test_failure_through_a_proxy_tells_to_put_the_gateway_in_no_proxy(serve, mon
 
 
 def test_auth_failure_is_not_blamed_on_the_proxy(serve, monkeypatch):
-    monkeypatch.setattr("app.ocr_model.proxy_in_use", lambda url: True)
+    monkeypatch.setattr("app.netenv.proxy_in_use", lambda url: True)
     fake = serve(lambda prompt, png: (401, {"error": {"message": "invalid key"}}))
     with pytest.raises(OcrError) as caught:
         recognize(_conn(fake), _png(), "p", attempts=1)

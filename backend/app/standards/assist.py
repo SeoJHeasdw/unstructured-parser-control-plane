@@ -57,7 +57,7 @@ def ask(chat, task, payload, *, policy=POLICY):
     except (ThinkingOnly, IncompleteReply, registration_stream.Cancelled):
         raise
     except ModelFailure as exc:
-        raise HTTPException(502, f"생성 모델 호출에 실패했습니다 · {exc}. 설정 → 모델 연결의 연결 확인으로 같은 연결을 점검하세요.")
+        raise HTTPException(502, f"생성 모델 호출에 실패했습니다 · {str(exc).rstrip('.')}. 설정 → 모델 연결의 연결 확인으로 같은 연결을 점검하세요.")
     except Exception:
         raise HTTPException(502, "생성 모델에 연결하지 못했습니다. 사전 PC에서 모델 연결을 확인해 주세요.")
     try:

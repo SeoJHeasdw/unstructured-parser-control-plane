@@ -15,7 +15,7 @@ import time
 from urllib import error, request
 
 from app.llm import _context, _scrub
-from app.netenv import PROXY_HINT, proxy_in_use
+from app.netenv import proxy_hint
 from app.ocr_timing import OcrCall
 from app.textnorm import to_script
 
@@ -300,8 +300,8 @@ def recognize(conn: OcrConnection, png: bytes, prompt: str, max_tokens: int | No
         global transient_failures
         with _count:
             transient_failures += 1
-    proxied = (code is None or code >= 500 or code in (403, 407)) and proxy_in_use(url)
-    raise OcrError(f"OCR 모델 호출에 실패했습니다({reason}). OCR 연결 설정과 게이트웨이 상태를 확인해 주세요." + (" " + PROXY_HINT if proxied else ""), code)
+    hint = proxy_hint(url, code)
+    raise OcrError(f"OCR 모델 호출에 실패했습니다({reason}). OCR 연결 설정과 게이트웨이 상태를 확인해 주세요." + (" " + hint if hint else ""), code)
 
 
 def _detail(conn: OcrConnection, exc: error.HTTPError) -> str:
