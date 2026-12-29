@@ -132,7 +132,7 @@ it('선택한 후보만 다섯 건씩 나눠 의견을 붙이며 관리자의 �
 
 it('용어 등록 신청은 추천 전 행만 AI에 묻고 표준·비표준 후보를 나눠 보이며 고른 후보를 확정 용어에 적는다', async () => {
   const u = userEvent.setup();
-  const base = {version:1,system:'MNT',schema:'',table:'EQUIPMENT',korean:'',datatype:'',sample:'',basis:'',candidates:[],domain:'',words:'',abbr:'',name:''};
+  const base = {version:1,system:'MNT',table:'EQUIPMENT',korean:'',datatype:'',sample:'',basis:'',candidates:[],domain:'',words:'',abbr:'',name:''};
   const candidate = (name: string, origin: string, extra = {}) => ({name,origin,definition:name+' 설명',reason:'',words:'',abbr:origin==='standard'?'EQUIP_AST_NO':'',
     english:origin==='standard'?'Equipment Asset Number':'',unknown:origin==='standard'?[]:['장비'],pieces:origin==='standard'?[]:[{text:'장비',kind:'unknown',name:''},{text:'고유',kind:'word',name:'고유'},{text:'번호',kind:'word',name:'번호'}],domain:'번호 V25',domains:['번호 V25'],compare:[],...extra});
   const rows = [{...base,line:1,column:'EQNO',state:'missing',proposal:null},
@@ -983,7 +983,7 @@ it('수정 승인 이력은 신청 원안과 관리자의 변경분을 따로 �
   vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/changes?')?json({total:1,items:[item]}):json([])));
   render(<StandardsReview history onNavigate={vi.fn()}/>);
   expect(await screen.findByText(/수정 승인 · 검토자/)).toBeTruthy();
-  await click(u,/사업장/);
+  await click(u,'사업장');
   const headers=screen.getByRole('columnheader',{name:'신청 원안'}).closest('tr')!;
   expect(headers.textContent).toBe('항목신청 원안관리자 수정 후 승인');
   expect(screen.getByText('신청 시 확인 내용')).toBeTruthy();

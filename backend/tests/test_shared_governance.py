@@ -44,13 +44,6 @@ def test_sheet_term_deletion_can_omit_abbreviation(client, publish_standard):
     assert entries(client, "terms", deleted="only")[0]["sources"]
 
 
-def test_wrong_schema_is_not_dropped(client):
-    text = "용어\t시스템\t스키마\t테이블\t컬럼\n설비 번호\tS\tA.B\tT\tC"
-    preview = client.post(ROOT + "/dictionary/terms/preview", json={"text": text}).json()
-    assert "스키마" in preview["blocking_error"]
-    assert propose(client, "terms", text=text).status_code == 422
-
-
 def test_synonym_promotion_must_stay_a_pair_and_keep_distinct_meanings(client, publish_standard):
     publish_standard(client, "words", WORDS)
     r = propose(client, mode="add", text="단어\t영문\t약어\t단어 정의\n장비\tDevice\tDEV\t측정 도구").json()
@@ -91,18 +84,6 @@ def test_a_stale_source_delete_cannot_erase_a_new_file(client):
     client.delete(url, params={"digest": digest}).raise_for_status()
     assert not path.exists()
     assert list((client.app.state.standards.library / ".휴지통").rglob("시험.txt"))
-
-
-def test_four_cell_evidence_resolves_only_the_named_schema(client, publish_standard):
-    publish_standard(client, "terms", "용어 ID\t용어\t원천 매핑\nT1\t구매 번호\tOPS.A.ORDERS.TICKET\nT2\t판매 번호\tOPS.B.ORDERS.TICKET")
-    for name, content in (("a.txt", "OPS.ORDERS.TICKET"), ("b.tsv", "시스템\t스키마\t테이블\t컬럼\nOPS\tB\tORDERS\tTICKET")):
-        saved = client.post(ROOT + "/sources/file", params={"filename": name, "domain": "D"},
-                            headers={"Content-Type": "application/octet-stream"}, content=content.encode()).json()
-        hits = client.get(ROOT + "/relations", params={"kind": "source", "line": saved["id"]}).json()["hits"]
-        if name == "a.txt":
-            assert not any(hit["match"] == "원천 경로 일치" for hit in hits)
-        else:
-            assert [(h["term"], h["match"]) for h in hits] == [(3, "원천 경로 일치")]
 
 
 def test_pinned_quote_survives_single_source_replacement(client, publish_standard):

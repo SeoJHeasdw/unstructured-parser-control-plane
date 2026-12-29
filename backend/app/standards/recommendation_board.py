@@ -77,7 +77,7 @@ def board(store, job, mode, offset, limit):
                 selected = None
                 if applied and rec["applied_digest"] == drafts.digest(live):
                     selected = {k: live.get(k, "") for k in (*review.FIELDS, "basis", "citation")}
-                rows.append({**{k: row[k] for k in ("line", "group_id", "system", "schema", "table", "column", "name")},
+                rows.append({**{k: row[k] for k in ("line", "group_id", "system", "table", "column", "name")},
                              "execution_state": state, "applied_version": applied, "selected": selected,
                              "batch": rec["batch"], "ready": ready, "blocked": reason, "design": item["design"],
                              **{k: [c["name"] for c in proposal.get(k, [])] for k in ("standard", "nonstandard")},
@@ -124,7 +124,7 @@ def targets(db, job, message, lines):
 
 def identity(rec):
     row = json.loads(rec["frozen"])
-    return {"line": rec["line"], "path": ".".join(row[k] for k in ("system", "schema", "table", "column") if row[k]),
+    return {"line": rec["line"], "path": ".".join(row[k] for k in ("system", "table", "column") if row[k]),
             "applied_version": rec["applied_version"]}
 
 

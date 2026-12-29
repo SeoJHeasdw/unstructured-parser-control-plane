@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 from app.standards import assist, designs, naming, register, recommendation_jobs as jobs, recommendations as drafts
 from app.standards import registration_metrics as metrics, registration_prompts as prompts
-from app.standards.dictionary import TERM_ABBR, name_key, short_path
+from app.standards.dictionary import TERM_ABBR, name_key
 from app.standards.workflow import encode, now
 
 FIELDS = ("name", "abbr", "domain", "definition", "english", "words")
@@ -39,7 +39,7 @@ def validated(db, job, record, revision, *, applied=False):
 
 def entry(record, row, candidate, revision, kind, number):
     fields = {key: candidate.get(key) or candidate.get("draft_fields", {}).get(key, "") for key in FIELDS}
-    return {**fields, **{k: row.get(k, "") for k in ("system", "schema", "table", "column", "area")},
+    return {**fields, **{k: row.get(k, "") for k in ("system", "table", "column", "area")},
             "line": record["line"], "group_id": record["group_id"], "candidate_revision": revision,
             "origin": kind, "number": number, "applied_version": record["applied_version"],
             "estimates": list(candidate.get("draft_fields", {})), "basis": candidate.get("basis", ""),
@@ -76,15 +76,13 @@ def collect(db, job):
 
 
 def table_key(row):
-    return tuple(name_key(row.get(k, "")) for k in ("system", "schema", "table", "area"))
+    return tuple(name_key(row.get(k, "")) for k in ("system", "table", "area"))
 
 
 def reasons(kind, members):
     def differs(key):
         return len({name_key(m.get(key, "")) for m in members}) > 1
 
-    if kind == "source":
-        return ["schema"] if differs("schema") else []
     if kind == "meaning":
         return ["different_names"] if differs("name") else []
     if kind == "english":
@@ -101,7 +99,7 @@ def conflicts(job, entries):
     buckets = defaultdict(list)
     for member in entries:
         for kind, value in (("name", member["name"]), ("abbr", member["abbr"]),
-                            ("english", member.get("english", "")), ("meaning", member["definition"]), ("source", short_path(designs.origin(member)))):
+                            ("english", member.get("english", "")), ("meaning", member["definition"])):
             if key := name_key(value):
                 buckets[kind, key].append(member)
     for (kind, key), members in buckets.items():
@@ -288,7 +286,7 @@ def find_conflict(db, job, conflict):
     group = next((g for g in conflicts(job, entries) if g["id"] == conflict), None)
     if not group:
         raise HTTPException(409, "충돌 대상이 바뀌었습니다. 통합 검토 목록을 다시 확인하세요.")
-    if (set(group["reasons"]) <= {"duplicate", "schema"} or len(group["members"]) > 12):
+    if group["reasons"] == ["duplicate"] or len(group["members"]) > 12:
         raise HTTPException(422, "의미 대조가 필요한 후보 12개 이내의 충돌만 추가 검토할 수 있습니다.")
     return group
 

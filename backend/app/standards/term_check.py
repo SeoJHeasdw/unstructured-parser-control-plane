@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections import defaultdict
 import re
 
-from app.standards.dictionary import TERM_FIELDS, name_key
+from app.standards.dictionary import TERM_FIELDS, make_source, name_key, read_path, source_path
 from app.standards.naming import DEFAULT_MAX_LENGTH, Lexicon, Piece, combine, join_abbr, segment, split_name
 from app.standards.table import Field, Pasted
 
@@ -96,10 +96,10 @@ def check_one(pasted: Pasted, line: int, cells: list[str], lexicon: Lexicon, max
     row: dict = {"line": line, "id": cell("id"), "name": name, "standard_name": "", "words_given": combo, "pieces": [], "words": "", "length_given": cell("length"), "length": 0,
                  "abbr_given": cell("abbr").upper(), "abbr": "", "abbr_diff": [], "english_given": cell("english"), "english": "",
                  "word_ids": "", "word_definitions": "", "fill": {}, "codes": [], "notes": []}
-    paths = [name_key(v) for v in re.split(r"[,;\n、]+", cell("sources")) if v.strip()]
+    sources = [read_path(v) for v in re.split(r"[,;\n、]+", cell("sources")) if v.strip()]
     if cell("table") and cell("column"):
-        paths.append(name_key(".".join(filter(None, [cell("system"), cell("table"), cell("column")]))))
-    row["sources"] = sorted(set(paths))
+        sources.append(make_source(cell("system"), cell("table"), cell("column")))
+    row["sources"] = sorted({name_key(source_path(source)) for source in sources})
     if not any(value.strip() for value in cells):
         row["codes"] = ["empty"]
         return row

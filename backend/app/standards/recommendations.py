@@ -12,7 +12,7 @@ from app.standards import works
 from app.standards.workflow import encode, now
 
 GROUP_SIZE = 100
-GROUP_FIELDS = ("system", "schema", "table", "area")
+GROUP_FIELDS = ("system", "table", "area")
 INPUT_FIELDS = (*GROUP_FIELDS, "column", "datatype", "korean", "source_definition", "name", "abbr",
                 "english", "domain", "definition", "candidates")
 STALE = "원천 목록, 자료 또는 추천 조건이 바뀌었습니다. 최신 목록과 자료를 불러와 다시 미리보세요."

@@ -8,7 +8,7 @@ type Replacements = Record<number,string>;
 
 /** 승인하면 함께 바뀌는 용어와 도메인. 대체 규격이 필요한 용어는 여기서 고른다. */
 export default function ImpactPreview({impact, selected, change, explore}: {
-  explore:(line:number)=>void;
+  explore?:(line:number)=>void;
   impact:Impact; selected:Replacements; change:(next:Replacements)=>void;
 }) {
   const [shown,setShown] = useState(20);
@@ -37,7 +37,7 @@ export default function ImpactPreview({impact, selected, change, explore}: {
           {grouped && <td>{group && <select className="ui-select" required aria-label={before.name+' '+group+' 대체 규격'} value={selected[before.line] || ''}
             onChange={e => change({...selected,[before.line]:e.target.value})}>
             <option value="">규격 선택</option>{choices[group].map(v => <option key={v}>{v}</option>)}</select>}</td>}
-          <td>{impact.versions?.terms && <button className="button-quiet" aria-label={before.name+' 원천·근거 확인'} data-tip="원천·근거 확인" onClick={() => explore(before.line)}><Network size={15}/></button>}</td>
+          <td>{explore && impact.versions?.terms && <button className="button-quiet" aria-label={before.name+' 원천·근거 확인'} data-tip="원천·근거 확인" onClick={() => explore(before.line)}><Network size={15}/></button>}</td>
         </tr>;
       })}</tbody>
     </table>}

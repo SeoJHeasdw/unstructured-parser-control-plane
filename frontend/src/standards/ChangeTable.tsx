@@ -76,12 +76,12 @@ function Origins({item}: {item: Change}) {
 const toneOf = (text: string) => text.includes('“') ? 'is-quoted' : text.startsWith('AI ') ? 'is-guess' : 'is-warn';
 
 /** 항목마다 지금 값, 신청값, 승인할 값을 나란히 놓는다. 바뀐 항목이 먼저다. */
-export function ChangeTable({item, corrected}: {item: Change; corrected?: {after: Entry; warnings: string[]}}) {
+export function ChangeTable({item, corrected, result = '신청값'}: {item: Change; corrected?: {after: Entry; warnings: string[]}; result?: string}) {
   const [open, setOpen] = useState(false);
   const columns = [
     {label:item.status && item.status !== 'pending' ? '변경 전' : '지금 사전', entry:item.before},
     {label:'신청 원안', entry:item.submitted_entry ?? (corrected ? item.after : undefined)},
-    {label:corrected ? '승인 예정' : item.submitted_entry ? '관리자 수정 후 승인' : '신청값', entry:corrected?.after ?? item.after},
+    {label:corrected ? '승인 예정' : item.submitted_entry ? '관리자 수정 후 승인' : result, entry:corrected?.after ?? item.after},
   ].filter((column): column is {label: string; entry: Entry} => !!column.entry);
   const {core, rest} = ORDER[item.kind] ?? ORDER.terms;
   const rows = [...core, ...rest].map(key => {

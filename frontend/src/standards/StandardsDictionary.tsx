@@ -99,7 +99,7 @@ function EntryTable({ kind, entries, query = '', edit, history, explore, edits, 
           <small className="dict-waiting" data-tip="관리자가 승인하면 유의어로 확정됩니다.">승인 대기 · {entry.similar_pending.join(', ')}</small></>
         : column.key === 'sources' ? entry.sources?.length ? <div className="gov-paths">
           {entry.sources.slice(0,2).map(row => {
-            const path = sourcePathText(row), cut = path.lastIndexOf('.') + 1;
+            const path = sourcePathText(row), cut = path.length - row.column.length;
             return <code key={path}>{!row.system && <span className="std-code is-warn">시스템 미상</span>} {path.slice(0,cut).split(/(?<=\.)/).map((part,i) => <Fragment key={i}>{part}<wbr/></Fragment>)}
               <span className="gov-path-end">{path.slice(cut)} {explore && <button className="rel-path" aria-label={path+' 관계 보기'} onClick={() => explore(entry,path)}><Network size={13}/></button>}</span></code>;
           })}
@@ -187,7 +187,7 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
     <div className="std-import">
       <p className="std-note">DEL_YN(삭제여부)이 Y인 행은 삭제 상태로 보관합니다. 삭제한 항목은 목록에서 빠지고 관리자가 복원할 수 있습니다.</p>
       {kind === 'domains' && <p className="std-note">형식(I·C·V·DTM·BIG·N·B)과 TYPE·LENGTH는 비워 두면 표준 도메인(V10, N(12,2), DTM)에서 채웁니다.</p>}
-      {kind === 'terms' && <p className="std-note">원천은 시스템.테이블.컬럼 또는 시스템.스키마.테이블.컬럼 형식으로 하나만 적습니다. ‘원천 매핑 현황’ 열만 쓸 때는 아래 시스템·원천 테이블·원천 컬럼 열을 ‘없음’으로 두세요. 원천이 달라도 용어명·영문명·영문 약어는 각각 중복될 수 없습니다.</p>}
+      {kind === 'terms' && <p className="std-note">원천은 시스템.테이블.컬럼 형식으로 하나만 적습니다. 점이 더 있으면 시스템.테이블 뒤를 모두 컬럼명으로 읽습니다. ‘원천 매핑 현황’ 열만 쓸 때는 아래 시스템·원천 테이블·원천 컬럼 열을 ‘없음’으로 두세요. 원천이 달라도 용어명·영문명·영문 약어는 각각 중복될 수 없습니다.</p>}
       <PasteBox label={`${label} 표`} value={text} onChange={setText} placeholder={PLACEHOLDER[kind]} disabled={busy && !preview}
         start="file" prefer={kind === 'words' ? '단어' : kind === 'domains' ? '도메인' : '용어'} incoming={incoming}
         hint="열은 머리글 이름으로 알아봅니다. 잘못 잡힌 열은 아래에서 고르세요."

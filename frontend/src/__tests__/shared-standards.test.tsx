@@ -11,7 +11,7 @@ import {useState} from 'react';
 const json = (value:unknown,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json'}});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();localStorage.clear();window.history.replaceState(null,'','/');});
 const design={id:1,area:'',label:'원천 마스터',revision:2,total:1,created:'2026-12-20'};
-const row={line:1,version:1,system:'OPS',schema:'',column:'EQ_NO',table:'ASSET',name:'설비 번호',definition:'기준 설명',abbr:'EQUIP_NO',english:'Equipment Number',datatype:'',basis:'원천 매핑 일치',state:'linked',words:'설비+번호',domain:'번호 V10',candidates:[],korean:''};
+const row={line:1,version:1,system:'OPS',column:'EQ_NO',table:'ASSET',name:'설비 번호',definition:'기준 설명',abbr:'EQUIP_NO',english:'Equipment Number',datatype:'',basis:'원천 매핑 일치',state:'linked',words:'설비+번호',domain:'번호 V10',candidates:[],korean:''};
 it('explicitly transferred linked rows stay visible',async()=>{
   const user=userEvent.setup(),requests:any[]=[];
   vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
@@ -80,9 +80,9 @@ it('Ctrl Enter in rejection memo keeps the decision open',async()=>{
   expect(screen.getByRole('dialog')).toBeTruthy();
   expect(sent).toHaveLength(0);
 });
-it('a pending request from Excel shows its source schema in the schema column',async()=>{
+it('a pending request from Excel shows a dotted column as one column name',async()=>{
   const batch={id:42,kind:'terms',count:1,additions:1,deletions:0,edits:0,warnings:0,author:'review',label:''};
-  const items=[{id:1,batch:42,name:'설비 번호',kind:'terms',action:'add',status:'pending',before:null,after:{id:'Z2',name:'설비 번호',abbr:'EQUIP_NO',sources:[{system:'OPS',schema:'B',table:'REPORT',column:'NO'}]},warnings:[]}];
+  const items=[{id:1,batch:42,name:'설비 번호',kind:'terms',action:'add',status:'pending',before:null,after:{id:'Z2',name:'설비 번호',abbr:'EQUIP_NO',sources:[{system:'OPS',table:'REPORT',column:'kind__r.no'}]},warnings:[]}];
   vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
     if(url.endsWith('/batches'))return json([batch]);
     if(url.includes('/changes?'))return json({total:1,items});
@@ -90,13 +90,9 @@ it('a pending request from Excel shows its source schema in the schema column',a
   }));
   render(<StandardsReview onNavigate={vi.fn()}/>);
   const trigger=await screen.findByRole('button',{name:'설비 번호 검토'});
-  const row=trigger.closest('tr')!;
-  const table=within(row.closest('table')!);
-  const index=table.getAllByRole('columnheader').findIndex(t=>t.textContent?.includes('스키마'));
-  expect(index).toBeGreaterThan(0);
-  expect(within(row).getAllByRole('cell')[index].textContent).toBe('B');
-  await userEvent.click(screen.getByRole('button',{name:/NO OPS.REPORT/}));
-  expect(await screen.findByText('OPS.B.REPORT.NO')).toBeTruthy();
+  expect(within(trigger.closest('table')!).queryByRole('columnheader',{name:/스키마/})).toBeNull();
+  await userEvent.click(screen.getByRole('button',{name:/kind__r.no OPS.REPORT/}));
+  expect(await screen.findByText('OPS.REPORT.kind__r.no')).toBeTruthy();
 });
 it('stop pressed while the last response is pending prevents approval requests',async()=>{
   const sent:any[]=[];

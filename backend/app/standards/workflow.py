@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from types import SimpleNamespace
 import json
+import re
 import uuid
 
 from fastapi import HTTPException
@@ -146,8 +147,14 @@ def compare(kind, existing, pasted, body, book, *, parsed=None):
 
 
 def check_words(entries, changed):
+    for _, message in word_conflicts(entries, changed):
+        raise HTTPException(409, message)
+
+
+def word_conflicts(entries, changed):
+    """바꾼 단어(changed)가 다른 단어와 부딪치는 곳: (관련 단어들, 까닭)."""
     names = {name_key(entry["name"]): entry for entry in entries if not is_deleted(entry)}
-    for field, label in (("english", "영문명"), ("abbr", "영문 약어")):
+    for field, label in (("english", "영문명이"), ("abbr", "영문 약어가")):
         seen = {}
         for key, item in names.items():
             value = name_key(item.get(field, ""))
@@ -155,14 +162,14 @@ def check_words(entries, changed):
                 continue
             other = seen.setdefault(value, key)
             if other != key and (other in changed or key in changed):
-                raise HTTPException(409, f"‘{names[other]['name']}’과 ‘{item['name']}’의 {label}이 같습니다 · {item[field]}")
+                yield {other, key}, f"‘{names[other]['name']}’과 ‘{item['name']}’의 {label} 같습니다 · {item[field]}"
     for key, item in names.items():
         for alias in item.get("synonyms", []):
             other = name_key(alias)
             if other in names and (key in changed or other in changed):
-                raise HTTPException(409, f"‘{alias}’은 ‘{item['name']}’의 동의어입니다. {PROMOTE}")
+                yield {other, key}, f"‘{alias}’은 ‘{item['name']}’의 동의어입니다. {PROMOTE}"
         if key in changed and key in map(name_key, item.get("forbidden", [])):
-            raise HTTPException(409, f"‘{item['name']}’의 금칙어에 자기 이름이 있습니다.")
+            yield {key}, f"‘{item['name']}’의 금칙어에 자기 이름이 있습니다."
 
 
 PROMOTE = "표준 단어로 쓰려면 뜻이 다른 단어 정의를 적어 단어 추가로 신청하세요."
@@ -316,7 +323,7 @@ TERM_COLUMNS = {
     **CHANGE_COLUMNS,
     **{key: f"json_extract({TERM_ENTRY},'$.{key}')" for key in ("description", "abbr", "domain", "english", "words")},
     **{key: f"coalesce(json_extract(m.payload,'$.{key}'),json_extract({TERM_ENTRY},'$.sources[0].{key}'))"
-       for key in ("column", "system", "table", "schema")},
+       for key in ("column", "system", "table")},
     **{key: f"json_extract(m.payload,'$.{key}')" for key in ("datatype", "korean")},
 }
 
@@ -346,7 +353,8 @@ def change_list(store, status, batch, q, offset, limit, action, kind="", column_
     select = "SELECT c.*,b.kind,b.author,b.submitted,b.label"
     if status != "pending":
         source += " LEFT JOIN review_originals o ON o.change_id=c.id"
-        select += ",o.proposed AS submitted_entry,o.warnings AS submitted_warnings"
+        source += " LEFT JOIN undone u ON u.change_id=c.id LEFT JOIN changes v ON v.id=u.by_change"
+        select += ",o.proposed AS submitted_entry,o.warnings AS submitted_warnings,v.batch AS undone"
     if kind == "terms":
         source += """ LEFT JOIN design_rows m ON m.rowid=(
             SELECT r.rowid FROM design_rows r WHERE r.change_id=c.id ORDER BY r.line LIMIT 1)"""
@@ -371,9 +379,10 @@ def change_list(store, status, batch, q, offset, limit, action, kind="", column_
             if payload := entry.pop("mapping", None):
                 mapping = json.loads(payload)
                 entry["mapping"] = {key: mapping.get(key, "") for key in
-                                    ("line", "column", "system", "table", "datatype", "schema", "korean", "basis")}
+                                    ("line", "column", "system", "table", "datatype", "korean", "basis")}
             for key, target in (("prior", "before"), ("proposed", "after"), ("warnings", "warnings")):
                 entry[target] = json.loads(entry.pop(key))
+            entry["cascade"] = cascade_origin(entry["label"])
             items.append(entry)
         terms = [row for row in items if row["kind"] == "terms" and row["after"]]
         if terms:
@@ -397,10 +406,10 @@ def change_list(store, status, batch, q, offset, limit, action, kind="", column_
         return {"total": total, "items": items}
 
 
-def paired_words(db, batch, selected, corrections):
-    pending = db.execute("SELECT id,prior,proposed FROM changes WHERE batch=? AND status='pending'", (batch,))
+def word_links(rows):
+    """한 묶음에서 서로 기대는 단어 변경: 동의어 승격(원래 단어, 새 단어)과 양방향 유의어."""
     added, removed, similar = {}, [], {}
-    for cid, prior, proposed in pending:
+    for cid, prior, proposed in rows:
         before, after = json.loads(prior), json.loads(proposed)
         if not after or is_deleted(after):
             continue
@@ -412,22 +421,28 @@ def paired_words(db, batch, selected, corrections):
             removed.append((cid, alias, before))
         for other in set(map(name_key, after.get("similar", []))) - set(map(name_key, before.get("similar", []))):
             similar[key, other] = cid
+    return ([(owner, added[alias], alias, before) for owner, alias, before in removed if alias in added],
+            [(a, similar[other, key], key, other) for (key, other), a in similar.items() if (other, key) in similar])
+
+
+def paired_words(db, batch, selected, corrections):
+    promoted, mutual = word_links(db.execute("SELECT id,prior,proposed FROM changes WHERE batch=? AND status='pending'", (batch,)))
 
     def together(a, b):
         if (a in selected) != (b in selected):
             raise HTTPException(409, "서로 연결된 단어 변경입니다. 같은 묶음에서 두 항목을 함께 선택해 처리하세요.")
         return a in selected
 
-    for owner, alias, before in removed:
-        if alias not in added or not together(owner, added[alias]) or corrections is None:
+    for owner, promotion, alias, before in promoted:
+        if not together(owner, promotion) or corrections is None:
             continue
-        new = corrections[added[alias]]
+        new = corrections[promotion]
         meaning = name_key(new.get("description", ""))
         if name_key(new["name"]) != alias or not meaning or meaning in (
                 name_key(before.get("description", "")), name_key(corrections[owner].get("description", ""))):
             raise HTTPException(409, f"동의어에서 승격하는 단어의 이름을 유지하고 ‘{before['name']}’와 다른 정의를 입력하세요.")
-    for (key, other), a in similar.items():
-        if (other, key) in similar and together(a, similar[other, key]) and corrections is not None:
+    for a, b, key, other in mutual:
+        if together(a, b) and corrections is not None:
             after = corrections[a]
             if name_key(after["name"]) != key or other not in map(name_key, after.get("similar", [])):
                 raise HTTPException(409, "한 쌍의 유의어는 양쪽 이름과 연결을 유지하세요. 관계를 바꾸려면 함께 반려하세요.")
@@ -655,16 +670,44 @@ def term_changes(store, db, rows, final):
                 relations.follow_sources(db, before, after)
 
 
+def replace_domains(impact, replacements):
+    """지워지는 도메인을 쓰던 용어에 고른 대체 도메인을 넣는다."""
+    for row in impact["terms"]:
+        if row["group"]:
+            replacement = replacements.get(row["before"]["line"])
+            if replacement not in impact["choices"][row["group"]]:
+                raise HTTPException(409, "연결된 용어마다 같은 분류어의 대체 도메인을 선택하세요.")
+            row["after"]["domain"] = replacement
+
+
+CASCADE = "요청 #{} 연쇄 반영"
+
+
+def cascade_origin(label):
+    """단어·도메인 변경에 따라 함께 바뀐 묶음이면 그 변경의 요청 번호."""
+    found = re.fullmatch(re.escape(CASCADE).replace(r"\{\}", r"(\d+)"), label or "")
+    return int(found[1]) if found else None
+
+
+def cascade(store, db, batch, effects, note, reviewer, address, decided):
+    """단어·도메인 변경에 따라 바뀌는 용어와 도메인을 승인본에 반영하고 이력에 남긴다."""
+    for kind, edits in effects.items():
+        updated = modified(store, db, kind, edits)
+        label = CASCADE.format(batch["id"])
+        revision = publish(db, kind, updated, label, reviewer, address, decided)
+        linked = db.execute("INSERT INTO batches(kind,label,author,submitted,address,base) VALUES(?,?,?,?,?,?)",
+                            (kind, label, batch["author"], batch["submitted"], batch["address"], None)).lastrowid
+        db.executemany("""INSERT INTO changes(batch,action,name,prior,proposed,warnings,status,reviewer,decided,note,fingerprint)
+                          VALUES(?,'edit',?,?,?,'[]','approved',?,?,?,?)""",
+                       ((linked, after["name"], encode(before), encode(after), reviewer, decided, note, revision)
+                        for before, after in edits))
+
+
 def approve(store, db, batch, rows, body, reviewer, address, decided):
     final, effects, impact, selected = preview_changes(store, db, batch, rows, body.corrections)
     if (body.corrections or body.impact) and body.impact != impact["version"]:
         raise HTTPException(409, "영향받는 항목이 달라졌습니다. 승인 창을 다시 열어 주세요.")
-    for row in impact["terms"]:
-        if row["group"]:
-            replacement = body.replacements.get(row["before"]["line"])
-            if not body.impact or replacement not in impact["choices"][row["group"]]:
-                raise HTTPException(409, "연결된 용어마다 같은 분류어의 대체 도메인을 선택하세요.")
-            row["after"]["domain"] = replacement
+    replace_domains(impact, body.replacements if body.impact else {})
     for cid, result in impact.get("corrected", {}).items():
         save_correction(db, cid, result, batch["kind"])
     if batch["kind"] == "words":
@@ -680,16 +723,7 @@ def approve(store, db, batch, rows, body, reviewer, address, decided):
             actual = final[identity(batch["kind"], approved)]
             if proposed.get("id") != actual.get("id"):
                 db.execute("UPDATE changes SET proposed=? WHERE id=?", (encode({**proposed, "id": actual["id"]}), row["id"]))
-    for kind, edits in effects.items():
-        updated = modified(store, db, kind, edits)
-        label = f"요청 #{batch['id']} 연쇄 반영"
-        revision = publish(db, kind, updated, label, reviewer, address, decided)
-        linked = db.execute("INSERT INTO batches(kind,label,author,submitted,address,base) VALUES(?,?,?,?,?,?)",
-                            (kind, label, batch["author"], batch["submitted"], batch["address"], None)).lastrowid
-        db.executemany("""INSERT INTO changes(batch,action,name,prior,proposed,warnings,status,reviewer,decided,note,fingerprint)
-                          VALUES(?,'edit',?,?,?,'[]','approved',?,?,?,?)""",
-                       ((linked, after["name"], encode(before), encode(after), reviewer, decided, body.note.strip(), revision)
-                        for before, after in edits))
+    cascade(store, db, batch, effects, body.note.strip(), reviewer, address, decided)
     return version
 
 
@@ -744,6 +778,21 @@ def cell_changes(kind, existing, edits, book):
     return changes
 
 
+def revived(store, db, kind, row):
+    """삭제를 푼 항목. 사전에서 계산했던 약어·영문명은 지금 단어 사전으로 다시 맞춘다."""
+    after = {**row, "deleted": ""}
+    archived = kind == "terms" and db.execute("SELECT fields FROM removed_term_fields WHERE term=?", (relations._key(row),)).fetchone()
+    if archived:
+        book = links.catalog(store, db)
+        parts = book.parts(after)
+        for key in json.loads(archived[0]):
+            value = links.computed(book.words, parts, key)
+            if not value:
+                raise HTTPException(409, "용어를 복원하기 전에 현재 구성 단어와 영문 표기를 확인하세요.")
+            after[key] = value
+    return after
+
+
 def restore(store, kind, lines, reviewer, note, address):
     """관리자가 삭제(DEL_YN=Y)한 항목을 되살린다. 승인과 같이 새 판을 내고 이력에 '복원'으로 남긴다."""
     if not reviewer.strip() or not lines:
@@ -757,18 +806,7 @@ def restore(store, kind, lines, reviewer, note, address):
             row = existing.get(by_line.get(line))
             if not row or not is_deleted(row):
                 raise HTTPException(409, f"{line}행은 삭제된 항목이 아닙니다. 사전을 새로 읽어 주세요.")
-            after = {**row, "deleted": ""}
-            if kind == "terms":
-                book = links.catalog(store, db)
-                parts = book.parts(after)
-                archived = db.execute("SELECT fields FROM removed_term_fields WHERE term=?", (relations._key(row),)).fetchone()
-                if archived:
-                    for key in json.loads(archived[0]):
-                        value = links.computed(book.words, parts, key)
-                        if not value:
-                            raise HTTPException(409, "용어를 복원하기 전에 현재 구성 단어와 영문 표기를 확인하세요.")
-                        after[key] = value
-            existing[by_line[line]] = after
+            after = existing[by_line[line]] = revived(store, db, kind, row)
             edits.append((row, after))
         if kind == "words":
             check_words(existing.values(), {name_key(after["name"]) for _, after in edits})

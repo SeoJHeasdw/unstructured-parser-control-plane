@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field as Body, PositiveInt
 from app.standards import naming, term_check, workflow, evidence, columns, reader, assist, library, links, import_sheet
 from app.standards import practice, relations, designs, column_filters, usage, register, registration_agent, similar, rules
 from app.standards import recommendation_board, recommendation_jobs, recommendation_metrics, recommendation_review
-from app.standards import recommendations, registration_metrics, registration_stream, works
+from app.standards import recommendations, registration_metrics, registration_stream, undo, works
 from app.standards.dictionary import ISSUES, KINDS, build_words, comparable, is_deleted, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
@@ -338,6 +338,31 @@ def restore(request: Request, kind: str, body: Restore):
     return workflow.restore(store, _kind(kind), body.lines, body.reviewer, body.note, request.client.host if request.client else "")
 
 
+class Undo(BaseModel):
+    change: int = Body(..., ge=1)
+    whole: bool = False
+
+
+class UndoApply(Undo):
+    version: str = Body(..., min_length=1, max_length=64)
+    replacements: dict[int, str] = Body(default_factory=dict)
+    reviewer: str = Body(..., min_length=1, max_length=40)
+    note: str = Body("", max_length=500)
+
+
+@router.post("/undo/preview")
+def undo_preview(request: Request, body: Undo):
+    """승인된 변경 한 건(또는 그 신청 묶음 전체)을 되돌리면 바뀌는 것. 저장하지 않는다."""
+    return undo.preview(_store(request), body.change, body.whole)
+
+
+@router.post("/undo")
+def undo_apply(request: Request, body: UndoApply):
+    store = _store(request)
+    _admin(request, store)
+    return undo.apply(store, body, request.client.host if request.client else "")
+
+
 @router.post("/dictionary/{kind}/preview")
 def preview(request: Request, kind: str, body: Pasted):
     """붙여 넣은 사전을 저장하지 않고 읽어 본다."""
@@ -615,7 +640,6 @@ class Note(BaseModel):
 
 
 class Advice(BaseModel):
-    schema_name: str = Body("", alias="schema", max_length=200)
     source: int | None = None
     system: str = Body("", max_length=200)
     column: str = Body(..., min_length=1, max_length=200)
@@ -939,8 +963,8 @@ def design_template(request: Request, mode: Literal["add", "remove"] = "add"):
     return _download(request, workbook([("원천 행", headers, []), ("작성 안내", ["열", "필수", "적는 것"], guide)]), name)
 
 
-RULE_HINTS = {"원천 시스템": "시스템 약칭. 예: MNT", "원천 스키마": "스키마(소유자). 없으면 비움",
-              "원천 테이블": "물리 테이블 이름", "원천 컬럼": "물리 컬럼 이름",
+RULE_HINTS = {"원천 시스템": "시스템 약칭. 예: MNT",
+              "원천 테이블": "물리 테이블 이름", "원천 컬럼": "물리 컬럼 이름. 점이 들어 있어도 그대로",
               "자료형": "DBMS에 적힌 그대로. 예: VARCHAR2(20)", "기존 한글명": "원천에 있던 한글 컬럼명",
               "기존 설명": "원천에 있던 컬럼 설명"}
 

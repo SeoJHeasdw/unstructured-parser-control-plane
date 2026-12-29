@@ -49,12 +49,10 @@ function TermSummary({graph,go}:Context) {
       {!paths.length ? <p>연결한 원천이 없습니다. 수정 요청에서 시스템과 테이블, 컬럼을 지정할 수 있습니다.</p> :
         <div className="rd-paths">
           <div><span>시스템</span><span>테이블</span><span>컬럼</span></div>
-          {paths.map(n => {
-            const fields = n.path?.split('.') ?? [];
-            return <button key={n.path} aria-label={n.path+' 사용 용어 보기'} title="이 컬럼에 연결된 용어와 문서 보기" onClick={() => go(n)}>
-              <b>{fields.at(-3) || '미상'}</b><span>{fields.at(-2)}</span><strong>{n.label}</strong><ChevronRight size={16}/>
-            </button>;
-          })}
+          {paths.map(n =>
+            <button key={n.path} aria-label={n.path+' 사용 용어 보기'} title="이 컬럼에 연결된 용어와 문서 보기" onClick={() => go(n)}>
+              <b>{n.system || '미상'}</b><span>{n.table}</span><strong>{n.label}</strong><ChevronRight size={16}/>
+            </button>)}
         </div>}
     </section>
     {!!same.length && <section className="rd-other">
@@ -70,7 +68,7 @@ function Usage({graph,go}:Context) {
   const [system,setSystem] = useState('');
   const terms = graph.nodes.filter(n => n.kind === 'terms');
   const paths = new Set(terms.flatMap(n => n.paths ?? []));
-  const systems = [...new Set([...paths].filter(p => p.split('.').length >= 3).map(p => p.split('.')[0]))];
+  const systems = [...new Set([...paths].filter(p => p.split('.').length >= 3).map(p => p.split('.')[0]).filter(Boolean))];
   const matches = terms.filter(n => (!system || n.paths?.some(p => p.startsWith(system+'.'))) &&
     [n.label,n.meta,n.description].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
   const type = graph.focus.kind === 'words' ? '단어를' : '도메인을';

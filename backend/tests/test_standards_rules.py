@@ -98,7 +98,7 @@ def test_every_dictionary_check_can_be_triggered_and_is_explained():
         "용어 ID\t용어\t영문 약어\t원천 매핑 현황\t용어 설명\t시스템",
         "T1\t고객 번호\tCUST_NO\tA..B\t고객\t", "T2\t주문 번호\tORD_NO\tORD.ORD_NO\t주문\t",
         "T3\t설비 명\tEQUIP_NM\tMNT.EQ.NM, MNT.HIS.NM\t설비\t", "T3\t설비 명\tEQUIP_NM\tMNT.EQ.NM\t다른 설명\t",
-        "T4\t설비 번호\tEQUIP_NO\t\t설비\tMNT"]))
+        "T4\t설비 번호\tEQUIP_NO\t\t설비\tMNT", "T5\t사본 명\tCPY_NM\tVLT.CPY.kind.name\t사본\t"]))
     assert words | domains | terms == set(ISSUES)
     explained = {code for rule in rules.RULES for code in rule.issues}
     assert explained == set(ISSUES), set(ISSUES) - explained
@@ -144,8 +144,8 @@ def test_the_row_templates_have_the_fixed_columns_and_read_back(client):
     screen = (ROOT / "frontend/src/standards/DesignImport.tsx").read_text(encoding="utf-8")
     shown = re.search(r"const TEMPLATE = \{add:\[([^\]]*)\], remove:\[([^\]]*)\]\}", screen)
     assert [re.findall(r"'([^']+)'", part) for part in shown.groups()] == [list(designs.TEMPLATE["add"]), list(designs.TEMPLATE["remove"])]
-    pasted = read_pasted("\t".join(designs.TEMPLATE["add"]) + "\nMNT\tMNT_OWN\tEQ\tEQNO\tVARCHAR2(20)\t설비 번호\t설비를 구별하는 번호",
+    pasted = read_pasted("\t".join(designs.TEMPLATE["add"]) + "\nMNT\tEQ\tEQNO\tVARCHAR2(20)\t설비 번호\t설비를 구별하는 번호",
                          columns.FIELDS)
     row = pasted.rows[0][1]
-    assert [pasted.cell(row, key) for key in ("system", "schema", "table", "column", "datatype", "korean", "definition")] == [
-        "MNT", "MNT_OWN", "EQ", "EQNO", "VARCHAR2(20)", "설비 번호", "설비를 구별하는 번호"]
+    assert [pasted.cell(row, key) for key in ("system", "table", "column", "datatype", "korean", "definition")] == [
+        "MNT", "EQ", "EQNO", "VARCHAR2(20)", "설비 번호", "설비를 구별하는 번호"]

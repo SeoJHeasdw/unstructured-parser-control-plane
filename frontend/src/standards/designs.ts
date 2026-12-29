@@ -10,7 +10,7 @@ export const stateHelp: Record<keyof typeof states, string> = {
   ready: '컬럼명·기존 한글명을 단어 사전으로 풀어 채웠습니다. 신청 전에 목록에서 검토합니다.',
   ai: '예전 AI 초안이 붙어 있습니다. 적용하거나 기존 값을 유지합니다.',
   reviewed: '사람이 고치거나 골라 확인했습니다. 신청할 수 있습니다.',
-  linked: '승인된 용어의 원천 매핑에 이미 있는 원천입니다. 새로 신청할 것이 없습니다.',
+  linked: '승인된 용어의 원천 매핑에 있는 원천입니다. 새로 신청할 것이 없습니다.',
   pending: '용어 신청이 승인 관리에서 처리를 기다립니다. 처리 전까지 잠깁니다.',
   rejected: '반려됐습니다. 원천 컬럼을 눌러 의견을 보고 고친 뒤 다시 신청합니다.',
   approved: '신청한 용어가 승인돼 사전에 들어갔습니다.',
@@ -21,7 +21,8 @@ export type Draft = Pick<Column,'name'|'abbr'|'definition'|'basis'|'citation'|'t
 export type Version = {line:number; version:number};
 export const originLabels = {term:'용어 사전', words:'단어 조합', domain:'도메인 사전', dictionary:'사전값', manual:'직접 입력', ai:'AI 추천'};
 export type Row = Column & Version & {origins?:Record<string, keyof typeof originLabels>; state:keyof typeof states; domain:string; words:string; draft?:Draft; batch?:number; note?:string;
-  english?:string; area?:string; deleted?:string; deleted_by?:string; deleted_at?:string};
+  english?:string; area?:string; deleted?:string; deleted_by?:string; deleted_at?:string;
+  /** 용어 사전에만 있던 원천을 동기화하며 더한 때 */ synced?:string};
 export type Edit = Version & {values?:Record<string,string>; accept?:boolean; target?:SourceTarget; inference?:string; clear_target?:boolean};
 export type Page = {design:Design; matched:number; ready:number; available?:number; empty?:number; counts:Partial<Record<keyof typeof states,number>>; systems:Record<string,number>; rows:Row[]};
 /** empty: 용어가 빈 행만. state가 'deleted'일 때만 삭제(DEL_YN=Y)한 행이 보인다. */
@@ -53,7 +54,8 @@ export const template = (mode:'add'|'remove') => standardsUrl(root+'/template?mo
 export const master = () => send<{design:number}>(root+'/master');
 type Scope = {lines:number[]} | {filters:Filter; count:number};
 export type RowsInput = PasteRequest & {samples?:boolean; system?:string; table?:string; area?:string};
-export type Added = {added:number; same:number; deleted:number; invalid:number[]; invalid_count:number;
+/** filled: 동기화로 용어 사전에서 온 행 가운데 빈 자료형·기존 한글명 등을 채울 행 */
+export type Added = {added:number; filled?:number; same:number; deleted:number; invalid:number[]; invalid_count:number;
   sample:Partial<Row>[]; samples?:Record<number,string>};
 export type Listed = {preview:string; found:number; pending:number; missing:number; invalid_count:number};
 /** 원천 컬럼 더하기. apply가 거짓이면 새 행·이미 있는 행·삭제된 행 수만 센다. */

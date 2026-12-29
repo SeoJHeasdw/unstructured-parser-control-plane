@@ -77,3 +77,15 @@
   .review-main, .ui-dialog .review-decide.gov-form { overflow:visible; }
   .ui-dialog .review-decide.gov-form { border-top:1px solid var(--rule); border-left:0; }
 }
+
+:is(.undo-held,.undo-list) > header > span { color:var(--ink-3); font-size:var(--fs-sm); }
+:is(.undo-held,.undo-list) > ul { display:grid; gap:6px; margin:0; padding:0; font-size:var(--fs-sm); line-height:var(--leading-ui); list-style:none; }
+:is(.undo-held,.undo-list) li > :is(b,.review-action) { margin-right:6px; }
+.undo-held li > svg { margin-right:6px; color:var(--warn); vertical-align:-2px; }
+.undo-list > ul { gap:0; }
+.undo-list li { padding:7px 0; border-bottom:1px solid var(--rule); overflow-wrap:anywhere; }
+.undo-list li > .review-summary { display:inline; }
+.undo-list li > small { display:block; color:var(--ink-3); font-size:var(--fs-xs); }
+.review-main > .undo-scope { justify-self:start; }
+.review-undone { color:var(--ink-3); }
+.review-when { white-space:nowrap; }

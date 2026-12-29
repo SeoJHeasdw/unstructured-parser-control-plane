@@ -1,4 +1,4 @@
-"""모델링팀의 원천 마스터(원천 컬럼 한 목록)와 용어별 신청. 행은 시스템·스키마·테이블·컬럼으로 알아본다."""
+"""모델링팀의 원천 마스터(원천 컬럼 한 목록)와 용어별 신청. 행은 시스템·테이블·컬럼으로 알아본다."""
 from collections import defaultdict
 import hashlib
 import json
@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 from app.standards import column_filters, columns, links, naming, workflow
 from app.standards.dictionary import (FORMATS, TERM_ABBR, Term, is_deleted, domain_code, domain_label, make_source, merge_sources, name_key,
-                                      short_path, source_path, to_dict)
+                                      source_path, source_problem, to_dict)
 from app.standards.workflow import encode
 
 PAGE = 100
@@ -17,11 +17,10 @@ EDITABLE = {"name", "abbr", "definition", "domain", "system", "table"}
 LOCKED = {"approved", "pending", "deleted"}
 MASTER = "원천 마스터"
 LINKED = "원천 매핑 일치"
-SCHEMA_CHECK = "스키마 확인 필요"
 STATES = {"missing": "입력 필요", "ready": "사전으로 채움", "ai": "AI 초안", "reviewed": "검토 완료", "linked": "이미 매핑됨",
           "pending": "승인 대기", "rejected": "반려", "approved": "승인 완료", "deleted": "삭제"}
-TEMPLATE = {"add": ("원천 시스템", "원천 스키마", "원천 테이블", "원천 컬럼", "자료형", "기존 한글명", "기존 설명"),
-            "remove": ("원천 시스템", "원천 스키마", "원천 테이블", "원천 컬럼")}
+TEMPLATE = {"add": ("원천 시스템", "원천 테이블", "원천 컬럼", "자료형", "기존 한글명", "기존 설명"),
+            "remove": ("원천 시스템", "원천 테이블", "원천 컬럼")}
 
 
 def metadata(db, design):
@@ -37,15 +36,7 @@ def listing(store):
 
 
 def origin(row):
-    return make_source(row.get("system", ""), row.get("table", ""), row.get("column", ""), row.get("schema") or "")
-
-
-def crowded(db, design):
-    """원천 마스터에 스키마만 다른 행이 있는 시스템·테이블·컬럼."""
-    return columns.crowded_paths({"system": system or "", "schema": schema, "table": table or "", "column": column or ""}
-                                 for system, schema, table, column in db.execute(
-        """SELECT DISTINCT system,json_extract(payload,'$.schema'),tbl,json_extract(payload,'$.column')
-           FROM design_rows WHERE design=? AND state!='deleted'""", (design,)))
+    return make_source(row.get("system", ""), row.get("table", ""), row.get("column", ""))
 
 
 def state(row):
@@ -102,8 +93,8 @@ class Recommendations:
         for domain in book.domains.values():
             self.domains[name_key(domain["name"])].append(domain)
 
-    def analyze(self, column, korean, system="", table="", schema="", shared=False):
-        result = columns.analyze(self.lexicon, column, korean, system, table, schema, shared)
+    def analyze(self, column, korean, system="", table=""):
+        result = columns.analyze(self.lexicon, column, korean, system, table)
         if result["basis"] in (LINKED, "원천 매핑 중복", "동명 용어 · 원천 확인 필요"):
             return result
         names = {name: naming.spaced_name(name, self.lexicon, column) for name in {result["name"], *result["candidates"]}}
@@ -111,8 +102,8 @@ class Recommendations:
         result["candidates"] = list(dict.fromkeys(names[name] for name in result["candidates"]))
         return result
 
-    def complete(self, row, shared=False):
-        matches = self.lexicon.at_source(origin(row), crowded=shared)
+    def complete(self, row):
+        matches = self.lexicon.at_source(origin(row))
         term = matches[0] if len(matches) == 1 and name_key(matches[0].name) == name_key(row["name"]) else None
         term = term or self.lexicon.terms_by_name.get(name_key(row["name"]))
         key = (row["name"], term.line if term else None, row.get("datatype", ""))
@@ -148,7 +139,6 @@ def prepare(store, db, body, rows):
     for row in rows:
         row["system"] = row.get("system") or body.system.strip()
         row["table"] = row.get("table") or body.table.strip()
-    shared = columns.crowded_paths(rows)
     results, samples = {}, {}
     for row in rows:
         sample = row.pop("sample", "")
@@ -159,13 +149,12 @@ def prepare(store, db, body, rows):
         for key in ("definition", "domain"):
             if row.get(key):
                 row["source_" + key] = row[key]
-        path = name_key(short_path(origin(row)))
-        key = row["column"], row["korean"], origin_key(row) if path in lexicon.by_source else None
+        path = name_key(source_path(origin(row)))
+        key = row["column"], row["korean"], bool(row["table"]), path if path in lexicon.by_source else ""
         if key not in results:
-            results[key] = rules.analyze(row["column"], row["korean"], row["system"], row["table"],
-                                         row.get("schema") or "", path in shared)
+            results[key] = rules.analyze(row["column"], row["korean"], row["system"], row["table"])
         row.update(results[key])
-        rules.complete(row, path in shared)
+        rules.complete(row)
     return samples
 
 
@@ -193,7 +182,7 @@ def shown(key):
 
 DRAFTED = {"name", "definition", "abbr", "domain", "words", "basis"}
 COLUMNS = {key: shown(key) for key in ("column", "name", "definition", "abbr", "domain", "words", "basis", "english",
-                                      "datatype", "schema", "korean")}
+                                      "datatype", "korean")}
 COLUMNS |= {"line": "r.line", "state": "r.state", "system": "r.system", "table": "r.tbl"}
 
 
@@ -317,7 +306,7 @@ def edit(store, design, edits):
             previous = origin_key(row)
             row.update(values)
             if previous != origin_key(row):
-                if not row["table"] or any(re.search(r"[.,;、\r\n]", row[k]) for k in ("system", "table")):
+                if source_problem(origin(row)):
                     raise HTTPException(422, f"{patch.line}행의 원천 시스템·테이블을 확인하세요.")
                 moved.add(patch.line)
                 db.execute("""DELETE FROM registration_rows WHERE line=? AND registration IN
@@ -354,7 +343,6 @@ def edit(store, design, edits):
                 if key in seen and (line in moved or seen[key] in moved):
                     raise HTTPException(409, f"{seen[key]}행과 {line}행의 원천이 같습니다. 삭제 행도 확인해 주세요.")
                 seen[key] = line
-            reconcile(store, db, design)
         return bump(db, design)
 
 
@@ -371,9 +359,7 @@ def suggest(store, design, body, chat):
     with store.session() as db:
         sheet = metadata(db, design)
         row = checked(db, design, body.line, body.version)
-        shared = name_key(short_path(origin(row))) in crowded(db, design)
     args = SimpleNamespace(column=row["column"], korean=row["name"], table=row["table"], system=row["system"],
-                           schema=row.get("schema") or "", crowded=shared,
                            sample=body.sample, datatype=row["datatype"], domain=sheet["area"], source=sheet["source"],
                            hint="", generate=True, allow_inference=body.allow_inference, allow_name=body.allow_name)
     result = columns.advise(store, args, chat)
@@ -400,9 +386,9 @@ def export_rows(store, design):
     with store.session() as db:
         info = metadata(db, design)
         rows = [unpack(r) for r in db.execute(SELECT + "r.design=? ORDER BY r.line", (design,))]
-    return info["label"], [(MASTER, ["행", "업무 영역", "원천 시스템", "원천 스키마", "원천 테이블", "원천 컬럼",
+    return info["label"], [(MASTER, ["행", "업무 영역", "원천 시스템", "원천 테이블", "원천 컬럼",
                        "자료형", "기존 한글명", "용어", "용어 설명", "영문 컬럼명", "도메인", "단어 조합", "산출 기준", "업무 근거", "신청 번호", "처리 의견", "상태", "미적용 AI 용어", "미적용 AI 설명", "AI 근거"],
-        [[r["line"], info["area"], *[r.get(k, "") for k in ("system", "schema", "table", "column", "datatype", "korean",
+        [[r["line"], info["area"], *[r.get(k, "") for k in ("system", "table", "column", "datatype", "korean",
             "name", "definition", "abbr", "domain", "words", "basis", "citation", "batch", "note")], STATES[r["state"]],
           *[r.get("draft", {}).get(k, "") for k in ("name", "definition")],
           r.get("draft", {}).get("citation") or r.get("draft", {}).get("basis", "")] for r in rows])]
@@ -450,7 +436,7 @@ def check_request(store, design, body):
     with store.session() as db:
         _, rows = _requested(store, db, design, body)
         version = dictionary_version(db)
-        changes, _, held = screened(rows, request_terms(store, db), links.catalog(store, db), store.lexicon(db), crowded(db, design))
+        changes, _, held = screened(rows, request_terms(store, db), links.catalog(store, db), store.lexicon(db))
     lines = {line for item in held for line in item["lines"]}
     return {"dictionary_version": version, "rows": len(rows), "ready": len(rows) - len(lines), "terms": len(changes), "held": len(lines), "held_lines": sorted(lines), "conflicts_total": len(held),
             "conflicts": [{**item, "lines": item["lines"][:50], "count": len(item["lines"])} for item in held[:SHOWN_CONFLICTS]]}
@@ -487,9 +473,9 @@ def enqueue_rows(store, db, info, rows, body, address, *, validate=None):
     book = links.catalog(store, db)
     held = []
     if getattr(body, "held", None) is None:
-        changes, groups = grouped_changes(rows, current, book, store.lexicon(db), crowded(db, design))
+        changes, groups = grouped_changes(rows, current, book, store.lexicon(db))
     else:
-        changes, groups, held = screened(rows, current, book, store.lexicon(db), crowded(db, design))
+        changes, groups, held = screened(rows, current, book, store.lexicon(db))
         lines = sorted({line for item in held for line in item["lines"]})
         if len(lines) != body.held or lines != sorted(body.held_lines or []) or not changes:
             raise HTTPException(409, "보류할 행이 달라졌습니다. 충돌을 다시 확인하고 신청하세요." if changes else "보류한 행을 빼면 신청할 행이 없습니다.")
@@ -508,9 +494,9 @@ def enqueue_rows(store, db, info, rows, body, address, *, validate=None):
 FIELDS = {"abbr": "영문 약어", "domain": "도메인", "definition": "용어 설명", "english": "영문명"}
 
 
-def screened(rows, current, book, lexicon, shared=frozenset()):
+def screened(rows, current, book, lexicon):
     held = []
-    changes, groups = grouped_changes(rows, current, book, lexicon, shared, held)
+    changes, groups = grouped_changes(rows, current, book, lexicon, held)
     return changes, groups, held
 
 
@@ -528,7 +514,7 @@ def _differences(rows):
     return out
 
 
-def grouped_changes(rows, current, book, lexicon, shared=frozenset(), held=None):
+def grouped_changes(rows, current, book, lexicon, held=None):
     by_name, entries = defaultdict(list), {}
     for entry in current.get("entries", []):
         by_name[name_key(entry["name"])].append(entry)
@@ -545,10 +531,10 @@ def grouped_changes(rows, current, book, lexicon, shared=frozenset(), held=None)
 
     def place(row):
         source = origin(row)
-        if any(re.search(r"[.,;、\r\n]", v) for v in source.values()):
-            raise HTTPException(422, f'{row["line"]}행의 시스템·테이블·컬럼을 한 칸씩 나누세요.')
+        if problem := source_problem(source):
+            raise HTTPException(422, f'{row["line"]}행의 시스템·테이블·컬럼을 한 칸씩 나누세요 · {problem}')
         key = name_key(row["name"])
-        linked = lexicon.at_source(source, crowded=name_key(short_path(source)) in shared)
+        linked = lexicon.at_source(source)
         matches = [entries[term.line] for term in linked] or [
             t for t in by_name.get(key, ()) if not t.get("sources") and t["abbr"] == row["abbr"]
             and (not row["domain"] or not t.get("domain") or name_key(t["domain"]) == name_key(row["domain"]))]
@@ -610,7 +596,7 @@ def grouped_changes(rows, current, book, lexicon, shared=frozenset(), held=None)
 
 
 def origin_key(row):
-    return tuple(name_key(row.get(key, "")) for key in ("system", "schema", "table", "column"))
+    return tuple(name_key(row.get(key, "")) for key in ("system", "table", "column"))
 
 
 def master(store):
@@ -632,19 +618,16 @@ def master(store):
             payload["line"] = line
             db.execute("""INSERT INTO design_rows(design,line,payload,search,system,tbl,state,change_id)
                           VALUES(?,?,?,?,?,?,?,?)""", (design, line, encode(payload), search, system, tbl, current, change))
-        if merged:
-            reconcile(store, db, design)
         db.execute("UPDATE designs SET total=? WHERE id=?", (len(merged), design))
         db.execute("INSERT INTO mapping_master VALUES(1,?)", (design,))
         return design
 
 
-def relinked(row, current, lexicon, rules, analyzed, shared=False):
+def relinked(row, current, lexicon, rules, analyzed):
     """승인된 사전에 맞춘 행과 상태. 사람이 고친 행은 같은 이름의 용어에 연결됐거나, 비어 있던 약어가 풀릴 때만 바꾼다."""
-    matches = lexicon.at_source(origin(row), crowded=shared)
     if current == "rejected":
         return row, current
-    held = shared and not matches and lexicon.unplaced(origin(row))
+    matches = lexicon.at_source(origin(row))
     term = matches[0] if len(matches) == 1 else None
     touched = current == "ai" or (row.get("reviewed") and current != "approved")
     if touched and (not term or name_key(term.name) != name_key(row["name"])):
@@ -664,92 +647,119 @@ def relinked(row, current, lexicon, rules, analyzed, shared=False):
         if current == "approved" and name_key(row["name"]) == name_key(term.name):
             return {**row, **{k: new[k] for k in ("name", "abbr", "domain", "definition", "words", "english")}}, current
         return new, state(new)
-    key = row["column"], row.get("korean", "")
+    key = row["column"], row.get("korean", ""), bool(row.get("table"))
     if key not in analyzed:
-        analyzed[key] = rules.analyze(*key)
+        analyzed[key] = rules.analyze(row["column"], row.get("korean", ""), table=row.get("table", ""))
     new.update(analyzed[key], domain=row.get("source_domain", ""), definition=row.get("source_definition", ""))
-    rules.complete(new, shared)
-    if held:
-        new["basis"] = SCHEMA_CHECK
+    rules.complete(new)
     return new, state(new)
 
 
 PERSONAL = {"reviewed", "described", "draft", "manual", "manual_column", "recommendation_context", "citation", "target"}
 
 
-def reconcile(store, db, design, restored=()):
-    shared = crowded(db, design)
-    if not shared and not restored:
-        return
+def rewrite(db, design, row, after, version):
+    """사전에 맞춘 행을 저장한다. 읽은 뒤에 다른 사람이 고친 행이면 그대로 두고 거짓을 돌려준다."""
+    text, search, system, table, _ = fields(row)
+    return bool(db.execute("""UPDATE design_rows SET version=version+1,payload=?,search=?,system=?,tbl=?,state=?,
+                              change_id=CASE WHEN ?='approved' THEN change_id END WHERE design=? AND line=? AND version=?""",
+                           (text, search, system, table, after, after, design, row["line"], version)).rowcount)
+
+
+def relink(store, db, design, items):
+    """(행, 상태, 판)을 승인된 사전에 맞춰 저장한다."""
     lexicon = store.lexicon(db)
-    rules = Recommendations(links.catalog(store, db), lexicon)
-    analyzed = {}
-    for line, current, payload in db.execute("""SELECT line,state,payload FROM design_rows WHERE design=?
-            AND state NOT IN ('pending','deleted','rejected')""", (design,)):
-        row = json.loads(payload)
-        ambiguous = name_key(short_path(origin(row))) in shared
-        if line not in restored and (not ambiguous or current not in ("approved", "linked")):
-            continue
-        new, after = relinked(row, current, lexicon, rules, analyzed, ambiguous)
-        if new != row or after != current:
-            text, search, system, table, _ = fields(new)
-            db.execute("""UPDATE design_rows SET version=version+1,payload=?,search=?,system=?,tbl=?,state=?,
-                          change_id=CASE WHEN ?='approved' THEN change_id END WHERE design=? AND line=?""",
-                       (text, search, system, table, after, after, design, line))
+    rules, analyzed = Recommendations(links.catalog(store, db), lexicon), {}
+    for row, current, version in items:
+        rewrite(db, design, *relinked(row, current, lexicon, rules, analyzed), version)
+
+
+def listed(db, design):
+    """원천 마스터에 있는 원천과 그 상태. 삭제한 행도 든다."""
+    return {tuple(name_key(value or "") for value in found): status for *found, status in db.execute(
+        """SELECT system,tbl,json_extract(payload,'$.column'),state FROM design_rows
+           WHERE design=? ORDER BY state!='deleted'""", (design,))}
+
+
+def append(db, design, rows):
+    """행을 목록 끝에 더한다. 있던 행의 번호와 순서는 바뀌지 않는다."""
+    start = db.execute("SELECT coalesce(max(line),0) FROM design_rows WHERE design=?", (design,)).fetchone()[0]
+    for line, row in enumerate(rows, start + 1):
+        row["line"] = line
+    db.executemany("INSERT INTO design_rows(design,line,payload,search,system,tbl,state) VALUES(?,?,?,?,?,?,?)",
+                   ((design, r["line"], *fields(r)) for r in rows))
+    db.execute("UPDATE designs SET total=(SELECT count(*) FROM design_rows WHERE design=?) WHERE id=?", (design, design))
+
+
+def unlisted(terms, known, counts):
+    """승인된 용어의 원천 가운데 원천 마스터에 없는 것."""
+    found = {}
+    for source in (s for term in terms for s in term.get("sources", [])):
+        key = origin_key(source)
+        if not source["system"]:
+            counts["no_system"] += 1
+        elif known.get(key) == "deleted":
+            counts["deleted"] += 1
+        elif key not in known:
+            found[key] = {**source, "datatype": "", "korean": "", "synced": workflow.now()}
+    return found
 
 
 def refresh(store):
-    """원천 마스터의 매핑 상태와 사전으로 채운 값을 승인된 사전에 맞춘다. 승인 대기·삭제 행은 두고, 계산하는 동안 바뀐 행은 건너뛴다."""
-    counts = {"linked": 0, "unlinked": 0, "filled": 0, "changed": 0, "schema_check": 0, "skipped": 0}
+    """원천 마스터를 승인된 사전에 맞춘다: 매핑 상태와 사전으로 채운 값을 고치고, 용어에만 있는 원천은 행으로 더한다.
+    승인 대기·삭제 행은 두고, 계산하는 동안 바뀐 행은 건너뛴다."""
+    counts = {"linked": 0, "unlinked": 0, "filled": 0, "changed": 0, "added": 0, "deleted": 0, "no_system": 0, "skipped": 0}
+    design = master(store)
     with store.session() as db:
-        item = db.execute("SELECT design FROM mapping_master WHERE id=1").fetchone()
-        if not item:
-            return counts
-        design = item[0]
-        snapshot = dictionary_version(db), metadata(db, design)["revision"]
+        snapshot = dictionary_version(db)
         lexicon = store.lexicon(db)
         rules, analyzed, edits = Recommendations(links.catalog(store, db), lexicon), {}, []
-        shared = crowded(db, design)
-        for line, version, current, payload in db.execute(
-                "SELECT line,version,state,payload FROM design_rows WHERE design=? AND state NOT IN ('pending','deleted')", (design,)):
+        for version, current, payload in db.execute(
+                "SELECT version,state,payload FROM design_rows WHERE design=? AND state NOT IN ('pending','deleted')", (design,)):
             row = json.loads(payload)
-            new, after = relinked(row, current, lexicon, rules, analyzed, name_key(short_path(origin(row))) in shared)
-            counts["schema_check"] += new["basis"] == SCHEMA_CHECK
+            new, after = relinked(row, current, lexicon, rules, analyzed)
             if new != row or after != current:
-                edits.append((new, current, after, line, version))
-    if not edits:
+                edits.append((new, current, after, version))
+        fresh = {key: relinked(row, "ready", lexicon, rules, analyzed)[0] for key, row in
+                 unlisted((store.read("terms", db) or {}).get("entries", []), listed(db, design), counts).items()}
+    if not edits and not fresh:
         return counts
     with store.session(write=True) as db:
-        if snapshot != (dictionary_version(db), metadata(db, design)["revision"]):
-            counts["skipped"] = len(edits)
+        if snapshot != dictionary_version(db):
+            counts["skipped"] = len(edits) + len(fresh)
             return counts
-        for new, before, after, line, version in edits:
-            text, search, system, table, _ = fields(new)
-            if not db.execute("""UPDATE design_rows SET version=version+1,payload=?,search=?,system=?,tbl=?,state=?,
-                                 change_id=CASE WHEN ?='approved' THEN change_id END WHERE design=? AND line=? AND version=?""",
-                              (text, search, system, table, after, after, design, line, version)).rowcount:
+        for new, before, after, version in edits:
+            if not rewrite(db, design, new, after, version):
                 counts["skipped"] += 1
                 continue
             counts["changed"] += 1
             counts["linked"] += after == "linked" != before
             counts["unlinked"] += before in ("linked", "approved") and after != before and after != "linked"
             counts["filled"] += before == "missing" and after in ("ready", "reviewed")
-        bump(db, design)
+        known = listed(db, design) if fresh else {}
+        added = [row for key, row in fresh.items() if key not in known]
+        if added:
+            append(db, design, added)
+            counts["added"] = len(added)
+        if added or counts["changed"]:
+            bump(db, design)
     return counts
 
 
+FACTS = ("datatype", "korean", "source_definition", "source_domain", "area")
+
+
 def add_rows(store, design, body, rows, apply):
-    """원천 컬럼을 더한다. 이미 있는 원천은 그대로 두고, 삭제한 원천은 되살리지 않고 따로 센다(관리자 복원)."""
+    """원천 컬럼을 더한다. 이미 있는 원천은 그대로 두고, 삭제한 원천은 되살리지 않고 따로 센다(관리자 복원).
+    용어 사전에서 온 행은 원천 DB의 사실(자료형·기존 한글명 등)이 비어 있으므로 빈 칸만 채운다."""
     with store.session(write=apply) as db:
         samples = prepare(store, db, body, rows)
         metadata(db, design)
-        existing, paths = {}, []
-        for item in db.execute("SELECT line,payload,state FROM design_rows WHERE design=?", (design,)):
+        existing = {}
+        for item in db.execute("SELECT version,payload,state FROM design_rows WHERE design=? ORDER BY state!='deleted'", (design,)):
             current = json.loads(item["payload"])
-            existing[origin_key(current)] = (item["line"], item["state"])
-            if item["state"] != "deleted":
-                paths.append(origin(current))
-        added, same, deleted, invalid, seen = [], [], [], [], set()
+            existing[origin_key(current)] = (current, item["state"], item["version"])
+        added, filled, same, deleted, invalid, seen = [], [], [], [], [], set()
         for row in rows:
             key = origin_key(row)
             if not row.get("table") or not row.get("column"):
@@ -757,34 +767,28 @@ def add_rows(store, design, body, rows, apply):
             elif key in seen:
                 same.append(row["line"])
             elif key in existing:
-                (deleted if existing[key][1] == "deleted" else same).append(row["line"])
+                current, status, version = existing[key]
+                facts = {k: row[k] for k in FACTS if row.get(k) and not current.get(k)}
+                if status == "deleted":
+                    deleted.append(row["line"])
+                elif facts and current.get("synced") and status != "pending":
+                    filled.append(({**current, **facts}, status, version))
+                else:
+                    same.append(row["line"])
             else:
                 added.append(row)
             seen.add(key)
-        shared = columns.crowded_paths(paths + added)
-        if shared:
-            lexicon = store.lexicon(db)
-            rules = Recommendations(links.catalog(store, db), lexicon)
-            analyzed = {}
-            for index, row in enumerate(added):
-                if name_key(short_path(origin(row))) in shared:
-                    added[index], _ = relinked(row, state(row), lexicon, rules, analyzed, True)
-        result = {"added": len(added), "same": len(same), "deleted": len(deleted), "invalid": invalid[:50],
-                  "invalid_count": len(invalid), "sample": [{k: r.get(k, "") for k in ("line", "system", "schema", "table", "column", "name", "abbr")}
+        result = {"added": len(added), "filled": len(filled), "same": len(same), "deleted": len(deleted), "invalid": invalid[:50],
+                  "invalid_count": len(invalid), "sample": [{k: r.get(k, "") for k in ("line", "system", "table", "column", "name", "abbr")}
                                                             for r in added[:20]]}
         if not apply:
             return result
-        if not added:
+        if not added and not filled:
             raise HTTPException(422, "더할 새 원천 컬럼이 없습니다.")
-        start = db.execute("SELECT coalesce(max(line),0) FROM design_rows WHERE design=?", (design,)).fetchone()[0]
-        lines = {}
-        for offset, row in enumerate(added, 1):
-            lines[row["line"]] = row["line"] = start + offset
-        db.executemany("INSERT INTO design_rows(design,line,payload,search,system,tbl,state) VALUES(?,?,?,?,?,?,?)",
-                       ((design, r["line"], *fields(r)) for r in added))
-        if shared:
-            reconcile(store, db, design)
-        db.execute("UPDATE designs SET total=(SELECT count(*) FROM design_rows WHERE design=?) WHERE id=?", (design, design))
+        given = [row["line"] for row in added]
+        append(db, design, added)
+        lines = dict(zip(given, (row["line"] for row in added)))
+        relink(store, db, design, filled)
         bump(db, design)
         return {**result, "samples": {lines[k]: v for k, v in samples.items() if k in lines}}
 
@@ -867,6 +871,8 @@ def restore(store, design, lines):
             if prior.get("state") in ("approved", "rejected"):
                 db.execute("UPDATE design_rows SET state=?,change_id=? WHERE design=? AND line=?",
                            (prior["state"], prior["change"], design, payload["line"]))
-        reconcile(store, db, design, set(lines))
+        relink(store, db, design, [(json.loads(r["payload"]), r["state"], r["version"]) for r in db.execute(
+            "SELECT payload,state,version FROM design_rows WHERE design=? AND state!='rejected' AND line IN ("
+            + ",".join("?" for _ in lines) + ")", (design, *lines)).fetchall()])
         bump(db, design)
         return {"count": len(rows)}

@@ -4,14 +4,13 @@ import re
 from fastapi import HTTPException
 
 from app.standards import assist, evidence, naming
-from app.standards.dictionary import make_source, name_key, short_path
+from app.standards.dictionary import make_source, name_key, source_path
 from app.standards.table import Field
 
 FIELDS = (
     Field("column", "원천 컬럼", ("원천칼럼", "원천컬럼", "칼럼명", "컬럼명", "컬럼", "물리명", "columnname", "column"), True),
     Field("table", "테이블", ("원천테이블", "테이블명", "테이블", "tablename", "table")),
     Field("system", "시스템", ("원천시스템", "시스템명", "시스템", "system")),
-    Field("schema", "스키마", ("원천스키마", "스키마", "schema", "owner")),
     Field("datatype", "자료형", ("원천데이터타입", "원천칼럼데이터타입", "데이터타입", "자료형", "datatype", "type")),
     Field("sample", "표본 값", ("표본값", "예시값", "샘플", "sample", "samples", "값예시")),
     Field("definition", "기존 설명", ("기존칼럼설명", "기존설명", "컬럼설명", "칼럼설명", "용어설명", "설명", "comments", "description")),
@@ -21,7 +20,7 @@ FIELDS = (
 
 
 def search_text(row):
-    search = " ".join(row.get(key, "") for key in ("system", "schema", "table", "column", "korean", "name",
+    search = " ".join(row.get(key, "") for key in ("system", "table", "column", "korean", "name",
                                                   "abbr", "definition", "domain", "words", "datatype", "english")).casefold()
     if " " in row.get("name", ""):
         search += " " + name_key(row["name"]).casefold()
@@ -44,17 +43,9 @@ def resolve(lexicon, name):
     return {"name": row["standard_name"], "abbr": row["abbr"], "basis": "단어 조합"}
 
 
-def crowded_paths(rows):
-    """스키마만 다른 원천이 둘 이상인 시스템·테이블·컬럼."""
-    schemas = {}
-    for row in rows:
-        schemas.setdefault(name_key(short_path(row)), set()).add(name_key(row.get("schema") or ""))
-    return {path for path, found in schemas.items() if len(found) > 1}
-
-
-def analyze(lexicon, column, korean="", system="", table="", schema="", crowded=False):
+def analyze(lexicon, column, korean="", system="", table=""):
     if system and table:
-        matches = lexicon.at_source(make_source(system, table, column, schema), crowded=crowded)
+        matches = lexicon.at_source(make_source(system, table, column))
         if len(matches) == 1 and (not korean or name_key(matches[0].name) == name_key(korean)):
             term = matches[0]
             return {"name": term.name, "abbr": term.abbr, "basis": "원천 매핑 일치", "candidates": [term.name]}
@@ -66,11 +57,11 @@ def analyze(lexicon, column, korean="", system="", table="", schema="", crowded=
         if len(english) == 1 and not lexicon.terms_by_abbr.get(column.upper()):
             term = english[0]
             return {"name": term.name, "abbr": term.abbr, "basis": "용어 영문명 일치", "candidates": [term.name]}
-    result = naming.interpret_one(column, lexicon)
+    result = naming.interpret_one(column, lexicon, whole=bool(table))
     candidates = [c["name"] for c in result["candidates"] if c["evidence"] != "partial"]
     inferred = candidates[0] if candidates and result["status"] in ("term", "words") else ""
     if not korean and not inferred and result["status"] in ("partial", "unknown"):
-        tokens = naming.column_tokens(column)[1]
+        tokens = naming.column_tokens(column, whole=bool(table))[1]
         pieces = [lexicon.abbrs.get(token) or lexicon.english.get(token) for token in tokens]
         if pieces and all(piece and len(piece) == 1 for piece in pieces):
             inferred = "".join(piece[0][0].name for piece in pieces)
@@ -83,16 +74,15 @@ def mapping(store, pasted):
     cache = {}
     rows = []
     entries = [(line, {f.key: pasted.cell(row, f.key) for f in FIELDS}) for line, row in pasted.rows]
-    crowded = crowded_paths(data for _, data in entries if data["column"])
     for line, data in entries:
         if not data["column"]:
             continue
         if len(data["column"]) > 200 or len(data["korean"]) > 200 or len(data["sample"]) > 1000:
             raise HTTPException(422, f"{line}행의 컬럼·한글명은 200자, 표본은 1,000자까지입니다. 열을 확인해 주세요.")
-        path = name_key(short_path(data))
-        key = (data["column"], data["korean"], *((path, data["schema"]) if path in lexicon.by_source else ("", "")))
+        path = name_key(source_path(data))
+        key = data["column"], data["korean"], bool(data["table"]), path if path in lexicon.by_source else ""
         if key not in cache:
-            cache[key] = analyze(lexicon, data["column"], data["korean"], data["system"], data["table"], data["schema"], path in crowded)
+            cache[key] = analyze(lexicon, data["column"], data["korean"], data["system"], data["table"])
         rows.append({"line": line, **data, **cache[key]})
     return rows
 
@@ -118,8 +108,7 @@ INFER = """테이블·컬럼명, 자료형, 제공된 표본 패턴과 업무 �
 
 def advise(store, body, chat):
     lexicon = store.lexicon()
-    place = body.system, body.table, getattr(body, "schema_name", getattr(body, "schema", "")), getattr(body, "crowded", False)
-    result = analyze(lexicon, body.column, body.korean, *place)
+    result = analyze(lexicon, body.column, body.korean, body.system, body.table)
     query = " ".join([body.hint, body.column, body.system, body.table, body.korean, *result["candidates"],
                       *body.column.replace("_", " ").split()])
     hits = evidence.search(store, body.domain, query, related_to=getattr(body, "source", None))
@@ -149,7 +138,7 @@ def advise(store, body, chat):
     name = obj.get("name")
     if not isinstance(name, str) or not re.fullmatch(r"[가-힣A-Za-z0-9 _]{1,80}", name) or not re.search("[가-힣]", name):
         raise HTTPException(422, "한글명 후보를 확인할 수 없습니다.")
-    suggested = analyze(lexicon, body.column, name.strip(), *place)
+    suggested = analyze(lexicon, body.column, name.strip(), body.system, body.table)
     suggested.pop("candidates")
     response["suggestion"] = {**suggested, "quote": proof["quote"] if proof else "",
                               "inference": "" if proof else "AI 표본 추정" if body.sample.strip() else "AI 컬럼명 추정",
@@ -200,6 +189,6 @@ def from_samples(store, rows, table):
                 distinct[row[index].strip()[:180]] = True
             if len(distinct) >= 5:
                 break
-        results.append({"column": column, "line": index+1, "table": table, "schema": "", "datatype": "", "korean": "",
+        results.append({"column": column, "line": index+1, "table": table, "datatype": "", "korean": "",
                         "sample": " · ".join(distinct), **analyze(lexicon, column)})
     return results

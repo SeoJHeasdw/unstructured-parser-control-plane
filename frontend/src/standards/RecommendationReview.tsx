@@ -20,7 +20,7 @@ function checks(error:unknown):Checks {
     error.detail as Checks : {};
 }
 
-export type AppliedRow = api.Applied & Pick<api.BoardRow,'line'|'system'|'schema'|'table'|'column'> & {applied_version:number};
+export type AppliedRow = api.Applied & Pick<api.BoardRow,'line'|'system'|'table'|'column'> & {applied_version:number};
 type ReviewProps = {
   id:number;line:number;close:()=>void;read:(target:SourceTarget)=>void;applied:(row:AppliedRow)=>void;
   again:(line:number)=>void;
@@ -74,7 +74,7 @@ export function RowReview({id,line,close,read,applied,again}:ReviewProps) {
     setWaiting([...waiting,word.seed!.name!]);setWord(undefined);toast('단어 신청 #'+receipt.batch+'을 승인 관리로 보냈습니다.');
   }}/>;
   return <Modal open size="lg" title={line+'행 · 후보 비교와 적용'} onClose={()=>{if(!busy)close();}}
-    subtitle={row && [row.input.system,row.input.schema,row.input.table,row.input.column,api.label(row.state)].filter(Boolean).join(' · ')}
+    subtitle={row && [row.input.system,row.input.table,row.input.column,api.label(row.state)].filter(Boolean).join(' · ')}
     footer={<div className="std-dialog-foot">
       {error && <p role="alert" className="std-error">{error}</p>}
       {row && !row.choice?.batch && ['completed','needs_review','failed'].includes(row.state) &&
@@ -199,11 +199,11 @@ export function Conflicts({job,open,review}:{job:api.Detail;open:(line:number)=>
       <summary>{g.members[0].name} · {g.lines.length}행 · {g.reasons.map(api.label).join(' / ')} {g.review && ' · AI '+api.label(g.review.status)}</summary>
       {g.review?.opinion && <p>후보 설명 기반 AI 의견 · {g.review.opinion.note}
         {g.review.opinion.citations.map(c=><small key={c.id}> {g.members[c.id-1]?.line}행 “{c.quote}”</small>)}</p>}
-      {!g.review && g.members.length<=12 && g.reasons.some(r=>!['duplicate','schema'].includes(r)) &&
+      {!g.review && g.members.length<=12 && g.reasons.some(r=>r!=='duplicate') &&
         <button className="button-secondary" disabled={!['completed','partial'].includes(job.status)}
           onClick={()=>review(g.id,report.job_revision)}>AI 의미 대조 · 1회</button>}
       {g.members.map((m,i)=><div className="bulk-history" key={i}>
-        <button className="text-button" onClick={()=>open(m.line)}>{m.line}행 · {[m.system,m.schema,m.table,m.column].filter(Boolean).join('.')}</button>
+        <button className="text-button" onClick={()=>open(m.line)}>{m.line}행 · {[m.system,m.table,m.column].filter(Boolean).join('.')}</button>
         <p>{api.label(m.origin)} · {fields.map(k=>m[k]).filter(Boolean).join(' · ')} {m.citation}
           {!!m.estimates.length && ' · 추정 '+m.estimates.map(api.label).join(', ')}</p>
       </div>)}

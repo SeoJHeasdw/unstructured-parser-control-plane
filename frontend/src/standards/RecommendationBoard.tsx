@@ -167,7 +167,7 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
                 <td><input type="checkbox" aria-label={r.line+'행 선택'} disabled={!!r.batch && !(r.line in selected)} checked={r.line in selected}
                   onChange={e=>{const next={...selected};if(e.target.checked)next[r.line]=selection(r);else delete next[r.line];setSelected(next);}}/></td>
                 <td><button className="text-button bulk-column" aria-label={r.line+'행 후보 비교'} onClick={()=>setLine(r.line)}>{r.line} · {r.column}</button>
-                  <small>{[r.system,r.schema,r.table].filter(Boolean).join('.')}</small></td>
+                  <small>{[r.system,r.table].filter(Boolean).join('.')}</small></td>
                 <td>{api.label(r.execution_state)}<small>묶음 {r.group_id}</small></td>
                 <td>{r.name || '—'}</td>
                 {(['standard','nonstandard'] as const).map(kind=><td key={kind} className={'term-col is-'+kind}>

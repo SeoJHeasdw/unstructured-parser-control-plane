@@ -4,7 +4,7 @@ import { HelpTip, LoadBar, Modal, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { workspaceHref } from '../navigation';
 import type { WorkspaceRoute } from '../navigation';
-import { practice, rememberedName, rememberName } from './api';
+import { practice, rememberedName, rememberName, savedAt } from './api';
 import type { Column, SourceTarget } from './governance';
 import ColumnInspector from './ColumnInspector';
 import DocumentReader from './DocumentReader';
@@ -61,8 +61,9 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const sheet=data?.design;
   const [loadFailed,setLoadFailed] = useState(false);
   const locked = busy || cell || loading || !!preview;
-  const current = useRef({sheet,locked,detail,ask,adding,selection,bulk});
-  current.current = {sheet,locked,detail,ask,adding,selection,bulk};
+  const versions = useMemo(()=>new Map(data?.rows.map(r=>[r.line,r.version])),[data]);
+  const current = useRef({sheet,locked,detail,ask,adding,selection,bulk,versions});
+  current.current = {sheet,locked,detail,ask,adding,selection,bulk,versions};
   const selected = (data?.rows ?? []).filter(r=>selection.includes(r.line));
   const drafts = selected.filter(r=>r.draft);
   const ready = selected.filter(api.canSubmit);
@@ -109,10 +110,14 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     api.load(id,filter,page,false,request.signal).then(result=>{
       if (request.signal.aborted) return;
       if (page && !result.rows.length) {setPage(0);return;}
-      if(current.current.bulk && current.current.bulk.revision!==result.design.revision) {
-        setBulk(undefined); toast('목록 판이 바뀌어 대량 선택을 해제했습니다. 최신 목록에서 다시 선택하세요.',{tone:'warn'});
+      const {bulk:held,versions}=current.current;
+      if(held && held.revision!==result.design.revision) {
+        if(held.all) {
+          setBulk(undefined); toast('목록 판이 바뀌어 대량 선택을 해제했습니다. 최신 목록에서 다시 선택하세요.',{tone:'warn'});
+        } else setBulk({...held,revision:result.design.revision});
       }
-      setData({...result,query:filter.q});setStale(false);setLoadFailed(false);setError('');setSelection([]);
+      setData({...result,query:filter.q});setStale(false);setLoadFailed(false);setError('');
+      setSelection(lines=>lines.filter(line=>result.rows.some(r=>r.line===line && r.version===versions.get(line))));
     },e=>{
       if (!request.signal.aborted) {setError(e.message);setLoadFailed(true);}
     }).finally(()=>{if(!request.signal.aborted)setLoading(false);});
@@ -218,7 +223,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
         const result=await api.restore(sheet.id,practice ? 'practice' : key,selected.map(r=>r.line));
         toast(result.count.toLocaleString()+'행을 복원했습니다.');
       }
-      rememberName(by);setNote('');setKey('');setAsk(undefined);reload();
+      rememberName(by);setNote('');setKey('');setAsk(undefined);setSelection([]);reload();
     } catch(e) {setError((e as Error).message);}
     finally {setBusy(false);}
   }
@@ -226,14 +231,14 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
   const empty = !!data && !data.design.total;
   return <div className="std-page design-page">
     {(error || catalog.error) && !ask && !detail && <p className="std-error" role="alert">{error || catalog.error}</p>}
-    {stale && <div className="std-note is-warn">팀원이 원천 마스터를 변경했습니다. <button className="text-button" disabled={locked} onClick={reload}>최신 값 불러오기</button></div>}
+    {stale && <div className="std-note is-warn">팀원이 원천 마스터를 변경했습니다. 불러와도 바뀌지 않은 행의 선택은 유지됩니다. <button className="text-button" disabled={locked} onClick={reload}>최신 값 불러오기</button></div>}
     {!data && !error && <LoadBar label="원천 마스터를 읽는 중…"/>}
     {active && id && adding && <Modal open size="lg" title={adding==='remove' ? '원천 행 삭제' : '원천 컬럼 더하기'} onClose={()=>setAdding(undefined)}>
       <DesignImport key={adding} design={id} mode={adding} sources={catalog.sources} domains={catalog.domains} cancel={()=>setAdding(undefined)}
         done={(text,values)=>{setAdding(undefined);toast(text);if(values)setSamples(prev=>({...prev,...values}));reload();}}/></Modal>}
     {data && sheet && empty && <section className="panel design-sheet design-empty-state">
       <h3>원천 컬럼이 아직 없습니다</h3>
-      <p>원천 마스터는 원천 DB의 컬럼 한 줄마다 시스템·스키마·테이블·컬럼과 매핑된 용어를 담는 목록입니다. 처음에는 고정 열 양식에 원천 목록을 채워 한 번 올리고, 그 뒤로는 바뀐 행만 더하거나 지웁니다.</p>
+      <p>원천 마스터는 원천 DB의 컬럼 한 줄마다 시스템·테이블·컬럼과 매핑된 용어를 담는 목록입니다. 처음에는 고정 열 양식에 원천 목록을 채워 한 번 올리고, 그 뒤로는 바뀐 행만 더하거나 지웁니다. 용어 사전에 적힌 원천은 동기화하면 이 목록에 더해집니다.</p>
       <div className="design-empty-actions">
         <button className="button-primary" disabled={locked} onClick={()=>{clear();setAdding('add');}}><Plus size={15}/>행 추가</button>
         <a className="button-secondary" href={api.template('add')} download><FileSpreadsheet size={15}/>추가 양식 내려받기</a>
@@ -361,6 +366,7 @@ export default function StandardsMapping({active,onNavigate,ref}:Props) {
     {active && detail && sheet && <Modal open size="lg" title={detail.column+' · '+api.states[detail.state]} onClose={()=>{if(!busy)setDetail(undefined);}}>
       {error && <p className="std-error" role="alert">{error}</p>}
       {detail.note && <p className="std-note">검토 의견 · {detail.note}</p>}
+      {detail.synced && <p className="std-note">용어 사전의 원천 매핑을 {savedAt(detail.synced)}에 동기화하며 더한 행입니다.{!detail.datatype && ' 자료형은 행 추가에 원천 목록을 올리면 채워집니다.'}</p>}
       {detail.draft ? <div className={'gov-suggestion'+(detail.draft.target?'':' is-inferred')}>
         <strong>{detail.draft.basis}{!detail.draft.target && ' · 원문 없음 · 담당자 확인 필요'} · {detail.draft.name} / {detail.draft.abbr || '약어 확인 필요'}</strong>
         <p>{detail.draft.definition}</p><p>{detail.draft.reason}</p>

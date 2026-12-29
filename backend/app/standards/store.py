@@ -9,9 +9,11 @@ from pathlib import Path
 import secrets
 import sqlite3
 import threading
+import uuid
 
 from app.standards.column_filters import setup as register_filters
-from app.standards.dictionary import ISSUES, KINDS, Domain, Issue, Term, Word, from_dict, is_deleted, to_dict
+from app.standards.dictionary import (ISSUES, KINDS, Domain, Issue, Term, Word, from_dict, is_deleted, make_source, merge_sources,
+                                      name_key, to_dict)
 from app.standards.folder import configured, default_folder
 from app.standards.library_sync import Syncer
 from app.standards.naming import Lexicon
@@ -29,6 +31,10 @@ CREATE TABLE IF NOT EXISTS changes(
     prior TEXT, proposed TEXT, warnings TEXT, status TEXT DEFAULT 'pending',
     reviewer TEXT, decided TEXT, note TEXT, fingerprint TEXT
 );
+CREATE TABLE IF NOT EXISTS undone(
+    change_id INTEGER PRIMARY KEY REFERENCES changes, by_change INTEGER NOT NULL REFERENCES changes
+);
+CREATE INDEX IF NOT EXISTS undone_by ON undone(by_change);
 CREATE TABLE IF NOT EXISTS review_originals(
     change_id INTEGER PRIMARY KEY REFERENCES changes, proposed TEXT NOT NULL, warnings TEXT NOT NULL
 );
@@ -211,6 +217,47 @@ def summary(kind: str, items: list[Word | Term | Domain], issues: list[Issue], *
     }
 
 
+def drop_schemas(db):
+    """스키마 칸이 있던 용어의 원천을 시스템·테이블·컬럼 세 칸으로 옮긴다.
+
+    점이 든 컬럼명은 앞부분이 테이블로, 테이블이 스키마로 들어가 있었다. 이어 붙인 글은 그대로 두고 칸만 바로잡는다.
+    원천 마스터에 그 스키마로 적힌 행이 있으면 실제 스키마이므로 뺀다.
+    """
+    real = {tuple(name_key(value or "") for value in row) for row in db.execute(
+        """SELECT system,json_extract(payload,'$.schema'),tbl,json_extract(payload,'$.column') FROM design_rows
+           WHERE coalesce(json_extract(payload,'$.schema'),'')!=''""")}
+
+    def moved(source):
+        system, schema, table, column = (source.get(key, "") for key in ("system", "schema", "table", "column"))
+        if not schema or tuple(map(name_key, (system, schema, table, column))) in real:
+            return make_source(system, table, column)
+        return make_source(system, schema, f"{table}.{column}")
+
+    def entry(value):
+        if not value or not any("schema" in source for source in value.get("sources") or ()):
+            return value
+        return {**value, "sources": merge_sources(map(moved, value["sources"]))}
+
+    row = db.execute("SELECT payload FROM published WHERE kind='terms'").fetchone()
+    data = json.loads(row[0]) if row else None
+    if data and (entries := list(map(entry, data["entries"]))) != data["entries"]:
+        data.update(entries=entries, fingerprint=fingerprint("terms", entries))
+        db.execute("UPDATE published SET revision=?,payload=? WHERE kind='terms'", (uuid.uuid4().hex, json.dumps(data, ensure_ascii=False)))
+    for table, key, column in (("changes", "id", "prior"), ("changes", "id", "proposed"), ("review_originals", "change_id", "proposed")):
+        for line, text in db.execute(f"""SELECT {key},{column} FROM {table} WHERE {column} LIKE '%"schema"%'""").fetchall():
+            db.execute(f"UPDATE {table} SET {column}=? WHERE {key}=?", (json.dumps(entry(json.loads(text)), ensure_ascii=False), line))
+
+
+def upgrade(db):
+    """예전 판에서 저장한 값을 한 번만 옮긴다."""
+    if db.execute("PRAGMA user_version").fetchone()[0]:
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        drop_schemas(db)
+        db.execute("PRAGMA user_version=1")
+
+
 class StandardsStore:
     def __init__(self, runtime_dir: Path, files: Path | None = None):
         self.root = runtime_dir / "standards"
@@ -250,6 +297,7 @@ class StandardsStore:
                 if not self._initialized:
                     db.execute("PRAGMA journal_mode=WAL")  # 자료를 색인하는 동안에도 다른 화면이 읽는다
                     db.executescript(SCHEMA_SQL)
+                    upgrade(db)
                     self._initialized = True
             with db:
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")

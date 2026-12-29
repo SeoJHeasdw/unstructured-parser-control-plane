@@ -367,7 +367,7 @@ REVIEW = """추천 결과를 원천·근거와 대조하여 의미 오류, 중�
 
 
 def inputs(store, row, hits, queries, instruction, *, additional="", finish=None):
-    column = {"시스템": row.get("system", ""), "스키마": row.get("schema", ""), "테이블": row.get("table", ""),
+    column = {"시스템": row.get("system", ""), "테이블": row.get("table", ""),
               "컬럼": row["column"], "자료형": row.get("datatype", ""), "기존 한글명": row.get("korean", ""),
               "기존 설명": row.get("source_definition", "")}
     finish = finish or Finisher(store)
@@ -462,7 +462,7 @@ def glance(hit, row, queries=(), width=96):
 
 
 def dictionary_candidates(finish, row, standard):
-    result = columns.analyze(finish.lexicon, row["column"], row.get("korean", ""), row.get("system", ""), row.get("table", ""), row.get("schema") or "")
+    result = columns.analyze(finish.lexicon, row["column"], row.get("korean", ""), row.get("system", ""), row.get("table", ""))
     seen = {name_key(item["name"]) for item in standard}
     found = []
     for name in [result["name"], *result["candidates"]]:

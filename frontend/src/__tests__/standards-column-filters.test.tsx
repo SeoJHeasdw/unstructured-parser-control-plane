@@ -62,7 +62,7 @@ it('작업표 상태 열은 값 선택만 주고 화면에 보이는 이름으�
   const user = userEvent.setup();
   const change = vi.fn();
   const choices = vi.fn(async () => ({ values: ['ready', 'missing'], partial: false }));
-  const row = { column: 'A', line: 2, version: 1, system: 'SHOP', schema: '', table: 'ORD', name: '고객번호', abbr: 'CUST_NO', datatype: '', sample: '', state: 'ready',
+  const row = { column: 'A', line: 2, version: 1, system: 'SHOP', table: 'ORD', name: '고객번호', abbr: 'CUST_NO', datatype: '', sample: '', state: 'ready',
     domain: '', words: '', candidates: [], korean: '', basis: '단어 조합' } as Row;
   render(<DesignGrid rows={[row]} selected={[]} disabled={false} save={vi.fn()} select={vi.fn()} detail={vi.fn()} editing={vi.fn()} error={vi.fn()}
     filters={{ rules: {}, change, choices }} />);
@@ -79,7 +79,7 @@ it('작업표 상태 열은 값 선택만 주고 화면에 보이는 이름으�
 });
 
 it('열 필터 없이 그린 작업표에는 필터 단추가 없다', () => {
-  const row = { column: 'A', line: 2, version: 1, system: '', schema: '', table: '', name: '', abbr: '', datatype: '', sample: '', state: 'missing',
+  const row = { column: 'A', line: 2, version: 1, system: '', table: '', name: '', abbr: '', datatype: '', sample: '', state: 'missing',
     domain: '', words: '', candidates: [], korean: '', basis: '' } as Row;
   render(<DesignGrid rows={[row]} selected={[]} disabled={false} save={vi.fn()} select={vi.fn()} detail={vi.fn()} editing={vi.fn()} error={vi.fn()} />);
   expect(screen.queryByRole('button', { name: /필터/ })).toBeNull();

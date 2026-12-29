@@ -297,7 +297,7 @@ function Registration({active, work, onNavigate}: Props) {
                   <small className="registration-line">{row.line}행 · <span className={processing?'is-busy':'is-'+row.state}>{processing?run.step:waiting?'대기 중':eligibility(row,view.pending_words ?? [])}</span></small>
                 </label>
               </div>
-              <div className="term-origin"><code>{row.column}</code><small>{[row.system,row.schema,row.table].filter(Boolean).join('.')}</small>
+              <div className="term-origin"><code>{row.column}</code><small>{[row.system,row.table].filter(Boolean).join('.')}</small>
                 {row.korean && <small>기존 한글명 · {row.korean}</small>}</div>
               {previousContext(row) && <small className="std-code is-warn">이전 맥락 · 다시 추천 필요</small>}
               {row.recommendation_context && row.recommendation_context!==view.context &&

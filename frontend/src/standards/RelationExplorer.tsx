@@ -12,7 +12,7 @@ import './relations.css';
 
 type Category = Kind | 'origin' | 'source';
 export type Point = {kind: Category; line: number; path?: string; version?: string; label?: string};
-export type Node = Point & {entry?:Entry;label: string; meta: string; via: string; description?: string; checks?: string[]; paths?: string[]};
+export type Node = Point & {entry?:Entry;label: string; meta: string; via: string; description?: string; checks?: string[]; paths?: string[]; system?: string; table?: string};
 export type Hit = {source: number; passage: number; title: string; digest: string; term: number; location: string; quote: string; token: string; match: string; saved: boolean};
 export type Graph = {focus: Node; nodes: Node[]; hits: Hit[]};
 export type Jump = (next: Point) => void;

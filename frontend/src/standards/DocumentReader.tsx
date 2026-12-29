@@ -452,10 +452,10 @@ export default function DocumentReader({target, close, changed, onExplore, compa
 }
 
 export function qualifiedPath(quote:string,token:string) {
-  if (!token || !/^[a-z0-9_]+$/i.test(token)) return '';
+  if (!token || !/^[a-z0-9_]+(\.[a-z0-9_]+)*$/i.test(token)) return '';
   const cells = quote.toUpperCase().split(/\s*\|\s*/);
   if (cells[2] === token.toUpperCase()) return cells.slice(0,3).join('.');
-  return quote.toUpperCase().match(new RegExp('[A-Z0-9_]+\\.[A-Z0-9_]+\\.'+token.toUpperCase()+'(?![A-Z0-9_])'))?.[0] ?? '';
+  return quote.toUpperCase().match(new RegExp('[A-Z0-9_]+\\.[A-Z0-9_]+\\.'+token.toUpperCase().replaceAll('.','\\.')+'(?![A-Z0-9_])'))?.[0] ?? '';
 }
 
 function SpotPane({doc,view,side,children,prefer,onSpot,memory}: {memory?:View;onSpot?:(path:string)=>void;prefer?:string;doc:Preview;view:View;side:string;children?:React.ReactNode}) {

@@ -57,22 +57,6 @@ def publish(c, kind, text):
     return ok(review(c, receipt))
 
 
-def test_schema_identity(client):
-    publish(client, "words", "단어\t약어\t분류어\n고객\tCUST\tN\n주문\tORD\tN\n번호\tNO\tY")
-    publish(client, "domains", "분류어\t표준도메인\n번호\tV10")
-    design = ok(client.get(ROOT + "/designs/master"))["design"]
-    url = f"{ROOT}/designs/{design}"
-    text = COLUMNS + "SYS\tA\tITEM\tID\t고객번호\nSYS\tB\tITEM\tID\t주문번호"
-    ok(client.post(url + "/rows?apply=true", json={"text": text}))
-    page = ok(client.get(url))
-    assert (page["rows"][1]["korean"], page["rows"][1]["name"]) == ("주문번호", "주문 번호")
-    batch = ok(client.post(url + "/requests", json={"author": "실습", "lines": [1], "revision": page["design"]["revision"]}))
-    ok(review(client, batch))
-    usage.sync(client.app.state.standards)
-    other = ok(client.get(url))["rows"][1]
-    assert (other["name"], other["state"]) == ("주문 번호", "ready")
-
-
 def test_sync_completion(client):
     setup_terms(client, publish)
     store = client.app.state.standards

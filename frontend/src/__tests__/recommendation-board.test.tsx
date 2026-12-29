@@ -11,7 +11,7 @@ const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{statu
 const job={id:9,job_revision:11,revision:50,status:'completed',target:2,groups:1,last_seq:23,counts:{completed:2},
   budget:{},usage:{attempts:7,request_bytes:450,seconds:2,reserved:0},remaining:{},retryable:[],progress:[],group_scopes:[]} as unknown as Detail;
 const names={name:'설비 번호',abbr:'EQ_NO',english:'Equipment Number',domain:'번호 V25',definition:'설비 식별 번호'};
-const applied=[185,186].map(line=>({...names,line,system:'A',schema:'S',table:'EQUIPMENT',column:'EQ_'+line,words:'설비+번호',
+const applied=[185,186].map(line=>({...names,line,system:'A',table:'EQUIPMENT',column:'EQ_'+line,words:'설비+번호',
   basis:'원문 인용',citation:'근거',applied_version:line-180}));
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();});
 

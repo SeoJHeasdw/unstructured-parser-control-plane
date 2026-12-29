@@ -16,9 +16,11 @@ export type Batch = RequestInfo & { id: number; count: number; additions: number
 export type Change = RequestInfo & {
   id: number; batch: number; linked_terms?: number; action: Action; name: string; before: Entry | null; after: Entry | null; warnings: string[];
   submitted_entry?: Entry; submitted_warnings?: string[];
-  mapping?: Pick<Column, 'column'|'line'|'system'|'table'|'datatype'|'schema'|'korean'|'basis'>;
+  mapping?: Pick<Column, 'column'|'line'|'system'|'table'|'datatype'|'korean'|'basis'>;
   compare?: {relation: string; name: string; abbr: string; domain: string; id: string; sources: number; line: number}[];
   status: 'pending' | 'approved' | 'rejected'; reviewer: string; decided: string; note: string; fingerprint: string | null;
+  /** undone: 이 변경을 되돌린 요청 번호, cascade: 따라 바뀐 항목이면 원래 단어·도메인 변경의 요청 번호 */
+  undone?: number | null; cascade?: number | null;
 };
 export type ImpactRow = {before: Entry; after: Entry; group: string};
 export type Corrections = Record<number, Record<string, string>>;
@@ -32,6 +34,17 @@ export const getChangeChoices = (params: URLSearchParams, facet: string, valueQu
 export function decide(key: string, request: Decision) {
   const options = json('POST', request);
   return send<{count: number}>('/api/standards/review', { ...options, headers: { ...options.headers, 'X-Standards-Key': key.trim() } });
+}
+
+/** kept: 그 뒤에 다시 바뀌어 그대로 두는 칸, blocked: 되돌리지 않는 까닭 */
+export type UndoItem = {id: number; name: string; action: Exclude<Action,'add'>; before: Entry | null; after: Entry | null; kept: string[]; notes: string[]; blocked: string};
+/** whole: 같은 요청에서 되돌릴 수 있는 이력 수 */
+export type Undo = {batch: number; kind: Kind; whole: number; ready: number; held: number; items: UndoItem[]; blocked: UndoItem[]; impact: Impact; error: string; version: string};
+export type Undone = {batch: number; count: number; held: number; terms: number; domains: number};
+export const previewUndo = (change: number, whole: boolean) => send<Undo>('/api/standards/undo/preview', json('POST', {change, whole}));
+export function applyUndo(key: string, body: {change: number; whole: boolean; version: string; replacements: Record<number,string>; reviewer: string; note: string}) {
+  const options = json('POST', body);
+  return send<Undone>('/api/standards/undo', {...options, headers: {...options.headers, 'X-Standards-Key': key.trim()}});
 }
 
 export const moveSource = (id: number, domain: string, folder: string) =>
@@ -66,10 +79,10 @@ export async function upload(domain: string, file: File, folder = '', report?: R
 export const evidence = (domain: string, q: string, source?: number) =>
   send<Hit[]>('/api/standards/evidence?' + new URLSearchParams({ domain, q, ...(source ? {source: String(source)} : {}) }));
 type Name = {name: string; abbr: string; basis: string};
-export type Column = Name & {source?: number; line: number; system?: string; schema: string; table: string; column: string; korean: string; sample: string; datatype: string; candidates: string[]; citation?: string; target?: SourceTarget; reviewed?: boolean; definition?: string};
+export type Column = Name & {source?: number; line: number; system?: string; table: string; column: string; korean: string; sample: string; datatype: string; candidates: string[]; citation?: string; target?: SourceTarget; reviewed?: boolean; definition?: string};
 export type Advice = Name & { candidates: string[]; hits: Hit[]; suggestion: (Name & {reason: string; quote: string; id: number | null; inferred: boolean; inference?:string; definition: string}) | null };
 export const advice = (row: Column, domain: string, hint: string, korean: string, generate: boolean, allowInference = false) =>
-  send<Advice>('/api/standards/advice', json('POST', {domain, source:row.source, column: row.column, system: row.system, schema:row.schema, table:row.table,
+  send<Advice>('/api/standards/advice', json('POST', {domain, source:row.source, column: row.column, system: row.system, table:row.table,
     korean, hint, generate, allow_inference:generate && allowInference, allow_name:generate && allowInference && !row.sample, datatype: row.datatype, sample: generate ? row.sample : ''}));
 
 export type Draft = {source: number; definition: string; id: number; title: string; location: string; quote: string};

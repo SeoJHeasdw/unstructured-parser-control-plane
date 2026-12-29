@@ -49,7 +49,7 @@ export default function ColumnInspector({row, domain, connected, save, onNavigat
   const valid = !processing && !!result && !!korean.trim() && !generating;
   function changeName(name: string) {setKorean(name); setAi(''); setTarget(undefined); setCitation('');}
   return <div className="gov-main gov-inspector">
-    <div className="gov-bar"><h3>{[row.system, row.schema, row.table, row.column].filter(Boolean).join('.')}</h3>
+    <div className="gov-bar"><h3>{[row.system, row.table, row.column].filter(Boolean).join('.')}</h3>
       <span>{row.datatype}</span>{row.reviewed && <span className="std-code is-ok">검토함</span>}</div>
     {row.sample && <p className="gov-sample">표본 값　{row.sample}</p>}
     <div className="gov-form">

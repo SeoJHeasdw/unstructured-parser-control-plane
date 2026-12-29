@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, CircleAlert, Inbox, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { ChevronDown, CircleAlert, Inbox, RefreshCw, Search, Sparkles, Undo2 } from 'lucide-react';
 import { LoadBar, toast } from '../ui';
 import { WorkspaceLink } from '../WorkspaceLink';
 import { workspaceHref } from '../navigation';
@@ -15,6 +15,7 @@ import { inspect, useModels, useQueue, setupHint } from './ai';
 import type { ModelChoice, Opinion } from './ai';
 import { ChangeTable, RequestMeta, ReviewNote, summary } from './ChangeTable';
 import ReviewDialog from './ReviewDialog';
+import UndoDialog, { undoResult } from './UndoDialog';
 import { Transfer } from './Transfer';
 import { states } from './designs';
 import { CompareCell, Description, MappingHeaders, MappingOrigin, mappingLabels } from './TermColumns';
@@ -59,6 +60,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const [error, setError] = useState('');
   /** walk이면 목록을 따라 한 건씩 이어서 검토한다. */
   const [dialog, setDialog] = useState<{batch:Batch; selection: Change[] | null; walk?: boolean}>();
+  const [undoing, setUndoing] = useState<Change>();
   const [reviewer, setReviewer] = useState(practice ? '실습 검토자' : '');
   const own = useRef(false);
   const models = useModels(!history, refresh);
@@ -69,7 +71,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
   const ai = useQueue<Opinion>(JSON.stringify([id,page,query,action,refresh,history,kind,columnFilter,connection,choice.effort]));
   useUpdates(true, 'requests', () => {
     if (own.current) { own.current = false; void latest().catch(() => setUpdates(true)); }
-    else if (selection.length || dialog || expanded || ai.progress || Object.keys(ai.items).length) setUpdates(true);
+    else if (selection.length || dialog || undoing || expanded || ai.progress || Object.keys(ai.items).length) setUpdates(true);
     else setRefresh(v => v+1);
   });
   function review(targets:number[]) {
@@ -253,7 +255,7 @@ export default function StandardsReview({ history = false, initialQuery = '', in
             <td>{entry?.words || '—'}</td>
             <td>{(() => { const basis = basisOf(i); return <span className={'term-basis' + (basis.inferred ? ' is-inferred' : '')}
               data-tip={basis.detail || undefined}>{i.mapping?.basis || basis.label}</span>; })()}</td>
-            <td>{i.mapping?.datatype || '—'}</td><td>{source?.schema || '—'}</td><td>{i.mapping?.korean || '—'}</td>
+            <td>{i.mapping?.datatype || '—'}</td><td>{i.mapping?.korean || '—'}</td>
             <td>{entry?.english || '—'}</td>
             <td data-col="compare" className="term-compare-cell"><CompareCell items={i.compare}/></td>
             </> : <>
@@ -267,9 +269,13 @@ export default function StandardsReview({ history = false, initialQuery = '', in
               {!history && <ReviewNote opinion={ai.items[i.id]}/>}</td></>}
             {showNotes && <td>{!!notes.length && <span className="review-warning">{notes[0]}{notes.length > 1 && ' 외 ' + (notes.length - 1) + '건'}</span>}
               {i.linked_terms != null ? <span className="review-links">연결 용어 {i.linked_terms}건</span> : !notes.length && <span className="std-blank">—</span>}</td>}
-            <td>{i.author} <small>#{i.batch} · {savedAt(i.submitted).slice(5)}</small></td>
+            <td>{i.author} <small>#{i.batch} · {savedAt(i.submitted).slice(5)}</small>
+              {history && /^요청 #\d+ 되돌리기$/.test(i.label ?? '') && <small className="review-undone">{i.label}</small>}</td>
             <td>{history ? <><b>{i.submitted_entry ? '수정 승인' : i.status === 'approved' ? '승인' : '반려'} · {i.reviewer}</b>
-              <small>{savedAt(i.decided)}</small>{i.note && <small>{i.note}</small>}</> :
+              <small className="review-when">{savedAt(i.decided)}</small>{i.note && <small>{i.note}</small>}
+              {i.undone ? <small className="review-undone">요청 #{i.undone}에서 되돌림</small> :
+                i.cascade ? <small data-tip={'단어·도메인 변경에 따라 함께 바뀐 항목입니다. 원래 변경(요청 #'+i.cascade+')을 되돌리면 같이 돌아갑니다.'}>요청 #{i.cascade}에 따라 변경</small> :
+                i.status === 'approved' && <button className="text-button" aria-label={i.name + ' 되돌리기'} onClick={() => setUndoing(i)}><Undo2 size={14}/> 되돌리기</button>}</> :
               <button className="button-secondary" aria-label={i.name + ' 검토'} disabled={!batch}
                 data-tip={terms && notes.length ? notes.join(' · ') : undefined}
                 onClick={() => inspectRow(i)}>
@@ -284,6 +290,8 @@ export default function StandardsReview({ history = false, initialQuery = '', in
       {page+1} / {Math.ceil(list.total/PAGE)} 페이지
       <button className="button-secondary" disabled={(page+1)*PAGE >= list.total} onClick={() => setPage(page+1)}>다음</button>
       {!history && '페이지를 옮기면 선택이 해제됩니다.'}</div>}
+    {undoing && <UndoDialog item={undoing} close={() => setUndoing(undefined)}
+      done={result => { own.current = true; setUndoing(undefined); setUpdates(false); toast(undoResult(result)); setRefresh(v => v+1); }}/>}
     {dialog && <ReviewDialog batch={dialog.batch} selection={dialog.selection} reviewer={reviewer} setReviewer={setReviewer}
       ai={{models,choice,change:setChoice,unavailable,queue:ai,run:review}} close={() => setDialog(undefined)} done={decided}
       walk={dialog.walk && list ? {at:page*PAGE+walking+1, total:list.total, first:walking<=0, last:walking<0 || walking>=rows.length-1,

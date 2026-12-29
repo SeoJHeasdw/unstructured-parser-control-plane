@@ -8,18 +8,18 @@ import type { Similar } from './register';
 import './designs.css';
 
 export const fields = ['name','definition','abbr','domain','system','table'] as const;
-export const extraColumns = ['words','basis','datatype','schema','korean'] as const;
+export const extraColumns = ['words','basis','datatype','korean'] as const;
 export const mappingLabels = {
   english:'영문명', column:'원천 컬럼', state:'상태', name:'용어', definition:'용어 설명', abbr:'영문 컬럼명 / 약어',
   domain:'도메인', system:'원천 시스템', table:'원천 테이블', words:'단어 조합', basis:'추천 근거',
-  datatype:'자료형', schema:'스키마', korean:'기존 한글명',
+  datatype:'자료형', korean:'기존 한글명',
 };
 
 export type MappingColumn = typeof fields[number] | typeof extraColumns[number] | 'english';
 /** 원천 마스터의 열 구성. 숨기는 열만 적는다. 행·원천 컬럼·상태는 늘 보인다. */
 export const mappingViews: Record<string, {label:string; hide:MappingColumn[]}> = {
   all: {label:'모든 열', hide:[]},
-  mapping: {label:'매핑 점검', hide:['system','table','datatype','schema','english']},
+  mapping: {label:'매핑 점검', hide:['system','table','datatype','english']},
   spec: {label:'규격 비교', hide:['definition','words','basis','english']},
 };
 

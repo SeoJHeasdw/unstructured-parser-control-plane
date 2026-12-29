@@ -245,10 +245,10 @@ def test_collision_indexes_and_missing(harness):
     report = client.get(url+"/conflicts").json()
     assert len(report["missing"]) == 2 and not report["items"]
     row = {"line": 1, "name": "정비 번호", "abbr": "M_NO", "domain": "번호 V10", "definition": "작업 식별자",
-           "system": "S", "schema": "A", "table": "X", "column": "M_NO"}
-    other = {**row, "line": 2, "name": "보수 번호", "schema": "B"}
+           "system": "S", "table": "X", "column": "M_NO"}
+    other = {**row, "line": 2, "name": "보수 번호", "table": "Y"}
     groups = list(conflicts(1, [row, other]))
-    assert {g["kind"] for g in groups} == {"source", "meaning", "abbr"}
+    assert {g["kind"] for g in groups} == {"meaning", "abbr"}
     changed = {**row, "line": 3, "column": "NO", "domain": "번호 V25"}
     assert list(conflicts(1, [row, changed]))[0]["reasons"] == ["domain"]
 
@@ -278,16 +278,17 @@ def test_bulk_submission_has_no_page_limit(harness, words):
     assert any("검증된 인용 없음" in w for w in pending["warnings"])
 
 
-def test_same_term_in_different_schemas_cannot_be_merged(harness, words):
+def test_same_term_for_two_columns_of_one_table_cannot_be_merged(harness, words):
     client, _, _ = harness
     store, url, body, _ = prepare(client)
     with store.session(write=True) as db:
-        db.execute("""UPDATE design_rows SET payload=json_set(payload,'$.schema','SECOND','$.table','ASSET_LOG'),
+        db.execute("""UPDATE design_rows SET payload=json_set(payload,'$.table','ASSET_LOG'),
                       tbl='ASSET_LOG' WHERE line=87""")
     path = ROOT+"/recommendations/"+str(client.post(url, json=draft(client, url, body)).json()["id"])
     command(client, path)
     until(client, path)
-    assert any("schema" in g["reasons"] for g in client.get(path+"/conflicts").json()["items"])
+    found = client.get(path+"/conflicts").json()["items"]
+    assert found and not any("different_tables" in g["reasons"] for g in found)
     for line in body["lines"]:
         apply(client, path, line)
     assert client.post(path+"/submit", json=submission(86, 87)).status_code == 409

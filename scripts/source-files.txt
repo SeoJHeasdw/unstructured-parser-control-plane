@@ -175,6 +175,7 @@ backend/app/standards/similar.py
 backend/app/standards/store.py
 backend/app/standards/table.py
 backend/app/standards/term_check.py
+backend/app/standards/undo.py
 backend/app/standards/usage.py
 backend/app/standards/workflow.py
 backend/app/standards/works.py
@@ -341,7 +342,9 @@ backend/tests/test_standards_register.py
 backend/tests/test_standards_rules.py
 backend/tests/test_standards_samples.py
 backend/tests/test_standards_similar.py
+backend/tests/test_standards_source_paths.py
 backend/tests/test_standards_terms.py
+backend/tests/test_standards_undo.py
 backend/tests/test_standards_workflow.py
 backend/tests/test_structure.py
 backend/tests/test_symbol_forms.py
@@ -437,6 +440,7 @@ frontend/src/__tests__/standards-dictionary-columns.test.tsx
 frontend/src/__tests__/standards-progress.test.tsx
 frontend/src/__tests__/standards-register-home.test.tsx
 frontend/src/__tests__/standards-rules.test.tsx
+frontend/src/__tests__/standards-undo.test.tsx
 frontend/src/__tests__/standards.test.tsx
 frontend/src/__tests__/status-badge.test.tsx
 frontend/src/__tests__/testEnv.ts
@@ -593,6 +597,7 @@ frontend/src/standards/TermReview.tsx
 frontend/src/standards/Thinking.tsx
 frontend/src/standards/Transfer.tsx
 frontend/src/standards/TreeMenu.tsx
+frontend/src/standards/UndoDialog.tsx
 frontend/src/standards/WorkTitle.tsx
 frontend/src/standards/agent.css
 frontend/src/standards/ai.css

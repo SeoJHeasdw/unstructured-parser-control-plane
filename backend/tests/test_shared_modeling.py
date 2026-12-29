@@ -47,30 +47,12 @@ def test_moving_to_existing_origin_rolls_back_every_edit(client):
 def test_search_and_save_proof_use_the_area_of_the_origin(client):
     client.post(ROOT + "/sources/note", json={"domain": "자산", "title": "메모", "text": "TR_NO 거래 번호다."}).raise_for_status()
     d = master(client, "SYS\tA\tT\tTR_NO\t거래 번호", area="자산")
-    body = {"domain": "자산", "system": "SYS", "schema": "A", "table": "T", "column": "TR_NO"}
+    body = {"domain": "자산", "system": "SYS", "table": "T", "column": "TR_NO"}
     hit = client.post(ROOT + "/advice", json=body).json()["hits"][0]
     patch = {"line": 1, "version": 1, "values": {"definition": "거래 번호"},
              "target": {"source": hit["source"], "passage": hit["id"], "token": "TR_NO"}}
     client.patch(f"{ROOT}/designs/{d}", json={"edits": [patch]}).raise_for_status()
     assert page(client, d)["rows"][0]["target"]["source"] == hit["source"]
-
-
-@pytest.mark.parametrize("together", [True, False])
-def test_schema_ambiguity_is_independent_of_import_order_and_name(client, publish_standard, together):
-    publish_standard(client, "words", WORDS)
-    publish_standard(client, "terms", TERMS)
-    a, b = "MNT\tA\tEQUIPMENT\tEQNO\t설비 번호", "MNT\tB\tEQUIPMENT\tEQNO\t설비 번호"
-    d = master(client, a + "\n" + b if together else a)
-    if not together:
-        assert page(client, d)["rows"][0]["state"] == "linked"
-        url = f"{ROOT}/designs/{d}/registrations"
-        work = client.post(url, json={"lines": [1]}).json()
-        assert client.get(url).json()
-        assert client.get(f"{ROOT}/registrations/{work['id']}").json()["rows"][0]["revisit"]
-        master(client, b)
-    for _ in range(2):
-        assert [r["basis"] for r in page(client, d)["rows"]] == ["스키마 확인 필요"] * 2
-        client.post(ROOT + "/dictionary/sync").raise_for_status()
 
 
 def test_rejected_row_keeps_the_review_after_sync(client, publish_standard):

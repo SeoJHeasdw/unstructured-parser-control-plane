@@ -135,7 +135,7 @@ export default function DesignGrid({rows,query='',selected,selecting,disabled,se
                 display(key,value) || <span className={'design-blank'+(!locked(row) && !value && ['name','abbr','table'].includes(key) ? ' is-required' : '')}>—</span>}
             </td>;
           })}
-          {([['words',display('words',draft?.words ?? row.words)],['basis',draft?.basis ?? row.basis],['datatype',row.datatype],['schema',row.schema],
+          {([['words',display('words',draft?.words ?? row.words)],['basis',draft?.basis ?? row.basis],['datatype',row.datatype],
             ['korean',row.korean],['english',!draft && display('english',row.english)]] as [MappingColumn, ReactNode][])
             .filter(([key])=>!hide.includes(key)).map(([key,value])=><td key={key} data-col={key}>{value}</td>)}
         </tr>;

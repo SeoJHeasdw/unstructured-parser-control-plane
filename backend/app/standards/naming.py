@@ -11,7 +11,7 @@ from itertools import accumulate, islice, product
 import re
 import unicodedata
 
-from app.standards.dictionary import Term, Word, name_key, short_path, source_path
+from app.standards.dictionary import Term, Word, name_key, read_path, source_path
 from app.standards.table import Field
 
 SEPARATOR = "_"
@@ -99,7 +99,7 @@ class Lexicon:
                 self.terms_by_english[name_key(re.sub(r"[_-]", "", term.english))].append(term)
             self.term_groups[name_key(term.name)].append(term)
             for source in term.sources:
-                self.by_source[name_key(short_path(source))].append((name_key(source.get("schema", "")), term))
+                self.by_source[name_key(source_path(source))].append(term)
             if term.abbr:
                 self.terms_by_abbr[name_key(term.abbr)].append(term)
         self.terms_by_name = {k: group[0] for k, group in self.term_groups.items() if len(group) == 1}
@@ -109,20 +109,9 @@ class Lexicon:
         key = name_key(english)
         return [term for term in self.terms_by_english.get(re.sub(r"[_-]", "", key), ()) if name_key(term.english) == key]
 
-    def at_source(self, source: dict, *, crowded: bool = False) -> list[Term]:
-        """원천에 연결된 승인 용어. 스키마가 어느 한쪽에만 적혀 있으면 그 자리에 스키마가 하나뿐일 때만(crowded가 아닐 때) 같은 원천으로 본다."""
-        rows = self.by_source.get(name_key(short_path(source)), ())
-        schema = name_key(source.get("schema", ""))
-        exact = [term for found, term in rows if found == schema]
-        if exact and (schema or not crowded):
-            return exact
-        if crowded or len({found for found, _ in rows if found}) > 1:
-            return []
-        return [term for found, term in rows if not found or not schema]
-
-    def unplaced(self, source: dict) -> list[Term]:
-        """같은 시스템·테이블·컬럼에 연결됐지만 스키마를 적지 않은 승인 용어."""
-        return [term for found, term in self.by_source.get(name_key(short_path(source)), ()) if not found]
+    def at_source(self, source: dict) -> list[Term]:
+        """원천에 연결된 승인 용어."""
+        return self.by_source.get(name_key(source_path(source)), [])
 
     def related_terms(self, texts: list[str], limit: int) -> list[Term]:
         """이름의 두 글자 조각이 겹치는 승인 용어. 이름 전체에서 겹친 비율이 큰 것부터."""
@@ -452,19 +441,20 @@ def new_words(rows: list[dict]) -> list[dict]:
     return sorted(found.values(), key=lambda item: (-item["count"], item["lines"][0]))
 
 
-def column_tokens(column: str) -> tuple[str, list[str]]:
+def column_tokens(column: str, *, whole: bool = True) -> tuple[str, list[str]]:
+    """컬럼명의 마디. whole이 거짓이면 시스템·테이블을 붙여 적은 경로일 수 있어 컬럼만 본다."""
     raw = column.strip().strip('"`[]')
-    if "." in raw:
-        raw = raw.rsplit(".", 1)[1]
+    if not whole:
+        raw = read_path(raw)["column"]
     if re.search(r"[a-z]", raw) and re.search(r"[A-Z]", raw):
         raw = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", SEPARATOR, raw)
-    tokens = [token for token in re.split(r"[_\s\-]+", raw.upper()) if token]
+    tokens = [token for token in re.split(r"[_\s\-.]+", raw.upper()) if token]
     return SEPARATOR.join(tokens), tokens
 
 
-def interpret_one(column: str, lexicon: Lexicon) -> dict:
+def interpret_one(column: str, lexicon: Lexicon, *, whole: bool = False) -> dict:
     """컬럼명 하나를 약어로 나눠 한글 후보를 만들고, 표준 용어(약어가 같거나 한글명이 같은 것)를 찾는다."""
-    normalized, tokens = column_tokens(column)
+    normalized, tokens = column_tokens(column, whole=whole)
     row: dict = {"column": column.strip(), "normalized": normalized, "pieces": [], "candidates": [], "codes": [], "status": "empty"}
     if not tokens:
         return row

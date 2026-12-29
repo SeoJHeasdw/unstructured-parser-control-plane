@@ -4,7 +4,7 @@ import { LoadBar, Modal } from '../ui';
 import { load, pageSize } from './designs';
 import type { Filter, Row } from './designs';
 
-type ReviewRow = Pick<Row,'line'|'system'|'schema'|'table'|'column'|'name'|'english'|'abbr'|'domain'|'definition'|'basis'|'citation'>;
+type ReviewRow = Pick<Row,'line'|'system'|'table'|'column'|'name'|'english'|'abbr'|'domain'|'definition'|'basis'|'citation'>;
 const none: readonly number[] = [];
 export type EditableField = 'english'|'abbr'|'domain'|'definition';
 type Props<T extends ReviewRow> = {
@@ -72,7 +72,7 @@ export default function TermReview<T extends ReviewRow>({cell, problem, status, 
             if(e.target.checked)next.delete(row.line);else next.add(row.line);
             change(next);
           }}/></td>}
-        <td>{row.line}행 <code>{row.column}</code>{holding.has(row.line) && <b className="term-held">보류</b>}<small>{[row.system,row.schema,row.table].filter(Boolean).join('.')}</small></td>
+        <td>{row.line}행 <code>{row.column}</code>{holding.has(row.line) && <b className="term-held">보류</b>}<small>{[row.system,row.table].filter(Boolean).join('.')}</small></td>
         <td><b>{row.name}</b>{cell ? cell(row as T,'english') : <small>{row.english}</small>}{problem?.(row as T) && <small className="term-problem" role="status">{problem(row as T)}</small>}</td>
         <td>{cell ? cell(row as T,'abbr') : <code>{row.abbr}</code>}</td><td>{cell ? cell(row as T,'domain') : row.domain || '—'}</td>
         <td>{cell ? cell(row as T,'definition') : row.definition || '—'}<small>{row.basis}{row.citation && ' · ' + row.citation}</small></td>

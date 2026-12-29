@@ -14,7 +14,7 @@ export type Summary = ModelChoice & {
 };
 export type Preview = Summary & {linked_documents:{id:number;rows:number}[]; requires_document_choice:boolean};
 export type Job = Summary & {id:number; name?:string; closed?:boolean; author?:string; status:string; created:string; job_revision:number};
-type Frozen = {line:number; group_id:number; version:number; system:string; schema:string; table:string; column:string; name:string};
+type Frozen = {line:number; group_id:number; version:number; system:string; table:string; column:string; name:string};
 const path = (id:number) => '/api/standards/designs/'+id+'/recommendations';
 const job = (id:number) => '/api/standards/recommendations/'+id;
 export const preview = (id:number, data:Input) => send<Preview>(path(id)+'/preview',json('POST',data));
@@ -35,7 +35,7 @@ const labels:Record<string,string> = {
   confirm_before_retry:'재전송 확인 필요', invalid_response:'응답 형식 오류', context_limit:'모델 입력 한도 초과',
   thinking_only:'추론 후 답변 없음', incomplete_reply:'응답 잘림 또는 예상 밖 도구 호출', model:'모델 오류', execution:'실행 오류',
   duplicate:'중복', different_tables:'다른 테이블', different_names:'동일 설명 · 다른 이름', same_abbr:'같은 약어', same_english:'같은 영문명',
-  schema:'스키마 충돌', abbr:'약어', definition:'용어 설명', domain:'도메인', english:'영문명', words:'단어 조합', name:'용어',
+  abbr:'약어', definition:'용어 설명', domain:'도메인', english:'영문명', words:'단어 조합', name:'용어',
 };
 export const label = (key:string) => labels[key] ?? key;
 export const key = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
@@ -66,7 +66,7 @@ export type Answer = {message:string} & (
   {action:'suggest';rows:Affected[];estimate:number;scope_digest:string;job_revision:number}
 );
 export type Conflict = {id:string;reasons:string[];lines:number[];
-  members:(Values & {line:number;system:string;schema:string;table:string;column:string;citation:string;origin:string;estimates:string[]})[];
+  members:(Values & {line:number;system:string;table:string;column:string;citation:string;origin:string;estimates:string[]})[];
   review:null|{status:string;opinion:null|{note:string;citations:{quote:string;id:number}[]}}};
 export type Report = {job_revision:number;total:number;items:Conflict[];missing:{line:number;state:string}[]};
 export const events = (id:number, after:number) => send<{after:number;events:Event[]}>(job(id)+'/events?after='+after);

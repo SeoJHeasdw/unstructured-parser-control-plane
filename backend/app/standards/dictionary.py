@@ -33,9 +33,8 @@ TERM_FIELDS = (
     Field("english", "영문명", ("용어영문명", "영문명", "영문풀네임")),
     Field("domain", "도메인", ("도메인명", "도메인", "표준도메인")),
     Field("description", "용어 설명", ("용어설명", "설명", "정의")),
-    Field("sources", "원천 매핑 현황", ("원천매핑", "원천매핑현황", "시스템.스키마.테이블.컬럼", "원천컬럼매핑", "원천칼럼매핑", "원천", "원천(시스템.테이블.컬럼)", "시스템.테이블.컬럼")),
+    Field("sources", "원천 매핑 현황", ("원천매핑", "원천매핑현황", "원천컬럼매핑", "원천칼럼매핑", "원천", "원천(시스템.테이블.컬럼)", "시스템.테이블.컬럼")),
     Field("system", "시스템", ("시스템", "원천시스템", "시스템명", "원천시스템명"), exact_with="sources"),
-    Field("schema", "원천 스키마", ("원천스키마", "스키마", "스키마명"), exact_with="sources"),
     Field("table", "원천 테이블", ("원천테이블", "테이블", "테이블명", "원천테이블명"), exact_with="sources"),
     Field("column", "원천 컬럼", ("원천컬럼", "원천칼럼", "컬럼", "칼럼", "원천컬럼명", "원천칼럼명", "칼럼명"), exact_with="sources"),
     Field("id", "용어 ID", ("용어ID", "용어번호", "ID")),
@@ -52,7 +51,8 @@ DOMAIN_FIELDS = (
 )
 
 ISSUES = {
-    "invalid_source": "원천은 시스템.테이블.컬럼 또는 시스템.스키마.테이블.컬럼 형식으로 입력하세요",
+    "invalid_source": "원천은 시스템.테이블.컬럼 형식으로 입력하세요",
+    "dotted_column": "점이 3개 이상이라 시스템.테이블 뒤를 모두 컬럼명으로 읽음",
     "missing_system": "원천 시스템 확인 필요",
     "system_only": "테이블·컬럼이 비어 시스템 칸은 원천으로 넣지 않음",
     "missing_domain": "표준도메인 누락",
@@ -266,28 +266,38 @@ def build_words(pasted: Pasted) -> tuple[list[Word], list[Issue]]:
     return words, sorted(issues, key=lambda issue: issue.line)
 
 
-def short_path(source):
-    """스키마를 뺀 시스템.테이블.컬럼. 스키마를 적지 않던 때의 원천과 견주는 열쇠다."""
-    return ".".join(source[k] for k in ("system", "table", "column") if source[k])
-
-
 def source_path(source):
-    """원천을 가리키는 글. 스키마가 있으면 네 칸이고, 시스템이 비면 앞의 점을 남겨 스키마와 구별한다."""
-    if source.get("schema"):
-        return ".".join((source["system"], source["schema"], source["table"], source["column"]))
-    return short_path(source)
+    """원천을 가리키는 글. read_path로 되읽으면 같은 원천이 된다. 시스템이 비고 컬럼에 점이 있으면 앞의 점을 남긴다."""
+    path = ".".join(filter(None, (source["table"], source["column"])))
+    if source["system"]:
+        return source["system"] + "." + path
+    return "." + path if "." in source["column"] else path
 
 
-def make_source(system, table, column, schema=""):
-    """사전에 저장하는 원천. 스키마가 없으면 칸을 만들지 않아 전에 승인한 항목과 같은 모양이다."""
-    return {"system": system, **({"schema": schema} if schema else {}), "table": table, "column": column}
+def make_source(system, table, column):
+    return {"system": system, "table": table, "column": column}
+
+
+def read_path(text):
+    """앞의 점 둘까지가 시스템·테이블·컬럼을 나누고, 그 뒤의 점은 컬럼명의 일부다. 점이 하나면 시스템이 빠진 테이블.컬럼이다."""
+    cells = [".".join(part.strip() for part in cell.split(".")) for cell in text.split(".", 2)]
+    return make_source(*[""] * (3 - len(cells)), *cells)
+
+
+def source_problem(source):
+    """원천으로 쓸 수 없는 까닭. 쓸 수 있으면 빈 글. 시스템은 비어도 된다."""
+    empty = [label for key, label in SOURCE_PARTS if key != "system" and not source[key]]
+    if empty:
+        return "·".join(empty) + " 누락"
+    for key, label in SOURCE_PARTS:
+        if re.search(r"[,;、\r\n]" if key == "column" else r"[.,;、\r\n]", source[key]):
+            return f"{label}에 구분 기호가 있음"
+    return "" if all(source["column"].split(".")) else "컬럼 누락"
 
 
 def merge_sources(*groups):
-    """같은 원천은 한 번만. 스키마를 적은 원천이 있으면 같은 자리의 스키마 없는 원천은 뺀다."""
-    found = {name_key(source_path(s)): s for group in groups for s in group}
-    named = {name_key(short_path(s)) for s in found.values() if s.get("schema")}
-    return [s for s in found.values() if s.get("schema") or name_key(short_path(s)) not in named]
+    """같은 원천은 한 번만."""
+    return list({name_key(source_path(s)): s for group in groups for s in group}.values())
 
 
 def domain_label(entry):
@@ -401,47 +411,35 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
         if not name:
             issues.append(Issue(line, "missing_name", ""))
             continue
-        paths = [(path, f"'{path}'({_where(pasted, 'sources', line)})") for path in _aliases(_source_cell(pasted, row, "sources"))]
+        found = [(read_path(path), f"'{path}'({_where(pasted, 'sources', line)})") for path in _aliases(_source_cell(pasted, row, "sources"))]
         parts = {key: _source_cell(pasted, row, key) for key, _ in SOURCE_PARTS}
         filled = [key for key, _ in SOURCE_PARTS if parts[key]]
         system_only = ""
         if len(filled) == 1 and "." in parts[filled[0]]:
-            paths += [(path, f"'{path}'({_where(pasted, filled[0], line)})") for path in _aliases(parts[filled[0]])]
+            found += [(read_path(path), f"'{path}'({_where(pasted, filled[0], line)})") for path in _aliases(parts[filled[0]])]
         elif parts["table"] and parts["column"]:
-            schema = _source_cell(pasted, row, "schema")
-            if any(c in schema for c in ".,;、\r\n"):
-                issues.append(Issue(line, "invalid_source", name, f"스키마 '{schema}'({_where(pasted, 'schema', line)}) · 구분 기호 확인"))
-                continue
             if any(re.search(r"[,;、\r\n]", value) for value in parts.values()):
                 issues.append(Issue(line, "multiple_sources", name, _parts_note(pasted, parts, line)))
                 continue
-            path = source_path({**parts, "schema": schema})
-            paths.append((path, _parts_note(pasted, parts, line)))
+            found.append((make_source(**parts), _parts_note(pasted, parts, line)))
         elif filled == ["system"]:
             system_only = parts["system"]
         elif filled:
             missing = "컬럼" if parts["table"] else "테이블"
             issues.append(Issue(line, "invalid_source", name, f"{_parts_note(pasted, parts, line)} · {missing} 누락"))
         sources = {}
-        for path, where in paths:
-            bits = [v.strip() for v in path.split(".")]
-            if len(bits) == 3 and not bits[0] and all(bits[1:]):
-                bits = bits[1:]
-                path = ".".join(bits)
-            schema = bits.pop(1) if len(bits) == 4 and bits[1] else ""
-            if schema and not bits[0]:
-                bits = bits[1:]
-            if len(bits) not in (2, 3) or not all(bits):
-                if len(bits) in (2, 3):
-                    empty = "·".join(label for (_, label), value in zip(SOURCE_PARTS[-len(bits):], bits) if not value)
-                    reason = f"{empty} 누락"
-                else:
-                    reason = f"점 {len(bits) - 1}개"
+        for source, where in found:
+            if reason := source_problem(source):
                 issues.append(Issue(line, "invalid_source", name, f"{where} · {reason}"))
                 continue
-            if len(bits) == 2:
+            path = source_path(source)
+            if name_key(path) in sources:
+                continue
+            if not source["system"]:
                 issues.append(Issue(line, "missing_system", name, path))
-            sources[name_key(path)] = make_source(bits[0] if len(bits) == 3 else "", bits[-2], bits[-1], schema)
+            if "." in source["column"]:
+                issues.append(Issue(line, "dotted_column", name, f"{path} · 테이블 {source['table']} · 컬럼 {source['column']}"))
+            sources[name_key(path)] = source
         if system_only and name_key(system_only) not in {name_key(s["system"]) for s in sources.values()}:
             issues.append(Issue(line, "system_only", name, _parts_note(pasted, parts, line)))
         item = Term(name=name, abbr=pasted.cell(row, "abbr").upper(), domain=pasted.cell(row, "domain"),

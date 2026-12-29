@@ -131,7 +131,7 @@ def plan(store, rid, body, chat):
 
 
 def plan_row(row):
-    return {"line": row["line"], "원천": [row[k] for k in ("system", "schema", "table", "column", "korean", "name")]}
+    return {"line": row["line"], "원천": [row[k] for k in ("system", "table", "column", "korean", "name")]}
 
 
 def group_plan(context, chat):

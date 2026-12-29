@@ -8,7 +8,7 @@ import { readSheetFile, rememberName } from '../standards/api';
 import { ToastLayer } from '../ui';
 
 const rows:Row[] = [2,3].map(line=>({
-  column:'TEST_'+line, line, version:1, system:'SHOP', schema:'', table:'ORD', name:'고객번호', abbr:'CUST_NO',
+  column:'TEST_'+line, line, version:1, system:'SHOP', table:'ORD', name:'고객번호', abbr:'CUST_NO',
   datatype:'',sample:'',state:'ready',domain:'번호 V20',words:'고객+번호',candidates:[],korean:'',basis:'단어 조합',
 }));
 const json = (value:unknown)=>new Response(JSON.stringify(value));
@@ -34,6 +34,28 @@ it('원천 마스터 검색은 대기 없이 시작하고 이전 조회를 취�
   fireEvent.change(search,{target:{value:'TEST_3'}});
   expect(pending[0].aborted).toBe(true);
   expect(await screen.findByLabelText('3행 선택')).toHaveProperty('disabled',false);
+});
+
+it.each([false,true])('다른 사람의 동기화로 목록이 바뀌면 알리고, 불러와도 바뀌지 않은 행의 선택은 유지한다 (대량 선택 %s)',async bulk=>{
+  let revision=1;
+  const synced:Row={...rows[0],line:4,column:'TEST_4',state:'linked'};
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+    const design={id:1,total:2,revision};
+    if(url.endsWith('/designs/master')) return json({design:1});
+    if(url.endsWith('/designs')) return json([design]);
+    if(!url.includes('/designs/1?')) return json({});
+    return json({design,matched:2,ready:2,systems:{},counts:{},rows:revision===1 ? rows : [rows[0],{...rows[1],version:2},synced]});
+  }));
+  render(<StandardsMapping active onNavigate={vi.fn()}/>);
+  if(bulk) await userEvent.click(await screen.findByRole('button',{name:'대량 추천 준비'}));
+  for(const line of [2,3]) await userEvent.click(await screen.findByLabelText(line+'행 선택'));
+  revision=2;
+  document.dispatchEvent(new Event('visibilitychange'));
+  await userEvent.click(await screen.findByRole('button',{name:'최신 값 불러오기'}));
+  expect(await screen.findByLabelText('4행 선택')).toHaveProperty('checked',false);
+  expect(screen.getByLabelText('2행 선택')).toHaveProperty('checked',true);
+  expect(screen.getByLabelText('3행 선택')).toHaveProperty('checked',bulk);
+  expect(screen.queryByText(/팀원이 원천 마스터를 변경했습니다/)).toBeNull();
 });
 
 it('검색 결과를 나누어 그릴 때도 현재 페이지 전체를 선택하고 뒤쪽 행까지 보여 준다',async()=>{
@@ -228,7 +250,7 @@ it('빈 원천 매핑 현황도 목록 화면이고, 행 추가 창에서 고정
   expect(screen.getByRole('link',{name:'추가 양식 내려받기'}).getAttribute('href')).toContain('/designs/template?mode=add');
   await u.click(screen.getAllByRole('button',{name:'행 추가'})[0]);
   const dialog = within(await screen.findByRole('dialog',{name:'원천 컬럼 더하기'}));
-  expect(dialog.getByText(/고정 열 · 원천 시스템 · 원천 스키마 · 원천 테이블 · 원천 컬럼 · 자료형 · 기존 한글명 · 기존 설명/)).toBeTruthy();
+  expect(dialog.getByText(/고정 열 · 원천 시스템 · 원천 테이블 · 원천 컬럼 · 자료형 · 기존 한글명 · 기존 설명/)).toBeTruthy();
   expect(dialog.getByText('컬럼 목록 · 입력 형식 예시')).toBeTruthy();
   await u.click(dialog.getByText('조회 결과 행'));
   expect(dialog.getByText('조회 결과 행 · 입력 형식 예시')).toBeTruthy();

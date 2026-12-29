@@ -174,18 +174,16 @@ def test_term_sources_come_only_from_cells_that_form_a_path():
     assert _term_sources(joined) == ([["EQUIPMENT.EQNO"]], [("missing_system", "EQUIPMENT.EQNO")])
 
 
-def test_a_schema_is_read_from_a_four_part_path_or_its_own_column():
-    path = "용어\t영문 약어\t원천 매핑 현황\n고객 번호\tCUST_NO\tSHOP.OPS.ORD.BUYER, SHOP.ORD.BUYER, .OPS.HIST.BUYER"
-    assert _term_sources(path) == ([["SHOP.OPS.ORD.BUYER", ".OPS.HIST.BUYER"]], [("missing_system", ".OPS.HIST.BUYER"), ("multiple_sources", "SHOP.OPS.ORD.BUYER, .OPS.HIST.BUYER")])
+def test_a_schema_column_is_not_read():
     split = "용어\t영문 약어\t원천 시스템\t원천 스키마\t원천 테이블\t원천 컬럼\n고객 번호\tCUST_NO\tSHOP\tOPS\tORD\tBUYER"
-    assert _term_sources(split) == ([["SHOP.OPS.ORD.BUYER"]], [])
+    assert _term_sources(split) == ([["SHOP.ORD.BUYER"]], [])
 
 
 def test_blocked_source_names_the_value_and_its_column(client):
     text = "용어\t영문 약어\t원천 매핑 현황\n고객 번호\tCUST_NO\tSHOP.ORD.BUYER.\n"
     res = client.post(f"{ROOT}/dictionary/terms/proposals", json={"text": text, "saved_by": "모델링", "base": None})
     assert res.status_code == 422
-    assert res.json()["detail"] == "2줄 고객 번호 · 원천은 시스템.테이블.컬럼 또는 시스템.스키마.테이블.컬럼 형식으로 입력하세요 · 'SHOP.ORD.BUYER.'(C2 · 원천 매핑 현황) · 컬럼 누락"
+    assert res.json()["detail"] == "2줄 고객 번호 · 원천은 시스템.테이블.컬럼 형식으로 입력하세요 · 'SHOP.ORD.BUYER.'(C2 · 원천 매핑 현황) · 컬럼 누락"
 
 
 def test_valid_mapping_in_i2_ignores_unrelated_headers(client):

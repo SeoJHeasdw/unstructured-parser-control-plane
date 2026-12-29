@@ -11,13 +11,13 @@ from fastapi import HTTPException
 
 from app.standards import columns, designs
 
-SYSTEMS = (  # 시스템, 스키마, DBMS, 업무 영역
-    ("MNT", "MNT_OWN", "oracle", "설비관리"),
-    ("LAB", "lab", "postgresql", ""),
-    ("INV", "INV_OWN", "oracle", ""),
-    ("PRD", "dbo", "mssql", ""),
-    ("QMS", "qms", "mysql", ""),
-    ("ERP", "ERPADM", "db2", ""),
+SYSTEMS = (  # 시스템, DBMS, 업무 영역
+    ("MNT", "oracle", "설비관리"),
+    ("LAB", "postgresql", ""),
+    ("INV", "oracle", ""),
+    ("PRD", "mssql", ""),
+    ("QMS", "mysql", ""),
+    ("ERP", "db2", ""),
 )
 TABLES = 70
 SUFFIXES = ("MST", "DTL", "HIST", "REL", "LOG", "IF", "TMP")
@@ -72,7 +72,7 @@ def build(store):
     modifiers = [w for w in words if w.get("classifier") != "Y"]
     rng = Random(7)
     result = []
-    for system, schema, dbms, area in SYSTEMS:
+    for system, dbms, area in SYSTEMS:
         rows, seen, sizes = [], set(), Counter()
 
         def add(table, column, korean="", definition="", domain=""):
@@ -80,7 +80,7 @@ def build(store):
                 return
             seen.add((table, column))
             sizes[table] += 1
-            rows.append({"system": system, "schema": schema, "table": table, "column": column, "korean": korean,
+            rows.append({"system": system, "table": table, "column": column, "korean": korean,
                          "definition": definition, "datatype": _datatype(dbms, domain)})
 
         for term in terms:
