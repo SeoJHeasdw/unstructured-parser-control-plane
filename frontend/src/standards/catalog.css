@@ -152,7 +152,7 @@
 .dict-edit-bar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px; padding:8px 8px 8px 14px; border-radius:var(--r-2); background:var(--accent-soft); color:var(--accent); font-size:var(--fs-sm); }
 .dict-edit-bar [role=alert] { color:var(--bad); }
 .std-dictionary .dict-writable { min-width:90px; max-width:340px; overflow-wrap:break-word; }
-.std-dictionary td[data-column=name] { min-width:168px; }
+.std-dictionary td[data-column=name] { min-width:168px; color:var(--ink-1); font-weight:600; }
 .std-dictionary td[data-column=english] { min-width:150px; }
 .std-dictionary .has-no-note td[data-column=note] { min-width:0; }
 .std-dictionary .dict-modified { background:var(--warn-soft); color:var(--ink-1); box-shadow:inset 3px 0 var(--origin-manual); white-space:pre-wrap; }

@@ -73,6 +73,7 @@ input:is(:checked, [type=checkbox]:indeterminate):is([type=checkbox], [type=radi
 .search-box:hover { border-color: var(--ink-4); }
 .search-box:focus-within { border-color: var(--accent); box-shadow: var(--ring); }
 .search-box input { width: 100%; min-width: 0; border: 0; outline: none; background: transparent; color: var(--ink-1); font-size: var(--fs-sm); }
+.search-box input:focus-visible { outline: none; }
 .search-box input::placeholder { color: var(--ink-4); opacity: 1; }
 @media (max-width: 740px) { .search-box { min-width: 100%; } }
 

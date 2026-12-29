@@ -15,7 +15,7 @@ export const destinations = {
   vectordb: { label: '벡터 DB', group: '검색', icon: Database, description: '저장한 청크를 의미로 검색하고 Milvus 컬렉션과 파티션을 조회합니다.', alias: 'Milvus 컬렉션 파티션' },
   'search-design': { label: '검색 설계 참고', group: '검색', icon: BookOpen, description: '현재 검색 흐름, 다음 작업과 에이전트 연동에서 정할 사항을 봅니다.', alias: '검색 계획 검색 파이프라인 로드맵 하이브리드 리랭커' },
   dictionary: { label: '표준 사전', group: '데이터 표준', icon: BookA, description: '용어명을 누르면 원천 컬럼과 구성 단어, 도메인을 함께 볼 수 있습니다.', alias: '데이터 표준 거버넌스 용어 신청 표준 단어 사전 표준 용어 사전 단어 사전 용어 사전 영문약어명 이음동의어 금칙어 도메인 판 지문 단어 ID 단어 정의' },
-  rules: { label: '표준 규칙', group: '데이터 표준', icon: ScrollText, description: '규칙을 펼치면 예시와 적용 방법, 사전 점검 문구를 볼 수 있습니다.', alias: '규칙 합의 정의 용어집 동의어 유의어 금칙어 분류어 도메인 그룹 형식 TYPE LENGTH DEL_YN 입력 필요 사전으로 채움 이미 매핑됨 상태 뜻 점검 코드' },
+  rules: { label: '표준 규칙', group: '데이터 표준', icon: ScrollText, description: '규칙을 고르면 처리 방식과 예시, 화면에 뜨는 문구를 볼 수 있습니다.', alias: '규칙 합의 정의 용어집 동의어 유의어 금칙어 분류어 도메인 그룹 형식 TYPE LENGTH DEL_YN 입력 필요 사전으로 채움 이미 매핑됨 상태 뜻 점검 코드' },
   candidates: { label: '승인 관리', group: '데이터 표준', icon: ListChecks, description: '용어별 원천과 변경 내용을 확인하고, 선택한 항목이나 신청 묶음을 처리합니다.', alias: '후보 검토 승인 대기 관리 검수' },
   changes: { label: '변경 이력', group: '데이터 표준', icon: History, description: '누가 무엇을 요청하고 처리했는지 확인합니다.', alias: '사전 수정 이력 반려 승인' },
   evidence: { label: '업무 자료', group: '데이터 표준', icon: FileSearch, description: '파일과 인터뷰를 모아 질문하고, 문서별 AI 분석으로 사전 후보와 연결할 자료를 찾습니다.', alias: '맥락 근거 문서 인터뷰 도메인' },
