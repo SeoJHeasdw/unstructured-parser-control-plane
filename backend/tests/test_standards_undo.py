@@ -1,6 +1,7 @@
 """변경 이력에서 승인된 변경을 되돌리기: 이력은 남기고, 그 변경이 바꾼 칸만, 관리자 키로 바로 되돌린다."""
 import pytest
 
+from app.standards.dictionary import source_path
 from tests.test_shared_governance import client
 from tests.test_standards_governance import ROOT, KEY, WORDS, TERMS, decide, entries, propose
 
@@ -148,12 +149,33 @@ def test_paired_word_changes_go_back_together(ready):
     assert "장비" not in words and words["설비"]["synonyms"] == ["장비"]
 
 
+def test_undo_moves_only_the_sources_of_that_change(ready):
+    """원천을 더한 요청을 되돌리면 그 원천만 빠지고, 그 뒤에 더한 원천은 남는다."""
+    paths = lambda: [source_path(source) for source in term(ready)["sources"]]
+    first = paths()
+    edit(ready, "terms", 2, sources=", ".join([*first, "NEW.T.A"]))
+    added = find(ready, "설비 번호", "edit")
+    edit(ready, "terms", 2, sources=", ".join([*first, "NEW.T.A", "NEW.T.B"]))
+    seen = look(ready, added)["items"][0]
+    assert seen["kept"] == [] and len(seen["after"]["sources"]) == len(first) + 1
+    assert undo(ready, added).is_success and paths() == [*first, "NEW.T.B"]
+    edit(ready, "terms", 2, sources="NEW.T.B")
+    removed = find(ready, "설비 번호", "edit")
+    decide(ready, propose(ready, "terms", mode="add", text=f"용어\t원천 매핑 현황\n점검 번호\t{first[0]}").json())
+    seen = look(ready, removed)
+    assert seen["ready"] == 0 and "원천 중복" in seen["blocked"][0]["blocked"]
+
+
 def test_undo_does_not_take_a_name_or_abbreviation_in_use(ready):
     edit(ready, "terms", 2, name="설비 식별자", words="설비+식별자", abbr="EQUIP_IDF", english="Equipment Identifier")
     change = find(ready, "설비 식별자", "edit")
     decide(ready, propose(ready, "terms", mode="add", text="용어\t단어 조합\t영문 약어\t원천 매핑 현황\n설비 번호\t설비+번호\tEQUIP_NO\tNEW.T.C").json())
     seen = look(ready, change)
     assert seen["ready"] == 0 and "중복" in seen["blocked"][0]["blocked"]
+    edit(ready, "terms", 3, abbr="AST_SN")
+    change = find(ready, "자산 번호", "edit")
+    decide(ready, propose(ready, "terms", mode="add", text="용어\t영문 약어\n별표 번호\tAST_NO").json())
+    assert "영문 약어 중복" in look(ready, change)["blocked"][0]["blocked"]
     edit(ready, "words", 3, abbr="ASS")
     word = find(ready, "자산", "edit", kind="words")
     decide(ready, propose(ready, mode="add", text="단어\t약어\n별표\tAST").json())

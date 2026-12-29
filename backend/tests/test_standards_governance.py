@@ -199,7 +199,7 @@ def test_rows_with_the_same_final_term_share_one_description(client, publish_sta
         rows.append(client.post(f"{url}/rows/{line}/finalize", json={"version": 2}).json())
     assert asked == ["ASSET_NO"] and [r["definition"] for r in rows] == ["1번째 설명"] * 2
     sent = client.post(url + "/submit", json={"author": "모델링", "lines": [1, 2], "versions": {r["line"]: r["version"] for r in rows}})
-    assert sent.status_code == 409 and "용어명" in sent.json()["detail"]
+    assert sent.is_success and sent.json()["count"] == 1
 
 
 def test_suggested_similar_words_wait_in_the_column_until_the_admin_decides(client, publish_standard):

@@ -164,7 +164,7 @@ def test_term_sources_come_only_from_cells_that_form_a_path():
         [["SHOP.ORD.BUYER"]], [("system_only", "시스템 'ERP'(D2 · 시스템)")])
     assert _term_sources(head.replace("시스템", "시스템 구분") + "고객 번호\tCUST_NO\tSHOP.ORD.BUYER\tERP") == ([["SHOP.ORD.BUYER"]], [])
     whole = "용어\t영문 약어\t원천(시스템.테이블.컬럼)\n고객 번호\tCUST_NO\tSHOP.ORD.BUYER, SHOP.HIST.BUYER"
-    assert _term_sources(whole) == ([["SHOP.ORD.BUYER", "SHOP.HIST.BUYER"]], [("multiple_sources", "SHOP.ORD.BUYER, SHOP.HIST.BUYER")])
+    assert _term_sources(whole) == ([["SHOP.ORD.BUYER", "SHOP.HIST.BUYER"]], [])
     assert _term_sources("용어\t영문 약어\t원천 매핑 현황\n고객 번호\tCUST_NO\tSHOP\uff0eORD\uff0eBUYER\u200b") == ([["SHOP.ORD.BUYER"]], [])
     assert _term_sources("용어\t영문 약어\t원천 매핑 현황\t테이블 수\n고객 번호\tCUST_NO\tSHOP.ORD.BUYER\t3") == ([["SHOP.ORD.BUYER"]], [])
     split = "용어\t영문 약어\t시스템\t테이블\t컬럼\n고객 번호\tCUST_NO\tSHOP\t\tBUYER"
@@ -217,6 +217,6 @@ def test_source_error_survives_preview_limit_and_names_the_empty_part(client):
 def test_combined_and_split_sources_keep_exact_matches_only():
     headers = "용어\t약어\t원천(시스템.테이블.컬럼)\t원천 시스템명\t원천 테이블명\t원천 컬럼명\n"
     row = "번호\tNO\tSHOP.ORD.NO\tAPP\tITEM\tID"
-    assert _term_sources(headers + row) == ([["SHOP.ORD.NO", "APP.ITEM.ID"]], [("multiple_sources", "SHOP.ORD.NO, APP.ITEM.ID")])
+    assert _term_sources(headers + row) == ([["SHOP.ORD.NO", "APP.ITEM.ID"]], [])
     extra = headers.replace("원천 시스템명", "관련 시스템").replace("원천 테이블명", "테이블 설명").replace("원천 컬럼명", "원천 컬럼 수")
     assert _term_sources(extra + row) == ([["SHOP.ORD.NO"]], [])

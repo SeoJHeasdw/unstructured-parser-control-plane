@@ -98,8 +98,11 @@ def test_conflicting_tables_cannot_silently_merge(harness, words):
     assert client.post(path+"/rows/87/choose", json=retry).json()["detail"]["differences"]["definition"]
     apply(client, path, 87, request_key="rechoose", confirm_replace=True)
     body["versions"]["87"] = 3
-    assert client.post(path+"/submit", json={**body, "merge_groups": []}).status_code == 409
-    assert client.post(path+"/submit", json=body).status_code == 409
+    unconfirmed = client.post(path+"/submit", json={**body, "merge_groups": []})
+    assert unconfirmed.status_code == 409 and unconfirmed.json()["detail"]["merge_groups"] == [[86, 87]]
+    assert client.post(path+"/submit", json=body).json()["count"] == 1
+    [change] = client.get(ROOT+"/changes").json()["items"]
+    assert len(change["after"]["sources"]) == 2
 
 
 def test_choose_is_fenced_idempotent_and_cannot_forge_citation(harness):
@@ -222,7 +225,7 @@ def test_rollback_and_distinct_request_key_race(harness, words, monkeypatch):
 def test_existing_term_requires_explicit_link_and_pending_is_not_duplicated(harness, publish_standard):
     """승인된 용어를 고르면 표준 용어 추천이고, 영문명·약어는 사전 값을 쓴다."""
     client, _, _ = harness
-    publish_standard(client, "terms", "용어\t영문 약어\t원천 매핑 현황\n설비 번호\tEQ_NO\t")
+    publish_standard(client, "terms", "용어\t영문 약어\t원천 매핑 현황\n설비 번호\tEQ_NO\tA.OLD_LOG.ITEM")
     url = run(client)
     for line in (86, 87):
         assert apply(client, url, line, origin="standard")["basis"] == "AI 표준 용어 추천"
@@ -234,7 +237,7 @@ def test_existing_term_requires_explicit_link_and_pending_is_not_duplicated(harn
     assert client.post(url+"/submit", json=submission(87, request_key="another",
                                                       existing_terms={"87": expected["86"]})).status_code == 409
     pending = client.get(ROOT+"/changes").json()["items"]
-    assert len(pending) == 1 and len(pending[0]["after"]["sources"]) == 1
+    assert len(pending) == 1 and len(pending[0]["after"]["sources"]) == 2
 
 
 def test_collision_indexes_and_missing(harness):

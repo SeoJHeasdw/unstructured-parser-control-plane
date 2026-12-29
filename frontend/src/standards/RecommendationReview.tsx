@@ -14,7 +14,7 @@ import TermReview from './TermReview';
 
 const fields = ['name','english','abbr','domain','definition'] as const;
 type Differences = Record<string,{before:string;after:string}>;
-type Checks = {differences?:Differences; existing_terms?:Record<string,number>};
+type Checks = {differences?:Differences; merge_groups?:number[][]; existing_terms?:Record<string,number>};
 function checks(error:unknown):Checks {
   return error instanceof RequestError && error.status===409 && typeof error.detail==='object' && error.detail ?
     error.detail as Checks : {};
@@ -144,10 +144,10 @@ export function SubmitReview({id,rows,close,done,unfinished}:{id:number;rows:App
   const [by,setBy]=useState(rememberedName), [note,setNote]=useState('');
   const [error,setError]=useState(''), [busy,setBusy]=useState(false);
   const [required,setRequired]=useState<Checks>({});
-  const [existing,setExisting]=useState(false);
+  const [merge,setMerge]=useState(false), [existing,setExisting]=useState(false);
   const [key,setKey]=useState(api.key);
   function reset() {
-    setRequired({});setExisting(false);setError('');setKey(api.key());
+    setRequired({});setMerge(false);setExisting(false);setError('');setKey(api.key());
   }
   async function submit(selected:AppliedRow[]) {
     setBusy(true);setError('');
@@ -155,22 +155,25 @@ export function SubmitReview({id,rows,close,done,unfinished}:{id:number;rows:App
       const result=await api.post<{batch:number;count:number;rows:number}>(id,'submit',{
         request_key:key,author:by.trim(),note,lines:selected.map(r=>r.line),
         versions:Object.fromEntries(selected.map(r=>[r.line,r.applied_version])),
-        existing_terms:existing?required.existing_terms:{},
+        merge_groups:merge?required.merge_groups:[],existing_terms:existing?required.existing_terms:{},
       });
       rememberName(by);done(result);
     } catch(e) {
       const more=checks(e);
+      if(more.merge_groups){setRequired({merge_groups:more.merge_groups});setMerge(false);setExisting(false);}
       if(more.existing_terms){setRequired({...required,existing_terms:more.existing_terms});setExisting(false);}
       setError((e as Error).message);setBusy(false);
     }
   }
   return <TermReview rows={rows} by={by} setBy={value=>{setBy(value);setKey(api.key());}} note={note}
     setNote={value=>{setNote(value);setKey(api.key());}} error={error} busy={busy} confirm={submit} close={close}
-    selectionChanged={reset} blocked={!!required.existing_terms && !existing}
+    selectionChanged={reset} blocked={!!required.merge_groups?.length && !merge || !!required.existing_terms && !existing}
     checks={<div className="bulk-checks">
       <p>전체 작업 중 추천 미완료 {unfinished}행 · 적용한 판만 신청합니다.</p>
+      {!!required.merge_groups?.length && <label><input type="checkbox" disabled={busy} checked={merge} onChange={e=>setMerge(e.target.checked)}/>
+        같은 뜻의 용어라 원천을 한 건으로 합칩니다 · {required.merge_groups.map(group=>group.join(', ')+'행').join(' / ')}</label>}
       {required.existing_terms && <label><input type="checkbox" disabled={busy} checked={existing} onChange={e=>setExisting(e.target.checked)}/>
-        기존 승인 용어 변경을 확인했습니다 · {Object.entries(required.existing_terms).map(([line,term])=>line+'행 → 사전 '+term+'행').join(' / ')}</label>}
+        승인된 용어에 원천을 더하는 것을 확인했습니다 · {Object.entries(required.existing_terms).map(([line,term])=>line+'행 → 사전 '+term+'행').join(' / ')}</label>}
     </div>}/>;
 }
 

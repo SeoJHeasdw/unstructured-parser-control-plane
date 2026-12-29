@@ -115,7 +115,9 @@ function EntryTable({ kind, entries, query = '', edit, history, explore, edits, 
           onClick={() => edit(entry, true)}><Trash2 size={15} aria-hidden="true"/></button>
       </>}</div></td>}
     </tr>{term && expanded.includes(entry.line) && <tr><td colSpan={columns.length + 1}><TermDetails entry={entry}/>
-</td></tr>}</Fragment>; })}</tbody>
+      {edit && !removed && <div className="catalog-related">
+        <button className="text-button" onClick={() => edit({...entry,sources:[...(entry.sources ?? []),{system:'',table:'',column:''}]},false)}>이 용어에 원천 추가</button>
+      </div>}</td></tr>}</Fragment>; })}</tbody>
   </table>;
 }
 
@@ -187,7 +189,7 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
     <div className="std-import">
       <p className="std-note">DEL_YN(삭제여부)이 Y인 행은 삭제 상태로 보관합니다. 삭제한 항목은 목록에서 빠지고 관리자가 복원할 수 있습니다.</p>
       {kind === 'domains' && <p className="std-note">형식(I·C·V·DTM·BIG·N·B)과 TYPE·LENGTH는 비워 두면 표준 도메인(V10, N(12,2), DTM)에서 채웁니다.</p>}
-      {kind === 'terms' && <p className="std-note">원천은 시스템.테이블.컬럼 형식으로 하나만 적습니다. 점이 더 있으면 시스템.테이블 뒤를 모두 컬럼명으로 읽습니다. ‘원천 매핑 현황’ 열만 쓸 때는 아래 시스템·원천 테이블·원천 컬럼 열을 ‘없음’으로 두세요. 원천이 달라도 용어명·영문명·영문 약어는 각각 중복될 수 없습니다.</p>}
+      {kind === 'terms' && <p className="std-note">원천은 시스템.테이블.컬럼 형식으로 적습니다. 여러 개면 한 칸에 쉼표로 적거나 원천마다 줄을 나누세요. 같은 용어는 한 건으로 합치고, 승인된 용어에는 원천을 더합니다. 점이 더 있으면 시스템.테이블 뒤를 모두 컬럼명으로 읽습니다. ‘원천 매핑 현황’ 열만 쓸 때는 아래 시스템·원천 테이블·원천 컬럼 열을 ‘없음’으로 두세요. 원천 컬럼 하나는 한 용어에만 연결할 수 있습니다.</p>}
       <PasteBox label={`${label} 표`} value={text} onChange={setText} placeholder={PLACEHOLDER[kind]} disabled={busy && !preview}
         start="file" prefer={kind === 'words' ? '단어' : kind === 'domains' ? '도메인' : '용어'} incoming={incoming}
         hint="열은 머리글 이름으로 알아봅니다. 잘못 잡힌 열은 아래에서 고르세요."
@@ -395,7 +397,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
           <Undo2 size={15}/>삭제된 항목 {summary.deleted.toLocaleString()}건 보기</button>}
         <h3>{kind === 'words' ? '이름을 만들 때 쓰는 단어부터 등록하세요' : kind === 'domains' ? '도메인 그룹별로 규격을 등록하세요' : '용어를 신청하거나 기존 용어 사전을 가져오세요'}</h3>
         <p>{kind === 'words' ? 'Excel에서 단어명과 영문 약어 열을 선택하세요. 정의가 있으면 함께 가져오고, 빠진 단어 ID는 승인할 때 채웁니다.' :
-          kind === 'domains' ? '도메인 그룹(코드·일시·번호 등)과 표준 도메인(V10·I10·N(12,2)·DTM)을 가져옵니다. 형식·TYPE·LENGTH는 비우면 채웁니다.' : '용어마다 용어명·영문명·영문 약어를 다르게 적으세요. 한 용어에는 원천 컬럼을 하나만 연결할 수 있습니다.'}</p>
+          kind === 'domains' ? '도메인 그룹(코드·일시·번호 등)과 표준 도메인(V10·I10·N(12,2)·DTM)을 가져옵니다. 형식·TYPE·LENGTH는 비우면 채웁니다.' : '용어명과 영문 약어는 각각 사전에 하나만 둡니다. 한 용어에 여러 원천 컬럼을 연결할 수 있습니다.'}</p>
         <p>한 건씩 입력하거나 Excel 파일을 끌어 놓으세요. 관리자가 승인하면 이곳에 표시됩니다.</p>
       </div> : <>
         {!!summary.issues.length && <div className="std-dict-issues">

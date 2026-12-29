@@ -51,8 +51,8 @@ const ORIGIN_FIELDS = [
 
 export function OriginFields({rows, change}: {rows:Origin[];change:(items:Origin[])=>void}) {
   return <section className="wide gov-origins">
-    <div className="gov-bar"><strong>원천 매핑</strong><span>한 용어에는 원천 컬럼을 하나만 연결할 수 있습니다. 컬럼명에 점이 있으면 그대로 적습니다.</span>
-      {!rows.length && <button className="text-button" onClick={() => change([...rows,{system:'',table:'',column:''}])}><Plus size={14}/>원천 추가</button>}</div>
+    <div className="gov-bar"><strong>원천 매핑</strong><span>이 용어를 쓰는 컬럼을 한 줄씩 적습니다. 다른 용어에 연결된 컬럼은 넣을 수 없습니다. 컬럼명에 점이 있으면 그대로 적습니다.</span>
+      <button className="text-button" onClick={() => change([...rows,{system:'',table:'',column:''}])}><Plus size={14}/>원천 추가</button></div>
     {rows.map((row,i) => <div className="gov-origin" key={i}>
       {ORIGIN_FIELDS.map(({key,label,example,required}) => {
         const needed = required && !!sourcePathText(row).trim(), value = row[key];

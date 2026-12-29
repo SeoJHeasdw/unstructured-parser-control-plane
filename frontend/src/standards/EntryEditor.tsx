@@ -68,7 +68,7 @@ export default function EntryEditor({ kind, edit, close, done }: {
   }).find(Boolean) : '';
   const missing = !values.name.trim() ? (kind === 'domains' ? '도메인 그룹' : kinds[kind]+'명') :
     kind === 'domains' && !values.domain.trim() && !values.format.trim() ? '표준 도메인 또는 형식' : !by.trim() ? '요청자' : '';
-  const hint = (!remove && origins.length>1 ? '원천을 한 개만 남겨 주세요.' : originError) || (missing ? '필수 입력 · '+missing : edit.mode === 'edit' && !changed.length ? '수정할 값을 입력하세요.' : '');
+  const hint = originError || (missing ? '필수 입력 · '+missing : edit.mode === 'edit' && !changed.length ? '수정할 값을 입력하세요.' : '');
   function cancel() {
     if (!busy && !discard) dirty ? setDiscard(true) : close();
     else if (discard) setDiscard(false);

@@ -24,7 +24,8 @@ export type Change = RequestInfo & {
 };
 export type ImpactRow = {before: Entry; after: Entry; group: string};
 export type Corrections = Record<number, Record<string, string>>;
-export type Impact = {corrected?: Record<number, {after:Entry; warnings:string[]}>; version: string; versions?: Partial<Record<Kind,string>>; choices: Record<string, string[]>; terms: ImpactRow[]; domains: ImpactRow[]};
+/** cautions: 함께 바뀌는 용어의 영문명이 다른 용어와 같아지는 곳 */
+export type Impact = {cautions?: string[]; corrected?: Record<number, {after:Entry; warnings:string[]}>; version: string; versions?: Partial<Record<Kind,string>>; choices: Record<string, string[]>; terms: ImpactRow[]; domains: ImpactRow[]};
 export type Decision = { corrections?: Corrections; impact?: string; replacements?: Record<number, string>; batch: number; ids?: number[]; all_pending?: number; decision: 'approved' | 'rejected'; reviewer: string; note: string };
 export const getImpact = (body: Pick<Decision,'batch'|'ids'|'all_pending'|'corrections'>) => send<Impact>('/api/standards/review/impact', json('POST', body));
 export const getBatches = () => send<Batch[]>('/api/standards/batches');

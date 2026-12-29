@@ -115,7 +115,7 @@ class Reversal:
         if is_deleted(now):
             raise Blocked("지금은 삭제된 항목입니다. 먼저 복원하세요.")
         old, new, live = (_values(self.kind, entry) for entry in (prior, proposed, now))
-        touched = [key for key in new if old[key] != new[key]]
+        touched = [key for key in new if old[key] != new[key] and key != "sources"]
         undo = {key for key in touched if live[key] == new[key]}
         later = [key for key in touched if live[key] not in (old[key], new[key])]
         after = {**comparable(self.kind, now), **{key: old[key] for key in undo}}
@@ -128,6 +128,13 @@ class Reversal:
                     later.remove(key)
         if (self.kind == "domains" or undo & {"name", "words"}) and undo & together and together & set(later):
             raise Blocked("이름이나 규격의 일부가 그 뒤에 따로 바뀌어 함께 되돌릴 수 없습니다. 사전에서 직접 고치세요.")
+        if self.kind == "terms":
+            before, added, linked = (workflow.source_keys(entry) for entry in (prior, proposed, now))
+            sources = {**{path: s for path, s in linked.items() if path in before or path not in added},
+                       **{path: s for path, s in before.items() if path not in added}}
+            if sources.keys() != linked.keys():
+                undo.add("sources")
+                after["sources"] = list(sources.values())
         if not undo:
             raise Blocked("같은 칸이 그 뒤에 다시 바뀌었습니다." if later else "이미 이전 값입니다.")
         return after, later
@@ -160,6 +167,7 @@ def _settle(work, items):
             own = {work.waiting[item["before"]["line"]][0] for item in ready if item["before"]["line"] in work.waiting}
             found = [(set(indexes), message) for indexes, message in workflow.term_conflicts(
                 [(item["before"], item["after"]) for item in ready], existing.values(), workflow.pending_terms(db, own))]
+            found += [({index}, message) for index, message in workflow.length_conflicts(db, [(item["before"], item["after"]) for item in ready], work.book)]
         elif kind == "words":
             final = {row["line"]: row for row in existing.values()}
             final.update((item["before"]["line"], item["after"] or {**item["before"], "deleted": "Y"}) for item in ready)
@@ -171,6 +179,10 @@ def _settle(work, items):
                 ready[at]["blocked"] = ready[at]["blocked"] or message
         if not found:
             break
+    if kind == "terms":
+        edits = [(item["before"], item["after"]) for item in ready]
+        for index, note in workflow.spelling_notes(edits, existing.values()):
+            ready[index]["notes"].append(note)
     return ready
 
 
@@ -197,7 +209,10 @@ def _plan(store, db, change, whole):
             effects, choices, groups = links.plan(store, db, kind, moved, final)
             if effects.get("terms"):
                 workflow.validate_terms(effects["terms"], (store.read("terms", db) or {}).get("entries", []))
+                workflow.validate_lengths(db, effects["terms"], links.catalog(store, db))
             impact = links.impact(effects, choices, groups)
+            if effects.get("terms"):
+                impact["cautions"] = workflow.cascade_cautions(store, db, effects["terms"])
         except HTTPException as exc:
             error = exc.detail
     version = fingerprint("undo", [{"impact": impact["version"], "kind": kind, "dictionary": (store.read(kind, db) or {}).get("fingerprint"),
@@ -228,6 +243,7 @@ def apply(store, body, address):
         if plan["version"] != body.version:
             raise HTTPException(409, "미리 본 뒤 사전이나 영향받는 항목이 바뀌었습니다. 바뀐 내용을 다시 확인하세요.")
         workflow.replace_domains(plan["impact"], body.replacements)
+        workflow.validate_lengths(db, plan["effects"].get("terms", []), links.catalog(store, db))
         kind, items, edits = plan["kind"], plan["ready"], plan["edits"]
         records = [{"action": item["action"], "prior": encode(before), "proposed": encode(after)}
                    for item, (before, after) in zip(items, edits, strict=True)]

@@ -23,7 +23,7 @@ COMBO = re.compile(r"\s*[+＋]\s*")
 NUMBER = re.compile(r"0|[1-9][0-9]{0,14}")
 
 NEEDS_PERSON = ("missing_name", "unknown_word", "combo_mismatch", "ambiguous", "no_abbr")
-WARNINGS = ("abbr_differs", "length_differs", "english_differs", "missing_abbr", "forbidden", "duplicate_name", "duplicate_abbr", "duplicate_english", "registered_english", "registered_name", "registered_abbr", "too_long")
+WARNINGS = ("abbr_differs", "length_differs", "english_differs", "missing_abbr", "forbidden", "duplicate_name", "duplicate_source", "duplicate_abbr", "duplicate_english", "registered_source", "registered_english", "registered_name", "registered_abbr", "too_long")
 CODES = {
     "missing_name": "용어가 빈 줄",
     "unknown_word": "단어 사전에 없는 단어",
@@ -36,6 +36,9 @@ CODES = {
     "missing_abbr": "약어가 빈 용어",
     "forbidden": "금칙어를 씀",
     "duplicate_name": "같은 용어가 다시 나옴",
+    "added_source": "같은 용어의 다른 원천",
+    "duplicate_source": "다른 용어와 원천이 같음",
+    "registered_source": "원천이 기존 용어에 연결됨",
     "duplicate_abbr": "다른 용어와 약어가 같음",
     "duplicate_english": "다른 용어와 영문명이 같음",
     "registered_english": "영문명이 기존 용어와 겹침",
@@ -189,17 +192,22 @@ def mark_duplicates(rows: list[dict]) -> None:
         for field in ("abbr", "english"):
             if value := name_key(row[field + "_given"]):
                 values[field, value].append(index)
+        for path in row["sources"]:
+            values["source", path].append(index)
     for indexes in names.values():
+        seen = set(rows[indexes[0]]["sources"])
         for index in indexes[1:]:
-            rows[index]["codes"].append("duplicate_name")
-            rows[index]["notes"].append(f"{rows[indexes[0]]['line']}줄과 같은 용어")
+            fresh = seen and not seen.issuperset(rows[index]["sources"])
+            rows[index]["codes"].append("added_source" if fresh else "duplicate_name")
+            rows[index]["notes"].append(f"{rows[indexes[0]]['line']}줄과 같은 용어" + (" · 신청하면 원천을 한 용어로 합침" if fresh else ""))
+            seen.update(rows[index]["sources"])
     for (field, value), indexes in values.items():
         if len({rows[index]["standard_name"] for index in indexes}) < 2:
             continue
         for index in indexes:
             others = [rows[other]["line"] for other in indexes if rows[other]["standard_name"] != rows[index]["standard_name"]]
             rows[index]["codes"].append("duplicate_" + field)
-            label = "약어" if field == "abbr" else "영문명"
+            label = {"abbr": "약어", "english": "영문명", "source": "원천"}[field]
             rows[index]["notes"].append(f"{label} {value}가 {', '.join(map(str, others[:10]))}{' …' if len(others) > 10 else ''}줄과 같음")
 
 
@@ -214,6 +222,10 @@ def mark_registered(rows: list[dict], lexicon: Lexicon) -> None:
         if found and not (row["id"] and found.id == row["id"] and name_key(found.name) in keys):
             row["codes"].append("registered_name")
             row["notes"].append(f"승인된 용어 사전에 있음: {found.name}" + (f" (약어 {found.abbr})" if found.abbr else ""))
+        for path in row["sources"]:
+            if other := next((t for t in lexicon.by_source.get(path, ()) if name_key(t.name) not in keys), None):
+                row["codes"].append("registered_source")
+                row["notes"].append(f"원천 {path}은 승인된 용어 {other.name}에 연결됨")
         english = name_key(row["english_given"])
         if english:
             matches = lexicon.exact_english(english)

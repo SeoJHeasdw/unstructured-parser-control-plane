@@ -643,11 +643,12 @@ describe('데이터 표준 문서 대조와 이름 변환', () => {
 });
 
 describe('원천별 용어와 연쇄 반영', () => {
-  it('승인 단어의 계산 결과에 원천 하나만 연결하고 ID는 서버가 붙인다', async () => {
+  it('승인 단어의 계산 결과와 두 원천을 한 신청으로 묶고 영문명이 겹치면 막지 않고 알린다', async () => {
     const user = userEvent.setup();
     const requests: {text:string;mode:string}[] = [];
     vi.stubGlobal('fetch',vi.fn(async (url:string, init?:RequestInit) => {
       if (url.includes('/compose?')) return json({name:'고객 명',words:'고객+명',abbr:'CU_NM',english:'Customer Name',classifier:true,domains:['명 V50'],unknown:[]});
+      if (url.endsWith('/terms/check')) return json({conflict:'',notice:'영문명이 다른 용어와 같음 · Customer Name · 고객사 명'});
       if (url.endsWith('/proposals')) {requests.push(JSON.parse(String(init?.body)));return json({count:1,batch:12});}
       if (url.endsWith('/batches')) return json([]);
       return json(state());
@@ -659,12 +660,13 @@ describe('원천별 용어와 연쇄 반영', () => {
     await user.click(await screen.findByRole('button',{name:'조합 결과 넣기'}));
     await user.click(await screen.findByRole('button',{name:'명 V50'}));
     expect(screen.queryByLabelText('용어 ID')).toBeNull();
-    expect(screen.queryByRole('button',{name:/원천 추가/})).toBeNull();
-    await user.click(screen.getByRole('button',{name:'원천 1 제거'}));
     await user.click(screen.getByRole('button',{name:'원천 추가'}));
-    await user.type(screen.getByLabelText('시스템 1'),'SHOP');
-    await user.type(screen.getByLabelText('테이블 1'),'TABLE1');
-    await user.type(screen.getByLabelText('컬럼 1'),'NM');
+    for (const i of [1,2]) {
+      await user.type(screen.getByLabelText('시스템 '+i),'SHOP');
+      await user.type(screen.getByLabelText('테이블 '+i),'TABLE'+i);
+      await user.type(screen.getByLabelText('컬럼 '+i),'NM');
+    }
+    expect(await screen.findByText(/영문명이 다른 용어와 같음/)).toBeTruthy();
     await user.type(screen.getByLabelText('요청자 *'),'담당자');
     await user.click(screen.getByRole('button',{name:'용어 신청하기'}));
     await screen.findByText(/요청 #12/);
@@ -673,7 +675,7 @@ describe('원천별 용어와 연쇄 반영', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0].mode).toBe('add');
     expect(requests[0].text).toContain('고객+명\t명 V50\tCU_NM\tCustomer Name');
-    expect(requests[0].text).toContain('SHOP.TABLE1.NM');
+    expect(requests[0].text).toContain('SHOP.TABLE1.NM, SHOP.TABLE2.NM');
   });
 
   it('도메인 삭제 시 연결된 모든 용어에 대체 규격을 지정해야 승인된다',async () => {
@@ -721,7 +723,11 @@ it('같은 이름의 용어를 원천별로 펼치고 구성 단어와 정의를
   expect(screen.getByText('대상의 이름')).toBeTruthy();
   expect(details.queryByText('SHOP 정의')).toBeNull();
   expect(screen.queryByRole('button',{name:'같은 이름으로 새 용어 신청'})).toBeNull();
-  expect(screen.queryByRole('button',{name:'이 용어에 원천 추가'})).toBeNull();
+  await user.click(screen.getByRole('button',{name:'이 용어에 원천 추가'}));
+  const edit = within(screen.getByRole('dialog'));
+  expect(edit.getByLabelText('시스템 1')).toHaveProperty('value','BILL');
+  expect(edit.getByLabelText('시스템 2')).toHaveProperty('value','');
+  await user.click(edit.getByRole('button',{name:'취소'}));
   await user.selectOptions(screen.getByRole('combobox',{name:'원천 시스템 필터'}),'BILL');
   await screen.findByRole('button',{name:'BILL.T.NM 관계 보기'});
   expect(screen.queryByText('SHOP.T.NM')).toBeNull();

@@ -15,7 +15,7 @@ from app.standards import naming, term_check, workflow, evidence, columns, reade
 from app.standards import practice, relations, designs, column_filters, usage, register, registration_agent, similar, rules
 from app.standards import recommendation_board, recommendation_jobs, recommendation_metrics, recommendation_review
 from app.standards import recommendations, registration_metrics, registration_stream, undo, works
-from app.standards.dictionary import ISSUES, KINDS, build_words, comparable, is_deleted, to_dict, source_path, domain_label, name_key
+from app.standards.dictionary import ISSUES, KINDS, build_words, comparable, is_deleted, read_items, to_dict, source_path, domain_label, name_key
 from app.standards.folder import FolderError, listing, resolve
 from app.standards.sheet_file import SheetFileError, read_file
 from app.standards.store import StandardsStore, summary
@@ -366,12 +366,12 @@ def undo_apply(request: Request, body: UndoApply):
 @router.post("/dictionary/{kind}/preview")
 def preview(request: Request, kind: str, body: Pasted):
     """붙여 넣은 사전을 저장하지 않고 읽어 본다."""
-    fields, build, _ = KINDS[_kind(kind)]
+    fields = KINDS[_kind(kind)][0]
     pasted, info = import_sheet.prepare(kind, _read(body, fields))
-    items, issues = build(pasted)
+    items, issues = read_items(kind, pasted)
     blocked = workflow.blocking_error(issues)
     if kind == "terms" and items and not blocked:
-        blocked = workflow.preview_terms(_store(request), parsed=(items, issues))
+        blocked = workflow.preview_terms(_store(request), parsed=(items, issues))[0] or None
     return {**_shape(pasted, fields), **summary(kind, items, issues, headers=pasted.headers, columns=pasted.columns),
             "sample": [to_dict(item) for item in items[:20]], "blocking_error": blocked, **info}
 
@@ -385,7 +385,8 @@ class EntryCheck(Pasted):
 @router.post("/dictionary/terms/check")
 def check_term(request: Request, body: EntryCheck):
     pasted = None if body.edits else _read(body, KINDS["terms"][0])
-    return {"conflict": workflow.preview_terms(_store(request), pasted=pasted, check=body) or ""}
+    conflict, notes = workflow.preview_terms(_store(request), pasted=pasted, check=body)
+    return {"conflict": conflict, "notice": " / ".join(notes)}
 
 
 @router.post("/dictionary/words/check")

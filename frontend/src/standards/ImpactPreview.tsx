@@ -12,11 +12,12 @@ export default function ImpactPreview({impact, selected, change, explore}: {
   impact:Impact; selected:Replacements; change:(next:Replacements)=>void;
 }) {
   const [shown,setShown] = useState(20);
-  const {terms,domains,choices} = impact;
+  const {terms,domains,choices,cautions} = impact;
   if (!terms.length && !domains.length) return null;
   const grouped = terms.some(row => row.group);
   return <section className="review-impact">
     <header><h3>함께 바뀌는 항목</h3><span>용어 {terms.length.toLocaleString()}건{!!domains.length && ', 도메인 '+domains.length.toLocaleString()+'건'}</span></header>
+    {!!cautions?.length && <ul className="change-notes" aria-label="함께 바뀌는 항목의 확인 사항">{cautions.map(text => <li key={text}>{text}</li>)}</ul>}
     {domains.map(({before,after}) => <p key={before.line}>{before.name} {before.domain} → {after.name} {after.domain}</p>)}
     {Object.entries(choices).map(([group,options]) => options.length ? <label className="impact-all" key={group}><span>{group} 대체 규격 일괄 지정</span>
       <select className="ui-select" value="" onChange={e => {

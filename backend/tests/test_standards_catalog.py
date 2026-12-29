@@ -151,13 +151,12 @@ def test_domain_rename_stale_requests_and_recheck(client, publish_standard):
     assert approve(client, proposal(client, "words", mode="delete", original="이름")).status_code == 409
 
 
-def test_compose_after_rejecting_multiple_origin_rows(client, publish_standard):
+def test_compose_adding_missing_words_and_multiple_source_rows(client, publish_standard):
     text = ("ID\t용어\t단어조합\t시스템\t테이블명\t컬럼명\t용어설명\n"
             "T1\t고객명\t고객+명\tAPP\tTAB\tNAME\t확인\n"
             "T1\t고객명\t고객+명\tWEB\tORD\tNM\t확인")
-    assert client.post(ROOT + "/dictionary/terms/preview", json={"text": text}).json()["blocking_error"]
-    publish_standard(client, "terms", text.rsplit("\n", 1)[0])
-    assert len(entries(client)[0]["sources"]) == 1
+    publish_standard(client, "terms", text)
+    assert len(entries(client)) == 1 and len(entries(client)[0]["sources"]) == 2
     publish_standard(client, "words", WORDS)
     publish_standard(client, "domains", DOMAINS)
     composed = client.get(ROOT + "/dictionary/compose", params={"name": "고객명"}).json()
@@ -187,14 +186,21 @@ def test_inspect_only_quotes_prefixes_and_omits_deleted_rows(client):
     assert bad.status_code == 422
 
 
-def test_check_and_import_reject_a_name_across_origins(client, publish_standard):
+def test_check_and_import_join_a_name_across_origins(client, publish_standard):
     load(client, publish_standard)
+    before = entries(client)
     text = "용어\t단어조합\t원천매핑\n고객 명\t고객+명\tFRONT.T.NM\n고객 명\t고객+명\tBACK.T.NM"
     rows = client.post(ROOT + "/terms/check", json={"text": text}).json()["rows"]
     assert all("registered_name" in row["codes"] for row in rows)
-    assert "duplicate_name" in rows[1]["codes"]
-    assert "용어명" in client.post(ROOT + "/dictionary/terms/preview", json={"text": text}).json()["blocking_error"]
-    assert len(entries(client)) == 2
+    assert "added_source" in rows[1]["codes"] and "duplicate_name" not in rows[1]["codes"]
+    preview = client.post(ROOT + "/dictionary/terms/preview", json={"text": text}).json()
+    assert preview["blocking_error"] is None and preview["count"] == 1
+    receipt = client.post(ROOT + "/dictionary/terms/proposals", json={
+        "text": text, "saved_by": "담당", "base": client.get(ROOT + "/dictionary").json()["terms"]["fingerprint"]}).json()
+    assert receipt["counts"] == {"edit": 1}
+    [change] = client.get(ROOT + "/changes").json()["items"]
+    added = {source["system"] for source in change["after"]["sources"]} - {source["system"] for source in change["before"]["sources"]}
+    assert added == {"FRONT", "BACK"} and len(entries(client)) == len(before)
 
 
 def test_system_counts_group_each_term_once_and_expose_incomplete_mappings(client, publish_standard):

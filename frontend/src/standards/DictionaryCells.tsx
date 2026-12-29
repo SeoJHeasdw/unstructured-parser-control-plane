@@ -114,15 +114,15 @@ export function EditBar({kind,columns,edits,done,active}:{kind:Kind;columns:Dict
   const [open,setOpen]=useState(false), [busy,setBusy]=useState(false);
   const [confirmDialog,ask]=useConfirm();
   const [by,setBy]=useState(rememberedName), [reason,setReason]=useState(''), [error,setError]=useState('');
-  const [conflict,setConflict]=useState('');
+  const [conflict,setConflict]=useState(''), [notice,setNotice]=useState('');
   useEffect(()=>{
-    setConflict(''); setError('');
+    setConflict(''); setNotice(''); setError('');
     if (!draft || kind==='domains' || stale) return;
     const body={base:draft.base,edits:payload(Object.values(draft.rows))};
     let live=true;
     const timer=window.setTimeout(()=>{
-      send<{conflict:string}>('/api/standards/dictionary/'+kind+'/check',json('POST',body))
-        .then(res=>{if(live)setConflict(res.conflict ?? '');},()=>{});
+      send<{conflict:string;notice?:string}>('/api/standards/dictionary/'+kind+'/check',json('POST',body))
+        .then(res=>{if(live){setConflict(res.conflict ?? '');setNotice(res.notice ?? '');}},()=>{});
     },280);
     return ()=>{live=false;window.clearTimeout(timer);};
   },[draft,kind,stale]);
@@ -169,6 +169,7 @@ export function EditBar({kind,columns,edits,done,active}:{kind:Kind;columns:Dict
           <td><button className="text-button" disabled={busy} aria-label={entry.line+'행 '+column.label+' 되돌리기'}
             onClick={()=>update(entry,column.key,cell(entry,column.key),draft.base)}><RotateCcw size={15}/></button></td>
         </tr>)}</tbody></table></div>
+      {notice && <p className="std-note" role="status">{notice}</p>}
       <div className="gov-form">
         <label>요청자<input value={by} maxLength={40} onChange={e=>setBy(e.target.value)}/></label>
         <label>신청 사유<input value={reason} maxLength={120} onChange={e=>setReason(e.target.value)}/></label>

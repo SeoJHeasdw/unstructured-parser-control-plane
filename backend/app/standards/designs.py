@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 
 from app.standards import column_filters, columns, links, naming, workflow
-from app.standards.dictionary import (FORMATS, TERM_ABBR, Term, is_deleted, domain_code, domain_label, make_source, merge_sources, name_key,
+from app.standards.dictionary import (FORMATS, TERM_ABBR, TERM_VALUES, Term, differing, exceeds, is_deleted, domain_code, domain_label, make_source, merge_sources, name_key,
                                       source_path, source_problem, to_dict)
 from app.standards.workflow import encode
 
@@ -514,12 +514,21 @@ def _differences(rows):
     return out
 
 
+WIDEN = "추천 · 도메인이 큰 쪽을 다른 용어로 만들어 연결하세요. 한 용어로 쓰려면 모든 원천을 담는 큰 도메인으로 맞추세요."
+ROW_VALUES = {"abbr": "abbr", "domain": "domain", "definition": "description", "english": "english", "words": "words"}
+
+
+def as_term(row):
+    return {dest: row.get(field) or "" for field, dest in ROW_VALUES.items()}
+
+
 def grouped_changes(rows, current, book, lexicon, held=None):
+    """행을 용어별로 묶은 변경과 변경마다의 줄. 어긋난 행이 있으면 오류로 멈추고, held를 주면 멈추지 않고 거기에 모두 모은다."""
     by_name, entries = defaultdict(list), {}
     for entry in current.get("entries", []):
         by_name[name_key(entry["name"])].append(entry)
         entries[entry["line"]] = entry
-    changes, candidates, paths, blocked = [], [], defaultdict(list), set()
+    grouped, paths, blocked = {}, defaultdict(list), set()
 
     def conflict(among, message, status=409):
         if held is None:
@@ -530,47 +539,93 @@ def grouped_changes(rows, current, book, lexicon, held=None):
             blocked.update(lines)
 
     def place(row):
+        """행이 가리키는 승인 용어. 없으면 새 용어다."""
         source = origin(row)
         if problem := source_problem(source):
             raise HTTPException(422, f'{row["line"]}행의 시스템·테이블·컬럼을 한 칸씩 나누세요 · {problem}')
         key = name_key(row["name"])
-        linked = lexicon.at_source(source)
-        matches = [entries[term.line] for term in linked] or [
-            t for t in by_name.get(key, ()) if not t.get("sources") and t["abbr"] == row["abbr"]
-            and (not row["domain"] or not t.get("domain") or name_key(t["domain"]) == name_key(row["domain"]))]
-        if len(matches) > 1 or (matches and name_key(matches[0]["name"]) != key):
-            raise HTTPException(409, f'{row["line"]}행의 기존 용어를 구별할 수 없습니다. 사전에서 연결된 용어를 확인하세요.')
+        linked = [entries[term.line] for term in lexicon.at_source(source)]
+        if other := next((term for term in linked if name_key(term["name"]) != key), None):
+            raise HTTPException(409, f'{row["line"]}행의 원천은 승인 용어 ‘{other["name"]}’에 연결되어 있습니다. 용어를 바꾸려면 사전에서 그 용어의 원천을 먼저 빼세요.')
+        matches = linked or by_name.get(key, ())
+        if len(matches) > 1:
+            raise HTTPException(409, f'{row["line"]}행의 기존 용어를 구별할 수 없습니다. 사전에서 같은 이름의 용어를 먼저 정리하세요.')
         prior = matches[0] if matches else None
-        if prior and any(provenance(row).get(field) == "term" and row.get(field) != prior.get(dest, "")
-                         for field, dest in (("definition", "description"), ("abbr", "abbr"), ("domain", "domain"), ("words", "words"))):
+        if prior and any(provenance(row).get(field) == "term" and row.get(field) != prior.get(ROW_VALUES[field], "")
+                         for field in ("definition", "abbr", "domain", "words")):
             raise HTTPException(409, f'{row["line"]}행의 승인 용어가 변경됐습니다. 사전을 동기화하고 다시 검토하세요.')
-        if not prior and key not in by_name and (found := naming.nonstandard(row["name"], lexicon)):
+        if not prior and key in current.get("removed", ()):
+            raise HTTPException(409, f"{row['line']}행은 삭제된 용어입니다. 관리자가 사전에서 복원한 뒤 동기화하세요.")
+        if not prior and (found := naming.nonstandard(row["name"], lexicon)):
             if any(piece.get("uncertain") for piece in found):
                 raise HTTPException(409, f'{row["line"]}행 ‘{row["name"]}’의 단어 경계를 확인하고 단어 사이를 띄어 주세요.')
             raise HTTPException(409, f'{row["line"]}행 ‘{row["name"]}’에 표준 단어가 아닌 말이 있습니다 · '
                                 + ", ".join(piece["text"] for piece in found) + ". 단어로 먼저 신청해 승인받거나 표준 단어로 바꾸세요.")
-        after = dict(prior) if prior else to_dict(Term(row["name"], line=row["line"]))
-        after.update(abbr=row["abbr"], description=row["definition"] or after.get("description", ""),
-                     domain=row["domain"] or after.get("domain", ""), words=row["words"] or after.get("words", ""),
-                     sources=merge_sources(after.get("sources", []), [source]))
+        return prior
+
+    def span(among):
+        return f"{among[0]['line']}행" + (f" 외 {len(among) - 1}행" if len(among) > 1 else "")
+
+    def within(prior, members):
+        """도메인에 다 들어가는 행. 원천 자료형이 더 긴 행은 추천과 함께 뺀다."""
+        domain = next((row["domain"] for row in members if row.get("domain")), "") or (prior or {}).get("domain", "")
+        kept = workflow.source_keys(prior) if prior and not differing({"domain": prior.get("domain")}, {"domain": domain}) else {}
+        over = [row for row in members if name_key(source_path(origin(row))) not in kept and exceeds(row.get("datatype"), domain)]
+        if over:
+            term = {**to_dict(Term(over[0]["name"], line=0)), **(prior or {"words": over[0].get("words", "")}), "domain": domain}
+            conflict(over, f"{span(over)} · " + workflow.too_long(book, term, [(source_path(origin(row)), row["datatype"]) for row in over]))
+        return [row for row in members if row not in over]
+
+    def fitting(prior, members):
+        """승인된 용어에 원천을 더할 수 있는 행. 그 용어의 설명이나 규격과 다른 행은 까닭과 함께 뺀다. 이미 연결된 원천의 행이 있으면 용어를 고치는 신청이다."""
+        known = {name_key(source_path(source)) for source in prior.get("sources", [])}
+        if any(name_key(source_path(origin(row))) in known for row in members):
+            return members
+        apart = defaultdict(list)
+        for row in members:
+            values = {**as_term(row), "english": ""}
+            labels = differing(prior, values)
+            shown = ", ".join(f"{label}(승인 ‘{prior[key][:30]}’ · 이 행 ‘{values[key][:30]}’)" for key, label in TERM_VALUES if label in labels)
+            if "도메인" in labels:
+                shown += f" 값이 다릅니다. {WIDEN}"
+            elif shown:
+                shown += " 값이 다릅니다. 같은 뜻이면 동기화하거나 값을 맞추고, 다른 뜻이면 용어명을 나누세요."
+            apart[shown].append(row)
+        fits = apart.pop("", [])
+        for shown, among in apart.items():
+            conflict(among, f"{span(among)} · 승인된 ‘{prior['name']}’ 용어와 {shown}")
+        return fits
+
+    def combine(prior, members):
+        """한 용어로 묶은 행을 변경 한 건으로 만든다. 용어 설명과 규격은 용어 하나에 하나라 서로 다르면 묶지 않는다."""
+        lines, merged = span(members), {}
+        for row in members:
+            values = as_term(row)
+            if labels := differing(merged, values):
+                raise HTTPException(409, f"{lines} · 같은 용어 ‘{row['name']}’의 {', '.join(labels)} 값이 다릅니다. "
+                                    + (WIDEN if "도메인" in labels else "같은 뜻이면 값을 맞추고, 다른 뜻이면 용어명을 나누세요."))
+            merged = {key: merged.get(key) or value for key, value in values.items()}
+        manual = next((row["english"] for row in members if row.get("english") and row.get("origins", {}).get("english") == "manual"), "")
         notes = set()
-        if not prior:
-            after["english"] = row.get("english") or links.computed(book.words, book.parts(after), "english")
-        elif row.get("english") and row.get("origins", {}).get("english") == "manual" and row["english"] != prior.get("english"):
-            notes.add("직접 입력한 영문명으로 변경")
-            after["english"] = row["english"]
-        if not prior and key in current.get("removed", ()):
-            raise HTTPException(409, f"{row['line']}행은 삭제된 용어입니다. 관리자가 사전에서 복원한 뒤 동기화하세요.")
+        if prior:
+            merged["english"] = manual or prior.get("english", "")
+            if manual and manual != prior.get("english"):
+                notes.add("직접 입력한 영문명으로 변경")
+        after = dict(prior) if prior else to_dict(Term(members[0]["name"], line=members[0]["line"]))
+        after.update({key: value or after.get(key, "") for key, value in merged.items()},
+                     sources=merge_sources(after.get("sources", []), [origin(row) for row in members]))
+        after["english"] = after["english"] or ("" if prior else links.computed(book.words, book.parts(after), "english"))
         if after == prior:
-            raise HTTPException(409, f"{row['line']}행은 승인본과 같습니다. 신청 대상에서 제외하세요.")
-        if row.get("outdated"):
-            notes.add(OUTDATED)
-        if row.get("citation"):
-            notes.add(row["citation"])
-        elif row["basis"].startswith("AI"):
-            notes.add(row["basis"] + " · 검증된 인용 없음")
-        elif row.get("origins", {}).get("definition") == "ai":
-            notes.add("AI 용어 설명 · 검증된 인용 없음")
+            raise HTTPException(409, f"{lines} · 승인본과 같습니다. 신청 대상에서 제외하세요.")
+        for row in members:
+            if row.get("outdated"):
+                notes.add(OUTDATED)
+            if row.get("citation"):
+                notes.add(row["citation"])
+            elif row["basis"].startswith("AI"):
+                notes.add(row["basis"] + " · 검증된 인용 없음")
+            elif row.get("origins", {}).get("definition") == "ai":
+                notes.add("AI 용어 설명 · 검증된 인용 없음")
         checks = book.describe(after)["checks"] + naming.cautions(book.parts(after), book.lexicon)
         expected = links.computed(book.words, book.parts(after), "abbr")
         if expected and expected != after["abbr"]:
@@ -580,19 +635,30 @@ def grouped_changes(rows, current, book, lexicon, held=None):
     for row in rows:
         paths[name_key(source_path(origin(row)))].append(row)
         try:
-            changes.append(place(row))
-            candidates.append(row)
+            prior = place(row)
         except HTTPException as exc:
             conflict([row], exc.detail, exc.status_code)
+            continue
+        grouped.setdefault(prior["line"] if prior else name_key(row["name"]), (prior, []))[1].append(row)
     for path, among in paths.items():
         if len(among) > 1:
             conflict(among, f"원천 경로가 겹칩니다 · {path}")
-    edits = [change[2:4] for change in changes]
-    for indexes, message in workflow.term_conflicts(edits, entries.values(), current.get("pending", ())):
-        among = [candidates[i] for i in indexes]
+    changes, groups = [], []
+    for prior, among in grouped.values():
+        members = [row for row in among if row["line"] not in blocked]
+        if prior:
+            members = fitting(prior, members)
+        if members := within(prior, members):
+            try:
+                changes.append(combine(prior, members))
+                groups.append(members)
+            except HTTPException as exc:
+                conflict(members, exc.detail, exc.status_code)
+    for indexes, message in workflow.term_conflicts([change[2:4] for change in changes], entries.values(), current.get("pending", ())):
+        among = [row for index in indexes for row in groups[index]]
         conflict(among, f"{among[0]['line']}행 · {message}")
-    ready = [(change, row["line"]) for change, row in zip(changes, candidates) if row["line"] not in blocked]
-    return [change for change, _ in ready], [[line] for _, line in ready]
+    ready = [(change, [row["line"] for row in members]) for change, members in zip(changes, groups) if members[0]["line"] not in blocked]
+    return [change for change, _ in ready], [lines for _, lines in ready]
 
 
 def origin_key(row):

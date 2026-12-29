@@ -57,8 +57,11 @@ ISSUES = {
     "system_only": "테이블·컬럼이 비어 시스템 칸은 원천으로 넣지 않음",
     "missing_domain": "표준도메인 누락",
     "invalid_classifier": "분류어 여부는 Y 또는 N으로 입력하세요",
-    "duplicate_term": "용어 중복",
-    "multiple_sources": "한 용어에 원천 컬럼을 하나만 연결할 수 있습니다",
+    "duplicate_term": "용어명 중복",
+    "joined_term": "같은 용어의 원천을 한 건으로 합침",
+    "shared_source": "다른 용어에도 연결된 원천",
+    "same_english": "다른 용어와 영문명이 같음",
+    "same_abbr": "다른 용어와 영문 약어가 같음",
     "missing_name": "이름이 비어 있어 건너뛴 줄",
     "missing_abbr": "영문약어명이 빈 항목",
     "abbr_format": "영문약어명 형식이 다른 항목",
@@ -95,10 +98,17 @@ def name_key(text: str) -> str:
     return re.sub(r"\s+", "", unicodedata.normalize("NFC", text)).upper()
 
 
-def term_keys(entry):
-    for field, label in (("name", "용어명"), ("english", "영문명"), ("abbr", "영문 약어")):
-        if value := name_key(entry.get(field, "")):
-            yield label, value
+# 용어 하나에 값이 하나인 칸
+TERM_VALUES = (("words", "단어 조합"), ("english", "영문명"), ("abbr", "영문 약어"), ("domain", "도메인"), ("description", "용어 설명"), ("note", "비고"))
+
+
+def differing(first, second):
+    """둘 다 적혀 있는데 서로 다른 칸의 이름. 도메인은 그룹 이름을 뺀 규격만 적기도 한다(번호 V10, V10)."""
+    def same(key):
+        short, long = sorted((name_key(first[key]), name_key(second[key])), key=len)
+        return short == long or key == "domain" and long.endswith(short)
+
+    return [label for key, label in TERM_VALUES if first.get(key) and second.get(key) and not same(key)]
 
 
 @dataclass(frozen=True)
@@ -328,6 +338,21 @@ def domain_code(entry) -> tuple[str, str] | None:
     return (match.group(1).upper(), re.sub(r"\s+", "", match.group(2) or "")) if match else None
 
 
+COLUMN_TYPE = re.compile(r"([A-Z0-9]+)\((\d+)(?:,(\d+))?(?:BYTE|CHAR)?\)")
+
+
+def exceeds(datatype, domain) -> bool:
+    """원천 자료형의 값이 도메인(번호 V10) 길이에 다 들어가지 않는지. 글자끼리, 숫자끼리만 견주고 길이를 모르면 거짓이다."""
+    found, code = COLUMN_TYPE.fullmatch(name_key(datatype or "")), re.search(DOMAIN_CODE.pattern + "$", domain or "", re.I)
+    if not found or not code or not code[2]:
+        return False
+    size, scale = int(found[2]), int(found[3] or 0)
+    limit, _, decimals = re.sub(r"\s", "", code[2]).partition(",")
+    if code[1].upper() in "CV":
+        return found[1] in FORMATS["C"][1] | FORMATS["V"][1] and size > int(limit)
+    return code[1].upper() == "N" and found[1] in FORMATS["N"][1] and (scale > int(decimals or 0) or size - scale > int(limit) - int(decimals or 0))
+
+
 def complete_domain(entry: dict) -> tuple[dict, list[str]]:
     """빈 형식·TYPE·LENGTH를 표준 도메인에서 채우고, 표준 도메인이 비면 형식과 LENGTH로 만든다. 어긋난 칸은 문제로 돌려준다."""
     entry = dict(entry)
@@ -402,8 +427,9 @@ def _parts_note(pasted: Pasted, parts: dict[str, str], line: int) -> str:
                       for key, label in SOURCE_PARTS if pasted.columns.get(key) is not None)
 
 
-def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
-    items, issues, owners = [], [], {}
+def build_terms(pasted: Pasted, *, join=False) -> tuple[list[Term], list[Issue]]:
+    """join이면 용어명이 같은 줄의 원천을 모아 한 건으로 합친다. 다른 칸이 어긋나면 합치지 않고 알린다."""
+    items, issues, names = [], [], {}
     for line, row in pasted.rows:
         if not any(cell.strip() for cell in row):
             continue
@@ -419,7 +445,7 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
             found += [(read_path(path), f"'{path}'({_where(pasted, filled[0], line)})") for path in _aliases(parts[filled[0]])]
         elif parts["table"] and parts["column"]:
             if any(re.search(r"[,;、\r\n]", value) for value in parts.values()):
-                issues.append(Issue(line, "multiple_sources", name, _parts_note(pasted, parts, line)))
+                issues.append(Issue(line, "invalid_source", name, f"{_parts_note(pasted, parts, line)} · 한 칸에 하나만 적고 원천마다 줄을 나누세요"))
                 continue
             found.append((make_source(**parts), _parts_note(pasted, parts, line)))
         elif filled == ["system"]:
@@ -449,18 +475,38 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
         if item.deleted not in ("", "Y", "N"):
             issues.append(Issue(line, "invalid_deleted", name, item.deleted))
             item = replace(item, deleted="")
-        entry = asdict(item)
-        if not is_deleted(item):
-            if len(item.sources) > 1:
-                issues.append(Issue(line, "multiple_sources", name, ", ".join(map(source_path, item.sources))))
-            for label, value in term_keys(entry):
-                first = owners.setdefault((label, value), line)
-                if first != line:
-                    issues.append(Issue(line, "duplicate_term", name, f"{first}줄과 {label} 중복 · {value}"))
-        if not is_deleted(item) and (not item.abbr or not TERM_ABBR.fullmatch(item.abbr)):
-            issues.append(Issue(line, "missing_abbr" if not item.abbr else "abbr_format", name, item.abbr))
+        if not is_deleted(item) and (at := names.setdefault(name_key(name), len(items))) < len(items):
+            first = items[at]
+            other = differing(asdict(first), asdict(item))
+            if join and not other:
+                blanks = {key: getattr(item, key) for key in ("id", *dict(TERM_VALUES)) if not getattr(first, key)}
+                items[at] = replace(first, **blanks, sources=tuple(merge_sources(first.sources, item.sources)))
+                unused = f" · 용어 ID는 {first.id}를 쓰고 {item.id}는 쓰지 않음" if first.id and item.id and first.id != item.id else ""
+                issues.append(Issue(line, "joined_term", name, f"{first.line}줄에 합침{unused}"))
+                continue
+            issues.append(Issue(line, "duplicate_term", name, f"{first.line}줄과 용어명이 같음" + (
+                f" · 다른 칸: {', '.join(other)} · 같은 뜻이면 값을 맞추고 다른 뜻이면 용어명을 나누세요" if other else "")))
         items.append(item)
-    return items, issues
+    return items, sorted([*issues, *_across_terms(items)], key=lambda issue: issue.line)
+
+
+def _across_terms(items):
+    """용어마다의 약어 표기와, 다른 용어와 겹치는 원천·영문명·영문 약어."""
+    owners = {}
+    for item in items:
+        if is_deleted(item):
+            continue
+        if not item.abbr or not TERM_ABBR.fullmatch(item.abbr):
+            yield Issue(item.line, "missing_abbr" if not item.abbr else "abbr_format", item.name, item.abbr)
+        for code, value in (*(("shared_source", source_path(s)) for s in item.sources), ("same_english", item.english), ("same_abbr", item.abbr)):
+            first = owners.setdefault((code, name_key(value)), item) if value else item
+            if name_key(first.name) != name_key(item.name):
+                yield Issue(item.line, code, item.name, f"{first.line}줄 ‘{first.name}’ · {value}")
+
+
+def read_items(kind, pasted):
+    """들여올 표의 항목과 점검."""
+    return build_terms(pasted, join=True) if kind == "terms" else KINDS[kind][1](pasted)
 
 
 KINDS = {

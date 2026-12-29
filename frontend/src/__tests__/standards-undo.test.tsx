@@ -72,7 +72,7 @@ it('요청 전체로 넓히면 되돌리지 않는 항목과 까닭을 보이고
   const term = {line:21, name:'점검 번호', domain:'번호 V10', sources:[]};
   const many = Array.from({length:6}, (_, i) => ({...plan.items[0], id:20+i, name:'단어'+i, kept:[]}));
   const all = {...plan, ready:6, items:many, held:1, version:'v2', blocked:[{...plan.items[0], id:9, name:'정비', blocked:'같은 칸이 그 뒤에 다시 바뀌었습니다.'}],
-    impact:{...impact, terms:[{before:term, after:term, group:'번호 V10'}], choices:{'번호 V10':['번호 V20']}}};
+    impact:{...impact, cautions:['‘점검 번호’ 영문명이 다른 용어와 같음 · Inspection Number'], terms:[{before:term, after:term, group:'번호 V10'}], choices:{'번호 V10':['번호 V20']}}};
   const calls = serve([row], url => json(url.endsWith('/preview') ? all : {batch:12, count:6, held:1, terms:1, domains:0}));
   await user.click(await screen.findByRole('button', {name:'점검 되돌리기'}));
   const dialog = await screen.findByRole('dialog');
@@ -80,6 +80,7 @@ it('요청 전체로 넓히면 되돌리지 않는 항목과 까닭을 보이고
   await waitFor(() => expect(calls.at(-1)?.body).toEqual({change:7, whole:true}));
   expect((await within(dialog).findByText(/같은 칸이 그 뒤에/)).textContent).toContain('정비');
   expect(within(dialog).getByText('단어5').closest('li')!.textContent).toBe('수정단어5단어 정의 새 정의 → 이전 정의');
+  expect(within(dialog).getByText(/영문명이 다른 용어와 같음/)).toBeTruthy();
   await user.type(within(dialog).getByLabelText('관리자 이름'), '관리자');
   await user.type(within(dialog).getByLabelText('관리자 키'), 'test-key');
   const submit = within(dialog).getByRole('button', {name:'6건 되돌리기'}) as HTMLButtonElement;

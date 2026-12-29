@@ -50,7 +50,7 @@ export default function TermReview<T extends ReviewRow>({cell, problem, status, 
   }
   function move(next: number) { setPreview(undefined); setPage(next); }
   return <Modal open size="lg" title="용어 신청 최종 검토" onClose={() => { if (!busy) close(); }}
-    subtitle={(filtered ? '검색 결과 전체' : '선택한 원천') + '에서 신청 가능한 행만 표시합니다. 원천마다 용어명·영문명·영문 약어를 다르게 지정하세요.'}
+    subtitle={(filtered ? '검색 결과 전체' : '선택한 원천') + '에서 신청 가능한 행만 표시합니다. 용어명이 같은 행은 원천을 모아 한 건으로 신청합니다.'}
     footer={<div className="std-dialog-foot"><strong>신청 대상 {sending.toLocaleString()}행{!!held.length && ' · 보류 ' + held.length.toLocaleString() + '행'}</strong>{status}<span className="std-spacer"/>
       <button className="button-quiet" disabled={busy} onClick={close}>돌아가기</button>
       <button className="button-primary" disabled={busy || blocked || !shown?.length || !!failure || sending <= 0 || !by.trim()} onClick={() => confirm(selected)}>

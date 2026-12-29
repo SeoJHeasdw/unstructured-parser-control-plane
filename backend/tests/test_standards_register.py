@@ -142,22 +142,21 @@ def test_review_pages_and_registration_submission_use_only_reviewed_versions(cli
     assert [r["state"] for r in client.get(f"{ROOT}/registrations/{rid}").json()["rows"]] == ["ready", "pending"]
 
 
-def test_mapping_review_keeps_only_the_selected_origin(client, publish_standard):
-    design, _, _ = setup(client, publish_standard, "OPS\tEQUIP\tTAG_NO\t자산 번호\nOPS\tREPAIR\tEQ_NO\t자산 번호")
+def test_mapping_review_shows_first_submitted_origin_and_keeps_one_decision(client, publish_standard):
+    design, _, _ = setup(client, publish_standard, "OPS\tEQUIP\tTAG_NO\t설비 번호\nOPS\tREPAIR\tEQ_NO\t설비 번호")
     url = f"{ROOT}/designs/{design}"
     rid = client.post(url + "/registrations", json={"lines": [1, 2]}).json()["id"]
     submit = f"{ROOT}/registrations/{rid}/submit"
     assert client.post(submit, json={"author": " "}).status_code == 422
-    assert client.post(submit, json={"author": "확인자"}).status_code == 409
-    receipt = client.post(submit, json={"author": "확인자", "lines": [1]}).json()
+    receipt = client.post(submit, json={"author": "확인자"}).json()
     assert receipt["count"] == 1
     changes = ROOT + "/changes"
     params = {"kind": "terms", "batch": receipt["batch"]}
     item = client.get(changes, params=params).json()["items"][0]
     assert item["author"] == "확인자"
     assert item["mapping"]["line"] == 1 and item["mapping"]["column"] == "TAG_NO"
-    assert item["mapping"]["korean"] == "자산 번호" and len(item["after"]["sources"]) == 1
-    assert client.get(changes, params={**params, "facet": "abbr"}).json()["values"] == ["AST_NO"]
+    assert item["mapping"]["korean"] == "설비 번호" and len(item["after"]["sources"]) == 3
+    assert client.get(changes, params={**params, "facet": "abbr"}).json()["values"] == ["EQUIP_NO"]
     assert client.get(changes, params={**params, "facet": "system"}).json()["values"] == ["OPS"]
 
 
@@ -308,7 +307,7 @@ def test_registration_conflicting_english_is_not_silently_merged(client, publish
         client.post(f"{url}/rows/{line}/choose", json={"line": line, "version": 1, "name": "자산 설비",
                                                        "abbr": "EQ_CD", "english": english}).raise_for_status()
     response = client.post(url+"/submit", json={"author": "담당", "lines": [1, 2]})
-    assert response.status_code == 409 and "용어명" in response.json()["detail"]
+    assert response.status_code == 409 and "영문명 값이 다릅니다" in response.json()["detail"]
     assert not client.get(ROOT+"/changes", params={"kind": "terms"}).json()["items"]
 
 

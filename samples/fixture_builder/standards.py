@@ -315,7 +315,7 @@ def mapped(key, combo, domain, origins, definition):
 
 
 catalog = [
-    mapped("T0061", "고장+코드", "코드 V8", "MNT.REPAIR.FAULT_CD",
+    mapped("T0061", "고장+코드", "코드 V8", "MNT.REPAIR.FAULT_CD, MNT.INSPECTION.FAULT_CD",
            "설비 고장 유형을 구분한다. 정비 요청과 점검 결과가 같은 코드표를 사용한다."),
     mapped("T0062", "시험+고장+코드", "코드 V10", "LAB.TEST_RUN.ERR_CD",
            "시험 장비의 측정 실패 사유를 구분한다. 시험을 중단한 경우에만 기록한다."),
@@ -323,7 +323,7 @@ catalog = [
 for i, (key, name, combo, _, _, english, abbr, description, *rest) in enumerate(terms, 1):
     table = ("MNT.EQUIPMENT" if i <= 21 or i == 60 else "MNT.WORK_REQUEST" if i <= 38
              else "LAB.INSPECTION" if i <= 46 else "INV.STOCK" if i <= 54 else "LAB.PRODUCTION")
-    path = {1: "MNT.EQUIPMENT.EQNO", 2: "MNT.EQUIPMENT.UPPER_EQNO",
+    path = {1: "MNT.EQUIPMENT.EQNO, MNT.WORK_REQUEST.EQNO", 2: "MNT.EQUIPMENT.UPPER_EQNO",
             3: "MNT.EQUIPMENT.MFR_SERNO", 36: "MNT.WORK_REQUEST.FAIL_CAUS_CD"}.get(i, table + "." + abbr)
     last = combo.split("+")[-1]
     code = {3: "V64", 7: "V20", 8: "V8", 11: "V100", 36: "V8"}.get(i, specs[last][0])

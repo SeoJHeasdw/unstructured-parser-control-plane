@@ -229,6 +229,16 @@ def choose(store, job, line, body):
                                                  "candidate_revision": body.candidate_revision, "blocked": blocked(live, store.lexicon(db)), **values})
 
 
+def check_merges(rows, confirmed):
+    """다른 테이블의 같은 용어를 한 건으로 신청하려면 같은 뜻인지 사람이 먼저 확인한다."""
+    terms = defaultdict(list)
+    for row in rows:
+        terms[name_key(row["name"])].append(row)
+    required = sorted(sorted(row["line"] for row in group) for group in terms.values() if len({table_key(row) for row in group}) > 1)
+    if required != sorted(sorted(lines) for lines in confirmed):
+        raise HTTPException(409, {"message": "다른 테이블의 같은 용어가 같은 뜻인지 확인하세요.", "merge_groups": required})
+
+
 def check_existing(confirmed, changes, groups):
     required = {line: prior["line"] for (_, _, prior, _, _), lines in zip(changes, groups, strict=True)
                 if prior for line in lines}
@@ -271,10 +281,12 @@ def submit(store, job, body, address):
             if record["applied_digest"] != drafts.digest(live):
                 raise HTTPException(409, CHANGED)
             rows.append(live)
-        if body.merge_groups:
-            raise HTTPException(409, "여러 원천을 한 용어로 합칠 수 없습니다. 각 원천에 다른 용어를 지정하세요.")
-        receipt = designs.enqueue_rows(store, db, info, rows, body, address,
-                                       validate=lambda changes, lines: check_existing(body.existing_terms, changes, lines))
+
+        def confirm(changes, lines):
+            check_merges(rows, body.merge_groups)
+            check_existing(body.existing_terms, changes, lines)
+
+        receipt = designs.enqueue_rows(store, db, info, rows, body, address, validate=confirm)
         db.executemany("UPDATE recommend_choices SET batch=? WHERE job=? AND line=?",
                        ((receipt["batch"], job, line) for line in body.lines))
         jobs.event(db, job, "submitted")

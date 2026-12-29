@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.standards import designs, naming, rules, term_check
-from app.standards.dictionary import FORMATS, ISSUES, KINDS, TERM_ABBR
+from app.standards.dictionary import FORMATS, ISSUES, KINDS, TERM_ABBR, read_items
 from app.standards.table import read_pasted
 from main import create_app
 
@@ -82,8 +82,7 @@ def test_word_cannot_forbid_its_own_name():
 
 
 def _issues(kind, text):
-    fields, build, _ = KINDS[kind]
-    return {issue.code for issue in build(read_pasted(text, fields))[1]}
+    return {issue.code for issue in read_items(kind, read_pasted(text, KINDS[kind][0]))[1]}
 
 
 def test_every_dictionary_check_can_be_triggered_and_is_explained():
@@ -95,10 +94,10 @@ def test_every_dictionary_check_can_be_triggered_and_is_explained():
         "접수\tRCV\t\t등록\t\t", "등록\tREG\t\t\t\t"]))
     domains = _issues("domains", "도메인 그룹\t표준 도메인\t형식\tTYPE\tLENGTH\n코드\t\t\t\t\n코드\t\tX\t\t10\n명\tV10\tC\t\t")
     terms = _issues("terms", "\n".join([
-        "용어 ID\t용어\t영문 약어\t원천 매핑 현황\t용어 설명\t시스템",
-        "T1\t고객 번호\tCUST_NO\tA..B\t고객\t", "T2\t주문 번호\tORD_NO\tORD.ORD_NO\t주문\t",
+        "용어 ID\t용어\t영문 약어\t원천 매핑 현황\t용어 설명\t시스템\t영문명",
+        "T1\t고객 번호\tCUST_NO\tA..B\t고객\t\tCustomer Number", "T2\t주문 번호\tORD_NO\tORD.ORD_NO\t주문\t\tcustomer number",
         "T3\t설비 명\tEQUIP_NM\tMNT.EQ.NM, MNT.HIS.NM\t설비\t", "T3\t설비 명\tEQUIP_NM\tMNT.EQ.NM\t다른 설명\t",
-        "T4\t설비 번호\tEQUIP_NO\t\t설비\tMNT", "T5\t사본 명\tCPY_NM\tVLT.CPY.kind.name\t사본\t"]))
+        "T4\t설비 번호\tEQUIP_NO\t\t설비\tMNT", "\t설비 번호\tEQUIP_NO\tMNT.EQ.NO\t\t", "T6\t장비 명\tEQUIP_NM\tMNT.EQ.NM\t장비\t", "T5\t사본 명\tCPY_NM\tVLT.CPY.kind.name\t사본\t"]))
     assert words | domains | terms == set(ISSUES)
     explained = {code for rule in rules.RULES for code in rule.issues}
     assert explained == set(ISSUES), set(ISSUES) - explained
