@@ -339,23 +339,32 @@ def restore(request: Request, kind: str, body: Restore):
 
 
 @router.post("/dictionary/{kind}/preview")
-def preview(kind: str, body: Pasted):
+def preview(request: Request, kind: str, body: Pasted):
     """붙여 넣은 사전을 저장하지 않고 읽어 본다."""
     fields, build, _ = KINDS[_kind(kind)]
     pasted, info = import_sheet.prepare(kind, _read(body, fields))
     items, issues = build(pasted)
+    blocked = workflow.blocking_error(issues)
+    if kind == "terms" and items and not blocked:
+        blocked = workflow.preview_terms(_store(request), parsed=(items, issues))
     return {**_shape(pasted, fields), **summary(kind, items, issues, headers=pasted.headers, columns=pasted.columns),
-            "sample": [to_dict(item) for item in items[:20]], "blocking_error": workflow.blocking_error(issues), **info}
+            "sample": [to_dict(item) for item in items[:20]], "blocking_error": blocked, **info}
 
 
-class WordCheck(Pasted):
+class EntryCheck(Pasted):
     edits: list[CellEdit] = Body(default_factory=list)
     base: str | None = None
     original_line: int | None = None
 
 
+@router.post("/dictionary/terms/check")
+def check_term(request: Request, body: EntryCheck):
+    pasted = None if body.edits else _read(body, KINDS["terms"][0])
+    return {"conflict": workflow.preview_terms(_store(request), pasted=pasted, check=body) or ""}
+
+
 @router.post("/dictionary/words/check")
-def check_word(request: Request, body: WordCheck):
+def check_word(request: Request, body: EntryCheck):
     if body.edits:
         current = _store(request).read("words") or {}
         if body.base != current.get("fingerprint"):

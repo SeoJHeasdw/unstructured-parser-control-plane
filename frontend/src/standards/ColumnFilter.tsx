@@ -35,23 +35,22 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
   const [kind, setKind] = useState<'contains' | 'values'>(rule?.mode ?? (text ? 'contains' : 'values'));
   const [needle, setNeedle] = useState(rule?.mode === 'contains' ? rule.text : '');
   const [picked, setPicked] = useState<string[]>(rule?.mode === 'values' ? rule.values : []);
-  const [query, setQuery] = useState('');
   const [found, setFound] = useState<Choices>();
   const [error, setError] = useState('');
   const [place, setPlace] = useState<{top:number; left:number}>();
   const panel = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
+    if (!text) panel.current?.focus({preventScroll:true});
     const box = anchor.current?.getBoundingClientRect();
     if (box) setPlace({top:Math.min(box.bottom + 4, Math.max(8, window.innerHeight - 380)), left:Math.max(8, Math.min(box.left, window.innerWidth - WIDTH - 8))});
   }, [anchor]);
   useEffect(() => {
     if (!choices) return;
     let live = true;
-    source.choices(column, query).then(result => {if (live) {setFound(result); setError('');}}, e => {if (live) setError((e as Error).message);});
+    source.choices(column, '').then(result => {if (live) {setFound(result); setError('');}}, e => {if (live) setError((e as Error).message);});
     return () => {live = false;};
-    // 선택지는 열고 검색어를 바꿀 때만 읽는다.
-  }, [column, query]);
+  }, [column]);
   useEffect(() => {
     const away = (event:Event) => {
       const target = event.target as Node;
@@ -69,9 +68,8 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
     // 바깥을 누르거나 표를 움직이면 닫는다.
   }, []);
 
-  const lower = query.trim().toLowerCase();
   const listed = found?.values ?? [];
-  const extra = picked.filter(value => !listed.includes(value) && (!lower || show(value).toLowerCase().includes(lower)));
+  const extra = picked.filter(value => !listed.includes(value));
   const shown = [...extra, ...listed];
   function choose(values:string[]) {
     if (values.length > 50) {setError('한 열에 최대 50개까지 선택할 수 있습니다.'); return;}
@@ -92,7 +90,7 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
     if (event.key === 'Enter' && !event.nativeEvent.isComposing && (event.target as HTMLElement).tagName === 'INPUT'
       && (event.target as HTMLInputElement).type !== 'checkbox') {event.preventDefault(); apply();}
   }
-  return createPortal(<div ref={panel} className="col-filter-panel" role="dialog" aria-label={label + ' 필터'} style={{...place, width:WIDTH}}
+  return createPortal(<div ref={panel} className="col-filter-panel" role="dialog" tabIndex={-1} aria-label={label + ' 필터'} style={{...place, width:WIDTH}}
     onKeyDown={key} onBlur={event => {
       const next = event.relatedTarget as Node | null;
       if (next && !panel.current?.contains(next) && !anchor.current?.contains(next)) close();
@@ -102,8 +100,6 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
       <input autoFocus type="search" maxLength={200} value={needle} aria-label={label + ' 포함 글자'} placeholder="예: 고객"
         onChange={event => {setNeedle(event.target.value); setKind('contains');}}/></label>}
     {choices && <div className={'col-filter-values' + (kind === 'values' ? ' is-chosen' : '')}>
-      <input autoFocus={!text} type="search" maxLength={200} value={query} aria-label={label + ' 값 검색'} placeholder="값 목록에서 찾기"
-        onChange={event => setQuery(event.target.value)}/>
       <div className="col-filter-tools">
         <button type="button" className="text-button" disabled={!found || found.partial || !listed.length}
           onClick={() => {choose(Array.from(new Set([...picked, ...listed])));}}>목록 전체 선택</button>
@@ -113,10 +109,10 @@ function Panel({column, label, source, text, choices, show, anchor, close}:{
         {shown.map(value => <li key={value}><label><input type="checkbox" checked={picked.includes(value)}
           onChange={event => {choose(event.target.checked ? [...picked, value] : picked.filter(item => item !== value));}}/>
           <span className={value ? '' : 'std-blank'}>{show(value) || BLANK}</span></label></li>)}
-        {found && !shown.length && <li className="std-blank">{query ? '일치하는 값이 없습니다.' : '값이 없습니다.'}</li>}
+        {found && !shown.length && <li className="std-blank">값이 없습니다.</li>}
         {!found && !error && <li className="std-blank" role="status">불러오는 중…</li>}
       </ul>
-      {found?.partial && <small>값이 많거나 길어서 일부만 보입니다. 검색하거나 글자 포함 조건을 쓰세요.</small>}
+      {found?.partial && <small>값이 많거나 길어서 일부만 보입니다.{text && ' 포함하는 글자로 전체 행을 검색하세요.'}</small>}
     </div>}
     {error && <p className="std-error" role="alert">{error}</p>}
     <div className="col-filter-foot">

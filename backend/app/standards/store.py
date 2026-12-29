@@ -189,7 +189,7 @@ for _topic, _tables in {"sources": ("sources", "source_files", "source_links"),
 
 
 def fingerprint(kind: str, entries: list[dict]) -> str:
-    """같은 사전인지 PC끼리 맞춰 볼 짧은 지문. 줄 번호, 순서대로 매기는 단어 ID, 빈 값은 빼고 내용만 본다(읽는 열이 늘어도 같은 사전이면 같다)."""
+    """같은 사전인지 PC끼리 맞춰 볼 짧은 지문. 줄 번호, 자동으로 부여하는 단어 ID, 빈 값은 빼고 내용만 본다(읽는 열이 늘어도 같은 사전이면 같다)."""
     skip = ("line", "id") if kind == "words" else ("line",)
     body = [{key: value for key, value in entry.items() if key not in skip and value not in ("", [], None)} for entry in entries]
     digest = hashlib.sha256(json.dumps([kind, body], ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
@@ -334,9 +334,9 @@ class StandardsStore:
         if db is None:
             with self.session() as conn:
                 return self.lexicon(conn)
-        versions = tuple((self.read(kind, db) or {}).get("fingerprint") for kind in ("words", "terms"))
+        versions = tuple(self.read(kind, db) for kind in ("words", "terms"))
         cached = self._lexicon
-        if cached and cached[0] == versions:
+        if cached and all(old is new for old, new in zip(cached[0], versions)):
             return cached[1]
         value = Lexicon(self.items("words", db), self.items("terms", db))
         self._lexicon = (versions, value)

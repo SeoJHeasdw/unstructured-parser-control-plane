@@ -182,7 +182,7 @@ for number, line in enumerate(TERM_TABLE.strip().splitlines(), 1):
         description += " " + EAM_ASSET
     elif source == "W":
         description += " " + EAM_WO
-    terms.append([f"T{number:05d}", combo.replace("+", " "), combo, length, "단순" if length <= 2 else "",
+    terms.append([f"T{number:04d}", combo.replace("+", " "), combo, length, "단순" if length <= 2 else "",
                   english, abbr, description, "", "", "", ""])
 
 
@@ -315,25 +315,25 @@ def mapped(key, combo, domain, origins, definition):
 
 
 catalog = [
-    mapped("F001", "고장+코드", "코드 V8", "MNT.REPAIR.FAULT_CD, MNT.INSPECTION.FAULT_CD",
+    mapped("T0061", "고장+코드", "코드 V8", "MNT.REPAIR.FAULT_CD",
            "설비 고장 유형을 구분한다. 정비 요청과 점검 결과가 같은 코드표를 사용한다."),
-    mapped("F002", "고장+코드", "코드 V10", "LAB.TEST_RUN.ERR_CD",
+    mapped("T0062", "시험+고장+코드", "코드 V10", "LAB.TEST_RUN.ERR_CD",
            "시험 장비의 측정 실패 사유를 구분한다. 시험을 중단한 경우에만 기록한다."),
 ]
 for i, (key, name, combo, _, _, english, abbr, description, *rest) in enumerate(terms, 1):
     table = ("MNT.EQUIPMENT" if i <= 21 or i == 60 else "MNT.WORK_REQUEST" if i <= 38
              else "LAB.INSPECTION" if i <= 46 else "INV.STOCK" if i <= 54 else "LAB.PRODUCTION")
-    path = {1: "MNT.EQUIPMENT.EQNO, MNT.WORK_REQUEST.EQNO", 2: "MNT.EQUIPMENT.UPPER_EQNO",
+    path = {1: "MNT.EQUIPMENT.EQNO", 2: "MNT.EQUIPMENT.UPPER_EQNO",
             3: "MNT.EQUIPMENT.MFR_SERNO", 36: "MNT.WORK_REQUEST.FAIL_CAUS_CD"}.get(i, table + "." + abbr)
     last = combo.split("+")[-1]
     code = {3: "V64", 7: "V20", 8: "V8", 11: "V100", 36: "V8"}.get(i, specs[last][0])
     catalog.append(mapped(key, combo, last + " " + code, path, description))
 save("실습/03_용어.xlsx", "용어", term_header, catalog, term_width)
 pending = [
-    mapped("F003", "고장+등록+일시", "일시 DTM23,3", "MNT.REPAIR.REPORTED_AT", "정비 담당자가 고장을 접수한 시각이다."),
-    mapped("F004", "작업+승인+여부", "여부 C1", "WORK_REQUEST.APPROVED", "관리자가 작업 진행을 허가했는지 나타낸다."),
-    mapped("F005", "설비+점검+주기", "일자 D8", "MNT.INSPECTION.INTERVAL_DAYS", "정기 점검을 반복하는 간격을 일 단위로 기록한다."),
-    mapped("T00004", "설비+자산+명", "명 V100", "MNT.EQUIPMENT.EQUIP_AST_NM", catalog[5][-1]),
+    mapped("T0063", "고장+등록+일시", "일시 DTM23,3", "MNT.REPAIR.REPORTED_AT", "정비 담당자가 고장을 접수한 시각이다."),
+    mapped("T0064", "작업+승인+여부", "여부 C1", "WORK_REQUEST.APPROVED", "관리자가 작업 진행을 허가했는지 나타낸다."),
+    mapped("T0065", "설비+점검+주기", "일자 D8", "MNT.INSPECTION.INTERVAL_DAYS", "정기 점검을 반복하는 간격을 일 단위로 기록한다."),
+    mapped("T0004", "설비+자산+명", "명 V100", "MNT.EQUIPMENT.EQUIP_AST_NM", catalog[5][-1]),
 ]
 save("실습/04_용어_신청.xlsx", "용어 신청", term_header, pending, term_width)
 save("실습/05_단어_정제.xlsx", "단어", word_header, [

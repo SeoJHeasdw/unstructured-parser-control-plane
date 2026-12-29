@@ -57,8 +57,8 @@ function withOrigin(row:Origin, key:keyof Origin, value:string): Origin {
 
 export function OriginFields({rows, change}: {rows:Origin[];change:(items:Origin[])=>void}) {
   return <section className="wide gov-origins">
-    <div className="gov-bar"><strong>원천 매핑</strong><span>이 용어를 사용하는 컬럼을 한 줄씩 연결하세요. 같은 이름의 테이블이 여러 스키마에 있으면 스키마도 적습니다.</span>
-      <button className="text-button" onClick={() => change([...rows,{system:'',table:'',column:''}])}><Plus size={14}/>원천 추가</button></div>
+    <div className="gov-bar"><strong>원천 매핑</strong><span>한 용어에는 원천 컬럼을 하나만 연결할 수 있습니다. 같은 이름의 테이블이 여러 스키마에 있으면 스키마도 적습니다.</span>
+      {!rows.length && <button className="text-button" onClick={() => change([...rows,{system:'',table:'',column:''}])}><Plus size={14}/>원천 추가</button>}</div>
     {rows.map((row,i) => <div className="gov-origin" key={i}>
       {ORIGIN_FIELDS.map(({key,label,example,required}) => {
         const needed = required && !!sourcePathText(row).trim(), value = row[key] ?? '';
@@ -86,7 +86,7 @@ export function TermDetails({entry}: {entry:Entry}) {
       <h3>단어 조합</h3>
       {entry.parts?.length ? entry.parts.map((part,i) => <div className="gov-part" key={i}>
         <b>{part.name}</b><code>{part.abbr || '—'}</code>
-        {part.id && <small data-tip="단어 사전이 바뀌면 새로 매긴 단어 ID로 함께 바뀝니다.">{part.id}</small>}
+        {part.id && <small data-tip="승인된 단어 ID입니다.">{part.id}</small>}
         {part.classifier === 'Y' && <span className="std-code is-info">분류어</span>}
         <span>{part.description || part.english || (part.line ? '' : '단어 확인 필요')}</span>
       </div>) : <p>{entry.words || '조합 미지정'}</p>}

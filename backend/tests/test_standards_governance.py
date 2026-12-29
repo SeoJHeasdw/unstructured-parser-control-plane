@@ -51,17 +51,17 @@ def sheets(client, kind):
     return {sheet.title: [list(row) for row in sheet.iter_rows(values_only=True)] for sheet in book}
 
 
-def test_word_ids_are_renumbered_and_terms_follow_them(client, publish_standard):
+def test_word_ids_survive_deletion_and_terms_follow_them(client, publish_standard):
     publish_standard(client, "words", WORDS)
     publish_standard(client, "terms", TERMS)
     assert [(w["id"], w["name"]) for w in entries(client)] == [
-        ("W0001", "설비"), ("W0002", "자산"), ("W0003", "식별자"), ("W0004", "ID"), ("W0005", "번호")]
+        ("W0007", "설비"), ("W0008", "자산"), ("W0009", "식별자"), ("W0010", "ID"), ("W0011", "번호")]
     pending = propose(client, mode="cells", edits=[{"line": 6, "values": {"note": "비고"}}]).json()
     receipt = propose(client, mode="delete", original="ID").json()
     decide(client, receipt)
     assert [(w["id"], w["name"]) for w in entries(client)] == [
-        ("W0001", "설비"), ("W0002", "자산"), ("W0003", "식별자"), ("W0004", "번호")]
-    assert entries(client, deleted="only")[0]["id"] == ""
+        ("W0007", "설비"), ("W0008", "자산"), ("W0009", "식별자"), ("W0011", "번호")]
+    assert entries(client, deleted="only")[0]["id"] == "W0010"
     decide(client, pending)
     assert entries(client)[-1]["note"] == "비고"
     assert client.get(ROOT + "/dictionary/sync").json()["stale"]
@@ -69,9 +69,9 @@ def test_word_ids_are_renumbered_and_terms_follow_them(client, publish_standard)
     number = entries(client)[-1]
     assert number["usage"] == 2 and number["usage_terms"] == ["설비 번호", "자산 번호"]
     words, terms = sheets(client, "words"), sheets(client, "terms")
-    assert ["W0004", "번호", "자산 번호"] in words["용어 연결"]
+    assert ["W0011", "번호", "자산 번호"] in words["용어 연결"]
     column = terms["표준 용어 사전"][0].index("구성 단어 ID")
-    assert [row[column] for row in terms["표준 용어 사전"][1:]] == ["W0001, W0004", "W0002, W0004"]
+    assert [row[column] for row in terms["표준 용어 사전"][1:]] == ["W0007, W0011", "W0008, W0011"]
     same = client.post(f"{ROOT}/dictionary/words/proposals", json={
         "saved_by": "작성자", "base": client.get(ROOT + "/dictionary").json()["words"]["fingerprint"],
         "text": "\n".join("\t".join("" if v is None else str(v) for v in row) for row in words["표준 단어 사전"])})
@@ -105,7 +105,7 @@ def test_pending_terms_survive_renumbering(client, publish_standard, older):
             book = links.catalog(store, db)
             db.execute("UPDATE bindings SET signature=?", (fingerprint("terms", [book.describe(json.loads(row[0]))]),))
     decide(client, propose(client, mode="delete", original="자산").json())
-    assert entries(client)[-1]["id"] == "W0004"
+    assert entries(client)[-1]["id"] == "W0011"
     decide(client, term)
     assert entries(client, "terms")[0]["abbr"] == "EQUIP_NO"
     changed = propose(client, "terms", text="용어\t단어 조합\n설비 식별자\t설비+식별자").json()
@@ -199,7 +199,7 @@ def test_rows_with_the_same_final_term_share_one_description(client, publish_sta
         rows.append(client.post(f"{url}/rows/{line}/finalize", json={"version": 2}).json())
     assert asked == ["ASSET_NO"] and [r["definition"] for r in rows] == ["1번째 설명"] * 2
     sent = client.post(url + "/submit", json={"author": "모델링", "lines": [1, 2], "versions": {r["line"]: r["version"] for r in rows}})
-    assert sent.is_success and sent.json()["count"] == 1
+    assert sent.status_code == 409 and "용어명" in sent.json()["detail"]
 
 
 def test_suggested_similar_words_wait_in_the_column_until_the_admin_decides(client, publish_standard):

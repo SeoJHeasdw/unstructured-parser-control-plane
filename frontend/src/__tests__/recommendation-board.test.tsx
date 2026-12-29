@@ -93,24 +93,24 @@ it('후보 창은 단어 조합을 비표준 용어 추천에 두고, 비표준 
   expect(bodies[0]).toMatchObject({mode:'add',base:'w7',label:'EQUIPMENT.EQ_185'});
 });
 
-it('테이블 간 병합과 기존 승인 용어에 반영을 각각 확인하고 페이지를 넘는 신청을 한 번에 보낸다',async()=>{
+it('기존 승인 용어에 반영을 확인하고 페이지를 넘는 신청을 한 번에 보낸다',async()=>{
   const user=userEvent.setup(), done=vi.fn(), bodies:Record<string,unknown>[]=[];
   vi.stubGlobal('fetch',vi.fn(async(_url:string,init:RequestInit)=>{
     const body=JSON.parse(String(init.body));bodies.push(body);
-    if(!body.merge_groups.length)return json({detail:{message:'병합 확인',merge_groups:[[185,186]]}},409);
-    if(!body.existing_terms[185])return json({detail:{message:'기존 확인',existing_terms:{185:2,186:2}}},409);
-    return json({batch:33,count:1,rows:2});
+    expect(body.merge_groups).toBeUndefined();
+    if(!body.existing_terms[185])return json({detail:{message:'기존 확인',existing_terms:{185:2,186:3}}},409);
+    return json({batch:33,count:2,rows:2});
   }));
   render(<SubmitReview id={9} rows={applied} close={vi.fn()} done={done} unfinished={3}/>);
   await user.type(screen.getByLabelText('요청자'),'검토자');
   const submit=screen.getByRole('button',{name:'2행 신청하기'});
   await user.click(submit);
-  await user.click(await screen.findByLabelText(/다른 테이블/));await user.click(submit);
+  expect(screen.queryByLabelText(/다른 테이블의 동명 용어/)).toBeNull();
   const existing=await screen.findByLabelText(/기존 승인 용어/);
   expect(submit).toHaveProperty('disabled',true);
   await user.click(existing);await user.click(submit);
-  await waitFor(()=>expect(done).toHaveBeenCalledWith({batch:33,count:1,rows:2}));
-  expect(bodies[2]).toMatchObject({versions:{185:5,186:6},merge_groups:[[185,186]],existing_terms:{185:2,186:2}});
+  await waitFor(()=>expect(done).toHaveBeenCalledWith({batch:33,count:2,rows:2}));
+  expect(bodies[1]).toMatchObject({versions:{185:5,186:6},existing_terms:{185:2,186:3}});
 });
 
 it('사람 채택률은 검토자가 입력한 표본만으로 계산한다',async()=>{

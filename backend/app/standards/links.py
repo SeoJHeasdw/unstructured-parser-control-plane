@@ -183,7 +183,7 @@ def impact(effects, choices, groups):
 
 
 def binding(book, kind, entry):
-    """신청이 기대는 단어·도메인의 지문. 단어 ID는 사전이 바뀔 때마다 다시 매기고 유의어는 용어를 바꾸지 않아 뺀다."""
+    """신청이 기대는 단어·도메인의 지문. 단어 ID와 유의어는 용어 표기에 영향을 주지 않는다."""
     if kind == "domains":
         word = book.words.get(name_key(entry["name"]), {})
         return fingerprint(kind, [{"classifier": word.get("classifier")}])

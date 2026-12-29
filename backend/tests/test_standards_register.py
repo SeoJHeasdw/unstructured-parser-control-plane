@@ -19,10 +19,10 @@ def client(tmp_path, monkeypatch):
         yield session
 
 
-def setup(client, publish_standard, text="MNT\tEQUIPMENT\tEQNO\t\nMNT\tEQUIPMENT\tMEMO_TXT\t"):
+def setup(client, publish_standard, text="MNT\tEQUIPMENT\tEQNO\t\nMNT\tEQUIPMENT\tMEMO_TXT\t", origin="LAB.DEVICE.EQ_ID"):
     publish_standard(client, "words", "단어\t약어\t영문\t분류어 여부\n설비\tEQUIP\tEquipment\tN\n자산\tAST\tAsset\tN\n번호\tNO\tNumber\tY")
     publish_standard(client, "domains", "도메인 그룹\t표준 도메인\n번호\tV25")
-    publish_standard(client, "terms", "용어\t단어 조합\t영문 약어\t도메인\t원천 매핑 현황\n설비 번호\t설비+번호\tEQUIP_NO\t번호 V25\tLAB.DEVICE.EQ_ID")
+    publish_standard(client, "terms", "용어\t단어 조합\t영문 약어\t도메인\t원천 매핑 현황\n설비 번호\t설비+번호\tEQUIP_NO\t번호 V25\t" + origin)
     doc = client.post(ROOT + "/sources/note", json={"domain": "설비관리", "title": "정비 인터뷰", "folder": "인터뷰",
                                                     "text": "EQNO는 설비 자산을 식별하려고 순서대로 부여하는 번호다.\n점검표에도 같은 번호를 쓴다."}).json()["id"]
     other = client.post(ROOT + "/sources/note", json={"domain": "설비관리", "title": "무관한 메모", "text": "회의 일정"}).json()["id"]
@@ -142,21 +142,22 @@ def test_review_pages_and_registration_submission_use_only_reviewed_versions(cli
     assert [r["state"] for r in client.get(f"{ROOT}/registrations/{rid}").json()["rows"]] == ["ready", "pending"]
 
 
-def test_mapping_review_shows_first_submitted_origin_and_keeps_one_decision(client, publish_standard):
-    design, _, _ = setup(client, publish_standard, "OPS\tEQUIP\tTAG_NO\t설비 번호\nOPS\tREPAIR\tEQ_NO\t설비 번호")
+def test_mapping_review_keeps_only_the_selected_origin(client, publish_standard):
+    design, _, _ = setup(client, publish_standard, "OPS\tEQUIP\tTAG_NO\t자산 번호\nOPS\tREPAIR\tEQ_NO\t자산 번호")
     url = f"{ROOT}/designs/{design}"
     rid = client.post(url + "/registrations", json={"lines": [1, 2]}).json()["id"]
     submit = f"{ROOT}/registrations/{rid}/submit"
     assert client.post(submit, json={"author": " "}).status_code == 422
-    receipt = client.post(submit, json={"author": "확인자"}).json()
+    assert client.post(submit, json={"author": "확인자"}).status_code == 409
+    receipt = client.post(submit, json={"author": "확인자", "lines": [1]}).json()
     assert receipt["count"] == 1
     changes = ROOT + "/changes"
     params = {"kind": "terms", "batch": receipt["batch"]}
     item = client.get(changes, params=params).json()["items"][0]
     assert item["author"] == "확인자"
     assert item["mapping"]["line"] == 1 and item["mapping"]["column"] == "TAG_NO"
-    assert item["mapping"]["korean"] == "설비 번호" and len(item["after"]["sources"]) == 3
-    assert client.get(changes, params={**params, "facet": "abbr"}).json()["values"] == ["EQUIP_NO"]
+    assert item["mapping"]["korean"] == "자산 번호" and len(item["after"]["sources"]) == 1
+    assert client.get(changes, params={**params, "facet": "abbr"}).json()["values"] == ["AST_NO"]
     assert client.get(changes, params={**params, "facet": "system"}).json()["values"] == ["OPS"]
 
 
@@ -285,7 +286,7 @@ def test_registration_cell_edits_preserve_sources_and_check_version(client, publ
 
 
 def test_registration_can_start_with_english_and_submit_it_for_existing_term(client, publish_standard):
-    design, _, _ = setup(client, publish_standard)
+    design, _, _ = setup(client, publish_standard, origin="")
     rid = client.post(f"{ROOT}/designs/{design}/registrations", json={"lines": [2]}).json()["id"]
     url = f"{ROOT}/registrations/{rid}"
     path = url + "/rows/2"
@@ -307,7 +308,7 @@ def test_registration_conflicting_english_is_not_silently_merged(client, publish
         client.post(f"{url}/rows/{line}/choose", json={"line": line, "version": 1, "name": "자산 설비",
                                                        "abbr": "EQ_CD", "english": english}).raise_for_status()
     response = client.post(url+"/submit", json={"author": "담당", "lines": [1, 2]})
-    assert response.status_code == 409 and "영문명" in response.json()["detail"]
+    assert response.status_code == 409 and "용어명" in response.json()["detail"]
     assert not client.get(ROOT+"/changes", params={"kind": "terms"}).json()["items"]
 
 
@@ -459,8 +460,8 @@ def test_specific_business_names_precede_literal_options_without_forcing_suffixe
 
 
 def test_recent_work_counts_only_remaining_rows_before_limit_and_reopens_rejections(client, publish_standard):
-    data = "\n".join(f"MNT\tT\tCOL_{line}\t자산 번호" for line in range(1, 100))
-    design, _, _ = setup(client, publish_standard, data + "\nMNT\tT\tLAST_COL\t설비 번호")
+    data = "\n".join(f"MNT\tT\tCOL_{line}\t자산{line} 번호" for line in range(1, 100))
+    design, _, _ = setup(client, publish_standard, data + "\nMNT\tT\tLAST_COL\t자산 번호")
     recent = f"{ROOT}/designs/{design}/registrations"
     rid = client.post(recent, json={"lines": list(range(1, 101))}).json()["id"]
     base = f"{ROOT}/registrations/{rid}"
@@ -468,7 +469,7 @@ def test_recent_work_counts_only_remaining_rows_before_limit_and_reopens_rejecti
         client.post(recent, json={"lines": [1, other]}).raise_for_status()
     first = client.post(base+"/submit", json={"author": "신청자", "lines": list(range(1, 100))})
     first.raise_for_status()
-    assert first.json()["count"] == 1
+    assert first.json()["count"] == 99
     remaining, = client.get(recent).json()
     assert remaining["id"] == rid and remaining["count"] == 1 and remaining["total"] == 100
     assert remaining["origin"] == "MNT.T.LAST_COL"
@@ -476,7 +477,7 @@ def test_recent_work_counts_only_remaining_rows_before_limit_and_reopens_rejecti
     last.raise_for_status()
     assert client.get(recent).json() == []
     for receipt, decision in ((first, "approved"), (last, "rejected")):
-        client.post(ROOT+"/review", headers=KEY, json={"batch": receipt.json()["batch"], "all_pending": 1,
+        client.post(ROOT+"/review", headers=KEY, json={"batch": receipt.json()["batch"], "all_pending": receipt.json()["count"],
                     "decision": decision, "note": "다시 확인", "reviewer": "담당"}).raise_for_status()
     assert client.get(recent).json() == [{**remaining, "states": {"approved": 99, "rejected": 1}}]
     rows = client.get(base).json()["rows"]
@@ -484,7 +485,7 @@ def test_recent_work_counts_only_remaining_rows_before_limit_and_reopens_rejecti
 
 
 def test_explicitly_selected_mapped_rows_remain_visible(client, publish_standard):
-    design, _, _ = setup(client, publish_standard, "LAB\tDEVICE\tEQ_ID\t\nMNT\tT\tLAST_COL\t설비 번호")
+    design, _, _ = setup(client, publish_standard, "LAB\tDEVICE\tEQ_ID\t\nMNT\tT\tLAST_COL\t자산 번호")
     recent = f"{ROOT}/designs/{design}/registrations"
     rid = client.post(recent, json={"lines": [1, 2]}).json()["id"]
     base = f"{ROOT}/registrations/{rid}"
@@ -510,7 +511,7 @@ def test_handover_by_filter_spends_its_hundred_rows_on_rows_that_need_a_term(cli
 
 
 def test_recent_works_tell_what_is_left_and_which_tables_they_cover(client, publish_standard):
-    design, _, _ = setup(client, publish_standard, "MNT\tEQUIPMENT\tEQNO\t설비 번호\nMNT\tEQUIPMENT\tMEMO_TXT\t\nMNT\tREPAIR\tNOTE\t")
+    design, _, _ = setup(client, publish_standard, "MNT\tEQUIPMENT\tEQNO\t자산 번호\nMNT\tEQUIPMENT\tMEMO_TXT\t\nMNT\tREPAIR\tNOTE\t")
     url = f"{ROOT}/designs/{design}/registrations"
     work = client.post(url, json={"author": "모델링", "lines": [1, 2, 3]}).json()["id"]
     item = client.get(url).json()[0]

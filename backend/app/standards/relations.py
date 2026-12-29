@@ -32,6 +32,20 @@ def _key(term):
     return json.dumps(identity("terms", term), ensure_ascii=False)
 
 
+def follow_ids(db, original, numbered):
+    previous = {row["line"]: row for row in original}
+    retained = {_key(row) for row in numbered}
+    for row in numbered:
+        before = previous[row["line"]]
+        if before.get("id") == row["id"]:
+            continue
+        old = _key(before)
+        if old in retained:
+            continue
+        db.execute("UPDATE term_evidence SET term=? WHERE term=?", (_key(row), old))
+        db.execute("UPDATE removed_term_fields SET term=? WHERE term=?", (_key(row), old))
+
+
 def follow_sources(db, before, after):
     old = set(map(name_key, _paths(before)))
     new = set(map(name_key, _paths(after)))

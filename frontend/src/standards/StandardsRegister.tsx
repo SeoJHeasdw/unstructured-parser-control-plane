@@ -124,8 +124,8 @@ function Registration({active, work, onNavigate}: Props) {
     setDuplicatesOnly(!filtered && duplicateRows.length>0);
     if(filterNote.current)dismissToast(filterNote.current);
     filterNote.current=toast(filtered?'사전 중복 필터를 해제했습니다.':duplicateRows.length
-      ? '승인 용어와 이름 또는 약어가 같은 '+duplicateRows.length+'행을 표시합니다.'
-      : '승인 용어와 이름 또는 약어가 일치하는 행이 없습니다.',{tone:'info'});
+      ? '승인 용어와 용어명·영문명·약어 중 하나가 같은 '+duplicateRows.length+'행을 표시합니다.'
+      : '승인 용어와 용어명·영문명·약어 중 하나가 일치하는 행이 없습니다.',{tone:'info'});
   }
   /** 도우미의 기록에서 고른 행을 작업표에서 보인다. 거르고 있어 안 보이면 전체로 푼다. */
   function reveal(line:number) {
@@ -255,7 +255,7 @@ function Registration({active, work, onNavigate}: Props) {
           agent.progress.rows.filter(r=>!['waiting','active'].includes(r.state)).length+' / '+agent.progress.rows.length+'행 추천 중' : agent.progress.step)}/>}
         <button type="button" className="term-duplicates" disabled={busy || cellOpen || running}
           aria-label="사전 중복 후보만 보기" aria-pressed={filtered} onClick={toggleDuplicates}
-          data-tip={filtered?'사전 중복 필터 해제':'저장값·추천 후보 중 승인 용어와 이름 또는 약어가 같은 행만 보기'}>
+          data-tip={filtered?'사전 중복 필터 해제':'저장값·추천 후보 중 승인 용어와 용어명·영문명·약어 중 하나가 같은 행만 보기'}>
           <CopyCheck size={15}/>{filtered ? <>사전 중복 {duplicateRows.length}행 <X size={13}/></> : '사전 중복'}
         </button>
         {agent.visible && <button className="text-button" disabled={cellOpen} onClick={agent.reset}>{shownRows.length}행 표시 · 전체 보기</button>}

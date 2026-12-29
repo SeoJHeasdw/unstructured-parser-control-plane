@@ -15,7 +15,7 @@ WORDS = ("단어명\t영문 약어\t영문\t분류어 여부\t동의어\t유의�
          "일자\tDT\tDate\tY\t\t\n번호\tNO\tNumber\tY\t\t")
 DOMAINS = "도메인 그룹\t표준 도메인\n일자\tV8\n번호\tV10"
 TERMS = ("용어\t단어 조합\t영문 약어\t도메인\t원천 매핑 현황\n"
-         "접수 일자\t접수+일자\tRCPT_DT\t일자 V8\tMES.ORD.RCPT_DT, ERP.SO.RCPT_DT\n"
+         "접수 일자\t접수+일자\tRCPT_DT\t일자 V8\tERP.SO.RCPT_DT\n"
          "등록 번호\t등록+번호\tREG_NO\t번호 V10\tMES.ITEM.REG_NO")
 
 
@@ -82,7 +82,7 @@ def test_delete_marks_del_yn_and_only_the_admin_restores(client):
     assert gone["systems"] == {"MES": 1}
     assert listing(client, "terms", q="mes.item 등록")["matched"] == 0
     combined = listing(client, "terms", q="mes.item 등록", deleted="include")
-    assert combined["systems"] == {"ERP": 1, "MES": 2} and combined["matched"] == 1
+    assert combined["systems"] == {"ERP": 1, "MES": 1} and combined["matched"] == 1
     assert client.get(ROOT + "/dictionary").json()["terms"]["count"] == 1
     assert client.post(ROOT + "/columns", json={"text": "시스템\t테이블\t컬럼\nMES\tITEM\tREG_NO"}).json()["rows"][0]["name"] != "등록 번호"
     edit = client.post(ROOT + "/dictionary/terms/proposals", json={
@@ -120,9 +120,9 @@ def test_sync_counts_terms_and_systems_per_word_and_reports_when_stale(client):
     state = client.post(ROOT + "/dictionary/sync", params={"by": "모델링"}).json()
     assert state["stale"] is False and state["by"] == "모델링"
     rows = {w["name"]: (w["systems"], w["usage"]) for w in listing(client, "words")["entries"]}
-    assert rows == {"접수": ("ERP, MES", 1), "등록": ("MES", 1), "일자": ("ERP, MES", 1), "번호": ("MES", 1)}
+    assert rows == {"접수": ("ERP", 1), "등록": ("MES", 1), "일자": ("ERP", 1), "번호": ("MES", 1)}
     terms = {t["name"]: t["systems"] for t in listing(client, "terms")["entries"]}
-    assert terms == {"접수 일자": "ERP, MES", "등록 번호": "MES"}
+    assert terms == {"접수 일자": "ERP", "등록 번호": "MES"}
     assert approve(client, request(client, "terms", "용어\t단어 조합\t도메인\t원천 매핑 현황\n접수 번호\t접수+번호\t번호 V10\tWMS.IN.RCPT_NO")).is_success
     assert listing(client, "words")["sync"]["stale"] is True
     assert listing(client, "terms", q="wms.in 접수")["matched"] == 1
@@ -164,7 +164,7 @@ def test_term_sources_come_only_from_cells_that_form_a_path():
         [["SHOP.ORD.BUYER"]], [("system_only", "시스템 'ERP'(D2 · 시스템)")])
     assert _term_sources(head.replace("시스템", "시스템 구분") + "고객 번호\tCUST_NO\tSHOP.ORD.BUYER\tERP") == ([["SHOP.ORD.BUYER"]], [])
     whole = "용어\t영문 약어\t원천(시스템.테이블.컬럼)\n고객 번호\tCUST_NO\tSHOP.ORD.BUYER, SHOP.HIST.BUYER"
-    assert _term_sources(whole) == ([["SHOP.ORD.BUYER", "SHOP.HIST.BUYER"]], [])
+    assert _term_sources(whole) == ([["SHOP.ORD.BUYER", "SHOP.HIST.BUYER"]], [("multiple_sources", "SHOP.ORD.BUYER, SHOP.HIST.BUYER")])
     assert _term_sources("용어\t영문 약어\t원천 매핑 현황\n고객 번호\tCUST_NO\tSHOP\uff0eORD\uff0eBUYER\u200b") == ([["SHOP.ORD.BUYER"]], [])
     assert _term_sources("용어\t영문 약어\t원천 매핑 현황\t테이블 수\n고객 번호\tCUST_NO\tSHOP.ORD.BUYER\t3") == ([["SHOP.ORD.BUYER"]], [])
     split = "용어\t영문 약어\t시스템\t테이블\t컬럼\n고객 번호\tCUST_NO\tSHOP\t\tBUYER"
@@ -176,7 +176,7 @@ def test_term_sources_come_only_from_cells_that_form_a_path():
 
 def test_a_schema_is_read_from_a_four_part_path_or_its_own_column():
     path = "용어\t영문 약어\t원천 매핑 현황\n고객 번호\tCUST_NO\tSHOP.OPS.ORD.BUYER, SHOP.ORD.BUYER, .OPS.HIST.BUYER"
-    assert _term_sources(path) == ([["SHOP.OPS.ORD.BUYER", ".OPS.HIST.BUYER"]], [("missing_system", ".OPS.HIST.BUYER")])
+    assert _term_sources(path) == ([["SHOP.OPS.ORD.BUYER", ".OPS.HIST.BUYER"]], [("missing_system", ".OPS.HIST.BUYER"), ("multiple_sources", "SHOP.OPS.ORD.BUYER, .OPS.HIST.BUYER")])
     split = "용어\t영문 약어\t원천 시스템\t원천 스키마\t원천 테이블\t원천 컬럼\n고객 번호\tCUST_NO\tSHOP\tOPS\tORD\tBUYER"
     assert _term_sources(split) == ([["SHOP.OPS.ORD.BUYER"]], [])
 
@@ -219,6 +219,6 @@ def test_source_error_survives_preview_limit_and_names_the_empty_part(client):
 def test_combined_and_split_sources_keep_exact_matches_only():
     headers = "용어\t약어\t원천(시스템.테이블.컬럼)\t원천 시스템명\t원천 테이블명\t원천 컬럼명\n"
     row = "번호\tNO\tSHOP.ORD.NO\tAPP\tITEM\tID"
-    assert _term_sources(headers + row) == ([["SHOP.ORD.NO", "APP.ITEM.ID"]], [])
+    assert _term_sources(headers + row) == ([["SHOP.ORD.NO", "APP.ITEM.ID"]], [("multiple_sources", "SHOP.ORD.NO, APP.ITEM.ID")])
     extra = headers.replace("원천 시스템명", "관련 시스템").replace("원천 테이블명", "테이블 설명").replace("원천 컬럼명", "원천 컬럼 수")
     assert _term_sources(extra + row) == ([["SHOP.ORD.NO"]], [])

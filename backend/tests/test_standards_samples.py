@@ -62,8 +62,8 @@ def test_practice_uses_real_workflow_and_stays_separate(tmp_path, monkeypatch):
         assert len(files["folders"]) == 1 and "standards-practice" in files["folders"][0]["path"]
         assert {r["title"] for r in client.get(base + "/sources").json()["sources"]} == {"06_원천.xlsx", "07_고장분류.txt", "09_정비인터뷰.md", "10_시험메모.txt"}
         items = client.get(base + "/dictionary/terms/entries", params={"q": "고장 코드"}).json()["entries"]
-        items = [r for r in items if r["name"] == "고장 코드"]
-        assert [len(r["sources"]) for r in items] == [2, 1]
+        items = [r for r in items if r["name"] in ("고장 코드", "시험 고장 코드")]
+        assert [len(r["sources"]) for r in items] == [1, 1]
         assert items[0]["sources"][0]["system"] != items[1]["sources"][0]["system"]
         assert client.get(base + "/changes", params={"action":"warning"}).json()["total"] == 2
         pending = client.get(base + "/changes").json()
@@ -100,8 +100,8 @@ def test_practice_relations_are_bidirectional_and_grounded(tmp_path):
             return result.json()
 
         term = graph("terms", 2)
-        assert {n["kind"] for n in term["nodes"]} == {"terms", "words", "domains", "source", "origin"}
-        assert any(n["via"] == "동명 용어" and "LAB." in n["meta"] for n in term["nodes"])
+        assert {n["kind"] for n in term["nodes"]} == {"words", "domains", "source", "origin"}
+        assert not any(n["via"] == "동명 용어" and "LAB." in n["meta"] for n in term["nodes"])
         domain = next(n for n in term["nodes"] if n["kind"] == "domains")
         uses = graph("domains", domain["line"])
         assert sum(n["kind"] == "terms" for n in uses["nodes"]) == 3

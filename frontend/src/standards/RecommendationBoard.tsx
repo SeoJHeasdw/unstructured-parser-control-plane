@@ -152,7 +152,7 @@ export default function RecommendationBoard({id,onNavigate}:Nav & {id:number}) {
           onClick={()=>setAsking(ready)}>{ready.length}행 신청 검토</button>
       </div>
         {compare ? <Conflicts job={job} open={setLine} review={(key,revision)=>setCommand({
-          title:'AI 의미 대조',path:'conflicts/'+key+'/review',revision,description:'후보 설명을 한 번 대조합니다. 합치기 여부는 직접 결정합니다.'})}/> :
+          title:'AI 의미 대조',path:'conflicts/'+key+'/review',revision,description:'후보 설명을 한 번 대조합니다. 결과를 보고 원천별 용어를 구분하세요.'})}/> :
           <>
             <div className="bulk-filters">{Object.entries(filters).map(([k,v])=>
               <button key={k} aria-pressed={mode===k} onClick={()=>filter(k)}>{v}</button>)}</div>

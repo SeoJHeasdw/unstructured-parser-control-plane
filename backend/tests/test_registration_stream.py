@@ -267,7 +267,7 @@ def test_replacing_both_linked_documents_and_retrying_thinking_only(harness, pub
 
 def test_compact_without_documents_keeps_dictionary_separate(harness, publish_standard):
     client, _, _ = harness
-    design, _, _ = setup(client, publish_standard, "MNT\tEQUIPMENT\tEQUIP_NO\t")
+    design, _, _ = setup(client, publish_standard, "MNT\tEQUIPMENT\tEQUIP_NO\t", origin="")
     base = work(client, design, [1], [])
     calls = []
 

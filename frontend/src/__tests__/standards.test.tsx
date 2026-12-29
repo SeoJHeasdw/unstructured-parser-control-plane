@@ -643,7 +643,7 @@ describe('데이터 표준 문서 대조와 이름 변환', () => {
 });
 
 describe('원천별 용어와 연쇄 반영', () => {
-  it('승인 단어의 계산 결과와 두 원천을 한 신청으로 묶는다', async () => {
+  it('승인 단어의 계산 결과에 원천 하나만 연결하고 ID는 서버가 붙인다', async () => {
     const user = userEvent.setup();
     const requests: {text:string;mode:string}[] = [];
     vi.stubGlobal('fetch',vi.fn(async (url:string, init?:RequestInit) => {
@@ -658,12 +658,13 @@ describe('원천별 용어와 연쇄 반영', () => {
     await user.type(await screen.findByLabelText('단어 조합'),'고객+명');
     await user.click(await screen.findByRole('button',{name:'조합 결과 넣기'}));
     await user.click(await screen.findByRole('button',{name:'명 V50'}));
-    await user.click(screen.getByRole('button',{name:/원천 추가/}));
-    for (const i of [1,2]) {
-      await user.type(screen.getByLabelText('시스템 '+i),'SHOP');
-      await user.type(screen.getByLabelText('테이블 '+i),'TABLE'+i);
-      await user.type(screen.getByLabelText('컬럼 '+i),'NM');
-    }
+    expect(screen.queryByLabelText('용어 ID')).toBeNull();
+    expect(screen.queryByRole('button',{name:/원천 추가/})).toBeNull();
+    await user.click(screen.getByRole('button',{name:'원천 1 제거'}));
+    await user.click(screen.getByRole('button',{name:'원천 추가'}));
+    await user.type(screen.getByLabelText('시스템 1'),'SHOP');
+    await user.type(screen.getByLabelText('테이블 1'),'TABLE1');
+    await user.type(screen.getByLabelText('컬럼 1'),'NM');
     await user.type(screen.getByLabelText('요청자 *'),'담당자');
     await user.click(screen.getByRole('button',{name:'용어 신청하기'}));
     await screen.findByText(/요청 #12/);
@@ -672,7 +673,7 @@ describe('원천별 용어와 연쇄 반영', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0].mode).toBe('add');
     expect(requests[0].text).toContain('고객+명\t명 V50\tCU_NM\tCustomer Name');
-    expect(requests[0].text).toContain('SHOP.TABLE1.NM, SHOP.TABLE2.NM');
+    expect(requests[0].text).toContain('SHOP.TABLE1.NM');
   });
 
   it('도메인 삭제 시 연결된 모든 용어에 대체 규격을 지정해야 승인된다',async () => {
@@ -719,18 +720,8 @@ it('같은 이름의 용어를 원천별로 펼치고 구성 단어와 정의를
   expect(screen.getByLabelText('2행 용어 설명').textContent).toBe('SHOP 정의');
   expect(screen.getByText('대상의 이름')).toBeTruthy();
   expect(details.queryByText('SHOP 정의')).toBeNull();
-  await user.click(screen.getByRole('button',{name:'같은 이름으로 새 용어 신청'}));
-  const copy = within(screen.getByRole('dialog'));
-  expect(copy.getByLabelText('용어명 *')).toHaveProperty('value','고객 명');
-  expect(copy.getByLabelText('영문 약어')).toHaveProperty('value','CU_NM');
-  expect(copy.getByLabelText('시스템 1')).toHaveProperty('value','');
-  expect(copy.getByLabelText('용어 설명')).toHaveProperty('value','');
-  await user.click(copy.getByRole('button',{name:'취소'}));
-  await user.click(screen.getByRole('button',{name:'이 용어에 원천 추가'}));
-  const edit = within(screen.getByRole('dialog'));
-  expect(edit.getByLabelText('시스템 1')).toHaveProperty('value','BILL');
-  expect(edit.getByLabelText('시스템 2')).toHaveProperty('value','');
-  await user.click(edit.getByRole('button',{name:'취소'}));
+  expect(screen.queryByRole('button',{name:'같은 이름으로 새 용어 신청'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'이 용어에 원천 추가'})).toBeNull();
   await user.selectOptions(screen.getByRole('combobox',{name:'원천 시스템 필터'}),'BILL');
   await screen.findByRole('button',{name:'BILL.T.NM 관계 보기'});
   expect(screen.queryByText('SHOP.T.NM')).toBeNull();
@@ -838,14 +829,13 @@ it('관계 탐색에서 동명 항목을 구분하고 적용 규격에서 이전
   expect(await screen.findByText('변경 영향 범위')).toBeTruthy();
   await user.click(screen.getByRole('button',{name:'이전 관계'}));
   await user.click(await screen.findByRole('button',{name:'수정 요청'}));
-  const id = await screen.findByRole('textbox',{name:/용어 ID/});
-  expect(id).toHaveProperty('readOnly',true);
-  expect(screen.getByLabelText('용어명 *')).toHaveProperty('required',true);
-  await user.click(screen.getByRole('button',{name:'ID 수정 허용'}));
-  await user.type(id,'3');
+  const name = await screen.findByLabelText('용어명 *');
+  expect(name).toHaveProperty('required',true);
+  expect(screen.queryByRole('button',{name:'ID 수정 허용'})).toBeNull();
+  await user.type(name,'3');
   await user.click(screen.getByRole('button',{name:'취소'}));
   await user.click(screen.getByRole('button',{name:'계속 작성'}));
-  expect(screen.getByRole('textbox',{name:/용어 ID/})).toHaveProperty('value','F0013');
+  expect(screen.getByRole('textbox',{name:/용어명/})).toHaveProperty('value','고장 코드3');
 });
 
 it('나란히 보기에서 MD의 원천 경로에 맞는 엑셀 행과 열을 강조하고 다른 일치 위치로 옮긴다', async () => {

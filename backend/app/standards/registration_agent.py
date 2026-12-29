@@ -35,14 +35,14 @@ def candidates(row):
 
 
 def overlapping(rows):
-    """저장한 용어나 새로 제안한 이름이 승인 용어와 이름·약어가 같은 행. 추천된 승인 용어는 자신과 같을 뿐이라 세지 않는다."""
+    """저장한 용어나 새로 제안한 이름이 승인 용어와 용어명·영문명·약어가 같은 행. 추천된 승인 용어는 자신과 같을 뿐이라 세지 않는다."""
     return [r["line"] for r in rows if r.get("compare") or any(
         c.get("compare") for c in candidates(r) if c.get("origin") != "standard" and c.get("basis") != "용어 사전")]
 
 
 def overlap_plan(lines):
     return {"action": "filter", "lines": lines, "queries": {}, "instruction": "",
-            "message": f"승인된 용어와 이름이나 약어가 같은 {len(lines)}개 행을 찾았습니다." if lines else "승인된 용어와 이름이나 약어가 같은 행이 없습니다."}
+            "message": f"승인된 용어와 용어명·영문명·약어 중 하나가 같은 {len(lines)}개 행을 찾았습니다." if lines else "승인된 용어와 용어명·영문명·약어 중 하나가 같은 행이 없습니다."}
 
 
 def answer(store, documents, rows, queries, question, chat, instruction):

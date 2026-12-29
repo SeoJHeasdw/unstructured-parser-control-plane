@@ -48,11 +48,11 @@ it('단어 사전은 고정한 열을 보이고 계산 열은 편집하지 않�
   for (const value of ['접수 번호, 접수 일자, 접수 코드', 'ERP, MES', 'W0001']) {
     const cell = table.getByText(value).closest('td')!;
     expect(cell.classList.contains('dict-derived')).toBe(true);
-    expect(cell.dataset.tip).toContain(value === 'W0001' ? '순서대로 다시 매깁니다' : '동기화');
+    expect(cell.dataset.tip).toContain(value === 'W0001' ? '정상 ID는 유지' : '동기화');
     if (!cell.querySelector('button')) await user.dblClick(cell);
     expect(within(cell).queryByRole('textbox')).toBeNull();
   }
-  expect(table.getAllByRole('img', { name: /읽기 전용.*동기화/ })).toHaveLength(2);
+  expect(table.getAllByRole('img', { name: /읽기 전용.*동기화/ })).toHaveLength(3);
   expect(table.getByRole('button', { name: '접수 W0001로 만든 용어 5개 보기' }).textContent).toContain('외 2개');
   expect(table.getByText('승인 대기 · 인수').closest('td')!.textContent).toContain('등록');
   expect(table.getByText('ERP, MES').closest('td')!.classList.contains('dict-writable')).toBe(false);

@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 from app.standards import assist, designs, naming, register, recommendation_jobs as jobs, recommendations as drafts
 from app.standards import registration_metrics as metrics, registration_prompts as prompts
-from app.standards.dictionary import TERM_ABBR, name_key, short_path, source_path
+from app.standards.dictionary import TERM_ABBR, name_key, short_path
 from app.standards.workflow import encode, now
 
 FIELDS = ("name", "abbr", "domain", "definition", "english", "words")
@@ -87,6 +87,8 @@ def reasons(kind, members):
         return ["schema"] if differs("schema") else []
     if kind == "meaning":
         return ["different_names"] if differs("name") else []
+    if kind == "english":
+        return ["same_english"] if differs("name") else []
     if kind == "abbr":
         return ["same_abbr"] if differs("name") else []
     issues = [k for k in ("abbr", "domain", "definition", "english", "words") if differs(k)]
@@ -99,7 +101,7 @@ def conflicts(job, entries):
     buckets = defaultdict(list)
     for member in entries:
         for kind, value in (("name", member["name"]), ("abbr", member["abbr"]),
-                            ("meaning", member["definition"]), ("source", short_path(designs.origin(member)))):
+                            ("english", member.get("english", "")), ("meaning", member["definition"]), ("source", short_path(designs.origin(member)))):
             if key := name_key(value):
                 buckets[kind, key].append(member)
     for (kind, key), members in buckets.items():
@@ -229,39 +231,9 @@ def choose(store, job, line, body):
                                                  "candidate_revision": body.candidate_revision, "blocked": blocked(live, store.lexicon(db)), **values})
 
 
-def check_merges(rows, confirmed):
-    terms = defaultdict(list)
-    paths = set()
-    for row in rows:
-        path = name_key(source_path(designs.origin(row)))
-        if path in paths:
-            raise HTTPException(409, "승인 원천 경로가 겹칩니다. 시스템·스키마·테이블·컬럼을 확인하세요.")
-        paths.add(path)
-        terms[name_key(row["name"])].append(row)
-    required = []
-    for group in terms.values():
-        if len(group) < 2:
-            continue
-        if any(len({r[key] for r in group}) > 1 for key in FIELDS[1:]):
-            raise HTTPException(409, "동명 용어의 약어·설명·규격·영문명·단어 조합이 다릅니다. 값을 확인하거나 따로 신청하세요.")
-        if len({table_key(row) for row in group}) > 1:
-            required.append(sorted(r["line"] for r in group))
-    if sorted(required) != sorted(sorted(lines) for lines in confirmed):
-        raise HTTPException(409, {"message": "다른 테이블의 동명 용어가 같은 의미인지 확인하세요.", "merge_groups": required})
-
-
-def check_existing(db, confirmed, changes, groups):
-    required = {}
-    pending = set()
-    for (payload,) in db.execute("""SELECT c.proposed FROM changes c JOIN batches b ON c.batch=b.id
-                                   WHERE b.kind='terms' AND c.status='pending' AND c.action!='delete'"""):
-        term = json.loads(payload)
-        pending.add((name_key(term["name"]), term.get("abbr", ""), name_key(term.get("domain", ""))))
-    for (_, name, prior, proposed, _), lines in zip(changes, groups, strict=True):
-        if (name_key(name), proposed["abbr"], name_key(proposed.get("domain", ""))) in pending:
-            raise HTTPException(409, "같은 용어가 이미 승인 대기 중입니다. 기존 신청을 확인하세요.")
-        if prior:
-            required.update({line: prior["line"] for line in lines})
+def check_existing(confirmed, changes, groups):
+    required = {line: prior["line"] for (_, _, prior, _, _), lines in zip(changes, groups, strict=True)
+                if prior for line in lines}
     if required != confirmed:
         raise HTTPException(409, {"message": "기존 승인 용어에 반영할 행을 확인하세요.", "existing_terms": required})
 
@@ -301,9 +273,10 @@ def submit(store, job, body, address):
             if record["applied_digest"] != drafts.digest(live):
                 raise HTTPException(409, CHANGED)
             rows.append(live)
-        check_merges(rows, body.merge_groups)
+        if body.merge_groups:
+            raise HTTPException(409, "여러 원천을 한 용어로 합칠 수 없습니다. 각 원천에 다른 용어를 지정하세요.")
         receipt = designs.enqueue_rows(store, db, info, rows, body, address,
-                                       validate=lambda changes, lines: check_existing(db, body.existing_terms, changes, lines))
+                                       validate=lambda changes, lines: check_existing(body.existing_terms, changes, lines))
         db.executemany("UPDATE recommend_choices SET batch=? WHERE job=? AND line=?",
                        ((receipt["batch"], job, line) for line in body.lines))
         jobs.event(db, job, "submitted")

@@ -91,7 +91,7 @@ def test_design_column_filters_page_options_and_request_scope(client, publish_st
     assert sent.status_code == 409  # ERP 필터에는 CUST_NM 한 행뿐이므로 개수가 다르면 거절
     sent = client.post(f"{url}/requests", json={"author": "모델링", "revision": revision, "count": 1,
                                                 "filters": {"column_filter": rule(system=values("ERP"), column=contains("cust"))}})
-    assert sent.status_code == 200, sent.text
+    assert sent.status_code == 409 and "용어명 중복" in sent.json()["detail"]
 
 
 def test_design_filter_uses_the_value_the_grid_shows_for_ai_drafts(client, publish_standard):

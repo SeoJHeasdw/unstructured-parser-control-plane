@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 from app.standards import column_filters, columns, links, naming, relations
 from app.standards.dictionary import (KINDS, ISSUES, comparable, name_key, to_dict, identity, is_deleted, source_path, from_dict,
-                                      number_words)
+                                      ID_PREFIX, number_entries, term_keys, valid_id)
 from app.standards.import_sheet import prepare
 from app.standards.store import SCHEMA, fingerprint, summary
 from app.standards.table import Pasted
@@ -25,23 +25,42 @@ def encode(value):
 
 def blocking_error(issues):
     for issue in issues:
-        if issue.code in ("invalid_source", "invalid_classifier", "duplicate_term", "missing_domain"):
+        if issue.code in ("invalid_source", "invalid_classifier", "duplicate_term", "multiple_sources", "missing_domain"):
             return " · ".join(filter(None, (f"{issue.line}줄 {issue.name}".strip(), ISSUES[issue.code], issue.detail)))
     return None
 
 
 def content(kind, entry):
-    """같은 내용인지 볼 값. 단어 ID는 사전이 바뀔 때마다 다시 매기므로 뺀다."""
+    """업무 내용 비교에서 자동으로 부여하는 ID는 뺀다."""
     value = comparable(kind, entry)
-    return {**value, "id": ""} if value and kind == "words" else value
+    return {**value, "id": ""} if value and kind in ID_PREFIX else value
 
 
-def compare(kind, existing, pasted, body, book):
+def imported_term(existing, names, item, mode):
+    matches = names.get(name_key(item.name), ())
+    if len(matches) > 1:
+        raise HTTPException(409, f"{item.line}행 · ‘{item.name}’과 같은 승인 용어가 여러 개입니다. 사전에서 먼저 정리하세요.")
+    if not matches:
+        return None
+    key = matches[0]
+    matched = existing[key]
+    if is_deleted(matched):
+        return key
+    if mode == "add" or (valid_id("terms", item.id) and valid_id("terms", matched.get("id")) and item.id != matched["id"]):
+        raise HTTPException(409, f"{item.line}행 · 승인 용어명 중복 · {item.name} · 기존 용어를 수정하세요.")
+    if matched.get("sources") and item.sources:
+        prior = {name_key(source_path(s)) for s in matched["sources"]}
+        if prior != {name_key(source_path(s)) for s in item.sources}:
+            raise HTTPException(409, f"{item.line}행 · 승인 용어명 중복 · {item.name} · 다른 원천입니다. 원천 변경은 사전 행을 수정하세요.")
+    return key
+
+
+def compare(kind, existing, pasted, body, book, *, parsed=None):
     mode, original = body.mode, body.original
     if pasted:
         pasted, _ = prepare(kind, pasted, body.prefixes)
     fields, build, _ = KINDS[kind]
-    items, issues = build(pasted) if pasted else ([], [])
+    items, issues = parsed if parsed is not None else (build(pasted) if pasted else ([], []))
     if error := blocking_error(issues):
         raise HTTPException(422, error)
     if mode != "delete" and not items:
@@ -62,17 +81,29 @@ def compare(kind, existing, pasted, body, book):
     for issue in issues:
         warnings[issue.line].append(ISSUES[issue.code])
     changes, seen = [], set()
+    names = defaultdict(list)
+    if kind == "terms":
+        for key, entry in existing.items():
+            names[name_key(entry["name"])].append(key)
+    used_ids = {entry.get("id") for entry in existing.values()} if kind in ID_PREFIX else set()
     for item in items:
         after = to_dict(item)
-        key = identity(kind, after)
+        matched = imported_term(existing, names, item, mode) if kind == "terms" and mode != "edit" else None
+        if kind in ID_PREFIX:
+            if mode == "edit" or matched is not None:
+                after["id"] = existing[prior_key if mode == "edit" else matched].get("id", "")
+            elif after["id"] in used_ids or not valid_id(kind, after["id"]):
+                after["id"] = ""
+            used_ids.add(after["id"])
+        key = matched if matched is not None else identity(kind, after)
         if key in existing and not is_deleted(existing[key]) and (mode == "add" or (mode == "edit" and key != prior_key)):
             raise HTTPException(409, "같은 항목이 이미 있습니다. 해당 항목의 수정을 선택해 주세요.")
         if mode == "edit" and key != prior_key and key in existing:
             raise HTTPException(409, "같은 이름의 삭제된 항목이 있습니다. 관리자가 복원한 뒤 수정하세요.")
         before = comparable(kind, existing.get(prior_key if mode == "edit" else key))
         seen.add(key)
-        if kind == "words":
-            after["id"] = before["id"] if before else ""
+        if kind in ID_PREFIX and before:
+            after["id"] = before["id"]
         if before:
             after["line"] = before["line"]
             if mode == "merge":
@@ -162,6 +193,65 @@ def validate_word_changes(existing, changes):
     check_words(final.values(), {name_key(item[3]["name"]) for item in changes if item[3]})
 
 
+def pending_terms(db, exclude=()):
+    rows = db.execute("""SELECT c.id,c.proposed FROM changes c JOIN batches b ON b.id=c.batch
+                         WHERE b.kind='terms' AND c.status='pending' AND c.action!='delete'""")
+    return [json.loads(payload) for cid, payload in rows if cid not in exclude]
+
+
+def term_conflicts(edits, approved, pending=()):
+    """검사 대상은 변경할 용어다. 기존 자료끼리의 충돌은 다른 항목의 정리를 막지 않는다."""
+    reserved = defaultdict(list)
+    for state, terms in (("승인", approved), ("승인 대기", pending)):
+        for term in terms:
+            if term and not is_deleted(term):
+                for key in term_keys(term):
+                    reserved[key].append((state, term))
+    submitted = defaultdict(list)
+    for index, (before, after) in enumerate(edits):
+        if not after or is_deleted(after):
+            continue
+        if len(after.get("sources", [])) > 1:
+            yield [index], f"‘{after['name']}’ · " + ISSUES["multiple_sources"]
+        for key in term_keys(after):
+            submitted[key].append(index)
+            for state, other in reserved.get(key, ()):
+                if state == "승인" and before and identity("terms", other) == identity("terms", before):
+                    continue
+                label, value = key
+                yield [index], f"‘{after['name']}’ {label} 중복 · {value} · {state} 용어 ‘{other['name']}’({other['line']}행)"
+                break
+    for (label, value), indexes in submitted.items():
+        if len(indexes) > 1:
+            yield indexes, f"신청한 용어끼리 {label} 중복 · {value}"
+
+
+def validate_terms(edits, approved, pending=()):
+    for _, message in term_conflicts(edits, approved, pending):
+        raise HTTPException(409, message)
+
+
+def preview_terms(store, *, parsed=None, pasted=None, check=None):
+    with store.session() as db:
+        current = store.read("terms", db, deleted=True) or {}
+        if check and check.base != current.get("fingerprint"):
+            return "용어 사전이 변경됐습니다. 최신 승인본을 확인하세요."
+        try:
+            existing = links.index("terms", current)
+            book = links.catalog(store, db)
+            if check and check.edits:
+                changes = cell_changes("terms", existing, check.edits, book)
+            else:
+                line = check.original_line if check else None
+                original = next((e["name"] for e in existing.values() if e["line"] == line), "") if line else ""
+                mode = "merge" if not check else "edit" if line else "add"
+                body = SimpleNamespace(mode=mode, original=original, original_line=line, prefixes={})
+                changes = compare("terms", existing, pasted, body, book, parsed=parsed)
+            validate_terms([change[2:4] for change in changes], existing.values(), pending_terms(db))
+        except HTTPException as exc:
+            return exc.detail
+
+
 def propose(store, kind, body, pasted, address):
     if not body.saved_by.strip():
         raise HTTPException(422, "요청자 이름을 입력해 주세요.")
@@ -187,6 +277,9 @@ def propose(store, kind, body, pasted, address):
 
 
 def enqueue(store, db, kind, body, address, changes, book):
+    if kind == "terms":
+        approved = (store.read(kind, db) or {}).get("entries", [])
+        validate_terms([change[2:4] for change in changes], approved, pending_terms(db))
     batch = db.execute("INSERT INTO batches(kind,label,author,submitted,address,base) VALUES(?,?,?,?,?,?)",
                        (kind, body.label.strip(), body.saved_by.strip(), now(), address, body.base)).lastrowid
     db.executemany("INSERT INTO changes(batch,action,name,prior,proposed,warnings) VALUES(?,?,?,?,?,?)",
@@ -287,7 +380,7 @@ def change_list(store, status, batch, q, offset, limit, action, kind="", column_
             lexicon = store.lexicon()
             for row in terms:
                 row["compare"] = naming.similar_terms(lexicon, row["after"]["name"], row["after"].get("abbr", ""),
-                                                      (row["before"] or {}).get("line"))
+                                                      (row["before"] or {}).get("line"), english=row["after"].get("english", ""))
         if status == "pending":
             linked = [row for row in items if row["before"] and row["kind"] in ("words", "domains")]
             if linked:
@@ -361,7 +454,15 @@ def modified(store, db, kind, edits):
     """승인할 변경을 승인본에 얹는다. 삭제는 줄을 지우지 않고 DEL_YN=Y로 남긴다."""
     existing = links.index(kind, store.read(kind, db, deleted=True))
     next_line = max((row["line"] for row in existing.values()), default=0)
+    by_line = {row["line"]: row for row in existing.values()}
     for before, after in edits:
+        if kind in ID_PREFIX and before and (current := by_line.get(before["line"])):
+            if content(kind, current) == content(kind, before):
+                before["id"] = current.get("id", "")
+                if after:
+                    after["id"] = before["id"]
+        if kind == "terms" and not before and after["id"] and identity(kind, after) in existing:
+            after["id"] = ""
         key = identity(kind, before or after)
         target = identity(kind, after or before)
         if content(kind, existing.get(key)) != content(kind, before) or (target != key and target in existing):
@@ -447,16 +548,21 @@ def preview_changes(store, db, batch, rows, corrections):
         if kind != "words":
             signatures[cid] = links.binding(book, kind, after)
     final = modified(store, db, kind, edits)
+    if kind == "terms":
+        validate_terms(edits, (store.read("terms", db) or {}).get("entries", []),
+                       pending_terms(db, {row["id"] for row in rows}) if corrected else ())
     if kind == "words":
         proposed = {r["id"]: after for r, (_, after) in zip(rows, edits)}
         paired_words(db, batch["id"], proposed.keys(), proposed)
         check_words(final.values(), {name_key(after["name"]) for _, after in edits if after})
     effects, choices, groups = links.plan(store, db, kind, edits, final)
+    if effects.get("terms"):
+        validate_terms(effects["terms"], (store.read("terms", db) or {}).get("entries", []))
     impact = links.impact(effects, choices, groups)
     if corrected:
         impact["corrected"] = corrected
         impact["version"] = fingerprint("review", [impact, signatures, {"ids": [r["id"] for r in rows]}])
-    return final, effects, impact
+    return final, effects, impact, edits
 
 
 def preview_review(store, body):
@@ -480,10 +586,28 @@ def entry_sheet(kind, entries):
     return Pasted(headers, True, columns, [(e["line"], [cell(f.key, e.get(f.key, "")) for f in fields]) for e in entries])
 
 
-def publish(db, kind, existing, label, reviewer, address, decided):
-    sheet = entry_sheet(kind, number_words(existing.values()) if kind == "words" else existing.values())
+def numbered(db, kind, entries, batch=None):
+    reserved = (json.loads(row[0]).get("id") for row in db.execute(
+        "SELECT proposed FROM changes WHERE batch=? AND status='pending' AND action='add'", (batch,))) if batch else ()
+    try:
+        return number_entries(kind, entries, reserved)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+def publish(db, kind, existing, label, reviewer, address, decided, *, batch=None):
+    entries = list(existing.values())
+    if kind in ID_PREFIX:
+        assigned = numbered(db, kind, entries, batch)
+        if kind == "terms":
+            relations.follow_ids(db, entries, assigned)
+        entries = assigned
+        by_line = {entry["line"]: entry for entry in entries}
+        for key, entry in existing.items():
+            existing[key] = by_line[entry["line"]]
+    sheet = entry_sheet(kind, entries)
     items, issues = KINDS[kind][1](sheet)
-    if len(items) != len(existing) or any(i.code in ("invalid_source", "duplicate_term") for i in issues):
+    if len(items) != len(existing) or any(i.code == "invalid_source" for i in issues):
         raise HTTPException(409, "변경 후 항목이 겹치거나 원천을 읽을 수 없습니다.")
     result = summary(kind, items, issues, headers=sheet.headers, columns=sheet.columns, label=label,
                      saved_at=decided, saved_by=reviewer, saved_from=address)
@@ -532,7 +656,7 @@ def term_changes(store, db, rows, final):
 
 
 def approve(store, db, batch, rows, body, reviewer, address, decided):
-    final, effects, impact = preview_changes(store, db, batch, rows, body.corrections)
+    final, effects, impact, selected = preview_changes(store, db, batch, rows, body.corrections)
     if (body.corrections or body.impact) and body.impact != impact["version"]:
         raise HTTPException(409, "영향받는 항목이 달라졌습니다. 승인 창을 다시 열어 주세요.")
     for row in impact["terms"]:
@@ -547,7 +671,15 @@ def approve(store, db, batch, rows, body, reviewer, address, decided):
         links.rebind(store, db)
     if batch["kind"] == "terms":
         term_changes(store, db, rows, final)
-    version = publish(db, batch["kind"], final, batch["label"], reviewer, address, decided)
+    version = publish(db, batch["kind"], final, batch["label"], reviewer, address, decided, batch=batch["id"])
+    if batch["kind"] in ID_PREFIX:
+        for row, (_, approved) in zip(rows, selected, strict=True):
+            if not approved:
+                continue
+            proposed = impact.get("corrected", {}).get(row["id"], {}).get("after") or json.loads(row["proposed"])
+            actual = final[identity(batch["kind"], approved)]
+            if proposed.get("id") != actual.get("id"):
+                db.execute("UPDATE changes SET proposed=? WHERE id=?", (encode({**proposed, "id": actual["id"]}), row["id"]))
     for kind, edits in effects.items():
         updated = modified(store, db, kind, edits)
         label = f"요청 #{batch['id']} 연쇄 반영"
@@ -594,7 +726,7 @@ def cell_changes(kind, existing, edits, book):
         values = to_dict(from_dict(kind, before))
         values.pop("line")
         if not edit.values.keys() <= values.keys() - {"id", "deleted"}:
-            raise HTTPException(422, "수정 가능한 열을 확인하세요. ID 변경은 행 수정, 삭제는 삭제 요청으로 신청하세요.")
+            raise HTTPException(422, "수정 가능한 열을 확인하세요. ID는 자동으로 부여합니다. 삭제는 삭제 요청으로 신청하세요.")
         if "sources" in values:
             values["sources"] = ", ".join(map(source_path, values["sources"]))
         for field in ("synonyms", "forbidden", "similar"):
@@ -644,6 +776,8 @@ def restore(store, kind, lines, reviewer, note, address):
         decided, reviewer = now(), reviewer.strip()
         if kind == "domains":
             links.plan(store, db, kind, [(None, after) for _, after in edits], existing)
+        if kind == "terms":
+            validate_terms(edits, current.get("entries", []), pending_terms(db))
         version = publish(db, kind, existing, "삭제 복원", reviewer, address, decided)
         batch = db.execute("INSERT INTO batches(kind,label,author,submitted,address,base) VALUES(?,?,?,?,?,?)",
                            (kind, "삭제 복원", reviewer, decided, address, current.get("fingerprint"))).lastrowid

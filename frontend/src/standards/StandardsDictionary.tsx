@@ -29,25 +29,25 @@ import './standards.css';
 import './catalog.css';
 
 const PAGE = 200;
-const WORD_ID = '읽기 전용 · 단어가 추가·삭제돼 사전이 바뀔 때마다 순서대로 다시 매깁니다. 용어 사전의 구성 단어 ID도 함께 바뀝니다.';
+const ENTRY_ID = '읽기 전용 · 정상 ID는 유지하고 누락·중복·형식 오류는 승인 또는 동기화 때 마지막 번호 다음부터 채웁니다.';
 const WORD_SYNC = '읽기 전용 · 동기화를 누르면 승인된 용어에서 다시 계산합니다.';
 const WORD_USAGE = '읽기 전용 · 이 단어로 만든 용어입니다. 누르면 연결된 용어를 모두 봅니다. 동기화할 때 다시 계산합니다.';
 const TERM_SYSTEMS = '읽기 전용 · 용어에 연결된 원천에서 시스템 이름을 자동으로 가져옵니다.';
 export const COLUMNS: Record<Kind, DictionaryColumn[]> = {
   domains: [{key:'name',label:'도메인 그룹'}, {key:'domain',label:'표준 도메인',code:true}, {key:'format',label:'형식',code:true},
     {key:'type',label:'TYPE',code:true}, {key:'length',label:'LENGTH'}, {key:'note',label:'비고'}],
-  words: [{key:'id',label:'ID',derived:WORD_ID}, {key:'name',label:'단어명'}, {key:'classifier',label:'분류어 여부',tip:'분류어는 용어의 마지막에 붙어 규격을 정하는 단어입니다(코드·명·번호·일자 등).'},
+  words: [{key:'id',label:'ID',derived:ENTRY_ID}, {key:'name',label:'단어명'}, {key:'classifier',label:'분류어 여부',tip:'분류어는 용어의 마지막에 붙어 규격을 정하는 단어입니다(코드·명·번호·일자 등).'},
     {key:'description',label:'단어 정의'}, {key:'english',label:'영문'}, {key:'abbr',label:'영문 약어',code:true},
     {key:'synonyms',label:'동의어',tip:'같은 뜻의 표준 단어가 이미 있어 등록하지 않은 비표준 단어입니다. 정의를 다르게 적어 신청하면 표준 단어가 될 수 있습니다.'},
     {key:'similar',label:'유의어',tip:'뜻이 비슷해 헷갈리기 쉬운 다른 표준 단어입니다. AI가 추천한 유의어는 관리자가 승인할 때까지 승인 대기로 표시합니다.'},
     {key:'forbidden',label:'금칙어',tip:'이 단어를 대신해 쓰지 않기로 한 말입니다. 그 말이 다른 뜻의 표준 단어로 따로 등록돼 있을 수도 있습니다. 예) 식별자를 ID라고 부르지 않기'}, {key:'note',label:'비고'}, {key:'systems',label:'관련 시스템',derived:WORD_SYNC}, {key:'usage',label:'용어 연결 현황',derived:WORD_USAGE}],
-  terms: [{key:'id',label:'ID'}, {key:'name',label:'용어'}, {key:'english',label:'영문명'}, {key:'abbr',label:'영문 약어',code:true},
+  terms: [{key:'id',label:'ID',derived:ENTRY_ID}, {key:'name',label:'용어'}, {key:'english',label:'영문명'}, {key:'abbr',label:'영문 약어',code:true},
     {key:'description',label:'용어 설명'}, {key:'note',label:'비고'}, {key:'systems',label:'관련 시스템',derived:TERM_SYSTEMS}, {key:'sources',label:'원천 매핑 현황'}],
 };
 const PLACEHOLDER: Record<Kind, string> = {
   domains: '도메인 그룹\t표준 도메인\t형식\tTYPE\tLENGTH\t비고\n번호\tV10\tV\tVARCHAR\t10\t\n금액\tN(15,2)\tN\tNUMERIC\t15,2\t',
-  words: 'DEL_YN\t단어 ID\t단어명\t영문 약어\t영문\t동의어\t유의어\t금칙어\t단어 정의\t분류어 여부\t비고\nN\tW01\t접수\tRCPT\tReceipt\t수령\t등록\t\t신청을 받아들임\tN\t\nN\tW02\t번호\tNO\tNumber\t\t\t넘버\t차례를 나타내는 수\tY\t',
-  terms: 'ID\t용어\t영문명\t영문 약어\t용어 설명\t비고\t원천 매핑 현황\t단어 조합\t도메인\n1\t고객 번호\tCustomer Number\tCUST_NO\t고객을 식별하는 번호\t\tSHOP.ORD.CUSTOMER_NO\t고객+번호\t번호 V10',
+  words: 'DEL_YN\t단어 ID\t단어명\t영문 약어\t영문\t동의어\t유의어\t금칙어\t단어 정의\t분류어 여부\t비고\nN\tW0001\t접수\tRCPT\tReceipt\t수령\t등록\t\t신청을 받아들임\tN\t\nN\tW0002\t번호\tNO\tNumber\t\t\t넘버\t차례를 나타내는 수\tY\t',
+  terms: 'ID\t용어\t영문명\t영문 약어\t용어 설명\t비고\t원천 매핑 현황\t단어 조합\t도메인\nT0001\t고객 번호\tCustomer Number\tCUST_NO\t고객을 식별하는 번호\t\tSHOP.ORD.CUSTOMER_NO\t고객+번호\t번호 V10',
 };
 const REMOVED: Record<Removed, string> = { '': '삭제 제외', include: '삭제 포함', only: '삭제만' };
 
@@ -59,7 +59,7 @@ export function rowChecks(entries: Entry[]) {
   return { shared, of: (entry: Entry) => own(entry).filter(check => !shared.includes(check)) };
 }
 
-function EntryTable({ kind, entries, query = '', edit, history, duplicate, explore, edits, filters, restore, checks }: { query?:string; filters?: FilterSource; edits?:ReturnType<typeof useCellEdits>; explore?: (row:Entry, path?:string)=>void; duplicate?: (entry:Entry) => void; history?: (value: string) => void; kind: Kind; entries: Entry[]; edit?: (entry: Entry, remove: boolean) => void; restore?: (entry: Entry) => void; checks?: ReturnType<typeof rowChecks> }) {
+function EntryTable({ kind, entries, query = '', edit, history, explore, edits, filters, restore, checks }: { query?:string; filters?: FilterSource; edits?:ReturnType<typeof useCellEdits>; explore?: (row:Entry, path?:string)=>void; history?: (value: string) => void; kind: Kind; entries: Entry[]; edit?: (entry: Entry, remove: boolean) => void; restore?: (entry: Entry) => void; checks?: ReturnType<typeof rowChecks> }) {
   const [expanded,setExpanded] = useState<number[]>([]);
   const visible = useSearchRows(entries,query);
   const term = kind === 'terms';
@@ -115,10 +115,7 @@ function EntryTable({ kind, entries, query = '', edit, history, duplicate, explo
           onClick={() => edit(entry, true)}><Trash2 size={15} aria-hidden="true"/></button>
       </>}</div></td>}
     </tr>{term && expanded.includes(entry.line) && <tr><td colSpan={columns.length + 1}><TermDetails entry={entry}/>
-      {edit && duplicate && !removed && <div className="catalog-related">
-        <button className="text-button" onClick={() => edit({...entry,sources:[...(entry.sources ?? []),{system:'',table:'',column:''}]},false)}>이 용어에 원천 추가</button>
-        <button className="text-button" onClick={() => duplicate(entry)}>같은 이름으로 새 용어 신청</button>
-      </div>}</td></tr>}</Fragment>; })}</tbody>
+</td></tr>}</Fragment>; })}</tbody>
   </table>;
 }
 
@@ -190,7 +187,7 @@ function ImportDialog({ kind, label, current, incoming, onClose, onSaved, onConf
     <div className="std-import">
       <p className="std-note">DEL_YN(삭제여부)이 Y인 행은 삭제 상태로 보관합니다. 삭제한 항목은 목록에서 빠지고 관리자가 복원할 수 있습니다.</p>
       {kind === 'domains' && <p className="std-note">형식(I·C·V·DTM·BIG·N·B)과 TYPE·LENGTH는 비워 두면 표준 도메인(V10, N(12,2), DTM)에서 채웁니다.</p>}
-      {kind === 'terms' && <p className="std-note">원천은 시스템.테이블.컬럼 또는 시스템.스키마.테이블.컬럼으로 적고 여러 개면 쉼표나 줄바꿈으로 구분합니다. ‘원천 매핑 현황’ 열만 쓸 때는 아래 시스템·원천 테이블·원천 컬럼 열을 ‘없음’으로 두세요. 용어 ID가 없으면 이름과 원천 목록이 모두 같을 때만 같은 용어로 봅니다.</p>}
+      {kind === 'terms' && <p className="std-note">원천은 시스템.테이블.컬럼 또는 시스템.스키마.테이블.컬럼 형식으로 하나만 적습니다. ‘원천 매핑 현황’ 열만 쓸 때는 아래 시스템·원천 테이블·원천 컬럼 열을 ‘없음’으로 두세요. 원천이 달라도 용어명·영문명·영문 약어는 각각 중복될 수 없습니다.</p>}
       <PasteBox label={`${label} 표`} value={text} onChange={setText} placeholder={PLACEHOLDER[kind]} disabled={busy && !preview}
         start="file" prefer={kind === 'words' ? '단어' : kind === 'domains' ? '도메인' : '용어'} incoming={incoming}
         hint="열은 머리글 이름으로 알아봅니다. 잘못 잡힌 열은 아래에서 고르세요."
@@ -336,7 +333,6 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
 
   const table = useMemo(() => version && <EntryTable key={kind} query={displayedQuery} filters={filters} edits={edits} kind={kind} entries={list?.entries ?? []} history={setHistory} checks={checks}
           explore={(entry,path) => setTrace({kind:path ? 'origin' : kind, line:path ? 0 : entry.line, path, version:version})}
-          duplicate={({name,words,abbr,english}) => setEdit({mode:'add',seed:{name,words,abbr,english},base:version})}
           restore={entry => setRestoring([entry])}
           edit={(entry, remove) =>
           setEdit({entry, mode:remove ? 'delete':'edit', base:version})} />,
@@ -354,7 +350,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
             {!!edits.counts(k) && <em className="dict-count">수정 {edits.counts(k)}</em>}
           </button>)}</div>
         <span className="std-spacer"/>
-        <SyncControl active={active} ready={!!state?.words} watch={state} failed={setError} done={() => { reload(); setRefresh(n => n + 1); }}/>
+        <SyncControl active={active} ready={!!state?.words || !!state?.terms} watch={state} failed={setError} done={() => { reload(); setRefresh(n => n + 1); }}/>
         {state?.practice_available && <button className="text-button" disabled={opening} onClick={openPractice}
           data-tip="이 PC에서 합성 Excel을 별도 사전에 불러옵니다. 기존 데이터는 유지됩니다.">{opening ? '준비 중…' : '실습 사전 열기'}</button>}
         {kind === 'terms' && <WorkspaceLink className="text-button" to={{page:'termcheck'}} onNavigate={onNavigate}>용어 점검</WorkspaceLink>}
@@ -378,7 +374,7 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
         </>}
         <span className="std-spacer"/>
         {!!summary?.count && !edits.draft && <HelpTip icon={<Keyboard size={15} aria-hidden="true"/>}
-          text="두 번 클릭하거나 F2로 편집하고 Enter로 확정하고 Esc로 취소합니다. 수정한 셀은 모아서 신청합니다. 자물쇠가 있는 열은 자동 계산합니다. 용어 ID는 행의 수정에서 바꿉니다.">셀 편집</HelpTip>}
+          text="두 번 클릭하거나 F2로 편집하고 Enter로 확정하고 Esc로 취소합니다. 수정한 셀은 모아서 신청합니다. 자물쇠가 있는 열은 자동 계산합니다. ID는 승인 또는 동기화 때 자동으로 채웁니다.">셀 편집</HelpTip>}
         {summary && <a className="button-quiet" href={dictionaryXlsx(kind)} download aria-label="Excel 내려받기" data-tip="승인된 사전 Excel 내려받기"><FileSpreadsheet size={16}/></a>}
         {kind === 'words' ? <button type="button" className="button-secondary std-ai-action"
           disabled={searching || !configured || !list?.entries.length || removed === 'only'}
@@ -398,8 +394,8 @@ export default function StandardsDictionary({ active, onNavigate }: { active: bo
         {!!summary?.deleted && <button className="button-secondary" onClick={() => {setRemoved('only'); setLimit(PAGE);}}>
           <Undo2 size={15}/>삭제된 항목 {summary.deleted.toLocaleString()}건 보기</button>}
         <h3>{kind === 'words' ? '이름을 만들 때 쓰는 단어부터 등록하세요' : kind === 'domains' ? '도메인 그룹별로 규격을 등록하세요' : '용어를 신청하거나 기존 용어 사전을 가져오세요'}</h3>
-        <p>{kind === 'words' ? 'Excel에서 단어명과 영문 약어 열을 선택하세요. 정의가 있으면 함께 가져오고, 단어 ID는 승인할 때 순서대로 매깁니다.' :
-          kind === 'domains' ? '도메인 그룹(코드·일시·번호 등)과 표준 도메인(V10·I10·N(12,2)·DTM)을 가져옵니다. 형식·TYPE·LENGTH는 비우면 채웁니다.' : '용어명이 같아도 원천별로 구분합니다. 하나의 용어에 여러 원천 컬럼을 연결할 수 있습니다.'}</p>
+        <p>{kind === 'words' ? 'Excel에서 단어명과 영문 약어 열을 선택하세요. 정의가 있으면 함께 가져오고, 빠진 단어 ID는 승인할 때 채웁니다.' :
+          kind === 'domains' ? '도메인 그룹(코드·일시·번호 등)과 표준 도메인(V10·I10·N(12,2)·DTM)을 가져옵니다. 형식·TYPE·LENGTH는 비우면 채웁니다.' : '용어마다 용어명·영문명·영문 약어를 다르게 적으세요. 한 용어에는 원천 컬럼을 하나만 연결할 수 있습니다.'}</p>
         <p>한 건씩 입력하거나 Excel 파일을 끌어 놓으세요. 관리자가 승인하면 이곳에 표시됩니다.</p>
       </div> : <>
         {!!summary.issues.length && <div className="std-dict-issues">

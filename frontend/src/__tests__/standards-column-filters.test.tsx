@@ -37,6 +37,8 @@ it('사전 표 머리글에서 값을 골라 거르고, 글자 포함으로 바�
   await user.click(screen.getByRole('button', { name: '비고 필터' }));
   const panel = within(await screen.findByRole('dialog', { name: '비고 필터' }));
   expect(await panel.findByRole('checkbox', { name: '(빈 값)' })).toBeTruthy();
+  expect(panel.queryByPlaceholderText('값 목록에서 찾기')).toBeNull();
+  expect(panel.getAllByRole('searchbox')).toHaveLength(1);
   expect(new URL(calls.find(url => url.includes('facet=note'))!, 'http://x').searchParams.get('column_filter')).toBeNull();
   await user.click(panel.getByRole('checkbox', { name: '번호 V10' }));
   await waitFor(() => expect(rules(calls.at(-1)!)).toEqual({ note: { mode: 'values', values: ['번호 V10'] } }));

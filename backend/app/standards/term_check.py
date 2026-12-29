@@ -1,4 +1,4 @@
-"""용어 사전 점검: 용어마다 단어 조합을 단어 사전과, 이름·약어를 승인된 용어 사전과 맞춰 보고, 빈 칸(단어 조합·단어 수·구성 단어 ID·구성 단어 정의)을 채운다.
+"""용어 사전 점검: 용어마다 단어 조합을 단어 사전과, 용어명·영문명·약어를 승인된 용어 사전과 맞춰 보고, 빈 칸(단어 조합·단어 수·구성 단어 ID·구성 단어 정의)을 채운다.
 
 붙여 넣은 칸의 값은 바꾸지 않는다. 단어 사전과 다른 값은 점검 내용으로만 알린다.
 """
@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections import defaultdict
 import re
 
-from app.standards.dictionary import TERM_FIELDS, name_key, source_path
+from app.standards.dictionary import TERM_FIELDS, name_key
 from app.standards.naming import DEFAULT_MAX_LENGTH, Lexicon, Piece, combine, join_abbr, segment, split_name
 from app.standards.table import Field, Pasted
 
@@ -23,7 +23,7 @@ COMBO = re.compile(r"\s*[+＋]\s*")
 NUMBER = re.compile(r"0|[1-9][0-9]{0,14}")
 
 NEEDS_PERSON = ("missing_name", "unknown_word", "combo_mismatch", "ambiguous", "no_abbr")
-WARNINGS = ("abbr_differs", "length_differs", "english_differs", "missing_abbr", "forbidden", "duplicate_name", "duplicate_abbr", "registered_name", "registered_abbr", "too_long")
+WARNINGS = ("abbr_differs", "length_differs", "english_differs", "missing_abbr", "forbidden", "duplicate_name", "duplicate_abbr", "duplicate_english", "registered_english", "registered_name", "registered_abbr", "too_long")
 CODES = {
     "missing_name": "용어가 빈 줄",
     "unknown_word": "단어 사전에 없는 단어",
@@ -37,6 +37,8 @@ CODES = {
     "forbidden": "금칙어를 씀",
     "duplicate_name": "같은 용어가 다시 나옴",
     "duplicate_abbr": "다른 용어와 약어가 같음",
+    "duplicate_english": "다른 용어와 영문명이 같음",
+    "registered_english": "영문명이 기존 용어와 겹침",
     "registered_name": "이미 등록된 용어",
     "registered_abbr": "약어가 기존 용어와 겹침",
     "too_long": "약어 길이 한도 넘음",
@@ -180,24 +182,25 @@ def check_one(pasted: Pasted, line: int, cells: list[str], lexicon: Lexicon, max
 
 def mark_duplicates(rows: list[dict]) -> None:
     """같은 용어가 다시 나온 줄과, 용어가 다른데 약어가 같은 줄. 이음동의어·금칙어를 표준단어로 바꾼 이름으로 비교한다."""
-    names: dict[tuple, list[int]] = defaultdict(list)
-    abbrs: dict[str, list[int]] = defaultdict(list)
+    names, values = defaultdict(list), defaultdict(list)
     for index, row in enumerate(rows):
         if row["standard_name"]:
-            names[(row["standard_name"], tuple(row["sources"]))].append(index)
-        if row["abbr_given"]:
-            abbrs[row["abbr_given"]].append(index)
+            names[row["standard_name"]].append(index)
+        for field in ("abbr", "english"):
+            if value := name_key(row[field + "_given"]):
+                values[field, value].append(index)
     for indexes in names.values():
         for index in indexes[1:]:
             rows[index]["codes"].append("duplicate_name")
             rows[index]["notes"].append(f"{rows[indexes[0]]['line']}줄과 같은 용어")
-    for abbr, indexes in abbrs.items():
+    for (field, value), indexes in values.items():
         if len({rows[index]["standard_name"] for index in indexes}) < 2:
             continue
         for index in indexes:
             others = [rows[other]["line"] for other in indexes if rows[other]["standard_name"] != rows[index]["standard_name"]]
-            rows[index]["codes"].append("duplicate_abbr")
-            rows[index]["notes"].append(f"약어 {abbr}가 {', '.join(map(str, others[:10]))}{' …' if len(others) > 10 else ''}줄과 같음")
+            rows[index]["codes"].append("duplicate_" + field)
+            label = "약어" if field == "abbr" else "영문명"
+            rows[index]["notes"].append(f"{label} {value}가 {', '.join(map(str, others[:10]))}{' …' if len(others) > 10 else ''}줄과 같음")
 
 
 def mark_registered(rows: list[dict], lexicon: Lexicon) -> None:
@@ -207,12 +210,18 @@ def mark_registered(rows: list[dict], lexicon: Lexicon) -> None:
             continue
         keys = (name_key(row["name"]), row["standard_name"])
         found = next((t for key in keys for t in lexicon.term_groups.get(key, ())
-                      if (not row["id"] or t.id != row["id"]) and
-                      (not row["sources"] or not t.sources or row["sources"] == sorted(name_key(source_path(s)) for s in t.sources))), None)
+                      if not row["id"] or t.id != row["id"]), None)
         if found and not (row["id"] and found.id == row["id"] and name_key(found.name) in keys):
             row["codes"].append("registered_name")
             row["notes"].append(f"승인된 용어 사전에 있음: {found.name}" + (f" (약어 {found.abbr})" if found.abbr else ""))
-        abbr = row["abbr_given"] or row["abbr"]
+        english = name_key(row["english_given"])
+        if english:
+            matches = lexicon.exact_english(english)
+            other = next((t for t in matches if name_key(t.name) not in keys), None)
+            if other:
+                row["codes"].append("registered_english")
+                row["notes"].append(f"영문명 {row['english_given']}은 승인된 용어 {other.name}에서 사용 중")
+        abbr = name_key(row["abbr_given"] or row["abbr"])
         others = [term.name for term in lexicon.terms_by_abbr.get(abbr, ()) if name_key(term.name) not in keys]
         if others:
             row["codes"].append("registered_abbr")

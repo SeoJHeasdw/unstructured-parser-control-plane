@@ -105,7 +105,7 @@ def test_four_cell_evidence_resolves_only_the_named_schema(client, publish_stand
             assert [(h["term"], h["match"]) for h in hits] == [(3, "원천 경로 일치")]
 
 
-def test_pinned_quote_follows_approved_source_addition(client, publish_standard):
+def test_pinned_quote_survives_single_source_replacement(client, publish_standard):
     text = "용어\t영문 약어\t원천 매핑\n설비 번호\tEQ_NO\tOPS.T.C"
     summary = publish_standard(client, "terms", text)
     client.post(ROOT + "/sources/note", json={"domain": "D", "title": "메모", "text": "OPS.T.C는 설비 번호다."}).raise_for_status()
@@ -115,7 +115,8 @@ def test_pinned_quote_follows_approved_source_addition(client, publish_standard)
     hit = hits()[0]
     client.post(ROOT + "/relations/evidence", json={"line": 2, "version": summary["fingerprint"], "enabled": True,
                 **{k: hit[k] for k in ("source", "passage", "quote", "digest")}}).raise_for_status()
-    decide(client, propose(client, "terms", mode="edit", original="설비 번호", original_line=2, text=text + ", OPS.T.D").json())
+    assert propose(client, "terms", mode="edit", original="설비 번호", original_line=2, text=text + ", OPS.T.D").status_code == 422
+    decide(client, propose(client, "terms", mode="edit", original="설비 번호", original_line=2, text=text.replace("OPS.T.C", "OPS.T.D")).json())
     assert hits()[0]["saved"]
 
 

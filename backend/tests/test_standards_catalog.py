@@ -15,8 +15,8 @@ AUTH = {"X-Standards-Key": "synthetic-admin-key"}
 WORDS = "단어\t약어\t영문명\t분류어 여부\n고객\tCU\tCustomer\tN\n명\tNM\tName\tY"
 DOMAINS = "분류어\t표준도메인\n명\tV10\n명\tV50"
 TERMS = ("용어\t단어조합\t영문약어\t도메인\t원천매핑\t용어설명\n"
-         "고객 명\t고객 + 명\tCU_NM\t명 V10\tSHOP.ORD.BUYER, SHOP.HISTORY.BUYER\t주문자\n"
-         "고객 명\t고객+명\tCU_NM\t명 V10\tBILL.INV.BUYER\t청구 대상")
+         "고객 명\t고객 + 명\tCU_NM\t명 V10\tSHOP.ORD.BUYER\t주문자\n"
+         "고객2 명\t고객+2+명\tCU2_NM\t명 V10\tBILL.INV.BUYER\t청구 대상")
 
 
 @pytest.fixture
@@ -93,9 +93,9 @@ def test_excel_deleted_rows_are_kept_as_deleted_and_memos_cleaned(client, publis
 def test_mapping_identity_roundtrip_and_single_edit(client, publish_standard):
     load(client, publish_standard)
     rows = entries(client)
-    assert len(rows) == 2 and len(rows[0]["sources"]) == 2
+    assert len(rows) == 2 and len(rows[0]["sources"]) == 1
     assert entries(client, q="BILL.INV.BUYER")[0]["description"] == "청구 대상"
-    assert client.post(ROOT + "/interpret", json={"text": "CU_NM"}).json()["rows"][0]["status"] == "ambiguous"
+    assert client.post(ROOT + "/interpret", json={"text": "CU_NM"}).json()["rows"][0]["status"] == "term"
     assert client.post(ROOT + "/columns", json={"text": "시스템\t테이블\t컬럼\nSHOP\tORD\tBUYER"}).json()["rows"][0]["abbr"] == "CU_NM"
     for kind in ("terms", "domains"):
         data = client.get(f"{ROOT}/dictionary/{kind}/xlsx").content
@@ -107,7 +107,7 @@ def test_mapping_identity_roundtrip_and_single_edit(client, publish_standard):
         else:
             assert p["headers"] == ["도메인 그룹", "표준 도메인", "형식", "TYPE", "LENGTH", "비고", "DEL_YN"]
             assert (p["sample"][0]["format"], p["sample"][0]["type"], p["sample"][0]["length"]) == ("V", "VARCHAR", "10")
-    req = proposal(client, "terms", mode="delete", original="고객 명", original_line=rows[1]["line"])
+    req = proposal(client, "terms", mode="delete", original=rows[1]["name"], original_line=rows[1]["line"])
     assert approve(client, req).is_success and entries(client) == rows[:1]
 
 
@@ -117,8 +117,8 @@ def test_cascade_and_replacement_with_audit(client, publish_standard):
     impact = client.post(ROOT + "/review/impact", json=req).json()
     assert len(impact["terms"]) == 2
     assert approve(client, req, impact=impact["version"]).is_success
-    for row in entries(client):
-        assert row["name"] == "구매자 명" and row["abbr"] == "BUY_NM" and row["english"] == "Buyer Name"
+    assert [(r["name"], r["abbr"], r["english"]) for r in entries(client)] == [
+        ("구매자 명", "BUY_NM", "Buyer Name"), ("구매자 2 명", "BUY2_NM", "Buyer2 Name")]
     req = proposal(client, "domains", mode="delete", original="명", original_line=entries(client, "domains")[0]["line"])
     plan = client.post(ROOT + "/review/impact", json=req).json()
     assert approve(client, req, impact=plan["version"]).status_code == 409
@@ -134,8 +134,8 @@ def test_domain_rename_stale_requests_and_recheck(client, publish_standard):
     load(client, publish_standard)
     change = proposal(client, "domains", "분류어\t표준도메인\n명\tV30", mode="edit", original="명", original_line=2)
     old = client.post(ROOT + "/review/impact", json=change).json()
-    pending = proposal(client, "terms", "용어\t단어 조합\t도메인\t원천매핑\n고객명\t고객+명\t명 V10\tWEB.T.NM")
-    extra = proposal(client, "terms", "용어\t단어 조합\t도메인\t원천매핑\n고객명\t고객+명\tV10\tAPP.T.NAME")
+    pending = proposal(client, "terms", "용어\t단어 조합\t도메인\t원천매핑\n고객4명\t고객+4+명\t명 V10\tWEB.T.NM")
+    extra = proposal(client, "terms", "용어\t단어 조합\t도메인\t원천매핑\n고객3명\t고객+3+명\tV10\tAPP.T.NAME")
     assert approve(client, extra).is_success
     assert approve(client, change, impact=old["version"]).status_code == 409
     fresh = client.post(ROOT + "/review/impact", json=change).json()
@@ -146,17 +146,18 @@ def test_domain_rename_stale_requests_and_recheck(client, publish_standard):
     rename = proposal(client, "words", "단어\t약어\t분류어여부\n이름\tNAME\tY", mode="edit", original="명")
     assert approve(client, rename).is_success
     assert {t["domain"] for t in entries(client)} == {"이름 V30"}
-    assert {t["abbr"] for t in entries(client)} == {"CU_NAME"}
+    assert {t["abbr"] for t in entries(client)} == {"CU_NAME", "CU2_NAME", "CU3_NAME"}
     assert {d["name"] for d in entries(client, "domains")} == {"이름"}
     assert approve(client, proposal(client, "words", mode="delete", original="이름")).status_code == 409
 
 
-def test_compose_adding_missing_words_and_multiple_source_rows(client, publish_standard):
+def test_compose_after_rejecting_multiple_origin_rows(client, publish_standard):
     text = ("ID\t용어\t단어조합\t시스템\t테이블명\t컬럼명\t용어설명\n"
             "T1\t고객명\t고객+명\tAPP\tTAB\tNAME\t확인\n"
             "T1\t고객명\t고객+명\tWEB\tORD\tNM\t확인")
-    publish_standard(client, "terms", text)
-    assert len(entries(client)[0]["sources"]) == 2
+    assert client.post(ROOT + "/dictionary/terms/preview", json={"text": text}).json()["blocking_error"]
+    publish_standard(client, "terms", text.rsplit("\n", 1)[0])
+    assert len(entries(client)[0]["sources"]) == 1
     publish_standard(client, "words", WORDS)
     publish_standard(client, "domains", DOMAINS)
     composed = client.get(ROOT + "/dictionary/compose", params={"name": "고객명"}).json()
@@ -186,14 +187,14 @@ def test_inspect_only_quotes_prefixes_and_omits_deleted_rows(client):
     assert bad.status_code == 422
 
 
-def test_check_and_approval_keep_distinct_origins(client, publish_standard):
+def test_check_and_import_reject_a_name_across_origins(client, publish_standard):
     load(client, publish_standard)
     text = "용어\t단어조합\t원천매핑\n고객 명\t고객+명\tFRONT.T.NM\n고객 명\t고객+명\tBACK.T.NM"
     rows = client.post(ROOT + "/terms/check", json={"text": text}).json()["rows"]
-    assert all(not {"duplicate_name", "registered_name"}.intersection(row["codes"]) for row in rows)
-    req = proposal(client, "terms", text)
-    assert approve(client, req).is_success
-    assert len(entries(client)) == 4
+    assert all("registered_name" in row["codes"] for row in rows)
+    assert "duplicate_name" in rows[1]["codes"]
+    assert "용어명" in client.post(ROOT + "/dictionary/terms/preview", json={"text": text}).json()["blocking_error"]
+    assert len(entries(client)) == 2
 
 
 def test_system_counts_group_each_term_once_and_expose_incomplete_mappings(client, publish_standard):

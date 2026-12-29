@@ -345,6 +345,7 @@ backend/tests/test_standards_terms.py
 backend/tests/test_standards_workflow.py
 backend/tests/test_structure.py
 backend/tests/test_symbol_forms.py
+backend/tests/test_term_uniqueness.py
 backend/tests/test_unattended.py
 backend/tests/test_unseen_office.py
 backend/tests/test_vectordb.py

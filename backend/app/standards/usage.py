@@ -1,9 +1,9 @@
-"""동기화: 단어 ID를 매기고 단어와 용어의 연결을 다시 만들며, 원천 마스터의 매핑을 승인된 사전에 맞춘다."""
+"""동기화: 단어·용어 ID를 매기고 단어와 용어의 연결을 다시 만들며, 원천 마스터의 매핑을 승인된 사전에 맞춘다."""
 from collections import defaultdict
 import json
 
 from app.standards import designs, links, workflow
-from app.standards.dictionary import name_key, number_words
+from app.standards.dictionary import name_key
 from app.standards.workflow import now
 
 BASIS = ("words", "terms", "domains")
@@ -15,19 +15,21 @@ def term_systems(term):
 
 
 def _number(store, db):
-    """ID가 비었거나 겹치거나 건너뛴 단어 사전은 승인 때와 같은 방식으로 다시 매긴다."""
-    data = store.read("words", db, deleted=True)
-    if not data:
-        return
-    entries = data["entries"]
-    if [entry.get("id", "") for entry in number_words(entries)] == [entry.get("id", "") for entry in entries]:
-        return
-    links.rebind(store, db)
-    workflow.publish(db, "words", links.index("words", data), data["label"], data["saved_by"], data["saved_from"], data["saved_at"])
+    for kind in ("words", "terms"):
+        data = store.read(kind, db, deleted=True)
+        if not data:
+            continue
+        entries = data["entries"]
+        if workflow.numbered(db, kind, entries) == entries:
+            continue
+        if kind == "words":
+            links.rebind(store, db)
+        workflow.publish(db, kind, {row["line"]: row for row in entries}, data["label"], data["saved_by"],
+                         data["saved_from"], data["saved_at"])
 
 
 def sync(store, author=""):
-    """단어 ID, 단어마다 연결된 승인 용어와 원천 시스템, 원천 마스터의 매핑 상태를 승인본 기준으로 맞춘다."""
+    """단어·용어 ID, 단어마다 연결된 승인 용어와 원천 시스템, 원천 마스터의 매핑 상태를 승인본 기준으로 맞춘다."""
     with store.session(write=True) as db:
         _number(store, db)
         book = links.catalog(store, db)

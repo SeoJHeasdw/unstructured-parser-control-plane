@@ -112,15 +112,16 @@ def test_new_mapping_does_not_revert_a_newer_approved_description(client, publis
     assert entries(client, "terms")[0]["description"] == "새 공식 설명"
 
 
-def test_second_origin_waits_until_first_application_is_decided(client, publish_standard):
+def test_second_origin_is_blocked_during_and_after_approval(client, publish_standard):
     publish_standard(client, "words", WORDS)
     d = master(client, "LAB\t\tT\tC\t설비 번호\nLAB\t\tU\tC\t설비 번호")
     url = f"{ROOT}/designs/{d}/requests"
     receipt = client.post(url, json=request(client, d, 1)).json()
     assert client.post(url, json=request(client, d, 2)).status_code == 409
     decide(client, receipt)
-    decide(client, client.post(url, json=request(client, d, 2)).json())
-    assert len(entries(client, "terms")) == 1 and len(entries(client, "terms")[0]["sources"]) == 2
+    result = client.post(url, json=request(client, d, 2))
+    assert result.status_code == 409 and "용어명 중복" in result.json()["detail"]
+    assert len(entries(client, "terms")) == 1 and len(entries(client, "terms")[0]["sources"]) == 1
 
 
 def test_restore_and_resubmit_after_term_deletion(client, publish_standard):

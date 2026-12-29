@@ -57,7 +57,8 @@ ISSUES = {
     "system_only": "테이블·컬럼이 비어 시스템 칸은 원천으로 넣지 않음",
     "missing_domain": "표준도메인 누락",
     "invalid_classifier": "분류어 여부는 Y 또는 N으로 입력하세요",
-    "duplicate_term": "같은 용어 ID 또는 같은 이름·원천의 내용이 다릅니다",
+    "duplicate_term": "용어 중복",
+    "multiple_sources": "한 용어에 원천 컬럼을 하나만 연결할 수 있습니다",
     "missing_name": "이름이 비어 있어 건너뛴 줄",
     "missing_abbr": "영문약어명이 빈 항목",
     "abbr_format": "영문약어명 형식이 다른 항목",
@@ -92,6 +93,12 @@ SOURCE_PARTS = (("system", "시스템"), ("table", "테이블"), ("column", "컬
 def name_key(text: str) -> str:
     """이름 비교용: 띄어쓰기를 없애고 로마자는 대문자로."""
     return re.sub(r"\s+", "", unicodedata.normalize("NFC", text)).upper()
+
+
+def term_keys(entry):
+    for field, label in (("name", "용어명"), ("english", "영문명"), ("abbr", "영문 약어")):
+        if value := name_key(entry.get(field, "")):
+            yield label, value
 
 
 @dataclass(frozen=True)
@@ -146,16 +153,29 @@ class Issue:
     detail: str = ""
 
 
-def number_words(entries: list[dict]) -> list[dict]:
-    """삭제하지 않은 단어에 줄 순서대로 ID를 매긴다. 앞 글자와 자릿수는 쓰던 ID를 따르고, 없으면 W0001부터다."""
+ID_PREFIX = {"words": "W", "terms": "T"}
+
+
+def valid_id(kind, value):
+    return bool(isinstance(value, str) and re.fullmatch(ID_PREFIX[kind] + r"[0-9]{4}", value) and value[1:] != "0000")
+
+
+def number_entries(kind, entries, reserved=()):
     ordered = sorted(entries, key=lambda entry: entry["line"])
-    style = next((found for entry in ordered if (found := re.fullmatch(r"(\D*)(\d+)", entry.get("id") or ""))), None)
-    prefix, width = (style[1], len(style[2])) if style else ("W", 4)
-    result, count = [], 0
-    for entry in ordered:
-        count += not is_deleted(entry)
-        result.append({**entry, "id": "" if is_deleted(entry) else f"{prefix}{count:0{width}d}"})
-    return result
+    used = set()
+    missing = []
+    for index, entry in enumerate(ordered):
+        value = entry.get("id")
+        if valid_id(kind, value) and value not in used:
+            used.add(value)
+        else:
+            missing.append(index)
+    last = max((int(key[1:]) for key in (*used, *reserved) if valid_id(kind, key)), default=0)
+    if last + len(missing) > 9999:
+        raise ValueError(f"{ID_PREFIX[kind]}9999를 넘어 ID를 부여할 수 없습니다. 번호 범위를 확인하세요.")
+    for number, index in enumerate(missing, last + 1):
+        ordered[index] = {**ordered[index], "id": f"{ID_PREFIX[kind]}{number:04d}"}
+    return ordered
 
 
 def _aliases(text: str) -> tuple[str, ...]:
@@ -373,7 +393,7 @@ def _parts_note(pasted: Pasted, parts: dict[str, str], line: int) -> str:
 
 
 def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
-    items, issues, seen = [], [], {}
+    items, issues, owners = [], [], {}
     for line, row in pasted.rows:
         if not any(cell.strip() for cell in row):
             continue
@@ -391,6 +411,9 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
             schema = _source_cell(pasted, row, "schema")
             if any(c in schema for c in ".,;、\r\n"):
                 issues.append(Issue(line, "invalid_source", name, f"스키마 '{schema}'({_where(pasted, 'schema', line)}) · 구분 기호 확인"))
+                continue
+            if any(re.search(r"[,;、\r\n]", value) for value in parts.values()):
+                issues.append(Issue(line, "multiple_sources", name, _parts_note(pasted, parts, line)))
                 continue
             path = source_path({**parts, "schema": schema})
             paths.append((path, _parts_note(pasted, parts, line)))
@@ -428,20 +451,14 @@ def build_terms(pasted: Pasted) -> tuple[list[Term], list[Issue]]:
         if item.deleted not in ("", "Y", "N"):
             issues.append(Issue(line, "invalid_deleted", name, item.deleted))
             item = replace(item, deleted="")
-        key = identity("terms", asdict(item))
-        if key in seen:
-            i = seen[key]
-            prior = items[i]
-            if _keep(prior, item):
-                items[i] = replace(item, line=prior.line)
-            elif is_deleted(item):
-                pass
-            elif replace(item, line=prior.line, sources=prior.sources) != prior:
-                issues.append(Issue(line, "duplicate_term", name))
-            else:
-                items[i] = replace(prior, sources=tuple(merge_sources(prior.sources, item.sources)))
-            continue
-        seen[key] = len(items)
+        entry = asdict(item)
+        if not is_deleted(item):
+            if len(item.sources) > 1:
+                issues.append(Issue(line, "multiple_sources", name, ", ".join(map(source_path, item.sources))))
+            for label, value in term_keys(entry):
+                first = owners.setdefault((label, value), line)
+                if first != line:
+                    issues.append(Issue(line, "duplicate_term", name, f"{first}줄과 {label} 중복 · {value}"))
         if not is_deleted(item) and (not item.abbr or not TERM_ABBR.fullmatch(item.abbr)):
             issues.append(Issue(line, "missing_abbr" if not item.abbr else "abbr_format", name, item.abbr))
         items.append(item)

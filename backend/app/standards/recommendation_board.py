@@ -160,7 +160,7 @@ def message(store, job, body):
     with store.session() as db:
         item = jobs.get(db, job)
         if "중복" in text and ("보여" in text or "만" in text):
-            return {"action": "filter", "filter": "duplicate", "message": "이름·약어·설명·원천이 겹치는 행을 표시합니다."}
+            return {"action": "filter", "filter": "duplicate", "message": "용어명·영문명·약어·설명·원천이 겹치는 행을 표시합니다."}
         records = targets(db, job, text, body.lines)
     if not records or not text:
         return clarify("작업표의 원천 행 번호를 ‘86행, 87행’처럼 적거나 대상 행을 체크하세요. 화면 순번은 사용하지 않습니다.")

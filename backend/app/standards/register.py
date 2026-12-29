@@ -183,7 +183,7 @@ def view(store, rid):
     lexicon = store.lexicon()
     for row in rows:
         if row["name"]:
-            row["compare"] = naming.similar_terms(lexicon, row["name"], row["abbr"])
+            row["compare"] = naming.similar_terms(lexicon, row["name"], row["abbr"], english=row.get("english", ""))
             row["pieces"] = pieces_of(row["name"], lexicon)
     for proposal in stored.values():
         for kind in ("standard", "nonstandard", "dictionary"):
@@ -291,7 +291,7 @@ class Finisher:
                 "words": "+".join(parts), "abbr": abbr, "english": english, "draft_fields": draft,
                 "comparison": assist.string(item.get("comparison")), "pieces": pieces_of(name, self.lexicon),
                 "cautions": naming.cautions(parts, self.lexicon), "unknown": unknown, "domain": choices[0] if len(choices) == 1 else "", "domains": choices,
-                "compare": naming.similar_terms(self.lexicon, name, abbr or draft.get("abbr", "")),
+                "compare": naming.similar_terms(self.lexicon, name, abbr or draft.get("abbr", ""), english=english),
                 **({"citation": item["citation"], "target": item["target"]} if item.get("citation") and item.get("target") else {})}
 
 
@@ -761,7 +761,7 @@ def _save(db, design, row, lexicon):
     designs.save(db, design, row)
     designs.bump(db, design)
     saved = _row(db, design, row["line"])
-    saved["compare"] = naming.similar_terms(lexicon, row["name"], row["abbr"]) if row["name"] else []
+    saved["compare"] = naming.similar_terms(lexicon, row["name"], row["abbr"], english=row.get("english", "")) if row["name"] else []
     saved["pieces"] = pieces_of(row["name"], lexicon) if row["name"] else []
     return saved
 

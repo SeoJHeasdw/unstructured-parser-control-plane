@@ -117,11 +117,11 @@ export function EditBar({kind,columns,edits,done,active}:{kind:Kind;columns:Dict
   const [conflict,setConflict]=useState('');
   useEffect(()=>{
     setConflict(''); setError('');
-    if (!draft || kind!=='words' || stale) return;
+    if (!draft || kind==='domains' || stale) return;
     const body={base:draft.base,edits:payload(Object.values(draft.rows))};
     let live=true;
     const timer=window.setTimeout(()=>{
-      send<{conflict:string}>('/api/standards/dictionary/words/check',json('POST',body))
+      send<{conflict:string}>('/api/standards/dictionary/'+kind+'/check',json('POST',body))
         .then(res=>{if(live)setConflict(res.conflict ?? '');},()=>{});
     },280);
     return ()=>{live=false;window.clearTimeout(timer);};

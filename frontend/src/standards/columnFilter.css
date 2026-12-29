@@ -12,7 +12,7 @@
 .col-filter-panel input[type="search"] { width:100%; min-height:var(--compact-height, 30px); padding:0 8px; border:1px solid var(--rule-strong); border-radius:var(--r-1);
   background:var(--surface); color:var(--ink-1); font-size:var(--fs-sm); }
 .col-filter-panel input[type="search"]:focus-visible { outline:2px solid var(--accent-ring); outline-offset:1px; }
-.col-filter-panel .is-chosen > input[type="search"], .col-filter-values.is-chosen > input[type="search"] { border-color:var(--accent); }
+.col-filter-panel .is-chosen > input[type="search"] { border-color:var(--accent); }
 .col-filter-values { display:flex; flex-direction:column; gap:6px; min-height:0; }
 .col-filter-tools { display:flex; gap:12px; }
 .col-filter-values ul { margin:0; padding:2px 0; list-style:none; overflow:auto; max-height:190px; border:1px solid var(--rule); border-radius:var(--r-1); }

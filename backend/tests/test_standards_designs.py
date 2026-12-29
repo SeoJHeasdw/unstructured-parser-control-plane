@@ -66,7 +66,7 @@ def design(client, text, **options):
     return response.json()
 
 
-def test_shared_table_to_grouped_application_and_approval(client, publish_standard):
+def test_shared_table_requires_distinct_terms_for_each_origin(client, publish_standard):
     publish_standard(client, "words", "단어\t약어\t분류어\n고객\tCUST\tN\n번호\tNO\tY")
     publish_standard(client, "domains", "분류어\t표준도메인\n번호\tV10")
     data = design(client, "시스템\t테이블\t컬럼명\nCRM\tA\tCUST_NO\nCRM\tB\tCUST_NO\nCRM\tC\tX")
@@ -80,19 +80,21 @@ def test_shared_table_to_grouped_application_and_approval(client, publish_standa
     page = client.get(url + "?q=식별").json()
     assert page["rows"][0]["abbr"] == "CUST_NO"
     submit = {"author": "담당", "revision": page["design"]["revision"], "lines": [2, 3]}
+    assert client.post(url + "/requests", json=submit).status_code == 409
+    submit["lines"] = [2]
     result = client.post(url + "/requests", json=submit)
     assert result.status_code == 200, result.text
     assert result.json()["count"] == 1
     assert client.post(url + "/requests", json=submit).status_code == 409
-    assert client.get(url + "?state=pending").json()["matched"] == 2
+    assert client.get(url + "?state=pending").json()["matched"] == 1
     pending_url = ROOT + f"/batches/{result.json()['batch']}/pending"
     queued = client.get(pending_url).json()
     assert len(queued) == 1 and queued[0]["name"] == "고객 번호" and queued[0]["id"] > 0
     assert review(client, result.json()).status_code == 200
-    assert client.get(url + "?state=approved").json()["matched"] == 2
+    assert client.get(url + "?state=approved").json()["matched"] == 1
     assert client.get(pending_url).json() == []
     entries = client.get(ROOT + "/dictionary/terms/entries").json()["entries"]
-    assert len(entries) == 1 and len(entries[0]["sources"]) == 2
+    assert len(entries) == 1 and len(entries[0]["sources"]) == 1
     assert entries[0]["domain"] == "번호 V10"
 
 
@@ -109,19 +111,24 @@ def test_shared_paging_filter_full_submission_and_rollback(client, publish_stand
     assert client.get(url + "?system=SHOP&offset=100").json()["rows"][-1]["table"] == "T249"
     assert client.get(url + "?q=crm%20t248").json()["matched"] == 1
     payload = {"revision": 1, "filters": {"system": "SHOP"}, "count": 125, "author": "설계"}
+    assert client.post(url + "/requests", json=payload).status_code == 409
+    assert client.post(url + "/requests/check", json=payload).json()["held"] == 125
+    edits = [{"line": line, "version": 1, "values": {"name": f"고객{line} 번호"}} for line in range(3, 252, 2)]
+    for start in range(0, len(edits), 50):
+        client.patch(url, json={"edits": edits[start:start+50]}).raise_for_status()
+    payload["revision"] = client.get(url).json()["design"]["revision"]
     batch = client.post(url + "/requests", json=payload).json()
-    assert batch["count"] == 1
-    items = client.get(ROOT + "/changes?kind=terms").json()["items"]
-    assert len(items) == 1 and len(items[0]["after"]["sources"]) == 126
-    assert items[0]["before"]["sources"][0]["table"] == "MAIN"
+    assert batch["count"] == 125
+    pending = client.get(ROOT + "/changes?kind=terms").json()
+    assert pending["total"] == 125 and all(len(item["after"]["sources"]) == 1 for item in pending["items"])
     assert client.get(ROOT + "/changes?kind=words").json()["total"] == 0
     bad = client.patch(url, json={"edits": [{"line": line, "version": 1, "values": {"name": "삭제"}} for line in (2, 3)]})
     assert bad.status_code == 409 and client.get(url).json()["rows"][0]["name"] == "고객 번호"
     assert client.get(ROOT + "/dictionary/terms/entries").json()["entries"][0]["name"] == "고객번호"
     assert review(client, batch, "rejected").is_success
     assert client.get(url + "?state=rejected").json()["matched"] == 125
-    assert client.get(ROOT + "/designs").json()[0]["revision"] == 3
-    assert client.patch(url, json={"edits": [{"line": 3, "version": 3, "values": {"abbr": "buy_no"}}]}).is_success
+    assert client.get(ROOT + "/designs").json()[0]["revision"] == payload["revision"] + 2
+    assert client.patch(url, json={"edits": [{"line": 3, "version": 4, "values": {"abbr": "buy_no"}}]}).is_success
     assert client.get(url).json()["rows"][1]["abbr"] == "BUY_NO"
     from app.standards.sheet_file import read_xlsx
     [output] = read_xlsx(client.get(url + "/xlsx").content)
@@ -204,11 +211,11 @@ def test_cell_proposals_are_versioned_atomic_and_preserve_unedited_values(client
     assert client.post(endpoint, json=body).status_code == 409
 
 
-def test_corrected_group_updates_every_pending_source_and_search(client, publish_standard):
+def test_correction_updates_only_the_submitted_origin_and_search(client, publish_standard):
     publish_standard(client, "words", "단어\t약어\n고객\tCUST\n번호\tNO\n지점\tBR")
     data = design(client, "시스템\t테이블\t컬럼명\nSHOP\tA\tCUST_NO\nSHOP\tB\tCUST_NO")
     url = ROOT + "/designs/" + str(data["design"]["id"])
-    receipt = client.post(url + "/requests", json={"author": "작성자", "revision": data["design"]["revision"], "lines": [2, 3]}).json()
+    receipt = client.post(url + "/requests", json={"author": "작성자", "revision": data["design"]["revision"], "lines": [2]}).json()
     change = client.get(ROOT + "/changes").json()["items"][0]
     cid = change["id"]
     patch = {"name": "지점 번호", "description": "지점의 식별 번호", "abbr": "BR_NO"}
@@ -219,7 +226,7 @@ def test_corrected_group_updates_every_pending_source_and_search(client, publish
     result = client.post(ROOT + "/review", headers=KEY, json={**target, "decision": "approved", "reviewer": "검토자", "impact": impact["version"]})
     assert result.is_success, result.text
     rows = client.get(url + "?q=지점&state=approved").json()["rows"]
-    assert len(rows) == 2 and {r["table"] for r in rows} == {"A", "B"}
+    assert len(rows) == 1 and rows[0]["table"] == "A"
     for row in rows:
         assert (row["name"], row["definition"], row["abbr"], row["words"]) == ("지점 번호", "지점의 식별 번호", "BR_NO", "지점+번호")
         assert row["basis"] == "관리자 수정 승인" and not row["citation"] and not row["target"]

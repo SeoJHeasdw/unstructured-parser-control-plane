@@ -101,9 +101,13 @@ class Lexicon:
             for source in term.sources:
                 self.by_source[name_key(short_path(source))].append((name_key(source.get("schema", "")), term))
             if term.abbr:
-                self.terms_by_abbr[term.abbr].append(term)
+                self.terms_by_abbr[name_key(term.abbr)].append(term)
         self.terms_by_name = {k: group[0] for k, group in self.term_groups.items() if len(group) == 1}
         self._grams: dict[str, list[str]] | None = None
+
+    def exact_english(self, english):
+        key = name_key(english)
+        return [term for term in self.terms_by_english.get(re.sub(r"[_-]", "", key), ()) if name_key(term.english) == key]
 
     def at_source(self, source: dict, *, crowded: bool = False) -> list[Term]:
         """원천에 연결된 승인 용어. 스키마가 어느 한쪽에만 적혀 있으면 그 자리에 스키마가 하나뿐일 때만(crowded가 아닐 때) 같은 원천으로 본다."""
@@ -140,11 +144,12 @@ def _grams(key: str) -> set[str]:
     return {key[i:i + 2] for i in range(len(key) - 1)}
 
 
-def similar_terms(lexicon: Lexicon, name: str, abbr: str, skip: int | None = None, limit: int = 4) -> list[dict]:
-    """승인 용어 가운데 이름이나 영문 약어가 같은 것. skip은 고치는 중인 그 용어의 줄."""
+def similar_terms(lexicon: Lexicon, name: str, abbr: str, skip: int | None = None, limit: int = 4, *, english: str = "") -> list[dict]:
+    """승인 용어 가운데 용어명·영문명·영문 약어가 같은 것. skip은 고치는 중인 그 용어의 줄."""
     seen, out = set(), []
     for relation, terms in (("같은 이름", lexicon.term_groups.get(name_key(name), [])),
-                            ("같은 약어", lexicon.terms_by_abbr.get(abbr, []) if abbr else [])):
+                            ("같은 약어", lexicon.terms_by_abbr.get(name_key(abbr), [])),
+                            ("같은 영문명", lexicon.exact_english(english))):
         for term in terms:
             if term.line == skip or term.line in seen:
                 continue

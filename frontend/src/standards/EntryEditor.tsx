@@ -7,7 +7,7 @@ import { CompositionFields, OriginFields } from './TermControls';
 import type { Entry, Kind, Origin } from './api';
 import { actions, definition, kinds, propose } from './governance';
 import { useSources } from './useSources';
-import { AlertTriangle, CircleAlert, LockKeyhole, RotateCcw, Sparkles } from 'lucide-react';
+import { AlertTriangle, CircleAlert, RotateCcw, Sparkles } from 'lucide-react';
 import { setupHint, wordIdeas } from './ai';
 import type { Option } from './ai';
 import type { Action, Draft, Receipt } from './governance';
@@ -24,7 +24,7 @@ export default function EntryEditor({ kind, edit, close, done }: {
   kind: Kind; edit: Edit; close: () => void; done: (receipt: Receipt) => void;
 }) {
   const fields: Field[] = kind === 'domains' ? ['name','domain','format','type','length','note'] : kind === 'terms'
-    ? ['name','id','words','domain','abbr','english','description','note','sources']
+    ? ['name','words','domain','abbr','english','description','note','sources']
     : ['name','abbr','description','english','classifier','synonyms','similar','forbidden','note'];
   const [origins,setOrigins] = useState<Origin[]>(edit.entry?.sources?.length ? edit.entry.sources : [{system:'',table:'',column:''}]);
   const [values, setValues] = useState<Record<string,string>>(() => Object.fromEntries(fields.map(key => {
@@ -32,7 +32,6 @@ export default function EntryEditor({ kind, edit, close, done }: {
     return [key, Array.isArray(v) ? v.join(', ') : v ?? ''];
   })));
   const [initial] = useState({values,origins});
-  const [unlock,setUnlock] = useState(false);
   const [discard,setDiscard] = useState(false);
   const [by, setBy] = useState(rememberedName);
   const [reason, setReason] = useState(edit.label ?? '');
@@ -42,17 +41,20 @@ export default function EntryEditor({ kind, edit, close, done }: {
   const [promote,setPromote] = useState('');
   const wordText = kind === 'words' && edit.mode !== 'delete' && values.name.trim()
     ? toTsv([['단어','약어','영문명','단어 정의','동의어','금칙어'],[values.name,values.abbr,values.english,values.description,values.synonyms,values.forbidden]]) : '';
+  const termText = kind === 'terms' && edit.mode !== 'delete' && values.name.trim()
+    ? toTsv([['용어','단어 조합','도메인','영문 약어','영문명','원천 매핑 현황'],
+      [values.name,values.words,values.domain,values.abbr,values.english,origins.map(sourcePathText).filter(Boolean).join(', ')]]) : '';
   const original = edit.mode === 'edit' ? edit.entry?.line : undefined;
   useEffect(() => {
     let live = true;
     setConflict(''); setPromote('');
-    if (!wordText) return;
+    if (!wordText && !termText) return;
     const timer=window.setTimeout(()=>{
-      send<{conflict:string;notice?:string}>('/api/standards/dictionary/words/check',json('POST',{text:wordText,original_line:original}))
+      send<{conflict:string;notice?:string}>('/api/standards/dictionary/'+kind+'/check',json('POST',{text:wordText || termText,original_line:original,base:edit.base}))
         .then(result=>{if(live){setConflict(result.conflict || '');setPromote(result.notice || '');}},()=>{});
     },300);
     return ()=>{live=false; window.clearTimeout(timer);};
-  },[wordText,original]);
+  },[kind,wordText,termText,original,edit.base]);
   const remove = edit.mode === 'delete';
   const changed = fields.filter(k => k === 'sources' ?
     origins.map(sourcePathText).filter(Boolean).join() !== initial.origins.map(sourcePathText).filter(Boolean).join() :
@@ -66,7 +68,7 @@ export default function EntryEditor({ kind, edit, close, done }: {
   }).find(Boolean) : '';
   const missing = !values.name.trim() ? (kind === 'domains' ? '도메인 그룹' : kinds[kind]+'명') :
     kind === 'domains' && !values.domain.trim() && !values.format.trim() ? '표준 도메인 또는 형식' : !by.trim() ? '요청자' : '';
-  const hint = originError || (missing ? '필수 입력 · '+missing : edit.mode === 'edit' && !changed.length ? '수정할 값을 입력하세요.' : '');
+  const hint = (!remove && origins.length>1 ? '원천을 한 개만 남겨 주세요.' : originError) || (missing ? '필수 입력 · '+missing : edit.mode === 'edit' && !changed.length ? '수정할 값을 입력하세요.' : '');
   function cancel() {
     if (!busy && !discard) dirty ? setDiscard(true) : close();
     else if (discard) setDiscard(false);
@@ -118,7 +120,7 @@ export default function EntryEditor({ kind, edit, close, done }: {
   const hints:Partial<Record<Field,string>> = {
     name:kind === 'terms' ? '예) 고객 번호' : kind === 'domains' ? '예) 코드, 일시, 수량, 번호' : '예) 고객',
     abbr:kind === 'words' ? '예) CUST' : '예) CUST_NO', english:kind === 'words' ? '예) Customer' : '예) Customer Number',
-    id:'관리하는 ID가 있으면 입력', domain:'예) V10, I10, N(12,2), DTM', synonyms:'같은 뜻이라 표준으로 등록하지 않을 말, 쉼표로 구분',
+    domain:'예) V10, I10, N(12,2), DTM', synonyms:'같은 뜻이라 표준으로 등록하지 않을 말, 쉼표로 구분',
     similar:'뜻이 비슷한 다른 표준 단어, 쉼표로 구분', forbidden:'이 단어 대신 쓰지 않을 말, 쉼표로 구분',
     format:'비우면 표준 도메인에서 · I C V DTM BIG N B', type:'비우면 형식에서 · VARCHAR 등', length:'예) 10, 12,2',
   };
@@ -127,12 +129,8 @@ export default function EntryEditor({ kind, edit, close, done }: {
       {edit.mode === 'edit' && <div className="wide gov-edit-state">
         <span><b>승인본</b> {edit.entry?.name} · {edit.entry?.domain || edit.entry?.abbr}</span>
         {!!changed.length && <button className="text-button" onClick={() => {
-          setValues(initial.values);setOrigins(initial.origins);setUnlock(false);setDraft(undefined);setOptions([]);setError('');
+          setValues(initial.values);setOrigins(initial.origins);setDraft(undefined);setOptions([]);setError('');
         }}><RotateCcw size={14}/> 변경 {changed.length}건 되돌리기</button>}
-        {kind !== 'words' && edit.entry?.id && <button className="text-button" onClick={() => {
-          if (unlock) setValues({...values,id:initial.values.id});
-          setUnlock(!unlock);
-        }}><LockKeyhole size={14}/>{unlock ? '기존 ID로 잠그기' : 'ID 수정 허용'}</button>}
       </div>}
       {remove ? <p className="std-note is-warn wide"><AlertTriangle size={17}/> ‘{[values.name,values.domain || values.abbr].filter(Boolean).join(' ')}’ 삭제를 요청합니다.
         {kind === 'domains' && ' 사용 중인 도메인은 승인할 때 용어별 대체 규격을 선택합니다.'}
@@ -142,18 +140,17 @@ export default function EntryEditor({ kind, edit, close, done }: {
           if (key === 'sources') return <OriginFields key={key} rows={origins} change={setOrigins}/>;
           if (kind === 'terms' && key === 'domain') return null;
           if (key === 'words') return <CompositionFields key={key} values={values} change={v => {setValues(v);setDraft(undefined);}}/>;
-          const label = key === 'id' ? kinds[kind] + ' ID' : key === 'description' ? (kind === 'terms' ? '용어 설명' : '단어 정의') :
+          const label = key === 'description' ? (kind === 'terms' ? '용어 설명' : '단어 정의') :
             kind === 'domains' && key === 'name' ? '도메인 그룹' : kind === 'domains' && key === 'domain' ? '표준 도메인' :
             key === 'name' ? kinds[kind] + '명' : kind === 'words' && key === 'english' ? '영문' : labels[key];
           const update = (text:string) => {setOptions([]);setValues({...values,[key]:text});setDraft(undefined);};
           const required = key === 'name' || (kind === 'domains' && key === 'domain' && !values.format.trim());
-          const locked = key === 'id' && !!edit.entry?.id && !unlock;
           return <label key={key} className={key === 'description' ? 'wide' : ''}>
-            <span>{label}{required && <em className="gov-required"> *</em>}{locked && <small className="gov-read">읽기 전용</small>}</span>
+            <span>{label}{required && <em className="gov-required"> *</em>}</span>
             {key === 'description' ? <textarea rows={3} placeholder="무엇을 뜻하는지, 어떤 기준으로 구분하는지 입력하세요." value={values[key]} onChange={e => update(e.target.value)}/>
             : key === 'classifier' ? <select className="ui-select" value={values[key]} onChange={e => update(e.target.value)}>
               <option value="">미지정</option><option value="Y">Y · 용어 끝에서 규격을 정함</option><option value="N">N · 일반 단어</option></select>
-            : <input value={values[key]} required={required} readOnly={locked} onChange={e => update(e.target.value)}
+            : <input value={values[key]} required={required} onChange={e => update(e.target.value)}
               placeholder={hints[key]}/>}
             {edit.mode === 'edit' && changed.includes(key) && <small className="gov-prior">변경 전 · {initial.values[key] || '비어 있음'}</small>}
           </label>;
