@@ -70,7 +70,7 @@ export type ChunkResponse = { source: ChunkSource; results: StrategyResult[] };
 export type ModelSpec = { id: string; dims: number; dims_note: string; max_tokens: number; arch: string; pooling: string; query_prefix: string; doc_prefix: string; prefix_note: string; languages: string; note: string };
 export type EmbedConnection = { key: string; label: string; base_url: string; api_key_set: boolean; configured: boolean; models: string[]; source: 'embed' | 'model' };
 export type Caps = { max_parallel_strategies?: number; max_chunks: number; max_questions: number; max_presets: number; max_candidates: number; max_documents: number; max_question_rows: number; top_k_min: number; top_k_max: number; max_source_chars: number; max_bench_chunks: number };
-export type RetrievalConfig = { milvus?:{configured:boolean; uri:string; db:string; target:string}; chats?: {key:string; label:string; model:string}[]; connections: EmbedConnection[]; configured: boolean; specs: ModelSpec[]; strategies: Record<string, string>; caps: Caps; cache: { entries: number; bytes: number } };
+export type RetrievalConfig = { milvus?:{configured:boolean; uri:string; db:string; target:string; collections?:{name:string;id:string;dims:number;model:string|null}[]}; chats?: {key:string; label:string; model:string}[]; connections: EmbedConnection[]; configured: boolean; specs: ModelSpec[]; strategies: Record<string, string>; caps: Caps; cache: { entries: number; bytes: number } };
 export type RetrievalDoc = { id: string; name: string; format: string; status: string; updated_at: string; is_stale: boolean };
 /** 질문 유형: 정답이 본문·표·그림(캡션) 중 어디에 있는가. 비우면 서버가 정답 위치로 판단한다. */
 export type QuestionKind = 'text' | 'table' | 'image';
@@ -167,7 +167,8 @@ export async function chunkAction<T>(doc: string, version: {run_id: string | nul
 
 export type VectorDocument = {id:string; name:string; chunk_count:number; revision:string; run_id:string; created_at:string};
 export type ManagedCollection = {id:string; collection:string; storage:'local'|'milvus'; model:string; db:string|null; dims:number; count:number; documents:VectorDocument[]};
-export type VectorMatch = {doc_id:string; name:string; index:number; text:string; score:number};
+export type VectorMatch = {doc_id:string; name:string; index:number; text:string; score:number;
+  run_id:string; line?:number; seq:number; regions:{page?:number;sheet?:string}[]; format:string; edited:boolean};
 
 export async function managedCollections(signal:AbortSignal) {
   const response = await fetch(`${BASE}/collections`,{signal});
@@ -178,4 +179,15 @@ export async function managedCollections(signal:AbortSignal) {
 export async function searchCollection(collection:string, doc_id:string|undefined, question:string, signal:AbortSignal) {
   return (await read<{matches:VectorMatch[]}>(await fetch(`${BASE}/search`,
     json('POST',{collection,doc_id,question,allow_model:true},signal)))).matches;
+}
+
+export type VectorState = 'linked'|'unlinked'|'model'|'milvus'|'stale'|'failed'|'pending';
+export type VectorGroup = Omit<ManagedCollection, 'documents'> & {documents:number; state:VectorState};
+export type InventoryRow = {id:string; name:string; seq:number; format:string; state:VectorState; chunk_count:number|null;
+  created_at?:string; model?:string; collection?:string; storage?:'milvus'|'local'; db?:string};
+export type Inventory = {total:number; counts:Record<VectorState,number>; documents:InventoryRow[]; collections:VectorGroup[]};
+
+export function getInventory(signal:AbortSignal, state='', q='', offset=0, limit=50) {
+  const params = new URLSearchParams({state, q, offset:String(offset), limit:String(limit)});
+  return fetch(`${BASE}/inventory?${params}`,{signal}).then(response=>read<Inventory>(response));
 }

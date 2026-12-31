@@ -204,9 +204,9 @@ class MilvusSource:
             # 연결이 안 되는 주소에 화면이 계속 요청을 보내지 않게 한다. 사용자가 '연결 확인'을 누르면 다시 시도한다.
             raise VectorDbError(f"Milvus에 연결되지 않아 {paused['retry_in']}초 동안 요청을 멈췄습니다. 마지막 오류: {paused['error']}", 503)
         headers = {"Content-Type": "application/json", "Accept": "application/json", "Request-Timeout": str(int(self.config.timeout))}
-        if self.config.token:
-            headers["Authorization"] = f"Bearer {self.config.token}"
         req = request.Request(f"{self.api_base}/{path}", data=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers=headers, method="POST")
+        if self.config.token:
+            req.add_unredirected_header("Authorization", f"Bearer {self.config.token}")
         scrub = self.config.scrub
         try:
             context = ssl.create_default_context(cafile=self.config.ca_bundle or None)
@@ -879,11 +879,11 @@ def sources_info(config: MilvusConfig | None = None) -> dict:
             "milvus": {**config.public(), "unreachable": paused}, "max_window": MAX_WINDOW}
 
 
-def get_source(key: str):
+def get_source(key: str, config: MilvusConfig | None = None):
     if key == "example":
         return ExampleSource()
     if key == "milvus":
-        config = MilvusConfig.from_env()
+        config = config or MilvusConfig.from_env()
         if not config.configured:
             raise VectorDbError("Milvus 주소(MILVUS_URI)가 설정되지 않았습니다.", 409)
         return MilvusSource(config)

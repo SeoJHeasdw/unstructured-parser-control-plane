@@ -79,6 +79,8 @@ backend/app/legacy_office.py
 backend/app/lineage.py
 backend/app/llm.py
 backend/app/middleware.py
+backend/app/milvus_collections.py
+backend/app/milvus_settings.py
 backend/app/model_bundle.py
 backend/app/model_probes.py
 backend/app/models.py
@@ -130,6 +132,7 @@ backend/app/routers/standards.py
 backend/app/routers/vectordb.py
 backend/app/run_plan.py
 backend/app/search.py
+backend/app/search_compare.py
 backend/app/service.py
 backend/app/source_find.py
 backend/app/source_ledger.py
@@ -274,6 +277,7 @@ backend/tests/test_launcher.py
 backend/tests/test_legacy_office.py
 backend/tests/test_lineage.py
 backend/tests/test_live_api.py
+backend/tests/test_milvus_collections.py
 backend/tests/test_mixed_workbook.py
 backend/tests/test_model_bundle.py
 backend/tests/test_model_probes.py
@@ -381,6 +385,7 @@ frontend/src/FolderImport.tsx
 frontend/src/LiveDocumentView.tsx
 frontend/src/LiveWorkspace.tsx
 frontend/src/MarkdownView.tsx
+frontend/src/MilvusSettings.tsx
 frontend/src/ModelWorkspace.tsx
 frontend/src/OcrTimingDetails.tsx
 frontend/src/ParseSettings.tsx
@@ -446,6 +451,7 @@ frontend/src/__tests__/status-badge.test.tsx
 frontend/src/__tests__/testEnv.ts
 frontend/src/__tests__/text-find.test.tsx
 frontend/src/__tests__/ui-kit.test.tsx
+frontend/src/__tests__/vector-tools.test.tsx
 frontend/src/__tests__/vectordb.test.tsx
 frontend/src/__tests__/verification-evidence.test.tsx
 frontend/src/__tests__/worksheet-source.test.tsx
@@ -539,6 +545,7 @@ frontend/src/retrieval/eval-result.tsx
 frontend/src/retrieval/eval-setup.tsx
 frontend/src/retrieval/shared.tsx
 frontend/src/search.css
+frontend/src/searchDesk.css
 frontend/src/searchPipeline.css
 frontend/src/shell.css
 frontend/src/sourceLedger.css
@@ -645,13 +652,17 @@ frontend/src/ui/Tooltip.tsx
 frontend/src/ui/index.ts
 frontend/src/ui/ui.css
 frontend/src/ui/usePresence.ts
+frontend/src/vectorTools.css
 frontend/src/vectordb.css
 frontend/src/vectordb/ChunkBrowser.tsx
+frontend/src/vectordb/CollectionManager.tsx
 frontend/src/vectordb/ManagedVectors.tsx
 frontend/src/vectordb/Overview.tsx
 frontend/src/vectordb/PartitionModal.tsx
 frontend/src/vectordb/SchemaView.tsx
 frontend/src/vectordb/VdbPanel.tsx
 frontend/src/vectordb/VdbTree.tsx
+frontend/src/vectordb/VectorInventory.tsx
+frontend/src/vectordb/collectionManager.css
 frontend/src/vectordb/managedVectors.css
 frontend/src/vectordb/ui.tsx

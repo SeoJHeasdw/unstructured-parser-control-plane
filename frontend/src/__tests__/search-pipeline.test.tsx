@@ -85,7 +85,7 @@ it('에이전트 · 색인 줄은 접혀 있다가 캡슐이나 줄 이름으로
 it('단계에 올리면 하는 일과 앞 · 다음 단계를 짚고, Esc나 닫기로 고른 단계를 닫는다', async () => {
   const user = userEvent.setup();
   render(<SearchPipeline onNavigate={vi.fn()}/>);
-  const fuse = screen.getByRole('button', {name: '결과 융합 · 후보'});
+  const fuse = screen.getByRole('button', {name: '결과 융합 · 구현됨'});
   await user.hover(fuse);
   const card = screen.getByRole('tooltip');
   expect(within(card).getByText('두 순위를 하나로 합친다')).toBeTruthy();

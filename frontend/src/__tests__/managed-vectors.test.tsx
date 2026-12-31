@@ -20,12 +20,12 @@ function start(requested?:string, stale=false) {
     if(url==='/api/live/documents/a/chunks') return response({...doc,is_stale:stale,embedding:{created_at:'now',model:'test'},chunks:[{text:'보관 온도'}]});
     if(url==='/api/retrieval/search') {
       search(JSON.parse(String(options?.body)));
-      return response({matches:[{name:'A.txt',doc_id:'a',index:0,score:0.81,text:'보관 온도'}]});
+      return response({matches:[{name:'A.txt',doc_id:'a',index:0,score:0.81,text:'보관 온도',run_id:'a'.repeat(32),format:'TXT',line:8,regions:[],seq:1}]});
     }
     throw new Error(url);
   });
   vi.stubGlobal('fetch',mock);
-  render(<VectorDbWorkspace active semantic requested={requested} onNavigate={navigate}/>);
+  render(<VectorDbWorkspace active view="semantic" requested={requested} onNavigate={navigate}/>);
   return {user:userEvent.setup(),search,navigate,mock};
 }
 
@@ -37,6 +37,7 @@ it('청크 작업에서 돌아오면 해당 문서의 청크를 열고 질문을
   expect(search).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button',{name:'의미 검색'}));
   await screen.findByText('유사도 0.810');
+  expect(screen.getByRole('link',{name:/원문 보기/}).getAttribute('href')).toContain('review=source&line=8&run='+'a'.repeat(32));
   expect(search).toHaveBeenCalledWith({allow_model:true,question:'온도',doc_id:'a',collection:'one'});
   await user.click(screen.getByRole('button',{name:/컬렉션 전체/}));
   expect(screen.queryByText('유사도 0.810')).toBeNull();
@@ -52,5 +53,12 @@ it('이미 바뀐 문서의 새 청크를 과거 벡터의 본문으로 표시�
   const {search}=start('a',true);
   expect((await screen.findByRole('alert')).textContent).toContain('새로고침');
   expect(screen.queryByText('보관 온도')).toBeNull();
+  expect(search).not.toHaveBeenCalled();
+});
+
+it('지정한 문서의 연결이 사라지면 다른 컬렉션으로 검색 범위를 넓히지 않는다',async()=>{
+  const {search}=start('missing');
+  expect((await screen.findByRole('alert')).textContent).toContain('벡터 관리');
+  expect(screen.queryByLabelText('의미 검색')).toBeNull();
   expect(search).not.toHaveBeenCalled();
 });

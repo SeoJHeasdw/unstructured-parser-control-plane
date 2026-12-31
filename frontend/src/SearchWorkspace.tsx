@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { Copy, LoaderCircle, Play, Search } from 'lucide-react';
-import { evaluateSearch, getSearchStatus, searchChunks } from './api/search';
-import type { SamePlace, SearchEval, SearchHit, SearchPlace, SearchResponse, SearchStatus } from './api/search';
-import type { ChunkKind } from './api/retrieval';
+import { ArrowUpRight, BookOpenCheck, Copy, Database, GitCompareArrows, LoaderCircle, Play, Search, TextSearch } from 'lucide-react';
+import { compareSearch, evaluateSearch, getSearchStatus, searchChunks } from './api/search';
+import type { RankMode, SamePlace, SearchEval, SearchHit, SearchPlace, SearchResponse, SearchStatus } from './api/search';
+import { getInventory, type VectorGroup, type ChunkKind } from './api/retrieval';
 import { DocNumber } from './LiveDocumentView';
 import { regionText } from './DocumentChunks';
 import { SourceLink } from './SourceLink';
@@ -13,7 +13,8 @@ import { CHUNK_KIND, errorText, flagMeta, fmtInt } from './retrieval/shared';
 import { BASIS_LABEL, KIND_SHORT, METRICS, fmtMetric } from './retrieval/eval-common';
 import type { Basis } from './retrieval/eval-common';
 import './search.css';
-import { LoadBar } from './ui';
+import './searchDesk.css';
+import { LoadBar, Segmented } from './ui';
 
 const LIMIT = 20;
 const SHOWN_FLAGS = ['confirmed-wrong', 'unverified', 'table-cut', 'table-no-header', 'caption-detached', 'image-empty'];
@@ -49,13 +50,13 @@ const sourceRoute = (place: SearchPlace) => {
   return { page: 'live', doc: place.doc_id, review: 'source', focus: { line: place.line, page: region?.page, sheet: region?.sheet, run: place.run_id } } satisfies WorkspaceRoute;
 };
 
-function SearchSource({place, chunk, stale, onNavigate}: {
-  place: SearchPlace; chunk?: SearchHit['chunk']; stale?: boolean; onNavigate: (route: WorkspaceRoute) => void;
+function SearchSource({place, chunk, edited, stale, onNavigate}: {
+  place: SearchPlace; chunk?: SearchHit['chunk']; edited?: boolean; stale?: boolean; onNavigate: (route: WorkspaceRoute) => void;
 }) {
   const region = place.regions[0];
   return <SourceLink doc={place.doc_id} seq={place.seq} format={place.format} focus={sourceRoute(place).focus}
     region={region?.page || region?.sheet ? regionText(chunk ?? place, place.format) : undefined}
-    edited={chunk?.flags.includes('edited')} stale={stale} onNavigate={onNavigate}/>;
+    edited={edited ?? chunk?.flags.includes('edited')} stale={stale} onNavigate={onNavigate}/>;
 }
 
 function SameList({ same, onNavigate }: { same: SamePlace[]; onNavigate: (route: WorkspaceRoute) => void }) {
@@ -68,7 +69,7 @@ function SameList({ same, onNavigate }: { same: SamePlace[]; onNavigate: (route:
       <span className={'ui-pill' + (place.same_file ? ' is-accent' : '')}>{place.same_file ? '같은 원본 파일' : '다른 파일'}</span>
       {place.flags?.filter(flag => SHOWN_FLAGS.includes(flag)).map(flag =>
         <span key={flag} className={`ui-pill is-${flagMeta(flag).tone === 'bad' ? 'bad' : 'warn'}`} data-tip={flagMeta(flag).desc}>{flagMeta(flag).label}</span>)}
-      <SearchSource place={place} stale={place.is_stale} onNavigate={onNavigate}/>
+      <SearchSource place={place} edited={place.flags?.includes('edited')} stale={place.is_stale} onNavigate={onNavigate}/>
     </li>)}</ul>
   </details>;
 }
@@ -91,7 +92,13 @@ function Hit({ hit, rank, pattern, onNavigate }: { hit: SearchHit; rank: number;
       <span>{CHUNK_KIND[chunk.kind as ChunkKind] ?? chunk.kind}</span>
       {!!chunk.heading_path?.length && <span className="sr-path" data-tip-overflow data-tip={chunk.heading_path.join(' › ')}>{chunk.heading_path.join(' › ')}</span>}
       {hit.exact_total > 0 && <span className={'ui-pill ' + (hit.exact === hit.exact_total ? 'is-ok' : hit.exact ? 'is-warn' : '')}
-        data-tip="문서번호·소수·수치+단위처럼 글자 그대로 맞아야 하는 조각 중 이 청크에 있는 수. 이 수가 많은 청크가 먼저 옵니다.">번호·수치 {hit.exact}/{hit.exact_total}</span>}
+        data-tip="문서번호·소수·수치+단위처럼 글자 그대로 맞아야 하는 조각 중 이 청크에 있는 수. 키워드와 결합 검색에서 이 수가 많은 청크를 우선합니다.">번호·수치 {hit.exact}/{hit.exact_total}</span>}
+      {hit.ranks && <span className="sr-ranks ui-num">
+        <span>키워드 <b>{position(hit.ranks.keyword)}</b></span>
+        <span>의미 <b>{position(hit.ranks.semantic)}</b></span>
+        <span>결합 <b>{position(hit.ranks.hybrid)}</b></span>
+        {hit.similarity!=null && <>유사도 {hit.similarity.toFixed(3)}</>}
+      </span>}
       {flags.map(flag => <span key={flag} className={`ui-pill is-${flagMeta(flag).tone === 'bad' ? 'bad' : 'warn'}`} data-tip={flagMeta(flag).desc}>{flagMeta(flag).label}</span>)}
     </div>
     <pre className={'sr-text' + (long && !open ? ' is-clamped' : '')}>{shown.skipped > 0 && <span className="sr-skip">⋯ 앞 {fmtInt(shown.skipped)}줄{'\n'}</span>}<Marked text={shown.text} pattern={pattern} /></pre>
@@ -111,7 +118,7 @@ function StatusLine({ status, error, onNavigate }: { onNavigate:(route:Workspace
   if (status.failed) parts.push(<span className="is-bad">청킹 실패 <b className="ui-num">{fmtInt(status.failed)}</b>개</span>);
   return <p className="sr-status">
     {parts.map((part, index) => <Fragment key={index}>{index > 0 && ' · '}{part}</Fragment>)}
-    <span className="sr-engine" data-tip={status.engine === 'fts5' ? '저장 청크의 SQLite 전문 검색 색인(FTS5)으로 찾습니다.' : '이 PC의 SQLite에 전문 검색(FTS5)이 없어 저장 청크를 모두 훑습니다. 결과 순서는 같고 문서가 많으면 느립니다.'}>
+    <span className="sr-engine" data-tip={status.engine === 'fts5' ? '저장 청크의 SQLite 전문 검색 색인(FTS5)으로 찾습니다.' : '콘솔 PC의 SQLite에 전문 검색(FTS5)이 없어 저장 청크를 모두 훑습니다. 결과 순서는 같고 문서가 많으면 느립니다.'}>
       키워드 검색{status.engine === 'scan' ? ' · 전체 훑기' : ''}</span>
     <WorkspaceLink className="sr-note" to={{page:'vectordb',vectorTab:'semantic'}} onNavigate={onNavigate}>벡터 DB에서 의미 검색</WorkspaceLink>
   </p>;
@@ -141,8 +148,8 @@ function EvalPanel({ onNavigate }: { onNavigate: (route: WorkspaceRoute) => void
   const rows = result ? result.questions.filter(row => basis === 'doc' || row.span) : [];
   return <section className="sr-eval" aria-labelledby="sr-eval-title">
     <div className="sr-eval-head">
-      <div><h2 id="sr-eval-title">평가 질문으로 재기</h2>
-        <p>임베딩 평가의 평가 질문으로 키워드 검색의 순위를 잽니다. 같은 잣대(정답 문서·정답 구절)라 임베딩 결과와 견줄 수 있습니다. 질문은 <WorkspaceLink to={{ page: 'embedding' }} onNavigate={onNavigate}>임베딩 평가</WorkspaceLink>에서 고칩니다.</p></div>
+      <div><h2 id="sr-eval-title"><BookOpenCheck size={19}/>평가 질문으로 재기</h2>
+        <p>전체 저장 청크에서 키워드 검색만 평가합니다. 임베딩 평가는 선택한 문서를 다시 나누므로 검색 범위와 청크가 다를 수 있습니다. 질문은 <WorkspaceLink to={{ page: 'embedding' }} onNavigate={onNavigate}>임베딩 평가</WorkspaceLink>에서 고칩니다.</p></div>
       <button className="lw-btn" onClick={() => void run()} disabled={busy}>{busy ? <LoaderCircle size={16} className="ui-spin" /> : <Play size={16} />}{busy ? '재는 중' : result ? '다시 재기' : '재기'}</button>
     </div>
     {error && <p className="lw-message is-error" role="alert">{error}</p>}
@@ -175,7 +182,11 @@ function EvalPanel({ onNavigate }: { onNavigate: (route: WorkspaceRoute) => void
   </section>;
 }
 
-/** 저장 청크의 키워드 검색 시험: 질문을 넣고, 결과 청크에서 원문 위치로 간다. */
+const position = (n?:number) => n ? n+'위' : '—';
+const orders: {id:RankMode; label:string}[] = [
+  {id:'hybrid',label:'결합 순위'},{id:'keyword',label:'키워드 순위'},{id:'semantic',label:'의미 순위'},
+];
+
 export default function SearchWorkspace({ active, onNavigate }: { active: boolean; onNavigate: (route: WorkspaceRoute) => void }) {
   const [query, setQuery] = useState('');
   const [response, setResponse] = useState<SearchResponse | null>(null);
@@ -183,40 +194,119 @@ export default function SearchWorkspace({ active, onNavigate }: { active: boolea
   const [error, setError] = useState('');
   const [status, setStatus] = useState<SearchStatus | null>(null);
   const [statusError, setStatusError] = useState('');
+  const [mode,setMode] = useState<'keyword'|'compare'>('keyword');
+  const [order,setOrder] = useState<RankMode>('hybrid');
+  const [groups,setGroups] = useState<VectorGroup[]>();
+  const [selected,setSelected] = useState('');
+  const [loadError,setLoadError] = useState('');
+  const [limit,setLimit] = useState(LIMIT);
+  const request = useRef<AbortController|null>(null);
+  const comparing = mode==='compare';
+  const group = groups?.find(g=>g.id===selected);
   useEffect(() => {
-    if (!active) return;
+    if (!active || comparing) return;
     const controller = new AbortController();
-    getSearchStatus(controller.signal).then(body => { setStatus(body); setStatusError(''); })
+    getSearchStatus(controller.signal).then(body => { if(!controller.signal.aborted){setStatus(body); setStatusError('');} })
       .catch(reason => { if (!controller.signal.aborted) setStatusError(errorText(reason)); });
     return () => controller.abort();
-  }, [active, response]);
+  }, [active, response, comparing]);
+  useEffect(()=>{
+    if (!active || !comparing) return;
+    const ctl = new AbortController();
+    setLoadError(''); setGroups(undefined);
+    getInventory(ctl.signal,'','',0,1).then(data=>{
+      if (ctl.signal.aborted) return;
+      const available = data.collections.filter(item=>item.state==='linked');
+      setGroups(available);
+      if (!available.some(item=>item.id===selected)) {
+        setSelected(available.find(item=>item.storage==='milvus')?.id ?? available[0]?.id ?? '');
+        setResponse(null);
+      }
+    }).catch(e=>{if(!ctl.signal.aborted) setLoadError(errorText(e));});
+    return ()=>ctl.abort();
+  },[active,comparing]);
+  useEffect(()=>{
+    if (!active) setBusy(false);
+    return ()=>request.current?.abort();
+  },[active]);
   const pattern = useMemo(() => markPattern(response?.marks ?? []), [response]);
+  function clearResults() {
+    request.current?.abort();
+    setBusy(false); setResponse(null); setError('');
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
     const text = query.trim();
-    if (!text) return;
+    if (!text || busy || (comparing && !group)) return;
+    clearResults();
+    const ctl = new AbortController();
+    request.current=ctl;
     setBusy(true);
     try {
-      setResponse(await searchChunks(text, LIMIT));
-      setError('');
+      const result = comparing ? await compareSearch(selected,text,limit,ctl.signal) : await searchChunks(text,limit,ctl.signal);
+      if (!ctl.signal.aborted) setResponse(result);
     } catch (reason) {
-      setError(errorText(reason));
+      if (!ctl.signal.aborted) setError(errorText(reason));
     } finally {
-      setBusy(false);
+      if (!ctl.signal.aborted) setBusy(false);
     }
   }
+  const hits = response?.results ?? [];
+  const results = !comparing ? hits : hits.filter(hit=>(hit.ranks?.[order] ?? Infinity)<=limit)
+    .sort((a,b)=>a.ranks![order]!-b.ranks![order]!);
+  const times = response?.timing_ms;
   return <div className="sr-root">
-    <form className="sr-bar" role="search" onSubmit={event => void submit(event)}>
-      <label className="sr-input"><Search size={18} aria-hidden="true" /><span className="sr-visually-hidden">찾을 말</span>
-        <input type="search" value={query} maxLength={1000} onChange={event => setQuery(event.target.value)} placeholder="질문이나 낱말을 넣으세요. 문서번호·수치는 글자 그대로 맞은 청크가 먼저 나옵니다." /></label>
-      <button className="lw-btn is-primary" type="submit" disabled={busy || !query.trim()}>{busy ? <LoaderCircle size={16} className="ui-spin" /> : <Search size={16} />}찾기</button>
+    <form className="sr-controls" data-mode={mode} role="search" onSubmit={event => void submit(event)}>
+      <div className="sr-intro">
+        <div className="sr-title">
+          <span>{comparing ? <GitCompareArrows size={24}/> : <TextSearch size={24}/>}</span>
+          <div><h2>{comparing ? '검색 순위 비교' : '원문 근거 찾기'}</h2>
+            <p>{comparing ? '같은 질문으로 방식별 순위와 응답 시간을 확인합니다.' : '문서번호와 수치가 맞는 청크를 먼저 찾고, 원문에서 확인합니다.'}</p></div>
+        </div>
+        <WorkspaceLink to={{page:'vectordb'}} onNavigate={onNavigate}><Database size={15}/>벡터 관리<ArrowUpRight size={14}/></WorkspaceLink>
+      </div>
+      <div className="sr-settings">
+        <Segmented label="검색 방식" value={mode} options={[{id:'keyword',label:'키워드 검색'},{id:'compare',label:'세 방식 비교'}]}
+          onChange={next=>{clearResults(); setMode(next);}}/>
+        <span>{comparing ? '키워드 · 의미 · 결합 검색' : '전체 저장 청크 · 모델 호출 없음'}</span>
+        <label>결과 수 <select className="ui-select" value={limit} onChange={e=>{clearResults();setLimit(Number(e.target.value));}}>
+          {[5,10,20,50].map(n=><option key={n} value={n}>{n}개</option>)}
+        </select></label>
+      </div>
+      {comparing && <div className="sr-scope">
+        {loadError ? <span role="alert">{loadError}</span> : !groups ? <LoadBar label="컬렉션을 불러오는 중입니다."/> :
+          !groups.length ? <span>현재 설정에 맞는 벡터가 없습니다. 문서별 상태와 모델 연결을 확인하세요.</span> :
+          <><select className="ui-select" aria-label="비교할 컬렉션" value={selected} onChange={e=>{clearResults();setSelected(e.target.value);}}>
+            {groups.map(g=><option value={g.id} key={g.id}>{g.storage==='local'?'콘솔 PC':'Milvus · '+g.db} · {g.model} · {fmtInt(g.dims)}차원 · 문서 {fmtInt(g.documents)}건 · {g.collection.startsWith('docops_') ? g.collection.slice(-6) : g.collection}</option>)}
+          </select>
+          <span>비교를 누르면 선택한 모델에 질문을 보내 이 컬렉션만 검색합니다.</span></>}
+        {!groups?.length && <WorkspaceLink to={{page:'chunks'}} onNavigate={onNavigate}>청크 작업 열기</WorkspaceLink>}
+      </div>}
+      <div className="sr-bar">
+        <label className="sr-input"><Search size={18} aria-hidden="true" /><span className="sr-visually-hidden">찾을 말</span>
+          <input type="search" value={query} maxLength={1000} onChange={event => {clearResults();setQuery(event.target.value);}} placeholder="질문, 문서번호, 수치와 단위를 입력하세요." /></label>
+        <button className="lw-btn is-primary" type="submit" disabled={busy || !query.trim() || (comparing && !group)}>
+          {busy ? <LoaderCircle size={16} className="ui-spin" /> : <Search size={16} />}{comparing ? '비교' : '찾기'}
+        </button>
+      </div>
+      {!comparing && <StatusLine status={status} error={statusError} onNavigate={onNavigate} />}
     </form>
-    <StatusLine status={status} error={statusError} onNavigate={onNavigate} />
+    {!response && !error && !busy && !comparing && status?.documents===0 && <section className="sr-start">
+      <div><b>저장한 청크가 없습니다</b><p>문서함에서 파싱을 마치면 키워드 검색용 청크가 자동으로 만들어집니다.</p></div>
+      <WorkspaceLink to={{page:'live'}} onNavigate={onNavigate}>문서함 열기 <ArrowUpRight size={15}/></WorkspaceLink>
+    </section>}
     {error && <p className="lw-message is-error" role="alert">{error}</p>}
     {response && <section className="sr-results" aria-label="검색 결과">
-      <p className="sr-results-head" role="status">{response.results.length ? <>“{response.query}” 결과 <b className="ui-num">{fmtInt(response.results.length)}</b>개{response.results.length >= LIMIT ? ` (상위 ${LIMIT}개)` : ''} · 같은 글은 한 결과로 접었습니다</> : <>“{response.query}”에 맞는 청크가 없습니다.</>}</p>
-      {!!response.results.length && <ol className="sr-list">{response.results.map((hit, index) => <Hit key={`${hit.doc_id}:${hit.index}`} hit={hit} rank={index + 1} pattern={pattern} onNavigate={onNavigate} />)}</ol>}
+      {times && <div className="sr-comparison">
+        <div className="sr-settings"><Segmented label="표시할 순위" options={orders} value={order} onChange={setOrder}/>
+          <span>문서 {fmtInt(response.documents!)}건 · 청크 {fmtInt(response.chunks!)}개</span>
+          <span className="ui-num">키워드 {times.keyword} ms · 의미 {times.semantic} ms · 전체 {times.total} ms</span>
+        </div>
+        <p>결합 순위는 번호·수치 일치 수를 먼저 보고, 두 검색에서 상위에 오른 근거를 우선합니다. — 표시는 해당 방식의 상위 100개 후보에 없다는 뜻입니다.</p>
+      </div>}
+      <p className="sr-results-head" role="status">{results.length ? <>“{response.query}” 결과 <b className="ui-num">{fmtInt(results.length)}</b>개{results.length >= limit ? ` (상위 ${limit}개)` : ''} · 같은 글은 한 결과로 접었습니다</> : <>“{response.query}”에 맞는 청크가 없습니다.</>}</p>
+      {!!results.length && <ol className="sr-list">{results.map((hit, index) => <Hit key={`${hit.doc_id}:${hit.index}`} hit={hit} rank={index + 1} pattern={pattern} onNavigate={onNavigate} />)}</ol>}
     </section>}
-    <EvalPanel onNavigate={onNavigate} />
+    {!comparing && <EvalPanel onNavigate={onNavigate} />}
   </div>;
 }

@@ -1,10 +1,10 @@
 """청킹 작업, 저장 벡터 검색과 임베딩 평가 API."""
 import threading
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import Response
 
-from app import chunk_work, chunk_vectors
+from app import chunk_work, chunk_vectors, milvus_collections, search_compare
 from app.vectordb import MilvusConfig, VectorDbError
 from app.context_chunking import ContextPlans, NeedsGeneration
 from app.repository import ChunkChanged
@@ -56,13 +56,16 @@ def _environ(request: Request) -> dict:
 
 @router.get("/config")
 def config(request: Request):
-    connections = embed_connections(_environ(request))
+    env = _environ(request)
+    connections = embed_connections(env)
     try:
         cache = _runs(request).cache().stats()
     except OSError:
         cache = {"entries": 0, "bytes": 0}
     chats = request.app.state.connection_store.chat_connections(request.app.state.settings.models)
-    return {"milvus": chunk_vectors.target(MilvusConfig.from_env()),
+    milvus = chunk_vectors.target(MilvusConfig.from_env(env))
+    milvus["collections"] = milvus_collections.choices(request.app.state.documents.repo, milvus["target"])
+    return {"milvus": milvus,
             "chats": [{"key": c.key, "label": c.label, "model": c.model_id} for c in chats if c.configured],
             "connections": [c.public() for c in connections], "configured": any(c.configured for c in connections),
             "specs": list(MODEL_SPECS), "strategies": STRATEGY_LABELS,
@@ -238,10 +241,28 @@ def collections(request: Request):
     return chunk_vectors.collections(request.app.state.documents.repo)
 
 
+@router.get("/inventory")
+def inventory(request: Request, state: str = "", q: str = Query("", max_length=255),
+              offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)):
+    return chunk_vectors.inventory(request.app.state.documents.repo, _environ(request), state, q, offset, limit)
+
+
+@router.post("/compare-search")
+def compare_search(request: Request, body: dict = Body(...)):
+    return _search(request, body, compare=True)
+
+
 @router.post("/search")
 def vector_search(request: Request, body: dict = Body(...)):
+    return _search(request, body, compare=False)
+
+
+def _search(request, body, *, compare):
     try:
-        return chunk_vectors.search(request.app.state.documents.repo, body, _environ(request), _runs(request).cache())
+        service = request.app.state.documents
+        if compare:
+            return search_compare.compare(service, body, _environ(request), _runs(request).cache())
+        return chunk_vectors.search(service.repo, body, _environ(request), _runs(request).cache())
     except ChunkChanged:
         raise HTTPException(409, "임베딩한 문서가 바뀌었습니다. 목록을 새로고침하세요.") from None
     except VectorDbError as exc:

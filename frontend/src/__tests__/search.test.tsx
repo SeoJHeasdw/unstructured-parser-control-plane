@@ -84,3 +84,58 @@ describe('검색 시험', () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => String(url))).toEqual(['/api/search/evaluate']);
   });
 });
+
+it('한 컬렉션에서 한 번 비교한 뒤 순위만 바꾸고 입력이 바뀌면 이전 결과를 비운다', async()=>{
+  const user = userEvent.setup();
+  const submit = vi.fn();
+  const groups = [{id:'x',state:'linked',model:'test',storage:'local',collection:'docops_test',dims:2,documents:2}];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?: RequestInit)=>{
+    if (url==='/api/search/status') return json(status);
+    if (url.startsWith('/api/retrieval/inventory?')) return json({collections:groups});
+    if (url==='/api/retrieval/compare-search') {
+      submit(JSON.parse(String(init?.body)));
+      return json({...response,timing_ms:{total:44,keyword:8,semantic:26},documents:2,chunks:2,results:[
+        {...hit,ranks:{hybrid:1,keyword:1,semantic:2},similarity:.5},
+        {...hit,...place('d',8,'다른 압력.pdf'),ranks:{hybrid:2,semantic:1},similarity:.98},
+      ]});
+    }
+    throw new Error(url);
+  }));
+  render(<SearchWorkspace active onNavigate={vi.fn()}/>);
+  await user.click(screen.getByRole('radio',{name:'세 방식 비교'}));
+  await screen.findByLabelText('비교할 컬렉션');
+  await user.type(screen.getByRole('searchbox'),'압력');
+  expect(submit).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button',{name:'비교'}));
+  expect(submit).toHaveBeenCalledWith({question:'압력',collection:'x',allow_model:true,limit:20});
+  const first = ()=>screen.getByLabelText('1위').closest('li')!;
+  expect(first().textContent).toContain('배관 세척.pdf');
+  await user.click(screen.getByRole('radio',{name:'의미 순위'}));
+  expect(first().textContent).toContain('다른 압력.pdf');
+  expect(within(first()).getAllByRole('link',{name:/원문 보기/})[0].getAttribute('href')).toContain('run='+run);
+  await user.click(screen.getByRole('radio',{name:'키워드 순위'}));
+  expect(screen.queryByText('다른 압력.pdf')).toBeNull();
+  expect(submit).toHaveBeenCalledTimes(1);
+  await user.type(screen.getByRole('searchbox'),' 기준');
+  expect(screen.queryByRole('region',{name:'검색 결과'})).toBeNull();
+});
+
+it('세 방식 비교는 연결된 Milvus부터 열고, 직접 고른 로컬 범위는 유지한다',async()=>{
+  const user=userEvent.setup();
+  const groups=[
+    {id:'local',state:'linked',model:'test',storage:'local',collection:'docops_test',dims:2,documents:2},
+    {id:'old',state:'milvus',model:'test',storage:'milvus',collection:'old',dims:2,documents:1},
+    {id:'live',state:'linked',model:'test',storage:'milvus',db:'default',collection:'qc_docs',dims:2,documents:1},
+  ];
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url==='/api/search/status' ? json(status) : json({collections:groups})));
+  const navigate=vi.fn();
+  const {rerender}=render(<SearchWorkspace active onNavigate={navigate}/>);
+  await user.click(screen.getByRole('radio',{name:'세 방식 비교'}));
+  const selector=await screen.findByLabelText('비교할 컬렉션');
+  expect(selector).toHaveProperty('value','live');
+  expect(within(selector).getAllByRole('option')).toHaveLength(2);
+  await user.selectOptions(selector,'local');
+  rerender(<SearchWorkspace active={false} onNavigate={navigate}/>);
+  rerender(<SearchWorkspace active onNavigate={navigate}/>);
+  expect(await screen.findByLabelText('비교할 컬렉션')).toHaveProperty('value','local');
+});

@@ -10,29 +10,28 @@ import { ChunkModal, type PanelState } from './vectordb/VdbPanel';
 import Overview from './vectordb/Overview';
 import PartitionModal, { type PartRef } from './vectordb/PartitionModal';
 import './vectordb.css';
+import { WorkspaceLink } from './WorkspaceLink';
+import CollectionManager from './vectordb/CollectionManager';
+import VectorInventory from './vectordb/VectorInventory';
+import './vectorTools.css';
 import ManagedVectors from './vectordb/ManagedVectors';
 import type { WorkspaceRoute } from './navigation';
 
-export default function VectorDbWorkspace({ active, requested, semantic, onNavigate }: {
-  active:boolean; requested?:string; semantic?:boolean; onNavigate?:(route:WorkspaceRoute)=>void;
+export default function VectorDbWorkspace({ active, requested, view, onNavigate }: {
+  active:boolean; requested?:string; view?:'semantic'|'browse'|'collections'; onNavigate:(route:WorkspaceRoute)=>void;
 }) {
-  const linked=!!requested || !!semantic;
-  const [managed,setManaged]=useState(linked);
-  const [started,setStarted]=useState(active && !linked);
-  useEffect(()=>{if(active) setManaged(linked);},[active,linked]);
-  useEffect(()=>{if(active && !managed && !linked) setStarted(true);},[active,managed,linked]);
+  const selected = view ?? (requested ? 'semantic' : 'inventory');
   return <>
-    <Segmented className="mv-switch" label="벡터 DB 작업" value={managed ? 'semantic' : 'browse'}
-      options={[{id:'browse', label:'컬렉션 탐색'}, {id:'semantic', label:'임베딩한 문서 · 의미 검색'}]}
-      onChange={view => {
-        const next = view === 'semantic';
-        if (next === managed) return;
-        setManaged(next);
-        if (!next) setStarted(true);
-        onNavigate?.(next ? {page:'vectordb', vectorTab:'semantic'} : {page:'vectordb'});
-      }}/>
-    {active && managed && <ManagedVectors requested={requested} onNavigate={onNavigate}/>}
-    {started && <div hidden={managed}><VectorDbScreen active={active && !managed}/></div>}
+    <div className="vt-nav">
+      <Segmented className="mv-switch" label="벡터 DB 작업" value={selected}
+        options={[{id:'inventory', label:'벡터 관리'}, {id:'collections',label:'Milvus 컬렉션'}, {id:'semantic', label:'임베딩한 문서 · 의미 검색'}, {id:'browse', label:'컬렉션 탐색'}]}
+        onChange={next => { if (next!==selected) onNavigate(next==='inventory' ? {page:'vectordb'} : {page:'vectordb',vectorTab:next}); }}/>
+      <WorkspaceLink to={{page:'milvus'}} onNavigate={onNavigate}>벡터 DB 연결 <ArrowRight size={14}/></WorkspaceLink>
+    </div>
+    <VectorInventory active={active && selected==='inventory'} onNavigate={onNavigate}/>
+    {active && selected==='collections' && <CollectionManager onNavigate={onNavigate} doc={requested}/>}
+    {active && selected==='semantic' && <ManagedVectors requested={requested} onNavigate={onNavigate}/>}
+    {active && selected==='browse' && <VectorDbScreen active={active}/>}
   </>;
 }
 
@@ -218,7 +217,6 @@ function SourcePanel({ info, source, fallback, tree, busy, stale, tip, onSource,
       <MilvusControl info={info} tip={tip} />
       {stale && tree && <span className="ui-pill is-warn" role="status">새로고침 실패 · 이전 집계</span>}
       {fallback && example && <details className="vdb-source-details"><summary>연결 오류 상세</summary><p>{fallback}</p></details>}
-      {!milvus.configured && <details className="vdb-source-details"><summary>연결 설정</summary><p>서버의 <code>.env</code>에 <code>MILVUS_URI</code>와 필요한 경우 <code>MILVUS_TOKEN</code>, <code>MILVUS_DB</code>를 설정한 뒤 서버를 다시 시작하세요.</p></details>}
     </div>
     <dl className="vdb-summary" aria-label="데이터 출처 집계" aria-busy={busy}>
       {SUMMARY.map(({ key, label, unit }) => <div key={key}><dt>{label}</dt><dd>{tree ? <>{fmtCount(tree.totals[key])}<small>{unit}</small></> : '—'}</dd></div>)}

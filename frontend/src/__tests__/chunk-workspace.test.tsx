@@ -133,7 +133,7 @@ it('커서 분할을 되돌리고 병합한 초안을 확인 후 적용한다. �
   await screen.findByText(/청크를 저장하고 키워드 색인을/);
   expect(writes).toHaveBeenCalledWith('/api/retrieval/workspace/d/apply',{run_id:'r',revision:'v1',items:[{refs:[0,1],text:'First. Second.\n\nLast.'}]});
   await user.click(button('임베딩'));
-  expect(screen.getByText(/이 PC · Milvus 미연결/)).toBeTruthy();
+  expect(screen.getByText(/콘솔 PC · Milvus 미연결/)).toBeTruthy();
   expect(writes).toHaveBeenCalledTimes(1);
   await user.click(button('임베딩 실행'));
   expect((await screen.findByRole('link',{name:'로컬 벡터 보기'})).getAttribute('href')).toContain('view=vectordb&doc=d');
@@ -357,7 +357,8 @@ it('Milvus 서버와 DB를 보여 주고 사용자가 실행해야 적재를 요
   const original=vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation((url,opts)=> String(url)==='/api/retrieval/config'?
     Promise.resolve(response({connections:[{key:'embed',configured:true,label:'시험',models:['model']}],
-      milvus:{configured:true,uri:'https://db.invalid',target:'server-db',db:'default'}})):original(url,opts));
+      milvus:{configured:true,uri:'https://db.invalid',target:'server-db',db:'default',
+        collections:[{name:'qc_docs',id:'56789',model:null,dims:4},{name:'another',id:'99999',model:'other',dims:4}]}})):original(url,opts));
   const {user}=desk('d');
   await findDetail('First. Second.');
   await user.click(button('임베딩'));
@@ -365,10 +366,13 @@ it('Milvus 서버와 DB를 보여 주고 사용자가 실행해야 적재를 요
   expect(select).toHaveProperty('value','milvus');
   expect(screen.getByRole('option',{name:/db.invalid/})).toBeTruthy();
   await user.selectOptions(select,'local');
+  expect(screen.queryByLabelText('저장 컬렉션')).toBeNull();
   await user.selectOptions(select,'milvus');
+  expect(screen.getByRole('option',{name:/another/})).toHaveProperty('disabled',true);
+  await user.selectOptions(screen.getByLabelText('저장 컬렉션'),'56789');
   expect(writes).not.toHaveBeenCalled();
   await user.click(button('임베딩 실행'));
-  expect(writes).toHaveBeenCalledWith('/api/retrieval/workspace/d/embed',expect.objectContaining({allow_model:true,destination:'milvus',target:'server-db'}));
+  expect(writes).toHaveBeenCalledWith('/api/retrieval/workspace/d/embed',expect.objectContaining({allow_model:true,destination:'milvus',target:'server-db',collection:'qc_docs',collection_id:'56789'}));
 });
 
 it('세 방식 비교는 선택한 크기와 두 모델을 유지하고 실행 없이 비교로 이동한다',async()=>{

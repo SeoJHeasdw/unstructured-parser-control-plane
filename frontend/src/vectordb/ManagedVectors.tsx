@@ -3,12 +3,13 @@ import { ArrowUpRight, Database, RefreshCw, Search } from 'lucide-react';
 import { getDocumentChunks } from '../api/live';
 import { managedCollections, searchCollection, type ManagedCollection, type VectorDocument, type VectorMatch } from '../api/retrieval';
 import { errorText, fmtInt } from '../retrieval/shared';
+import { SourceLink } from '../SourceLink';
 import { WorkspaceLink } from '../WorkspaceLink';
 import type { WorkspaceRoute } from '../navigation';
 import './managedVectors.css';
 
 type Props = {requested?:string; onNavigate?:(route:WorkspaceRoute)=>void};
-const locationLabel = (item:ManagedCollection) => item.storage==='local'?'이 PC':`Milvus · ${item.db}`;
+const locationLabel = (item:ManagedCollection) => item.storage==='local'?'콘솔 PC':`Milvus · ${item.db}`;
 
 export default function ManagedVectors({requested,onNavigate}:Props) {
   const [groups,setGroups] = useState<ManagedCollection[]>();
@@ -22,6 +23,11 @@ export default function ManagedVectors({requested,onNavigate}:Props) {
       if (ctl.signal.aborted) return;
       setGroups(items);
       const linked=items.find(g=>g.documents.some(d=>d.id===requested));
+      if (requested && !linked) {
+        setError('이 문서의 벡터 연결이 바뀌었습니다. 벡터 관리에서 상태를 확인하세요.');
+        setSelected('');
+        return;
+      }
       setSelected(current=>linked?.id ?? items.find(g=>g.id===current)?.id ?? items[0]?.id ?? '');
     }).catch(e=>{if(!ctl.signal.aborted) setError(errorText(e));});
     return ()=>ctl.abort();
@@ -31,14 +37,14 @@ export default function ManagedVectors({requested,onNavigate}:Props) {
     <header className="mv-head">
       <Database size={17}/><strong>저장한 벡터</strong>
       {group && <select className="ui-select" aria-label="벡터 컬렉션" value={selected} onChange={e=>setSelected(e.target.value)}>
-        {groups!.map(g=><option key={g.id} value={g.id}>{locationLabel(g)} · {g.model} · {fmtInt(g.dims)}차원 · 문서 {fmtInt(g.documents.length)}개</option>)}
+        {groups!.map(g=><option key={g.id} value={g.id}>{locationLabel(g)}{g.storage==='milvus' && ' / '+g.collection} · {g.model} · {fmtInt(g.dims)}차원 · 문서 {fmtInt(g.documents.length)}개</option>)}
       </select>}
       <button className="button-quiet" onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={14}/>목록 새로고침</button>
     </header>
     {error ? <p role="alert">{error}</p> : !groups ? <p role="status">저장된 벡터를 불러오는 중입니다.</p> :
       group ? <Collection key={group.id} group={group} requested={requested} onNavigate={onNavigate}/> :
       <div className="mv-empty"><strong>아직 임베딩한 문서가 없습니다.</strong>
-        <p>청크 작업에서 문서를 선택하고 ‘임베딩’을 실행하세요. Milvus 연결이 없어도 이 PC에 저장할 수 있습니다.</p>
+        <p>청크 작업에서 문서를 선택하고 ‘임베딩’을 실행하세요. Milvus 연결이 없어도 콘솔 PC에 저장할 수 있습니다.</p>
         {onNavigate && <WorkspaceLink to={{page:'chunks',doc:requested}} onNavigate={onNavigate}>청크 작업 열기 <ArrowUpRight size={14}/></WorkspaceLink>}
       </div>}
   </section>;
@@ -97,7 +103,11 @@ function Collection({group,requested,onNavigate}:Props & {group:ManagedCollectio
         {matches ? matches.length ? matches.map((m,i)=><details key={m.doc_id+'-'+m.index} open={i===0}>
           <summary>{i+1}. {m.name} · 청크 {m.index+1} <b>유사도 {m.score.toFixed(3)}</b></summary>
           <p>{m.text}</p>
-          <button className="button-quiet" onClick={()=>choose(m.doc_id)}>문서 청크 보기</button>
+          <div className="vt-match">
+            {m.run_id && onNavigate && <SourceLink doc={m.doc_id} format={m.format} seq={m.seq} edited={m.edited} onNavigate={onNavigate}
+              focus={{run:m.run_id,line:m.line,page:m.regions[0]?.page,sheet:m.regions[0]?.sheet}}/>}
+            <button className="button-quiet" onClick={()=>choose(m.doc_id)}>문서 청크 보기</button>
+          </div>
         </details>) : <p>일치하는 청크가 없습니다.</p> :
           current ? <SavedChunks key={current.id} doc={current} group={group} onNavigate={onNavigate}/> :
           <div className="mv-intro">

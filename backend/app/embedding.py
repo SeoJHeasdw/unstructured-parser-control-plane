@@ -325,6 +325,10 @@ def unit_vector(vec) -> list[float]:
     return [x / norm for x in vec] if norm > 0 else [0.0] * len(vec)
 
 
+def cosine_with_unit_query(query, vector) -> float:
+    return _dot(query, vector) / math.sqrt(_dot(vector, vector))
+
+
 def top_k(query: list[float], vectors: list[list[float] | None], k: int) -> list[tuple[int, float]]:
     """정규화한 벡터의 코사인(내적) 상위 k. 실패한 청크(None)는 뺀다."""
     scored = ((i, _dot(query, v)) for i, v in enumerate(vectors) if v is not None)

@@ -59,6 +59,8 @@ describe('콘솔 셸',()=>{
     await user.click(within(screen.getByRole('navigation', { name: '설정 메뉴' })).getByRole('link', { name: '설정' }));
     expect(screen.getByRole('heading', {level:1, name:'설정'})).toBeTruthy();
     expect(within(screen.getByRole('navigation', {name:'설정 화면'})).getByRole('link', {name:'모델 연결'}).getAttribute('aria-current')).toBe('page');
+    await user.click(within(screen.getByRole('navigation', { name: '설정 화면' })).getByRole('link', { name: '벡터 DB 연결' }));
+    expect(window.location.search).toBe('?view=milvus');
     await user.click(within(screen.getByRole('navigation', { name: '설정 화면' })).getByRole('link', { name: '파싱 설정' }));
     expect(screen.getByRole('heading', {level:1, name:'설정'})).toBeTruthy();
     expect(within(screen.getByRole('navigation', {name:'설정 화면'})).getByRole('link', {name:'파싱 설정'}).getAttribute('aria-current')).toBe('page');

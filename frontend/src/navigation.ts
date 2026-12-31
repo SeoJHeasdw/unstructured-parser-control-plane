@@ -10,9 +10,9 @@ export const destinations = {
   chunks: { label: '청크 작업', group: '문서 처리', icon: Scissors, description: '파일을 골라 나눈 조각을 읽고 수정합니다.', alias: '청킹 관리 분할 병합 행 열 의미 검색 조각 임베딩' },
   chunking: { label: '청킹 비교', group: '문서 처리', icon: Scissors, description: '같은 원문을 여러 전략으로 나누고 청크를 비교합니다.', alias: '청킹 벤치 전략 관리' },
   edgecases: { label: '엣지 케이스', group: '문서 처리', icon: ShieldCheck, description: '파서가 흔히 틀리는 문서 함정과 이 콘솔의 처리(늘 같은 처리·파싱 설정·사람 확인)를 봅니다.', alias: '엣지케이스 함정 사례 숨긴 행 병합 체크박스 변경 추적 가린 글자 메일 OCR 처리 목록 근거 시험' },
-  search: { label: '검색 시험', group: '검색', icon: Search, description: '저장 청크에서 키워드로 찾고, 결과 청크에서 원문 위치로 갑니다. 평가 질문으로 상위 적중률을 잽니다.', alias: '키워드 검색 청크 검색 원문 위치 중복 같은 글 적중률 BM25' },
+  search: { label: '검색 시험', group: '검색', icon: Search, description: '키워드·의미·결합 검색의 순위를 비교하고 원문 위치로 갑니다.', alias: '키워드 검색 청크 검색 원문 위치 중복 같은 글 적중률 BM25' },
   embedding: { label: '임베딩 평가', group: '검색', icon: ListChecks, description: '질문별 검색 정확도와 모델 입력 한도를 비교합니다.', alias: '검색 품질 평가 적중률' },
-  vectordb: { label: '벡터 DB', group: '검색', icon: Database, description: '저장한 청크를 의미로 검색하고 Milvus 컬렉션과 파티션을 조회합니다.', alias: 'Milvus 컬렉션 파티션' },
+  vectordb: { label: '벡터 DB', group: '검색', icon: Database, description: '문서별 벡터 연결을 확인하고 Milvus 컬렉션을 만들거나 관리합니다.', alias: 'Milvus 컬렉션 파티션' },
   'search-design': { label: '검색 설계 참고', group: '검색', icon: BookOpen, description: '현재 검색 흐름, 다음 작업과 에이전트 연동에서 정할 사항을 봅니다.', alias: '검색 계획 검색 파이프라인 로드맵 하이브리드 리랭커' },
   dictionary: { label: '표준 사전', group: '데이터 표준', icon: BookA, description: '용어명을 누르면 원천 컬럼과 구성 단어, 도메인을 함께 볼 수 있습니다.', alias: '데이터 표준 거버넌스 용어 신청 표준 단어 사전 표준 용어 사전 단어 사전 용어 사전 영문약어명 이음동의어 금칙어 도메인 판 지문 단어 ID 단어 정의' },
   rules: { label: '표준 규칙', group: '데이터 표준', icon: ScrollText, description: '규칙을 고르면 처리 방식과 예시, 화면에 뜨는 문구를 볼 수 있습니다.', alias: '규칙 합의 정의 용어집 동의어 유의어 금칙어 분류어 도메인 그룹 형식 TYPE LENGTH DEL_YN 입력 필요 사전으로 채움 이미 매핑됨 상태 뜻 점검 코드' },
@@ -24,6 +24,7 @@ export const destinations = {
   termcheck: { label: '용어 점검', group: '데이터 표준', icon: SpellCheck, description: '용어 사전 Excel 파일을 올려 단어 사전과 맞춰 보고, 빈 칸(단어 조합·LEN·구성 단어 ID·정의)을 채운 Excel을 받습니다.', alias: '데이터 표준 거버넌스 용어 사전 점검 용어 검증 단어 조합 LEN 구성 단어 ID 구성 단어 정의 약어 불일치 영문명 중복 용어 빈 칸 채우기' },
   naming: { label: '이름 변환', group: '데이터 표준', icon: CaseUpper, description: '한글명을 표준단어로 나눠 영문 약어를 만들고, 컬럼명을 한글 후보와 표준 용어로 풉니다.', alias: '데이터 표준 거버넌스 표준화 영문명 영문 약어 물리명 논리명 컬럼명 한글명 단어 분해 표준 용어 약어 생성 명명 규칙' },
   models: { label: '모델 연결', group: '설정', icon: Settings2, description: '게이트웨이 설정과 모델 응답을 확인합니다.', alias: '설정 OCR VLM 리랭커 판단 디시전 생성 임베딩' },
+  milvus: { label: '벡터 DB 연결', group: '설정', icon: Database, description: 'Milvus 주소와 인증을 설정하고 연결을 확인합니다.', alias: 'Milvus 벡터 저장소 토큰' },
   parsing: { label: '파싱 설정', group: '설정', icon: SlidersHorizontal, description: '숨김·접힘·메모·메일 대체 본문처럼 문서마다 답이 갈리는 처리의 기본값을 정합니다.', alias: '설정 파싱 옵션 숨긴 행 열 시트 슬라이드 필터 그룹 접기 가린 글자 덮개 CropBox 숨김 글자 변경 추적 Word 메모 댓글 발표자 메모 details 접힌 상세 메일 본문 HTML 텍스트 그림 설명 기본값' },
 } as const;
 export type Page = keyof typeof destinations;
@@ -32,7 +33,7 @@ export type ReviewMode = 'source' | 'runs';
 /** 원문 대조를 열 때 짚을 곳: 원본의 쪽(PDF)·슬라이드(PPTX)·시트·셀, 결과 줄, 검수 요청(V번호)·자동 대조 지점(S번호), 실행. */
 export type ReviewFocus = { page?: number; sheet?: string; cell?: string; line?: number; check?: string; run?: string };
 /** policy: 파싱 설정에서 짚을 항목 키, edge: 엣지 케이스에서 펼칠 항목 ID, rule: 표준 규칙에서 짚을 규칙 ID. */
-export type WorkspaceRoute = { page: Page; batch?: number; work?: number; bulk?: number; source?: number; passage?: number; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; rule?: string; modelTab?: ModelTabId; vectorTab?:'semantic' };
+export type WorkspaceRoute = { page: Page; batch?: number; work?: number; bulk?: number; source?: number; passage?: number; doc?: string; tab?: DetailTab; review?: ReviewMode; format?: string; sample?: string; focus?: ReviewFocus; policy?: string; edge?: string; rule?: string; modelTab?: ModelTabId; vectorTab?:'semantic'|'browse'|'collections' };
 /** 사이드바 한 항목 아래 탭으로 묶은 화면 */
 export const standardPages = ['dictionary', 'rules', 'candidates', 'changes', 'evidence', 'mapping', 'register', 'termcheck', 'naming'] as const;
 export const standardMenu = ['dictionary','evidence','mapping','candidates'] as const;
@@ -47,7 +48,7 @@ export function standardHome(page: Page) {
   if (page === 'naming' || page === 'register') return 'mapping';
   return page;
 }
-export const sections: readonly (readonly Page[])[] = [['search', 'embedding', 'vectordb', 'search-design'], ['dictionary','rules'], ['candidates','changes'], ['mapping','register','naming'], ['models', 'parsing'], ['chunks', 'chunking']];
+export const sections: readonly (readonly Page[])[] = [['search', 'embedding', 'vectordb', 'search-design'], ['dictionary','rules'], ['candidates','changes'], ['mapping','register','naming'], ['models', 'milvus', 'parsing'], ['chunks', 'chunking']];
 export const sectionOf = (page: Page) => sections.find(pages => pages.includes(page));
 
 const positive = (value: string | null) => {
@@ -83,8 +84,8 @@ function readRoute(): WorkspaceRoute {
   const doc = params.get('doc') || undefined;
   const tab = params.get('tab'), review = params.get('review');
   if (page === 'models' && (tab === 'chat' || tab === 'embed' || tab === 'ocr' || tab === 'reranker' || tab === 'decision')) return {page, doc, modelTab:tab};
-  if (page === 'vectordb' && tab==='semantic') return {page, doc, vectorTab:tab};
-  if (page === 'chunks' || page === 'vectordb') return { page, doc };
+  if (page === 'vectordb' && (tab==='semantic' || tab==='browse' || tab==='collections')) return {page, doc, vectorTab:tab};
+  if (page === 'chunks' || page === 'vectordb' || page === 'milvus') return { page, doc };
   if (page === 'chunking') return { page, doc, sample: doc ? undefined : params.get('sample') || undefined };
   if (page === 'parsers') return { page, format: params.has('format') ? params.get('format')!.toUpperCase() : undefined };
   if (page === 'parsing') return { page, policy: /^[a-z_]{1,40}$/.test(params.get('policy') ?? '') ? params.get('policy')! : undefined };

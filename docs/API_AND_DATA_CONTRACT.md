@@ -8,8 +8,8 @@
 - **실제 로컬 경로:** `POST /api/live/documents`로 선택한 파일 바이트가 서버로 전송되어 로컬에 저장된다. 파싱은 업로드와 별개인 `POST .../{id}/process` 요청을 받은 후에만 시작된다. 예시 데이터 API(`GET /api/data`)와 예시 계보는 2026-12-11에 지웠다. 남은 예시는 청킹 비교의 합성 원문(`/api/retrieval/sample*`)과 Milvus 미연결 때의 벡터 DB 예시(`/api/vectordb/example/*`)다.
 - **허용 폴더 경로(2026-11-25):** `POST /api/live/import`는 파일 바이트를 받지 않는다. 화면은 허용 폴더 기준 상대 경로만 보내고, 서버가 그 파일을 직접 읽어 업로드와 같은 규칙으로 저장한다. 브라우저 파일 첨부·전송이 보안 프로그램으로 막힌 PC용이다. 허용 폴더는 `DOCOPS_AGENT_ROOTS`(작업 도구와 같은 이름, 서버는 `.env`·환경 변수에서 읽음)로만 정하고 API로 바꿀 수 없다. 비우면 저장소의 `samples/`. 저장만 하고 파싱은 시작하지 않는다.
 - 다음 표의 **문서**는 실제 로컬 경로의 `LiveDocument`다. 파일에서 확인한 확장자에 따른 처리 후보일 뿐, 파일 내용·품질·문서 업무 분류가 검증됐다는 뜻은 아니다.
-- 런타임은 단일 로컬 서버·단일 사용자용 실험 구성이다. 접근 제어, 다중 사용자·원천 연동·영속 작업 큐·검색 인덱스·게이트웨이 API는 현재 구현 범위가 아니다.
-- **청킹과 검색**은 `/api/retrieval`에서 분할·저장·임베딩·의미 검색·평가를 처리한다. Milvus 쓰기는 사용자가 확정한 청크를 지정한 서버에 적재할 때만 수행한다. `/api/vectordb`는 예시와 Milvus 컬렉션의 읽기 전용 탐색에 쓴다. 문서 계보(`/api/lineage`)는 업로드 목록과 저장된 구조 분석 결과로 계산만 한다(화면은 지웠고, 판·중복 관계를 보일 때 쓴다).
+- 문서 처리는 PC별 로컬 서버에서 운영한다. 같은 망에서 접근할 수 있으며, 사용자 인증과 문서별 접근 제어는 구현하지 않았다.
+- **청킹과 검색**은 `/api/retrieval`에서 분할·저장·임베딩·벡터 상태·의미 검색·순위 비교·평가를 처리한다. 전체 키워드 검색과 그 평가는 `/api/search`에서 처리한다. Milvus 쓰기는 사용자가 확정한 청크 적재와 명시적인 컬렉션 관리 동작에서 수행한다. `/api/vectordb`에 호스트 연결 설정, 컬렉션 관리와 읽기 전용 탐색을 둔다. 문서 계보(`/api/lineage`)는 업로드 목록과 저장된 구조 분석 결과로 계산만 한다(화면은 지웠고, 판·중복 관계를 보일 때 쓴다).
 
 - **저장소 표식(2026-11-24):** 모든 응답에 `x-docops-runtime` 헤더가 붙는다. 값은 서버 저장소 경로(`DOCOPS_RUNTIME_DIR`)의 정규화 경로 SHA-256이다. 실행기(`launch_local.py`)와 작업 에이전트 도구가 포트를 찾을 때 같은 저장소의 서버인지 비교한다. 이전에는 `run.sh` 실행기만 붙였다. 작업 에이전트 도구(MCP·CLI)는 이 API를 그대로 부르는 클라이언트이며 새 엔드포인트는 없다([작업 에이전트 도구](AGENT_TOOLS.md)).
 
@@ -120,6 +120,8 @@
 | `GET /api/retrieval/documents`, `GET /api/retrieval/samples` | 청킹 원문 후보: 성공 결과가 있는 실제 문서 / 합성 예시 3종(`sop` 절차서, `report` 그림 많은 점검 보고서, `coa` 표 많은 시험 성적서)과 요소 구성 | `200` | |
 | `POST /api/retrieval/chunk` | `{source: {doc_id, run_id?} · {sample} · {text,name}, strategies(1~6개), limit_tokens, parallelism?, embed?, generate?, summary_only?}`(`run_id`, 2026-12-10: 그 문서의 성공 실행 하나를 골라 나눈다. 없으면 문서가 지금 가리키는 결과. 다른 문서·없는 실행은 `404`. 고른 실행이 최신이 아니면 `source.is_stale`) → 원문 요소 목록(제목·본문·목록·표·그림·캡션·코드·반복 머리말, 쪽)과 전략별 청크·통계·요소별 결과(`outcomes`, `by_kind`). 실제 문서(2026-11-27)는 `source`에 나눈 본문의 성공 실행 `run_id`·`text_sha256`과 그 실행의 판정 `qc:{state, label, unresolved, rule_version}`를 주고, 청크마다 청크 글을 만든 구간(`source_spans`, 아래)이 덮는 원본 영역 `regions:[{page}\|{sheet}]`와 **그 구간과 겹치는, 사람이 아직 판정하지 않은 의심점** `qc:[{key, id, severity, kind, message, page, sheet, cell, line, line_end, source_hit, result_hit, source_layer}]`(최대 12)·`qc_total`, 표시 `unverified`를 붙인다(청킹을 막지는 않는다). 전략은 기준선 4종(고정·재귀·문장·제목 구조)과 요소 인지·부모-자식·페이지 단위, 의미 기반(`semantic`), 문맥 기반(`context`), 문맥 + 의미(`hybrid`)다. 의미 기반은 캐시에 있는 문장 임베딩만 쓰고, 없으면 그 전략만 `pending {missing,total,model}`으로 돌려준다. 사용자가 '나누기'를 누른 요청(`embed: true`)에서만 임베딩 연결을 호출하고 결과를 캐시에 넣는다. 문맥 경계는 `generate:true`일 때만 생성한다. 세부 계약은 §13 참고 | `200` | `400` 원문·전략 오류, `404` 문서 없음, `409` 성공 결과 없음, `413` 원문·청크 수 한도 초과 |
 | `GET /api/retrieval/collections` | 현재 성공 실행에 연결된 벡터 컬렉션과 문서 메타데이터. 예시 제외 | `200` | |
+| `GET /api/retrieval/inventory` | 파싱 성공 이력이 있는 문서의 벡터 관리 목록. `state` 상태, `q` 이름 일부·D번호, `offset` 0부터, `limit` 1~200(기본 50). 전체 상태별 수와 컬렉션 요약, 필터 결과 수와 문서 한 쪽을 반환한다. 모델과 Milvus 호출 없음 | `200` | `422` 범위 밖 |
+| `POST /api/retrieval/compare-search` | `{collection, doc_id?, question, limit?, allow_model:true}` 같은 범위의 키워드·의미·결합 검색. 결과 수는 방식별 1~50(기본 10). §13 | `200` | `400` 질문·모델·개수 오류, `409` 대상 변경, Milvus 오류 |
 | `POST /api/retrieval/search` | `{collection, doc_id?, question, allow_model:true}`으로 선택 범위의 청크 검색 | `200` | `400` 질문·모델 오류, `409` 대상 변경, `502` 등 Milvus 오류 |
 | `POST /api/retrieval/tokens` | 고른 연결·모델로 표본 텍스트(최대 16개)를 임베딩해 실제 토큰 수·차원을 잰다. **외부 모델 호출** | `200` | `400` 표본 오류, `409` 연결 미설정 |
 | `GET`·`PUT /api/retrieval/questions`, `POST .../questions/parse`, `GET .../questions/export?format=csv\|jsonl` | 평가 질문 세트(질문·정답 문서·정답 구절). `runtime/retrieval/questions.json`에 저장 | `200` | `400` 형식 오류, `409` 저장 파일 읽기 실패 |
@@ -128,7 +130,10 @@
 | `POST /api/retrieval/plan` | `{doc_ids, preset, models}` → 고른 청킹으로 나눈 청크 수와 모델별 입력 한도 초과 청크·벡터 용량, 유형별 질문 수. 외부 호출 없음 | `200` | 알 수 없는 문서는 `errors`에 담음 |
 | `GET /api/retrieval/runs/current` | 지금(또는 마지막) 평가. 화면이 처음 열릴 때 평가를 **찾는 데만** 쓴다 | `200`, `{run}`(없으면 `null`) | |
 | `GET /api/retrieval/runs/{id}`, `POST .../runs/{id}/cancel`, `GET .../runs/{id}/questions/{index}?combo=` (2026-12-10) | 그 실행의 진행 상태와 결과, 그 실행만 취소(`{cancelled}`; 다른 평가는 취소하지 않음, 계획을 만드는 중이면 예약을 풀어 시작하지 않게 함), 질문별 검색 결과. 질문별 상세는 지금 평가만 메모리에 있다. 다른 평가로 바뀌었거나 서버를 다시 켜 상세가 없으면 **`410`**(다른 평가의 질문을 대신 주지 않는다). `…/runs/current/cancel`은 지금 평가를 취소하고, 계획을 만드는 중이면 그 준비를 취소한다. 화면은 시작 요청이 끝나야 실행 ID를 알므로 '준비 취소' 버튼이 이 경로를 쓰고, 시작 요청은 `409`(시작하기 전에 취소)로 끝난다. 예전 화면용 `…/runs/current/questions/{index}`는 지금 평가에 그대로 작용한다 | `200` | `404` 모르는 평가·질문, `410` 바뀐 평가의 상세(사유 문장) |
-| `GET /api/vectordb/sources`, `POST /api/vectordb/milvus/check` | 출처(예시 데이터·Milvus)와 연결 설정의 공개 정보(토큰 값 제외), Milvus 연결 확인. `sources`는 Milvus에 요청하지 않으며, 최근 연결 실패로 쉬는 중이면 `milvus.unreachable`(`retry_in`초, `error`)을 담고 기본 출처를 `example`로 돌려준다. `check`는 사용자가 누를 때만 실제로 요청하고 쉬는 상태를 풀어 다시 시도한다 | `200` | |
+| `GET /api/vectordb/milvus/collections` | 설정한 서버·DB와 대상 지문, 컬렉션·필드 목록, 임베딩 모델 확인에서 측정한 차원. 미설정이면 `configured:false`와 빈 목록 | `200` | Milvus 오류 |
+| `POST`, `PATCH`, `DELETE /api/vectordb/milvus/collections` | 생성 `{target,name,dims}`, 이름 변경 `{target,name,id,revision,new_name}`, 삭제 `{target,name,id,revision,confirm}`. §13 | `200` | `400` 입력, `409` 변경·중복·관리 범위 밖, `502` 등 외부 오류 |
+| `GET /api/vectordb/milvus/settings`, `PUT /api/vectordb/milvus/settings` | `GET`은 공개 설정과 `origin`(env 또는 saved)·`revision`을 반환한다. `PUT`은 `{revision, uri, db, timeout, token?, clear_token?}` 저장 또는 `{revision, use_env:true}`로 서버 환경 설정 복원. 네트워크 호출 없음 | `200` | `400` 설정 오류, `409` 오래 열린 화면 |
+| `GET /api/vectordb/sources`, `POST /api/vectordb/milvus/check` | 출처(예시 데이터·Milvus)와 연결 설정의 공개 정보(토큰 값 제외), Milvus 연결 확인. `sources`는 Milvus에 요청하지 않으며, 최근 연결 실패로 쉬는 중이면 `milvus.unreachable`(`retry_in`초, `error`)을 담고 기본 출처를 `example`로 돌려준다. `check`는 사용자가 누를 때만 실제로 요청하고 쉬는 상태를 풀어 다시 시도한다. 본문이 없으면 현재 연결, 저장과 같은 본문을 주면 저장 전 초안을 확인한다 | `200` | |
 | `GET /api/vectordb/{source}/tree`, `GET .../collection?db=&name=` | 데이터베이스·컬렉션·파티션 트리, 컬렉션 스키마·인덱스·감지한 필드 역할(텍스트·문서·순서·쪽) | `200` | Milvus 오류의 상태 코드와 메시지를 그대로 전달. 연결 실패(연결 거부·시간 초과·인증서)와 `collections/list`의 HTTP 404(Milvus REST v2 주소가 아님)가 나면 같은 주소로 30초(`UNREACHABLE_COOLDOWN`) 동안 요청을 보내지 않고 `503`으로 바로 답한다. 첫 오류는 원래 메시지(`502`/`504`)를 보여 준다 |
 | `POST /api/vectordb/{source}/browse`, `/chunk`, `/similar`, `/documents`, `/document` | 청크 조회(필터·파티션·페이지, `offset+limit` 16,384 미만), 청크 상세, 유사 청크, 문서 값 목록, 한 문서의 청크를 순서대로 다시 읽기. **읽기 전용**, 쓰기·삭제 요청 없음 | `200` | `422` 요청 값 오류, Milvus 오류 전달 |
 
@@ -746,17 +751,35 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 ### 확정 청크의 벡터 저장과 검색
 
+- **연결**. 설정 › 벡터 DB 연결에서 저장한 값은 호스트 `runtime/settings/connections.json`의 `milvus` 항목에 둔다. 서버 환경의 `MILVUS_URI`·`MILVUS_DB`·`MILVUS_TOKEN`·`MILVUS_TIMEOUT`보다 우선하며 다음 요청부터 탐색·적재·검색에 함께 쓴다. 사내 인증서 경로는 서버 환경을 따른다. 주소는 인증과 쿼리가 없는 HTTP(S), DB 기본값은 `default`, 대기 시간은 3~3,600초다. 토큰은 응답에 유무만 표시한다. 주소가 같으면 빈 토큰 입력은 기존 토큰을 유지하고, 주소가 바뀌면 새 토큰이나 `clear_token:true`가 필요하다. 저장 전 조회와 저장 모두 현재 `revision`을 확인한다. 확인은 DB 목록 조회이며 생성·적재 권한 검사는 포함하지 않는다.
+- **목록**. `inventory`는 필터 전 `counts`와 `collections`, 필터 후 `total`과 `documents`를 돌려준다. 파싱 상태가 완료가 아니면 `stale`, 최신 성공본의 청크가 없으면 `pending`, 청킹 실패는 `failed`, 벡터 연결이 없으면 `unlinked`다. 적재 당시와 현재 Milvus 대상이 다르면 `milvus`, 모델이 없거나 연결이 달라졌으면 `model`, 나머지는 `linked`다. 연결 여부는 콘솔의 기록과 설정을 대조한 결과다. 캐시 파일이나 Milvus의 실제 행은 조회하지 않는다.
+
 - `GET /api/retrieval/config`는 `milvus`에 표시용 주소·DB와 연결 식별값 `target`을 포함한다. `workspace/{id}/embed`의 `destination`은 `local`(생략 시 기본) 또는 `milvus`다. Milvus 적재 요청에는 현재 `target`이 일치해야 한다. 모델과 게이트웨이 주소 지문, 문서 접두어, 차원별로 컬렉션을 구분한다. 로컬 벡터 캐시는 양쪽에서 재사용한다.
-- Milvus REST v2 전용 컬렉션 이름은 `docops_`와 해시 20자리다. 최초 생성 시 `id` 기본 키, `doc_id`, `batch_id`, `chunk_index`, `text`(최대 65,535바이트), `vector`(FloatVector, AUTOINDEX, COSINE)를 둔다. `batch_id`는 문서·파싱 실행·청크 버전의 지문, 기본 키는 해당 지문과 순번의 지문이다. 같은 버전은 같은 키로 upsert한다. 응답 건수와 현재 버전을 확인한 뒤에만 문서의 검색 대상에 연결한다. 실패 시 로컬로 저장 위치를 임의 변경하지 않는다.
-- `/collections`는 이 콘솔에서 임베딩한 최신 성공 실행의 저장 청크만 묶는다. `/search`는 응답의 그룹 `id`를 `collection`으로 받고 선택적으로 한 문서로 좁힌다. 저장 시점과 같은 모델로 질문을 벡터화한 뒤 로컬은 코사인 유사도, Milvus는 현재 `batch_id` 범위에서 Strong 일관성으로 상위 5개를 조회한다. `matches`에 `doc_id, name, index, score, text`를 돌려준다. 실행 중 검색 대상이 바뀌면 409다. 이전 판 및 부분 적재분은 외부 DB에서 자동으로 지우지 않는다.
+- Milvus REST v2 자동 컬렉션 이름은 `docops_`와 해시 20자리다. 최초 생성 시 `id` 기본 키, `doc_id`, `batch_id`, `chunk_index`, `text`(최대 65,535바이트), `vector`(FloatVector, AUTOINDEX, COSINE)를 둔다. `batch_id`는 문서·파싱 실행·청크 버전의 지문, 기본 키는 해당 지문과 순번의 지문이다. 같은 버전은 같은 키로 upsert한다. 응답 건수와 현재 버전을 확인한 뒤에만 문서의 검색 대상에 연결한다. 실패 시 로컬로 저장 위치를 임의 변경하지 않는다.
+- `/collections`는 이 콘솔에서 임베딩한 최신 성공 실행의 저장 청크만 묶는다. `/search`는 응답의 그룹 `id`를 `collection`으로 받고 선택적으로 한 문서로 좁힌다. 저장 시점과 같은 모델로 질문을 벡터화한 뒤 로컬은 코사인 유사도, Milvus는 현재 `batch_id` 범위에서 Strong 일관성으로 상위 5개를 조회한다. `matches`에 `doc_id, name, index, score, text`와 저장 청크에서 확인한 `run_id, seq, format, regions, line, edited`를 돌려준다. 외부 본문이 같은 위치의 저장 청크와 다르면 409다. 실행 중 검색 대상이 바뀌면 409다. 이전 판 및 부분 적재분은 외부 DB에서 자동으로 지우지 않는다.
+
+### Milvus 컬렉션 관리
+
+- 관리 API는 설정한 DB에만 요청한다. 생성 시 1~255자의 영문·숫자·밑줄을 허용한다. 숫자로 시작하는 이름과 자동 컬렉션용 `docops_` 접두어는 사용할 수 없다. 차원은 2~32,768의 정수다. 자동 컬렉션과 같은 여섯 필드, COSINE과 AUTOINDEX로 생성한다.
+- `documents.sqlite3`의 `milvus_collections`에 서버·DB 지문, Milvus 컬렉션 ID, 이름·차원, 설명에 넣은 생성 표식과 적재 모델을 기록한다. 64비트 ID는 화면과 문자열로 주고받는다. 서버에 등록 기록이 없거나 외부 ID·이름·표식이 다르면 조회만 허용한다. 문서 처리 초기화로 이 DB를 없애면 외부 컬렉션은 그대로 남고 관리 기록이 사라진다.
+- `GET /api/retrieval/config`의 `milvus.collections`는 호스트의 등록 목록이다. 청크 적재 요청에서 `collection`과 `collection_id`를 함께 보내면 적재 전 실제 대상과 차원·스키마를 확인한다. 첫 upsert 직전에 모델과 게이트웨이 지문을 고정한다. 부분 적재 후 다른 모델이 섞이지 않도록 실패한 경우에도 고정값을 보존한다. 두 필드를 생략하면 자동 컬렉션을 쓴다.
+- 이름 변경과 삭제 직전에 대상 지문, 식별자, 이름, 모델, 행 수, 별칭과 문서 연결의 변경을 확인한다. 이름을 바꾸면 연결된 청크의 컬렉션 이름도 고친다. 삭제에는 정확히 같은 이름을 `confirm`으로 보내야 하며, 삭제 뒤 해당 ID의 벡터 연결만 푼다. REST 요청과 로컬 갱신은 별도 트랜잭션이다. 통신이 끊기거나 서버 밖에서 바꾸면 두 저장소를 대조해야 한다.
+
+### 한 컬렉션에서 검색 순위 비교
+
+`POST /api/retrieval/compare-search`는 컬렉션 또는 그 안의 한 문서를 고정한다. 의미 검색은 질문 임베딩 한 번으로 상위 100곳을 찾는다. 키워드는 같은 문서들로 후보를 먼저 제한하고 §14의 규칙으로 상위 100묶음을 찾는다. FTS5의 문서 빈도 등 통계는 전체 색인을 기준으로 한다. 의미 후보 중 같은 글이 100곳을 차지하면 다른 근거가 밀릴 수 있다.
+
+- 같은 글의 위치를 모으고 각 방식에서 첫 등장 순서로 순위를 정한다. 결합 순위는 번호·수치 일치 수 내림차순, 같으면 `Σ 1/(60 + 순위)` 내림차순이다. 한 방식에만 나온 근거는 해당 방식만 더한다. 응답은 세 방식 각각의 상위 `limit`에 든 결과의 합집합을 결합 순서로 준다.
+- §14의 결과와 원문 위치·검수 정보에 `ranks.keyword`·`ranks.semantic`(후보 밖이면 해당 키 생략), `ranks.hybrid`, `similarity`(의미 후보 밖은 null)를 붙인다. `score`는 결합에 쓴 순위 역수 합이다. `documents`·`chunks`는 해당 검색 범위이고 `timing_ms`는 의미 검색(범위 조회와 모델 호출 포함), 키워드 검색, 전체(결합·검수·대상 재확인 포함)의 서버 측 경과 시간이다. 대상이 달라지면 409다.
+- 이 API는 질문 하나의 결과를 비교한다. 평가 질문 전체의 적중률을 계산하는 `/api/search/evaluate`와 모델·청킹 조합을 평가하는 `/api/retrieval/runs`는 각각 별도로 실행한다.
 
 ## 14. 키워드 검색 (2026-12-11)
 
 저장 청크(§13)를 외부 호출 없이 찾는다(`app/search.py`). 임베딩 연결이 없어도 돈다. 화면은 검색 › 검색 시험.
 
-- **색인 조각:** 글을 NFKC·소문자로 맞춘 뒤, 한글·한자·가나 묶음은 두 글자 조각(색인에는 한 글자도 넣어 한 글자 질문도 맞는다), 영문·숫자는 낱말로 나눈다. `SOP-QC-0040`·`0.19`처럼 `.-_/`로 이은 것은 조각마다 넣고 이어 붙인 `c_sopqc0040`·`c_0p19`도 넣는다. 수치+단위(`0.19 bar`, `-70 ℃`, `40%`, 정해 둔 단위 목록만)는 `u_0p19bar`·`u_70degc`·`u_40pct`를 넣는다. 청크마다 제목 경로와 본문의 조각을 `chunk_fts`에 둔다(청크를 저장할 때 함께 바꾼다). 검색 코드가 바뀌면 전략 키가 바뀌어 자동 생성 대상 문서를 다시 나누고 색인한다.
-- **순위:** 질문 조각 중 하나라도 있는 청크를 FTS5 `bm25()` 순으로 읽는다. 첫 300곳은 중복 위치까지 남기고 서로 다른 본문이 300개가 될 때까지 새 본문을 더 찾는다. 같은 기준으로 전체 훑기 결과도 고른다. 그 뒤 '그대로 맞아야 하는 조각'(`c_`·`u_`와 숫자가 든 낱말) 중 청크에 있는 수가 많은 것을 먼저, 같으면 BM25 순으로 놓는다. `0.19 bar`를 물으면 `10.19 bar` 청크보다 `0.19 bar` 청크가 먼저 온다. 결과의 `exact`/`exact_total`이 그 수다.
-- **같은 글 접기:** 순위를 매길 때 글이 같은 청크(NFKC·대소문자·연속 공백을 맞춘 글의 SHA-256, 청크의 `text_key`)는 가장 앞선 것 하나로 접고 나머지를 `same`에 둔다. 그래서 접은 뒤에도 서로 다른 근거가 상위를 채운다. `same_file`은 그 자리의 원본 파일이 대표 결과와 바이트까지 같은지(`source_sha256`)다. 접힌 각 위치에도 자기 실행의 `is_stale`, `flags`, `qc_counts`가 있다. 문서·청크 기록은 접지 않고 남는다.
+- **색인 조각:** 글을 NFKC·소문자로 맞춘 뒤, 한글·한자·가나 묶음은 두 글자 조각(색인에는 한 글자도 넣어 한 글자 질문도 맞는다), 영문·숫자는 낱말로 나눈다. `SOP-QC-0040`·`0.19`처럼 `.-_/`로 이은 것은 조각마다 넣고 이어 붙인 `c_sopqc0040`·`c_0p19`도 넣는다. 수량은 부호를 포함한 수(`s_0p19`), 단위와 분모까지 확인한 이름(`q_0p19bar`·`q_n70deg_c`·`q_40pct`), 후보를 찾는 느슨한 이름(`u_0p19bar` 등)으로 나눈다. 청크마다 제목 경로와 본문의 조각을 `chunk_fts`에 둔다(청크를 저장할 때 함께 바꾼다). 검색 코드가 바뀌면 전략 키가 바뀌어 자동 생성 대상 문서를 다시 나누고 색인한다.
+- **순위:** 질문 조각 중 하나라도 있는 청크를 FTS5 `bm25()` 순으로 읽는다. 첫 300곳은 중복 위치까지 남기고 서로 다른 본문이 300개가 될 때까지 새 본문을 더 찾는다. 같은 기준으로 전체 훑기 결과도 고른다. 그 뒤 '그대로 맞아야 하는 조각'(문서번호 등 `c_`, 부호 있는 수 `s_`, 단위 포함 `q_`, 일부 영숫자 낱말) 중 청크에 있는 수가 많은 것을 먼저, 같으면 BM25 순으로 놓는다. `0.19 bar`를 물으면 `10.19 bar` 청크보다 `0.19 bar` 청크가 먼저 온다. 결과의 `exact`/`exact_total`이 그 수다.
+- **같은 글 접기:** 순위를 매길 때 글이 같은 청크(정규화한 글과 수량·대소문자로 갈리는 단위의 SHA-256 앞 16자리, 청크의 `text_key`)는 가장 앞선 것 하나로 접고 나머지를 `same`에 둔다. 그래서 접은 뒤에도 서로 다른 근거가 상위를 채운다. `same_file`은 그 자리의 원본 파일이 대표 결과와 바이트까지 같은지(`source_sha256`)다. 접힌 각 위치에도 자기 실행의 `is_stale`, `flags`, `qc_counts`가 있다. 문서·청크 기록은 접지 않고 남는다.
 - **검수 지점과 이전 성공본:** 결과마다 걸린 검수 지점을 읽을 때 붙인다(§13과 같다). 문서가 다시 파싱 중이거나 마지막 파싱이 실패했으면 `is_stale: true`(이전 성공 실행으로 찾은 것).
 - **FTS5가 없을 때:** `engine: scan`. 저장 청크를 모두 읽어 같은 조각과 BM25(k1 1.2, b 0.75)로 줄 세운다. 순서 규칙은 같고 문서가 많으면 느리다.
 - **평가(`POST /api/search/evaluate`):** 임베딩 평가와 같은 질문·같은 잣대다. 관련 청크는 정답 문서의 청크(정답 문서 기준), 거기에 정답 문구(`phrase_in`, 숫자 경계를 본다)까지 든 청크(정답 구절 기준)이고, 정답 문구가 문서 청크 어디에도 없으면 정답 구절 0점으로 센다. 접힌 묶음은 그 안에 정답 문서가 있으면 맞힌 것으로 본다. 예시 문서(`sample:`)·없는 문서를 가리킨 질문과 아직 나누지 않은 문서의 질문은 빼고 `skipped`에 센다. 대상은 색인된 모든 문서라서 임베딩 평가(고른 문서만)와 후보 수가 다르다.

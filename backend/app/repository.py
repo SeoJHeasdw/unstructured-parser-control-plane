@@ -183,6 +183,11 @@ class DocumentRepository:
             CREATE INDEX IF NOT EXISTS qc_findings_rank ON qc_findings(document_id, run_id, rule_version, rank);
             CREATE UNIQUE INDEX IF NOT EXISTS qc_findings_id ON qc_findings(document_id, run_id, rule_version, finding_id);
             -- 문서마다 저장하는 청크(app/chunk_index.py). 한 문서에 최신 성공 실행·지금 전략의 묶음 하나만 남긴다.
+            CREATE TABLE IF NOT EXISTS milvus_collections (
+                target TEXT NOT NULL, collection_id TEXT NOT NULL, name TEXT NOT NULL, dims INTEGER NOT NULL,
+                marker TEXT NOT NULL, model_key TEXT, model TEXT,
+                PRIMARY KEY (target, collection_id), UNIQUE (target, name)
+            );
             CREATE TABLE IF NOT EXISTS chunk_sets (
                 document_id TEXT NOT NULL REFERENCES documents(id),
                 run_id TEXT NOT NULL,
@@ -970,6 +975,13 @@ class DocumentRepository:
         if not row:
             raise ChunkChanged
 
+    def vector_inventory(self):
+        with self.connect() as conn:
+            rows = conn.execute(f"""SELECT d.id, d.name, d.format, d.seq, d.status, c.state, c.chunk_count, c.embedding
+                FROM documents d LEFT JOIN chunk_sets c ON c.document_id=d.id AND c.run_id={LATEST_RUN}
+                WHERE {LATEST_RUN} IS NOT NULL ORDER BY d.seq DESC""")
+            yield from map(dict, rows)
+
     def vector_documents(self) -> list[dict]:
         with self.connect() as conn:
             return [dict(row) for row in conn.execute(f"""
@@ -1040,20 +1052,37 @@ class DocumentRepository:
         out["chunk"] = json.loads(out.pop("data"))
         return out
 
-    def search_chunks(self, match: str, limit: int) -> list[tuple[dict[str, Any], float]]:
+    def search_places(self, matches: list[dict]) -> list[dict]:
+        with self.connect() as conn:
+            rows = []
+            for hit in matches:
+                row = conn.execute(self._SEARCH_ROW + " AND c.document_id=? AND c.idx=?",
+                                   (hit["doc_id"], hit["index"])).fetchone()
+                if not row:
+                    raise ChunkChanged
+                item = self._search_row(row)
+                if item["chunk"]["text"] != hit["text"]:
+                    raise ChunkChanged
+                rows.append(item)
+            return rows
+
+    def search_chunks(self, match: str, limit: int, doc_ids=None) -> list[tuple[dict[str, Any], float]]:
         """FTS5 후보(bm25 낮을수록 좋음)와 청크·문서 행."""
         from app.search import candidates
         with self.connect() as conn:
+            scope = "AND c.document_id IN (SELECT value FROM json_each(?))" if doc_ids is not None else ""
+            params = (match, json.dumps(doc_ids)) if scope else (match,)
             hits = conn.execute(f"""SELECT c.rowid AS rowid,c.document_id,c.run_id,c.idx,c.data,d.name,d.seq,d.format,
                                     d.status,d.source_sha256,bm25(chunk_fts) AS score
                                     FROM chunk_fts JOIN chunks c ON c.rowid=chunk_fts.rowid JOIN documents d ON d.id=c.document_id
-                                    WHERE chunk_fts MATCH ? AND {self._CURRENT} ORDER BY rank""", (match,))
+                                    WHERE chunk_fts MATCH ? AND {self._CURRENT} {scope} ORDER BY rank""", params)
             return candidates(((self._search_row(row), row["score"]) for row in hits), limit)
 
-    def all_chunks(self) -> list[dict[str, Any]]:
+    def all_chunks(self, doc_ids=None) -> list[dict[str, Any]]:
         """FTS5가 없을 때 훑을 모든 저장 청크."""
         with self.connect() as conn:
-            return [self._search_row(row) for row in conn.execute(self._SEARCH_ROW)]
+            scope = " AND c.document_id IN (SELECT value FROM json_each(?))" if doc_ids is not None else ""
+            return [self._search_row(row) for row in conn.execute(self._SEARCH_ROW + scope, (json.dumps(doc_ids),) if scope else ())]
 
     def chunk_texts(self, document_id: str) -> list[str]:
         with self.connect() as conn:

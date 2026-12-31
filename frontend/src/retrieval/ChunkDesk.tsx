@@ -20,6 +20,7 @@ type Dialog = 'plan'|'suggest'|'reset'|'apply'|'embed';
 
 export function ChunkDesk({active,doc,config,transfer,onConsumed,onCompare,onDirty,onLock,onNavigate,reload}:Props) {
   const [local,setLocal] = useState(false);
+  const [collection,setCollection] = useState('');
   const milvus = config.milvus?.configured && !local ? config.milvus : undefined;
   const [view,setView] = useState<'split'|'flow'>('split');
   const [saved,setSaved] = useState<DocChunks>();
@@ -47,6 +48,9 @@ export function ChunkDesk({active,doc,config,transfer,onConsumed,onCompare,onDir
   changedRef.current = changed;
   const models = config.connections.filter(c=>c.configured && c.source!=='model').flatMap(c=>c.models.map(m=>({key:c.key+'|'+m,connection:c.key,label:c.label,model:m})));
   const target = models.find(m=>m.key===model) ?? models[0];
+  const choices = milvus?.collections ?? [];
+  const selectedCollection = choices.find(c=>c.id===collection);
+  const incompatible = !!milvus && !!collection && (!selectedCollection || !!selectedCollection.model && selectedCollection.model!==target?.model);
   const chats = config.chats ?? [];
   const llm = chats.find(c=>c.key===chat) ?? chats[0];
   const rows = draft?.rows ?? [];
@@ -152,18 +156,22 @@ export function ChunkDesk({active,doc,config,transfer,onConsumed,onCompare,onDir
     loadSaved(data,reset ? 0 : selected);setDialog(undefined);setNotice('청크를 저장하고 키워드 색인을 갱신했습니다.');
   });
   const embed = () => void job('임베딩 중',async()=>{
-    if (disabled || changed || !target) return;
+    if (disabled || changed || !target || incompatible) return;
     const embedding = await chunkAction<ChunkEmbedding>(doc.id,saved!,'embed',{
       allow_model:true,connection:target.connection,model:target.model,
       destination:milvus?'milvus':'local',target:milvus?.target,
+      ...(selectedCollection && {collection:selectedCollection.name,collection_id:selectedCollection.id}),
     });
     const data={...saved!,embedding};last.current=data;setSaved(data);setDialog(undefined);
-    setNotice(`${embedding.storage==='milvus'?'Milvus':'이 PC'}에 청크 ${fmtInt(embedding.count)}개를 저장했습니다. · ${embedding.model} · ${fmtInt(embedding.dims)}차원`);
+    setNotice(`${embedding.storage==='milvus'?'Milvus':'콘솔 PC'}에 청크 ${fmtInt(embedding.count)}개를 저장했습니다. · ${embedding.model} · ${fmtInt(embedding.dims)}차원`);
   });
   const suggest = () => void job('분할 위치 찾는 중',async()=>{
     setSuggestion(await chunkAction<Suggestion>(doc.id,saved!,'suggest',{allow_model:true,connection:llm.key,text:current.text}));
   });
-  const show=(which:Dialog)=>{setDialog(which);setError('');setSuggestion(undefined);};
+  const show=(which:Dialog)=>{
+    if (which==='embed') setCollection(saved?.embedding?.collection_id ?? '');
+    setDialog(which);setError('');setSuggestion(undefined);
+  };
   const close=()=>{if (!busy) {setDialog(undefined);setError('');}};
   const settings=(modelTab:'chat'|'embed')=><WorkspaceLink className="cw-link" to={{page:'models',doc:doc.id,modelTab}}
     onNavigate={route=>{close();onNavigate(route);}}>{modelTab==='chat' ? '생성 모델 설정' : '임베딩 모델 설정'}</WorkspaceLink>;
@@ -243,7 +251,7 @@ export function ChunkDesk({active,doc,config,transfer,onConsumed,onCompare,onDir
       footer={<><button className="button-quiet" disabled={!!busy} onClick={close}>취소</button>
         {dialog==='suggest' ? suggestion ? <button className="button-primary" disabled={disabled} onClick={()=>{replace(selected,1,[changedRow(current,suggestion.left),changedRow(current,suggestion.right)]);close();}}>여기서 나누기</button> :
           <button className="button-primary" disabled={disabled || !llm || !current?.text.trim()} onClick={suggest}>{busy || '분할 위치 제안받기'}</button> :
-          <button className="button-primary" disabled={disabled || (dialog==='embed' && (!target || changed))} onClick={()=>dialog==='embed'?embed():save(dialog==='reset')}>{busy || (dialog==='embed'?'임베딩 실행':dialog==='reset'?'기본값 복원':'이 문서에 적용')}</button>}</>}>
+          <button className="button-primary" disabled={disabled || (dialog==='embed' && (!target || changed || incompatible))} onClick={()=>dialog==='embed'?embed():save(dialog==='reset')}>{busy || (dialog==='embed'?'임베딩 실행':dialog==='reset'?'기본값 복원':'이 문서에 적용')}</button>}</>}>
       <div className="cw-copy"><b>{doc.name}</b>
         {dialog==='apply' && <><p>{label} · {saved.chunks.length}개 → {rows.length}개</p><p>이 문서의 청크와 검색 결과가 바뀝니다. 원본 파일과 파싱 결과는 그대로 유지됩니다.</p></>}
         {dialog==='reset' && <p>직접 편집한 내용을 지우고 기본 설정으로 다시 나눕니다.</p>}
@@ -254,11 +262,26 @@ export function ChunkDesk({active,doc,config,transfer,onConsumed,onCompare,onDir
           {target ? <select className="ui-select" aria-label="저장 청크 임베딩 모델" disabled={!!busy} value={target.key} onChange={e=>setModel(e.target.value)}>
             {models.map(m=><option value={m.key} key={m.key}>{m.model} · {m.label}</option>)}
           </select> : <p className="cw-info">설정에서 임베딩 모델을 연결하면 실행할 수 있습니다.</p>}
-          <strong>저장 위치</strong>
+          <div className="cw-model-heading"><strong>저장 위치</strong>{!busy && <WorkspaceLink className="cw-link" to={{page:'milvus',doc:doc.id}}
+            onNavigate={route=>{close();onNavigate(route);}}>벡터 DB 연결</WorkspaceLink>}</div>
           {config.milvus?.configured ? <select className="ui-select" aria-label="벡터 저장 위치" value={local?'local':'milvus'} disabled={!!busy} onChange={e=>setLocal(e.target.value==='local')}>
-            <option value="milvus">Milvus · {config.milvus.db} · {config.milvus.uri}</option><option value="local">이 PC에만 저장</option>
-          </select> : <p>이 PC · Milvus 미연결</p>}
-          {target && <p>아직 임베딩하지 않은 청크 본문을 선택한 모델로 보냅니다. {milvus?'본문과 벡터를 Milvus의 모델별 전용 컬렉션에 적재합니다. 없으면 새로 만들고 이 PC에도 벡터를 캐시합니다.':'벡터는 이 PC에 저장합니다.'}</p>}
+            <option value="milvus">Milvus · {config.milvus.db} · {config.milvus.uri}</option><option value="local">콘솔 PC에만 저장</option>
+          </select> : <p>콘솔 PC · Milvus 미연결</p>}
+          {milvus && <>
+            <div className="cw-model-heading"><strong>저장 컬렉션</strong>{!busy && <WorkspaceLink className="cw-link" to={{page:'vectordb',vectorTab:'collections',doc:doc.id}}
+              onNavigate={route=>{close();onNavigate(route);}}>컬렉션 관리</WorkspaceLink>}</div>
+            <select className="ui-select" aria-label="저장 컬렉션" value={collection} disabled={!!busy} onChange={e=>setCollection(e.target.value)}>
+              <option value="">모델별 자동 컬렉션</option>
+              {collection && !selectedCollection && <option value={collection} disabled>이전 컬렉션 확인 필요</option>}
+              {choices.map(c=><option key={c.id} value={c.id} disabled={!!c.model && c.model!==target?.model}>
+                {c.name} · {fmtInt(c.dims)}차원 · {c.model || '첫 적재 시 모델 지정'}
+              </option>)}
+            </select>
+            {incompatible && <p className="cw-alert">현재 연결과 모델에 맞는 컬렉션을 다시 선택하세요.</p>}
+          </>}
+          {target && <p>아직 임베딩하지 않은 청크 본문을 선택한 모델로 보냅니다. {milvus ? selectedCollection ?
+            `본문과 벡터를 ${selectedCollection.name}에 적재하고 콘솔 PC에도 벡터를 캐시합니다.` :
+            '본문과 벡터를 Milvus의 모델별 전용 컬렉션에 적재합니다. 없으면 새로 만들고 콘솔 PC에도 벡터를 캐시합니다.' : '벡터는 콘솔 PC에 저장합니다.'}</p>}
           {saved.embedding && <p>이 문서의 검색 대상은 새로 저장한 벡터로 바뀝니다.</p>}
         </>}
         {dialog==='suggest' && (suggestion ? <>

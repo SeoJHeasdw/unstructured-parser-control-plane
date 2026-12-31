@@ -5,8 +5,10 @@ import type { Metrics, QuestionKind } from './retrieval';
 export type SearchPlace = { doc_id: string; name: string; seq: number | null; format: string; index: number; line: number; regions: { page?: number; sheet?: string }[]; run_id: string };
 /** 같은 글로 접힌 다른 자리. same_file: 바이트가 같은 원본 파일인지(SHA-256). */
 export type SamePlace = SearchPlace & { same_file: boolean; is_stale?: boolean; flags?: string[]; qc_counts?: StoredChunk['qc_counts'] };
-export type SearchHit = SearchPlace & { is_stale: boolean; chunk: StoredChunk & { line_end: number }; score: number; exact: number; exact_total: number; matched: string[]; same: SamePlace[] };
-export type SearchResponse = { query: string; marks: string[]; terms: string[]; engine: 'fts5' | 'scan'; results: SearchHit[] };
+export type RankMode = 'hybrid'|'keyword'|'semantic';
+export type SearchHit = SearchPlace & { ranks?: Partial<Record<RankMode,number>>; similarity?: number|null; is_stale: boolean; chunk: StoredChunk & { line_end: number }; score: number; exact: number; exact_total: number; matched: string[]; same: SamePlace[] };
+export type SearchResponse = { query: string; marks: string[]; terms: string[]; engine: 'fts5' | 'scan'; results: SearchHit[];
+  timing_ms?: {total:number; keyword:number; semantic:number}; documents?:number; chunks?:number };
 export type SearchStatus = { documents: number; failed: number; chunks: number; pending: number; engine: 'fts5' | 'scan';
   indexing: { state: string; total?: number; done?: number; failed?: number } };
 type RankMetrics = Metrics & { rank: number | null };
@@ -33,4 +35,11 @@ export async function getSearchStatus(signal?: AbortSignal): Promise<SearchStatu
 /** 임베딩 평가의 평가 질문으로 키워드 검색의 순위를 잰다(외부 호출 없음). */
 export async function evaluateSearch(): Promise<SearchEval> {
   return read<SearchEval>(await fetch('/api/search/evaluate', { method: 'POST' }));
+}
+
+export async function compareSearch(collection:string, question:string, limit:number, signal:AbortSignal) {
+  return read<SearchResponse>(await fetch('/api/retrieval/compare-search', {
+    method:'POST', signal, headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({collection,question,limit,allow_model:true}),
+  }));
 }

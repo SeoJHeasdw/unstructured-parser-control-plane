@@ -76,16 +76,16 @@ const calls = (path: string) => fetchMock.mock.calls.filter(([url]) => String(ur
 const lastBrowse = () => JSON.parse(String(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/browse')).pop()![1].body)) as Record<string, unknown>;
 /** 컬렉션 탭으로 가서 청크 표가 뜰 때까지 기다린다. */
 const openCollections = async (user: ReturnType<typeof userEvent.setup>) => {
-  render(<VectorDbWorkspace active />);
+  render(<VectorDbWorkspace view="browse" onNavigate={vi.fn()} active />);
   await user.click(await screen.findByRole('tab', { name: '컬렉션' }));
   await screen.findByRole('button', { name: '청크 c2 열기' });
 };
 
 describe('벡터 DB 화면', () => {
   it('보이기 전에는 불러오지 않고, 처음에는 개요 탭을 예시 데이터로 연다', async () => {
-    const { rerender } = render(<VectorDbWorkspace active={false} />);
+    const { rerender } = render(<VectorDbWorkspace view="browse" onNavigate={vi.fn()} active={false} />);
     expect(fetchMock).not.toHaveBeenCalled();
-    rerender(<VectorDbWorkspace active />);
+    rerender(<VectorDbWorkspace view="browse" onNavigate={vi.fn()} active />);
     expect(await screen.findByRole('heading', { name: 'demo_chunks' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: '개요' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByText('예시 데이터')).toBeTruthy();
@@ -106,7 +106,7 @@ describe('벡터 DB 화면', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getAllByRole('row')).toHaveLength(4);
     cleanup();
-    render(<VectorDbWorkspace active />);
+    render(<VectorDbWorkspace view="browse" onNavigate={vi.fn()} active />);
     expect((await screen.findByRole('tab', { name: '컬렉션' })).getAttribute('aria-selected')).toBe('true');
   });
 
@@ -196,7 +196,7 @@ describe('벡터 DB 개요와 파티션 팝업', () => {
   afterEach(() => { RESPONSES['GET /api/vectordb/example/tree'] = saved.tree; RESPONSES['GET /api/vectordb/example/collection'] = saved.coll; });
 
   const openOverview = async () => {
-    render(<VectorDbWorkspace active />);
+    render(<VectorDbWorkspace view="browse" onNavigate={vi.fn()} active />);
     return screen.findByRole('list', { name: 'demo_chunks 파티션' });
   };
   const tile = (name: RegExp) => screen.getByRole('button', { name });
@@ -298,7 +298,7 @@ describe('Milvus가 연결되지 않았을 때', () => {
 
   it('자동으로 연 Milvus가 실패하면 오류를 표시하고 사용자가 예시 보기를 선택한다', async () => {
     useMilvusDown(configured);
-    render(<VectorDbWorkspace active />);
+    render(<VectorDbWorkspace view="browse" onNavigate={vi.fn()} active />);
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(calls('/api/vectordb/example/tree')).toBe(0);
     await userEvent.setup().click(screen.getByRole('button', {name:'예시 보기'}));
@@ -311,7 +311,7 @@ describe('Milvus가 연결되지 않았을 때', () => {
 
   it('최근 연결 실패로 서버가 쉬는 중이면 Milvus를 부르지 않고 선택을 기다린다', async () => {
     useMilvusDown({ ...configured, default: 'example', milvus: { ...configured.milvus, unreachable: { retry_in: 20, error: 'Milvus HTTP 404: 404 page not found' } } });
-    render(<VectorDbWorkspace active />);
+    render(<VectorDbWorkspace view="browse" onNavigate={vi.fn()} active />);
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(calls('/api/vectordb/example/tree')).toBe(0);
     await userEvent.setup().click(screen.getByRole('button', {name:'예시 보기'}));
@@ -323,7 +323,7 @@ describe('Milvus가 연결되지 않았을 때', () => {
   it('사용자가 Milvus를 직접 고른 경우에는 예시로 바꾸지 않고 오류와 다시 시도를 보여 준다', async () => {
     useMilvusDown({ ...configured, default: 'example' });
     const user = userEvent.setup();
-    render(<VectorDbWorkspace active />);
+    render(<VectorDbWorkspace view="browse" onNavigate={vi.fn()} active />);
     await screen.findByRole('heading', { name: 'demo_chunks' });
     await user.click(screen.getByRole('button', { name: 'Milvus 연결' }));
     expect((await screen.findByRole('alert')).textContent).toContain('404');

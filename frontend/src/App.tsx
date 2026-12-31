@@ -24,6 +24,7 @@ const EmbeddingEval = lazy(() => import('./EmbeddingEval'));
 const VectorDbWorkspace = lazy(() => import('./VectorDbWorkspace'));
 const AgentActivity = lazy(() => import('./AgentActivity'));
 const SourceLedger = lazy(() => import('./SourceLedger'));
+const MilvusConnection = lazy(() => import('./MilvusSettings'));
 const ParseSettings = lazy(() => import('./ParseSettings'));
 const EdgeCases = lazy(() => import('./EdgeCases'));
 const StandardsReview = lazy(() => import('./standards/StandardsReview'));
@@ -248,8 +249,9 @@ export default function App() {
         {keep('search', <SearchWorkspace active={active === 'search'} onNavigate={openRoute}/>)}
         {keep('search-design', <SearchPipeline onNavigate={openRoute}/>)}
         {keep('embedding', <EmbeddingEval active={active === 'embedding'} onNavigate={openRoute}/>)}
-        {keep('vectordb', <VectorDbWorkspace active={active === 'vectordb'} requested={active === 'vectordb'?route.doc:undefined} semantic={active==='vectordb' && route.vectorTab==='semantic'} onNavigate={openRoute}/>)}
+        {keep('vectordb', <VectorDbWorkspace active={active === 'vectordb'} requested={active === 'vectordb'?route.doc:undefined} view={active==='vectordb' ? route.vectorTab : undefined} onNavigate={openRoute}/>)}
         {keep('models', <ModelWorkspace requestedTab={active === 'models' ? route.modelTab : undefined}/>)}
+        {active === 'milvus' && <Suspense fallback={null}><MilvusConnection onNavigate={openRoute} doc={route.doc}/></Suspense>}
         {keep('parsing', <ParseSettings active={active === 'parsing'} focus={route.policy} onNavigate={go}/>)}
         {keep('edgecases', <EdgeCases active={active === 'edgecases'} focus={route.edge} onNavigate={go}/>, destinations.edgecases.label)}
         {active === 'candidates' && <Suspense fallback={<LoadBar label="검토 내역을 불러오는 중입니다."/>}><StandardsReview key={route.batch} initialBatch={route.batch} onNavigate={openRoute}/></Suspense>}

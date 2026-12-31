@@ -132,7 +132,7 @@ def clean_ocr_patch(body: dict) -> dict:
 class ConnectionStore:
     def __init__(self, root: Path):
         self.path = root / "settings" / "connections.json"
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
 
     def read(self) -> dict:
         try:
@@ -190,6 +190,10 @@ class ConnectionStore:
                     env[f"{EMBED_PREFIX}_{suffix}"] = entry[field]
             if "models" in entry and isinstance(entry["models"], list):
                 env[f"{EMBED_PREFIX}_MODELS"] = ",".join(entry["models"])
+        entry = data.get("milvus")
+        if isinstance(entry, dict) and entry.get("use_env") is False:
+            for field in ("uri", "token", "db", "timeout"):
+                env[f"MILVUS_{field.upper()}"] = entry[field]
         for slot, prefix in OCR_PREFIXES.items():
             entry = data.get(slot)
             if not isinstance(entry, dict):

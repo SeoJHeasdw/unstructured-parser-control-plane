@@ -376,3 +376,42 @@ def test_connection_refused_pauses_requests_and_recovery_clears_the_pause(client
 def milvus_port(monkeypatch) -> int:
     import os
     return int(os.environ["MILVUS_URI"].rsplit(":", 1)[1].rstrip("/"))
+
+
+def test_milvus_settings_probe_save_and_revert_are_scoped_to_this_console(client, monkeypatch):
+    url = "/api/vectordb/milvus"
+    monkeypatch.setenv("MILVUS_URI", "http://initial.invalid")
+    monkeypatch.setenv("MILVUS_TOKEN", "old-token")
+    calls = []
+
+    def capture(self, path, body):
+        calls.append((self.config.uri, self.config.token, path))
+        return ["archive"]
+
+    monkeypatch.setattr(vdb.MilvusSource, "_send", capture)
+    original = client.get(url + "/settings").json()
+    assert original["origin"] == "env" and original["token_set"]
+    draft = dict(uri="https://other.invalid:19530/", db="archive", revision=original["revision"], timeout=12)
+    for path in [url + "/check", url + "/settings"]:
+        send = client.post if path.endswith("/check") else client.put
+        assert send(path, json=draft).status_code == 400
+        for uri in ["https://user:pw@host", "http://host?key=abc", "https://host:bad", "file:///tmp/data"]:
+            assert send(path, json={**draft, "token": "new-token", "uri": uri}).status_code == 400
+    assert not calls
+    draft["token"] = "new-token"
+    assert client.post(url + "/check", json=draft).json()["db_found"]
+    assert calls[0][:2] == ("https://other.invalid:19530", "new-token")
+    assert client.get(url + "/settings").json() == original
+    saved = client.put(url + "/settings", json=draft).json()
+    assert saved["origin"] == "saved" and saved["token_set"] and saved["timeout"] == 12
+    assert "new-token" not in str(saved) and "old-token" not in str(original)
+    assert client.put(url + "/settings", json=draft).status_code == 409
+    assert client.get("/api/vectordb/sources").json()["milvus"]["db"] == "archive"
+    assert client.get("/api/retrieval/config").json()["milvus"]["uri"] == saved["uri"]
+    assert client.post(url + "/check").json()["db_found"]
+    assert calls[-1][1] == "new-token"
+    for patch, expected in [({"db": "other"}, "new-token"), ({"clear_token": True}, ""), ({"use_env": True}, "old-token")]:
+        saved = client.put(url + "/settings", json={**saved, **patch}).json()
+        client.post(url + "/check")
+        assert calls[-1][1] == expected
+    assert saved["origin"] == "env" and saved["uri"] == original["uri"]

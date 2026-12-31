@@ -318,7 +318,9 @@ class DocumentService:
 
     def search(self, query: str, limit: int = 10) -> dict:
         """저장 청크의 키워드 검색. 결과마다 걸린 검수 지점을 지금 원장과 사람 판정으로 붙인다."""
-        results = search.present(search.rank(self.repo, query), limit)
+        return self.search_response(query, search.present(search.rank(self.repo, query), limit))
+
+    def search_response(self, query: str, results: list[dict]) -> dict:
         by_doc: dict[tuple[str, str], list[dict]] = {}
         folded = [place for item in results for place in item["same"]]
         for item in [*results, *folded]:

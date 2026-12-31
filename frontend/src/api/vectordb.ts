@@ -63,3 +63,29 @@ export const listDocuments = (source: SourceKey, target: Target, docField: strin
 /** orderField: null이면 자동 감지, 빈 문자열이면 pk 순서. */
 export const readDocument = (source: SourceKey, target: Target, docField: string, value: string, orderField: string | null, textField: string | null) =>
   post<DocumentRead>(`/${source}/document`, { ...target, doc_field: docField, value, order_field: orderField, text_field: textField });
+
+export type MilvusSettings = MilvusPublic & { revision: string; origin: 'env' | 'saved' };
+export type MilvusDraft = Pick<MilvusSettings, 'uri' | 'db' | 'revision' | 'timeout'> & { token?: string; clear_token: boolean };
+const settingsUrl = BASE + '/milvus/settings';
+export const getMilvusSettings = (signal: AbortSignal) =>
+  fetch(settingsUrl, { signal }).then(response => read<MilvusSettings>(response));
+export const probeMilvus = (draft: MilvusDraft) => post<CheckResult>('/milvus/check', draft);
+export const saveMilvusSettings = (body: MilvusDraft | { use_env: true; revision: string }) =>
+  fetch(settingsUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(response => read<MilvusSettings>(response));
+
+export type MilvusCollection = {
+  name: string; id: string; managed: boolean; revision: string|null; dims: number|null; model: string|null;
+  load: string|null; metric: string|null; rows: number|null; documents: number; partitions: number|null; error: string|null;
+  fields: Pick<FieldInfo, 'name'|'type'|'primary_key'|'dim'|'max_length'>[];
+};
+export type MilvusCatalog = {
+  target:string; configured:boolean; db:string; uri:string; collections:MilvusCollection[];
+  checked:{model:string; dims:number}[];
+};
+const collectionsUrl = BASE+'/milvus/collections';
+export const getMilvusCatalog = (signal:AbortSignal) =>
+  fetch(collectionsUrl,{signal}).then(response=>read<MilvusCatalog>(response));
+export const changeCollection = (method:'POST'|'PATCH'|'DELETE', body:Record<string,unknown>) =>
+  fetch(collectionsUrl,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(response=>read<{name:string|null}>(response));

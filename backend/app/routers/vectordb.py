@@ -1,10 +1,10 @@
-"""벡터 DB 읽기 전용 탐색 API. 예시 데이터(example)와 Milvus REST v2(milvus)를 같은 형태로 돌려준다."""
+"""Milvus 연결 설정·컬렉션 관리와 벡터 DB 탐색 API."""
 from typing import Callable
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from app import vectordb as vdb
+from app import chunk_vectors, embedding, milvus_collections, milvus_settings, vectordb as vdb
 
 
 router = APIRouter(prefix="/api/vectordb", tags=["vector database browser"])
@@ -52,47 +52,85 @@ class DocumentBody(DocumentsBody):
     text_field: str | None = Field(None, max_length=255)
 
 
+def _config(request: Request):
+    return vdb.MilvusConfig.from_env(request.app.state.connection_store.environ())
+
+
 @router.get("/sources")
-def sources():
-    return vdb.sources_info()
+def sources(request: Request):
+    return vdb.sources_info(_config(request))
+
+
+@router.get("/milvus/settings")
+def settings(request: Request):
+    return milvus_settings.settings(request.app.state.connection_store)
+
+
+@router.put("/milvus/settings")
+def save_settings(request: Request, body: dict = Body(...)):
+    return _run(milvus_settings.settings, request.app.state.connection_store, body)
 
 
 @router.post("/milvus/check")
-def check():
-    return vdb.check_connection()
+def check(request: Request, body: dict | None = Body(None)):
+    config = _config(request) if body is None else _run(milvus_settings.settings, request.app.state.connection_store, body, probe=True)
+    return vdb.check_connection(config)
+
+
+@router.get("/milvus/collections")
+def collections(request: Request):
+    config = _config(request)
+    data = _run(milvus_collections.listing, request.app.state.documents.repo, config, chunk_vectors.target(config)["target"])
+    gateway = embedding.find_connection("embed", request.app.state.connection_store.environ())
+    data["checked"] = []
+    if gateway and gateway.configured:
+        for model in gateway.models:
+            check = request.app.state.connection_checks.last("embed", gateway.for_model(model))
+            if check and check.get("ok") and check.get("dims"):
+                data["checked"].append({"model": model, "dims": check["dims"]})
+    return data
+
+
+@router.post("/milvus/collections")
+@router.patch("/milvus/collections")
+@router.delete("/milvus/collections")
+def change_collection(request: Request, body: dict = Body(...)):
+    config = _config(request)
+    return _run(milvus_collections.change, request.app.state.documents.repo, config, chunk_vectors.target(config)["target"],
+                request.method, body, chunk_vectors.collection_schema)
 
 
 @router.get("/{source}/tree")
-def tree(source: str):
-    return _run(lambda: vdb.tree(vdb.get_source(source)))
+def tree(request: Request, source: str):
+    return _run(lambda: vdb.tree(vdb.get_source(source, _config(request))))
 
 
 @router.get("/{source}/collection")
-def collection(source: str, db: str = Query(min_length=1, max_length=255), name: str = Query(min_length=1, max_length=255)):
-    return _run(lambda: vdb.collection_detail(vdb.get_source(source), db, name))
+def collection(request: Request, source: str, db: str = Query(min_length=1, max_length=255), name: str = Query(min_length=1, max_length=255)):
+    return _run(lambda: vdb.collection_detail(vdb.get_source(source, _config(request)), db, name))
 
 
 @router.post("/{source}/browse")
-def browse(source: str, body: BrowseBody):
-    return _run(lambda: vdb.browse(vdb.get_source(source), body.db, body.collection, filter=body.filter, partition=body.partition or None,
+def browse(request: Request, source: str, body: BrowseBody):
+    return _run(lambda: vdb.browse(vdb.get_source(source, _config(request)), body.db, body.collection, filter=body.filter, partition=body.partition or None,
                                    output_fields=body.output_fields, text_field=body.text_field, limit=body.limit, offset=body.offset, include_vector=body.include_vector))
 
 
 @router.post("/{source}/chunk")
-def chunk(source: str, body: ChunkBody):
-    return _run(lambda: vdb.chunk_detail(vdb.get_source(source), body.db, body.collection, body.pk, text_field=body.text_field))
+def chunk(request: Request, source: str, body: ChunkBody):
+    return _run(lambda: vdb.chunk_detail(vdb.get_source(source, _config(request)), body.db, body.collection, body.pk, text_field=body.text_field))
 
 
 @router.post("/{source}/similar")
-def similar(source: str, body: SimilarBody):
-    return _run(lambda: vdb.similar(vdb.get_source(source), body.db, body.collection, body.pk, text_field=body.text_field, doc_field=body.doc_field, limit=body.limit))
+def similar(request: Request, source: str, body: SimilarBody):
+    return _run(lambda: vdb.similar(vdb.get_source(source, _config(request)), body.db, body.collection, body.pk, text_field=body.text_field, doc_field=body.doc_field, limit=body.limit))
 
 
 @router.post("/{source}/documents")
-def documents(source: str, body: DocumentsBody):
-    return _run(lambda: vdb.document_values(vdb.get_source(source), body.db, body.collection, body.doc_field))
+def documents(request: Request, source: str, body: DocumentsBody):
+    return _run(lambda: vdb.document_values(vdb.get_source(source, _config(request)), body.db, body.collection, body.doc_field))
 
 
 @router.post("/{source}/document")
-def document(source: str, body: DocumentBody):
-    return _run(lambda: vdb.read_document(vdb.get_source(source), body.db, body.collection, body.doc_field, body.value, order_field=body.order_field, text_field=body.text_field))
+def document(request: Request, source: str, body: DocumentBody):
+    return _run(lambda: vdb.read_document(vdb.get_source(source, _config(request)), body.db, body.collection, body.doc_field, body.value, order_field=body.order_field, text_field=body.text_field))

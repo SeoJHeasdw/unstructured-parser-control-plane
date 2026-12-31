@@ -65,10 +65,10 @@ const STAGES: Stage[] = [
     measure: 'Hit@5 · MRR@10 · nDCG@10', badge: '상위 적중률', link: { page: 'search', label: '검색 시험 열기' },
   },
   {
-    id: 'q4', lane: 'query', title: '결과 융합', short: 'RRF / 가중 합', status: 'candidate',
+    id: 'q4', lane: 'query', title: '결과 융합', short: '번호·수치 우선 · RRF', status: 'ready',
     does: '두 순위를 하나로 합친다',
-    detail: '의미 검색과 키워드 검색을 함께 쓸 때 두 결과를 하나의 순위로 합치는 방식입니다.',
-    options: ['RRF(순위 기반)', '가중 합(점수 정규화 필요)'], measure: 'Recall@50',
+    detail: '검색 시험의 세 방식 비교에서 같은 컬렉션의 키워드와 의미 검색 순위를 합칩니다. 번호·수치 일치 수가 많을수록 먼저 보입니다. 일치 수가 같으면 각 순위에 60을 더한 값의 역수를 합쳐 높은 순으로 보여 줍니다.',
+    link: { page:'search', label:'검색 시험에서 비교하기' }, measure: '정답 근거의 순위',
   },
   {
     id: 'q5', lane: 'query', title: '리랭커', short: '상위 후보 다시 채점', status: 'candidate',
@@ -120,12 +120,12 @@ const STAGES: Stage[] = [
     id: 'i6', lane: 'index', title: '임베딩', short: '텍스트 벡터', status: 'ready',
     does: '의미 검색에 쓰는 텍스트 벡터를 만든다',
     detail: '질문과 청크의 의미를 같은 모델로 표현하려면 쓸 수 있는 연결과 모델을 확인해야 합니다. 청크 저장은 임베딩 없이 동작합니다.',
-    measure: '처리량 · 재처리 시간', link: { page: 'embedding', label: '임베딩 평가 열기' },
+    measure: '처리량 · 재처리 시간', link: { page: 'chunks', label: '청크 작업 열기' },
   },
   {
     id: 'i7', lane: 'index', title: 'Milvus 적재', short: '모델별 컬렉션', status: 'ready',
     does: '확정한 청크의 본문과 벡터를 저장한다',
-    detail: '청크 작업에서 임베딩을 실행하면 모델별 전용 컬렉션에 적재합니다. Milvus 미연결 시 이 PC에 저장합니다.',
+    detail: '설정에서 벡터 DB를 연결한 뒤 청크 작업에서 저장 위치를 선택합니다. Milvus를 고르면 모델별 전용 컬렉션에 적재합니다. 로컬을 고르면 콘솔 PC에 저장합니다.',
     link: { page: 'vectordb', label: '벡터 DB 열기' },
   },
 ];
@@ -460,15 +460,15 @@ export default function SearchPipeline({ onNavigate }: { onNavigate: (route: Wor
         <h2>지금 확인할 수 있는 흐름</h2>
         <ol className="sp-current-flow">
           <li>파싱 결과에서 청크 저장</li>
-          <li><ArrowRight size={14} aria-hidden="true"/>키워드로 검색</li>
+          <li><ArrowRight size={14} aria-hidden="true"/>키워드 검색 또는 임베딩 후 비교</li>
           <li><ArrowRight size={14} aria-hidden="true"/>청크에서 원문 확인</li>
         </ol>
-        <p>같은 글은 검색 결과에서 접고, 평가 질문으로 상위 적중률을 확인할 수 있습니다.</p>
+        <p>키워드는 저장한 모든 청크를 찾습니다. 세 방식 비교에서는 한 컬렉션에 연결한 문서만 대상으로 키워드·의미·결합 순위와 원문 위치를 확인합니다.</p>
         <WorkspaceLink className="sp-go" to={{ page: 'search' }} onNavigate={onNavigate}>검색 시험 열기<ArrowRight size={14} aria-hidden="true"/></WorkspaceLink>
       </section>
       <section>
         <h2>다음 작업</h2>
-        <p>고객사 PC에서 실제 질문으로 적중률과 원문 이동을 확인합니다. 이후 저장 청킹 전략과 문서 판 관계를 화면에 드러내고, 임베딩 연결이 가능하면 의미 검색을 시험합니다.</p>
+        <p>실제 질문으로 정답이 세 방식에서 각각 몇 위에 나오는지 확인합니다. 질문별 실패 원인과 응답 시간을 모아 리랭커가 필요한지 판단합니다. 원천별 검색 범위와 문서 판도 확인해야 합니다.</p>
       </section>
     </div>
     <div className="sp-board" ref={mapRef} onKeyDown={onKey}>
