@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from app import edge_cases, parse_policy
 from app.formats import IMAGE_FORMATS, MODERN
@@ -65,6 +65,122 @@ PICTURE_JOBS = ("read", "links", "describe")
 
 
 @dataclass(frozen=True)
+class WitnessExample:
+    label: str
+    checks: tuple[str, ...]
+    question: str
+    method: str
+    original: tuple[str, ...]
+    parsed: tuple[str, ...]
+    finding: str
+    review: str
+    limit: str
+    test: str
+
+
+OUTCOMES = (
+    ("일치", "이 항목에서 견준 부분만 맞습니다."),
+    ("어긋남", "의심점을 남깁니다. 원문 대조에서 사람이 판단합니다."),
+    ("확인 못 함", "근거가 부족합니다. 이것만으로 의심점이 생기지는 않습니다."),
+    ("제외", "숨긴 칸처럼 이번에 읽을 범위에서 뺀 곳입니다."),
+)
+
+
+PDF_EXAMPLES = (
+    WitnessExample("숫자", ("result_values", "digit_shape"), "화면에는 7인데 왜 9가 맞다고 나왔을까요?",
+                   "PDF에 저장된 숫자가 9라서 파서도 9를 쓰고 원본 대조도 일치로 봅니다. 독립 검증은 같은 자리에 그려진 숫자의 모양을 확인합니다.",
+                   ("화면에 그려진 모양", "7"), ("원본과 대조에서도 일치", "9"), "숫자 모양 다름",
+                   "화면의 모양이 7에 가깝습니다. 원본에서 해당 숫자를 확인하세요.",
+                   "숫자의 모양이 흐리거나 다른 글자와 겹치면 구별하기 어렵습니다.",
+                   "test_witness.py::test_digits_whose_drawn_shape_differs_from_the_text_layer"),
+    WitnessExample("표의 칸", ("table_grid", "table_place"), "13.5는 하한일까요, 상한일까요?",
+                   "결과와 대조 기준에서 같은 칸이 밀릴 수 있습니다. 쪽 그림의 선으로 칸을 다시 나누고, 선이 없으면 위아래 행의 글자 위치를 견줍니다.",
+                   ("Low | High", "| 13.5 |  |"), ("Low | High", "|  | 13.5 |"), "화면의 표와 다름",
+                   "하한에 있는 13.5가 상한으로 옮겨졌습니다. 원본에서 열 제목과 값의 위치를 확인하세요.",
+                   "글자 값과 좌표는 PDF 글자 층을 함께 씁니다. 열 위치를 정할 근거가 적으면 확인을 보류합니다.",
+                   "test_witness_reach.py::test_a_value_moved_into_the_empty_cell_beside_it_is_reported"),
+    WitnessExample("그려진 글자", ("drawn_text",), "파일에 남은 옛 값도 화면에 보일까요?",
+                   "저장된 글자 자리에서 실제로 글자 자국이 보이는지 살핍니다. 화면에 보이는 글이 결과에서 빠진 경우도 찾습니다.",
+                   ("Now 17", "End"), ("Now 17", "Draft 71", "End"), "화면에 없는 글",
+                   "덮개 아래의 Draft 71까지 결과에 들어왔습니다. 화면에서 옛 값이 가려졌는지 확인하세요.",
+                   "글자가 있어도 이 PC에 글꼴이 없으면 화면에 그려지지 않을 수 있습니다.",
+                   "test_witness.py::test_text_the_page_does_not_show_is_reported_when_the_layer_check_misses_it"),
+    WitnessExample("글자 모양", ("glyph_shape",), "글꼴 때문에 단어 전체가 다르게 읽혔을까요?",
+                   "같은 글꼴로 그린 여러 글자의 모양과 저장된 글자를 견줍니다. 대응이 글꼴 전체에서 어긋나는지 살핍니다.",
+                   ("Quality",), ("Rvbmjuz",), "글자 모양 다름",
+                   "이 글꼴로 쓴 영문이 여러 곳에서 맞지 않습니다. 같은 글꼴을 쓴 본문도 확인하세요.",
+                   "한두 글자만 틀리면 놓칠 수 있습니다. 견줄 한글 글꼴이 없는 PC에서는 한글 모양을 확인하지 못합니다.",
+                   "test_witness_reach.py::test_a_font_whose_letters_say_something_else_is_reported_without_digits"),
+    WitnessExample("읽는 순서", ("reading_order",), "두 단의 글이 한 줄씩 섞였을까요?",
+                   "화면에서 같은 단의 바로 아랫줄을 찾습니다. 두 줄 사이에 다른 단의 글이 끼어드는지, 문단 순서가 바뀌는지 확인합니다.",
+                   ("왼쪽 첫 줄", "왼쪽 둘째 줄"), ("왼쪽 첫 줄", "오른쪽 첫 줄", "왼쪽 둘째 줄"), "읽는 순서 다름",
+                   "왼쪽 문장 중간에 오른쪽 첫 줄이 끼었습니다. 원본에서 문장이 어디로 이어지는지 확인하세요.",
+                   "짧은 글이나 같은 문장이 반복되는 곳은 결과에서 자리를 정하기 어렵습니다.",
+                   "test_witness_reach.py::test_lines_of_one_paragraph_stay_together_in_the_result"),
+    WitnessExample("스캔 쪽", ("scan_volume", "scan_digits"), "스캔 뒷부분을 통째로 놓쳤을까요?",
+                   "그림에서 글줄이 차지하는 넓이로 분량을 추정해 읽은 글과 견줍니다. 숫자는 같은 문서의 다른 숫자 모양과도 비교합니다.",
+                   ("24줄이 보이는 쪽",), ("앞 6줄만 읽음",), "스캔에서 읽은 글이 적음",
+                   "읽은 글이 추정 분량의 절반에 못 미칩니다. 쪽 아래나 옆 단이 빠졌는지 확인하세요.",
+                   "글의 분량이 비슷해도 잘못 읽은 한글·영문이나 매번 똑같이 잘못 읽은 숫자는 놓칩니다.",
+                   "test_witness_reach.py::test_a_scan_the_model_read_only_in_part_is_reported"),
+    WitnessExample("스캔 표", ("scan_cells",), "검사 전 값이 검사 후 칸으로 밀렸을까요?",
+                   "스캔에는 견줄 글자가 없습니다. 그림의 선으로 칸을 나누고 글자 자국이 있는 칸과 결과에서 값이 든 칸을 맞춥니다.",
+                   ("Before | After", "| 12.5 |  |"), ("Before | After", "|  | 12.5 |"), "스캔 표 빈칸 차이",
+                   "그림은 왼쪽, 결과는 오른쪽에 값이 있습니다. 두 칸을 원본에서 함께 확인하세요.",
+                   "빈칸 위치만 봅니다. 표가 여럿이거나 병합이 있거나 행·열 수가 다르면 확인하지 못합니다.",
+                   "test_witness_reach.py::test_a_scanned_grid_checks_which_cells_are_filled"),
+)
+
+EXCEL_EXAMPLES = (
+    WitnessExample("보이는 숫자", ("shown_numbers",), "성적서 번호 00047이 47로 줄었다면?",
+                   "저장값만 비교하면 양쪽 모두 47입니다. 독립 검증은 원본의 다섯 자리 표시 형식까지 적용해 00047이 남았는지 확인합니다.",
+                   ("00047",), ("47",), "셀 표시값 차이",
+                   "앞의 0 세 개가 빠졌습니다. 원본에서 번호의 자릿수를 확인하세요.",
+                   "필수 자릿수·백분율·단위는 단순한 서식에서 확인합니다. 날짜나 복잡한 조건부 표시는 직접 확인하세요.",
+                   "test_witness_reach.py::test_a_number_can_be_right_but_its_display_wrong"),
+    WitnessExample("저장된 칸", ("raw_cells",), "대조 기준에서도 B2가 빠졌다면?",
+                   "보정 전 파일에서 칸 주소와 저장값, 글자색과 배경색을 읽습니다. 화면에 보이는 칸이 대조 기준에서 함께 사라졌는지 봅니다.",
+                   ("B2", "120"), ("B2", "빈칸"), "셀 누락",
+                   "표시 형식이 글자를 빨갛게 바꿔 120이 보입니다. 원본 B2를 확인하세요.",
+                   "조건부 서식이나 그림이 덮은 자리에서는 실제로 어떤 색이 보이는지 확정하기 어렵습니다.",
+                   "test_witness.py::test_a_value_dropped_before_the_comparison_is_reported"),
+    WitnessExample("글자 칸", ("cell_texts",), "같은 칸의 식별자가 달라졌을까요?",
+                   "파일에 저장된 문자열을 칸 주소로 찾아 대조 기준의 글과 견줍니다. 결과와 대조 기준이 같은 오자를 낸 경우도 찾습니다.",
+                   ("A3", "LOT-102"), ("A3", "LOT-201"), "셀 표시값 차이",
+                   "A3에 저장된 글은 LOT-102입니다. 원본에서 끝 세 자리의 순서를 확인하세요.",
+                   "첨자나 기호 글꼴, 체크 표시가 함께 있는 칸은 다른 글자로 보일 수 있습니다.",
+                   "test_witness_reach.py::test_a_text_cell_that_differs_from_the_stored_text_is_reported"),
+)
+
+OFFICE_EXAMPLES = (
+    WitnessExample("항목별 수", ("paragraph_values",), "두 시간 값이 서로 바뀌었을까요?",
+                   "15와 30이 모두 있어도 어느 항목에 붙었는지에 따라 뜻이 달라집니다. 독립 검증은 원본 파일에서 각 문단을 직접 열어 항목명과 수를 함께 확인합니다.",
+                   ("Mixing time 15 min", "Holding time 30 min"), ("Mixing time 30 min", "Holding time 15 min"), "문단 간 수치 뒤바뀜",
+                   "혼합 시간과 유지 시간이 바뀌었습니다. 원본에서 두 항목을 함께 확인하세요.",
+                   "수가 하나인 문단을 봅니다. 같은 항목이 반복되면 어느 줄과 짝지을지 정하지 않습니다.",
+                   "test_witness_reach.py::test_values_swapped_between_named_paragraphs"),
+    WitnessExample("저장된 글", ("raw_words",), "온도 앞의 빼기 기호가 빠졌을까요?",
+                   "파일의 문단과 표에서 낱말과 그 횟수를 직접 셉니다. 부호가 붙은 값이 결과에도 같은 형태로 있는지 봅니다.",
+                   ("held at -70 C",), ("held at 70 C",), "저장된 글을 뺌",
+                   "저장된 −70이 결과에서 보이지 않습니다. 원본에서 온도의 부호를 확인하세요.",
+                   "숨김 서식이나 변경 추적이 있는 글은 보일지 확실하지 않으면 누락으로 단정하지 않습니다.",
+                   "test_witness_reach.py::test_an_office_mistake_the_source_text_shares_is_reported"),
+    WitnessExample("표의 행·열", ("raw_tables",), "두 측정값의 열이 뒤바뀌었을까요?",
+                   "파일에 저장된 행과 열, 병합 범위로 표를 다시 구성합니다. 값이 원래 행과 열에 남아 있는지 결과 표와 비교합니다.",
+                   ("Assay | Water", "98.70 | 0.31"), ("Assay | Water", "0.31 | 98.70"), "화면의 표와 다름",
+                   "같은 행의 두 값이 서로 다른 열에 놓였습니다. 열 제목과 값을 원본에서 확인하세요.",
+                   "칸 안에 표나 자동 번호가 있으면 결과와 같은 행을 찾기 어렵습니다.",
+                   "test_witness_reach.py::test_an_office_mistake_the_source_text_shares_is_reported"),
+    WitnessExample("결과의 숫자", ("result_values",), "결과의 84가 파일에 있는 수일까요?",
+                   "결과에 적힌 두 자리 이상의 수가 원본 파일 안에 저장돼 있는지 거꾸로 찾습니다.",
+                   ("48 hours",), ("84 hours",), "화면에 없는 글",
+                   "파일 어디에도 84가 없습니다. 원본에서 시간 값을 확인하세요.",
+                   "다른 곳에도 같은 수가 있으면 이 검사만으로는 잘못 적힌 자리를 구별하지 못합니다.",
+                   "test_witness_reach.py::test_an_office_mistake_the_source_text_shares_is_reported"),
+)
+
+
+@dataclass(frozen=True)
 class Stage:
     id: str
     title: str
@@ -81,6 +197,7 @@ class Stage:
     basis: str = ""                 # 확인 단계가 무엇을 근거로 보는지 한 줄
     looks: tuple[tuple[str, tuple[str, ...]], ...] = ()     # 확인 단계가 찾는 것: (화면 이름, 의심점 종류나 검증 항목의 id)
     jobs: tuple[str, ...] = ()      # 이 단계에서 모델이 맡는 일(JOBS)
+    examples: tuple[WitnessExample, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -162,9 +279,14 @@ NO_WITNESS = "이 형식에는 없습니다. 원본과 한 번 대조한 것이 
 
 
 def _witness(headline: str, does: str, code: str | None = None, cases: tuple[str, ...] = (), limit: str = "", formats: frozenset[str] | None = None, absent: str = NO_WITNESS,
-             scene: Scene | None = None, basis: str = "", looks: tuple = ()) -> Stage:
+             basis: str = "", examples: tuple[WitnessExample, ...] = ()) -> Stage:
+    looks = tuple((item.label, item.checks) for item in examples)
+    first = examples[0] if examples else None
+    scene = Scene(first.original, (first.finding, first.review), first.parsed, first.method, test=first.test) if first else None
+    if examples:
+        does = "파서와 다른 방법으로 원본을 확인해 ‘원본과 대조’에서 놓칠 수 있는 오류를 찾습니다. " + does
     return Stage("witness", "독립 검증", headline, does, ("qc-shared-mistake",) + cases, (*((code,) if code else ()), "witness/__init__.py::look"), limit=limit,
-                 formats=formats, absent=absent, phase="check", scene=scene, basis=basis, looks=looks)
+                 formats=formats, absent=absent, phase="check", scene=scene, basis=basis, looks=looks, examples=examples)
 
 
 NONE = frozenset()
@@ -228,18 +350,13 @@ PDF = Flow("pdf", "PDF", ("PDF",), "PDF에는 표도 문단도 저장되어 있�
     _compare("원본의 글자 층을 다시 읽어 결과와 양쪽으로 맞춰 봅니다. 빠진 글, 덧붙은 글, 칸이 밀린 표, 뒤바뀐 숫자를 찾습니다.",
              limit="PDF는 파서와 대조가 같은 글자 층을 봅니다. 함께 틀리면 일치로 나오므로 ‘독립 검증’이 따로 있습니다.",
              basis="글자 층을 다시 읽어 결과와 양쪽으로 맞춥니다"),
-    _witness("글자가 아니라 화면에 그려진 모습으로 한 번 더 봅니다",
-             "쪽을 그림으로 그려 표의 선, 글자의 자국, 숫자의 모양, 읽는 순서를 파서와 다른 방법으로 확인합니다. 결과는 고치지 않고 어긋난 자리만 알립니다.",
-             "witness/pdf_sight.py::inspect", ("pdf-wrong-character-map", "pdf-scan-read-in-part", "pdf-scan-misread-digit", "pdf-table-written-as-lines"),
-             "글이 놓인 자리는 파서와 같은 글자 층에서 얻습니다. 스캔에서 잘못 읽은 한글, 되풀이된 행 일부, 글꼴 안에서 한두 글자만 틀린 경우는 아직 보지 못합니다.",
-             basis="쪽을 그림으로 그려, 파서의 읽기 함수 없이 화면의 모습을 봅니다",
-             looks=(("표의 칸", ("table_grid", "table_place")), ("그려진 글자", ("drawn_text",)), ("숫자", ("result_values", "digit_shape")), ("글자 모양", ("glyph_shape",)),
-                    ("읽는 순서", ("reading_order",)), ("스캔 쪽", ("scan_volume", "scan_digits"))),
-             scene=Scene(("화면에 그려진 숫자: 7",), ("의심점 · 높음", "글자로는 9인데 화면의 모양은 7에 가깝습니다."), ("파서 9 = 대조 9 → 일치",),
-                         "글꼴의 문자표가 틀리면 화면은 7인데 저장된 글자는 9입니다. 앞 단계는 둘 다 9를 봅니다.",
-                         test="test_witness.py::test_digits_whose_drawn_shape_differs_from_the_text_layer")),
+    _witness("같은 글자로 읽어도 화면과 다를 수 있습니다",
+             "PDF는 화면에 그려진 선과 글자 모양을 봅니다.",
+             "witness/pdf_sight.py::inspect", ("pdf-wrong-character-map", "pdf-scan-read-in-part", "pdf-scan-misread-digit", "pdf-scan-empty-cell", "pdf-table-written-as-lines"),
+             "글자의 위치와 값은 PDF 글자 층을 함께 씁니다. 스캔은 그림으로만 확인합니다.",
+             basis="쪽 그림과 결과를 견줍니다. 항목을 눌러 근거를 확인하세요.", examples=PDF_EXAMPLES),
     _verdict(jobs=("reread",)),
-), (("twice", ""), ("twice", "선이 없는 표는 글자의 자리로"), ("twice", ""), ("twice", "어느 단이 먼저인지는 보지 않음"), ("person", "글의 분량과 숫자 모양만 기계가 봄")))
+), (("twice", ""), ("twice", "선이 없는 표는 글자의 자리로"), ("twice", ""), ("twice", "이어진 줄과 긴 문단의 앞뒤"), ("person", "분량·숫자 모양·표의 빈칸만 확인")))
 
 
 EXCEL_FORMATS = ("XLSX", "XLSM", "XLS")
@@ -279,12 +396,10 @@ EXCEL = Flow("excel", "Excel", EXCEL_FORMATS, "저장된 값과 화면에 보이
              cases=("xlsx-chart-cache",), code=("verify_rules/cells.py::CellRule", "verify_rules/chart.py::check_chart"),
              limit="저장된 값 자체가 맞는지는 알 수 없습니다. 빠지거나 옮겨진 것만 찾습니다.", basis="저장된 값을 칸 주소마다 결과와 맞춥니다",
              looks=(("빠진 값", ("cell_missing",)), ("덧붙은 값", ("cell_added",)), ("달라진 값", ("cell_changed",)), ("옮겨진 칸", ("cell_moved",)), ("차트의 수", ("chart_conflict",)))),
-    _witness("파일에 저장된 칸을 다른 방법으로 다시 셉니다",
-             "Excel 파일의 저장 내용을 파서가 쓰는 라이브러리를 거치지 않고 직접 읽어 칸의 값, 화면에 보이는 숫자, 숨김 여부를 확인합니다.",
-             "witness/xlsx_cells.py::inspect", formats=frozenset({"XLSX", "XLSM"}), absent="구형 XLS에는 없습니다. 사본과 한 번 대조한 뒤 사람이 원본을 봅니다.",
-             basis="파일에 저장된 XML을, 파서의 읽기 함수 없이 직접 셉니다", looks=(("저장된 칸", ("raw_cells",)), ("보이는 숫자", ("shown_numbers",)), ("글자 칸", ("cell_texts",))),
-             scene=Scene(("저장된 칸: 120",), ("의심점 · 높음", "저장된 칸의 값이 대조 기준에서 사라졌습니다."), ("파서 없음 = 대조 없음 → 일치",),
-                         "파서와 대조가 함께 놓친 칸도 파일에는 남아 있습니다.", test="test_witness.py::test_a_value_dropped_before_the_comparison_is_reported")),
+    _witness("보정 전 파일에서 칸의 값과 표시 형식을 읽습니다",
+             "Excel은 파일에 저장된 칸의 값과 표시 형식을 직접 읽습니다.",
+             "witness/xlsx_cells.py::inspect", ("xlsx-display-loss", "xlsx-builtin-verify"), formats=frozenset({"XLSX", "XLSM"}), absent="구형 XLS에는 없습니다. 사본과 한 번 대조한 뒤 사람이 원본을 봅니다.",
+             basis="원본의 칸과 서식을 직접 봅니다. 항목을 눌러 근거를 확인하세요.", examples=EXCEL_EXAMPLES),
     _verdict(("xlsx-view-format", "xlsx-view-drawings")),
 ), (("twice", ""), ("once", "칸 주소로 대조"), ("twice", "표시 형식까지"), ("once", "행 순서"), ("person", "")))
 
@@ -324,11 +439,10 @@ OFFICE = Flow("office", "Word·PowerPoint", OFFICE_FORMATS, "최종본에 없는
     _save(),
     _compare("원본의 문단과 표 행을 결과에서 찾고, 결과에만 있는 글도 거꾸로 찾습니다. 뒤바뀐 칸, 빠진 행, 달라진 순서를 알립니다.",
              basis="문단과 표의 행을 다시 읽어 결과와 양쪽으로 맞춥니다"),
-    _witness("파일에 저장된 글과 표를 다른 방법으로 다시 셉니다",
-             "Word·PowerPoint 파일의 저장 내용을 파서의 읽기 함수를 거치지 않고 직접 읽어 낱말 수, 표의 행·열, 결과에 적힌 숫자를 확인합니다.",
-             "witness/office_parts.py::inspect", formats=frozenset({"DOCX", "DOCM", "PPTX"}), absent="구형 파일에는 없습니다. 사본과 한 번 대조한 뒤 사람이 원본을 봅니다.",
-             basis="파일에 저장된 XML을, 파서의 읽기 함수 없이 직접 셉니다", looks=(("저장된 글", ("raw_words",)), ("표의 행·열", ("raw_tables",)), ("결과의 숫자", ("result_values",))),
-             limit="숨김이나 변경 추적처럼 보일지 정할 수 없는 글은 ‘확인 못 함’으로 셉니다."),
+    _witness("파일에 저장된 문단과 표를 직접 읽습니다",
+             "Word와 PowerPoint는 파일에 저장된 문단과 표를 직접 읽습니다.",
+             "witness/office_parts.py::inspect", ("qc-xml-swapped",), formats=frozenset({"DOCX", "DOCM", "PPTX"}), absent="구형 파일에는 없습니다. 사본과 한 번 대조한 뒤 사람이 원본을 봅니다.",
+             basis="저장된 문단과 표를 직접 봅니다. 항목을 눌러 근거를 확인하세요.", examples=OFFICE_EXAMPLES),
     _verdict(),
 ), (("twice", ""), ("twice", "병합 칸까지"), ("twice", ""), ("once", "슬라이드는 표의 행만"), ("person", "")))
 
@@ -454,6 +568,7 @@ def _stage(stage: Stage, flow: Flow, values: dict[str, str]) -> dict:
     scene = stage.scene
     return {
         "id": stage.id, "title": stage.title, "headline": stage.headline, "does": stage.does, "limit": stage.limit, "phase": stage.phase,
+        "examples": [asdict(item) for item in stage.examples],
         "basis": stage.basis if formats else "", "looks": [name for name, _ in stage.looks] if formats else [], "jobs": list(stage.jobs),
         "formats": formats, "absent": stage.absent, "policies": policies, "cases": [_case(key) for key in stage.cases], "code": list(stage.code),
         "branch": {"to": stage.branch.to, "title": stage.branch.title, "when": stage.branch.when, "then": stage.branch.then} if stage.branch else None,
@@ -470,5 +585,6 @@ def listing(values: dict[str, str]) -> dict:
                    "checks": [{"level": level, "note": note} for level, note in flow.checks]} for flow in FLOWS],
         "jobs": [{"id": job.id, "title": job.title, "short": job.short, "when": job.when, "guard": job.guard, "document": job.document, "general": job.general, "policy": job.policy,
                   "on": job.policy is None or values.get(job.policy, parse_policy.BY_KEY[job.policy].default) == job.value} for job in JOBS],
+        "outcomes": [{"label": label, "detail": detail} for label, detail in OUTCOMES],
         "questions": list(QUESTIONS), "levels": LEVELS, "measures": list(MEASURES),
     }

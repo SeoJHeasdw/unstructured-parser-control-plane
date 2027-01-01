@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 import re
 import unicodedata
@@ -55,6 +55,7 @@ class Part:
     """본문이나 슬라이드 하나에서 읽은 글과 표."""
     styles: Styles = field(default_factory=Styles)
     texts: list[Text] = field(default_factory=list)
+    paragraphs: list[Text] = field(default_factory=list)
     tables: list[list[Row]] = field(default_factory=list)
     ground: str = ""                                     # 슬라이드 바탕에 칠한 색
 
@@ -167,6 +168,7 @@ def _word_blocks(holder, part: Part) -> None:
                     or style is not None and style.get(q("w", "val")) in part.styles.hidden | part.styles.faint:
                 text.unsure = True
             part.texts.append(text)
+            part.paragraphs.append(text)
         elif child.tag == q("w", "tbl"):
             _word_table(child, part)
         elif child.tag == q("mc", "AlternateContent"):
@@ -340,6 +342,7 @@ def _slide_shapes(tree, part: Part, shapes: list[tuple], move=lambda left, top: 
             kind = node.find(f"{q('p', 'nvSpPr')}/{q('p', 'nvPr')}/{q('p', 'ph')}")
             if kind is None or kind.get("type") not in ("ftr", "dt", "sldNum"):
                 part.texts += texts
+                part.paragraphs += texts
         elif name == "graphicFrame" and (table := node.find(f".//{q('a', 'tbl')}")) is not None:
             held = []
             for tr in table.findall(q("a", "tr")):
@@ -379,7 +382,8 @@ def inspect(path, source, view, evidence: dict) -> Report:
     texts = Tally("raw_words", "저장된 글", "raw_xml", "", "낱말")
     tables = Tally("raw_tables", "저장된 표의 행·열", "raw_xml", "", "칸")
     values = Tally("result_values", "결과에 적힌 수", "raw_xml", "", "개")
-    report = Report(tallies=[tables, texts, values])
+    paired = Tally("paragraph_values", "문단별 항목과 수", "raw_xml", "", "문단")
+    report = Report(tallies=[tables, texts, values, paired])
     with zipfile.ZipFile(path) as archive:
         everything = _everything(archive)
         for unit_key, part in (_word if source.format in ("DOCX", "DOCM") else _slides)(archive, evidence or {}):
@@ -387,6 +391,7 @@ def inspect(path, source, view, evidence: dict) -> Report:
             if unit is None or unit.kind in ("hidden", "empty"):
                 continue
             lines = view.regions.get(unit.key) if unit_key and view.located else sorted(view.plain)
+            report.findings += _check_pairs(part, unit, view, lines if not unit_key or view.located else None, paired)
             if lines is None:
                 texts.skip("결과의 위치 없음", sum(len(text.whole.split()) for text in part.texts))
                 continue
@@ -395,6 +400,51 @@ def inspect(path, source, view, evidence: dict) -> Report:
             report.findings += _check_copies(part, unit, view, lines, values)
     report.findings += _check_values(everything, source, view, values)
     return report
+
+
+def _measurement(text: str) -> tuple[tuple[str, str], str] | None:
+    match = re.fullmatch(r"(\D+?)([+-]?\d+(?:\.\d+)?)(\D*)", unicodedata.normalize("NFKC", text).replace("−", "-"))
+    if match and sum(map(str.isalpha, match[1])) >= 2:
+        return ("".join(match[1].split()), "".join(match[3].split())), match[2]
+    return None
+
+
+def _check_pairs(part: Part, unit, view, lines: list[int] | None, tally: Tally) -> list[dict]:
+    """숫자를 뺀 글이 같은 두 문단을 짝지어, 서로 다른 항목의 수가 바뀌었는지 본다."""
+    from app.verify_rules import finding
+    stored, shown = defaultdict(list), defaultdict(list)
+    for text in part.paragraphs:
+        if pair := _measurement(text.whole):
+            stored[pair[0]].append((pair[1], text))
+    if not stored:
+        return []
+    for n in lines or ():
+        if n in view.supplement or view.raw[n - 1].lstrip().startswith(("|", "> ")):
+            continue
+        if (pair := _measurement(view.plain[n])) and pair[0] in stored:
+            shown[pair[0]].append((pair[1], n))
+    changed = []
+    for label, entries in stored.items():
+        if len(entries) != 1 or len(shown[label]) != 1:
+            tally.skip("같은 항목이 여러 번 나옴" if len(entries) > 1 or shown[label] else "결과에서 문단을 찾지 못함", len(entries))
+            continue
+        (original, text), (actual, n) = entries[0], shown[label][0]
+        if text.unsure or len(text.pieces) > 1:
+            tally.skip("보일지 정할 수 없는 글이나 기호가 있는 문단")
+        elif original == actual:
+            tally.agreed += 1
+        else:
+            changed.append((original, actual, n, text.whole))
+    out = []
+    exchanges = Counter((original, actual) for original, actual, _, _ in changed)
+    for original, actual, n, sentence in changed:
+        if exchanges[original, actual] != 1 or exchanges[actual, original] != 1:
+            tally.skip("다른 항목과 수가 바뀌었는지 확인 못 함")
+            continue
+        tally.conflict += 1
+        out.append(finding(unit, "high", "value_swapped", f"이 항목에 저장된 수는 ‘{original}’인데 결과에는 ‘{actual}’이 있습니다. 다른 항목과 값이 바뀌었는지 확인하세요.",
+                           ref=f"{unit.label} 문단", line=n, source=sentence[:300], source_hit=original, result=view.text_at(n), result_hit=actual))
+    return out
 
 
 def _everything(archive) -> str:

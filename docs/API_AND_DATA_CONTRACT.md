@@ -19,7 +19,7 @@
 |---|---|---:|---|
 | `GET /api/health` | API 기능 제공 상태와 서버 시작 시점의 백엔드 코드 지문 `code` | `200` | 실행기는 같은 저장소의 서버와 지문이 일치할 때만 재사용한다. Docling 설치·모델 또는 실제 문서의 파싱 성공은 확인하지 않는다. |
 | `GET /api/live/edge-cases` (2026-12-09) | 엣지 케이스 목록(`app/edge_cases.py`) `{cases:[{id, group, title, trap, failure, handling, kind: rule\|setting\|person, check, tests:["파일::함수"], samples:[저장소 경로], policy: null \| {key, label, default, value, choices}}], groups, kinds}`. `policy.value`는 지금 파싱 설정 값. 읽기 전용 | `200` | — |
-| `GET /api/live/parser-flow` (2026-12-27) | 파서 플로우 화면의 목록(`app/parser_flow.py`) `{flows:[{id, label, formats, summary, stages, checks:[{level, note}]}], jobs:[{id, title, short, when, guard, document, general, policy, on}], questions, levels, measures:[{label, found, total}], model:{configured, kind}, pdf_layout_model}`. 단계는 `{id, title, headline, does, limit, phase: read\|check, basis, looks:[확인 단계가 찾는 것의 이름], jobs:[모델이 맡는 일의 id], formats, absent, branch: null \| {to: model\|person, title, when, then}, scene: null \| {source, naive, result, note, box, hidden: null \| [글, 자리], sample, test}, policies:[{key, label, value}], cases, code}`. `formats`는 그 단계를 지나는 형식이다. 모델은 설정만 보고 호출하지 않는다. `tests/test_parser_flow.py`가 실제 호출 순서, 장면의 결과 글, 다시 확인하는 형식, 엣지 케이스·파싱 설정이 빠짐없이 놓였는지를 코드와 대조한다. |
+| `GET /api/live/parser-flow` (2026-12-27) | 파서 플로우 화면의 목록(`app/parser_flow.py`) `{flows:[{id, label, formats, summary, stages, checks:[{level, note}]}], jobs:[{id, title, short, when, guard, document, general, policy, on}], questions, levels, measures:[{label, found, total}], model:{configured, kind}, pdf_layout_model}`. 단계는 `{id, title, headline, does, limit, phase: read\|check, basis, looks:[확인 단계가 찾는 것의 이름], jobs:[모델이 맡는 일의 id], formats, absent, branch: null \| {to: model\|person, title, when, then}, scene: null \| {source, naive, result, note, box, hidden: null \| [글, 자리], sample, test}, policies:[{key, label, value}], cases, code}`. `formats`는 그 단계를 지나는 형식이다. 독립 검증 단계는 `looks` 순서대로 `examples:[{label, checks, question, method, original, parsed, finding, review, limit, test}]`를 준다. `checks`는 §11의 항목 ID 목록이고 `original`·`parsed`는 합성 시험의 원본 근거와 비교할 결과를 줄별로 담는다. 최상위 `outcomes:[{label, detail}]`에 일치·어긋남·확인 못 함·제외의 뜻을 둔다. 모델은 설정만 보고 호출하지 않는다. `tests/test_parser_flow.py`가 실제 호출 순서, 장면의 결과 글, 다시 확인하는 형식, 엣지 케이스·파싱 설정이 빠짐없이 놓였는지를 코드와 대조한다. |
 | `GET /api/live/documents/{id}/contained` (2026-12-27) | 메일 첨부·ZIP 속 파일 `files:[{address, name, size_bytes, note, reason, unread, unread_inside, document:{id, seq, name, format, status, error_code, qc} 또는 null}]`, 읽지 않은 수 `unread`(안쪽 단계 포함), 그중 파싱 중 `working`, 이 문서가 든 메일·ZIP `inside:[{id, seq, name, format}]`. 읽기만 한다. 목록(`GET /api/live/documents?…`)의 문서에는 `inside:{id, seq, name, format, count}`가 붙는다 |
 | `GET /api/live/parse-settings`, `PUT /api/live/parse-settings` (2026-12-08) | 파싱 설정 항목 목록 `{policies:[{key, label, group, formats, choices:[{value, label}], default, reason, value, origin: saved\|env\|default, checked_by_source, edge_cases:[{id, title}]}]}`(`edge_cases`는 그 항목이 왜 갈리는지 적은 엣지 케이스, 2026-12-11). `PUT` 바디 `{values: {항목: 값 \| null}}`(null은 저장값 지우기). 저장은 `<runtime>/settings/parsing.json`(reset이 남김). 새 파싱부터 쓰이고 이미 만든 결과는 다시 파싱해야 바뀐다. 항목과 뜻은 §11 '파싱 설정' | `200` 갱신된 목록 | `422` 모르는 항목·값 |
 | `GET /api/live/parsers` | `routes`는 지금 실제로 쓰는 확장자 → 파서 ID 매핑(이미지는 `ocr-model`). PDF는 필수 모델 파일이 갖춰지면 `docling`, 아니면 `pdf-text`(2026-11-25). `docling_installed`, `pdf_model_directory`는 패키지·폴더 확인값. `pdf_models_ready`는 필수 레이아웃·표 파일 5개가 존재하고 0바이트보다 큰지 확인한 값이며, `pdf_missing_files`는 누락·빈 파일의 모델 폴더 기준 상대 경로 목록. `ocr_models_found`는 OCR 모델 연결이 **설정됐는지**(2026-11-24부터, 호출해 보지 않음), `ocr_model`은 `{label, model_id, model_kind, mode, configured}`(`mode`는 지금 쓰는 방식 `region`·`page`)로 글자를 읽는 모델이고, `vision_model`은 문서 OCR 모델을 따로 연결했을 때의 비전 모델 `{label, model_id, model_kind, configured}`(아니면 `null`, 2026-12-28). 조회는 모델 로딩·호출이나 파싱을 실행하지 않는다. | `200` | |
@@ -516,7 +516,7 @@ Docling 실행 시 `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`을 설정하며 
 | `parse_runs.evidence`, `parse_runs.options` | 판정 근거와 사용자가 지정한 원천 계약(아래) |
 | `review_requests.finding_id`, `.rule_version` | 검수 요청이 가리키는 의심점 |
 
-규칙 키(`app/qc.rule_key()`: 이름 `RULE_VERSION`(지금 `verify-2026.12.22`) + 대조 코드·원본 읽기 라이브러리 지문, 아래 '리뷰 반영')가 바뀌면 같은 실행이라도 원장을 새로 계산한다(서버 시작 때 최신 성공 실행부터). 이전 원장과 V번호는 남는다. **finding ID**는 종류·원본 단위·원본 주소(셀·참조)·원문/결과 조각과 같은 서명의 발생 순번으로 만든 `F` + 16진수 12자다(결과에만 있는 지점은 결과 줄도 넣는다). 같은 원본 영역에 같은 종류의 문제가 둘이면 발생 순번으로 구별한다.
+규칙 키(`app/qc.rule_key()`: 이름 `RULE_VERSION`(지금 `verify-2027.01.01`) + 대조 코드·원본 읽기 라이브러리 지문, 아래 '리뷰 반영')가 바뀌면 같은 실행이라도 원장을 새로 계산한다(서버 시작 때 최신 성공 실행부터). 이전 원장과 V번호는 남는다. **finding ID**는 종류·원본 단위·원본 주소(셀·참조)·원문/결과 조각과 같은 서명의 발생 순번으로 만든 `F` + 16진수 12자다(결과에만 있는 지점은 결과 줄도 넣는다). 같은 원본 영역에 같은 종류의 문제가 둘이면 발생 순번으로 구별한다.
 
 ### 전체 유형 분석
 
@@ -570,17 +570,22 @@ Docling 실행 시 `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`을 설정하며 
 | `glyph_shape` | 한글·영문의 모양과 글자 층의 값(글꼴마다) | 쪽 그림의 글자 모양 | — | `glyph_shape` |
 | `scan_digits` | 모델이 읽은 쪽의 수(두 자리 이상) | 쪽 그림의 숫자 모양. 같은 문서에서 모델이 읽은 다른 숫자들의 모양과 견준다 | — | `digit_shape` |
 | `scan_volume` | 모델이 읽은 쪽(스캔, 깨진 글자 층)의 글 분량 | 쪽 그림에서 글줄로 보이는 자리의 넓이 | — | `scan_volume` |
+| `scan_cells` | 스캔 표의 빈칸 위치가 결과와 맞는지 | 쪽 그림의 선과 칸 안의 글자 자국 | — | `scan_cell` |
 | `raw_cells` | 저장된 칸의 값, 바탕색과 같은 글자 | 보정하기 전 통합문서의 XML | — | `cell_missing`, `cell_unseen` |
-| `shown_numbers` | 수의 자릿수·부호·백분율 | 저장된 값과 표시 형식 코드 | — | `cell_value` |
+| `shown_numbers` | 수의 자릿수·부호·백분율·단위 | 저장된 값과 표시 형식 코드 | — | `cell_value` |
 | `cell_texts` | 글자 칸의 글 | 보정하기 전 통합문서의 XML | — | `cell_value` |
 | `raw_tables` | Word·슬라이드 표의 행·열(DOCX·DOCM·PPTX·PPTM) | 저장된 XML | — | `grid_conflict` |
 | `raw_words` | Word·슬라이드에 저장된 글이 결과에 있는지와 횟수 | 저장된 XML | — | `part_missing` |
+| `paragraph_values` | Word·슬라이드의 두 항목이 수를 맞바꿨는지 | 표 밖에 저장된 문단의 수와 앞뒤 글 | — | `value_swapped` |
 
 - 수는 `target = agreed + conflict + unverified + excluded`다. 보지 못한 것은 이유와 함께 `unverified`로 세고 일치에 넣지 않는다. `excluded`는 파싱 설정에 따라 뺀 것이다. 여러 항목을 한 점수로 합치지 않는다.
 - `unverified`로 세는 것: 짝이 되는 결과 행이나 화면의 자리를 하나로 정하지 못한 칸, 옆으로·거꾸로 쓴 글, 400쪽을 넘는 PDF의 뒤쪽, 이 PC에 없는 글꼴로 쓴 글, 견줄 글꼴이 없는 PC의 한글 모양, 쓰인 글자가 적은 글꼴, 모델이 읽지 않은 스캔·깨진 쪽. 확인 못 함은 의심점이나 판정 상태를 만들지 않는다.
 - 표 항목은 결과에 표로 나온 칸과 화면에 선이 있는 표를 센다. 선 없는 표를 파서가 글줄로 적은 것은, 세 줄·세 열 이상이 줄을 맞춘 곳만 `table_place`의 충돌로 센다. 그보다 작은 표를 글줄로 적으면 어느 수에도 들지 않는다.
 - 한글 모양은 이 PC에 설치된 한글 글꼴(맑은 고딕, Apple SD Gothic Neo 등)로 그려 견준다. 글자 하나가 아니라 글꼴의 문자 대응이 통째로 틀렸는지를 본다.
-- `scan_volume`은 분량이 추정의 절반에 못 미치는 쪽만 알린다. `scan_digits`는 자릿수가 같고 한 자리의 모양만 다른 수를 알린다. 기준 모양을 그 문서의 숫자로 만들므로, 모델이 늘 똑같이 잘못 읽는 숫자와 숫자가 적은 문서는 가리지 못한다. 스캔에서 잘못 읽은 한글·영문과 표의 칸은 보지 않는다. 숨은 글자 층은 판정 이유로 따로 알린다.
+- `scan_volume`은 분량이 추정의 절반에 못 미치는 쪽만 알린다. `scan_digits`는 자릿수가 같고 한 자리의 모양만 다른 수를 알린다. 기준 모양을 그 문서의 숫자로 만들므로, 모델이 늘 똑같이 잘못 읽는 숫자와 숫자가 적은 문서는 가리지 못한다. 숨은 글자 층은 판정 이유로 따로 알린다.
+- `scan_cells`는 결과에 표로 남은 칸을 빈칸까지 센다. 쪽 그림과 결과에 표가 하나씩 있고 3행 이상, 4,000칸 이하이며 병합 없이 행·열 수가 같아야 한다. 선이 불분명하거나 자국을 기호·바탕과 구별하기 어려우면 확인 못 함으로 센다. 어긋난 칸마다 원본 위치(`bbox`)와 결과 줄을 남긴다. 일치는 글자 자국의 유무만 뜻한다. 스캔의 한글·영문과 칸 안의 값은 사람이 확인한다.
+- `shown_numbers`는 필수 자릿수만 지정한 단일 서식(예: `00000`, `#,##0.00`, `0.00%`, `0.0 "bar"`)에서 저장값으로 표시값을 다시 계산해 결과 표의 같은 주소와 견준다. 위치가 불명확하면 확인 못 함이다. 날짜처럼 번호만으로 표시값을 검증할 수 없는 서식은 확인 못 함으로 센다. 나머지 서식은 대조 기준의 수와 반올림 범위·부호를 견준다. `cell_texts`도 대조 기준의 글과 견준다.
+- `paragraph_values`는 앞에 항목명이 있고 수가 하나인 문단을 Word 본문 또는 같은 슬라이드 안에서 결과 줄과 짝짓는다. 앞뒤 글이 반복되거나 숨김·변경 추적 등으로 불확실하면 확인 못 함이다. 서로 바뀐 한 쌍을 특정하면 두 줄을 높음으로 알린다.
 - 기존 대조가 같은 줄에서 이미 알린 글은 의심점으로 되풀이하지 않는다. 수에는 그대로 남으므로 `conflict`가 의심점 수보다 많을 수 있다.
 - 숫자가 든 자리의 충돌, `not_drawn`의 수, 숫자·글자 모양의 충돌은 높음이다. 나머지는 중간이다(보이지 않는 셀 값, 읽는 순서, 스캔 분량은 중간).
 
@@ -672,7 +677,7 @@ pypdfium2는 한 프로세스의 여러 스레드에서 동시에 부르면 안 
 
 | 항목 | 바뀐 계약 |
 |---|---|
-| 규칙 키 | 원장의 `rule_version`은 `verify-2026.12.22+<지문 10자>`다. 지문은 대조·원본 읽기 모듈(`qc._RULE_MODULES`: `qc.py`·`verify.py`·`source_text.py`·`pdf_layers.py`·`xlsx_charts.py`·`textnorm.py`·`msg.py`·`cfb.py`·`adapters/text.py`·`adapters/eml.py`·`adapters/html.py`·`fidelity/probe.py`·`fidelity/report.py`·`format_gate.py`·`verify_rules/*.py` 등)의 실행 구조(2026-11-28부터 docstring을 뺀 AST, 주석·docstring만 바꾸면 같은 키)와 `pypdfium2`·`openpyxl`·`docling` 버전, Python 버전이다. 이름만 쓰던 첫 커밋은 규칙이 바뀌어도 같은 이름이라 옛 원장(의심점 0)을 계속 썼다. |
+| 규칙 키 | 원장의 `rule_version`은 `verify-2027.01.01+<지문 10자>`다. 지문은 대조·원본 읽기 모듈(`qc._RULE_MODULES`: `qc.py`·`verify.py`·`source_text.py`·`pdf_layers.py`·`xlsx_charts.py`·`textnorm.py`·`msg.py`·`cfb.py`·`adapters/text.py`·`adapters/eml.py`·`adapters/html.py`·`fidelity/probe.py`·`fidelity/report.py`·`format_gate.py`·`verify_rules/*.py` 등)의 실행 구조(2026-11-28부터 docstring을 뺀 AST, 주석·docstring만 바꾸면 같은 키)와 `pypdfium2`·`openpyxl`·`docling` 버전, Python 버전이다. 이름만 쓰던 첫 커밋은 규칙이 바뀌어도 같은 이름이라 옛 원장(의심점 0)을 계속 썼다. |
 | 다시 대조 | 서버가 시작할 때 현재 키의 원장이 없는 **최신 성공 실행**을 백그라운드에서 다시 대조한다(`DOCOPS_QC_REVERIFY`, 기본 켬, 원본만 다시 읽음). 사용자가 요청한 파싱이 대기·진행 중이면 문서 사이에서 기다렸다가 이어 간다. 작업자 수만큼 함께 돈다(2026-12-22). 그 사이 조회하면 그 자리에서 계산한다. 이전 키의 원장 행과 검수 요청(V번호·판정·메모·근거)은 지우지 않는다. `verify` 응답에 `rule_history`(같은 실행의 이전 원장: 규칙·의심점 수·시각)와 막지 않는 이유 `rules_changed`. `qc-summary`에 `qc_stale`(이전 규칙 원장만 있는 실행)·`reverify:{state, total, stale, done, failed, rule_version}`. 목록의 `qc.label`은 '규칙 변경 · 다시 대조 대기'. |
 | 상세 없는 차이 | 단위별 상세 상한(CSV 200행·글·셀 40곳·결과에만 있는 숫자 8·깨진 글자 5·그림 OCR 줄 10)을 없앴다. 찾은 차이는 모두 의심점이다. 전체 상한 2만 곳을 넘으면 우선순위 순으로 남기고 나머지를 `omitted`로 세며(`findings_capped`, 막음), `gate.unresolved`에 더하고 이유 `findings_omitted`를 단다. 앞의 지점을 모두 '맞음'으로 해도 통과 후보가 되지 않는다. |
 | 칸 단위 의심점 | CSV·XLSX의 바뀐·빠진·생긴 칸은 **칸마다** 의심점 하나다(두 칸 맞바꿈은 그 쌍 하나, 행 순서·행 빠짐·결과에만 있는 행은 행 하나, XLSX 열 밀림은 행 하나). 한 행을 묶으면 공백 차이만 보고 '맞음'을 눌러 같은 행의 수치 오류까지 해결될 수 있었다. |

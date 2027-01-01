@@ -79,6 +79,24 @@ def test_the_lanes_name_what_the_checks_really_look_at():
             assert sorted(item for _, items in witness.looks for item in items) == sorted(tallies), flow.id
 
 
+def test_each_witness_button_opens_a_tested_comparison():
+    listing = parser_flow.listing({})
+    assert [entry["label"] for entry in listing["outcomes"]] == ["일치", "어긋남", "확인 못 함", "제외"]
+    for flow in listing["flows"]:
+        stage = next(item for item in flow["stages"] if item["id"] == "witness")
+        examples = stage["examples"]
+        assert bool(examples) == bool(stage["formats"])
+        if examples:
+            assert "파서와 다른 방법" in stage["does"] and "원본과 대조" in stage["does"]
+        assert [item["label"] for item in examples] == stage["looks"]
+        assert len(set(stage["looks"])) == len(examples)
+        for item in examples:
+            file, _, name = item["test"].partition("::")
+            assert name in _test_names(file)
+            assert item["checks"] and item["original"] != item["parsed"]
+            assert all(item[k] for k in ("question", "method", "original", "parsed", "finding", "review", "limit"))
+
+
 def test_the_model_jobs_match_what_each_kind_of_model_is_asked(tmp_path):
     jobs = {job.id: job for job in parser_flow.JOBS}
     assert {job for _, stage in STAGES for job in stage.jobs} == set(jobs)

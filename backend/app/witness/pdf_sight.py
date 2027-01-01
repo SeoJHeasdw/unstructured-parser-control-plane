@@ -5,7 +5,7 @@
 - 자리: 선이 없거나 선과 다르게 나눈 표는 칸의 글이 그려진 자리로 본다(pdf_place). 줄을 맞춘 표를 글줄로 적은 곳도 찾는다(pdf_flat).
 - 순서: 바로 아랫줄로 이어지는 두 줄이 결과에서도 그 차례인지, 사이에 옆 단의 글이 끼었는지, 단이나 문단 전체의 앞뒤가 바뀌었는지 본다(pdf_order).
 - 숫자·글자 모양: 글자 층이 '9'라고 하는 자리의 그림이 다른 숫자를 닮았는지, 한 글꼴의 한글·영문이 통째로 다른 글자를 닮았는지 본다(글꼴의 문자 대응이 틀린 PDF).
-- 스캔 쪽: 견줄 글자 층이 없어 글줄로 보이는 자리의 양을 읽은 글의 양과 견주고(scan_volume), 읽은 숫자들의 모양을 서로 견준다(scan_digits).
+- 스캔 쪽은 글줄의 양, 숫자의 모양, 선으로 나뉜 표의 빈칸 자리를 본다.
 글자가 무엇인지는 표·자국·순서에서 PDF 글자 층을 따른다. 모양과 스캔 쪽은 글자 층에 기대지 않는다.
 """
 from __future__ import annotations
@@ -75,6 +75,7 @@ def inspect(path, source, view, evidence: dict) -> Report:
     from app.witness.pdf_flat import check_flat
     from app.witness.pdf_order import check_order
     from app.witness.pdf_place import Page
+    from app.witness.scan_cells import check_cells
     from app.witness.scan_digits import ScanDigits
     from app.witness.scan_volume import check_volume
     policies = (evidence or {}).get("policies") or {}
@@ -90,7 +91,8 @@ def inspect(path, source, view, evidence: dict) -> Report:
     glyph = Tally("glyph_shape", "한글·영문의 모양", "rendered_pixels", "", "자")
     volume = Tally("scan_volume", "스캔 쪽의 글 분량", "rendered_pixels", "", "쪽")
     read = Tally("scan_digits", "스캔에서 모델이 읽은 수", "rendered_pixels", "", "개")
-    report = Report(tallies=[grid, place, ink, values, order, shape, glyph, volume, read])
+    occupied = Tally("scan_cells", "스캔 표의 빈칸 위치", "rendered_pixels", "", "칸")
+    report = Report(tallies=[grid, place, ink, values, order, shape, glyph, volume, read, occupied])
     digits, letters, written = DigitShapes(), LetterShapes(), ScanDigits()
     units = {unit.page: unit for unit in source.units if unit.page}
     with PDFIUM:
@@ -98,14 +100,18 @@ def inspect(path, source, view, evidence: dict) -> Report:
     try:
         for number, unit in sorted(units.items()):
             lines = view.regions.get(unit.key) if view.located else None
-            cells = sum(len(row.cells) for row in result_rows(view, lines or []))
+            rows = result_rows(view, lines or [])
+            cells = sum(len(row.cells) for row in rows)
             if unit.kind in ("scan", "hidden_text", "garbled"):
                 if cells:
                     place.skip("글자 층으로 볼 수 없는 쪽", cells)
                 if words := sum(len(line.text.split()) for line in unit.lines):
                     ink.skip("그림 위의 숨은 글자 층" if unit.kind == "hidden_text" else "글자 층이 깨진 쪽", words)
                 if number > MAX_PAGES or unit.kind == "garbled" and number not in read_garbled:
-                    volume.skip(f"{MAX_PAGES}쪽을 넘은 쪽" if number > MAX_PAGES else "모델로 읽지 않은 깨진 쪽")     # 깨진 쪽은 원본 글자가 이미 알린다
+                    why = f"{MAX_PAGES}쪽을 넘은 쪽" if number > MAX_PAGES else "모델로 읽지 않은 깨진 쪽"
+                    volume.skip(why)
+                    if rows:
+                        occupied.skip(why, sum(len(row.columns) for row in rows))
                     continue
                 with PDFIUM:
                     if number > len(pdf):
@@ -117,6 +123,7 @@ def inspect(path, source, view, evidence: dict) -> Report:
                         written.collect(drawn(page, SCALE)[0], glance, unit, view, lines or [], read)
                     finally:
                         page.close()
+                report.findings += check_cells(glance, unit, view, rows, occupied)
                 continue
             if lines is None or number > MAX_PAGES:
                 words = sum(len(line.text.split()) for line in unit.lines)
@@ -142,7 +149,7 @@ def inspect(path, source, view, evidence: dict) -> Report:
                     seen = Page(sheet)
                     if not sheet.sideways:
                         report.findings += check_order(seen, sheet, unit, view, lines, order)
-                        report.findings += check_flat(seen, sheet, unit, view, lines, result_rows(view, lines), place)
+                        report.findings += check_flat(seen, sheet, unit, view, lines, rows, place)
                     if str(number) not in read_pictures and not sheet.sideways:
                         report.findings += check_values(sheet, unit, view, lines, values)
                     close = Close(page, sheet)

@@ -7,6 +7,10 @@ import type { FlowStage, ParserFlowListing } from '../api/live';
 const stage = (id: string, title: string, more: Partial<FlowStage> = {}): FlowStage => ({ id, title, headline: title + ' 결론', does: title + ' 설명', limit: '', phase: 'read',
   formats: ['PDF'], absent: '', branch: null, scene: null, policies: [], cases: [], code: ['verify.py::verify'], ...more });
 const excel = ['XLSX', 'XLS'];
+const examples = [
+  { label: '자리 수', checks: ['shown_numbers'], question: '앞의 0은 어디에 있나요?', method: '표시 형식을 다시 적용합니다.', original: ['00047'], parsed: ['47'], finding: '셀 표시값 차이', review: '번호 자릿수를 확인하세요.', limit: '단순 서식만 봅니다.', test: 'a.py::test_number' },
+  { label: '글자 칸', checks: ['cell_texts'], question: '식별자가 바뀌었나요?', method: '저장된 글과 견줍니다.', original: ['LOT-102'], parsed: ['LOT-201'], finding: '셀 표시값 차이', review: '끝 세 자리를 확인하세요.', limit: '첨자는 보류합니다.', test: 'a.py::test_text' },
+];
 const listing: ParserFlowListing = {
   flows: [
     { id: 'pdf', label: 'PDF', formats: ['PDF'], summary: 'PDF 요약', checks: [{ level: 'twice', note: '' }], stages: [
@@ -103,6 +107,74 @@ it('문서 OCR 모델을 함께 연결하면 두 종류를 모두 연결됨으�
   expect(roles.getByRole('columnheader', { name: /문서 OCR 모델/ }).textContent).toContain('지금 연결됨');
   expect(roles.getByRole('columnheader', { name: /범용 비전 모델/ }).textContent).toContain('지금 연결됨');
   expect(screen.getByText('둘 다 연결')).toBeTruthy();
+});
+
+it('첫 화면에서 독립 검증의 이유를 읽고 사례로 바로 간다. 지원하지 않는 형식에는 해당 설명을 붙이지 않는다', async () => {
+  const data = structuredClone(listing);
+  const does = '파서와 원본 대조가 함께 놓친 오류를 찾으려고 저장값과 표시 형식으로 다시 계산합니다.';
+  Object.assign(data.flows[1].stages[1], { title: '독립 검증', does, examples, looks: examples.map(item => item.label) });
+  answer = () => new Response(JSON.stringify(data));
+  const user = userEvent.setup();
+  open('&format=XLSX');
+  const flow = within(await steps());
+  expect(flow.getByRole('button', { name: '보이는 칸만' }).getAttribute('aria-current')).toBe('step');
+  const map = within(screen.getByRole('region', { name: '처리 흐름' }));
+  expect(map.getByText('독립 검증이란?')).toBeTruthy();
+  expect(map.getByText(does)).toBeTruthy();
+  await user.click(map.getByRole('button', { name: '사례로 보기' }));
+  expect(screen.getByRole('heading', { name: examples[0].question })).toBe(document.activeElement);
+  expect(map.getByRole('button', { name: examples[0].label, pressed: true })).toBeTruthy();
+  await user.click(screen.getByRole('radio', { name: 'XLS' }));
+  expect(map.queryByText(does)).toBeNull();
+  expect(map.queryByRole('button', { name: '사례로 보기' })).toBeNull();
+  expect(map.getByText('구형에는 없습니다.')).toBeTruthy();
+});
+
+it('독립 검증 항목을 고르면 해당 근거·결과·검수 위치와 한계가 함께 바뀌고 구형에는 남지 않는다', async () => {
+  const user = userEvent.setup();
+  const data = structuredClone(listing);
+  data.outcomes = [{ label: '확인 못 함', detail: '근거가 부족합니다.' }];
+  const family = data.flows[1];
+  family.checks[0].level = 'twice';
+  Object.assign(family.stages[1], { title: '독립 검증', examples, looks: examples.map(item => item.label) });
+  answer = () => new Response(JSON.stringify(data));
+  open('&format=XLSX');
+  const flow = within(await steps());
+  await user.click(flow.getByRole('button', { name: '독립 검증' }));
+  const buttons = within(screen.getByRole('list', { name: '독립 검증에서 보는 것' }));
+  expect(buttons.getByRole('button', { name: '자리 수', pressed: true })).toBeTruthy();
+  expect(screen.getByText('00047')).toBeTruthy();
+  expect(screen.getByText('47')).toBeTruthy();
+  await user.keyboard('{ArrowRight}');
+  expect(screen.getByRole('heading', { name: '판정 결론' })).toBeTruthy();
+  await user.click(buttons.getByRole('button', { name: '글자 칸' }));
+  expect(flow.getByRole('button', { name: '독립 검증' }).getAttribute('aria-current')).toBe('step');
+  expect(buttons.getByRole('button', { name: '글자 칸', pressed: true })).toBeTruthy();
+  expect(screen.queryByText('00047')).toBeNull();
+  for (const text of ['식별자가 바뀌었나요?', 'LOT-102', 'LOT-201', '끝 세 자리를 확인하세요.', '첨자는 보류합니다.', '근거가 부족합니다.']) expect(screen.getByText(text)).toBeTruthy();
+  expect(screen.getByText('a.py::test_text').closest('details')).toBeTruthy();
+  await user.keyboard('{ArrowLeft}');
+  expect(buttons.getByRole('button', { name: '자리 수', pressed: true })).toBe(document.activeElement);
+  await user.click(screen.getByRole('radio', { name: 'XLS' }));
+  expect(screen.queryByText('00047')).toBeNull();
+  expect(screen.queryByText('독립 검증 설명')).toBeNull();
+  expect(screen.queryByText('근거가 부족합니다.')).toBeNull();
+  expect(screen.queryByText('a.py::test_number')).toBeNull();
+  expect(within(screen.getByRole('row', { name: /글이 빠지지/ })).getAllByRole('cell')[1].textContent).toContain('한 번 확인');
+});
+
+it('같은 수가 빈칸으로 옮겨지면 원본과 결과에서 서로 다른 열을 강조한다', async () => {
+  const data = structuredClone(listing);
+  data.flows[0].stages.splice(-1, 0, stage('witness', '독립 검증', {
+    phase: 'check', looks: ['스캔 표'], examples: [{ ...examples[0], label: '스캔 표', checks: ['scan_cells'],
+      original: ['Before | After', '| 12.5 |  |'], parsed: ['Before | After', '|  | 12.5 |'] }],
+  }));
+  answer = () => new Response(JSON.stringify(data));
+  open();
+  await steps();
+  await userEvent.click(screen.getByRole('button', { name: '스캔 표' }));
+  const tables = within(screen.getByRole('figure', { name: '독립 검증 과정' })).getAllByRole('table');
+  expect(tables.map(table => [...table.querySelectorAll('mark')].map(mark => mark.closest('td')?.cellIndex))).toEqual([[0], [1]]);
 });
 
 it('모델 하나만 연결하면 종류에 따라 맡는 일과 답을 확인하는 방법을 보인다', async () => {

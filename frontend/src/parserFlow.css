@@ -18,6 +18,12 @@
 .pf-families a[aria-current]::after { content: ''; position: absolute; inset: auto 0 0; height: 2px; border-radius: 2px; background: var(--accent); }
 .pf-map > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 32px; padding: 20px 24px 16px; }
 .pf-map > header > p { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -.025em; line-height: 1.4; color: var(--ink-1); word-break: keep-all; }
+.pf-intro { flex: 1 0 100%; display: flex; align-items: baseline; gap: 4px 12px; font-size: var(--type-control); line-height: 1.6; color: var(--ink-2); }
+.pf-intro h3 { color: var(--evidence-ink); }
+.pf-intro p { word-break: keep-all; }
+.pf-intro button { display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.pf-intro button:hover { text-decoration: underline; }
+#pf-headline { scroll-margin-top: 64px; }
 .pf-local { padding: 10px 24px 16px; font-size: var(--type-control); color: var(--ink-3); word-break: keep-all; }
 
 /* ---------- 흐름도: 원본에서 갈라진 세 줄(파싱·대조·독립 검증)이 판정에서 만난다. 모델은 위에서 부를 때만 내려온다. ---------- */
@@ -79,6 +85,12 @@
 .pf-looks.is-witness { grid-row: 6; }
 .pf-looks li { padding: 0 9px; border: 1px solid var(--evidence-line); border-radius: var(--r-full); background: var(--surface); font-size: var(--type-meta); font-weight: 500; line-height: 24px; color: var(--evidence-ink); white-space: nowrap; }
 .pf-looks.is-live li { border-color: var(--evidence-ink); font-weight: 600; }
+.pf-grid:has(.pf-looks li:nth-child(7)) { --step: 100px; }
+.pf-looks li:has(button) { padding: 0; }
+.pf-looks button { display: block; border: 0; border-radius: inherit; color: inherit; background: transparent; font: inherit; padding: 0 9px; cursor: pointer; }
+.pf-looks button:hover { box-shadow: 0 0 0 1px var(--evidence-ink); }
+.pf-looks button[aria-pressed=true] { background: var(--evidence-ink); color: var(--on-accent); }
+.pf-looks button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .pf-basis { grid-row: 5; align-self: end; margin-bottom: 14px; padding: 0 8px; font-size: var(--type-control); line-height: 1.4; text-align: center; color: var(--ink-3); word-break: keep-all; }
 .pf-basis.is-witness { grid-row: 6; }
 
@@ -206,6 +218,34 @@
 .pf-table td { min-width: 28px; padding: 6px 10px; border: 1px solid var(--rule-strong); background: var(--surface); white-space: nowrap; }
 .pf-table td.is-long { min-width: 150px; white-space: normal; }
 
+.pf-limit { display: flex; gap: 6px; color: var(--ink-3); font-size: var(--type-control); line-height: 1.6; word-break: keep-all; }
+.pf-limit svg { flex: none; margin-top: 3px; }
+.pf-evidence { display: grid; align-content: center; grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); grid-template-rows: minmax(132px, auto) 32px auto; }
+.pf-evidence .pf-original, .pf-evidence > svg { grid-row: 1; }
+.pf-body:has(.pf-evidence) { scroll-margin-block: 16px; }
+.pf-evidence > svg { align-self: center; justify-self: center; color: var(--evidence-ink); }
+.pf-evidence .pf-paper { padding: 14px 16px; grid-template-columns: minmax(0, 1fr); }
+.pf-evidence .pf-table table { width: 100%; }
+.pf-evidence .pf-table tr:first-child td { background: var(--surface-2); font-weight: 600; }
+.pf-evidence .pf-table td:empty { background: var(--surface-2); }
+.pf-evidence .pf-original:first-child h3 { color: var(--evidence-ink); background: var(--evidence-surface); }
+.pf-evidence .pf-original:not(.is-naive) mark { color: var(--evidence-ink); background: var(--evidence-surface); }
+.pf-evidence .pf-original small { margin-left: auto; font-size: var(--type-meta); font-weight: 400; color: var(--ink-3); }
+.pf-merge { position: relative; grid-column: 1 / -1; margin: 0 24% 17px; border: 2px solid var(--rule-strong); border-top: 0; border-radius: 0 0 8px 8px; }
+.pf-merge::before, .pf-merge::after { content: ''; position: absolute; left: 50%; top: 100%; transform: translateX(-50%); }
+.pf-merge::before { height: 12px; border-left: 2px solid var(--rule-strong); }
+.pf-merge::after { margin-top: 11px; border: 5px solid transparent; border-top: 7px solid var(--ink-4); border-bottom: 0; }
+.pf-evidence figcaption { grid-column: 1 / -1; padding: 14px 16px; border: 1px solid var(--warn-line); border-radius: var(--r-2); }
+.pf-evidence figcaption h3 { color: var(--warn); white-space: normal; }
+.pf-evidence figcaption p, .pf-outcomes { font-size: var(--type-body); line-height: 1.6; word-break: keep-all; color: var(--ink-2); }
+.pf-evidence figcaption p { margin-top: 4px; }
+.pf-outcomes { margin: 0 24px; padding: 16px 0 20px; border-top: 1px solid var(--rule); }
+.pf-outcomes h3 { display: inline-flex; margin-right: 12px; }
+.pf-outcomes p { display: inline; color: var(--ink-3); font-size: var(--type-control); }
+.pf-outcomes dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 28px; margin-top: 12px; }
+.pf-outcomes dt { font-weight: 600; color: var(--ink-1); }
+.pf-outcomes dd { color: var(--ink-3); font-size: var(--type-control); }
+
 /* ---------- 모델의 역할 ---------- */
 .pf-roles > header { padding: 24px 24px 16px; }
 .pf-roles h2 { font-size: var(--type-title); font-weight: 700; letter-spacing: -.025em; }
@@ -264,7 +304,15 @@ span.pf-level { display: inline-flex; align-items: center; gap: 7px; }
 .pf-measures td { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 @media (max-width: 1320px) { .pf-body, .pf-assurance > header { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 980px) { .pf-outcomes dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 720px) {
+  .pf-intro { flex-wrap: wrap; justify-content: space-between; }
+  .pf-intro p { order: 1; flex-basis: 100%; }
+  .pf-evidence { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 32px auto 26px auto; }
+  .pf-evidence .pf-original, .pf-evidence > svg { grid-row: auto; }
+  .pf-merge { border: none; margin: 4px auto 0; height: 0; }
+  .pf-outcomes { margin-inline: 16px; }
+  .pf-outcomes h3 { display: flex; margin-bottom: 4px; }
   .pf-top, .pf-map > header, .pf-scroll, .pf-body, .pf-matrix, .pf-assurance > header, .pf-roles > header, .pf-roles-note { padding-inline: 16px; }
   .pf-notes { grid-template-columns: minmax(0, 1fr); margin-inline: 16px; }
   .pf-legend { grid-template-columns: minmax(0, 1fr); gap: 12px; }

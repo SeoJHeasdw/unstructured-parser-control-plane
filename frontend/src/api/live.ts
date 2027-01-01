@@ -348,7 +348,8 @@ export async function getEdgeCases(signal?: AbortSignal): Promise<EdgeCaseCatalo
   return readResponse<EdgeCaseCatalog>(await fetch('/api/live/edge-cases', { signal }));
 }
 
-export type FlowStage = { id: string; title: string; headline: string; does: string; limit: string; phase: 'read' | 'check'; basis?: string; looks?: string[]; jobs?: string[]; formats: string[]; absent: string;
+export type WitnessExample = { label: string; checks: string[]; question: string; method: string; original: string[]; parsed: string[]; finding: string; review: string; limit: string; test: string };
+export type FlowStage = { id: string; title: string; headline: string; does: string; limit: string; phase: 'read' | 'check'; basis?: string; looks?: string[]; examples?: WitnessExample[]; jobs?: string[]; formats: string[]; absent: string;
   branch: { to: 'model' | 'person'; title: string; when: string; then: string } | null;
   scene: { source: string[]; result: string[]; naive: string[]; note: string; box: [number, number, number, number] | null;
     hidden?: [string, [number, number, number, number]] | null; sample: string | null; test: string | null } | null;
@@ -359,6 +360,7 @@ export type FlowFamily = { id: string; label: string; formats: string[]; summary
 /** 모델이 맡는 일. 연결은 하나이고, document·general은 그 종류를 연결했을 때 이 일을 하는지, on은 지금 파싱 설정이 켰는지다. */
 export type ModelJob = { id: string; title: string; short: string; when: string; guard: string; document: boolean; general: boolean; policy: PolicyKey | null; on: boolean };
 export type ParserFlowListing = { flows: FlowFamily[]; jobs?: ModelJob[]; questions: string[]; levels: Record<CheckLevel, string>; measures: { label: string; found: number; total: number }[];
+  outcomes?: { label: string; detail: string }[];
   model: { configured: boolean; kind?: 'document' | 'general' | null; reader?: boolean }; pdf_layout_model: boolean };
 
 export async function getParserFlow(signal?: AbortSignal): Promise<ParserFlowListing> {

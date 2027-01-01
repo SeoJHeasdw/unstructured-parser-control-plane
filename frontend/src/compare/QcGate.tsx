@@ -49,7 +49,11 @@ function Checks({ gate, checks, ruleVersion }: { gate: QcGate; checks?: QcCheck[
         <tbody>{counted.map(check => <tr key={check.id} className={check.conflict ? 'is-conflict' : ''} data-tip={check.detail}>
           <th scope="row">{check.label}</th><td>{basis[check.source_layer ?? ''] ?? '—'}{check.shares === 'pdf_text_layer' && <small> · 글자는 PDF 글자 층</small>}</td>
           {[check.target, check.agreed, check.conflict, check.unverified, check.excluded].map((value, i) => <td className="ui-num" key={i}>{(value ?? 0).toLocaleString('ko-KR')}</td>)}</tr>)}</tbody></table>
-      <p className="qc-rule">파서와 따로 읽어 견준 수입니다. '확인 못 함'은 맞다는 뜻이 아닙니다. 스캔 쪽은 글의 분량과 숫자의 모양만 봅니다.</p></>}
+      <p className="qc-rule">독립 검증은 항목별로 셉니다. ‘확인 못 함’은 근거가 부족한 곳입니다. ‘제외’는 이번에 읽을 범위에서 빠진 곳입니다.</p>
+      {counted.some(check => check.id.startsWith('scan_')) && <p className="qc-rule">스캔은 글의 분량, 숫자 모양, 선으로 나뉜 표의 빈칸 위치를 봅니다. 칸 안의 값은 원본 그림과 비교하세요.</p>}
+      {counted.some(check => check.unverified && check.detail) && <details className="qc-details"><summary>확인 못 한 이유</summary>
+        {counted.filter(check => check.unverified && check.detail).map(check => <p className="qc-rule" key={check.id}><b>{check.label}</b> {check.detail}</p>)}
+      </details>}</>}
     {!!listed.length && <><h3>무엇을 검사했나</h3><ul className="qc-checks">{listed.map(check => <li key={check.id}>
       <span className={`qc-check is-${check.state}`}>{checkState[check.state] ?? check.state}</span>
       <span><b>{check.label}</b>{check.derived_from ? <small>{derived[check.derived_from] ?? check.derived_from}</small> : null}

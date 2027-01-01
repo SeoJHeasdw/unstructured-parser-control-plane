@@ -10,7 +10,7 @@ import re
 import unicodedata
 
 # 사람이 읽는 규칙 이름. 원장의 실제 키는 rule_key()다.
-RULE_VERSION = "verify-2026.12.27"
+RULE_VERSION = "verify-2027.01.01"
 # 원장 결과에 영향을 주는 모듈. 파서 모듈은 넣지 않는다(파싱 결과는 실행마다 저장돼 있다).
 _RULE_MODULES = ("qc.py", "verify.py", "verify_rules/__init__.py", "verify_rules/normalize.py", "verify_rules/severity.py",
                  "verify_rules/result.py", "verify_rules/chart.py", "verify_rules/mail_alternative.py",
@@ -26,7 +26,8 @@ _RULE_MODULES = ("qc.py", "verify.py", "verify_rules/__init__.py", "verify_rules
                  "format_readers/html_flow.py", "format_readers/signature.py", "format_readers/doc_binary.py", "format_readers/doc_to_docx.py",
                  "format_readers/docx_writer.py", "format_readers/rtf_to_docx.py", "format_readers/office_art.py", "format_readers/xls_to_xlsx.py",
                  "format_readers/ppt_to_pptx.py",
-                 "witness/__init__.py", "witness/pdf_sight.py", "witness/rows.py", "witness/letters.py", "witness/pdf_place.py", "witness/pdf_order.py", "witness/pdf_flat.py", "witness/scan_volume.py", "witness/scan_digits.py", "witness/office_parts.py", "witness/digits.py", "witness/xlsx_cells.py")
+                 "witness/__init__.py", "witness/pdf_sight.py", "witness/rows.py", "witness/letters.py", "witness/pdf_place.py", "witness/pdf_order.py", "witness/pdf_flat.py",
+                 "witness/scan_volume.py", "witness/scan_digits.py", "witness/scan_cells.py", "witness/office_parts.py", "witness/digits.py", "witness/xlsx_cells.py")
 _RULE_PACKAGES = ("pypdfium2", "openpyxl", "docling", "python-pptx", "xlrd")
 _rule_key: str | None = None
 

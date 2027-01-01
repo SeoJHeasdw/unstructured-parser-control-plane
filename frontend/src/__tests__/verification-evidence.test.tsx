@@ -24,6 +24,16 @@ it('다른 근거로 다시 본 항목은 대상·일치·어긋남·확인 못 
   expect(screen.getByText('본문 글자 보존')).toBeTruthy();
 });
 
+it('스캔 표를 확인 못 한 이유와 빈칸 검사 범위를 판정 배지에서 읽는다', async () => {
+  const checks: QcCheck[] = [{ id: 'scan_cells', label: '스캔 표의 빈칸 위치', state: 'unverified', source_layer: 'rendered_pixels',
+    target: 12, agreed: 0, conflict: 0, unverified: 12, excluded: 0, detail: '12칸 중 일치 0 · 확인 못 함 12(병합한 칸이 있는 표 12)' }];
+  render(<QcGateChip gate={gate} checks={checks}/>);
+  await userEvent.click(screen.getByRole('button', { name: /검수 필요/ }));
+  expect(screen.getByText(/칸 안의 값은 원본 그림과 비교하세요/)).toBeTruthy();
+  await userEvent.click(screen.getByText('확인 못 한 이유'));
+  expect(screen.getByText(/병합한 칸이 있는 표/).closest('details')?.open).toBe(true);
+});
+
 it('원천 경로는 컬럼명의 점을 그대로 잇고, 시스템이 비면 앞의 점을 남겨 구별한다', () => {
   expect(sourcePathText({ system: 'SHOP', table: 'ORD', column: 'ID' })).toBe('SHOP.ORD.ID');
   expect(sourcePathText({ system: 'VLT', table: 'COPY', column: 'kind__r.name__x' })).toBe('VLT.COPY.kind__r.name__x');

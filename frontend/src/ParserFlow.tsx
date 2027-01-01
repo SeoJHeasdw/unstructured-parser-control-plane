@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Check, CircleAlert, ClipboardCheck, Columns3, Cpu, Eye, EyeOff, FileDown, FileSearch, GitCompareArrows, Globe, Grid3x3, Images, Languages, Layers,
   ListTree, Mail, Minus, Paperclip, PenTool, RefreshCw, ScanEye, ScanText, Settings2, Superscript, Table2, Type, UserRound, WrapText, X, type LucideIcon } from 'lucide-react';
-import { getParserFlow, type CheckLevel, type FlowFamily, type FlowStage, type ModelJob, type ParserFlowListing } from './api/live';
+import { getParserFlow, type CheckLevel, type FlowFamily, type FlowStage, type ModelJob, type ParserFlowListing, type WitnessExample } from './api/live';
 import type { WorkspaceRoute } from './navigation';
 import { WorkspaceLink } from './WorkspaceLink';
 import { LoadBar, Segmented } from './ui';
@@ -115,6 +115,42 @@ function Scene({ stage }: { stage: FlowStage }) {
   </figure>;
 }
 
+function WitnessScene({ example }: { example: WitnessExample }) {
+  const table = example.original[0]?.includes('|');
+  const [original, parsed] = table ? [new Set<string>(), new Set<string>()] : differences(example.original, example.parsed);
+  if (table) {
+    const split = (line: string) => line.replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
+    const mark = (lines: string[], other: string[], marks: Set<string>) => lines.forEach((line, row) => {
+      const across = split(other[row] ?? '');
+      let at = 0;
+      split(line).forEach((cell, column) => {
+        for (const _word of words(cell)) {
+          if (across[column] !== cell) marks.add(row + ':' + at);
+          at++;
+        }
+      });
+    });
+    mark(example.original, example.parsed, original);
+    mark(example.parsed, example.original, parsed);
+  }
+  return <figure className="pf-evidence" aria-label="독립 검증 과정">
+    <div className="pf-original">
+      <h3><ScanEye size={16} aria-hidden="true"/>원본에서 다시 본 것<small>합성 표본</small></h3>
+      <div className="pf-paper"><Lines lines={example.original} marks={original}/></div>
+    </div>
+    <GitCompareArrows size={20} aria-label="대조"/>
+    <div className="pf-original is-naive">
+      <h3><FileDown size={16} aria-hidden="true"/>저장된 파싱 결과</h3>
+      <div className="pf-paper"><Lines lines={example.parsed} marks={parsed}/></div>
+    </div>
+    <span className="pf-merge" aria-hidden="true"/>
+    <figcaption>
+      <h3><CircleAlert size={16} aria-hidden="true"/>어긋남 · {example.finding}</h3>
+      <p>{example.review}</p>
+    </figcaption>
+  </figure>;
+}
+
 /* ---------- 흐름도: 원본에서 갈라진 세 줄이 판정에서 만난다 ---------- */
 
 /** 원본과 결과 문서. 원본은 지금 짚은 자리를, 결과는 저장된 뒤인지를 함께 보인다. */
@@ -129,7 +165,9 @@ const KINDS = [['document', '문서 OCR 모델', '글자와 표를 옮겨 적는
 const connected = (kind: string, model: ParserFlowListing['model']) => model.configured && ((model.kind ?? 'document') === kind || (!!model.reader && kind === 'document'));
 const usable = (job: ModelJob, model: ParserFlowListing['model']) => job.on && (!model.configured || job[model.kind ?? 'document']);
 
-function FlowMap({ flow, format, current, pick, listing }: { flow: FlowFamily; format: string; current: string; pick: (id: string) => void; listing: ParserFlowListing }) {
+function FlowMap({ flow, format, current, pick, listing, example }: {
+  flow: FlowFamily; format: string; current: string; pick: (id: string, example?: WitnessExample) => void; listing: ParserFlowListing; example?: WitnessExample;
+}) {
   const list = useRef<HTMLOListElement>(null), area = useRef<HTMLDivElement>(null);
   function move(event: KeyboardEvent) {
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
@@ -141,12 +179,12 @@ function FlowMap({ flow, format, current, pick, listing }: { flow: FlowFamily; f
     list.current?.querySelector<HTMLElement>(`[data-stage="${next}"]`)?.focus();
   }
   useEffect(() => {
-    const scroll = area.current, node = scroll?.querySelector<HTMLElement>('[aria-current]');
+    const scroll = area.current, node = scroll?.querySelector<HTMLElement>(example ? '.pf-looks [aria-pressed=true]' : '[aria-current]');
     if (!scroll || !node) return;
     const over = node.getBoundingClientRect().right + 24 - scroll.getBoundingClientRect().right, under = node.getBoundingClientRect().left - 24 - scroll.getBoundingClientRect().left;
     if (over > 0) scroll.scrollLeft += over;
     else if (under < 0) scroll.scrollLeft += under;
-  }, [flow, current]);
+  }, [flow, current, example]);
 
   const { model, jobs = [] } = listing;
   const laneOf = (stage: FlowStage) => stage.id === 'gate' || stage.id === 'verdict' ? 'hub' : stage.phase === 'read' ? 'parse' : stage.id === 'witness' ? 'witness' : 'compare';
@@ -180,7 +218,20 @@ function FlowMap({ flow, format, current, pick, listing }: { flow: FlowFamily; f
       <i className={'pf-line' + state} style={{ gridColumn: `4 / ${on ? merge : result}` }} aria-hidden="true"/>
       {on && <><i className={'pf-turn is-closing' + state} style={{ gridColumn: merge }} aria-hidden="true"/>
         <i className={'pf-feed' + state} style={{ gridColumn: result }} aria-hidden="true"/><i className={'pf-joint' + state} style={{ gridColumn: result }} aria-hidden="true"/>
-        {!!stage.looks?.length && <ul className={'pf-looks' + state} style={{ gridColumn: `5 / ${result}` }} aria-label={stage.title + '에서 보는 것'}>{stage.looks.map(look => <li key={look}>{look}</li>)}</ul>}</>}
+        {!!stage.looks?.length && <ul className={'pf-looks' + state} style={{ gridColumn: `5 / ${result}` }} aria-label={stage.title + '에서 보는 것'}>
+          {stage.looks.map((look, at) => {
+            const item = stage.examples?.[at];
+            return <li key={look}>{item ? <button type="button" aria-pressed={item === example} aria-controls="pf-detail" onClick={() => pick(stage.id, item)}
+              onKeyDown={event => {
+                const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+                const next = step && stage.examples?.[at + step];
+                if (!next) return;
+                event.preventDefault();
+                pick(stage.id, next);
+                event.currentTarget.closest('ul')?.querySelectorAll('button')[at + step]?.focus();
+              }}>{look}</button> : look}</li>;
+          })}
+        </ul>}</>}
       <p className={'pf-basis is-' + id} style={{ gridColumn: `5 / ${result}` }}>{on ? stage.basis : stage.absent}</p>
     </Fragment>)}
 
@@ -226,28 +277,39 @@ function ModelRoles({ listing, onNavigate }: { listing: ParserFlowListing; onNav
 
 /* ---------- 고른 단계 ---------- */
 
-function Detail({ flow, stage, format, pick, listing, onNavigate }: {
-  flow: FlowFamily; stage: FlowStage; format: string; pick: (id: string) => void; listing: ParserFlowListing; onNavigate: Navigate;
+function Detail({ flow, stage, format, pick, listing, onNavigate, example }: {
+  flow: FlowFamily; stage: FlowStage; format: string; pick: (id: string) => void; listing: ParserFlowListing; onNavigate: Navigate; example?: WitnessExample;
 }) {
   const at = flow.stages.indexOf(stage), on = passes(stage, format), before = flow.stages[at - 1], after = flow.stages[at + 1];
-  const branch = on ? stage.branch : null, limit = on ? stage.limit : '', policies = on ? stage.policies : [];
-  return <section className="pf-detail panel" aria-labelledby="pf-headline">
-    <div className={'pf-body' + (on && stage.scene ? '' : ' is-alone')}>
+  const branch = on ? stage.branch : null, limit = on ? example?.limit ?? stage.limit : '', policies = on ? stage.policies : [];
+  const skippedWitness = !on && stage.id === 'witness' && !!stage.examples?.length;
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (example) body.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [example]);
+  return <section id="pf-detail" className="pf-detail panel" aria-labelledby="pf-headline">
+    <div ref={body} className={'pf-body' + (on && (stage.scene || example) ? '' : ' is-alone')}>
       <div className="pf-explain">
         <header>
-          <p className="pf-where"><span>{at + 1} / {flow.stages.length}</span>{stage.title}</p>
+          <p className="pf-where"><span>{at + 1} / {flow.stages.length}</span>{stage.title}{example && ' · ' + example.label}</p>
           <div className="pf-steps">
             <button type="button" className="plain-icon" aria-label="이전 단계" data-tip={before?.title} disabled={!before} onClick={() => pick(before.id)}><ArrowLeft size={18}/></button>
             <button type="button" className="plain-icon" aria-label="다음 단계" data-tip={after?.title} disabled={!after} onClick={() => pick(after.id)}><ArrowRight size={18}/></button>
           </div>
         </header>
-        <h2 id="pf-headline">{stage.headline}</h2>
+        <h2 id="pf-headline" aria-live="polite" tabIndex={-1}>{skippedWitness ? `${format} · ${stage.title}을 거치지 않습니다` : example?.question ?? stage.headline}</h2>
         {!on && <p className="pf-callout"><CircleAlert size={16} aria-hidden="true"/><span><b>{format}</b> {stage.absent}</span></p>}
-        <p className="pf-does">{stage.does}</p>
+        {!skippedWitness && <p className="pf-does">{example?.method ?? stage.does}</p>}
+        {example && <p className="pf-limit"><CircleAlert size={15} aria-hidden="true"/><span>{limit}</span></p>}
       </div>
-      {on && <Scene stage={stage}/>}
+      {example ? <WitnessScene example={example}/> : on && <Scene stage={stage}/>}
     </div>
-    {(branch || limit || policies.length > 0) && <div className="pf-notes">
+    {example && listing.outcomes?.length ? <section className="pf-outcomes" aria-label="독립 검증 결과 읽기">
+      <h3><ClipboardCheck size={16} aria-hidden="true"/>판정에 남는 기록</h3>
+      <p>결과를 고치거나 모델을 다시 부르지 않습니다. 원문 대조의 판정 배지에서 항목별 건수를 볼 수 있습니다.</p>
+      <dl>{listing.outcomes.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.detail}</dd></div>)}</dl>
+    </section> : null}
+    {!example && (branch || limit || policies.length > 0) && <div className="pf-notes">
       {branch && <section className={'is-' + branch.to}><h3>{branch.to === 'model' ? <Cpu size={15} aria-hidden="true"/> : <UserRound size={15} aria-hidden="true"/>}{branch.to === 'model' ? '모델에 맡길 때' : '사람에게 넘길 때'}</h3>
         <p><b>{branch.when}</b> {branch.then}</p>
         {branch.to === 'model' && !listing.model.configured && <WorkspaceLink to={{ page: 'models', modelTab: 'ocr' }} onNavigate={onNavigate}>지금 이 PC에는 연결된 모델이 없습니다. 모델 연결 열기</WorkspaceLink>}</section>}
@@ -256,14 +318,15 @@ function Detail({ flow, stage, format, pick, listing, onNavigate }: {
         <ul>{policies.map(policy => <li key={policy.key}><WorkspaceLink to={{ page: 'parsing', policy: policy.key }} onNavigate={onNavigate}>
           <span>{policy.label}</span><b>{policy.value.split(' — ')[0]}</b></WorkspaceLink></li>)}</ul></section>}
     </div>}
-    <details className="pf-dev"><summary>개발자 정보 <span>엣지 케이스 {stage.cases.length}, 코드 {stage.code.length}</span></summary>
+    {!skippedWitness && <details className="pf-dev"><summary>개발자 정보 <span>엣지 케이스 {stage.cases.length}, 코드 {stage.code.length}</span></summary>
       <div>
         {stage.cases.length > 0 && <section><h3>이 단계가 맡는 엣지 케이스</h3><ul className="pf-cases">{stage.cases.map(item =>
           <li key={item.id}><WorkspaceLink to={{ page: 'edgecases', edge: item.id }} onNavigate={onNavigate}>{item.title}</WorkspaceLink></li>)}</ul></section>}
         <section><h3>코드 (backend/app)</h3><ul className="pf-code">{stage.code.map(ref => <li key={ref}><code>{ref}</code></li>)}</ul>
-          {stage.scene && <><h3>{stage.scene.sample ? '장면을 만든 표본' : '장면을 고정한 시험'}</h3><p><code>{stage.scene.sample ?? stage.scene.test}</code></p></>}</section>
+          {example ? <><h3>검증 항목과 근거 시험</h3><p><code>{example.checks.join(' · ')}</code></p><p><code>{example.test}</code></p></>
+            : stage.scene && <><h3>{stage.scene.sample ? '장면을 만든 표본' : '장면을 고정한 시험'}</h3><p><code>{stage.scene.sample ?? stage.scene.test}</code></p></>}</section>
       </div>
-    </details>
+    </details>}
   </section>;
 }
 
@@ -277,7 +340,7 @@ function Mark({ level }: { level: CheckLevel }) {
   return <i className="pf-mark" aria-hidden="true"/>;
 }
 
-function Assurance({ listing, current }: { listing: ParserFlowListing; current: string }) {
+function Assurance({ listing, current, format }: { listing: ParserFlowListing; current: string; format: string }) {
   return <section className="pf-assurance panel" aria-labelledby="pf-assurance-title">
     <header><div><h2 id="pf-assurance-title">어디까지 확인하나</h2>
       <p>정확도를 점수 하나로 내지 않습니다. 무엇을 확인했고 무엇을 사람이 봐야 하는지를 나눠 보입니다.</p></div>
@@ -289,7 +352,8 @@ function Assurance({ listing, current }: { listing: ParserFlowListing; current: 
     <div className="pf-matrix"><table>
       <thead><tr><th scope="col">확인하는 것</th>{listing.flows.map(flow => <th scope="col" key={flow.id} className={flow.id === current ? 'is-current' : undefined}>{flow.label}</th>)}</tr></thead>
       <tbody>{listing.questions.map((question, row) => <tr key={question}><th scope="row">{question}</th>{listing.flows.map(flow => {
-        const { level, note } = flow.checks[row];
+        const skipped = flow.id === current && flow.checks[row].level === 'twice' && flow.stages.some(stage => stage.id === 'witness' && !passes(stage, format));
+        const { level, note } = skipped ? { level: 'once' as const, note: format } : flow.checks[row];
         return <td key={flow.id} className={flow.id === current ? 'is-current' : undefined}><span className={'pf-level is-' + level}><Mark level={level}/>{listing.levels[level]}</span>{note && <small>{note}</small>}</td>;
       })}</tr>)}</tbody></table></div>
     <details className="pf-dev"><summary>개발자 정보 <span>검증기를 시험한 값</span></summary>
@@ -304,7 +368,11 @@ export default function ParserFlow({ format: requested, onNavigate }: { format?:
   const [listing, setListing] = useState<ParserFlowListing>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [picked, setPicked] = useState(OPENING);
+  const [picked, setPicked] = useState<{ id: string; example?: WitnessExample; fromIntro?: boolean }>({ id: OPENING });
+  const pick = (id: string, example?: WitnessExample) => setPicked({ id, example });
+  useEffect(() => {
+    if (picked.fromIntro) document.getElementById('pf-headline')?.focus();
+  }, [picked]);
   useEffect(() => {
     const controller = new AbortController();
     setError('');
@@ -318,20 +386,30 @@ export default function ParserFlow({ format: requested, onNavigate }: { format?:
   const flow = listing.flows.find(item => item.formats.includes(requested ?? '')) ?? listing.flows[0];
   const unknown = requested !== undefined && !flow.formats.includes(requested);
   const format = unknown || !requested ? flow.formats[0] : requested;
+  const witness = flow.stages.find(item => item.id === 'witness' && passes(item, format) && item.examples?.length);
   const telling = (item: FlowStage) => passes(item, format) && !['gate', 'save'].includes(item.id) && (item.scene || item.branch);
-  const stage = flow.stages.find(item => item.id === picked) ?? flow.stages.find(telling) ?? flow.stages[0];
+  const stage = flow.stages.find(item => item.id === picked.id) ?? flow.stages.find(telling) ?? flow.stages[0];
+  const example = passes(stage, format) ? stage.examples?.find(item => item === picked.example) ?? stage.examples?.[0] : undefined;
   return <div className="pf-root">
     {unknown && <p className="pf-callout" role="status"><CircleAlert size={16} aria-hidden="true"/><span><b>{requested || '확장자 없음'}</b> 형식에는 등록된 파서가 없습니다. 문서함에 ‘미지원’으로 남습니다. 아래는 {flow.label}의 흐름입니다.</span></p>}
     <section className="pf-map panel" aria-label="처리 흐름">
       <div className="pf-top"><nav className="pf-families" aria-label="문서 종류">{listing.flows.map(item => <WorkspaceLink key={item.id} to={{ page: 'parsers', format: item.formats[0] }} onNavigate={onNavigate}
         aria-current={item === flow ? 'true' : undefined}>{item.label}</WorkspaceLink>)}</nav>
         {flow.formats.length > 1 && <Segmented label="파일 형식" value={format} options={flow.formats.map(id => ({ id, label: id }))} onChange={next => onNavigate({ page: 'parsers', format: next })}/>}</div>
-      <header><p>{flow.summary}</p></header>
-      <FlowMap {...{ flow, format, listing }} current={stage.id} pick={setPicked}/>
+      <header><p>{flow.summary}</p>
+        {witness && <div className="pf-intro">
+          <h3><ScanEye size={16} aria-hidden="true"/>{witness.title}이란?</h3>
+          <p>{witness.does}</p>
+          <button type="button" aria-controls="pf-detail" onClick={() => setPicked({ id: witness.id, fromIntro: true })}>
+            사례로 보기<ArrowRight size={14} aria-hidden="true"/>
+          </button>
+        </div>}
+      </header>
+      <FlowMap {...{ flow, format, listing, pick, example }} current={stage.id}/>
       {flow.id === 'pdf' && listing.pdf_layout_model && <p className="pf-local">이 PC에는 PDF 레이아웃 모델이 있어 표와 읽는 순서를 그 모델이 정합니다. 그림은 그 모델이 없는 PC의 흐름입니다.</p>}
     </section>
-    <Detail {...{ flow, stage, format, listing, onNavigate }} pick={setPicked}/>
+    <Detail {...{ flow, stage, format, listing, onNavigate, pick, example }}/>
     <ModelRoles {...{ listing, onNavigate }}/>
-    <Assurance listing={listing} current={flow.id}/>
+    <Assurance listing={listing} current={flow.id} format={format}/>
   </div>;
 }

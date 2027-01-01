@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from decimal import Decimal, ROUND_HALF_UP
+from functools import lru_cache
 import html
 import re
 import xml.etree.ElementTree as ET
@@ -21,7 +23,8 @@ from app.xlsx_layout import cell_ref, range_ref, sheet_parts
 MAX_CELLS = 600_000
 _COLORS = {"black": "000000", "blue": "0000FF", "cyan": "00FFFF", "green": "00FF00", "magenta": "FF00FF", "red": "FF0000", "white": "FFFFFF", "yellow": "FFFF00"}
 _TINT = re.compile(r"\[(" + "|".join(_COLORS) + r")\]", re.I)
-_BUILTIN_RED = {38: "#,##0;[Red]-#,##0", 40: "#,##0.00;[Red]-#,##0.00"}
+_BUILTIN = {0: "General", 1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 9: "0%", 10: "0.00%", 38: "#,##0;[Red]-#,##0", 40: "#,##0.00;[Red]-#,##0.00"}
+_FIXED = re.compile(r'(?P<whole>#,##0|0{1,32})(?:\.(?P<digits>0{1,12}))?(?P<pct>%)?(?P<unit> *"[a-zA-Z가-힣°µμ/ ]{1,24}")?')
 _QUOTED = re.compile(r'"[^"]*"|\\.|_.|\*.|\[[^\]]*\]')
 _SHOWN = re.compile(r"(?P<minus>[-−△▲▵]\s?)?(?P<open>\()?(?:[₩$€£¥]\s?)?(?P<number>\d[\d,]*(?:\.\d+)?|\.\d+)\s?(?P<percent>%)?\)?")
 
@@ -31,7 +34,7 @@ class _Styles:
 
     def __init__(self, archive):
         root = read_part(archive, typed_target(archive, "xl/workbook.xml", "styles") or "xl/styles.xml")
-        self.forms: list[tuple[str | None, str | None, str]] = []
+        self.forms: list[tuple[str | None, str | None, str | None]] = []
         self.marks: list[bool] = []          # 기호 글꼴을 쓰는 서식인지
         if root is None:
             return
@@ -53,24 +56,24 @@ class _Styles:
             pattern = fill.find(q("x", "patternFill"))
             kind = pattern.get("patternType") if pattern is not None else "gradient"
             grounds.append("#FFFFFF" if kind in (None, "none") else palette.attrs(pattern.find(q("x", "fgColor"))) if kind == "solid" else None)
-        codes = _BUILTIN_RED | {int(node.get("numFmtId", "0")): node.get("formatCode") or "" for node in block("numFmts")}
+        codes = _BUILTIN | {int(node.get("numFmtId", "0")): node.get("formatCode") or "" for node in block("numFmts")}
         for form in block("cellXfs"):
             font, fill = int(form.get("fontId") or 0), int(form.get("fillId") or 0)
             self.marks.append(font < len(signs) and signs[font])
-            self.forms.append((inks[font] if font < len(inks) else "#000000", grounds[fill] if fill < len(grounds) else None, codes.get(int(form.get("numFmtId") or 0), "")))
+            self.forms.append((inks[font] if font < len(inks) else "#000000", grounds[fill] if fill < len(grounds) else None, codes.get(int(form.get("numFmtId") or 0))))
 
     def symbols(self, style: int) -> bool:
         return style < len(self.marks) and self.marks[style]
 
-    def look(self, style: int, number: float | None) -> tuple[bool | None, str]:
+    def look(self, style: int, number: float | None) -> tuple[bool | None, str | None]:
         """(바탕과 구별되는지, 표시 형식). 바탕을 모르면 None."""
         if style >= len(self.forms):
             return True, ""
         ink, ground, code = self.forms[style]
-        sections = _sections(code)
+        sections = _sections(code or "")
         if number is None and len(sections) == 4 and not sections[3].strip():
             return False, code
-        if number is not None and (len(sections) > 1 or "[" in code):
+        if number is not None and code and (len(sections) > 1 or "[" in code):
             if any(re.search(r"\[[<>=]", section) for section in sections):
                 return None, code
             part = sections[0] if len(sections) == 1 or number > 0 else sections[1] if number < 0 else sections[2] if len(sections) > 2 else sections[0]
@@ -186,9 +189,43 @@ def _number_fits(raw: float, text: str, code: str) -> str | None:
     return "value" if not re.search(r"[?E/@ymdhs]", _QUOTED.sub("", code), re.I) else None
 
 
+def _fixed_display(number: float, code: str) -> str | None:
+    """필수 자릿수만 쓰는 단일 서식의 표시값. Excel의 유효 숫자 범위를 넘는 값은 보류한다."""
+    match = _FIXED.fullmatch(code.strip())
+    if not match:
+        return None
+    places = len(match["digits"] or "")
+    value = Decimal(str(abs(number))) * (100 if match["pct"] else 1)
+    if not value.is_finite() or value.adjusted() + places >= 15:
+        return None
+    rounded = value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+    if match["whole"] == "#,##0":
+        digits = f"{rounded:,.{places}f}"
+    else:
+        digits = f"{rounded:.{places}f}".zfill(len(match["whole"]) + (places + 1 if places else 0))
+    sign = "-" if number < 0 and rounded else ""
+    return sign + digits + (match["pct"] or "") + (match["unit"] or "").replace('"', "")
+
+
 def inspect(path, source, view, evidence: dict) -> Report:
     from app.verify_rules import finding
-    from app.verify_rules.normalize import compact
+    from app.verify_rules.normalize import cell_texts, compact
+
+    @lru_cache(maxsize=8)
+    def columns(n):
+        return cell_texts(view.raw[n - 1]) if view.raw[n - 1].lstrip().startswith("|") else []
+
+    def result_cell(unit, row, column):
+        candidates = []
+        for n, start, width in view.rows.get((unit.sheet, row), ()):
+            if not start <= column < start + width or column in unit.skipped_cols:
+                continue
+            values = columns(n)
+            skipped = [c for c in unit.skipped_cols if start <= c < start + width]
+            if len(values) == width - len(skipped):
+                candidates.append((n, values[column - start - sum(c < column for c in skipped)]))
+        return candidates[0] if len(candidates) == 1 else (None, None)
+
     policies = (evidence or {}).get("policies") or {}
     kept_unseen = policies.get("office_unseen") == "include" or "office_unseen" not in policies
     present_tally = Tally("raw_cells", "저장된 칸의 값", "raw_xml", "", "칸")
@@ -273,6 +310,22 @@ def inspect(path, source, view, evidence: dict) -> Report:
                             report.findings.append(finding(unit, "high" if any(map(str.isdigit, stored + shown)) else "medium", "cell_value",
                                                            f"{ref} 칸에 저장된 글은 '{plain[:60]}'인데 '{cell['value'][:60]}'(으)로 적었습니다.", ref=f"{row}행", line=line, source=plain[:300],
                                                            source_hit=compact(plain)[:60], result=view.text_at(line) if line else "", result_hit=cell["value"][:60], cell=ref))
+                    continue
+                if code is None:
+                    number_tally.skip("날짜 등 번호만 있는 표시 형식")
+                    continue
+                expected = _fixed_display(number, code)
+                if expected is not None:
+                    line, actual = result_cell(unit, row, column)
+                    if not actual or re.search(r"[\[☐☑]", actual):
+                        number_tally.skip("결과의 표시값을 하나로 정하지 못함")
+                    elif compact(actual.strip("~")) == compact(expected):
+                        number_tally.agreed += 1
+                    else:
+                        number_tally.conflict += 1
+                        report.findings.append(finding(unit, "high", "cell_value",
+                                                       f"{ref} 칸의 저장값 {plain[:60]}에 표시 형식 ‘{code[:60]}’을 적용하면 ‘{expected}’인데 결과는 ‘{actual[:60]}’입니다. 원본의 자릿수와 단위를 확인하세요.",
+                                                       ref=f"{row}행", line=line, source=expected, source_hit=expected, result=view.text_at(line), result_hit=actual[:60], cell=ref))
                     continue
                 fits = _number_fits(number, cell["value"], code)
                 if fits is None and code.strip().lower() in ("", "general") and not re.fullmatch(r"-?[\d.]+E[+-]?\d+", cell["value"].strip(), re.I) and not re.search(r"[~`\[☐☑\n]", cell["value"]):

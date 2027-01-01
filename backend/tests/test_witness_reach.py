@@ -390,6 +390,53 @@ def test_a_digit_the_model_misread_on_a_scan_is_found_by_its_shape(tmp_path):
     assert [(spot["kind"], spot["result_hit"], spot["source_hit"], spot["severity"]) for spot in found] == [("digit_shape", wrong[6][2], true, "high")] and found[0]["bbox"] and item["conflict"] == 1
 
 
+SCAN_ROWS = [["Batch", "Before", "After"], ["Test A", "12.5", ""], ["Test B", "", "18.6"], ["Test C", "14.3", "16.4"]]
+
+
+def _scan_table(tmp_path, rows, *, merged=False, copies=1):
+    import pypdfium2 as pdfium
+    cells = [(r, c, text) for r, row in enumerate(SCAN_ROWS) for c, text in enumerate(row)]
+    if merged:
+        cells[1:3] = [(0, 1, "Before and after", 1, 2)]
+    page = Page()
+    for k in range(copies):
+        page.table([50, 180, 310, 440], [100 + k * 200 + i * 32 for i in range(5)], cells)
+    with pdfium.PdfDocument(drawn_pdf(page)) as pdf:
+        picture = pdf[0].render(scale=2).to_pil().convert("L")
+    path = tmp_path / "표 스캔.pdf"
+    picture.save(path, "PDF", resolution=144, quality=80)
+    source = read_source(path, "PDF", Settings(runtime_dir=tmp_path / "rt", ocr_enabled=False), {})
+    assert source.units[0].kind == "scan"
+    body = ["| " + " | ".join(row) + " |" for row in rows]
+    body.insert(1, "| --- | --- | --- |")
+    return source, "\n".join(body), [{"page": 1, "start_line": 1, "end_line": len(body)}]
+
+
+@pytest.mark.parametrize("after, conflicts", [(["12.5", ""], 0), (["", "12.5"], 2), (["", ""], 1), (["12.5", "42.9"], 1)])
+def test_a_scanned_grid_checks_which_cells_are_filled(tmp_path, after, conflicts):
+    from app.verify import verify
+    rows = [*SCAN_ROWS]
+    rows[1] = ["Test A", *after]
+    result = verify(*_scan_table(tmp_path, rows), "pdf-text", "PDF", {})
+    found = [spot for spot in result["spots"] if spot["kind"] == "scan_cell"]
+    assert len(found) == conflicts
+    item = next(c for c in result["checks"] if c["id"] == "scan_cells")
+    assert (item["conflict"], item["agreed"], item["target"]) == (conflicts, 12 - conflicts, 12)
+    assert all(spot["line"] == 3 and spot["page"] == 1 and spot["source_layer"] == "rendered_pixels" and spot["bbox"] for spot in found)
+    if conflicts == 2:
+        assert {spot["result_hit"] for spot in found} == {"", "12.5"}
+        assert len({tuple(spot["bbox"]) for spot in found}) == 2
+
+
+@pytest.mark.parametrize("rows,options", [(SCAN_ROWS, {"merged": True}), (SCAN_ROWS, {"copies": 2}), (SCAN_ROWS[:-1], {})])
+def test_an_ambiguous_scan_table_is_unverified(tmp_path, rows, options):
+    source, markdown, locations = _scan_table(tmp_path, rows, **options)
+    report = look(source, ResultView(source, markdown, locations, "PDF"), "PDF", {})
+    assert not [spot for spot in report.findings if spot["kind"] == "scan_cell"]
+    item = next(c for c in report.checks if c["id"] == "scan_cells")
+    assert item["state"] == "unverified" and item["unverified"] == len(rows) * 3
+
+
 # ---------------------------------------------------------------- Word·슬라이드·Excel
 
 def word() -> bytes:
@@ -457,6 +504,85 @@ def test_words_in_a_doubtful_place_are_not_called_missing(tmp_path):
     document = parsed(tmp_path, out.getvalue(), "흰.docx")
     found, checks = seen(document)
     assert "8812" not in document[0]["markdown"] and found == [] and checks["raw_words"]["unverified"]
+
+
+@pytest.mark.parametrize("fmt", ["docx", "pptx"])
+@pytest.mark.parametrize("repeat", [False, True])
+def test_values_swapped_between_named_paragraphs(tmp_path, fmt, repeat):
+    pytest.importorskip("docling")
+    paragraphs = ["Mixing time 15 min", "Holding time 30 min"]
+    if repeat:
+        paragraphs.append("Mixing time 45 min")
+    if fmt == "docx":
+        made = pytest.importorskip("docx").Document()
+        for text in paragraphs:
+            made.add_paragraph(text)
+    else:
+        made = pytest.importorskip("pptx").Presentation()
+        from pptx.util import Inches
+        slide = made.slides.add_slide(made.slide_layouts[6])
+        for k, text in enumerate(paragraphs):
+            slide.shapes.add_textbox(Inches(1), Inches(1 + k), Inches(6), Inches(0.6)).text_frame.text = text
+    out = io.BytesIO()
+    made.save(out)
+    document = parsed(tmp_path, out.getvalue(), "시간." + fmt)
+    assert all(text in document[0]["markdown"] for text in paragraphs)
+    assert seen(document)[0] == []
+    found, checks = seen(document, swap("15 min", "30 min"))
+    if repeat:
+        assert found == [] and checks["paragraph_values"]["unverified"] == 3
+    else:
+        assert [(s["source_hit"], s["result_hit"]) for s in found if s["kind"] == "value_swapped"] == [("15", "30"), ("30", "15")]
+        assert checks["paragraph_values"]["conflict"] == 2
+
+
+@pytest.mark.parametrize("form,value,expected,wrong", [
+    ("00000", 47, "00047", "47"), ("0.00", 12, "12.00", "12"), ("0.00%", 0.25, "25.00%", "0.25"),
+    ('0.0 "bar"', 10.5, "10.5 bar", "10.5 mbar"), ("0.00", 1.125, "1.13", "1.12")])
+def test_a_number_can_be_right_but_its_display_wrong(tmp_path, form, value, expected, wrong):
+    pytest.importorskip("docling")
+    made = pytest.importorskip("openpyxl").Workbook()
+    made.active.append(["Item", "Value"])
+    made.active.append(["Control", value])
+    made.active["B2"].number_format = form
+    out = io.BytesIO()
+    made.save(out)
+    document = parsed(tmp_path, out.getvalue(), "표시.xlsx")
+    assert expected in document[0]["markdown"]
+    found, checks = seen(document)
+    assert found == [] and checks["shown_numbers"]["agreed"] == 1
+    found, _ = seen(document, lambda t: t.replace(expected, wrong))
+    assert [(s["cell"], s["result_hit"]) for s in found] == [("B2", wrong)]
+    cell = next(cell for unit in document[1].units for line in unit.lines for cell in line.cells or [] if cell["cell"] == "B2")
+    cell["value"] = wrong
+    found, checks = seen(document, lambda t: t.replace(expected, wrong))
+    assert [(s["kind"], s["cell"], s["result_hit"]) for s in found] == [("cell_value", "B2", wrong)]
+    assert expected in found[0]["message"] and checks["shown_numbers"]["conflict"] == 1
+
+
+def test_a_builtin_date_is_not_a_plain_number_and_hidden_columns_stay_aligned(tmp_path):
+    from app.verify import verify
+    pytest.importorskip("docling")
+    made = pytest.importorskip("openpyxl").Workbook()
+    sheet = made.active
+    sheet.append(["Item", "Hidden", "Value"])
+    sheet.append(["Date", "draft", 45000])
+    sheet.append(["Code", "old", 47])
+    sheet.column_dimensions["B"].hidden = True
+    sheet["C2"].number_format = "mm-dd-yy"
+    sheet["C3"].number_format = "00000"
+    out = io.BytesIO()
+    made.save(out)
+    document = parsed(tmp_path, out.getvalue(), "기본서식.xlsx")
+    result, source, fmt = document
+    assert "2023-03-15" in result["markdown"] and "00047" in result["markdown"]
+    found, checks = seen(document)
+    assert not found and checks["shown_numbers"]["unverified"] == checks["shown_numbers"]["agreed"] == 1
+    for actual, kind in (("47", "cell_value"), ("00048", "cell_changed")):
+        changed = result["markdown"].replace("00047", actual)
+        checked = verify(source, changed, result["locations"], result["parser"], fmt, result["evidence"])
+        assert [(s["kind"], s["cell"]) for s in checked["spots"]] == [(kind, "C3")]
+        assert next(c for c in checked["checks"] if c["id"] == "shown_numbers")["conflict"] == 1
 
 
 def test_a_text_cell_that_differs_from_the_stored_text_is_reported(tmp_path):

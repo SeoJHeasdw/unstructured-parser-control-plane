@@ -213,6 +213,7 @@ backend/app/witness/pdf_place.py
 backend/app/witness/pdf_sight.py
 backend/app/witness/pdf_tables.py
 backend/app/witness/rows.py
+backend/app/witness/scan_cells.py
 backend/app/witness/scan_digits.py
 backend/app/witness/scan_volume.py
 backend/app/witness/xlsx_cells.py

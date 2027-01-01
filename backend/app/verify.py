@@ -290,6 +290,7 @@ def _already_told(spots: list[dict]):
     gone: dict[str, list[str]] = {}
     wrong: dict[int, list[str]] = {}
     shaky: dict[str, list[tuple[int, int, Counter]]] = {}
+    cells = {(s["unit"], s["cell"]) for s in spots if s["kind"] in ("cell_changed", "cell_moved", "cell_missing") and s.get("cell")}
     for spot in spots:
         gone.setdefault(spot["unit"], []).append(compact(spot["source_hit"]))
         wrong.setdefault(spot["line"] or 0, []).append(compact(spot["result_hit"]))
@@ -297,6 +298,10 @@ def _already_told(spots: list[dict]):
             shaky.setdefault(spot["unit"], []).append((spot["line"], spot["line_end"] or spot["line"], Counter(compact(spot["result"]))))
 
     def told(spot: dict) -> bool:
+        if spot["kind"] == "cell_value":
+            return (spot["unit"], spot["cell"]) in cells
+        if spot["kind"] == "value_swapped":
+            return any(spot["result_hit"] in text for text in wrong.get(spot["line"], ()))
         if spot["kind"] not in ("drawn_missing", "part_missing", "not_drawn"):
             return False
         lost = spot["kind"] != "not_drawn"
